@@ -1158,6 +1158,61 @@ func TestExperimentalInsetUIRendersAndSelectsMaterial(t *testing.T) {
 	}
 }
 
+func TestExperimentalInsetUIMacOSTrafficLightsInSidebar(t *testing.T) {
+	a := seededApp(t)
+	a.prefs.ExperimentalInsetUI = true
+	a.prefs.ExperimentalInsetGap = true
+	a.prefs.SidebarOpen = true
+	a.library.Name = "MacInsetLib"
+
+	mainTester := ui.NewTester(a.viewMain, 1280, 800)
+	mainTester.SetVibrancy(true)
+	mainTester.SetTitleBar(ui.TitleBar{Height: headerHeight, Left: 80})
+	mainTester.Frame()
+
+	libRect, ok := mainTester.Find("MacInsetLib")
+	if !ok {
+		t.Fatal("sidebar library switcher not found")
+	}
+	if libRect.Y < headerHeight {
+		t.Fatalf("sidebar library switcher overlaps macOS traffic lights: y=%v", libRect.Y)
+	}
+
+	sortRect, ok := mainTester.Find("Newest")
+	if !ok {
+		t.Fatal("main header sort button not found")
+	}
+	// Second row starts at insetOuterPadding (10) + headerHeight (52).
+	if sortRect.Y >= headerHeight+headerSecondRowHeight {
+		t.Fatalf("main header pushed down by redundant top bar: sort y=%v", sortRect.Y)
+	}
+
+	// Collapsing the sidebar moves the main column to the left edge, so its
+	// header must clear the macOS traffic lights (bar.Left = 80).
+	a.prefs.SidebarOpen = false
+	mainTester.Frame()
+	mainTester.ClickAt(80+gallerySidePadding+15, insetOuterPadding+headerHeight/2)
+	mainTester.Frame()
+	if !a.prefs.SidebarOpen {
+		t.Fatal("sidebar-toggle did not clear macOS traffic lights when sidebar collapsed")
+	}
+
+	// Settings window should also keep traffic lights inside the left rail.
+	a.settingsSection = 1 // Appearance
+	settingsTester := ui.NewTester(a.viewSettings, 1000, 700)
+	settingsTester.SetVibrancy(true)
+	settingsTester.SetTitleBar(ui.TitleBar{Height: headerHeight, Left: 80})
+	settingsTester.Frame()
+
+	navRect, ok := settingsTester.Find(a.settingsSectionLabels()[0])
+	if !ok {
+		t.Fatal("settings nav item not found")
+	}
+	if navRect.Y < headerHeight {
+		t.Fatalf("settings nav overlaps macOS traffic lights: y=%v", navRect.Y)
+	}
+}
+
 func TestHeaderBlurStartsWhenContentReachesHeader(t *testing.T) {
 	a := seededApp(t)
 	a.galleryScroll.Y = 0

@@ -34,7 +34,11 @@ func (a *App) viewSidebar(c *ui.Context) {
 		var sidebarHeaderHeight float32 = headerHeight
 		leftPad := bar.Left + gallerySidePadding
 		if a.insetUIActive(c) {
-			sidebarHeaderHeight = 12
+			if bar.Left > 0 {
+				sidebarHeaderHeight = maxF(12, headerHeight-insetOuterPadding)
+			} else {
+				sidebarHeaderHeight = 12
+			}
 			leftPad = gallerySidePadding
 		} else if runtime.GOOS == "windows" {
 			sidebarHeaderHeight = 12
