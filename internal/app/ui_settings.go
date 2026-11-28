@@ -118,7 +118,11 @@ func (a *App) viewSettingsBody(c *ui.Context, inset bool, split bool) {
 					ui.Text(c, a.t("settings.title")).FontSize(14).FontWeight(650).TextColor(p.text)
 				})
 			} else {
-				ui.Box(c).Height(12).FillWidth().DragWindow()
+				railTop := float32(12)
+				if bar.Left > 0 {
+					railTop = maxF(12, headerHeight-insetOuterPadding)
+				}
+				ui.Box(c).Height(railTop).FillWidth().DragWindow()
 			}
 			ui.Column(c).FillWidth().Grow(1).Shrink(1).Padding(10, 10, 10, 10).Children(func() {
 				labels := a.settingsSectionLabels()

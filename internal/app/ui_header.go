@@ -72,10 +72,18 @@ func (a *App) commonHeader(c *ui.Context, opts commonHeaderOptions, body, extra 
 // past the sidebar on the left, past the inspector on the right, or on both
 // sides in the full-window preview.
 func (a *App) headerInsets(c *ui.Context, spansWindow bool, pad float32) (left, right float32) {
-	if !spansWindow && a.insetUIActive(c) {
-		return pad, pad
-	}
 	bar := c.TitleBar()
+	if !spansWindow && a.insetUIActive(c) {
+		left = pad
+		if !a.prefs.SidebarOpen && bar.Left > 0 {
+			left += maxF(0, bar.Left-insetOuterPadding)
+		}
+		right = pad
+		if !a.inspectorVisible() && !a.customWindowControlsActive(c, a.win) && bar.Right > 0 {
+			right += maxF(0, bar.Right-insetOuterPadding)
+		}
+		return left, right
+	}
 	left = pad
 	if spansWindow || !a.prefs.SidebarOpen {
 		left += bar.Left

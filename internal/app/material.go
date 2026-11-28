@@ -98,10 +98,7 @@ func (a *App) insetFrameTint(p palette) ui.Color {
 
 func (a *App) insetFrameTopPadding(c *ui.Context, w *mygo.Window) float32 {
 	bar := c.TitleBar()
-	if runtime.GOOS == "windows" && bar.Right == 0 {
-		return insetOuterPadding
-	}
-	if bar.Left == 0 && bar.Right == 0 {
+	if bar.Right == 0 {
 		return insetOuterPadding
 	}
 	if bar.Height > 0 {
