@@ -21,11 +21,7 @@ import (
 
 func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
 	return []nsgocore.Node{
-		nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-			if host != nil && host.langVer != nil {
-				_ = host.langVer.Get()
-			}
-			tr := host.Translator()
+		langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 			return nsgocore.View{
 				Style: ui.FillRest,
 				Children: []nsgocore.Node{
@@ -47,11 +43,7 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 func renderSidebarFooter(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	return []nsgocore.Node{
-		nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-			if host != nil && host.langVer != nil {
-				_ = host.langVer.Get()
-			}
-			tr := host.Translator()
+		langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 			return nsgocore.View{
 				Style: nsgocore.Style{
 					Direction:      nsgocore.Row,
@@ -61,32 +53,10 @@ func renderSidebarFooter(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 					Gap:            6,
 				},
 				Children: []nsgocore.Node{
-					nsgocore.View{
-						TestID: "sidebar-footer-actions",
-						Style:  nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
-						StyleFunc: func() nsgocore.Style {
-							if liquidGlassEnabled(cx, host, ws) {
-								return glassCapsuleStyle(cx, 12, true).Merge(nsgocore.Style{Padding: nsgocore.All(2)})
-							}
-							return nsgocore.Style{}
-						},
-						Children: []nsgocore.Node{
-							ui.IconButton{
-								TestID:  "sidebar-settings-btn",
-								Icon:    lucide.Settings,
-								Label:   tr.T("appMenu.settings"),
-								Variant: ui.IconButtonGhost,
-								OnPress: func() { _ = ws.svc.OpenSettingsWindow() },
-							},
-							ui.IconButton{
-								TestID:  "sidebar-logs-btn",
-								Icon:    lucide.Terminal,
-								Label:   tr.T("appMenu.logs"),
-								Variant: ui.IconButtonGhost,
-								OnPress: func() { _ = ws.svc.OpenLogsWindow() },
-							},
-						},
-					},
+					glassCapsuleGroup(cx, host, ws, "sidebar-footer-actions", 4, nsgocore.All(2),
+						ghostIconButton("sidebar-settings-btn", lucide.Settings, tr.T("appMenu.settings"), 0, func() { _ = ws.svc.OpenSettingsWindow() }),
+						ghostIconButton("sidebar-logs-btn", lucide.Terminal, tr.T("appMenu.logs"), 0, func() { _ = ws.svc.OpenLogsWindow() }),
+					),
 					ui.Textf(func() string {
 						st := ws.stats.Get()
 						if st == nil {
@@ -219,32 +189,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	})
 
 	actionRow := func(testID, label string, icon func() *nsgocore.SVG, onPress func()) nsgocore.Node {
-		return nsgocore.View{
-			TestID:  testID,
-			Label:   label,
-			Role:    nsgocore.RoleButton,
-			OnPress: func(nsgocore.PressEvent) { onPress() },
-			Style: nsgocore.Style{
-				Direction:    nsgocore.Row,
-				AlignItems:   nsgocore.AlignCenter,
-				Height:       nsgocore.Pt(30),
-				Padding:      nsgocore.Symmetric(0, 8),
-				CornerRadius: 7,
-				Gap:          8,
-			},
-			StyleFunc: func() nsgocore.Style {
-				return nsgocore.Style{Hover: &nsgocore.Style{Background: colors.Hover()}}
-			},
-			Children: []nsgocore.Node{
-				ui.Icon(icon, 14, colors.Muted),
-				nsgocore.Text{
-					Content:   label,
-					MaxLines:  1,
-					Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1, FlexShrink: 1},
-					StyleFunc: ui.Colored(colors.Text),
-				},
-			},
-		}
+		return menuActionRow(cx, testID, label, icon, onPress)
 	}
 
 	activeIDOf := func() string {
@@ -319,7 +264,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				},
 				Trigger: triggerFace,
 				Children: []nsgocore.Node{
-					ui.Input{
+					appInput(inputSpec{
 						TestID:      "switcher-search",
 						Placeholder: tr.T("sidebar.searchLibraryPlaceholder"),
 						Value:       searchSig.Get,
@@ -332,8 +277,8 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 							closePopover()
 							ws.SwitchLibrary(vis[0].Path)
 						},
-						Style: nsgocore.Style{Width: nsgocore.Pct(100)},
-					},
+						FullWidth: true,
+					}),
 					nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 						all := ws.OrderedLibraryRefs()
 						vis := applogic.FilterLibraryRefs(all, activeIDOf(), searchSig.Get())
@@ -553,10 +498,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 							Children:     rows,
 						}
 					}),
-					nsgocore.View{
-						Style:     nsgocore.Style{Height: nsgocore.Pt(1), Margin: nsgocore.Symmetric(2, 4)},
-						StyleFunc: ui.Filled(colors.Border),
-					},
+					hairlineDivider(cx, nsgocore.Symmetric(2, 4)),
 					actionRow("switcher-create-new", tr.T("sidebar.createLibrary.action"), lucide.FolderPlus, func() {
 						closePopover()
 						ws.createLibOpen.Set(true)
@@ -604,36 +546,16 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 }
 
 func renderSmartNavSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
 	itemRow := func(navID, testID, label string, icon func() *nsgocore.SVG, countFn func() int) nsgocore.Node {
-		countNode := ui.Textf(func() string {
-			if countFn == nil {
-				return ""
-			}
-			c := countFn()
-			if c <= 0 {
-				return ""
-			}
-			return fmt.Sprintf("%d", c)
-		}, 11, ui.Regular, colors.Muted)
-		return nsgocore.View{
-			Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
-			Children: []nsgocore.Node{
-				nsgocore.View{
-					Style: nsgocore.Style{FlexGrow: 1, FlexShrink: 1},
-					Children: []nsgocore.Node{
-						ui.SidebarButton{
-							TestID:   testID,
-							Text:     label,
-							Icon:     icon,
-							Selected: func() bool { return ws.nav.Get() == navID },
-							OnPress:  func() { ws.Navigate(navID, "") },
-						},
-					},
-				},
-				countNode,
-			},
-		}
+		return sidebarNavButton(
+			cx,
+			testID,
+			label,
+			icon,
+			func() bool { return ws.nav.Get() == navID },
+			countFn,
+			func() { ws.Navigate(navID, "") },
+		)
 	}
 
 	return nsgocore.View{
@@ -766,22 +688,15 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 		resetFolderDrag()
 	}
 
-	addBtn := ui.IconButton{
-		TestID:  "sidebar-new-folder",
-		Icon:    lucide.FolderPlus,
-		Label:   tr.T("sidebar.newFolder"),
-		Variant: ui.IconButtonGhost,
-		Size:    22,
-		OnPress: func() {
-			parent := ""
-			if ws.nav.Get() == NavFolder {
-				parent = ws.folderID.Get()
-			}
-			ws.createFolderParent.Set(parent)
-			ws.folderNameDraft.Set("")
-			ws.createFolderOpen.Set(true)
-		},
-	}
+	addBtn := ghostIconButton("sidebar-new-folder", lucide.FolderPlus, tr.T("sidebar.newFolder"), 22, func() {
+		parent := ""
+		if ws.nav.Get() == NavFolder {
+			parent = ws.folderID.Get()
+		}
+		ws.createFolderParent.Set(parent)
+		ws.folderNameDraft.Set("")
+		ws.createFolderOpen.Set(true)
+	})
 
 	return nsgocore.View{
 		Style: nsgocore.Style{Gap: 4},
@@ -852,22 +767,15 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 						if isExpanded {
 							chev = lucide.ChevronDown
 						}
-						disclosure = ui.IconButton{
-							TestID:  "folder-toggle-" + folder.ID,
-							Icon:    chev,
-							Label:   folder.Name,
-							Variant: ui.IconButtonGhost,
-							Size:    18,
-							OnPress: func() {
-								cur := ws.expandedFolders.Get()
-								next := make(map[string]bool, len(cur)+1)
-								for k, v := range cur {
-									next[k] = v
-								}
-								next[folder.ID] = !cur[folder.ID]
-								ws.expandedFolders.Set(next)
-							},
-						}
+						disclosure = ghostIconButton("folder-toggle-"+folder.ID, chev, folder.Name, 18, func() {
+							cur := ws.expandedFolders.Get()
+							next := make(map[string]bool, len(cur)+1)
+							for k, v := range cur {
+								next[k] = v
+							}
+							next[folder.ID] = !cur[folder.ID]
+							ws.expandedFolders.Set(next)
+						})
 					}
 
 					var trailing nsgocore.Node
@@ -958,18 +866,13 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 						},
 						Children: []nsgocore.Node{
 							disclosure,
-							nsgocore.View{
-								Style: nsgocore.Style{FlexGrow: 1, FlexShrink: 1},
-								Children: []nsgocore.Node{
-									ui.SidebarButton{
-										TestID:   "nav-folder-" + folder.ID,
-										Text:     strings.TrimSpace(folder.Name),
-										Icon:     lucide.Folder,
-										Selected: func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() == folder.ID },
-										OnPress:  func() { ws.Navigate(NavFolder, folder.ID) },
-									},
-								},
-							},
+							sidebarItemButton(
+								"nav-folder-"+folder.ID,
+								strings.TrimSpace(folder.Name),
+								lucide.Folder,
+								func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() == folder.ID },
+								func() { ws.Navigate(NavFolder, folder.ID) },
+							),
 							trailing,
 							reorderIndicator,
 						},

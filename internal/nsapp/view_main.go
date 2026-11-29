@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"bowerbird/core"
-	"github.com/owocc/bowerbird/shared/uikit"
+	"bowerbird/internal/i18n"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -45,17 +45,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 		return ws.prefs.Get().ExperimentalInsetUI
 	})
 
-	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-		if host != nil && host.langVer != nil {
-			_ = host.langVer.Get()
-		}
-		tr := host.Translator()
-		insetUI := insetMemo.Get()
-		variant := ui.SidebarShellPlain
-		if insetUI {
-			variant = ui.SidebarShellInset
-		}
-
+	return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 		contentPane := nsgocore.View{
 			Style: ui.FillRest,
 			OnFileDrop: func(uris []string) {
@@ -91,41 +81,23 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			},
 		}
 
-		return ui.SidebarShell{
-			TestID:             "workspace-shell",
-			Variant:            variant,
-			Sidebar:            renderSidebar(cx, host, ws),
-			SidebarFooter:      renderSidebarFooter(cx, host, ws),
-			Header:             renderHeader(cx, host, ws),
-			Actions:            renderHeaderActions(cx, host, ws),
-			Content:            []nsgocore.Node{contentPane},
-			Open:               func() bool { return ws.prefs.Get().SidebarOpen },
-			OnOpenChange:       func(open bool) { ws.SavePrefs(func(p *Prefs) { p.SidebarOpen = open }) },
-			ToggleLabel:        tr.T("common.toggleSidebar"),
-			Width:              func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
-			OnWidthChange:      func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.SidebarWidth = float64(w) }) },
-			DefaultWidth:       defaultSidebarW,
-			MinWidth:           minSidebarW,
-			MaxWidth:           maxSidebarW,
-			Right:              renderInspector(cx, host, ws),
-			RightOpen:          func() bool { return ws.prefs.Get().InspectorOpen },
-			OnRightOpenChange:  func(open bool) { ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = open }) },
-			RightToggleLabel:   tr.T("inspector.title"),
-			RightWidth:         func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().InspectorWidth) },
-			OnRightWidthChange: func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.InspectorWidth = float64(w) }) },
-			RightDefaultWidth:  defaultInspectorW,
-			RightMinWidth:      minInspectorW,
-			RightMaxWidth:      maxInspectorW,
-		}
+		return workspaceFrame(ws, workspaceFrameSpec{
+			TestID:        "workspace-shell",
+			InsetUI:       insetMemo.Get(),
+			Sidebar:       renderSidebar(cx, host, ws),
+			SidebarFooter: renderSidebarFooter(cx, host, ws),
+			Header:        renderHeader(cx, host, ws),
+			Actions:       renderHeaderActions(cx, host, ws),
+			Content:       []nsgocore.Node{contentPane},
+			Right:         renderInspector(cx, host, ws),
+			ToggleLabel:   tr.T("common.toggleSidebar"),
+			RightLabel:    tr.T("inspector.title"),
+		})
 	})
 }
 
 func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
-	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-		if host != nil && host.langVer != nil {
-			_ = host.langVer.Get()
-		}
-		tr := host.Translator()
+	return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 		colors := ui.ColorsOf(cx)
 
 		createFolder := func() {
@@ -186,107 +158,72 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 			ws.RefreshAll()
 		}
 
-		dialogGlassStyle := func() nsgocore.Style {
-			if liquidGlassEnabled(cx, host, ws) {
-				return glassPopoverStyle(cx, 16)
-			}
-			return nsgocore.Style{}
-		}
-
 		return nsgocore.Group{
-			ui.Dialog{
+			promptDialog(cx, host, ws, promptDialogSpec{
 				TestID:       "create-folder-dialog",
-				Open:         ws.createFolderOpen.Get,
-				OnOpenChange: func(v bool, _ base.Reason) { ws.createFolderOpen.Set(v) },
-				OnConfirm:    createFolder,
-				StyleFunc:    dialogGlassStyle,
+				InputTestID:  "create-folder-name",
+				SubmitTestID: "create-folder-submit",
 				Title:        tr.T("sidebar.newFolder"),
-				Children: []nsgocore.Node{
-					ui.Input{
-						TestID:      "create-folder-name",
-						Placeholder: tr.T("sidebar.folderName"),
-						Value:       ws.folderNameDraft.Get,
-						OnChange:    ws.folderNameDraft.Set,
-						OnSubmit:    func(string) { createFolder() },
-					},
-				},
-				Footer: []nsgocore.Node{
-					ui.Button{Text: tr.T("common.cancel"), Variant: ui.ButtonOutline, OnPress: func() { ws.createFolderOpen.Set(false) }},
-					ui.Button{TestID: "create-folder-submit", Text: tr.T("common.create"), Variant: ui.ButtonPrimary, OnPress: createFolder},
-				},
-			},
-			ui.Dialog{
+				Placeholder:  tr.T("sidebar.folderName"),
+				CancelText:   tr.T("common.cancel"),
+				SubmitText:   tr.T("common.create"),
+				Open:         ws.createFolderOpen.Get,
+				OnClose:      func() { ws.createFolderOpen.Set(false) },
+				Value:        ws.folderNameDraft.Get,
+				OnChange:     ws.folderNameDraft.Set,
+				OnSubmit:     createFolder,
+			}),
+			promptDialog(cx, host, ws, promptDialogSpec{
 				TestID:       "rename-folder-dialog",
-				Open:         ws.renameFolderOpen.Get,
-				OnOpenChange: func(v bool, _ base.Reason) { ws.renameFolderOpen.Set(v) },
-				OnConfirm:    renameFolder,
-				StyleFunc:    dialogGlassStyle,
+				InputTestID:  "rename-folder-name",
+				SubmitTestID: "rename-folder-submit",
 				Title:        tr.T("common.rename"),
-				Children: []nsgocore.Node{
-					ui.Input{
-						TestID:      "rename-folder-name",
-						Placeholder: tr.T("sidebar.folderName"),
-						Value:       ws.folderNameDraft.Get,
-						OnChange:    ws.folderNameDraft.Set,
-						OnSubmit:    func(string) { renameFolder() },
-					},
-				},
-				Footer: []nsgocore.Node{
-					ui.Button{Text: tr.T("common.cancel"), Variant: ui.ButtonOutline, OnPress: func() { ws.renameFolderOpen.Set(false) }},
-					ui.Button{TestID: "rename-folder-submit", Text: tr.T("common.save"), Variant: ui.ButtonPrimary, OnPress: renameFolder},
-				},
-			},
-			ui.Dialog{
+				Placeholder:  tr.T("sidebar.folderName"),
+				CancelText:   tr.T("common.cancel"),
+				SubmitText:   tr.T("common.save"),
+				Open:         ws.renameFolderOpen.Get,
+				OnClose:      func() { ws.renameFolderOpen.Set(false) },
+				Value:        ws.folderNameDraft.Get,
+				OnChange:     ws.folderNameDraft.Set,
+				OnSubmit:     renameFolder,
+			}),
+			promptDialog(cx, host, ws, promptDialogSpec{
 				TestID:       "create-tag-dialog",
-				Open:         ws.createTagOpen.Get,
-				OnOpenChange: func(v bool, _ base.Reason) { ws.createTagOpen.Set(v) },
-				OnConfirm:    createTag,
-				StyleFunc:    dialogGlassStyle,
+				InputTestID:  "create-tag-name",
+				SubmitTestID: "create-tag-submit",
 				Title:        tr.T("tags.new"),
-				Children: []nsgocore.Node{
-					ui.Input{
-						TestID:      "create-tag-name",
-						Placeholder: tr.T("tags.tagName"),
-						Value:       ws.tagNameDraft.Get,
-						OnChange:    ws.tagNameDraft.Set,
-						OnSubmit:    func(string) { createTag() },
-					},
-				},
-				Footer: []nsgocore.Node{
-					ui.Button{Text: tr.T("common.cancel"), Variant: ui.ButtonOutline, OnPress: func() { ws.createTagOpen.Set(false) }},
-					ui.Button{TestID: "create-tag-submit", Text: tr.T("common.create"), Variant: ui.ButtonPrimary, OnPress: createTag},
-				},
-			},
-			ui.Dialog{
+				Placeholder:  tr.T("tags.tagName"),
+				CancelText:   tr.T("common.cancel"),
+				SubmitText:   tr.T("common.create"),
+				Open:         ws.createTagOpen.Get,
+				OnClose:      func() { ws.createTagOpen.Set(false) },
+				Value:        ws.tagNameDraft.Get,
+				OnChange:     ws.tagNameDraft.Set,
+				OnSubmit:     createTag,
+			}),
+			appDialog(cx, host, ws, dialogSpec{
 				TestID:       "create-library-dialog",
 				Open:         ws.createLibOpen.Get,
 				OnOpenChange: func(v bool, _ base.Reason) { ws.createLibOpen.Set(v) },
 				OnConfirm:    createLib,
-				StyleFunc:    dialogGlassStyle,
 				Title:        tr.T("setup.createTitle"),
 				Children: []nsgocore.Node{
-					ui.Input{
+					appInput(inputSpec{
 						TestID:      "create-library-name",
 						Placeholder: tr.T("setup.libraryName"),
 						Value:       ws.newLibName.Get,
 						OnChange:    ws.newLibName.Set,
-					},
+					}),
 					nsgocore.View{
 						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 						Children: []nsgocore.Node{
-							ui.Button{
-								TestID:  "create-library-pick-dir",
-								Text:    tr.T("setup.chooseFolder"),
-								Icon:    lucide.FolderOpen,
-								Variant: ui.ButtonOutline,
-								OnPress: func() {
-									cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.chooseFolder")}, func(dirs []nsgocore.Directory, err error) {
-										if err == nil && len(dirs) > 0 && dirs[0].Path != "" {
-											ws.newLibParentDir.Set(dirs[0].Path)
-										}
-									})
-								},
-							},
+							outlineButton("create-library-pick-dir", tr.T("setup.chooseFolder"), lucide.FolderOpen, func() {
+								cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.chooseFolder")}, func(dirs []nsgocore.Directory, err error) {
+									if err == nil && len(dirs) > 0 && dirs[0].Path != "" {
+										ws.newLibParentDir.Set(dirs[0].Path)
+									}
+								})
+							}),
 							ui.Textf(func() string {
 								d := ws.newLibParentDir.Get()
 								if d == "" {
@@ -298,11 +235,11 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 					},
 				},
 				Footer: []nsgocore.Node{
-					ui.Button{Text: tr.T("common.cancel"), Variant: ui.ButtonOutline, OnPress: func() { ws.createLibOpen.Set(false) }},
-					ui.Button{TestID: "create-library-submit", Text: tr.T("common.create"), Variant: ui.ButtonPrimary, OnPress: createLib},
+					outlineButton("", tr.T("common.cancel"), nil, func() { ws.createLibOpen.Set(false) }),
+					primaryButton("create-library-submit", tr.T("common.create"), nil, createLib),
 				},
-			},
-			ui.AlertDialog{
+			}),
+			appAlertDialog(alertDialogSpec{
 				TestID:       "empty-trash-dialog",
 				Open:         ws.emptyTrashAlertOpen.Get,
 				OnOpenChange: func(v bool, _ base.Reason) { ws.emptyTrashAlertOpen.Set(v) },
@@ -327,8 +264,8 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 						},
 					},
 				},
-			},
-			ui.Dialog{
+			}),
+			appDialog(cx, host, ws, dialogSpec{
 				TestID: "folder-delete-dialog",
 				Open:   func() bool { return ws.folderDeletePending.Get() != nil },
 				OnOpenChange: func(v bool, _ base.Reason) {
@@ -336,8 +273,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 						ws.folderDeletePending.Set(nil)
 					}
 				},
-				StyleFunc: dialogGlassStyle,
-				Title:     tr.T("workspace.deleteLastFolderTitle"),
+				Title: tr.T("workspace.deleteLastFolderTitle"),
 				Children: []nsgocore.Node{
 					nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 						pending := ws.folderDeletePending.Get()
@@ -360,33 +296,19 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 							return nil
 						}
 						btns := []nsgocore.Node{
-							ui.Button{
-								Text:    tr.T("common.cancel"),
-								Variant: ui.ButtonOutline,
-								OnPress: func() { ws.folderDeletePending.Set(nil) },
-							},
+							outlineButton("", tr.T("common.cancel"), nil, func() { ws.folderDeletePending.Set(nil) }),
 						}
 						if len(pending.Plan.UnlinkIDs) > 0 {
-							btns = append(btns, ui.Button{
-								TestID:  "folder-delete-unlink-only",
-								Text:    tr.T("workspace.removeFromFolder"),
-								Variant: ui.ButtonSecondary,
-								OnPress: func() { ws.ExecuteFolderDelete(pending, false) },
-							})
+							btns = append(btns, secondaryButton("folder-delete-unlink-only", tr.T("workspace.removeFromFolder"), nil, func() { ws.ExecuteFolderDelete(pending, false) }))
 						}
-						btns = append(btns, ui.Button{
-							TestID:  "folder-delete-confirm",
-							Text:    tr.T("workspace.moveToTrash"),
-							Variant: ui.ButtonDanger,
-							OnPress: func() { ws.ExecuteFolderDelete(pending, true) },
-						})
+						btns = append(btns, dangerButton("folder-delete-confirm", tr.T("workspace.moveToTrash"), nil, func() { ws.ExecuteFolderDelete(pending, true) }))
 						return nsgocore.View{
 							Style:    nsgocore.Style{Direction: nsgocore.Row, JustifyContent: nsgocore.JustifyEnd, Gap: 8},
 							Children: btns,
 						}
 					}),
 				},
-			},
+			}),
 		}
 	})
 }
@@ -471,5 +393,4 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 		}
 	})
 	_ = host
-	_ = uikit.FormatBytes
 }

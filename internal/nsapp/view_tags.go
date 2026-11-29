@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"bowerbird/core"
+	"bowerbird/internal/i18n"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -47,11 +48,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 		TestID: "tags-view",
 		Style:  ui.FillRest,
 		Children: []nsgocore.Node{
-			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-				if host != nil && host.langVer != nil {
-					_ = host.langVer.Get()
-				}
-				tr := host.Translator()
+			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				colors := ui.ColorsOf(cx)
 				allTags := ws.tags.Get()
 				mode := sortModeSig.Get()
@@ -88,38 +85,19 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 						nsgocore.View{
 							Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
 							Children: []nsgocore.Node{
-								ui.Input{
+								appInput(inputSpec{
 									TestID:      "tags-search",
 									Placeholder: tr.T("tags.searchPlaceholder"),
 									Value:       searchSig.Get,
 									OnChange:    searchSig.Set,
-									Style:       nsgocore.Style{Width: nsgocore.Pt(200)},
-								},
-								ui.Button{
-									TestID:  "tags-sort-alpha",
-									Text:    tr.T("tags.alpha"),
-									Variant: alphaVariant,
-									Size:    ui.SizeSmall,
-									OnPress: func() { sortModeSig.Set("alpha") },
-								},
-								ui.Button{
-									TestID:  "tags-sort-count",
-									Text:    tr.T("tags.count"),
-									Variant: countVariant,
-									Size:    ui.SizeSmall,
-									OnPress: func() { sortModeSig.Set("count") },
-								},
-								ui.Button{
-									TestID:  "tags-new-btn",
-									Text:    tr.T("tags.new"),
-									Icon:    lucide.Plus,
-									Variant: ui.ButtonPrimary,
-									Size:    ui.SizeSmall,
-									OnPress: func() {
-										ws.tagNameDraft.Set("")
-										ws.createTagOpen.Set(true)
-									},
-								},
+									Width:       200,
+								}),
+								smallButton(alphaVariant, "tags-sort-alpha", tr.T("tags.alpha"), nil, func() { sortModeSig.Set("alpha") }),
+								smallButton(countVariant, "tags-sort-count", tr.T("tags.count"), nil, func() { sortModeSig.Set("count") }),
+								smallButton(ui.ButtonPrimary, "tags-new-btn", tr.T("tags.new"), lucide.Plus, func() {
+									ws.tagNameDraft.Set("")
+									ws.createTagOpen.Set(true)
+								}),
 							},
 						},
 					},
@@ -138,11 +116,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 					}
 					return i
 				},
-				Empty: nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-					if host != nil && host.langVer != nil {
-						_ = host.langVer.Get()
-					}
-					tr := host.Translator()
+				Empty: langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 					return uikit.EmptyState(
 						cx,
 						lucide.Tag,
@@ -157,11 +131,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 					)
 				}),
 				Row: func(cx *nsgocore.Scope, row nsgocore.ListRow) nsgocore.Node {
-					return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-						if host != nil && host.langVer != nil {
-							_ = host.langVer.Get()
-						}
-						tr := host.Translator()
+					return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 						colors := ui.ColorsOf(cx)
 						list := filteredMemo.Get()
 						idx := row.Index()
@@ -178,10 +148,11 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 							ws.RefreshAll()
 						}
 
-						return nsgocore.View{
-							TestID:  "tag-row-" + tag.Name,
-							Label:   tag.Name,
-							OnPress: func(nsgocore.PressEvent) { ws.OpenTagFilter(tag.Name) },
+						return surfaceBox(cx, surfaceBoxSpec{
+							TestID:    "tag-row-" + tag.Name,
+							Label:     tag.Name,
+							Hoverable: true,
+							OnPress:   func(nsgocore.PressEvent) { ws.OpenTagFilter(tag.Name) },
 							OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 								ws.PopupMenu([]desktop.MenuItem{
 									{
@@ -201,15 +172,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 								JustifyContent: nsgocore.JustifySpaceBetween,
 								Padding:        nsgocore.Symmetric(8, 12),
 								CornerRadius:   8,
-								BorderWidth:    1,
 								Gap:            8,
-							},
-							StyleFunc: func() nsgocore.Style {
-								return nsgocore.Style{
-									Background:  colors.Surface(),
-									BorderColor: colors.Border(),
-									Hover:       &nsgocore.Style{Background: colors.Hover()},
-								}
 							},
 							Children: []nsgocore.Node{
 								nsgocore.View{
@@ -217,31 +180,18 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 									Children: []nsgocore.Node{
 										ui.Icon(lucide.Tag, 14, colors.Accent),
 										ui.Text(tag.Name, 13, ui.Medium, colors.Text),
-										ui.Badge{Text: fmt.Sprintf("%d", tag.ItemCount), Variant: ui.BadgeNeutral},
+										appBadge(fmt.Sprintf("%d", tag.ItemCount), ui.BadgeNeutral),
 									},
 								},
 								nsgocore.View{
 									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
 									Children: []nsgocore.Node{
-										ui.Button{
-											TestID:  "tag-open-" + tag.Name,
-											Text:    tr.T("tags.open"),
-											Variant: ui.ButtonGhost,
-											Size:    ui.SizeSmall,
-											OnPress: func() { ws.OpenTagFilter(tag.Name) },
-										},
-										ui.IconButton{
-											TestID:  "tag-delete-" + tag.Name,
-											Icon:    lucide.Trash,
-											Label:   tr.T("tags.deleteTag"),
-											Variant: ui.IconButtonGhost,
-											Size:    24,
-											OnPress: deleteTag,
-										},
+										smallButton(ui.ButtonGhost, "tag-open-"+tag.Name, tr.T("tags.open"), nil, func() { ws.OpenTagFilter(tag.Name) }),
+										ghostIconButton("tag-delete-"+tag.Name, lucide.Trash, tr.T("tags.deleteTag"), 24, deleteTag),
 									},
 								},
 							},
-						}
+						})
 					})
 				},
 			},

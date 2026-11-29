@@ -23,12 +23,8 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 		host.ApplyThemeToScope(cx)
 		cx.Effect(func() { host.ApplyThemeToScope(cx) })
 
-		return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-			if host != nil && host.langVer != nil {
-				_ = host.langVer.Get()
-			}
+		return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 			colors := ui.ColorsOf(cx)
-			tr := host.Translator()
 			recent := ws.recentLibs.Get()
 			recentNodes := make([]nsgocore.Node, 0, len(recent))
 			for _, ref := range recent {
@@ -37,11 +33,12 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 				if label == "" {
 					label = r.Path
 				}
-				recentNodes = append(recentNodes, ui.Button{
-					Text:    label,
-					Icon:    lucide.Clock,
-					Variant: ui.ButtonGhost,
-					Style:   nsgocore.Style{Width: nsgocore.Pct(100), JustifyContent: nsgocore.JustifyStart},
+				recentNodes = append(recentNodes, appButton(buttonSpec{
+					Text:       label,
+					Icon:       lucide.Clock,
+					Variant:    ui.ButtonGhost,
+					FullWidth:  true,
+					AlignStart: true,
 					OnPress: func() {
 						if _, err := ws.svc.OpenLibrary(r.Path); err != nil {
 							ws.Toast(ui.ToastError, err.Error())
@@ -49,7 +46,7 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 						}
 						ws.RefreshAll()
 					},
-				})
+				}))
 			}
 
 			cardChildren := []nsgocore.Node{
@@ -59,31 +56,19 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 				nsgocore.View{
 					Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
 					Children: []nsgocore.Node{
-						ui.Button{
-							TestID:  "setup-create-btn",
-							Text:    tr.T("setup.createTitle"),
-							Icon:    lucide.Plus,
-							Variant: ui.ButtonPrimary,
-							OnPress: func() { ws.createLibOpen.Set(true) },
-						},
-						ui.Button{
-							TestID:  "setup-open-btn",
-							Text:    tr.T("setup.openTitle"),
-							Icon:    lucide.FolderOpen,
-							Variant: ui.ButtonOutline,
-							OnPress: func() {
-								cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.openTitle")}, func(dirs []nsgocore.Directory, err error) {
-									if err != nil || len(dirs) == 0 || dirs[0].Path == "" {
-										return
-									}
-									if _, openErr := ws.svc.OpenLibrary(dirs[0].Path); openErr != nil {
-										ws.Toast(ui.ToastError, openErr.Error())
-										return
-									}
-									ws.RefreshAll()
-								})
-							},
-						},
+						primaryButton("setup-create-btn", tr.T("setup.createTitle"), lucide.Plus, func() { ws.createLibOpen.Set(true) }),
+						outlineButton("setup-open-btn", tr.T("setup.openTitle"), lucide.FolderOpen, func() {
+							cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.openTitle")}, func(dirs []nsgocore.Directory, err error) {
+								if err != nil || len(dirs) == 0 || dirs[0].Path == "" {
+									return
+								}
+								if _, openErr := ws.svc.OpenLibrary(dirs[0].Path); openErr != nil {
+									ws.Toast(ui.ToastError, openErr.Error())
+									return
+								}
+								ws.RefreshAll()
+							})
+						}),
 					},
 				},
 			}
@@ -104,20 +89,16 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 				},
 				StyleFunc: ui.Filled(colors.Background),
 				Children: []nsgocore.Node{
-					nsgocore.View{
+					surfaceBox(cx, surfaceBoxSpec{
 						Style: nsgocore.Style{
 							Width:        nsgocore.Pt(460),
 							MaxWidth:     nsgocore.Pct(100),
 							Padding:      nsgocore.All(28),
 							CornerRadius: 16,
-							BorderWidth:  1,
 							Gap:          12,
 						},
-						StyleFunc: func() nsgocore.Style {
-							return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
-						},
 						Children: cardChildren,
-					},
+					}),
 				},
 			}
 		})
@@ -138,9 +119,7 @@ func updateSettingsPrefs(host *Host, ws *Workspace, fn func(*Prefs)) {
 // includes an interactive keyboard shortcut recorder dialog.
 func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
-		host.BindScope(cx)
-		host.ApplyThemeToScope(cx)
-		cx.Effect(func() { host.ApplyThemeToScope(cx) })
+		bindHostTheme(cx, host)
 
 		svc := host.svc
 		categorySig := nsgocore.NewSignal(cx, "appearance")
@@ -182,11 +161,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		lightOpts := themeOptions(host.themes.OptionsFor(sharedtheme.Light))
 		darkOpts := themeOptions(host.themes.OptionsFor(sharedtheme.Dark))
 
-		return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-			if host != nil && host.langVer != nil {
-				_ = host.langVer.Get()
-			}
-			tr := host.Translator()
+		return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 			colors := ui.ColorsOf(cx)
 
 			shortcutGroups := buildShortcutSettingsGroups(tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID)
@@ -195,7 +170,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "theme-mode",
 					Title: tr.T("settings.appearance.themeTitle"),
-					Control: ui.Select[string]{
+					Control: appSelect(selectSpec[string]{
 						TestID: "settings-theme-mode",
 						Value:  themeModeSig.Get,
 						Options: []ui.Option[string]{
@@ -207,54 +182,46 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 							themeModeSig.Set(v)
 							_ = svc.SetTheme(v)
 						},
-					},
+					}),
 				},
 				{
 					ID:    "light-theme",
 					Title: tr.T("settings.themes.light"),
-					Control: ui.Select[string]{
+					Control: appSelect(selectSpec[string]{
 						TestID:  "settings-light-theme",
 						Options: lightOpts,
 						Value:   func() string { return host.prefs.Get().LightTheme },
 						OnChange: func(v string) {
 							updateSettingsPrefs(host, ws, func(p *Prefs) { p.LightTheme = v })
 						},
-					},
+					}),
 				},
 				{
 					ID:    "dark-theme",
 					Title: tr.T("settings.themes.dark"),
-					Control: ui.Select[string]{
+					Control: appSelect(selectSpec[string]{
 						TestID:  "settings-dark-theme",
 						Options: darkOpts,
 						Value:   func() string { return host.prefs.Get().DarkTheme },
 						OnChange: func(v string) {
 							updateSettingsPrefs(host, ws, func(p *Prefs) { p.DarkTheme = v })
 						},
-					},
+					}),
 				},
 				{
 					ID:    "system-accent",
 					Title: tr.T("settings.themes.systemAccent"),
-					Control: ui.Switch{
-						TestID:  "settings-system-accent",
-						Checked: func() bool { return host.prefs.Get().SystemAccent },
-						OnChange: func(v bool) {
-							updateSettingsPrefs(host, ws, func(p *Prefs) { p.SystemAccent = v })
-						},
-					},
+					Control: appSwitch("settings-system-accent", func() bool { return host.prefs.Get().SystemAccent }, func(v bool) {
+						updateSettingsPrefs(host, ws, func(p *Prefs) { p.SystemAccent = v })
+					}),
 				},
 				{
 					ID:    "vibrancy",
 					Title: tr.T("settings.vibrancy.enable"),
-					Control: ui.Switch{
-						TestID:  "settings-vibrancy",
-						Checked: vibrancySig.Get,
-						OnChange: func(v bool) {
-							vibrancySig.Set(v)
-							_ = svc.SetVibrancyEnabled(v)
-						},
-					},
+					Control: appSwitch("settings-vibrancy", vibrancySig.Get, func(v bool) {
+						vibrancySig.Set(v)
+						_ = svc.SetVibrancyEnabled(v)
+					}),
 				},
 			}
 			if isMacOS(cx) {
@@ -263,31 +230,23 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					Title:       tr.T("settings.liquidGlass.enable"),
 					Description: tr.T("settings.liquidGlass.description"),
 					Keywords:    []string{"liquid", "glass", "macos", "tahoe", "26", "液态玻璃"},
-					Control: ui.Switch{
-						TestID:  "settings-liquid-glass",
-						Checked: func() bool { return host.prefs.Get().LiquidGlass },
-						OnChange: func(v bool) {
-							updateSettingsPrefs(host, ws, func(p *Prefs) { p.LiquidGlass = v })
-						},
-					},
+					Control: appSwitch("settings-liquid-glass", func() bool { return host.prefs.Get().LiquidGlass }, func(v bool) {
+						updateSettingsPrefs(host, ws, func(p *Prefs) { p.LiquidGlass = v })
+					}),
 				})
 			}
 			appearanceItems = append(appearanceItems,
 				ui.SettingsItem{
 					ID:    "inset-ui",
 					Title: tr.T("settings.experimental.insetUI"),
-					Control: ui.Switch{
-						TestID:  "settings-inset-ui",
-						Checked: func() bool { return host.prefs.Get().ExperimentalInsetUI },
-						OnChange: func(v bool) {
-							updateSettingsPrefs(host, ws, func(p *Prefs) { p.ExperimentalInsetUI = v })
-						},
-					},
+					Control: appSwitch("settings-inset-ui", func() bool { return host.prefs.Get().ExperimentalInsetUI }, func(v bool) {
+						updateSettingsPrefs(host, ws, func(p *Prefs) { p.ExperimentalInsetUI = v })
+					}),
 				},
 				ui.SettingsItem{
 					ID:    "variant-display",
 					Title: tr.T("settings.appearance.variantDisplay"),
-					Control: ui.Select[string]{
+					Control: appSelect(selectSpec[string]{
 						TestID: "settings-variant-display",
 						Value:  func() string { return host.prefs.Get().VariantDisplayMode },
 						Options: []ui.Option[string]{
@@ -297,12 +256,12 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						OnChange: func(v string) {
 							updateSettingsPrefs(host, ws, func(p *Prefs) { p.VariantDisplayMode = v })
 						},
-					},
+					}),
 				},
 				ui.SettingsItem{
 					ID:    "language",
 					Title: tr.T("settings.language.title"),
-					Control: ui.Select[string]{
+					Control: appSelect(selectSpec[string]{
 						TestID: "settings-language",
 						Value:  langSig.Get,
 						Options: []ui.Option[string]{
@@ -314,7 +273,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 							langSig.Set(v)
 							_ = svc.SetLanguage(v)
 						},
-					},
+					}),
 				},
 			)
 
@@ -343,7 +302,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 								{
 									ID:    "import-mode",
 									Title: tr.T("settings.importMode.title"),
-									Control: ui.Select[string]{
+									Control: appSelect(selectSpec[string]{
 										TestID: "settings-import-mode",
 										Value:  importModeSig.Get,
 										Options: []ui.Option[string]{
@@ -354,52 +313,36 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 											importModeSig.Set(v)
 											_ = svc.SetImportMode(v)
 										},
-									},
+									}),
 								},
 								{
 									ID:    "show-names",
 									Title: tr.T("contextMenu.showName"),
-									Control: ui.Switch{
-										TestID:  "settings-show-names",
-										Checked: func() bool { return host.prefs.Get().ShowNames },
-										OnChange: func(v bool) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) { p.ShowNames = v })
-										},
-									},
+									Control: appSwitch("settings-show-names", func() bool { return host.prefs.Get().ShowNames }, func(v bool) {
+										updateSettingsPrefs(host, ws, func(p *Prefs) { p.ShowNames = v })
+									}),
 								},
 								{
 									ID:    "include-subfolders",
 									Title: tr.T("workspace.includeSubfolders"),
-									Control: ui.Switch{
-										TestID:  "settings-include-subfolders",
-										Checked: func() bool { return host.prefs.Get().IncludeSubs },
-										OnChange: func(v bool) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) { p.IncludeSubs = v })
-										},
-									},
+									Control: appSwitch("settings-include-subfolders", func() bool { return host.prefs.Get().IncludeSubs }, func(v bool) {
+										updateSettingsPrefs(host, ws, func(p *Prefs) { p.IncludeSubs = v })
+									}),
 								},
 								{
 									ID:    "record-import-url",
 									Title: tr.T("settings.recordURL.title"),
-									Control: ui.Switch{
-										TestID:  "settings-record-url",
-										Checked: func() bool { return host.prefs.Get().RecordImportURL },
-										OnChange: func(v bool) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) { p.RecordImportURL = v })
-										},
-									},
+									Control: appSwitch("settings-record-url", func() bool { return host.prefs.Get().RecordImportURL }, func(v bool) {
+										updateSettingsPrefs(host, ws, func(p *Prefs) { p.RecordImportURL = v })
+									}),
 								},
 								{
 									ID:    "lightweight-mode",
 									Title: tr.T("settings.lightweight.enable"),
-									Control: ui.Switch{
-										TestID:  "settings-lightweight-mode",
-										Checked: lightweightSig.Get,
-										OnChange: func(v bool) {
-											lightweightSig.Set(v)
-											_ = svc.SetLightweightModeEnabled(v)
-										},
-									},
+									Control: appSwitch("settings-lightweight-mode", lightweightSig.Get, func(v bool) {
+										lightweightSig.Set(v)
+										_ = svc.SetLightweightModeEnabled(v)
+									}),
 								},
 							},
 						},
@@ -419,7 +362,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Title:       tr.T("settings.perfProfile.title"),
 									Description: tr.T("settings.perfProfile.description"),
 									Keywords:    []string{"performance", "memory", "cache", "preset", "性能", "内存", "缓存"},
-									Control: ui.Select[string]{
+									Control: appSelect(selectSpec[string]{
 										TestID: "settings-perf-profile",
 										Value:  func() string { return detectPerfProfile(host.prefs.Get()) },
 										Options: []ui.Option[string]{
@@ -434,23 +377,19 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 											}
 											updateSettingsPrefs(host, ws, func(p *Prefs) { applyPerfPreset(p, v) })
 										},
-									},
+									}),
 								},
 								{
 									ID:          "perf-transitions",
 									Title:       tr.T("settings.perfTransitions.title"),
 									Description: tr.T("settings.perfTransitions.description"),
 									Keywords:    []string{"animation", "transition", "smooth", "动画", "过渡"},
-									Control: ui.Switch{
-										TestID:  "settings-perf-transitions",
-										Checked: func() bool { return host.prefs.Get().EnableTransitions },
-										OnChange: func(v bool) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) {
-												p.EnableTransitions = v
-												p.PerfProfile = detectPerfProfile(*p)
-											})
-										},
-									},
+									Control: appSwitch("settings-perf-transitions", func() bool { return host.prefs.Get().EnableTransitions }, func(v bool) {
+										updateSettingsPrefs(host, ws, func(p *Prefs) {
+											p.EnableTransitions = v
+											p.PerfProfile = detectPerfProfile(*p)
+										})
+									}),
 								},
 							},
 						},
@@ -462,37 +401,29 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-release-pixels",
 									Title:       tr.T("settings.perfReleasePixels.title"),
 									Description: tr.T("settings.perfReleasePixels.description"),
-									Control: ui.Switch{
-										TestID:  "settings-perf-release-pixels",
-										Checked: func() bool { return host.prefs.Get().PerfReleasePixels },
-										OnChange: func(v bool) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) {
-												p.PerfReleasePixels = v
-												p.PerfProfile = detectPerfProfile(*p)
-											})
-										},
-									},
+									Control: appSwitch("settings-perf-release-pixels", func() bool { return host.prefs.Get().PerfReleasePixels }, func(v bool) {
+										updateSettingsPrefs(host, ws, func(p *Prefs) {
+											p.PerfReleasePixels = v
+											p.PerfProfile = detectPerfProfile(*p)
+										})
+									}),
 								},
 								{
 									ID:          "perf-idle-cache-trim",
 									Title:       tr.T("settings.perfIdleCacheTrim.title"),
 									Description: tr.T("settings.perfIdleCacheTrim.description"),
-									Control: ui.Switch{
-										TestID:  "settings-perf-idle-cache-trim",
-										Checked: func() bool { return host.prefs.Get().PerfIdleCacheTrim },
-										OnChange: func(v bool) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) {
-												p.PerfIdleCacheTrim = v
-												p.PerfProfile = detectPerfProfile(*p)
-											})
-										},
-									},
+									Control: appSwitch("settings-perf-idle-cache-trim", func() bool { return host.prefs.Get().PerfIdleCacheTrim }, func(v bool) {
+										updateSettingsPrefs(host, ws, func(p *Prefs) {
+											p.PerfIdleCacheTrim = v
+											p.PerfProfile = detectPerfProfile(*p)
+										})
+									}),
 								},
 								{
 									ID:          "perf-idle-thumb-keep",
 									Title:       tr.T("settings.perfIdleThumbKeep.title"),
 									Description: tr.T("settings.perfIdleThumbKeep.description"),
-									Control: ui.Select[int]{
+									Control: appSelect(selectSpec[int]{
 										TestID: "settings-perf-idle-thumb-keep",
 										Value:  func() int { return host.prefs.Get().PerfIdleThumbKeep },
 										Options: []ui.Option[int]{
@@ -507,13 +438,13 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 												p.PerfProfile = detectPerfProfile(*p)
 											})
 										},
-									},
+									}),
 								},
 								{
 									ID:          "perf-thumb-cache-mb",
 									Title:       tr.T("settings.perfThumbCacheLimit.title"),
 									Description: tr.T("settings.perfThumbCacheLimit.description"),
-									Control: ui.Select[int]{
+									Control: appSelect(selectSpec[int]{
 										TestID: "settings-perf-thumb-cache-mb",
 										Value:  func() int { return host.prefs.Get().PerfThumbCacheMB },
 										Options: []ui.Option[int]{
@@ -528,28 +459,24 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 												p.PerfProfile = detectPerfProfile(*p)
 											})
 										},
-									},
+									}),
 								},
 								{
 									ID:          "perf-memory-reclaim",
 									Title:       tr.T("settings.perfMemoryReclaim.title"),
 									Description: tr.T("settings.perfMemoryReclaim.description"),
-									Control: ui.Switch{
-										TestID:  "settings-perf-memory-reclaim",
-										Checked: func() bool { return host.prefs.Get().PerfMemoryReclaim },
-										OnChange: func(v bool) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) {
-												p.PerfMemoryReclaim = v
-												p.PerfProfile = detectPerfProfile(*p)
-											})
-										},
-									},
+									Control: appSwitch("settings-perf-memory-reclaim", func() bool { return host.prefs.Get().PerfMemoryReclaim }, func(v bool) {
+										updateSettingsPrefs(host, ws, func(p *Prefs) {
+											p.PerfMemoryReclaim = v
+											p.PerfProfile = detectPerfProfile(*p)
+										})
+									}),
 								},
 								{
 									ID:          "perf-memory-limit-mb",
 									Title:       tr.T("settings.perfMemoryLimit.title"),
 									Description: tr.T("settings.perfMemoryLimit.description"),
-									Control: ui.Select[int]{
+									Control: appSelect(selectSpec[int]{
 										TestID: "settings-perf-memory-limit-mb",
 										Value:  func() int { return host.prefs.Get().PerfMemoryLimitMB },
 										Options: []ui.Option[int]{
@@ -565,7 +492,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 												p.PerfProfile = detectPerfProfile(*p)
 											})
 										},
-									},
+									}),
 								},
 							},
 						},
@@ -586,29 +513,15 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 							ID:    "plugin-list",
 							Title: tr.T("settings.plugins.title"),
 							Actions: []nsgocore.Node{
-								ui.Button{
-									TestID:  "settings-open-plugins",
-									Text:    tr.T("settings.plugins.openFolder"),
-									Icon:    lucide.FolderOpen,
-									Variant: ui.ButtonOutline,
-									Size:    ui.SizeSmall,
-									OnPress: func() { _ = svc.OpenPluginsFolder() },
-								},
-								ui.Button{
-									TestID:  "settings-rescan-plugins",
-									Text:    tr.T("settings.plugins.refresh"),
-									Icon:    lucide.RefreshCw,
-									Variant: ui.ButtonGhost,
-									Size:    ui.SizeSmall,
-									OnPress: func() {
-										if host != nil && host.pluginHost != nil {
-											host.pluginHost.Scan()
-										}
-										if list, err := svc.ScanLocalPlugins(); err == nil {
-											pluginsSig.Set(list)
-										}
-									},
-								},
+								smallButton(ui.ButtonOutline, "settings-open-plugins", tr.T("settings.plugins.openFolder"), lucide.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
+								smallButton(ui.ButtonGhost, "settings-rescan-plugins", tr.T("settings.plugins.refresh"), lucide.RefreshCw, func() {
+									if host != nil && host.pluginHost != nil {
+										host.pluginHost.Scan()
+									}
+									if list, err := svc.ScanLocalPlugins(); err == nil {
+										pluginsSig.Set(list)
+									}
+								}),
 							},
 							Items: []ui.SettingsItem{
 								{
@@ -649,19 +562,16 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 															ui.Text(p.Description, 11, ui.Regular, colors.Muted),
 														},
 													},
-													ui.Badge{Text: badgeText, Variant: badgeVariant},
-													ui.Switch{
-														Checked: func() bool { return p.Enabled },
-														OnChange: func(v bool) {
-															_ = svc.SetPluginEnabled(p.ID, v)
-															if host != nil && host.pluginHost != nil {
-																host.pluginHost.SetEnabled(p.ID, v)
-															}
-															if next, err := svc.ListInstalledPlugins(); err == nil {
-																pluginsSig.Set(next)
-															}
-														},
-													},
+													appBadge(badgeText, badgeVariant),
+													appSwitch("", func() bool { return p.Enabled }, func(v bool) {
+														_ = svc.SetPluginEnabled(p.ID, v)
+														if host != nil && host.pluginHost != nil {
+															host.pluginHost.SetEnabled(p.ID, v)
+														}
+														if next, err := svc.ListInstalledPlugins(); err == nil {
+															pluginsSig.Set(next)
+														}
+													}),
 												},
 											})
 										}
@@ -682,37 +592,19 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 							Title: tr.T("settings.data.title"),
 							Items: []ui.SettingsItem{
 								{
-									ID:    "open-user-data",
-									Title: tr.T("settings.data.appDataFolderTitle"),
-									Control: ui.Button{
-										TestID:  "settings-open-userdata",
-										Text:    tr.T("settings.data.openAppDataFolder"),
-										Icon:    lucide.FolderOpen,
-										Variant: ui.ButtonOutline,
-										OnPress: func() { _ = svc.OpenUserDataFolder() },
-									},
+									ID:      "open-user-data",
+									Title:   tr.T("settings.data.appDataFolderTitle"),
+									Control: outlineButton("settings-open-userdata", tr.T("settings.data.openAppDataFolder"), lucide.FolderOpen, func() { _ = svc.OpenUserDataFolder() }),
 								},
 								{
-									ID:    "open-plugins-data",
-									Title: tr.T("settings.data.pluginsFolderTitle"),
-									Control: ui.Button{
-										TestID:  "settings-open-plugins-data",
-										Text:    tr.T("settings.data.openPluginsFolder"),
-										Icon:    lucide.FolderOpen,
-										Variant: ui.ButtonOutline,
-										OnPress: func() { _ = svc.OpenPluginsFolder() },
-									},
+									ID:      "open-plugins-data",
+									Title:   tr.T("settings.data.pluginsFolderTitle"),
+									Control: outlineButton("settings-open-plugins-data", tr.T("settings.data.openPluginsFolder"), lucide.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
 								},
 								{
-									ID:    "open-logs-window",
-									Title: tr.T("logs.title"),
-									Control: ui.Button{
-										TestID:  "settings-open-logs",
-										Text:    tr.T("settings.storage.open"),
-										Icon:    lucide.Terminal,
-										Variant: ui.ButtonOutline,
-										OnPress: func() { _ = svc.OpenLogsWindow() },
-									},
+									ID:      "open-logs-window",
+									Title:   tr.T("logs.title"),
+									Control: outlineButton("settings-open-logs", tr.T("settings.storage.open"), lucide.Terminal, func() { _ = svc.OpenLogsWindow() }),
 								},
 							},
 						},
@@ -782,19 +674,13 @@ func renderShortcutRecorderDialog(
 		closeDialog()
 	}
 
-	return ui.Dialog{
+	return appDialog(cx, host, ws, dialogSpec{
 		TestID: "shortcut-recorder-dialog",
 		Open:   func() bool { return editID.Get() != "" },
 		OnOpenChange: func(v bool, _ base.Reason) {
 			if !v {
 				closeDialog()
 			}
-		},
-		StyleFunc: func() nsgocore.Style {
-			if liquidGlassEnabled(cx, host, ws) {
-				return glassPopoverStyle(cx, 16)
-			}
-			return nsgocore.Style{}
 		},
 		Title: tr.T("settings.shortcuts.editTitle"),
 		Children: []nsgocore.Node{
@@ -855,26 +741,17 @@ func renderShortcutRecorderDialog(
 			},
 		},
 		Footer: []nsgocore.Node{
-			ui.Button{
-				TestID:  "shortcut-unset",
-				Text:    tr.T("settings.shortcuts.unsetAction"),
-				Variant: ui.ButtonOutline,
-				OnPress: func() { saveBinding("") },
-			},
-			ui.Button{
-				Text:    tr.T("common.cancel"),
-				Variant: ui.ButtonOutline,
-				OnPress: closeDialog,
-			},
-			ui.Button{
+			outlineButton("shortcut-unset", tr.T("settings.shortcuts.unsetAction"), nil, func() { saveBinding("") }),
+			outlineButton("", tr.T("common.cancel"), nil, closeDialog),
+			appButton(buttonSpec{
 				TestID:   "shortcut-save",
 				Text:     tr.T("common.save"),
 				Variant:  ui.ButtonPrimary,
 				Disabled: func() bool { return draftAccel.Get() == "" || conflictID.Get() != "" },
 				OnPress:  func() { saveBinding(draftAccel.Get()) },
-			},
+			}),
 		},
-	}
+	})
 }
 
 func buildShortcutSettingsGroups(
@@ -899,20 +776,14 @@ func buildShortcutSettingsGroups(
 					disp = tr.T("settings.shortcuts.unset")
 				}
 				if d.Fixed {
-					return ui.Badge{Text: disp, Variant: ui.BadgeNeutral}
+					return appBadge(disp, ui.BadgeNeutral)
 				}
-				return ui.Button{
-					TestID:  "shortcut-edit-" + d.ID,
-					Text:    disp,
-					Variant: ui.ButtonOutline,
-					Size:    ui.SizeSmall,
-					OnPress: func() {
-						curAccel := shortcutsSig.Get().Accelerator(d.ID)
-						draftAccel.Set(curAccel)
-						conflictID.Set("")
-						editID.Set(d.ID)
-					},
-				}
+				return smallButton(ui.ButtonOutline, "shortcut-edit-"+d.ID, disp, nil, func() {
+					curAccel := shortcutsSig.Get().Accelerator(d.ID)
+					draftAccel.Set(curAccel)
+					conflictID.Set("")
+					editID.Set(d.ID)
+				})
 			})
 			items = append(items, ui.SettingsItem{
 				ID:      "shortcut-" + d.ID,
@@ -924,19 +795,13 @@ func buildShortcutSettingsGroups(
 		var actions []nsgocore.Node
 		if i == 0 {
 			actions = []nsgocore.Node{
-				ui.Button{
-					TestID:  "settings-shortcuts-reset",
-					Text:    tr.T("settings.shortcutsReset"),
-					Variant: ui.ButtonOutline,
-					Size:    ui.SizeSmall,
-					OnPress: func() {
-						def := core.DefaultShortcutSettings()
-						if svc != nil {
-							_ = svc.SetShortcutSettings(def)
-						}
-						shortcutsSig.Set(def)
-					},
-				},
+				smallButton(ui.ButtonOutline, "settings-shortcuts-reset", tr.T("settings.shortcutsReset"), nil, func() {
+					def := core.DefaultShortcutSettings()
+					if svc != nil {
+						_ = svc.SetShortcutSettings(def)
+					}
+					shortcutsSig.Set(def)
+				}),
 			}
 		}
 
@@ -966,9 +831,7 @@ func shortcutLabel(tr *i18n.Bundle, id string) string {
 // LogsView displays a live-updating, searchable, virtualized diagnostic log list.
 func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
-		host.BindScope(cx)
-		host.ApplyThemeToScope(cx)
-		cx.Effect(func() { host.ApplyThemeToScope(cx) })
+		bindHostTheme(cx, host)
 
 		entriesSig := nsgocore.NewSignalFunc(cx, core.GetLogsSnapshot(), nil)
 		filterSig := nsgocore.NewSignal(cx, "")
@@ -1005,11 +868,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 			return out
 		}, nil)
 
-		return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-			if host != nil && host.langVer != nil {
-				_ = host.langVer.Get()
-			}
-			tr := host.Translator()
+		return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 			colors := ui.ColorsOf(cx)
 
 			return nsgocore.View{
@@ -1017,27 +876,24 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 				Style:     ui.FillRest,
 				StyleFunc: ui.Filled(colors.Background),
 				Children: []nsgocore.Node{
-					nsgocore.View{
+					surfaceBox(cx, surfaceBoxSpec{
 						Style: nsgocore.Style{
 							Direction:      nsgocore.Row,
 							AlignItems:     nsgocore.AlignCenter,
 							JustifyContent: nsgocore.JustifySpaceBetween,
 							Padding:        nsgocore.Symmetric(10, 12),
-							BorderWidth:    1,
 							Gap:            8,
 						},
-						StyleFunc: func() nsgocore.Style {
-							return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
-						},
 						Children: []nsgocore.Node{
-							ui.Input{
+							appInput(inputSpec{
 								TestID:      "logs-search",
 								Placeholder: tr.T("logs.searchPlaceholder"),
 								Value:       filterSig.Get,
 								OnChange:    filterSig.Set,
-								Style:       nsgocore.Style{Width: nsgocore.Pt(260), FlexShrink: 1},
-							},
-							ui.Select[string]{
+								Width:       260,
+								FlexShrink:  1,
+							}),
+							appSelect(selectSpec[string]{
 								TestID: "logs-level",
 								Value:  levelSig.Get,
 								Options: []ui.Option[string]{
@@ -1048,50 +904,31 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 									{Value: "perf", Label: tr.T("logs.levels.perf")},
 								},
 								OnChange: levelSig.Set,
-								Style:    nsgocore.Style{Width: nsgocore.Pt(110)},
-							},
+								Width:    110,
+							}),
 							nsgocore.View{
 								Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
 								Children: []nsgocore.Node{
-									ui.Button{
-										TestID:  "logs-refresh",
-										Text:    tr.T("logs.refresh"),
-										Icon:    lucide.RefreshCw,
-										Variant: ui.ButtonOutline,
-										Size:    ui.SizeSmall,
-										OnPress: func() { entriesSig.Set(core.GetLogsSnapshot()) },
-									},
-									ui.Button{
-										TestID:  "logs-clear",
-										Text:    tr.T("logs.clear"),
-										Icon:    lucide.Trash,
-										Variant: ui.ButtonOutline,
-										Size:    ui.SizeSmall,
-										OnPress: func() {
-											if svc != nil {
-												_ = svc.ClearLogs()
-											} else {
-												core.ClearLogsBuffer()
-											}
-											entriesSig.Set(core.GetLogsSnapshot())
-										},
-									},
-									ui.Button{
-										TestID:  "logs-reveal",
-										Text:    tr.T("logs.revealFile"),
-										Icon:    lucide.FolderOpen,
-										Variant: ui.ButtonGhost,
-										Size:    ui.SizeSmall,
-										OnPress: func() {
-											if svc != nil {
-												_ = svc.RevealLogFile()
-											}
-										},
-									},
+									smallButton(ui.ButtonOutline, "logs-refresh", tr.T("logs.refresh"), lucide.RefreshCw, func() {
+										entriesSig.Set(core.GetLogsSnapshot())
+									}),
+									smallButton(ui.ButtonOutline, "logs-clear", tr.T("logs.clear"), lucide.Trash, func() {
+										if svc != nil {
+											_ = svc.ClearLogs()
+										} else {
+											core.ClearLogsBuffer()
+										}
+										entriesSig.Set(core.GetLogsSnapshot())
+									}),
+									smallButton(ui.ButtonGhost, "logs-reveal", tr.T("logs.revealFile"), lucide.FolderOpen, func() {
+										if svc != nil {
+											_ = svc.RevealLogFile()
+										}
+									}),
 								},
 							},
 						},
-					},
+					}),
 					nsgocore.List{
 						TestID:        "logs-list",
 						Style:         ui.FillRest.Merge(nsgocore.Style{Padding: nsgocore.All(10)}),
@@ -1123,22 +960,18 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 								case "info":
 									badgeVariant = ui.BadgeAccent
 								}
-								return nsgocore.View{
+								return surfaceBox(cx, surfaceBoxSpec{
 									TestID: fmt.Sprintf("log-row-%d", e.ID),
 									Style: nsgocore.Style{
 										Padding:      nsgocore.Symmetric(8, 10),
 										CornerRadius: 8,
-										BorderWidth:  1,
 										Gap:          4,
-									},
-									StyleFunc: func() nsgocore.Style {
-										return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
 									},
 									Children: []nsgocore.Node{
 										nsgocore.View{
 											Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 											Children: []nsgocore.Node{
-												ui.Badge{Text: strings.ToUpper(e.Level), Variant: badgeVariant},
+												appBadge(strings.ToUpper(e.Level), badgeVariant),
 												ui.Text(e.Category, 11, ui.Semibold, colors.Accent),
 												ui.Text(e.Timestamp, 11, ui.Regular, colors.Muted),
 											},
@@ -1151,7 +984,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 											},
 										},
 									},
-								}
+								})
 							})
 						},
 					},
@@ -1164,16 +997,10 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 // AboutView renders a concise About Bowerbird dialog window.
 func AboutView(host *Host) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
-		host.BindScope(cx)
-		host.ApplyThemeToScope(cx)
-		cx.Effect(func() { host.ApplyThemeToScope(cx) })
+		bindHostTheme(cx, host)
 
-		return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-			if host != nil && host.langVer != nil {
-				_ = host.langVer.Get()
-			}
+		return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 			colors := ui.ColorsOf(cx)
-			tr := host.Translator()
 			return nsgocore.View{
 				TestID: "about-view",
 				Style: nsgocore.Style{
@@ -1188,12 +1015,7 @@ func AboutView(host *Host) func(cx *nsgocore.Scope) nsgocore.Node {
 					ui.Icon(lucide.Sparkles, 32, colors.Accent),
 					ui.Text("Bowerbird", 20, ui.Bold, colors.Text),
 					ui.Text(tr.T("settings.aboutText"), 13, ui.Regular, colors.Muted),
-					ui.Button{
-						TestID:  "about-close",
-						Text:    tr.T("common.close"),
-						Variant: ui.ButtonOutline,
-						OnPress: func() { host.CloseWindow("about") },
-					},
+					outlineButton("about-close", tr.T("common.close"), nil, func() { host.CloseWindow("about") }),
 				},
 			}
 		})

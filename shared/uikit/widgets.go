@@ -101,8 +101,9 @@ func ColorSwatchBar(cx *core.Scope, colorsHex []string, selectedHex func() strin
 	}
 }
 
-// TagChip renders a tag capsule with optional selection toggle and remove button.
-func TagChip(cx *core.Scope, label string, active func() bool, onPress func(), onRemove func(), testID string) core.Node {
+// Chip renders a capsule pill with an optional leading icon, active highlight,
+// press handler, and remove button.
+func Chip(cx *core.Scope, icon func() *core.SVG, label string, active func() bool, onPress func(), onRemove func(), testID string) core.Node {
 	colors := ui.ColorsOf(cx)
 	isActive := func() bool { return active != nil && active() }
 
@@ -118,17 +119,18 @@ func TagChip(cx *core.Scope, label string, active func() bool, onPress func(), o
 		press = func(core.PressEvent) { onPress() }
 	}
 
-	children := []core.Node{
-		ui.Icon(lucide.Tag, 11, fg),
-		core.Text{
-			Content:  label,
-			MaxLines: 1,
-			Style:    core.Style{FontSize: 12, FontWeight: ui.Medium},
-			StyleFunc: func() core.Style {
-				return core.Style{Color: fg()}
-			},
-		},
+	children := make([]core.Node, 0, 3)
+	if icon != nil {
+		children = append(children, ui.Icon(icon, 11, fg))
 	}
+	children = append(children, core.Text{
+		Content:  label,
+		MaxLines: 1,
+		Style:    core.Style{FontSize: 12, FontWeight: ui.Medium},
+		StyleFunc: func() core.Style {
+			return core.Style{Color: fg()}
+		},
+	})
 
 	if onRemove != nil {
 		removeID := ""
@@ -155,13 +157,13 @@ func TagChip(cx *core.Scope, label string, active func() bool, onPress func(), o
 		Label:   label,
 		OnPress: press,
 		Style: core.Style{
-			Direction:      core.Row,
-			AlignItems:     core.AlignCenter,
-			Gap:            5,
-			Padding:        core.Symmetric(3, 8),
-			CornerRadius:   999,
-			BorderWidth:    1,
-			BorderCurve:    core.BorderCurveContinuous,
+			Direction:    core.Row,
+			AlignItems:   core.AlignCenter,
+			Gap:          5,
+			Padding:      core.Symmetric(3, 8),
+			CornerRadius: 999,
+			BorderWidth:  1,
+			BorderCurve:  core.BorderCurveContinuous,
 		},
 		StyleFunc: func() core.Style {
 			if isActive() {
@@ -178,6 +180,16 @@ func TagChip(cx *core.Scope, label string, active func() bool, onPress func(), o
 		},
 		Children: children,
 	}
+}
+
+// TagChip renders a tag capsule with optional selection toggle and remove button.
+func TagChip(cx *core.Scope, label string, active func() bool, onPress func(), onRemove func(), testID string) core.Node {
+	return Chip(cx, lucide.Tag, label, active, onPress, onRemove, testID)
+}
+
+// FolderChip renders a folder capsule with optional selection toggle and remove button.
+func FolderChip(cx *core.Scope, label string, active func() bool, onPress func(), onRemove func(), testID string) core.Node {
+	return Chip(cx, lucide.Folder, label, active, onPress, onRemove, testID)
 }
 
 // EmptyState renders a centred placeholder card with an icon, title, subtitle

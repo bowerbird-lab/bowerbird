@@ -92,6 +92,7 @@ func TestWidgets_RenderAndInteract(t *testing.T) {
 		selectedHex  *core.Signal[string]
 		tagPressed   *core.Signal[bool]
 		removedTag   *core.Signal[bool]
+		folderHit    *core.Signal[bool]
 		emptyClicked *core.Signal[bool]
 	)
 	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
@@ -101,6 +102,7 @@ func TestWidgets_RenderAndInteract(t *testing.T) {
 		selectedHex = core.NewSignal(cx, "")
 		tagPressed = core.NewSignal(cx, false)
 		removedTag = core.NewSignal(cx, false)
+		folderHit = core.NewSignal(cx, false)
 		emptyClicked = core.NewSignal(cx, false)
 
 		return core.View{
@@ -110,6 +112,7 @@ func TestWidgets_RenderAndInteract(t *testing.T) {
 				RatingStars(cx, rating.Get, rating.Set, 5, "test-rating"),
 				ColorSwatchBar(cx, []string{"#ef4444", "#3b82f6"}, selectedHex.Get, selectedHex.Set, "test-swatches"),
 				TagChip(cx, "illustration", tagPressed.Get, func() { tagPressed.Set(!tagPressed.Get()) }, func() { removedTag.Set(true) }, "test-tag"),
+				FolderChip(cx, "Design", folderHit.Get, func() { folderHit.Set(true) }, nil, "test-folder"),
 				EmptyState(cx, lucide.Inbox, "Nothing here", "Import files to start", "Import", func() { emptyClicked.Set(true) }, "test-empty"),
 			},
 		}
@@ -136,6 +139,11 @@ func TestWidgets_RenderAndInteract(t *testing.T) {
 	app.Press("test-tag-remove")
 	if !removedTag.Get() {
 		t.Fatal("expected tag chip remove callback to fire")
+	}
+
+	app.Press("test-folder")
+	if !folderHit.Get() {
+		t.Fatal("expected folder chip press to fire")
 	}
 
 	app.Press("test-empty-action")

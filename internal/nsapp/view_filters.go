@@ -28,11 +28,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 	return nsgocore.Show{
 		When: func() bool { return ws.nav.Get() != NavTags },
 		Then: func(cx *nsgocore.Scope) nsgocore.Node {
-			return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-				if host != nil && host.langVer != nil {
-					_ = host.langVer.Get()
-				}
-				tr := host.Translator()
+			return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				colors := ui.ColorsOf(cx)
 				curNav := ws.nav.Get()
 				pinnedFilters := pinnedMemo.Get()
@@ -42,16 +38,10 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 				_ = ws.folders.Get()
 				st := ws.stats.Get()
 
-				pillStyle := nsgocore.Style{
-					Width:    nsgocore.Pt(132),
-					Height:   nsgocore.Pt(28),
-					FontSize: 12,
-				}
-
 				children := make([]nsgocore.Node, 0, 12)
 
 				// Sort dropdown
-				children = append(children, ui.Select[string]{
+				children = append(children, filterSelect(selectSpec[string]{
 					TestID: "filter-sort",
 					Label:  tr.T("header.newest"),
 					Value:  func() string { return curSort },
@@ -64,19 +54,16 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 					OnChange: func(v string) {
 						ws.SavePrefs(func(p *Prefs) { p.SortOrder = v })
 					},
-					Style: pillStyle,
-				})
+				}))
 
 				// Include subfolders toggle when browsing a folder
 				if curNav == NavFolder {
-					children = append(children, ui.Checkbox{
-						TestID:  "filter-include-subs",
-						Text:    tr.T("workspace.includeSubfolders"),
-						Checked: func() bool { return ws.prefs.Get().IncludeSubs },
-						OnChange: func(v bool) {
-							ws.SavePrefs(func(p *Prefs) { p.IncludeSubs = v })
-						},
-					})
+					children = append(children, appCheckbox(
+						"filter-include-subs",
+						tr.T("workspace.includeSubfolders"),
+						func() bool { return ws.prefs.Get().IncludeSubs },
+						func(v bool) { ws.SavePrefs(func(p *Prefs) { p.IncludeSubs = v }) },
+					))
 				}
 
 				// Visible pinned / active filter facets
@@ -85,7 +72,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 					switch crit {
 					case applogic.FilterType:
 						curVal := firstOrEmpty(curFilters.Types)
-						children = append(children, ui.Select[string]{
+						children = append(children, filterSelect(selectSpec[string]{
 							TestID:      "filter-type",
 							Label:       tr.T("filters.type"),
 							Placeholder: tr.T("filters.type"),
@@ -102,8 +89,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 									f.SetSingleValue(applogic.FilterType, v)
 								})
 							},
-							Style: pillStyle,
-						})
+						}))
 
 					case applogic.FilterColor:
 						children = append(children, renderColorFilterPopover(cx, host, ws, tr, colorOpen, curFilters, st))
@@ -118,7 +104,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 						for _, fOpt := range folderIdx.Options {
 							opts = append(opts, ui.Option[string]{Value: fOpt.ID, Label: fOpt.Name})
 						}
-						children = append(children, ui.Select[string]{
+						children = append(children, filterSelect(selectSpec[string]{
 							TestID:            "filter-folder",
 							Label:             tr.T("filters.folder"),
 							Placeholder:       tr.T("filters.folder"),
@@ -127,17 +113,17 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 							Empty:             tr.T("contextMenu.noResults"),
 							Value:             func() string { return curVal },
 							Options:           opts,
+							Width:             156,
 							OnChange: func(v string) {
 								ws.SetFilters(func(f *applogic.Filters) {
 									f.SetSingleValue(applogic.FilterFolder, v)
 								})
 							},
-							Style: pillStyle.Merge(nsgocore.Style{Width: nsgocore.Pt(156)}),
-						})
+						}))
 
 					case applogic.FilterOrientation:
 						curVal := firstOrEmpty(curFilters.Orientations)
-						children = append(children, ui.Select[string]{
+						children = append(children, filterSelect(selectSpec[string]{
 							TestID:      "filter-orientation",
 							Label:       tr.T("filters.orientation"),
 							Placeholder: tr.T("filters.orientation"),
@@ -153,12 +139,11 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 									f.SetSingleValue(applogic.FilterOrientation, v)
 								})
 							},
-							Style: pillStyle,
-						})
+						}))
 
 					case applogic.FilterSize:
 						curVal := firstOrEmpty(curFilters.Sizes)
-						children = append(children, ui.Select[string]{
+						children = append(children, filterSelect(selectSpec[string]{
 							TestID:      "filter-size",
 							Label:       tr.T("filters.size"),
 							Placeholder: tr.T("filters.size"),
@@ -174,12 +159,11 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 									f.SetSingleValue(applogic.FilterSize, v)
 								})
 							},
-							Style: pillStyle,
-						})
+						}))
 
 					case applogic.FilterURL:
 						curVal := presenceValue(curFilters, "url")
-						children = append(children, ui.Select[string]{
+						children = append(children, filterSelect(selectSpec[string]{
 							TestID:      "filter-url",
 							Label:       tr.T("filters.url"),
 							Placeholder: tr.T("filters.url"),
@@ -194,12 +178,11 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 									f.SetPresence("url", v)
 								})
 							},
-							Style: pillStyle,
-						})
+						}))
 
 					case applogic.FilterNotes:
 						curVal := presenceValue(curFilters, "note")
-						children = append(children, ui.Select[string]{
+						children = append(children, filterSelect(selectSpec[string]{
 							TestID:      "filter-notes",
 							Label:       tr.T("filters.notes"),
 							Placeholder: tr.T("filters.notes"),
@@ -214,8 +197,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 									f.SetPresence("note", v)
 								})
 							},
-							Style: pillStyle,
-						})
+						}))
 
 					case applogic.FilterRating:
 						curVal := ""
@@ -224,7 +206,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 						} else if len(curFilters.Ratings) > 0 {
 							curVal = fmt.Sprintf("%d", curFilters.Ratings[0])
 						}
-						children = append(children, ui.Select[string]{
+						children = append(children, filterSelect(selectSpec[string]{
 							TestID:      "filter-rating",
 							Label:       tr.T("filters.rating"),
 							Placeholder: tr.T("filters.rating"),
@@ -251,8 +233,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 									}
 								})
 							},
-							Style: pillStyle,
-						})
+						}))
 					}
 				}
 
@@ -261,17 +242,10 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 				// Reset all active filters / query button
 				if applogic.HasActiveFilters(curFilters) || strings.TrimSpace(ws.searchQuery.Get()) != "" {
-					children = append(children, ui.Button{
-						TestID:  "filter-reset",
-						Text:    tr.T("filters.clearAll"),
-						Icon:    lucide.X,
-						Variant: ui.ButtonGhost,
-						Size:    ui.SizeSmall,
-						OnPress: ws.ClearFilters,
-					})
+					children = append(children, smallButton(ui.ButtonGhost, "filter-reset", tr.T("filters.clearAll"), lucide.X, ws.ClearFilters))
 				}
 
-				return nsgocore.View{
+				return chromeBar(cx, host, ws, chromeBarSpec{
 					TestID: "filter-bar",
 					Style: nsgocore.Style{
 						Direction:  nsgocore.Row,
@@ -280,21 +254,12 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 						Gap:        6,
 						Padding:    nsgocore.Edges{Left: 12, Right: 12, Top: 6, Bottom: 6},
 					},
-					StyleFunc: func() nsgocore.Style {
-						if liquidGlassEnabled(cx, host, ws) {
-							return glassPanelStyle(cx, 12).Merge(nsgocore.Style{
-								Margin:      nsgocore.Edges{Left: 10, Right: 10, Top: 4, Bottom: 4},
-								BorderColor: nsgocore.Transparent,
-							})
-						}
-						return nsgocore.Style{
-							Background:  colors.Background(),
-							Borders:     nsgocore.Edges{Bottom: 1},
-							BorderColor: colors.Border(),
-						}
-					},
-					Children: children,
-				}
+					GlassRadius:   12,
+					GlassMargin:   nsgocore.Edges{Left: 10, Right: 10, Top: 4, Bottom: 4},
+					StandardBg:    colors.Background,
+					StandardEdges: nsgocore.Edges{Bottom: 1},
+					Children:      children,
+				})
 			})
 		},
 	}
@@ -338,44 +303,30 @@ func renderColorFilterPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 		}, "filter-color-swatches"),
 	}
 	if selectedColor != "" {
-		popChildren = append(popChildren, ui.Button{
-			TestID:  "filter-color-clear",
-			Text:    tr.T("filters.allColors"),
-			Variant: ui.ButtonGhost,
-			Size:    ui.SizeSmall,
-			Style:   nsgocore.Style{Width: nsgocore.Pct(100)},
+		popChildren = append(popChildren, appButton(buttonSpec{
+			TestID:    "filter-color-clear",
+			Text:      tr.T("filters.allColors"),
+			Variant:   ui.ButtonGhost,
+			Size:      ui.SizeSmall,
+			FullWidth: true,
 			OnPress: func() {
 				open.Set(false)
 				ws.SetFilters(func(f *applogic.Filters) {
 					f.SetSingleValue(applogic.FilterColor, "")
 				})
 			},
-		})
+		}))
 	}
 
-	var popStyle nsgocore.Style
-	if liquidGlassEnabled(cx, host, ws) {
-		popStyle = glassPopoverStyle(cx, 14)
-	}
-	return ui.Popover{
+	return appPopover(cx, host, ws, popoverSpec{
 		TestID:       "filter-color",
 		Open:         open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
-		Style:        popStyle,
-		Trigger: ui.Button{
-			TestID:  "filter-color-btn",
-			Text:    label,
-			Icon:    lucide.Palette,
-			Variant: variant,
-			Size:    ui.SizeSmall,
-		},
-		Children: []nsgocore.Node{
-			nsgocore.View{
-				Style:    nsgocore.Style{Width: nsgocore.Pt(220), Gap: 8},
-				Children: popChildren,
-			},
-		},
-	}
+		Trigger:      smallButton(variant, "filter-color-btn", label, lucide.Palette, nil),
+		Width:        220,
+		Gap:          8,
+		Children:     popChildren,
+	})
 }
 
 func renderManageFiltersPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, open *nsgocore.Signal[bool]) nsgocore.Node {
@@ -393,42 +344,26 @@ func renderManageFiltersPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 	rows = append(rows, ui.Text(tr.T("filters.manageFilters"), 12, ui.Semibold, ui.ColorsOf(cx).Text))
 	for _, crit := range applogic.AllFilterCriteria {
 		c := crit
-		rows = append(rows, ui.Checkbox{
-			TestID: "filter-pin-" + c,
-			Text:   labels[c],
-			Checked: func() bool {
-				return slices.Contains(ws.prefs.Get().PinnedFilters, c)
-			},
-			OnChange: func(bool) {
+		rows = append(rows, appCheckbox(
+			"filter-pin-"+c,
+			labels[c],
+			func() bool { return slices.Contains(ws.prefs.Get().PinnedFilters, c) },
+			func(bool) {
 				ws.SavePrefs(func(p *Prefs) {
 					p.PinnedFilters = applogic.TogglePinnedFilter(p.PinnedFilters, c)
 				})
 			},
-		})
+		))
 	}
-	var popStyle nsgocore.Style
-	if liquidGlassEnabled(cx, host, ws) {
-		popStyle = glassPopoverStyle(cx, 14)
-	}
-	return ui.Popover{
+	return appPopover(cx, host, ws, popoverSpec{
 		TestID:       "filter-manage",
 		Open:         open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
-		Style:        popStyle,
-		Trigger: ui.Button{
-			TestID:  "filter-manage-btn",
-			Text:    tr.T("filters.manageFilters"),
-			Icon:    lucide.SlidersHorizontal,
-			Variant: ui.ButtonGhost,
-			Size:    ui.SizeSmall,
-		},
-		Children: []nsgocore.Node{
-			nsgocore.View{
-				Style:    nsgocore.Style{Width: nsgocore.Pt(190), Gap: 6},
-				Children: rows,
-			},
-		},
-	}
+		Trigger:      smallButton(ui.ButtonGhost, "filter-manage-btn", tr.T("filters.manageFilters"), lucide.SlidersHorizontal, nil),
+		Width:        190,
+		Gap:          6,
+		Children:     rows,
+	})
 }
 
 func firstOrEmpty(list []string) string {

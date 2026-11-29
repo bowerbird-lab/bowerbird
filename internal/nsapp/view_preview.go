@@ -46,12 +46,8 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		},
 		StyleFunc: ui.Filled(colors.Background),
 		Children: []nsgocore.Node{
-			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-				if host != nil && host.langVer != nil {
-					_ = host.langVer.Get()
-				}
+			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				_ = ws.pageTick.Get()
-				tr := host.Translator()
 				items := ws.items.Get()
 				idx := ws.previewIndex.Get()
 				if len(items) == 0 || idx < 0 || idx >= len(items) {
@@ -158,93 +154,47 @@ func previewSupportsZoom(host *Host, item core.Item, kind string) bool {
 func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, item core.Item, idx, total int, kind string) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	actions := []nsgocore.Node{
-		ui.IconButton{
-			TestID:  "preview-prev",
-			Icon:    lucide.ChevronLeft,
-			Label:   tr.T("preview.previous"),
-			Variant: ui.IconButtonGhost,
-			OnPress: func() { ws.StepPreview(-1) },
-		},
+		ghostIconButton("preview-prev", lucide.ChevronLeft, tr.T("preview.previous"), 0, func() { ws.StepPreview(-1) }),
 		ui.Text(fmt.Sprintf("%d / %d", idx+1, total), 12, ui.Medium, colors.Muted),
-		ui.IconButton{
-			TestID:  "preview-next",
-			Icon:    lucide.ChevronRight,
-			Label:   tr.T("preview.next"),
-			Variant: ui.IconButtonGhost,
-			OnPress: func() { ws.StepPreview(1) },
-		},
+		ghostIconButton("preview-next", lucide.ChevronRight, tr.T("preview.next"), 0, func() { ws.StepPreview(1) }),
 	}
 
 	if previewSupportsZoom(host, item, kind) {
 		actions = append(actions,
-			ui.IconButton{
-				TestID:  "preview-zoom-out",
-				Icon:    lucide.ZoomOut,
-				Label:   tr.T("workspace.zoomOut"),
-				Variant: ui.IconButtonGhost,
-				OnPress: func() {
-					z := ws.previewZoom.Get() - 0.25
-					if z < 0.25 {
-						z = 0.25
-					}
-					ws.previewZoom.Set(z)
-				},
-			},
-			ui.Button{
-				TestID:  "preview-fit",
-				Text:    tr.T("zoom.fitToWindow"),
-				Variant: ui.ButtonGhost,
-				Size:    ui.SizeSmall,
-				OnPress: func() { ws.previewZoom.Set(1.0) },
-			},
-			ui.Button{
+			ghostIconButton("preview-zoom-out", lucide.ZoomOut, tr.T("workspace.zoomOut"), 0, func() {
+				z := ws.previewZoom.Get() - 0.25
+				if z < 0.25 {
+					z = 0.25
+				}
+				ws.previewZoom.Set(z)
+			}),
+			smallButton(ui.ButtonGhost, "preview-fit", tr.T("zoom.fitToWindow"), nil, func() { ws.previewZoom.Set(1.0) }),
+			appButton(buttonSpec{
 				TestID:   "preview-zoom-reset",
 				TextFunc: func() string { return fmt.Sprintf("%d%%", int(ws.previewZoom.Get()*100+0.5)) },
 				Variant:  ui.ButtonGhost,
 				Size:     ui.SizeSmall,
 				OnPress:  func() { ws.previewZoom.Set(1.0) },
-			},
-			ui.IconButton{
-				TestID:  "preview-zoom-in",
-				Icon:    lucide.ZoomIn,
-				Label:   tr.T("workspace.zoomIn"),
-				Variant: ui.IconButtonGhost,
-				OnPress: func() {
-					z := ws.previewZoom.Get() + 0.25
-					if z > 4.0 {
-						z = 4.0
-					}
-					ws.previewZoom.Set(z)
-				},
-			},
+			}),
+			ghostIconButton("preview-zoom-in", lucide.ZoomIn, tr.T("workspace.zoomIn"), 0, func() {
+				z := ws.previewZoom.Get() + 0.25
+				if z > 4.0 {
+					z = 4.0
+				}
+				ws.previewZoom.Set(z)
+			}),
 		)
 	}
 
 	if desktop.CanQuickLook(cx) && item.FilePath != "" {
-		actions = append(actions, ui.IconButton{
-			TestID:  "preview-quicklook",
-			Icon:    lucide.Eye,
-			Label:   "Quick Look",
-			Variant: ui.IconButtonGhost,
-			OnPress: func() { desktop.QuickLook(cx, []string{item.FilePath}, 0) },
-		})
+		actions = append(actions, ghostIconButton("preview-quicklook", lucide.Eye, "Quick Look", 0, func() {
+			desktop.QuickLook(cx, []string{item.FilePath}, 0)
+		}))
 	}
 
 	actions = append(actions,
-		ui.IconButton{
-			TestID:  "preview-open-external",
-			Icon:    lucide.ExternalLink,
-			Label:   tr.T("contextMenu.openWithDefaultApp"),
-			Variant: ui.IconButtonGhost,
-			OnPress: func() { _ = ws.svc.OpenWithDefaultApp(item.ID) },
-		},
-		ui.IconButton{
-			TestID:  "preview-close",
-			Icon:    lucide.X,
-			Label:   tr.T("common.close"),
-			Variant: ui.IconButtonGhost,
-			OnPress: func() { ws.previewOpen.Set(false) },
-		},
+		ghostIconButton("preview-open-external", lucide.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), 0, func() { _ = ws.svc.OpenWithDefaultApp(item.ID) }),
+		ghostIconButton("preview-close", lucide.X, tr.T("common.close"), 0, func() { ws.previewOpen.Set(false) }),
 	)
 
 	title := item.Name
@@ -252,7 +202,7 @@ func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 		title = item.Filename
 	}
 
-	return nsgocore.View{
+	return chromeBar(cx, host, ws, chromeBarSpec{
 		TestID: "preview-toolbar",
 		Style: nsgocore.Style{
 			Direction:      nsgocore.Row,
@@ -261,18 +211,10 @@ func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			Padding:        nsgocore.Symmetric(8, 12),
 			Gap:            10,
 		},
-		StyleFunc: func() nsgocore.Style {
-			if liquidGlassEnabled(cx, host, ws) {
-				return glassPanelStyle(cx, 14).Merge(nsgocore.Style{
-					Margin: nsgocore.Edges{Top: 8, Left: 12, Right: 12, Bottom: 4},
-				})
-			}
-			return nsgocore.Style{
-				Background:  colors.Surface(),
-				Borders:     nsgocore.Edges{Bottom: 1},
-				BorderColor: colors.Border(),
-			}
-		},
+		GlassRadius:   14,
+		GlassMargin:   nsgocore.Edges{Top: 8, Left: 12, Right: 12, Bottom: 4},
+		StandardBg:    colors.Surface,
+		StandardEdges: nsgocore.Edges{Bottom: 1},
 		Children: []nsgocore.Node{
 			nsgocore.Text{
 				Content:   title,
@@ -285,7 +227,7 @@ func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 				Children: actions,
 			},
 		},
-	}
+	})
 }
 
 func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace, curIdx, total int) nsgocore.Node {
@@ -329,20 +271,12 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace, curId
 			Children: []nsgocore.Node{content},
 		})
 	}
-	return nsgocore.View{
-		TestID: "preview-filmstrip-bar",
-		StyleFunc: func() nsgocore.Style {
-			if liquidGlassEnabled(cx, host, ws) {
-				return glassPanelStyle(cx, 14).Merge(nsgocore.Style{
-					Margin: nsgocore.Edges{Top: 4, Left: 12, Right: 12, Bottom: 8},
-				})
-			}
-			return nsgocore.Style{
-				Background:  colors.Surface(),
-				Borders:     nsgocore.Edges{Top: 1},
-				BorderColor: colors.Border(),
-			}
-		},
+	return chromeBar(cx, host, ws, chromeBarSpec{
+		TestID:        "preview-filmstrip-bar",
+		GlassRadius:   14,
+		GlassMargin:   nsgocore.Edges{Top: 4, Left: 12, Right: 12, Bottom: 8},
+		StandardBg:    colors.Surface,
+		StandardEdges: nsgocore.Edges{Top: 1},
 		Children: []nsgocore.Node{
 			ui.ScrollView{
 				Horizontal: true,
@@ -363,7 +297,7 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace, curId
 				Children: thumbs,
 			},
 		},
-	}
+	})
 }
 
 func renderPreviewBody(
@@ -866,17 +800,13 @@ func renderAudioPreview(cx *nsgocore.Scope, tr *i18n.Bundle, item core.Item, pat
 	})
 	cx.Cleanup(player.Close)
 
-	return nsgocore.View{
+	return surfaceBox(cx, surfaceBoxSpec{
 		TestID: "preview-audio",
 		Style: nsgocore.Style{
 			Width:        nsgocore.Pt(420),
 			Padding:      nsgocore.All(24),
 			CornerRadius: 14,
 			Gap:          14,
-			BorderWidth:  1,
-		},
-		StyleFunc: func() nsgocore.Style {
-			return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
 		},
 		Children: []nsgocore.Node{
 			nsgocore.View{
@@ -892,7 +822,7 @@ func renderAudioPreview(cx *nsgocore.Scope, tr *i18n.Bundle, item core.Item, pat
 					},
 				},
 			},
-			ui.Slider{
+			appSlider(sliderSpec{
 				Label: tr.T("preview.audioHint"),
 				Min:   0,
 				MaxFunc: func() float64 {
@@ -906,7 +836,7 @@ func renderAudioPreview(cx *nsgocore.Scope, tr *i18n.Bundle, item core.Item, pat
 				OnChange: func(sec float64) {
 					player.Seek(time.Duration(sec * float64(time.Second)))
 				},
-			},
+			}),
 			nsgocore.View{
 				Style: nsgocore.Style{
 					Direction:      nsgocore.Row,
@@ -917,7 +847,7 @@ func renderAudioPreview(cx *nsgocore.Scope, tr *i18n.Bundle, item core.Item, pat
 					ui.Textf(func() string {
 						return formatDuration(pos.Get()) + " / " + formatDuration(dur.Get())
 					}, 12, ui.Regular, colors.Muted),
-					ui.Button{
+					appButton(buttonSpec{
 						TestID: "preview-audio-toggle",
 						TextFunc: func() string {
 							if playing.Get() {
@@ -938,11 +868,11 @@ func renderAudioPreview(cx *nsgocore.Scope, tr *i18n.Bundle, item core.Item, pat
 								}
 							})
 						},
-					},
+					}),
 				},
 			},
 		},
-	}
+	})
 }
 
 func formatDuration(d time.Duration) string {
