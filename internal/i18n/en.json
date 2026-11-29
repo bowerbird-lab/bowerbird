@@ -742,6 +742,10 @@
       "highPerformance": "High performance",
       "custom": "Custom"
     },
+    "perfTransitions": {
+      "title": "Gallery layout transitions",
+      "description": "Animate gallery rows and thumbnails smoothly after toggling the sidebar, resizing, or zooming."
+    },
     "perfAdvanced": "Advanced options",
     "perfReleasePixels": {
       "title": "Release thumbnail CPU pixels",

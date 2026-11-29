@@ -742,6 +742,10 @@
       "highPerformance": "高性能",
       "custom": "自定义"
     },
+    "perfTransitions": {
+      "title": "画廊布局过渡动画",
+      "description": "在收起侧边栏、调整窗口或切换缩放比例后，为画廊条目重排启用平滑过渡动画。"
+    },
     "perfAdvanced": "高级选项",
     "perfReleasePixels": {
       "title": "释放缩略图 CPU 像素副本",

@@ -11,6 +11,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/applogic"
+	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -974,5 +975,100 @@ func TestHostWindowMaterialScopeAndLiquidGlassIsolation(t *testing.T) {
 		if got := host.windowMaterialFor(key); got != desktop.WindowMaterialSidebar {
 			t.Fatalf("vibrancy=on: main windowMaterialFor(%q) = %v, want WindowMaterialSidebar", key, got)
 		}
+	}
+}
+
+func TestUpdatePrefsSkipsThemeBumpForLayoutPrefs(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+
+	nsgotest.Start(
+		t,
+		func(cx *nsgocore.Scope) nsgocore.Node {
+			host.BindScope(cx)
+			return nsgocore.View{}
+		},
+		nsgotest.Size(400, 300),
+	)
+
+	initialVer := host.themeVer.Get()
+
+	host.UpdatePrefs(func(p *Prefs) {
+		p.SidebarOpen = false
+		p.SidebarWidth = 280
+		p.InspectorOpen = true
+		p.InspectorWidth = 310
+	})
+	if got := host.themeVer.Get(); got != initialVer {
+		t.Fatalf("themeVer bumped on sidebar/inspector prefs change: got %d, want %d", got, initialVer)
+	}
+
+	host.UpdatePrefs(func(p *Prefs) {
+		p.LiquidGlass = true
+	})
+	if got := host.themeVer.Get(); got != initialVer+1 {
+		t.Fatalf("themeVer did not bump on LiquidGlass change: got %d, want %d", got, initialVer+1)
+	}
+}
+
+func TestGalleryRowSnapshotEquality(t *testing.T) {
+	base := galleryGridRowSnap{
+		langVer:   1,
+		showNames: true,
+		height:    180,
+		tiles: []galleryTileSnap{
+			{
+				tile:    uikit.GalleryTile{Index: 0, ID: "a", Width: 200, Height: 180},
+				item:    core.Item{ID: "a", Name: "alpha"},
+				imgPath: "/tmp/a.jpg",
+			},
+		},
+	}
+	if !equalGalleryGridRowSnap(base, base) {
+		t.Fatalf("identical galleryGridRowSnap should be equal")
+	}
+	diffImg := base
+	diffImg.tiles = append([]galleryTileSnap(nil), base.tiles...)
+	diffImg.tiles[0].imgPath = "/tmp/a_thumb.jpg"
+	if equalGalleryGridRowSnap(base, diffImg) {
+		t.Fatalf("galleryGridRowSnap with changed imgPath should not be equal")
+	}
+	diffWidth := base
+	diffWidth.tiles = append([]galleryTileSnap(nil), base.tiles...)
+	diffWidth.tiles[0].tile.Width = 220
+	if equalGalleryGridRowSnap(base, diffWidth) {
+		t.Fatalf("galleryGridRowSnap with changed tile width should not be equal")
+	}
+}
+
+func TestPerfPresetsAndTransitions(t *testing.T) {
+	p := DefaultPrefs()
+	if !p.EnableTransitions {
+		t.Fatalf("DefaultPrefs EnableTransitions = false, want true")
+	}
+	if got := detectPerfProfile(p); got != "balanced" {
+		t.Fatalf("detectPerfProfile(DefaultPrefs) = %q, want balanced", got)
+	}
+
+	applyPerfPreset(&p, "low-memory")
+	if got := detectPerfProfile(p); got != "low-memory" {
+		t.Fatalf("detectPerfProfile(low-memory) = %q, want low-memory", got)
+	}
+	if p.EnableTransitions {
+		t.Fatalf("low-memory preset should disable EnableTransitions")
+	}
+
+	applyPerfPreset(&p, "high-performance")
+	if got := detectPerfProfile(p); got != "high-performance" {
+		t.Fatalf("detectPerfProfile(high-performance) = %q, want high-performance", got)
+	}
+	if !p.EnableTransitions {
+		t.Fatalf("high-performance preset should enable EnableTransitions")
+	}
+
+	p.EnableTransitions = false
+	if got := detectPerfProfile(p); got != "custom" {
+		t.Fatalf("detectPerfProfile after toggling EnableTransitions = %q, want custom", got)
 	}
 }

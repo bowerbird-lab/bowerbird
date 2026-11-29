@@ -406,6 +406,172 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					},
 				},
 				{
+					ID:    "performance",
+					Title: tr.T("settings.performance"),
+					Icon:  lucide.Gauge,
+					Groups: []ui.SettingsGroup{
+						{
+							ID:    "perf-preset",
+							Title: tr.T("settings.perfProfile.title"),
+							Items: []ui.SettingsItem{
+								{
+									ID:          "perf-profile",
+									Title:       tr.T("settings.perfProfile.title"),
+									Description: tr.T("settings.perfProfile.description"),
+									Keywords:    []string{"performance", "memory", "cache", "preset", "性能", "内存", "缓存"},
+									Control: ui.Select[string]{
+										TestID: "settings-perf-profile",
+										Value:  func() string { return detectPerfProfile(host.prefs.Get()) },
+										Options: []ui.Option[string]{
+											{Value: "low-memory", Label: tr.T("settings.perfProfile.lowMemory")},
+											{Value: "balanced", Label: tr.T("settings.perfProfile.balanced")},
+											{Value: "high-performance", Label: tr.T("settings.perfProfile.highPerformance")},
+											{Value: "custom", Label: tr.T("settings.perfProfile.custom")},
+										},
+										OnChange: func(v string) {
+											if v == "custom" {
+												return
+											}
+											updateSettingsPrefs(host, ws, func(p *Prefs) { applyPerfPreset(p, v) })
+										},
+									},
+								},
+								{
+									ID:          "perf-transitions",
+									Title:       tr.T("settings.perfTransitions.title"),
+									Description: tr.T("settings.perfTransitions.description"),
+									Keywords:    []string{"animation", "transition", "smooth", "动画", "过渡"},
+									Control: ui.Switch{
+										TestID:  "settings-perf-transitions",
+										Checked: func() bool { return host.prefs.Get().EnableTransitions },
+										OnChange: func(v bool) {
+											updateSettingsPrefs(host, ws, func(p *Prefs) {
+												p.EnableTransitions = v
+												p.PerfProfile = detectPerfProfile(*p)
+											})
+										},
+									},
+								},
+							},
+						},
+						{
+							ID:    "perf-advanced",
+							Title: tr.T("settings.perfAdvanced"),
+							Items: []ui.SettingsItem{
+								{
+									ID:          "perf-release-pixels",
+									Title:       tr.T("settings.perfReleasePixels.title"),
+									Description: tr.T("settings.perfReleasePixels.description"),
+									Control: ui.Switch{
+										TestID:  "settings-perf-release-pixels",
+										Checked: func() bool { return host.prefs.Get().PerfReleasePixels },
+										OnChange: func(v bool) {
+											updateSettingsPrefs(host, ws, func(p *Prefs) {
+												p.PerfReleasePixels = v
+												p.PerfProfile = detectPerfProfile(*p)
+											})
+										},
+									},
+								},
+								{
+									ID:          "perf-idle-cache-trim",
+									Title:       tr.T("settings.perfIdleCacheTrim.title"),
+									Description: tr.T("settings.perfIdleCacheTrim.description"),
+									Control: ui.Switch{
+										TestID:  "settings-perf-idle-cache-trim",
+										Checked: func() bool { return host.prefs.Get().PerfIdleCacheTrim },
+										OnChange: func(v bool) {
+											updateSettingsPrefs(host, ws, func(p *Prefs) {
+												p.PerfIdleCacheTrim = v
+												p.PerfProfile = detectPerfProfile(*p)
+											})
+										},
+									},
+								},
+								{
+									ID:          "perf-idle-thumb-keep",
+									Title:       tr.T("settings.perfIdleThumbKeep.title"),
+									Description: tr.T("settings.perfIdleThumbKeep.description"),
+									Control: ui.Select[int]{
+										TestID: "settings-perf-idle-thumb-keep",
+										Value:  func() int { return host.prefs.Get().PerfIdleThumbKeep },
+										Options: []ui.Option[int]{
+											{Value: 32, Label: "32"},
+											{Value: 64, Label: "64"},
+											{Value: 128, Label: "128"},
+											{Value: 240, Label: "240"},
+										},
+										OnChange: func(v int) {
+											updateSettingsPrefs(host, ws, func(p *Prefs) {
+												p.PerfIdleThumbKeep = v
+												p.PerfProfile = detectPerfProfile(*p)
+											})
+										},
+									},
+								},
+								{
+									ID:          "perf-thumb-cache-mb",
+									Title:       tr.T("settings.perfThumbCacheLimit.title"),
+									Description: tr.T("settings.perfThumbCacheLimit.description"),
+									Control: ui.Select[int]{
+										TestID: "settings-perf-thumb-cache-mb",
+										Value:  func() int { return host.prefs.Get().PerfThumbCacheMB },
+										Options: []ui.Option[int]{
+											{Value: 64, Label: "64 MB"},
+											{Value: 128, Label: "128 MB"},
+											{Value: 256, Label: "256 MB"},
+											{Value: 512, Label: "512 MB"},
+										},
+										OnChange: func(v int) {
+											updateSettingsPrefs(host, ws, func(p *Prefs) {
+												p.PerfThumbCacheMB = v
+												p.PerfProfile = detectPerfProfile(*p)
+											})
+										},
+									},
+								},
+								{
+									ID:          "perf-memory-reclaim",
+									Title:       tr.T("settings.perfMemoryReclaim.title"),
+									Description: tr.T("settings.perfMemoryReclaim.description"),
+									Control: ui.Switch{
+										TestID:  "settings-perf-memory-reclaim",
+										Checked: func() bool { return host.prefs.Get().PerfMemoryReclaim },
+										OnChange: func(v bool) {
+											updateSettingsPrefs(host, ws, func(p *Prefs) {
+												p.PerfMemoryReclaim = v
+												p.PerfProfile = detectPerfProfile(*p)
+											})
+										},
+									},
+								},
+								{
+									ID:          "perf-memory-limit-mb",
+									Title:       tr.T("settings.perfMemoryLimit.title"),
+									Description: tr.T("settings.perfMemoryLimit.description"),
+									Control: ui.Select[int]{
+										TestID: "settings-perf-memory-limit-mb",
+										Value:  func() int { return host.prefs.Get().PerfMemoryLimitMB },
+										Options: []ui.Option[int]{
+											{Value: 96, Label: "96 MB"},
+											{Value: 160, Label: "160 MB"},
+											{Value: 256, Label: "256 MB"},
+											{Value: 384, Label: "384 MB"},
+											{Value: 512, Label: "512 MB"},
+										},
+										OnChange: func(v int) {
+											updateSettingsPrefs(host, ws, func(p *Prefs) {
+												p.PerfMemoryLimitMB = v
+												p.PerfProfile = detectPerfProfile(*p)
+											})
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				{
 					ID:     "shortcuts",
 					Title:  tr.T("settings.nav.shortcuts"),
 					Icon:   lucide.Keyboard,

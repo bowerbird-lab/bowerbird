@@ -21,6 +21,9 @@ import (
 func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	colorOpen := nsgocore.NewSignal(cx, false)
 	manageOpen := nsgocore.NewSignal(cx, false)
+	pinnedMemo := nsgocore.NewMemoFunc(cx, func() []string {
+		return slices.Clone(ws.prefs.Get().PinnedFilters)
+	}, slices.Equal)
 
 	return nsgocore.Show{
 		When: func() bool { return ws.nav.Get() != NavTags },
@@ -32,7 +35,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 				tr := host.Translator()
 				colors := ui.ColorsOf(cx)
 				curNav := ws.nav.Get()
-				curPrefs := ws.prefs.Get()
+				pinnedFilters := pinnedMemo.Get()
 				curFilters := ws.filters.Get()
 				curSort := ws.sortOrder.Get()
 				folderIdx := ws.FolderIndex()
@@ -77,7 +80,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 				}
 
 				// Visible pinned / active filter facets
-				visible := applogic.VisibleFilterCriteria(curPrefs.PinnedFilters, curFilters)
+				visible := applogic.VisibleFilterCriteria(pinnedFilters, curFilters)
 				for _, crit := range visible {
 					switch crit {
 					case applogic.FilterType:
@@ -254,7 +257,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 				}
 
 				// Manage pinned filters popover
-				children = append(children, renderManageFiltersPopover(cx, host, ws, tr, manageOpen, curPrefs))
+				children = append(children, renderManageFiltersPopover(cx, host, ws, tr, manageOpen))
 
 				// Reset all active filters / query button
 				if applogic.HasActiveFilters(curFilters) || strings.TrimSpace(ws.searchQuery.Get()) != "" {
@@ -375,7 +378,7 @@ func renderColorFilterPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 	}
 }
 
-func renderManageFiltersPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, open *nsgocore.Signal[bool], prefs Prefs) nsgocore.Node {
+func renderManageFiltersPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, open *nsgocore.Signal[bool]) nsgocore.Node {
 	labels := map[string]string{
 		applogic.FilterType:        tr.T("filters.type"),
 		applogic.FilterColor:       tr.T("filters.color"),

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -57,10 +58,12 @@ type Host struct {
 	winScopes      map[string]*nsgocore.Scope
 	tray           *desktop.Tray
 	hotkeys        []*desktop.HotKey
-	listeners      map[uint64]func(name string, payload any)
-	nextListenerID uint64
-	liteTimer      *time.Timer
-	prefsCache     Prefs
+	listeners        map[uint64]func(name string, payload any)
+	nextListenerID   uint64
+	liteTimer        *time.Timer
+	prefsCache       Prefs
+	prefsSaveTimer   *time.Timer
+	prefsSavePending bool
 }
 
 // NewHost builds the production desktop core.Host attached to the NSGo app scope.
@@ -191,6 +194,7 @@ func (h *Host) Start() {
 	desktop.OnReopen(h.app, func() { h.FocusMainWindow() })
 	desktop.OnQuitRequest(h.app, func(*desktop.QuitRequest) {
 		h.quitting.Store(true)
+		h.flushPrefsSave()
 	})
 	desktop.OnOpenLinks(h.app, func(links []string) {
 		for _, raw := range links {
@@ -249,26 +253,78 @@ func (h *Host) PrefsSnapshot() Prefs {
 	return h.prefsCache
 }
 
+const prefsSaveDebounce = 250 * time.Millisecond
+
+func themePrefsChanged(a, b Prefs) bool {
+	return a.LightTheme != b.LightTheme ||
+		a.DarkTheme != b.DarkTheme ||
+		a.SystemAccent != b.SystemAccent ||
+		a.LiquidGlass != b.LiquidGlass ||
+		a.ExperimentalInsetUI != b.ExperimentalInsetUI
+}
+
+func (h *Host) schedulePrefsSave() {
+	if h.userDataDir == "" {
+		return
+	}
+	h.mu.Lock()
+	h.prefsSavePending = true
+	if h.prefsSaveTimer != nil {
+		h.prefsSaveTimer.Stop()
+	}
+	h.prefsSaveTimer = time.AfterFunc(prefsSaveDebounce, func() {
+		h.flushPrefsSave()
+	})
+	h.mu.Unlock()
+}
+
+func (h *Host) flushPrefsSave() {
+	h.mu.Lock()
+	if h.prefsSaveTimer != nil {
+		h.prefsSaveTimer.Stop()
+		h.prefsSaveTimer = nil
+	}
+	if !h.prefsSavePending {
+		h.mu.Unlock()
+		return
+	}
+	h.prefsSavePending = false
+	cur := h.prefsCache
+	dir := h.userDataDir
+	h.mu.Unlock()
+	if err := SavePrefs(dir, cur); err != nil {
+		log.Printf("[NSGo] save prefs failed: %v", err)
+	}
+}
+
 // UpdatePrefs atomically updates Prefs, saves native-ui.json, and bumps
 // theme version when visual tokens change.
 func (h *Host) UpdatePrefs(fn func(*Prefs)) {
 	apply := func() {
-		cur := h.prefsCache
+		prev := h.prefsCache
 		if h.prefs != nil {
-			cur = h.prefs.Get()
+			prev = h.prefs.Get()
 		}
+		cur := prev
 		fn(&cur)
 		cur = NormalizePrefs(cur)
+		if reflect.DeepEqual(prev, cur) {
+			return
+		}
 		h.mu.Lock()
 		h.prefsCache = cur
 		h.mu.Unlock()
 		if h.prefs != nil {
 			h.prefs.Set(cur)
 		}
-		if err := SavePrefs(h.userDataDir, cur); err != nil {
-			log.Printf("[NSGo] save prefs failed: %v", err)
+		if h.app == nil {
+			if err := SavePrefs(h.userDataDir, cur); err != nil {
+				log.Printf("[NSGo] save prefs failed: %v", err)
+			}
+		} else {
+			h.schedulePrefsSave()
 		}
-		if h.themeVer != nil {
+		if h.themeVer != nil && themePrefsChanged(prev, cur) {
 			h.themeVer.Set(h.themeVer.Get() + 1)
 		}
 	}
@@ -671,6 +727,7 @@ func (h *Host) ShowAbout() {
 // Quit implements core.Host.
 func (h *Host) Quit() {
 	h.quitting.Store(true)
+	h.flushPrefsSave()
 	if h.app != nil {
 		h.RunOnMain(func() {
 			h.app.Quit()
