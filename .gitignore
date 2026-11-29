@@ -31,3 +31,7 @@ extension/.wxt
 /bowerbird
 .tmp-*
 /tmp-*
+
+# NSGo CLI dev/check caches
+.nsgo/
+**/.nsgo/

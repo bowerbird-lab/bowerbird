@@ -8,6 +8,10 @@
   },
   "scripts": {
     "dev": "node scripts/mygo.mjs dev",
+    "dev:nsgo": "go tool nsgo dev cmd/bowerbird",
+    "build:nsgo": "go tool nsgo build cmd/bowerbird",
+    "check:nsgo": "go tool nsgo check cmd/bowerbird",
+    "test:nsgo": "go test -v ./internal/nsapp/... ./shared/...",
     "dev:extension": "pnpm --filter bowerbird-web-extension dev",
     "dev:extension:firefox": "pnpm --filter bowerbird-web-extension dev:firefox",
     "dev:marketplace": "pnpm --filter bowerbird-marketplace dev",

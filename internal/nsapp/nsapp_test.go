@@ -1,0 +1,815 @@
+package nsapp
+
+import (
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"bowerbird/core"
+	"bowerbird/internal/applogic"
+
+	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+func setupIsolatedService(t *testing.T) (*core.LibraryManager, *core.Service, string) {
+	t.Helper()
+	dataDir := t.TempDir()
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", dataDir)
+
+	mgr := core.NewLibraryManager()
+	t.Cleanup(func() {
+		core.SetLogHost(nil)
+		_ = mgr.CloseLibrary()
+	})
+	svc := core.NewService(mgr)
+	core.AttachManager(svc, mgr)
+	return mgr, svc, dataDir
+}
+
+func writeTestPNG(t *testing.T, dir, name string, w, h int, c color.RGBA) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create png %s: %v", path, err)
+	}
+	if err := png.Encode(f, img); err != nil {
+		_ = f.Close()
+		t.Fatalf("encode png %s: %v", path, err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close png %s: %v", path, err)
+	}
+	return path
+}
+
+func assertNoRawI18nKeys(t *testing.T, screen string, texts []string) {
+	t.Helper()
+	prefixes := []string{
+		"settings.", "sidebar.", "header.", "filters.", "filter.",
+		"gallery.", "inspector.", "multiInspector.", "preview.",
+		"setup.", "workspace.", "tags.", "logs.", "common.",
+		"contextMenu.", "trash.", "shortcuts.", "variants.",
+		"versions.", "zoom.", "appMenu.",
+	}
+	for _, txt := range texts {
+		trimmed := strings.TrimSpace(txt)
+		for _, p := range prefixes {
+			if strings.HasPrefix(trimmed, p) {
+				t.Errorf("%s rendered untranslated i18n key %q", screen, trimmed)
+			}
+		}
+	}
+}
+
+func TestAcceleratorForNSGo(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"CmdOrCtrl+,", "mod+,"},
+		{"CmdOrCtrl+Shift+B", "mod+shift+b"},
+		{"Alt+A", "alt+a"},
+		{"Space", "space"},
+		{"Escape", "escape"},
+		{"Delete", "delete"},
+		{"Backspace", "backspace"},
+		{"Left", "left"},
+		{"Right", "right"},
+		{"Up", "up"},
+		{"Down", "down"},
+		{"CmdOrCtrl+=", "mod+="},
+		{"CmdOrCtrl+-", "mod+-"},
+		{"CmdOrCtrl+0", "mod+0"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := AcceleratorForNSGo(tc.in); got != tc.want {
+			t.Fatalf("AcceleratorForNSGo(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestKeyEventToAccelerator(t *testing.T) {
+	accel, ok := KeyEventToAccelerator(nsgocore.KeyEvent{
+		Key:       "b",
+		Modifiers: nsgocore.Modifiers{Platform: true, Shift: true},
+	})
+	if !ok || accel != "CmdOrCtrl+Shift+B" {
+		t.Fatalf("CmdOrCtrl+Shift+B: got (%q, %v)", accel, ok)
+	}
+
+	accel, ok = KeyEventToAccelerator(nsgocore.KeyEvent{
+		Key:       "a",
+		Modifiers: nsgocore.Modifiers{Alt: true},
+	})
+	if !ok || accel != "Alt+A" {
+		t.Fatalf("Alt+A: got (%q, %v)", accel, ok)
+	}
+
+	accel, ok = KeyEventToAccelerator(nsgocore.KeyEvent{Key: "escape"})
+	if !ok || accel != "Escape" {
+		t.Fatalf("Escape: got (%q, %v)", accel, ok)
+	}
+
+	if accel, ok = KeyEventToAccelerator(nsgocore.KeyEvent{
+		Key:       "shift",
+		Modifiers: nsgocore.Modifiers{Shift: true},
+	}); ok || accel != "" {
+		t.Fatalf("bare Shift should return (\"\", false), got (%q, %v)", accel, ok)
+	}
+}
+
+func TestPrefsRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	want := DefaultPrefs()
+	want.LayoutMode = "grid"
+	want.SidebarWidth = 260
+	want.InspectorWidth = 340
+	want.LightTheme = "sand-light"
+	want.DarkTheme = "midnight-dark"
+	want.ShowNames = false
+
+	if err := SavePrefs(dir, want); err != nil {
+		t.Fatalf("SavePrefs: %v", err)
+	}
+	got := LoadPrefs(dir)
+	if got.LayoutMode != want.LayoutMode || got.SidebarWidth != want.SidebarWidth ||
+		got.InspectorWidth != want.InspectorWidth || got.LightTheme != want.LightTheme ||
+		got.DarkTheme != want.DarkTheme || got.ShowNames != want.ShowNames {
+		t.Fatalf("LoadPrefs mismatch:\ngot:  %+v\nwant: %+v", got, want)
+	}
+}
+
+func TestSetupView_NoLibrary(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1100, 760))
+	app.Find("id:setup-view")
+	app.Find("id:setup-create-btn")
+	app.Find("id:setup-open-btn")
+	assertNoRawI18nKeys(t, "SetupView", app.Texts())
+}
+
+func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "Studio"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	sampleDir := t.TempDir()
+	png1 := writeTestPNG(t, sampleDir, "sunset-study.png", 80, 40, color.RGBA{R: 230, G: 110, B: 40, A: 255})
+	png2 := writeTestPNG(t, sampleDir, "mountain-sketch.png", 40, 80, color.RGBA{R: 60, G: 120, B: 210, A: 255})
+
+	imported, err := svc.ImportFiles([]string{png1, png2})
+	if err != nil {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	if len(imported) != 2 {
+		t.Fatalf("imported len = %d, want 2", len(imported))
+	}
+	if _, err := svc.CreateFolder("Concept Art", ""); err != nil {
+		t.Fatalf("CreateFolder: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+	app.Find("id:workspace-shell")
+	app.Find("id:gallery-list")
+	app.Find("text:Concept Art")
+
+	var sunsetID, mountainID string
+	for _, it := range imported {
+		app.Find("id:gallery-item-" + it.ID)
+		if it.Name == "sunset-study" || it.Filename == "sunset-study.png" {
+			sunsetID = it.ID
+		} else {
+			mountainID = it.ID
+		}
+	}
+	if sunsetID == "" || mountainID == "" {
+		t.Fatalf("could not identify imported item IDs: %+v", imported)
+	}
+
+	// Select first item and rate it in the inspector.
+	app.Press("id:gallery-item-" + sunsetID)
+	app.Find("id:inspector-detail")
+	app.Press("id:inspector-rating-4")
+	if got := ws.activeItem.Get(); got == nil || got.Rating != 4 {
+		t.Fatalf("expected active item rating 4, got %+v", got)
+	}
+
+	if app.Exists("id:header-import-btn") {
+		t.Fatal("expected standalone header-import-btn to be removed")
+	}
+
+	// Switch layout modes justified -> grid -> list -> justified and verify persistence.
+	app.Press("id:header-layout-grid")
+	if got := ws.prefs.Get().LayoutMode; got != "grid" {
+		t.Fatalf("layout mode = %q, want grid", got)
+	}
+	if persisted := LoadPrefs(dataDir); persisted.LayoutMode != "grid" {
+		t.Fatalf("persisted layout mode = %q, want grid", persisted.LayoutMode)
+	}
+	app.Press("id:header-layout-list")
+	if got := ws.prefs.Get().LayoutMode; got != "list" {
+		t.Fatalf("layout mode = %q, want list", got)
+	}
+	app.Find("id:gallery-item-" + sunsetID)
+	app.Press("id:header-layout-justified")
+	if got := ws.prefs.Get().LayoutMode; got != "justified" {
+		t.Fatalf("layout mode = %q, want justified", got)
+	}
+
+	// Search filters gallery items live.
+	app.Type("id:header-search", "sunset")
+	app.Find("id:gallery-item-" + sunsetID)
+	if app.Exists("id:gallery-item-" + mountainID) {
+		t.Fatalf("expected mountain item %s to be filtered out when searching 'sunset'", mountainID)
+	}
+	app.Press("id:header-clear-search")
+	app.Find("id:gallery-item-" + mountainID)
+
+	// Open and close preview overlay.
+	app.Press("id:inspector-preview-btn")
+	app.Find("id:preview-overlay")
+	app.Press("id:preview-close")
+	if app.Exists("id:preview-overlay") {
+		t.Fatal("expected preview-overlay to close after pressing preview-close")
+	}
+}
+
+func TestWorkspace_FiltersTagsHistoryFilmstripAndI18n(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "FilterLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	sampleDir := t.TempDir()
+	png1 := writeTestPNG(t, sampleDir, "wide-horizon.png", 96, 48, color.RGBA{R: 220, G: 90, B: 50, A: 255})
+	png2 := writeTestPNG(t, sampleDir, "tall-tower.png", 48, 96, color.RGBA{R: 40, G: 130, B: 220, A: 255})
+
+	imported, err := svc.ImportFiles([]string{png1, png2})
+	if err != nil {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	var wideID, tallID string
+	for _, it := range imported {
+		if strings.Contains(it.Filename, "wide") {
+			wideID = it.ID
+		} else {
+			tallID = it.ID
+		}
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	app.Find("id:filter-bar")
+	assertNoRawI18nKeys(t, "MainView-Initial", app.Texts())
+
+	// Filter by orientation=landscape and reset via filter-reset button.
+	ws.SetFilters(func(f *applogic.Filters) {
+		f.SetSingleValue(applogic.FilterOrientation, "landscape")
+	})
+	app.Settle()
+	app.Find("id:gallery-item-" + wideID)
+	if app.Exists("id:gallery-item-" + tallID) {
+		t.Fatalf("expected tall item %s filtered out under landscape orientation", tallID)
+	}
+	app.Press("id:filter-reset")
+	app.Find("id:gallery-item-" + tallID)
+
+	// Navigate to Tags manager and create a new tag via modal dialog.
+	app.Press("id:nav-tags")
+	app.Find("id:tags-view")
+	assertNoRawI18nKeys(t, "MainView-Tags", app.Texts())
+	app.Press("id:tags-new-btn")
+	app.Find("id:create-tag-dialog")
+	app.Type("id:create-tag-name", "reference")
+	app.Press("id:create-tag-submit")
+	app.Find("id:tag-row-reference")
+
+	// Assign tag to wide item and open filtered tag gallery, then check Back/Forward history.
+	if err := svc.AddTagToItem(wideID, "reference"); err != nil {
+		t.Fatalf("AddTagToItem: %v", err)
+	}
+	ws.RefreshAll()
+	app.Settle()
+	app.Press("id:tag-open-reference")
+	app.Find("id:gallery-item-" + wideID)
+	if !ws.CanGoBack() {
+		t.Fatal("expected history stack CanGoBack() == true after opening tag filter")
+	}
+	app.Press("id:header-back")
+	app.Find("id:tags-view")
+	if !ws.CanGoForward() {
+		t.Fatal("expected history stack CanGoForward() == true after navigating back")
+	}
+	app.Press("id:header-forward")
+	app.Find("id:gallery-item-" + wideID)
+
+	// Reset filters, open preview, and verify filmstrip & fit control.
+	ws.ClearFilters()
+	app.Settle()
+	app.Find("id:gallery-item-" + wideID)
+	ws.OpenPreview(wideID)
+	app.Settle()
+	app.Find("id:preview-overlay")
+	app.Find("id:preview-filmstrip")
+	app.Press("id:preview-fit")
+	assertNoRawI18nKeys(t, "MainView-Preview", app.Texts())
+	app.Press("id:preview-close")
+
+	// Check AboutView for raw i18n keys.
+	aboutApp := nsgotest.Start(t, AboutView(host), nsgotest.Size(420, 320))
+	assertNoRawI18nKeys(t, "AboutView", aboutApp.Texts())
+}
+
+func TestWorkspace_FolderDeletePlanAndVariants(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "FoldersAndVariants"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	f1, err := svc.CreateFolder("FolderOne", "")
+	if err != nil {
+		t.Fatalf("CreateFolder F1: %v", err)
+	}
+	f2, err := svc.CreateFolder("FolderTwo", "")
+	if err != nil {
+		t.Fatalf("CreateFolder F2: %v", err)
+	}
+
+	sampleDir := t.TempDir()
+	pA := writeTestPNG(t, sampleDir, "only-f1.png", 64, 64, color.RGBA{R: 200, G: 50, B: 50, A: 255})
+	pB := writeTestPNG(t, sampleDir, "shared-f1-f2.png", 64, 64, color.RGBA{R: 50, G: 200, B: 50, A: 255})
+	pC := writeTestPNG(t, sampleDir, "cover-page.png", 64, 64, color.RGBA{R: 50, G: 50, B: 200, A: 255})
+	pD := writeTestPNG(t, sampleDir, "second-page.png", 64, 64, color.RGBA{R: 200, G: 200, B: 50, A: 255})
+	imported, err := svc.ImportFiles([]string{pA, pB, pC, pD})
+	if err != nil {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	idByName := make(map[string]string, len(imported))
+	for _, it := range imported {
+		idByName[it.Filename] = it.ID
+	}
+	aID := idByName["only-f1.png"]
+	bID := idByName["shared-f1-f2.png"]
+	cID := idByName["cover-page.png"]
+	dID := idByName["second-page.png"]
+
+	if err := svc.AddItemToFolder(aID, f1.ID); err != nil {
+		t.Fatalf("Add A->F1: %v", err)
+	}
+	if err := svc.AddItemToFolder(bID, f1.ID); err != nil {
+		t.Fatalf("Add B->F1: %v", err)
+	}
+	if err := svc.AddItemToFolder(bID, f2.ID); err != nil {
+		t.Fatalf("Add B->F2: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	// Navigate to F1, select both A (single folder) and B (multi-folder), trigger smart delete plan.
+	app.Press("id:nav-folder-" + f1.ID)
+	app.Find("id:gallery-item-" + aID)
+	app.Find("id:gallery-item-" + bID)
+	ws.SelectItem(aID, false)
+	ws.SelectItem(bID, true)
+	app.Settle()
+	app.Find("id:inspector-multi")
+	ws.RequestDeleteSelected()
+	app.Settle()
+
+	app.Find("id:folder-delete-dialog")
+	app.Find("id:folder-delete-unlink-only")
+	app.Press("id:folder-delete-unlink-only")
+
+	// Unlink-only removes B from F1 without trashing A.
+	if app.Exists("id:gallery-item-" + bID) {
+		t.Fatalf("expected multi-folder item %s unlinked from F1", bID)
+	}
+	app.Find("id:gallery-item-" + aID)
+	if cnt, _ := svc.GetTrashCount(); cnt != 0 {
+		t.Fatalf("expected trash count 0 after unlink-only, got %d", cnt)
+	}
+
+	// Deleting last-folder item A with confirm moves A to trash.
+	ws.SelectItem(aID, false)
+	app.Settle()
+	ws.RequestDeleteSelected()
+	app.Settle()
+	app.Find("id:folder-delete-dialog")
+	app.Press("id:folder-delete-confirm")
+	if cnt, _ := svc.GetTrashCount(); cnt != 1 {
+		t.Fatalf("expected trash count 1 after confirming last-folder delete, got %d", cnt)
+	}
+
+	// Group C & D as variants and verify stacked pill toggles expansion.
+	app.Press("id:nav-all")
+	ws.SelectItem(cID, false)
+	ws.SelectItem(dID, true)
+	app.Settle()
+	app.Press("id:inspector-group-variants")
+
+	app.Find("id:gallery-variant-toggle-" + cID)
+	if app.Exists("id:gallery-item-" + dID) {
+		t.Fatalf("expected variant %s hidden under collapsed cover %s", dID, cID)
+	}
+	app.Press("id:gallery-variant-toggle-" + cID)
+	app.Find("id:gallery-item-" + dID)
+}
+
+func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "MenuLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	folder, err := svc.CreateFolder("Shots", "")
+	if err != nil {
+		t.Fatalf("CreateFolder: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+	app.Find("id:gallery-container")
+
+	// Empty gallery right-click switches layout to List.
+	app.RightClick("id:gallery-container")
+	app.ChoosePopup("Layout", "List")
+	if got := ws.prefs.Get().LayoutMode; got != "list" {
+		t.Fatalf("layout mode after empty-gallery popup = %q, want list", got)
+	}
+
+	// Import an item and verify item context menu actions stay bound across selection updates.
+	sampleDir := t.TempDir()
+	pngPath := writeTestPNG(t, sampleDir, "menu-sample.png", 64, 48, color.RGBA{R: 100, G: 180, B: 240, A: 255})
+	imported, err := svc.ImportFiles([]string{pngPath})
+	if err != nil || len(imported) != 1 {
+		t.Fatalf("ImportFiles: len=%d err=%v", len(imported), err)
+	}
+	itemID := imported[0].ID
+	ws.RefreshAll()
+	app.Settle()
+
+	app.Find("id:gallery-item-" + itemID)
+	app.RightClick("id:gallery-item-" + itemID)
+	app.ChoosePopup("Layout", "Grid")
+	if got := ws.prefs.Get().LayoutMode; got != "grid" {
+		t.Fatalf("layout mode after item popup = %q, want grid", got)
+	}
+
+	app.RightClick("id:gallery-item-" + itemID)
+	app.ChoosePopup("Move to trash")
+	if cnt, _ := svc.GetTrashCount(); cnt != 1 {
+		t.Fatalf("trash count after item context menu = %d, want 1", cnt)
+	}
+
+	// Sidebar folder right-click opens Rename Folder dialog.
+	app.RightClick("id:folder-" + folder.ID)
+	app.ChoosePopup("Rename...")
+	app.Find("id:rename-folder-dialog")
+	app.Press("text:Cancel")
+	if app.Exists("id:rename-folder-dialog") {
+		t.Fatal("expected rename-folder-dialog to close on Cancel")
+	}
+
+	// Open redesigned library switcher popover and verify search + actions + i18n.
+	app.Press("id:sidebar-library-switcher")
+	app.Find("id:switcher-search")
+	app.Find("id:switcher-create-new")
+	app.Find("id:switcher-open-existing")
+	assertNoRawI18nKeys(t, "LibrarySwitcher", app.Texts())
+}
+
+func TestSettingsAndLogsViews(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	initialVib := svc.GetVibrancyEnabled()
+	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 680))
+	settingsApp.Find("id:settings-view")
+	settingsApp.Find("id:settings-surface")
+	assertNoRawI18nKeys(t, "SettingsView", settingsApp.Texts())
+	settingsApp.Press("id:settings-vibrancy")
+	if svc.GetVibrancyEnabled() == initialVib {
+		t.Fatalf("expected vibrancy switch press to toggle GetVibrancyEnabled (stayed %v)", initialVib)
+	}
+
+	// Open shortcuts section and exercise recorder dialog.
+	settingsApp.Press("text:Shortcuts")
+	settingsApp.Find("id:settings-shortcuts-reset")
+	assertNoRawI18nKeys(t, "SettingsView-Shortcuts", settingsApp.Texts())
+	settingsApp.Press("id:shortcut-edit-" + core.ShortcutCaptureArea)
+	settingsApp.Find("id:shortcut-recorder-dialog")
+	settingsApp.Find("id:shortcut-capture")
+	settingsApp.Press("text:Cancel")
+	if settingsApp.Exists("id:shortcut-recorder-dialog") {
+		t.Fatal("expected shortcut-recorder-dialog to close on Cancel")
+	}
+
+	core.RecordLog("info", "ui", "NSGo logs verification", "detail-ok", 0)
+	logsApp := nsgotest.Start(t, LogsView(host, svc), nsgotest.Size(920, 640))
+	logsApp.Find("id:logs-view")
+	logsApp.Find("id:logs-list")
+	logsApp.Find("text:NSGo logs verification")
+	assertNoRawI18nKeys(t, "LogsView", logsApp.Texts())
+}
+
+func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "PreviewLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	// Install an external WebView preview plugin for .svg before starting Host.
+	pluginDir := filepath.Join(dataDir, "plugins", "test.svg-preview")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll plugin: %v", err)
+	}
+	manifestJSON := `{
+  "id": "test.svg-preview",
+  "name": "Test SVG Preview",
+  "version": "1.0.0",
+  "kind": "preview",
+  "priority": 90,
+  "extensions": ["svg"],
+  "mimePrefixes": ["image/svg+xml"],
+  "supportsZoom": true,
+  "capabilities": ["preview"],
+  "permissions": {"assets": ["read"]},
+  "preview": {"renderer": "webview", "entry": "view.html"}
+}`
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatalf("WriteFile plugin.json: %v", err)
+	}
+	viewHTML := `<!doctype html><html><body><div id="svg-host">plugin-ok</div></body></html>`
+	if err := os.WriteFile(filepath.Join(pluginDir, "view.html"), []byte(viewHTML), 0o644); err != nil {
+		t.Fatalf("WriteFile view.html: %v", err)
+	}
+
+	sampleDir := t.TempDir()
+	pngPath := writeTestPNG(t, sampleDir, "photo.png", 320, 180, color.RGBA{R: 20, G: 160, B: 220, A: 255})
+	mdPath := filepath.Join(sampleDir, "readme.md")
+	mdContent := "# Preview Title\nBody line from markdown asset"
+	if err := os.WriteFile(mdPath, []byte(mdContent), 0o644); err != nil {
+		t.Fatalf("WriteFile md: %v", err)
+	}
+	svgPath := filepath.Join(sampleDir, "vector.svg")
+	svgContent := `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#ff5500"/></svg>`
+	if err := os.WriteFile(svgPath, []byte(svgContent), 0o644); err != nil {
+		t.Fatalf("WriteFile svg: %v", err)
+	}
+
+	imported, err := svc.ImportFiles([]string{pngPath, mdPath, svgPath})
+	if err != nil {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	idsByExt := make(map[string]string, len(imported))
+	for _, it := range imported {
+		idsByExt[strings.ToLower(strings.TrimPrefix(it.Extension, "."))] = it.ID
+	}
+	pngID := idsByExt["png"]
+	mdID := idsByExt["md"]
+	svgID := idsByExt["svg"]
+	if pngID == "" || mdID == "" || svgID == "" {
+		t.Fatalf("missing imported test assets: %+v", idsByExt)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	host.pluginHost.SetEnabled("test.svg-preview", true)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 820),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	// 1. Verify selection highlights thumbnail border & filename pill ONLY (not outer item box) in grid & list modes,
+	// and unselected rings/pills/inactive header layout buttons stay genuinely borderless / transparent.
+	inactiveLayoutBtn := app.Find("id:header-layout-grid")
+	if inactiveLayoutBtn.Style.BorderWidth != 0 {
+		t.Fatalf("expected inactive layout button borderWidth 0, got %v", inactiveLayoutBtn.Style.BorderWidth)
+	}
+	app.Press("id:gallery-item-" + pngID)
+	outerItem := app.Find("id:gallery-item-" + pngID)
+	if outerItem.Style.BorderWidth != 0 {
+		t.Fatalf("expected outer gallery item borderWidth 0, got %v", outerItem.Style.BorderWidth)
+	}
+	thumbRing := app.Find("id:gallery-thumb-ring-" + pngID)
+	if thumbRing.Style.BorderWidth != 2 || thumbRing.Style.BorderColor == 0 || thumbRing.Style.BorderColor == nsgocore.Transparent {
+		t.Fatalf("expected selected thumbnail border highlight, got width=%v color=%v", thumbRing.Style.BorderWidth, thumbRing.Style.BorderColor)
+	}
+	otherRing := app.Find("id:gallery-thumb-ring-" + mdID)
+	if otherRing.Style.BorderWidth != 0 || otherRing.Style.BorderColor != nsgocore.Transparent {
+		t.Fatalf("expected unselected thumbnail ring borderless & transparent, got width=%v color=%v", otherRing.Style.BorderWidth, otherRing.Style.BorderColor)
+	}
+	labelPill := app.Find("id:gallery-label-" + pngID)
+	if labelPill.Style.Background == 0 || labelPill.Style.Background == nsgocore.Transparent {
+		t.Fatal("expected selected filename pill to have accent background fill")
+	}
+	otherLabel := app.Find("id:gallery-label-" + mdID)
+	if otherLabel.Style.Background != nsgocore.Transparent {
+		t.Fatalf("expected unselected filename pill background Transparent, got %v", otherLabel.Style.Background)
+	}
+
+	app.Press("id:header-layout-list")
+	listOuter := app.Find("id:gallery-item-" + pngID)
+	if listOuter.Style.BorderWidth != 0 || (listOuter.Style.Background != 0 && listOuter.Style.Background != nsgocore.Transparent) {
+		t.Fatalf("expected list row outer box unhighlighted, got border=%v bg=%v", listOuter.Style.BorderWidth, listOuter.Style.Background)
+	}
+	listRing := app.Find("id:gallery-thumb-ring-" + pngID)
+	if listRing.Style.BorderWidth != 2 || listRing.Style.BorderColor == 0 || listRing.Style.BorderColor == nsgocore.Transparent {
+		t.Fatalf("expected list thumbnail border highlight, got width=%v color=%v", listRing.Style.BorderWidth, listRing.Style.BorderColor)
+	}
+	otherListRing := app.Find("id:gallery-thumb-ring-" + mdID)
+	if otherListRing.Style.BorderWidth != 0 || otherListRing.Style.BorderColor != nsgocore.Transparent {
+		t.Fatalf("expected unselected list thumbnail ring borderless & transparent, got width=%v color=%v", otherListRing.Style.BorderWidth, otherListRing.Style.BorderColor)
+	}
+	listLabel := app.Find("id:gallery-label-" + pngID)
+	if listLabel.Style.Background == 0 || listLabel.Style.Background == nsgocore.Transparent {
+		t.Fatal("expected selected list filename pill to have background fill")
+	}
+
+	// 2. Preview PNG image and assert strictly non-zero layout bounds + zoom scaling.
+	ws.OpenPreview(pngID)
+	app.Settle()
+	stage := app.Find("id:preview-stage")
+	stageSize := stage.Bounds().Size
+	if stageSize.Width <= 100 || stageSize.Height <= 100 {
+		t.Fatalf("expected non-collapsed preview-stage bounds, got %+v", stageSize)
+	}
+	imgView := app.Find("id:preview-image")
+	baseImgSize := imgView.Bounds().Size
+	if baseImgSize.Width <= 0 || baseImgSize.Height <= 0 {
+		t.Fatalf("expected positive preview-image bounds, got %+v", baseImgSize)
+	}
+	app.Press("id:preview-zoom-in")
+	zoomedImgSize := app.Find("id:preview-image").Bounds().Size
+	if zoomedImgSize.Width <= baseImgSize.Width || zoomedImgSize.Height <= baseImgSize.Height {
+		t.Fatalf("expected zoom-in to enlarge preview-image bounds: base=%+v zoomed=%+v", baseImgSize, zoomedImgSize)
+	}
+
+	// 3. Preview Markdown document when no WebView markdown plugin overrides it.
+	ws.OpenPreview(mdID)
+	app.Settle()
+	docView := app.Find("id:preview-document")
+	if docView.Bounds().Size.Width <= 100 || docView.Bounds().Size.Height <= 100 {
+		t.Fatalf("expected non-collapsed preview-document bounds, got %+v", docView.Bounds().Size)
+	}
+	app.Find("text:Preview Title")
+
+	// 4. Preview SVG via WebView plugin and validate bowerplugin:// scheme handler responses.
+	ws.OpenPreview(svgID)
+	app.Settle()
+	webView := app.Find("id:preview-plugin-webview")
+	if webView.Bounds().Size.Width <= 100 || webView.Bounds().Size.Height <= 100 {
+		t.Fatalf("expected non-collapsed preview-plugin-webview bounds, got %+v", webView.Bounds().Size)
+	}
+	handler := webView.Web.SchemeHandlers["bowerplugin"]
+	if handler == nil {
+		t.Fatal("expected bowerplugin scheme handler registered on preview-plugin-webview")
+	}
+	htmlResp := handler(&nsgocore.WebSchemeRequest{URL: "bowerplugin://localhost/view.html", Method: "GET"})
+	if htmlResp == nil || htmlResp.Status != 200 || !strings.Contains(string(htmlResp.Body), "plugin-ok") {
+		t.Fatalf("unexpected bowerplugin view.html response: %+v", htmlResp)
+	}
+	assetResp := handler(&nsgocore.WebSchemeRequest{URL: "bowerplugin://localhost/_api/asset/raw", Method: "GET"})
+	if assetResp == nil || assetResp.Status != 200 || !strings.Contains(string(assetResp.Body), "<svg") {
+		t.Fatalf("unexpected bowerplugin /_api/asset/raw response: %+v", assetResp)
+	}
+}
+
+func TestLibrarySwitcher_StableOrderAndDragReorder(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libRoot := t.TempDir()
+	alpha, err := svc.CreateLibrary(filepath.Join(libRoot, "one"), "Alpha")
+	if err != nil {
+		t.Fatalf("CreateLibrary Alpha: %v", err)
+	}
+	beta, err := svc.CreateLibrary(filepath.Join(libRoot, "two"), "Beta")
+	if err != nil {
+		t.Fatalf("CreateLibrary Beta: %v", err)
+	}
+	gamma, err := svc.CreateLibrary(filepath.Join(libRoot, "three"), "Gamma")
+	if err != nil {
+		t.Fatalf("CreateLibrary Gamma: %v", err)
+	}
+	_ = alpha
+	_ = beta
+	_ = gamma
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	initial := ws.OrderedLibraryRefs()
+	if len(initial) != 3 {
+		t.Fatalf("expected 3 ordered libraries, got %d (%+v)", len(initial), initial)
+	}
+	beforeIDs := []string{initial[0].ID, initial[1].ID, initial[2].ID}
+
+	// Open switcher and verify drag handles appear for all rows.
+	app.Press("id:sidebar-library-switcher")
+	for _, id := range beforeIDs {
+		app.Find("id:switcher-lib-" + id)
+		app.Find("id:switcher-lib-drag-" + id)
+	}
+
+	// Pick a non-active library (last item if row 0 is active, else row 0) and confirm switching does not reshuffle order.
+	pickID := beforeIDs[len(beforeIDs)-1]
+	if cur := ws.library.Get(); cur != nil && cur.ID == pickID {
+		pickID = beforeIDs[0]
+	}
+	app.Press("id:switcher-lib-" + pickID)
+	if cur := ws.library.Get(); cur == nil || cur.ID != pickID {
+		t.Fatalf("expected active library switched to %q, got %+v", pickID, cur)
+	}
+	afterSwitch := ws.OrderedLibraryRefs()
+	afterSwitchIDs := []string{afterSwitch[0].ID, afterSwitch[1].ID, afterSwitch[2].ID}
+	if strings.Join(afterSwitchIDs, ",") != strings.Join(beforeIDs, ",") {
+		t.Fatalf("switching libraries reshuffled order: got %v, want %v", afterSwitchIDs, beforeIDs)
+	}
+
+	// Reopen switcher and drag row 0 down across rows 1 and 2 to move it to the end.
+	app.Press("id:sidebar-library-switcher")
+	app.Find("id:switcher-lib-" + beforeIDs[0])
+	app.Pan("id:switcher-lib-"+beforeIDs[0], nsgocore.Point{Y: 16}, nsgocore.Point{Y: 80})
+
+	reordered := ws.OrderedLibraryRefs()
+	gotOrder := []string{reordered[0].ID, reordered[1].ID, reordered[2].ID}
+	wantOrder := []string{beforeIDs[1], beforeIDs[2], beforeIDs[0]}
+	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("drag reorder got %v, want %v", gotOrder, wantOrder)
+	}
+	if persisted := LoadPrefs(dataDir).LibraryOrder; strings.Join(persisted, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("persisted LibraryOrder = %v, want %v", persisted, wantOrder)
+	}
+
+	// Filtering hides drag handles and retains the active library row.
+	app.Type("id:switcher-search", "Beta")
+	if app.Exists("id:switcher-lib-drag-" + pickID) {
+		t.Fatal("expected drag handle hidden while filtering switcher search")
+	}
+	app.Find("id:switcher-lib-" + pickID)
+	app.Find("id:switcher-lib-" + beta.ID)
+	if app.Exists("id:switcher-lib-" + gamma.ID) {
+		t.Fatal("expected non-matching inactive library Gamma filtered out of switcher search")
+	}
+}

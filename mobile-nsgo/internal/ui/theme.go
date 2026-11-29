@@ -3,7 +3,6 @@ package ui
 import (
 	"io"
 	"log"
-	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/storage"
 	apptheme "github.com/owocc/bowerbird/mobile-nsgo/internal/theme"
+	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 )
 
 const (
@@ -101,21 +101,13 @@ func (a *App) themeByID(id string, appearance apptheme.Appearance) *apptheme.The
 // themeColor parses a token, falling back to transparent rather than taking a
 // window down when a hand-written theme carries a bad value.
 func themeColor(s string) core.Color {
-	c, err := apptheme.ParseColor(s)
-	if err != nil {
-		return 0
-	}
-	return c
+	return sharedtheme.MustColor(s)
 }
 
 // themeRole returns one of the theme's named roles. Named roles let the mobile
 // UI use the same tokens as the desktop (sidebar, overlay, preview, badge…).
 func themeRole(cx *core.Scope, name string) core.Color {
-	p := cx.Palette()
-	if c, ok := p.Color(name); ok {
-		return c
-	}
-	return p.Background
+	return sharedtheme.RoleColor(cx, name)
 }
 
 // applyTheme resolves both variants, applies an optional system accent and
@@ -143,16 +135,7 @@ func (a *App) applyTheme(cx *core.Scope) {
 // buildCoreTheme maps the desktop theme tokens onto NSGo's palettes and named
 // roles.
 func buildCoreTheme(light, dark *apptheme.Theme, accent core.Color) *core.Theme {
-	t := core.DefaultTheme()
-	t.Light = paletteForTheme(light, accent)
-	t.Dark = paletteForTheme(dark, accent)
-	t.Radius = core.Points(light.ButtonRadius())
-	if t.Tokens == nil {
-		t.Tokens = make(map[string]string, 2)
-	}
-	t.Tokens["buttonRadius.light"] = apptheme.FormatButtonRadius(light.ButtonRadius())
-	t.Tokens["buttonRadius.dark"] = apptheme.FormatButtonRadius(dark.ButtonRadius())
-	return t
+	return sharedtheme.BuildCoreTheme(light, dark, accent)
 }
 
 // themeButtonRadius returns the configured button corner radius for the active
@@ -181,81 +164,12 @@ func themeButtonRadius(cx *core.Scope) core.Points {
 }
 
 func paletteForTheme(t *apptheme.Theme, accent core.Color) core.Palette {
-	c := t.Colors
-	text := themeColor(c.Text)
-	bg := themeColor(c.Background)
-	accentColor := themeColor(c.Accent)
-	onAccent := themeColor(c.OnAccent)
-	if accent != 0 {
-		accentColor = accent
-		onAccent = accentText(accent)
-	}
-	p := core.Palette{
-		Background:     bg,
-		Surface:        themeColor(c.Surface),
-		SurfaceHover:   themeColor(c.Hover),
-		SurfacePressed: themeColor(c.Pressed),
-		Border:         themeColor(c.Border),
-		Text:           text,
-		TextMuted:      themeColor(c.TextMuted),
-		Accent:         accentColor,
-		AccentHover:    accentColor,
-		AccentPressed:  accentColor,
-		AccentText:     onAccent,
-		Danger:         themeColor(c.Danger),
-		Warning:        themeColor(c.Warning),
-		Success:        themeColor(c.Success),
-		Selection:      accentColor.Faded(0.22),
-		Focus:          accentColor.Faded(0.55),
-		Scrollbar:      themeColor(c.TextFaint),
-	}
-	p.Colors = map[string]core.Color{
-		"window":      themeColor(c.Window),
-		"sidebar":     themeColor(c.Sidebar),
-		"surfaceAlt":  themeColor(c.SurfaceAlt),
-		"inset":       themeColor(c.SurfaceAlt),
-		"raised":      themeColor(c.Surface),
-		"field":       themeColor(c.SurfaceAlt),
-		"fieldBorder": themeColor(c.Border),
-		"line":        themeColor(c.Border),
-		"faint":       themeColor(c.TextFaint),
-		"accentFill":  accentColor,
-		"light":       text,
-		"onLight":     bg,
-		"track":       themeColor(c.Border),
-		"knob":        themeColor(c.Surface),
-		"code":        text,
-		"info":        themeColor(c.Info),
-		"down":        themeColor(c.Danger),
-		"star":        themeColor(c.Star),
-		"starStrong":  themeColor(c.StarStrong),
-		"shadow":      themeColor(c.Shadow),
-		"overlay":     themeColor(c.Overlay),
-		"preview":     themeColor(c.Preview),
-		"badge":       themeColor(c.Badge),
-		"onBadge":     themeColor(c.OnBadge),
-		"success":     themeColor(c.Success),
-	}
-	if t.Material.HeaderTint != "" {
-		p.Colors["headerTint"] = themeColor(t.Material.HeaderTint)
-	}
-	return p
+	return sharedtheme.PaletteForTheme(t, accent)
 }
 
 // accentText returns black or white, whichever reads best on accent.
 func accentText(accent core.Color) core.Color {
-	channel := func(v float64) float64 {
-		if v <= 0.03928 {
-			return v / 12.92
-		}
-		return math.Pow((v+0.055)/1.055, 2.4)
-	}
-	r, g, b, _ := accent.Components()
-	lum := 0.2126*channel(r) + 0.7152*channel(g) + 0.0722*channel(b)
-	if lum > 0.5 {
-		return core.RGB(0x000000)
-	}
-	return core.RGB(0xffffff)
+	return sharedtheme.AccentText(accent)
 }
 
 // savePreferences persists the small appearance document synchronously so a
