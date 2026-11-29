@@ -279,6 +279,39 @@ func (h *Host) UpdatePrefs(fn func(*Prefs)) {
 	apply()
 }
 
+func windowSupportsMaterial(key string) bool {
+	return key == "main" || strings.HasPrefix(key, "main-")
+}
+
+func (h *Host) windowMaterialFor(key string) desktop.WindowMaterial {
+	if h == nil || !windowSupportsMaterial(key) {
+		return desktop.WindowMaterialNone
+	}
+	if h.vibrancy != nil && h.vibrancy.Get() {
+		return desktop.WindowMaterialSidebar
+	}
+	return desktop.WindowMaterialNone
+}
+
+func (h *Host) syncWindowMaterials() {
+	if h == nil {
+		return
+	}
+	type scopedWin struct {
+		key string
+		sc  *nsgocore.Scope
+	}
+	h.mu.RLock()
+	wins := make([]scopedWin, 0, len(h.winScopes))
+	for k, sc := range h.winScopes {
+		wins = append(wins, scopedWin{key: k, sc: sc})
+	}
+	h.mu.RUnlock()
+	for _, w := range wins {
+		desktop.SetWindowMaterial(w.sc, h.windowMaterialFor(w.key))
+	}
+}
+
 // ApplyThemeToScope applies the active theme and appearance signals to cx.
 func (h *Host) ApplyThemeToScope(cx *nsgocore.Scope) {
 	if cx == nil {
@@ -337,10 +370,7 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 		if h.FocusWindow(spec.Name) {
 			return
 		}
-		mat := desktop.WindowMaterialNone
-		if h.vibrancy != nil && h.vibrancy.Get() {
-			mat = desktop.WindowMaterialSidebar
-		}
+		mat := h.windowMaterialFor(spec.Name)
 		width := spec.Width
 		if width <= 0 {
 			width = 900
@@ -456,10 +486,7 @@ func (h *Host) OpenMainWindow() {
 			return
 		}
 		ws := h.ensureMainWorkspace()
-		mat := desktop.WindowMaterialNone
-		if h.vibrancy != nil && h.vibrancy.Get() {
-			mat = desktop.WindowMaterialSidebar
-		}
+		mat := h.windowMaterialFor("main")
 		win := desktop.OpenWindow(h.app, desktop.WindowOptions{
 			Key:      "main",
 			Title:    "Bowerbird",
@@ -562,10 +589,7 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 	}
 	ws := NewWorkspace(h, targetSvc)
 	h.RunOnMain(func() {
-		mat := desktop.WindowMaterialNone
-		if h.vibrancy != nil && h.vibrancy.Get() {
-			mat = desktop.WindowMaterialSidebar
-		}
+		mat := h.windowMaterialFor(winKey)
 		win := desktop.OpenWindow(h.app, desktop.WindowOptions{
 			Key:      winKey,
 			Title:    "Bowerbird",
@@ -743,19 +767,7 @@ func (h *Host) ApplyVibrancy(enabled bool) {
 		if h.vibrancy != nil {
 			h.vibrancy.Set(enabled)
 		}
-		mat := desktop.WindowMaterialNone
-		if enabled {
-			mat = desktop.WindowMaterialSidebar
-		}
-		h.mu.RLock()
-		scopes := make([]*nsgocore.Scope, 0, len(h.winScopes))
-		for _, sc := range h.winScopes {
-			scopes = append(scopes, sc)
-		}
-		h.mu.RUnlock()
-		for _, sc := range scopes {
-			desktop.SetWindowMaterial(sc, mat)
-		}
+		h.syncWindowMaterials()
 		if h.themeVer != nil {
 			h.themeVer.Set(h.themeVer.Get() + 1)
 		}

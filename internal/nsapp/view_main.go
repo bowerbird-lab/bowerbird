@@ -189,12 +189,20 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 			ws.RefreshAll()
 		}
 
+		dialogGlassStyle := func() nsgocore.Style {
+			if liquidGlassEnabled(cx, host, ws) {
+				return glassPopoverStyle(cx, 16)
+			}
+			return nsgocore.Style{}
+		}
+
 		return nsgocore.Group{
 			ui.Dialog{
 				TestID:       "create-folder-dialog",
 				Open:         ws.createFolderOpen.Get,
 				OnOpenChange: func(v bool, _ base.Reason) { ws.createFolderOpen.Set(v) },
 				OnConfirm:    createFolder,
+				StyleFunc:    dialogGlassStyle,
 				Title:        tr.T("sidebar.newFolder"),
 				Children: []nsgocore.Node{
 					ui.Input{
@@ -215,6 +223,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 				Open:         ws.renameFolderOpen.Get,
 				OnOpenChange: func(v bool, _ base.Reason) { ws.renameFolderOpen.Set(v) },
 				OnConfirm:    renameFolder,
+				StyleFunc:    dialogGlassStyle,
 				Title:        tr.T("common.rename"),
 				Children: []nsgocore.Node{
 					ui.Input{
@@ -235,6 +244,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 				Open:         ws.createTagOpen.Get,
 				OnOpenChange: func(v bool, _ base.Reason) { ws.createTagOpen.Set(v) },
 				OnConfirm:    createTag,
+				StyleFunc:    dialogGlassStyle,
 				Title:        tr.T("tags.new"),
 				Children: []nsgocore.Node{
 					ui.Input{
@@ -255,6 +265,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 				Open:         ws.createLibOpen.Get,
 				OnOpenChange: func(v bool, _ base.Reason) { ws.createLibOpen.Set(v) },
 				OnConfirm:    createLib,
+				StyleFunc:    dialogGlassStyle,
 				Title:        tr.T("setup.createTitle"),
 				Children: []nsgocore.Node{
 					ui.Input{
@@ -328,7 +339,8 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 						ws.folderDeletePending.Set(nil)
 					}
 				},
-				Title: tr.T("workspace.deleteLastFolderTitle"),
+				StyleFunc: dialogGlassStyle,
+				Title:     tr.T("workspace.deleteLastFolderTitle"),
 				Children: []nsgocore.Node{
 					nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 						pending := ws.folderDeletePending.Get()

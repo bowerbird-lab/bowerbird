@@ -125,7 +125,7 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 }
 
 func updateSettingsPrefs(host *Host, ws *Workspace, fn func(*Prefs)) {
-	if ws != nil {
+	if ws != nil && ws.bound && ws.prefs != nil {
 		ws.SavePrefs(fn)
 		return
 	}
@@ -191,6 +191,133 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 
 			shortcutGroups := buildShortcutSettingsGroups(tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID)
 
+			appearanceItems := []ui.SettingsItem{
+				{
+					ID:    "theme-mode",
+					Title: tr.T("settings.appearance.themeTitle"),
+					Control: ui.Select[string]{
+						TestID: "settings-theme-mode",
+						Value:  themeModeSig.Get,
+						Options: []ui.Option[string]{
+							{Value: core.ThemeSystem, Label: tr.T("settings.themeSystem")},
+							{Value: core.ThemeLight, Label: tr.T("settings.themeLight")},
+							{Value: core.ThemeDark, Label: tr.T("settings.themeDark")},
+						},
+						OnChange: func(v string) {
+							themeModeSig.Set(v)
+							_ = svc.SetTheme(v)
+						},
+					},
+				},
+				{
+					ID:    "light-theme",
+					Title: tr.T("settings.themes.light"),
+					Control: ui.Select[string]{
+						TestID:  "settings-light-theme",
+						Options: lightOpts,
+						Value:   func() string { return host.prefs.Get().LightTheme },
+						OnChange: func(v string) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.LightTheme = v })
+						},
+					},
+				},
+				{
+					ID:    "dark-theme",
+					Title: tr.T("settings.themes.dark"),
+					Control: ui.Select[string]{
+						TestID:  "settings-dark-theme",
+						Options: darkOpts,
+						Value:   func() string { return host.prefs.Get().DarkTheme },
+						OnChange: func(v string) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.DarkTheme = v })
+						},
+					},
+				},
+				{
+					ID:    "system-accent",
+					Title: tr.T("settings.themes.systemAccent"),
+					Control: ui.Switch{
+						TestID:  "settings-system-accent",
+						Checked: func() bool { return host.prefs.Get().SystemAccent },
+						OnChange: func(v bool) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.SystemAccent = v })
+						},
+					},
+				},
+				{
+					ID:    "vibrancy",
+					Title: tr.T("settings.vibrancy.enable"),
+					Control: ui.Switch{
+						TestID:  "settings-vibrancy",
+						Checked: vibrancySig.Get,
+						OnChange: func(v bool) {
+							vibrancySig.Set(v)
+							_ = svc.SetVibrancyEnabled(v)
+						},
+					},
+				},
+			}
+			if isMacOS(cx) {
+				appearanceItems = append(appearanceItems, ui.SettingsItem{
+					ID:          "liquid-glass",
+					Title:       tr.T("settings.liquidGlass.enable"),
+					Description: tr.T("settings.liquidGlass.description"),
+					Keywords:    []string{"liquid", "glass", "macos", "tahoe", "26", "液态玻璃"},
+					Control: ui.Switch{
+						TestID:  "settings-liquid-glass",
+						Checked: func() bool { return host.prefs.Get().LiquidGlass },
+						OnChange: func(v bool) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.LiquidGlass = v })
+						},
+					},
+				})
+			}
+			appearanceItems = append(appearanceItems,
+				ui.SettingsItem{
+					ID:    "inset-ui",
+					Title: tr.T("settings.experimental.insetUI"),
+					Control: ui.Switch{
+						TestID:  "settings-inset-ui",
+						Checked: func() bool { return host.prefs.Get().ExperimentalInsetUI },
+						OnChange: func(v bool) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.ExperimentalInsetUI = v })
+						},
+					},
+				},
+				ui.SettingsItem{
+					ID:    "variant-display",
+					Title: tr.T("settings.appearance.variantDisplay"),
+					Control: ui.Select[string]{
+						TestID: "settings-variant-display",
+						Value:  func() string { return host.prefs.Get().VariantDisplayMode },
+						Options: []ui.Option[string]{
+							{Value: "stacked", Label: tr.T("settings.appearance.variantStacked")},
+							{Value: "flat", Label: tr.T("settings.appearance.variantFlat")},
+						},
+						OnChange: func(v string) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.VariantDisplayMode = v })
+						},
+					},
+				},
+				ui.SettingsItem{
+					ID:    "language",
+					Title: tr.T("settings.language.title"),
+					Control: ui.Select[string]{
+						TestID: "settings-language",
+						Value:  langSig.Get,
+						Options: []ui.Option[string]{
+							{Value: "system", Label: tr.T("settings.languageSystem")},
+							{Value: "en", Label: tr.T("settings.language.en")},
+							{Value: "zh-CN", Label: tr.T("settings.language.zh")},
+						},
+						OnChange: func(v string) {
+							langSig.Set(v)
+							_ = svc.SetLanguage(v)
+						},
+					},
+				},
+			)
+
 			categories := []ui.SettingsCategory{
 				{
 					ID:    "appearance",
@@ -200,115 +327,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						{
 							ID:    "theme",
 							Title: tr.T("settings.appearance.title"),
-							Items: []ui.SettingsItem{
-								{
-									ID:    "theme-mode",
-									Title: tr.T("settings.appearance.themeTitle"),
-									Control: ui.Select[string]{
-										TestID: "settings-theme-mode",
-										Value:  themeModeSig.Get,
-										Options: []ui.Option[string]{
-											{Value: core.ThemeSystem, Label: tr.T("settings.themeSystem")},
-											{Value: core.ThemeLight, Label: tr.T("settings.themeLight")},
-											{Value: core.ThemeDark, Label: tr.T("settings.themeDark")},
-										},
-										OnChange: func(v string) {
-											themeModeSig.Set(v)
-											_ = svc.SetTheme(v)
-										},
-									},
-								},
-								{
-									ID:    "light-theme",
-									Title: tr.T("settings.themes.light"),
-									Control: ui.Select[string]{
-										TestID:  "settings-light-theme",
-										Options: lightOpts,
-										Value:   func() string { return host.prefs.Get().LightTheme },
-										OnChange: func(v string) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) { p.LightTheme = v })
-										},
-									},
-								},
-								{
-									ID:    "dark-theme",
-									Title: tr.T("settings.themes.dark"),
-									Control: ui.Select[string]{
-										TestID:  "settings-dark-theme",
-										Options: darkOpts,
-										Value:   func() string { return host.prefs.Get().DarkTheme },
-										OnChange: func(v string) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) { p.DarkTheme = v })
-										},
-									},
-								},
-								{
-									ID:    "system-accent",
-									Title: tr.T("settings.themes.systemAccent"),
-									Control: ui.Switch{
-										TestID:  "settings-system-accent",
-										Checked: func() bool { return host.prefs.Get().SystemAccent },
-										OnChange: func(v bool) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) { p.SystemAccent = v })
-										},
-									},
-								},
-								{
-									ID:    "vibrancy",
-									Title: tr.T("settings.vibrancy.enable"),
-									Control: ui.Switch{
-										TestID:  "settings-vibrancy",
-										Checked: vibrancySig.Get,
-										OnChange: func(v bool) {
-											vibrancySig.Set(v)
-											_ = svc.SetVibrancyEnabled(v)
-										},
-									},
-								},
-								{
-									ID:    "inset-ui",
-									Title: tr.T("settings.experimental.insetUI"),
-									Control: ui.Switch{
-										TestID:  "settings-inset-ui",
-										Checked: func() bool { return host.prefs.Get().ExperimentalInsetUI },
-										OnChange: func(v bool) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) { p.ExperimentalInsetUI = v })
-										},
-									},
-								},
-								{
-									ID:    "variant-display",
-									Title: tr.T("settings.appearance.variantDisplay"),
-									Control: ui.Select[string]{
-										TestID: "settings-variant-display",
-										Value:  func() string { return host.prefs.Get().VariantDisplayMode },
-										Options: []ui.Option[string]{
-											{Value: "stacked", Label: tr.T("settings.appearance.variantStacked")},
-											{Value: "flat", Label: tr.T("settings.appearance.variantFlat")},
-										},
-										OnChange: func(v string) {
-											updateSettingsPrefs(host, ws, func(p *Prefs) { p.VariantDisplayMode = v })
-										},
-									},
-								},
-								{
-									ID:    "language",
-									Title: tr.T("settings.language.title"),
-									Control: ui.Select[string]{
-										TestID: "settings-language",
-										Value:  langSig.Get,
-										Options: []ui.Option[string]{
-											{Value: "system", Label: tr.T("settings.languageSystem")},
-											{Value: "en", Label: tr.T("settings.language.en")},
-											{Value: "zh-CN", Label: tr.T("settings.language.zh")},
-										},
-										OnChange: func(v string) {
-											langSig.Set(v)
-											_ = svc.SetLanguage(v)
-										},
-									},
-								},
-							},
+							Items: appearanceItems,
 						},
 					},
 				},
@@ -535,7 +554,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				},
 			}
 
-			recorderDialog := renderShortcutRecorderDialog(cx, tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID, captureRef)
+			recorderDialog := renderShortcutRecorderDialog(cx, host, ws, tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID, captureRef)
 
 			return nsgocore.View{
 				TestID:    "settings-view",
@@ -562,6 +581,8 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 
 func renderShortcutRecorderDialog(
 	cx *nsgocore.Scope,
+	host *Host,
+	ws *Workspace,
 	tr *i18n.Bundle,
 	svc *core.Service,
 	shortcutsSig *nsgocore.Signal[core.ShortcutSettings],
@@ -602,6 +623,12 @@ func renderShortcutRecorderDialog(
 			if !v {
 				closeDialog()
 			}
+		},
+		StyleFunc: func() nsgocore.Style {
+			if liquidGlassEnabled(cx, host, ws) {
+				return glassPopoverStyle(cx, 16)
+			}
+			return nsgocore.Style{}
 		},
 		Title: tr.T("settings.shortcuts.editTitle"),
 		Children: []nsgocore.Node{

@@ -62,7 +62,14 @@ func renderSidebarFooter(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 				},
 				Children: []nsgocore.Node{
 					nsgocore.View{
-						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+						TestID: "sidebar-footer-actions",
+						Style:  nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+						StyleFunc: func() nsgocore.Style {
+							if liquidGlassEnabled(cx, host, ws) {
+								return glassCapsuleStyle(cx, 12, true).Merge(nsgocore.Style{Padding: nsgocore.All(2)})
+							}
+							return nsgocore.Style{}
+						},
 						Children: []nsgocore.Node{
 							ui.IconButton{
 								TestID:  "sidebar-settings-btn",
@@ -279,6 +286,13 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					JustifyContent: nsgocore.JustifySpaceBetween,
 				},
 				StyleFunc: func() nsgocore.Style {
+					if liquidGlassEnabled(cx, host, ws) {
+						st := glassCapsuleStyle(cx, 10, true)
+						if open.Get() {
+							st.Background = ui.Alpha(colors.Surface(), 0.42)
+						}
+						return st
+					}
 					if open.Get() {
 						return nsgocore.Style{Background: colors.Pressed()}
 					}
@@ -295,6 +309,9 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					Gap:          4,
 				},
 				PopupStyleFunc: func() nsgocore.Style {
+					if liquidGlassEnabled(cx, host, ws) {
+						return glassPopoverStyle(cx, 14)
+					}
 					return ui.FinOf(cx).Menu().Over(nsgocore.Style{
 						BorderColor: colors.Border(),
 						Color:       colors.Text(),
