@@ -1,0 +1,49 @@
+package main
+
+import (
+	_ "embed"
+	"log"
+
+	"bowerbird/core"
+	"bowerbird/internal/nsapp"
+
+	"github.com/nsgo-dev/nsgo"
+	nsgocore "github.com/nsgo-dev/nsgo/core"
+)
+
+//go:embed assets/tray-icon.png
+var trayIconPNG []byte
+
+//go:embed assets/app-icon-rounded.png
+var appIconPNG []byte
+
+func main() {
+	logPath := core.StartAppLogSession("nsgo-desktop")
+	log.Printf("[NSGo] log file: %s", logPath)
+
+	mgr := core.NewLibraryManager()
+	defer func() {
+		if err := mgr.CloseLibrary(); err != nil {
+			log.Printf("[NSGo] library manager close error: %v", err)
+		}
+	}()
+
+	svc := core.NewService(mgr)
+	core.AttachManager(svc, mgr)
+
+	nsgo.Run(func(app *nsgocore.Scope) {
+		host := nsapp.NewHost(app, mgr, svc, nsapp.HostAssets{
+			TrayIcon: trayIconPNG,
+			AppIcon:  appIconPNG,
+		})
+		core.AttachHost(svc, host)
+		core.SetLogHost(host)
+		host.Start()
+	},
+		nsgo.WindowSize(1280, 800),
+		nsgo.WindowConstraints(nsgocore.WindowConstraints{
+			MinWidth:  900,
+			MinHeight: 600,
+		}),
+	)
+}
