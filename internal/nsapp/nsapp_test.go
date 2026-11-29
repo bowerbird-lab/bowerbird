@@ -1,6 +1,8 @@
 package nsapp
 
 import (
+	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -1070,5 +1072,146 @@ func TestPerfPresetsAndTransitions(t *testing.T) {
 	p.EnableTransitions = false
 	if got := detectPerfProfile(p); got != "custom" {
 		t.Fatalf("detectPerfProfile after toggling EnableTransitions = %q, want custom", got)
+	}
+}
+
+func TestWorkspace_DragItemIDsFollowSelection(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(900, 600))
+	_ = app
+
+	ws.items.Set([]core.Item{
+		{ID: "a", Name: "a.jpg"},
+		{ID: "b", Name: "b.png"},
+		{ID: "c", Name: "c.mp3"},
+	})
+	// Single selection drags only the pressed item.
+	ws.SetSelection([]string{"a"})
+	if got := fmt.Sprint(ws.DragItemIDs("a")); got != "[a]" {
+		t.Fatalf("single drag IDs = %s, want [a]", got)
+	}
+
+	// Dragging a member of a multi-selection carries the whole selection in gallery order.
+	ws.SetSelection([]string{"b", "a"})
+	if got := fmt.Sprint(ws.DragItemIDs("b")); got != "[a b]" {
+		t.Fatalf("multi drag IDs = %s, want [a b]", got)
+	}
+
+	// Dragging an item outside the selection carries only that item.
+	if got := fmt.Sprint(ws.DragItemIDs("c")); got != "[c]" {
+		t.Fatalf("outside drag IDs = %s, want [c]", got)
+	}
+}
+
+func TestBuildDragPreview_SingleAndStacked(t *testing.T) {
+	makeSolid := func(w, h int, c color.NRGBA) image.Image {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				img.SetNRGBA(x, y, c)
+			}
+		}
+		return img
+	}
+	load := func(it core.Item) image.Image {
+		switch it.ID {
+		case "1":
+			return makeSolid(320, 200, color.NRGBA{220, 60, 60, 255})
+		case "2":
+			return makeSolid(200, 320, color.NRGBA{60, 180, 90, 255})
+		default:
+			return makeSolid(160, 160, color.NRGBA{60, 120, 220, 255})
+		}
+	}
+
+	single := buildDragPreview(load, []core.Item{{ID: "1"}})
+	if single == nil || len(single.png) == 0 {
+		t.Fatal("expected single drag preview PNG")
+	}
+	decodedSingle, _, err := image.Decode(bytes.NewReader(single.png))
+	if err != nil {
+		t.Fatalf("decode single preview: %v", err)
+	}
+	if decodedSingle.Bounds().Dx() != dragPreviewSingleEdge {
+		t.Fatalf("single preview width = %d, want %d", decodedSingle.Bounds().Dx(), dragPreviewSingleEdge)
+	}
+
+	stacked := buildDragPreview(load, []core.Item{{ID: "1"}, {ID: "2"}, {ID: "3"}})
+	if stacked == nil || len(stacked.png) == 0 {
+		t.Fatal("expected stacked drag preview PNG")
+	}
+	decodedStacked, _, err := image.Decode(bytes.NewReader(stacked.png))
+	if err != nil {
+		t.Fatalf("decode stacked preview: %v", err)
+	}
+	if decodedStacked.Bounds().Dx() != dragPreviewStackCanvas || decodedStacked.Bounds().Dy() != dragPreviewStackCanvas {
+		t.Fatalf("stacked preview size = %v, want %dx%d", decodedStacked.Bounds().Size(), dragPreviewStackCanvas, dragPreviewStackCanvas)
+	}
+}
+
+func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "DragLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	imgDir := t.TempDir()
+	p1 := writeTestPNG(t, imgDir, "one.png", 32, 32, color.RGBA{220, 60, 60, 255})
+	p2 := writeTestPNG(t, imgDir, "two.png", 32, 32, color.RGBA{60, 120, 220, 255})
+
+	fA, err := svc.CreateFolder("Alpha", "")
+	if err != nil {
+		t.Fatalf("CreateFolder Alpha: %v", err)
+	}
+	fB, err := svc.CreateFolder("Beta", "")
+	if err != nil {
+		t.Fatalf("CreateFolder Beta: %v", err)
+	}
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1100, 720))
+	_ = app
+
+	ws.ImportPathsToFolder([]string{p1, p2}, fA.ID)
+	items := ws.items.Get()
+	if len(items) != 2 {
+		t.Fatalf("expected 2 imported items, got %d", len(items))
+	}
+
+	// Move both items from Alpha to Beta via MoveItemsToFolder.
+	ws.Navigate(NavFolder, fA.ID)
+	ws.MoveItemsToFolder([]string{items[0].ID, items[1].ID}, fB.ID)
+	ws.Navigate(NavFolder, fB.ID)
+	if got := len(ws.items.Get()); got != 2 {
+		t.Fatalf("Beta folder items = %d, want 2", got)
+	}
+
+	// Reorder Beta before Alpha, then nest Beta under Alpha, then move back to root.
+	ws.ReorderFolder(fB.ID, fA.ID, false)
+	roots := ws.FolderIndex().Roots
+	if len(roots) < 2 || roots[0].ID != fB.ID {
+		t.Fatalf("expected Beta reordered before Alpha, got %+v", roots)
+	}
+	ws.MoveFolderToParent(fB.ID, fA.ID)
+	if children := ws.FolderIndex().Children[fA.ID]; len(children) != 1 || children[0].ID != fB.ID {
+		t.Fatalf("expected Beta nested under Alpha, got %+v", children)
+	}
+	ws.MoveFolderToParent(fB.ID, "")
+	if len(ws.FolderIndex().Roots) != 2 {
+		t.Fatalf("expected 2 root folders after moving Beta back to root, got %d", len(ws.FolderIndex().Roots))
+	}
+
+	// Link second item as variant of first item.
+	ws.Navigate(NavAll, "")
+	all := ws.items.Get()
+	ws.LinkItemsAsVariants(all[0].ID, []string{all[1].ID})
+	if got := len(ws.items.Get()); got != 1 {
+		t.Fatalf("expected 1 primary item after linking variant, got %d", got)
 	}
 }

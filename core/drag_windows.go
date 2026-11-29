@@ -353,6 +353,51 @@ func (m *LibraryManager) StartDragItems(ids []string) error {
 	return nil
 }
 
+// StartNativeFilesDrag starts an OLE file drag session for the given file paths.
+func StartNativeFilesDrag(paths []string, _ []byte, _, _ float64, onEnd func()) error {
+	defer func() {
+		if onEnd != nil {
+			onEnd()
+		}
+	}()
+	if len(paths) == 0 {
+		return errors.New("no paths to drag")
+	}
+	valid := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			valid = append(valid, p)
+		}
+	}
+	if len(valid) == 0 {
+		return errors.New("no draggable files resolved")
+	}
+	if state, _, _ := procGetAsyncKeyState.Call(vkLButton); state&0x8000 == 0 {
+		return errors.New("drag gesture already ended")
+	}
+	_, err := runWindowsFileDrag(valid)
+	return err
+}
+
+// CopyFilesToClipboard writes file paths to the Windows clipboard via OLE.
+func CopyFilesToClipboard(paths []string) error {
+	if len(paths) == 0 {
+		return errors.New("no files to copy")
+	}
+	_, _, _ = procOleInitialize.Call(0)
+	drag, err := newWindowsDrag(paths)
+	if err != nil {
+		return err
+	}
+	defer drag.release()
+	hr, _, _ := procOleSetClipboard.Call(uintptr(drag.object))
+	if int32(hr) < 0 {
+		return fmt.Errorf("OleSetClipboard failed: 0x%08x", uint32(hr))
+	}
+	_, _, _ = procOleFlushClipboard.Call()
+	return nil
+}
+
 // CopyItemsToClipboard writes the given library items to the Windows clipboard
 // as a shell IDataObject (carrying CF_HDROP, FileGroupDescriptorW, etc.).
 func (m *LibraryManager) CopyItemsToClipboard(ids []string) error {

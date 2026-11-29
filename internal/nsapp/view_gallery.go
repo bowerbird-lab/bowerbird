@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -199,12 +200,150 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		)
 	})
 
+	type marqueeBoxRect struct {
+		X, Y, Width, Height nsgocore.Points
+	}
+	galleryListRef := &nsgocore.Ref{}
+	marqueeActive := nsgocore.NewSignal(cx, false)
+	marqueeRect := nsgocore.NewSignal(cx, marqueeBoxRect{})
+	var scrollY float64
+	var maxScrollY float64
+	var subfolderH float64
+	var containerH float64
+	var marqueeStartX float64
+	var marqueeStartContentY float64
+	var marqueeCurX float64
+	var marqueeCurY float64
+	var marqueeAdditive bool
+	var marqueeBase []string
+
+	itemAtPoint := func(x, y float64) int {
+		adjY := y - subfolderH + scrollY
+		if adjY < 0 {
+			return -1
+		}
+		if layoutPrefsMemo.Get().layoutMode == "list" {
+			rowH := clampFloat(layoutPrefsMemo.Get().rowHeight/3.5, 42, 64, 48)
+			curY := 10.0
+			items := ws.items.Get()
+			w := float64(containerWidth.Get())
+			for i := range items {
+				if adjY >= curY && adjY <= curY+rowH && x >= 10 && x <= w-10 {
+					return i
+				}
+				curY += rowH + 2
+			}
+			return -1
+		}
+		rows := rowsMemo.Get()
+		curY := 12.0
+		const gap = 10.0
+		for _, r := range rows {
+			rowH := float64(r.Height)
+			if adjY >= curY && adjY <= curY+rowH {
+				curX := 12.0
+				for _, t := range r.Tiles {
+					tw := float64(t.Width)
+					if x >= curX && x <= curX+tw {
+						return t.Index
+					}
+					curX += tw + gap
+				}
+			}
+			curY += rowH + gap
+		}
+		return -1
+	}
+
+	updateMarquee := func() {
+		y0 := marqueeStartContentY - scrollY + subfolderH
+		y1 := marqueeCurY
+		bx := math.Min(marqueeStartX, marqueeCurX)
+		by := math.Min(y0, y1)
+		bw := math.Abs(marqueeCurX - marqueeStartX)
+		bh := math.Abs(y1 - y0)
+		marqueeRect.Set(marqueeBoxRect{
+			X:      nsgocore.Points(bx),
+			Y:      nsgocore.Points(by),
+			Width:  nsgocore.Points(bw),
+			Height: nsgocore.Points(bh),
+		})
+
+		cLeft := math.Min(marqueeStartX, marqueeCurX)
+		cRight := math.Max(marqueeStartX, marqueeCurX)
+		cTop := math.Min(marqueeStartContentY, marqueeCurY-subfolderH+scrollY)
+		cBottom := math.Max(marqueeStartContentY, marqueeCurY-subfolderH+scrollY)
+
+		items := ws.items.Get()
+		hit := make(map[string]bool)
+		if layoutPrefsMemo.Get().layoutMode == "list" {
+			rowH := clampFloat(layoutPrefsMemo.Get().rowHeight/3.5, 42, 64, 48)
+			curY := 10.0
+			w := float64(containerWidth.Get())
+			for _, it := range items {
+				if !(curY+rowH < cTop || curY > cBottom || w-10 < cLeft || 10 > cRight) {
+					hit[it.ID] = true
+				}
+				curY += rowH + 2
+			}
+		} else {
+			rows := rowsMemo.Get()
+			curY := 12.0
+			const gap = 10.0
+			for _, r := range rows {
+				rowH := float64(r.Height)
+				if !(curY+rowH < cTop || curY > cBottom) {
+					curX := 12.0
+					for _, t := range r.Tiles {
+						tw := float64(t.Width)
+						if !(curX+tw < cLeft || curX > cRight) {
+							if t.Index >= 0 && t.Index < len(items) {
+								hit[items[t.Index].ID] = true
+							}
+						}
+						curX += tw + gap
+					}
+				}
+				curY += rowH + gap
+			}
+		}
+
+		next := make([]string, 0, len(marqueeBase)+len(hit))
+		seen := make(map[string]bool, len(marqueeBase)+len(hit))
+		if marqueeAdditive {
+			for _, id := range marqueeBase {
+				if !seen[id] {
+					seen[id] = true
+					next = append(next, id)
+				}
+			}
+		}
+		for _, it := range items {
+			if hit[it.ID] && !seen[it.ID] {
+				seen[it.ID] = true
+				next = append(next, it.ID)
+			}
+		}
+		ws.SetSelection(next)
+	}
+
+	onListScroll := func(ev nsgocore.ScrollEvent) {
+		scrollY = float64(ev.Offset.Y)
+		if ev.ContentSize.Height > ev.Size.Height {
+			maxScrollY = float64(ev.ContentSize.Height - ev.Size.Height)
+		} else {
+			maxScrollY = 0
+		}
+	}
+
 	listModeView := func(*nsgocore.Scope) nsgocore.Node {
 		return nsgocore.List{
 			TestID:        "gallery-list",
+			Ref:           galleryListRef,
 			Style:         ui.FillRest.Merge(nsgocore.Style{Padding: nsgocore.All(10)}),
 			Gap:           2,
 			EstimatedSize: 48,
+			OnScroll:      onListScroll,
 			Count:         func() int { return len(ws.items.Get()) },
 			Key: func(i int) any {
 				items := ws.items.Get()
@@ -252,9 +391,11 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 	gridModeView := func(*nsgocore.Scope) nsgocore.Node {
 		return nsgocore.List{
 			TestID:        "gallery-list",
+			Ref:           galleryListRef,
 			Style:         ui.FillRest.Merge(nsgocore.Style{Padding: nsgocore.All(12)}),
 			Gap:           10,
 			EstimatedSize: 200,
+			OnScroll:      onListScroll,
 			Count:         func() int { return len(rowsMemo.Get()) },
 			Key: func(i int) any {
 				rows := rowsMemo.Get()
@@ -329,6 +470,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		TestID: "gallery-container",
 		Style:  ui.FillRest,
 		OnLayout: func(b nsgocore.Bounds) {
+			containerH = float64(b.Size.Height)
 			w := b.Size.Width
 			if w <= 0 {
 				return
@@ -367,12 +509,106 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 			ws.PopupMenu(viewContextMenu(ws, host.Translator()), ev.PagePosition)
 		},
+		OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
+			if ev.Button != nsgocore.MouseButtonLeft || len(ws.items.Get()) == 0 {
+				return
+			}
+			px, py := float64(ev.Position.X), float64(ev.Position.Y)
+			if py < subfolderH || itemAtPoint(px, py) >= 0 {
+				return
+			}
+			marqueeActive.Set(true)
+			marqueeStartX = px
+			marqueeStartContentY = py - subfolderH + scrollY
+			marqueeCurX = px
+			marqueeCurY = py
+			additive := ev.Modifiers.Platform || ev.Modifiers.Control || ev.Modifiers.Shift
+			marqueeAdditive = additive
+			if additive {
+				marqueeBase = slices.Clone(ws.selectedIDs.Get())
+			} else {
+				marqueeBase = nil
+				ws.ClearSelection()
+			}
+			updateMarquee()
+		},
+		OnMouseMove: func(ev nsgocore.MouseEvent) {
+			if !marqueeActive.Get() {
+				return
+			}
+			marqueeCurX = float64(ev.Position.X)
+			marqueeCurY = float64(ev.Position.Y)
+			if containerH > 120 && marqueeCurY > containerH-40 && maxScrollY > 0 {
+				nextY := math.Min(maxScrollY, scrollY+(marqueeCurY-(containerH-40))*0.25)
+				if nextY != scrollY {
+					scrollY = nextY
+					galleryListRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+				}
+			} else if marqueeCurY < subfolderH+40 && scrollY > 0 {
+				nextY := math.Max(0, scrollY-((subfolderH+40)-marqueeCurY)*0.25)
+				if nextY != scrollY {
+					scrollY = nextY
+					galleryListRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+				}
+			}
+			updateMarquee()
+		},
+		OnMouseUp: func(ev nsgocore.MouseButtonEvent) {
+			if !marqueeActive.Get() {
+				return
+			}
+			startY := marqueeStartContentY - scrollY + subfolderH
+			dx := marqueeCurX - marqueeStartX
+			dy := marqueeCurY - startY
+			if dx*dx+dy*dy < 16 && !marqueeAdditive {
+				if idx := itemAtPoint(float64(ev.Position.X), float64(ev.Position.Y)); idx >= 0 {
+					items := ws.items.Get()
+					if idx < len(items) {
+						ws.SelectItem(items[idx].ID, false)
+					}
+				} else {
+					ws.ClearSelection()
+				}
+			}
+			marqueeActive.Set(false)
+			marqueeBase = nil
+		},
 		Children: []nsgocore.Node{
-			renderSubfolderStrip(cx, host, ws),
+			nsgocore.View{
+				OnLayout: func(b nsgocore.Bounds) { subfolderH = float64(b.Size.Height) },
+				Children: []nsgocore.Node{renderSubfolderStrip(cx, host, ws)},
+			},
 			nsgocore.Show{
 				When: func() bool { return layoutPrefsMemo.Get().layoutMode == "list" },
 				Then: listModeView,
 				Else: gridModeView,
+			},
+			nsgocore.Show{
+				When: marqueeActive.Get,
+				Then: func(cx *nsgocore.Scope) nsgocore.Node {
+					colors := ui.ColorsOf(cx)
+					return nsgocore.View{
+						TestID:        "gallery-marquee-box",
+						PointerEvents: nsgocore.PointerEventsNone,
+						StyleFunc: func() nsgocore.Style {
+							r := marqueeRect.Get()
+							if r.Width < 2 && r.Height < 2 {
+								return nsgocore.Style{Position: nsgocore.Absolute, Width: nsgocore.Pt(0), Height: nsgocore.Pt(0)}
+							}
+							return nsgocore.Style{
+								Position:     nsgocore.Absolute,
+								Left:         nsgocore.Pt(r.X),
+								Top:          nsgocore.Pt(r.Y),
+								Width:        nsgocore.Pt(r.Width),
+								Height:       nsgocore.Pt(r.Height),
+								CornerRadius: 3,
+								BorderWidth:  1,
+								BorderColor:  colors.Accent().Faded(0.85),
+								Background:   colors.Accent().Faded(0.18),
+							}
+						},
+					}
+				},
 			},
 		},
 	}
@@ -573,6 +809,9 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 		},
 	)
 
+	dropOver := nsgocore.NewSignal(cx, false)
+	var dragStarted bool
+
 	return nsgocore.View{
 		TestID: "gallery-item-" + item.ID,
 		Label:  name,
@@ -585,16 +824,52 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 			Gap:          10,
 		},
 		StyleFunc: func() nsgocore.Style {
+			if dropOver.Get() {
+				return nsgocore.Style{Background: colors.Accent().Faded(0.16), BorderWidth: 1, BorderColor: colors.Accent()}
+			}
 			return nsgocore.Style{
 				Hover: &nsgocore.Style{Background: colors.Hover()},
 			}
 		},
+		OnPan: func(ev nsgocore.PanEvent) {
+			if ev.Phase == nsgocore.GestureBegan {
+				dragStarted = true
+				ws.StartItemDrag(item.ID)
+			} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
+				dragStarted = false
+			}
+		},
 		OnPress: func(ev nsgocore.PressEvent) {
+			if dragStarted {
+				dragStarted = false
+				return
+			}
 			isRange := ev.Modifiers.Shift
 			additive := ev.Modifiers.Control || ev.Modifiers.Platform
 			ws.SelectItem(item.ID, additive, isRange)
 			if ev.Clicks >= 2 {
 				ws.OpenPreview(item.ID)
+			}
+		},
+		OnFileDragEnter: func() {
+			if ws.nav.Get() != NavTrash {
+				dropOver.Set(true)
+			}
+		},
+		OnFileDragLeave: func() {
+			dropOver.Set(false)
+		},
+		OnFileDrop: func(uris []string) {
+			dropOver.Set(false)
+			if ws.nav.Get() == NavTrash {
+				return
+			}
+			if ids := ws.TakeInternalItemDrag(); len(ids) > 0 {
+				ws.LinkItemsAsVariants(item.ID, ids)
+				return
+			}
+			if paths := extractDropPaths(uris); len(paths) > 0 {
+				ws.AddVariantFiles(item.ID, paths)
 			}
 		},
 		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
@@ -652,12 +927,25 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				}
 			}
 
+			cardDropOver := nsgocore.NewSignal(cx, false)
 			cards = append(cards, nsgocore.View{
 				TestID:  "subfolder-card-" + c.ID,
 				Label:   c.Name,
 				OnPress: func(nsgocore.PressEvent) { ws.Navigate(NavFolder, c.ID) },
 				OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 					ws.PopupMenu(folderContextMenu(ws, tr, c), ev.PagePosition)
+				},
+				OnFileDragEnter: func() { cardDropOver.Set(true) },
+				OnFileDragLeave: func() { cardDropOver.Set(false) },
+				OnFileDrop: func(uris []string) {
+					cardDropOver.Set(false)
+					if ids := ws.TakeInternalItemDrag(); len(ids) > 0 {
+						ws.MoveItemsToFolder(ids, c.ID)
+						return
+					}
+					if paths := extractDropPaths(uris); len(paths) > 0 {
+						ws.ImportPathsToFolder(paths, c.ID)
+					}
 				},
 				Style: nsgocore.Style{
 					Direction:    nsgocore.Row,
@@ -669,9 +957,15 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 					Gap:          8,
 				},
 				StyleFunc: func() nsgocore.Style {
+					bg := colors.Surface()
+					border := colors.Border()
+					if cardDropOver.Get() {
+						bg = colors.Accent().Faded(0.16)
+						border = colors.Accent()
+					}
 					return nsgocore.Style{
-						Background:  colors.Surface(),
-						BorderColor: colors.Border(),
+						Background:  bg,
+						BorderColor: border,
 						Hover:       &nsgocore.Style{Background: colors.Hover()},
 					}
 				},
@@ -823,6 +1117,9 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 		})
 	}
 
+	dropOver := nsgocore.NewSignal(cx, false)
+	var dragStarted bool
+
 	thumbChildren := make([]nsgocore.Node, 0, 2+len(overlays))
 	thumbChildren = append(thumbChildren, thumb)
 	thumbChildren = append(thumbChildren, overlays...)
@@ -839,6 +1136,9 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 			BorderCurve:  nsgocore.BorderCurveContinuous,
 		},
 		StyleFunc: func() nsgocore.Style {
+			if dropOver.Get() {
+				return nsgocore.Style{BorderWidth: 2, BorderColor: colors.Accent(), Background: colors.Accent().Faded(0.16)}
+			}
 			if ws.IsSelected(item.ID) {
 				return nsgocore.Style{BorderWidth: 2, BorderColor: colors.Accent()}
 			}
@@ -904,12 +1204,45 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 			AlignItems: nsgocore.AlignCenter,
 			Gap:        4,
 		},
+		OnPan: func(ev nsgocore.PanEvent) {
+			if ev.Phase == nsgocore.GestureBegan {
+				dragStarted = true
+				ws.StartItemDrag(item.ID)
+			} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
+				dragStarted = false
+			}
+		},
 		OnPress: func(ev nsgocore.PressEvent) {
+			if dragStarted {
+				dragStarted = false
+				return
+			}
 			isRange := ev.Modifiers.Shift
 			additive := ev.Modifiers.Control || ev.Modifiers.Platform
 			ws.SelectItem(item.ID, additive, isRange)
 			if ev.Clicks >= 2 {
 				ws.OpenPreview(item.ID)
+			}
+		},
+		OnFileDragEnter: func() {
+			if ws.nav.Get() != NavTrash {
+				dropOver.Set(true)
+			}
+		},
+		OnFileDragLeave: func() {
+			dropOver.Set(false)
+		},
+		OnFileDrop: func(uris []string) {
+			dropOver.Set(false)
+			if ws.nav.Get() == NavTrash {
+				return
+			}
+			if ids := ws.TakeInternalItemDrag(); len(ids) > 0 {
+				ws.LinkItemsAsVariants(item.ID, ids)
+				return
+			}
+			if paths := extractDropPaths(uris); len(paths) > 0 {
+				ws.AddVariantFiles(item.ID, paths)
 			}
 		},
 		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
@@ -920,6 +1253,16 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 		},
 		Children: children,
 	}
+}
+
+func extractDropPaths(uris []string) []string {
+	var paths []string
+	for _, u := range uris {
+		if f, err := nsgocore.FileFromURL(u); err == nil && f.Path != "" {
+			paths = append(paths, f.Path)
+		}
+	}
+	return paths
 }
 
 func viewContextMenu(ws *Workspace, tr *i18n.Bundle) []desktop.MenuItem {

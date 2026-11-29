@@ -10,12 +10,17 @@ package core
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 
+extern void bowerbirdOnNativeDragEnded(void);
+
 @interface NativeFileDragSource : NSObject <NSDraggingSource>
 @end
 
 @implementation NativeFileDragSource
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
     return NSDragOperationCopy | NSDragOperationGeneric;
+}
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation {
+    bowerbirdOnNativeDragEnded();
 }
 @end
 
@@ -225,6 +230,20 @@ static void bowerbird_winAsyncDragImage(id self, SEL _cmd, NSImage* img, NSPoint
     }
 }
 
+// 7. Capture the live left-mouse-down event on the AppKit main thread so async
+// callers (like nsgo's engine goroutine) can hand the real mouseDown NSEvent to
+// beginDraggingSessionWithItems:event:source: on the main queue, matching mygo.
+static NSEvent *lastLeftMouseDownEvent = nil;
+static void (*orig_sendEvent)(id, SEL, NSEvent *) = NULL;
+static void bowerbird_sendEvent(id self, SEL _cmd, NSEvent *event) {
+    if (event && [event type] == NSEventTypeLeftMouseDown) {
+        lastLeftMouseDownEvent = event;
+    }
+    if (orig_sendEvent) {
+        orig_sendEvent(self, _cmd, event);
+    }
+}
+
 static void installNativeDragHook(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -270,6 +289,13 @@ static void installNativeDragHook(void) {
         if (mWinAsync) {
             orig_winAsyncDragImage = (void*)method_getImplementation(mWinAsync);
             method_setImplementation(mWinAsync, (IMP)bowerbird_winAsyncDragImage);
+        }
+
+        // Hook NSApplication sendEvent: to record the latest left-mouse event
+        Method mSendEvent = class_getInstanceMethod([NSApplication class], @selector(sendEvent:));
+        if (mSendEvent) {
+            orig_sendEvent = (void*)method_getImplementation(mSendEvent);
+            method_setImplementation(mSendEvent, (IMP)bowerbird_sendEvent);
         }
     });
 }
@@ -330,6 +356,141 @@ static bool doNativeFileDrag(unsigned long windowPtr, const char* cPath) {
             return true;
         }
         return false;
+    }
+}
+
+static bool doNativeFilesDrag(const char **cPaths, int count, const void *previewBytes, int previewLen, double hotspotX, double hotspotY) {
+    if (!cPaths || count <= 0) return false;
+    @autoreleasepool {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSMutableArray<NSURL *> *fileURLs = [NSMutableArray arrayWithCapacity:count];
+        for (int i = 0; i < count; i++) {
+            if (!cPaths[i]) continue;
+            NSString *p = [NSString stringWithUTF8String:cPaths[i]];
+            if (!p || [p length] == 0) continue;
+            BOOL isDir = NO;
+            if ([fm fileExistsAtPath:p isDirectory:&isDir]) {
+                NSURL *u = [NSURL fileURLWithPath:p isDirectory:isDir];
+                if (u && ![fileURLs containsObject:u]) {
+                    [fileURLs addObject:u];
+                }
+            }
+        }
+        if ([fileURLs count] == 0) {
+            return false;
+        }
+
+        NSData *imgData = (previewBytes && previewLen > 0) ? [NSData dataWithBytes:previewBytes length:previewLen] : nil;
+
+        void (^startOnMain)(void) = ^{
+            @autoreleasepool {
+                if (([NSEvent pressedMouseButtons] & 1) == 0) {
+                    NSLog(@"[Drag] aborted: left mouse button not pressed");
+                    bowerbirdOnNativeDragEnded();
+                    return;
+                }
+                NSEvent *event = lastLeftMouseDownEvent;
+                if (!event) {
+                    event = [NSApp currentEvent];
+                }
+                NSWindow *window = [event window];
+                if (!window) {
+                    window = [NSApp keyWindow];
+                }
+                if (!window) {
+                    window = [NSApp mainWindow];
+                }
+                if (!window) {
+                    NSLog(@"[Drag] aborted: no window");
+                    bowerbirdOnNativeDragEnded();
+                    return;
+                }
+                NSView *view = [window contentView];
+                if (!view) {
+                    NSLog(@"[Drag] aborted: no contentView");
+                    bowerbirdOnNativeDragEnded();
+                    return;
+                }
+
+                NSImage *previewImg = nil;
+                if (imgData) {
+                    previewImg = [[NSImage alloc] initWithData:imgData];
+                    if (previewImg && [previewImg isValid]) {
+                        NSImageRep *rep = [[previewImg representations] firstObject];
+                        if (rep && rep.pixelsWide > 0 && rep.pixelsHigh > 0) {
+                            [previewImg setSize:NSMakeSize((CGFloat)rep.pixelsWide, (CGFloat)rep.pixelsHigh)];
+                        }
+                    } else {
+                        previewImg = nil;
+                    }
+                }
+
+                NSPoint winLoc = [window mouseLocationOutsideOfEventStream];
+                NSPoint viewLoc = [view convertPoint:winLoc fromView:nil];
+                BOOL flipped = [view isFlipped];
+
+                NSMutableArray<NSDraggingItem *> *dragItems = [NSMutableArray arrayWithCapacity:[fileURLs count]];
+                for (NSUInteger i = 0; i < [fileURLs count]; i++) {
+                    NSURL *url = fileURLs[i];
+                    NSDraggingItem *dragItem = [[NSDraggingItem alloc] initWithPasteboardWriter:url];
+                    if (i == 0 && previewImg != nil) {
+                        NSSize sz = [previewImg size];
+                        CGFloat x = viewLoc.x - hotspotX;
+                        CGFloat y = flipped ? (viewLoc.y - hotspotY) : (viewLoc.y - (sz.height - hotspotY));
+                        [dragItem setDraggingFrame:NSMakeRect(x, y, sz.width, sz.height) contents:previewImg];
+                    } else if (previewImg != nil) {
+                        [dragItem setDraggingFrame:NSMakeRect(viewLoc.x, viewLoc.y, 1, 1) contents:nil];
+                    } else {
+                        NSImage *icon = [[NSWorkspace sharedWorkspace] iconForFile:[url path]];
+                        NSSize iconSize = NSMakeSize(48, 48);
+                        if (icon) {
+                            [icon setSize:iconSize];
+                        }
+                        CGFloat offset = (CGFloat)i * 4.0;
+                        [dragItem setDraggingFrame:NSMakeRect(viewLoc.x - 24 + offset, viewLoc.y - 24 + offset, 48, 48) contents:icon];
+                    }
+                    [dragItems addObject:dragItem];
+                }
+
+                NSEvent *dragEvent = event;
+                if (!dragEvent || ([dragEvent type] != NSEventTypeLeftMouseDown && [dragEvent type] != NSEventTypeLeftMouseDragged) || [dragEvent window] != window) {
+                    NSTimeInterval timestamp = event ? [event timestamp] : 0.0;
+                    dragEvent = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                                                    location:winLoc
+                                               modifierFlags:(event ? [event modifierFlags] : 0)
+                                                   timestamp:timestamp
+                                                windowNumber:[window windowNumber]
+                                                     context:nil
+                                                 eventNumber:0
+                                                  clickCount:1
+                                                    pressure:1.0];
+                }
+
+                static NativeFileDragSource *dragSource = nil;
+                if (!dragSource) {
+                    dragSource = [[NativeFileDragSource alloc] init];
+                }
+
+                NSDraggingSession *session = [view beginDraggingSessionWithItems:dragItems event:dragEvent source:dragSource];
+                if (session) {
+                    [session setAnimatesToStartingPositionsOnCancelOrFail:YES];
+                    if (previewImg != nil) {
+                        [session setDraggingFormation:NSDraggingFormationNone];
+                    }
+                    NSLog(@"[Drag] started NSDraggingSession items=%lu", (unsigned long)[dragItems count]);
+                } else {
+                    NSLog(@"[Drag] beginDraggingSessionWithItems returned nil (event=%@ window=%@)", dragEvent, window);
+                    bowerbirdOnNativeDragEnded();
+                }
+            }
+        };
+
+        if ([NSThread isMainThread]) {
+            startOnMain();
+        } else {
+            dispatch_async(dispatch_get_main_queue(), startOnMain);
+        }
+        return true;
     }
 }
 
@@ -470,6 +631,62 @@ func (m *LibraryManager) StartDrag(id string) error {
 
 	if !success {
 		return errors.New("failed to start native drag session")
+	}
+	return nil
+}
+
+// StartNativeFilesDrag starts a native macOS NSDraggingSession for one or more
+// file paths using the current AppKit mouse event and optional PNG preview.
+// Must be called on the main/UI thread during a mouse drag gesture.
+func StartNativeFilesDrag(paths []string, previewPNG []byte, hotspotX, hotspotY float64, onEnd func()) error {
+	if len(paths) == 0 {
+		if onEnd != nil {
+			onEnd()
+		}
+		return errors.New("no paths to drag")
+	}
+	cPaths := make([]*C.char, len(paths))
+	for i, p := range paths {
+		cPaths[i] = C.CString(p)
+		defer C.freeCString(cPaths[i])
+	}
+	setActiveDragEndCallback(onEnd)
+	var previewPtr unsafe.Pointer
+	if len(previewPNG) > 0 {
+		previewPtr = unsafe.Pointer(&previewPNG[0])
+	}
+	ok := bool(C.doNativeFilesDrag(
+		(**C.char)(&cPaths[0]),
+		C.int(len(paths)),
+		previewPtr,
+		C.int(len(previewPNG)),
+		C.double(hotspotX),
+		C.double(hotspotY),
+	))
+	if !ok {
+		setActiveDragEndCallback(nil)
+		if onEnd != nil {
+			onEnd()
+		}
+		return errors.New("failed to start native drag session")
+	}
+	return nil
+}
+
+// CopyFilesToClipboard writes the given file paths directly to the macOS general
+// pasteboard as native file URLs (and NSImage when a single image is copied).
+func CopyFilesToClipboard(paths []string) error {
+	if len(paths) == 0 {
+		return errors.New("no files to copy")
+	}
+	cPaths := make([]*C.char, len(paths))
+	for i, p := range paths {
+		cPaths[i] = C.CString(p)
+		defer C.freeCString(cPaths[i])
+	}
+	ok := C.copyFilesToGeneralPasteboard((**C.char)(&cPaths[0]), C.int(len(paths)))
+	if !bool(ok) {
+		return errors.New("failed to write files to clipboard")
 	}
 	return nil
 }

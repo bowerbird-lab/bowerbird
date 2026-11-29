@@ -335,8 +335,10 @@ func renderInspectorSingle(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, i
 		dims = fmt.Sprintf("%dx%d · %s", item.Width, item.Height, uikit.FormatBytes(item.Size))
 	}
 
+	var heroDragStarted bool
 	children := []nsgocore.Node{
 		nsgocore.View{
+			TestID: "inspector-hero",
 			Style: nsgocore.Style{
 				Width:        nsgocore.Pct(100),
 				CornerRadius: 10,
@@ -344,8 +346,22 @@ func renderInspectorSingle(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, i
 				Overflow:     nsgocore.Hidden,
 			},
 			StyleFunc: ui.Filled(colors.Inset),
-			OnPress:   func(nsgocore.PressEvent) { ws.OpenPreview(item.ID) },
-			Children:  []nsgocore.Node{thumb},
+			OnPan: func(ev nsgocore.PanEvent) {
+				if ev.Phase == nsgocore.GestureBegan {
+					heroDragStarted = true
+					ws.StartItemDrag(item.ID)
+				} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
+					heroDragStarted = false
+				}
+			},
+			OnPress: func(nsgocore.PressEvent) {
+				if heroDragStarted {
+					heroDragStarted = false
+					return
+				}
+				ws.OpenPreview(item.ID)
+			},
+			Children: []nsgocore.Node{thumb},
 		},
 		ui.Input{
 			TestID:      "inspector-rename",

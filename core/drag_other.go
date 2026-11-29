@@ -1,4 +1,4 @@
-//go:build (!darwin && !windows) || ios || (darwin && !cgo)
+//go:build (!darwin && !windows) || ios
 
 package core
 
@@ -41,6 +41,14 @@ func (m *LibraryManager) StartDragItems(ids []string) error {
 	return errors.New("native drag-out is not implemented on this platform")
 }
 
+// StartNativeFilesDrag is a no-op on platforms without native drag-out support.
+func StartNativeFilesDrag(_ []string, _ []byte, _, _ float64, onEnd func()) error {
+	if onEnd != nil {
+		onEnd()
+	}
+	return errors.New("native drag-out is not implemented on this platform")
+}
+
 // AugmentPasteboardForTesting exercises pasteboard file extraction logic for test harnesses.
 // Without cgo there is no AppKit pasteboard, so it validates the same file
 // list and returns it unchanged.
@@ -57,6 +65,11 @@ func AugmentPasteboardForTesting(paths []string) ([]string, error) {
 		out = append(out, path)
 	}
 	return out, nil
+}
+
+// CopyFilesToClipboard is unsupported on this platform.
+func CopyFilesToClipboard(paths []string) error {
+	return errors.New("file clipboard is not implemented on this platform")
 }
 
 // CopyItemsToClipboard writes the given library items to the system clipboard.

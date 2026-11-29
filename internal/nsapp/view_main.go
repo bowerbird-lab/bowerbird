@@ -59,13 +59,10 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 		contentPane := nsgocore.View{
 			Style: ui.FillRest,
 			OnFileDrop: func(uris []string) {
-				var paths []string
-				for _, u := range uris {
-					if f, err := nsgocore.FileFromURL(u); err == nil && f.Path != "" {
-						paths = append(paths, f.Path)
-					}
+				if ids := ws.TakeInternalItemDrag(); len(ids) > 0 {
+					return
 				}
-				if len(paths) > 0 {
+				if paths := extractDropPaths(uris); len(paths) > 0 {
 					ws.ImportPaths(paths)
 				}
 			},
@@ -468,6 +465,11 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 	deleteHandler := func() { ws.RequestDeleteSelected() }
 	on(settings.Accelerator(core.ShortcutDelete), deleteHandler)
 	on(settings.Accelerator(core.ShortcutDeleteBackspace), deleteHandler)
+	on("mod+c", func() {
+		if len(ws.selectedIDs.Get()) > 0 || ws.activeItem.Get() != nil {
+			ws.CopySelected()
+		}
+	})
 	_ = host
 	_ = uikit.FormatBytes
 }
