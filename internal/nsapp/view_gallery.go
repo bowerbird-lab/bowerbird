@@ -184,11 +184,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		return uikit.ComputeJustifiedRows(layoutItems, w, float32(lp.rowHeight), gap, lp.showNames, captionH)
 	}, nil)
 
-	emptyView := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-		if host != nil && host.langVer != nil {
-			_ = host.langVer.Get()
-		}
-		tr := host.Translator()
+	emptyView := langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 		return uikit.EmptyState(
 			cx,
 			lucide.Image,
@@ -629,23 +625,7 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 			Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
 		}
 	} else {
-		icon := lucide.File
-		switch kind {
-		case "video":
-			icon = lucide.Film
-		case "audio":
-			icon = lucide.Music
-		}
-		thumb = nsgocore.View{
-			Style: nsgocore.Style{
-				Width:          nsgocore.Pct(100),
-				Height:         nsgocore.Pct(100),
-				AlignItems:     nsgocore.AlignCenter,
-				JustifyContent: nsgocore.JustifyCenter,
-			},
-			StyleFunc: ui.Filled(colors.Inset),
-			Children:  []nsgocore.Node{ui.Icon(icon, 16, colors.Muted)},
-		}
+		thumb = mediaPlaceholder(cx, kind, "", 16, 0, 0)
 	}
 
 	thumbBox := nsgocore.View{
@@ -659,25 +639,7 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 		},
 		Children: []nsgocore.Node{
 			thumb,
-			nsgocore.View{
-				TestID:        "gallery-thumb-ring-" + item.ID,
-				PointerEvents: nsgocore.PointerEventsNone,
-				Style: nsgocore.Style{
-					Position:     nsgocore.Absolute,
-					Top:          nsgocore.Pt(0),
-					Left:         nsgocore.Pt(0),
-					Right:        nsgocore.Pt(0),
-					Bottom:       nsgocore.Pt(0),
-					CornerRadius: 6,
-					BorderCurve:  nsgocore.BorderCurveContinuous,
-				},
-				StyleFunc: func() nsgocore.Style {
-					if ws.IsSelected(item.ID) {
-						return nsgocore.Style{BorderWidth: 2, BorderColor: colors.Accent()}
-					}
-					return nsgocore.Style{BorderColor: nsgocore.Transparent}
-				},
-			},
+			selectionRingOverlay(cx, item.ID, 6, func() bool { return ws.IsSelected(item.ID) }, nil),
 		},
 	}
 
@@ -708,33 +670,7 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 				AlignItems: nsgocore.AlignStart,
 			},
 			Children: []nsgocore.Node{
-				nsgocore.View{
-					TestID: "gallery-label-" + item.ID,
-					Style: nsgocore.Style{
-						MaxWidth:     nsgocore.Pct(100),
-						CornerRadius: 4,
-						Padding:      nsgocore.Symmetric(2, 6),
-					},
-					StyleFunc: func() nsgocore.Style {
-						if ws.IsSelected(item.ID) {
-							return nsgocore.Style{Background: colors.Accent()}
-						}
-						return nsgocore.Style{Background: nsgocore.Transparent}
-					},
-					Children: []nsgocore.Node{
-						nsgocore.Text{
-							Content:  name,
-							MaxLines: 1,
-							Style:    nsgocore.Style{FontSize: 12.5},
-							StyleFunc: func() nsgocore.Style {
-								if ws.IsSelected(item.ID) {
-									return nsgocore.Style{Color: colors.OnAccent(), FontWeight: ui.Semibold}
-								}
-								return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Medium}
-							},
-						},
-					},
-				},
+				itemNamePill(cx, item.ID, name, 12.5, ui.Medium, nsgocore.Pct(100), func() bool { return ws.IsSelected(item.ID) }),
 			},
 		},
 	}
@@ -745,23 +681,9 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 		if ws.expandedVariants.Get()[itemID] {
 			toggleLabel = tr.T("variants.collapse")
 		}
-		rowChildren = append(rowChildren, nsgocore.View{
-			TestID:  "gallery-variant-toggle-" + itemID,
-			Label:   toggleLabel,
-			OnPress: func(nsgocore.PressEvent) { ws.ToggleVariantExpanded(itemID) },
-			Style: nsgocore.Style{
-				Direction:    nsgocore.Row,
-				AlignItems:   nsgocore.AlignCenter,
-				Gap:          3,
-				Padding:      nsgocore.Symmetric(2, 6),
-				CornerRadius: 4,
-			},
-			StyleFunc: ui.Filled(colors.Accent),
-			Children: []nsgocore.Node{
-				ui.Icon(lucide.Layers, 10, colors.OnAccent),
-				ui.Text(fmt.Sprintf("%d", len(item.Variants)+1), 10, ui.Semibold, colors.OnAccent),
-			},
-		})
+		rowChildren = append(rowChildren, variantTogglePill(cx, itemID, len(item.Variants)+1, toggleLabel, false, func() {
+			ws.ToggleVariantExpanded(itemID)
+		}))
 	} else if item.VariantOf != "" {
 		rowChildren = append(rowChildren, nsgocore.View{
 			Style: nsgocore.Style{
@@ -928,10 +850,12 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			}
 
 			cardDropOver := nsgocore.NewSignal(cx, false)
-			cards = append(cards, nsgocore.View{
-				TestID:  "subfolder-card-" + c.ID,
-				Label:   c.Name,
-				OnPress: func(nsgocore.PressEvent) { ws.Navigate(NavFolder, c.ID) },
+			cards = append(cards, surfaceBox(cx, surfaceBoxSpec{
+				TestID:      "subfolder-card-" + c.ID,
+				Label:       c.Name,
+				Hoverable:   true,
+				Highlighted: cardDropOver.Get,
+				OnPress:     func(nsgocore.PressEvent) { ws.Navigate(NavFolder, c.ID) },
 				OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 					ws.PopupMenu(folderContextMenu(ws, tr, c), ev.PagePosition)
 				},
@@ -953,21 +877,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 					Width:        nsgocore.Pt(164),
 					Padding:      nsgocore.All(8),
 					CornerRadius: 10,
-					BorderWidth:  1,
 					Gap:          8,
-				},
-				StyleFunc: func() nsgocore.Style {
-					bg := colors.Surface()
-					border := colors.Border()
-					if cardDropOver.Get() {
-						bg = colors.Accent().Faded(0.16)
-						border = colors.Accent()
-					}
-					return nsgocore.Style{
-						Background:  bg,
-						BorderColor: border,
-						Hover:       &nsgocore.Style{Background: colors.Hover()},
-					}
 				},
 				Children: []nsgocore.Node{
 					thumbNode,
@@ -979,7 +889,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 						},
 					},
 				},
-			})
+			}))
 		}
 
 		return nsgocore.View{
@@ -1021,39 +931,15 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 			},
 		}
 	} else {
-		icon := lucide.File
-		switch kind {
-		case "video":
-			icon = lucide.Film
-		case "audio":
-			icon = lucide.Music
-		}
 		ext := strings.ToUpper(strings.TrimPrefix(item.Extension, "."))
 		if ext == "" {
 			ext = strings.ToUpper(strings.TrimPrefix(filepath.Ext(item.Filename), "."))
 		}
-		thumb = nsgocore.View{
-			Style: nsgocore.Style{
-				Width:          nsgocore.Pct(100),
-				Height:         nsgocore.Pct(100),
-				AlignItems:     nsgocore.AlignCenter,
-				JustifyContent: nsgocore.JustifyCenter,
-				Gap:            6,
-			},
-			StyleFunc: ui.Filled(colors.Inset),
-			Children: []nsgocore.Node{
-				ui.Icon(icon, 28, colors.Muted),
-				ui.Text(ext, 11, ui.Semibold, colors.Muted),
-			},
-		}
+		thumb = mediaPlaceholder(cx, kind, ext, 28, 0, 0)
 	}
 
 	var overlays []nsgocore.Node
 	if kind == "video" || kind == "audio" {
-		mediaIcon := lucide.Film
-		if kind == "audio" {
-			mediaIcon = lucide.Music
-		}
 		overlays = append(overlays, nsgocore.View{
 			Style: nsgocore.Style{
 				Position:     nsgocore.Absolute,
@@ -1066,7 +952,7 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 				Gap:          3,
 			},
 			StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Text().Faded(0.65)} },
-			Children:  []nsgocore.Node{ui.Icon(mediaIcon, 11, colors.Background)},
+			Children:  []nsgocore.Node{ui.Icon(mediaKindIcon(kind), 11, colors.Background)},
 		})
 	}
 	if item.Rating > 0 {
@@ -1095,26 +981,9 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 			toggleLabel = tr.T("variants.collapse")
 		}
 		itemID := item.ID
-		overlays = append(overlays, nsgocore.View{
-			TestID:  "gallery-variant-toggle-" + itemID,
-			Label:   toggleLabel,
-			OnPress: func(nsgocore.PressEvent) { ws.ToggleVariantExpanded(itemID) },
-			Style: nsgocore.Style{
-				Position:     nsgocore.Absolute,
-				Bottom:       nsgocore.Pt(6),
-				Right:        nsgocore.Pt(6),
-				Padding:      nsgocore.Symmetric(2, 6),
-				CornerRadius: 999,
-				Direction:    nsgocore.Row,
-				AlignItems:   nsgocore.AlignCenter,
-				Gap:          3,
-			},
-			StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Text().Faded(0.75)} },
-			Children: []nsgocore.Node{
-				ui.Icon(lucide.Layers, 10, colors.Background),
-				ui.Text(fmt.Sprintf("%d", len(item.Variants)+1), 10, ui.Semibold, colors.Background),
-			},
-		})
+		overlays = append(overlays, variantTogglePill(cx, itemID, len(item.Variants)+1, toggleLabel, true, func() {
+			ws.ToggleVariantExpanded(itemID)
+		}))
 	}
 
 	dropOver := nsgocore.NewSignal(cx, false)
@@ -1123,28 +992,7 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 	thumbChildren := make([]nsgocore.Node, 0, 2+len(overlays))
 	thumbChildren = append(thumbChildren, thumb)
 	thumbChildren = append(thumbChildren, overlays...)
-	thumbChildren = append(thumbChildren, nsgocore.View{
-		TestID:        "gallery-thumb-ring-" + item.ID,
-		PointerEvents: nsgocore.PointerEventsNone,
-		Style: nsgocore.Style{
-			Position:     nsgocore.Absolute,
-			Top:          nsgocore.Pt(0),
-			Left:         nsgocore.Pt(0),
-			Right:        nsgocore.Pt(0),
-			Bottom:       nsgocore.Pt(0),
-			CornerRadius: 8,
-			BorderCurve:  nsgocore.BorderCurveContinuous,
-		},
-		StyleFunc: func() nsgocore.Style {
-			if dropOver.Get() {
-				return nsgocore.Style{BorderWidth: 2, BorderColor: colors.Accent(), Background: colors.Accent().Faded(0.16)}
-			}
-			if ws.IsSelected(item.ID) {
-				return nsgocore.Style{BorderWidth: 2, BorderColor: colors.Accent()}
-			}
-			return nsgocore.Style{BorderColor: nsgocore.Transparent}
-		},
-	})
+	thumbChildren = append(thumbChildren, selectionRingOverlay(cx, item.ID, 8, func() bool { return ws.IsSelected(item.ID) }, dropOver.Get))
 
 	children := []nsgocore.Node{
 		nsgocore.View{
@@ -1166,33 +1014,7 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 		if name == "" {
 			name = item.Filename
 		}
-		children = append(children, nsgocore.View{
-			TestID: "gallery-label-" + item.ID,
-			Style: nsgocore.Style{
-				MaxWidth:     nsgocore.Pt(nsgocore.Points(tile.Width)),
-				CornerRadius: 4,
-				Padding:      nsgocore.Symmetric(2, 6),
-			},
-			StyleFunc: func() nsgocore.Style {
-				if ws.IsSelected(item.ID) {
-					return nsgocore.Style{Background: colors.Accent()}
-				}
-				return nsgocore.Style{Background: nsgocore.Transparent}
-			},
-			Children: []nsgocore.Node{
-				nsgocore.Text{
-					Content:  name,
-					MaxLines: 1,
-					Style:    nsgocore.Style{FontSize: 11},
-					StyleFunc: func() nsgocore.Style {
-						if ws.IsSelected(item.ID) {
-							return nsgocore.Style{Color: colors.OnAccent(), FontWeight: ui.Semibold}
-						}
-						return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Regular}
-					},
-				},
-			},
-		})
+		children = append(children, itemNamePill(cx, item.ID, name, 11, ui.Regular, nsgocore.Pt(nsgocore.Points(tile.Width)), func() bool { return ws.IsSelected(item.ID) }))
 	}
 
 	_ = host

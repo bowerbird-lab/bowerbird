@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"bowerbird/internal/i18n"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -13,11 +14,7 @@ import (
 
 func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
 	return []nsgocore.Node{
-		nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-			if host != nil && host.langVer != nil {
-				_ = host.langVer.Get()
-			}
-			tr := host.Translator()
+		langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 			colors := ui.ColorsOf(cx)
 			return nsgocore.View{
 				Style: nsgocore.Style{
@@ -28,43 +25,28 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 					FlexShrink: 1,
 				},
 				Children: []nsgocore.Node{
-					nsgocore.View{
-						TestID: "header-nav-group",
-						Style: nsgocore.Style{
-							Direction:  nsgocore.Row,
-							AlignItems: nsgocore.AlignCenter,
-						},
-						StyleFunc: func() nsgocore.Style {
-							if liquidGlassEnabled(cx, host, ws) {
-								return glassCapsuleStyle(cx, 12, true).Merge(nsgocore.Style{
-									Padding: nsgocore.Symmetric(1, 2),
-								})
-							}
-							return nsgocore.Style{}
-						},
-						Children: []nsgocore.Node{
-							ui.IconButton{
-								TestID:   "header-back",
-								Icon:     lucide.ChevronLeft,
-								Label:    tr.T("common.back"),
-								Variant:  ui.IconButtonGhost,
-								Disabled: func() bool { return !ws.CanGoBack() },
-								OnPress:  func() { ws.GoHistory(-1) },
-							},
-							ui.IconButton{
-								TestID:   "header-forward",
-								Icon:     lucide.ChevronRight,
-								Label:    tr.T("common.forward"),
-								Variant:  ui.IconButtonGhost,
-								Disabled: func() bool { return !ws.CanGoForward() },
-								OnPress:  func() { ws.GoHistory(1) },
-							},
-						},
-					},
+					glassCapsuleGroup(cx, host, ws, "header-nav-group", 0, nsgocore.Symmetric(1, 2),
+						appIconButton(iconButtonSpec{
+							TestID:   "header-back",
+							Icon:     lucide.ChevronLeft,
+							Label:    tr.T("common.back"),
+							Variant:  ui.IconButtonGhost,
+							Disabled: func() bool { return !ws.CanGoBack() },
+							OnPress:  func() { ws.GoHistory(-1) },
+						}),
+						appIconButton(iconButtonSpec{
+							TestID:   "header-forward",
+							Icon:     lucide.ChevronRight,
+							Label:    tr.T("common.forward"),
+							Variant:  ui.IconButtonGhost,
+							Disabled: func() bool { return !ws.CanGoForward() },
+							OnPress:  func() { ws.GoHistory(1) },
+						}),
+					),
 					nsgocore.View{
 						Style: nsgocore.Style{Width: nsgocore.Pt(92)},
 						Children: []nsgocore.Node{
-							ui.Slider{
+							appSlider(sliderSpec{
 								TestID: "header-zoom",
 								Label:  tr.T("header.zoomIn"),
 								Min:    minGalleryRowHeight,
@@ -74,7 +56,7 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 								OnChange: func(v float64) {
 									ws.SavePrefs(func(p *Prefs) { p.RowHeight = v })
 								},
-							},
+							}),
 						},
 					},
 					nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}},
@@ -89,35 +71,25 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 							}, 13, ui.Semibold, colors.Text)
 						},
 					},
-					ui.Input{
+					glassSearchInput(cx, host, ws, inputSpec{
 						TestID:      "header-search",
 						Ref:         ws.searchRef,
 						Placeholder: tr.T("header.searchPlaceholder"),
 						Value:       ws.searchQuery.Get,
 						OnChange:    ws.SetSearch,
 						OnSubmit:    ws.SetSearch,
-						Style:       nsgocore.Style{Width: nsgocore.Pt(210), FlexShrink: 1},
-						StyleFunc: func() nsgocore.Style {
-							if liquidGlassEnabled(cx, host, ws) {
-								return glassCapsuleStyle(cx, 14, false)
-							}
-							return nsgocore.Style{}
-						},
-					},
+						Width:       210,
+						FlexShrink:  1,
+					}),
 					ui.Textf(func() string {
 						return fmt.Sprintf("%d", ws.totalCount.Get())
 					}, 12, ui.Regular, colors.Muted),
 					nsgocore.Show{
 						When: func() bool { return strings.TrimSpace(ws.searchQuery.Get()) != "" },
 						Then: func(*nsgocore.Scope) nsgocore.Node {
-							return ui.IconButton{
-								TestID:  "header-clear-search",
-								Icon:    lucide.X,
-								Label:   tr.T("header.clearFilters"),
-								Variant: ui.IconButtonGhost,
-								Size:    24,
-								OnPress: func() { ws.SetSearch("") },
-							}
+							return ghostIconButton("header-clear-search", lucide.X, tr.T("header.clearFilters"), 24, func() {
+								ws.SetSearch("")
+							})
 						},
 					},
 				},
@@ -128,89 +100,27 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 
 func renderHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
 	return []nsgocore.Node{
-		nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-			if host != nil && host.langVer != nil {
-				_ = host.langVer.Get()
-			}
-			tr := host.Translator()
-			colors := ui.ColorsOf(cx)
-
-			layoutBtn := func(mode, testID, label string, icon func() *nsgocore.SVG) nsgocore.Node {
-				isActive := func() bool {
-					m := ws.prefs.Get().LayoutMode
-					if m == "" {
-						m = "justified"
-					}
-					return m == mode
-				}
-				return nsgocore.View{
-					TestID:  testID,
-					Label:   label,
-					Role:    nsgocore.RoleButton,
-					OnPress: func(nsgocore.PressEvent) { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = mode }) },
-					Style: nsgocore.Style{
-						Width:          nsgocore.Pt(26),
-						Height:         nsgocore.Pt(24),
-						CornerRadius:   6,
-						AlignItems:     nsgocore.AlignCenter,
-						JustifyContent: nsgocore.JustifyCenter,
-					},
-					StyleFunc: func() nsgocore.Style {
-						if isActive() {
-							if liquidGlassEnabled(cx, host, ws) {
-								return nsgocore.Style{
-									Background:  ui.Alpha(colors.Surface(), 0.72),
-									BorderColor: nsgocore.Transparent,
-								}
-							}
-							return nsgocore.Style{
-								BorderWidth: 1,
-								Background:  colors.Surface(),
-								BorderColor: colors.Border(),
-							}
-						}
-						return nsgocore.Style{
-							Background:  nsgocore.Transparent,
-							BorderColor: nsgocore.Transparent,
-							Hover:       &nsgocore.Style{Background: colors.Hover()},
-						}
-					},
-					Children: []nsgocore.Node{
-						ui.Icon(icon, 13, func() nsgocore.Color {
-							if isActive() {
-								return colors.Accent()
-							}
-							return colors.Muted()
-						}),
-					},
-				}
-			}
-
-			layoutSwitcher := nsgocore.View{
-				TestID: "header-layout-switcher",
-				Style: nsgocore.Style{
-					Direction:    nsgocore.Row,
-					AlignItems:   nsgocore.AlignCenter,
-					Gap:          2,
-					Padding:      nsgocore.All(2),
-					CornerRadius: 8,
-					BorderWidth:  1,
+		langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+			layoutSwitcher := segmentedControl(
+				cx,
+				host,
+				ws,
+				"header-layout-switcher",
+				[]segmentedOption{
+					{Value: "justified", TestID: "header-layout-justified", Label: tr.T("contextMenu.layoutJustified"), Icon: lucide.Columns3},
+					{Value: "grid", TestID: "header-layout-grid", Label: tr.T("contextMenu.layoutGrid"), Icon: lucide.LayoutGrid},
+					{Value: "list", TestID: "header-layout-list", Label: tr.T("contextMenu.layoutList"), Icon: lucide.List},
 				},
-				StyleFunc: func() nsgocore.Style {
-					if liquidGlassEnabled(cx, host, ws) {
-						return glassCapsuleStyle(cx, 12, true)
+				func() string {
+					if m := ws.prefs.Get().LayoutMode; m != "" {
+						return m
 					}
-					return nsgocore.Style{
-						Background:  colors.Inset(),
-						BorderColor: colors.Border(),
-					}
+					return "justified"
 				},
-				Children: []nsgocore.Node{
-					layoutBtn("justified", "header-layout-justified", tr.T("contextMenu.layoutJustified"), lucide.Columns3),
-					layoutBtn("grid", "header-layout-grid", tr.T("contextMenu.layoutGrid"), lucide.LayoutGrid),
-					layoutBtn("list", "header-layout-list", tr.T("contextMenu.layoutList"), lucide.List),
+				func(mode string) {
+					ws.SavePrefs(func(p *Prefs) { p.LayoutMode = mode })
 				},
-			}
+			)
 
 			return nsgocore.View{
 				Style: nsgocore.Style{
@@ -223,26 +133,15 @@ func renderHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 					nsgocore.Show{
 						When: func() bool { return ws.nav.Get() == NavTrash },
 						Then: func(*nsgocore.Scope) nsgocore.Node {
-							return ui.Button{
-								TestID:  "header-empty-trash",
-								Text:    tr.T("workspace.emptyTrash"),
-								Icon:    lucide.Trash,
-								Variant: ui.ButtonDanger,
-								Size:    ui.SizeSmall,
-								OnPress: func() { ws.emptyTrashAlertOpen.Set(true) },
-							}
+							return smallButton(ui.ButtonDanger, "header-empty-trash", tr.T("workspace.emptyTrash"), lucide.Trash, func() {
+								ws.emptyTrashAlertOpen.Set(true)
+							})
 						},
 					},
-					ui.IconButton{
-						TestID:  "header-refresh-btn",
-						Icon:    lucide.RefreshCw,
-						Label:   tr.T("logs.refresh"),
-						Variant: ui.IconButtonGhost,
-						OnPress: func() {
-							ws.RefreshAll()
-							ws.Toast(ui.ToastInfo, uikit.FormatBytes(ws.totalSize.Get()))
-						},
-					},
+					ghostIconButton("header-refresh-btn", lucide.RefreshCw, tr.T("logs.refresh"), 0, func() {
+						ws.RefreshAll()
+						ws.Toast(ui.ToastInfo, uikit.FormatBytes(ws.totalSize.Get()))
+					}),
 				},
 			}
 		}),
