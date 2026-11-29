@@ -6,11 +6,11 @@
 
 ## 1. 核心架构与职责边界
 
-Bowerbird 桌面端主体**完全采用 Native 实现（Go + `mygo/ui`）**。插件系统的核心原则是 **“App 只提供通用底座与标准协议，半点不碰插件的业务内容”**：
+Bowerbird 桌面端主体**完全采用 Native 实现（Go + NSGo `v0.4.0` 原生 UI，过渡期兼容 `mygo/ui` 宿主）**。插件系统的核心原则是 **“App 只提供通用底座与标准协议，半点不碰插件的业务内容”**：
 
-* **App 本体**：负责基础媒体（图片、视频）的原生预览、资源网格（永远为纯图片/占位缩略图渲染）、通用设置与日志、以及插件沙盒宿主。
+* **App 本体**：负责基础媒体（图片、音频、视频）的原生预览、资源网格（永远为纯图片/占位缩略图渲染）、通用设置与日志、以及插件沙盒宿主。
 * **插件包**：完全自维护自身业务，通过以下**两种载体**实现能力：
-  1. **隔离 WebView 页面（负责所有自定义 UI 与扩展格式预览）**：运行在 `mygo.WebView`（`Untrusted: true`），支持透明背景（`Transparent: true`）无缝融入原生界面，或独立窗口 / 受控外部网页。
+  1. **隔离 WebView 页面（负责所有自定义 UI 与扩展格式预览）**：通过自定义协议 `bowerplugin://` 在不可信隔离会话中加载（NSGo 侧经 `nsgocore.WebSchemeRequest` 路由，过渡期旧宿主经 `mygo.WebView`），支持透明背景无缝融入原生界面，或独立窗口 / 受控外部网页。
   2. **moejs 沙盒 Hooks（负责无头逻辑与数据提取）**：运行在 Go 进程内嵌的 `moejs` JS/TS 引擎（零构建，支持直接加载 `.js`/`.ts`/`.tsx`），无 DOM 与 Node API。
 
 ---
@@ -106,7 +106,7 @@ my-plugin/
 | --- | --- | --- | --- |
 | **文件预览区** | `preview.entry` + 匹配 `extensions`/`mimePrefixes` | 隔离 WebView | 按 `priority` 选最高优先级插件；开启 `Transparent: true`，可融入原生背景。 |
 | **独立窗口** | `ui.windows` | 隔离 WebView | 本地 `entry` 走 `bowerplugin://`；外部 `url` 使用独立持久化 Session，支持 `interceptDownloads` 拦截下载并自动入库。 |
-| **详情侧边栏** | `inspect` Hook / `ui.inspector` | 声明式原生渲染 + 按钮 | `inspect` 返回结构化 JSON 由 `mygo/ui` 原生绘制；`ui.inspector` 添加按钮打开指定窗口。 |
+| **详情侧边栏** | `inspect` Hook / `ui.inspector` | 声明式原生渲染 + 按钮 | `inspect` 返回结构化 JSON 由宿主原生视图绘制；`ui.inspector` 添加按钮打开指定窗口。 |
 | **右键菜单** | `actions` + `runAction` | moejs + 原生菜单 | 宿主为动作 ID 自动加 `<pluginID>:` 前缀。 |
 | **URL 解析** | `resolveUrl` + `urlHosts`/`urlPatterns` | moejs | Host 建 O(1) 索引后跑正则，按 `priority` 取第一个非空结果。 |
 | **列表缩略图** | `thumbnail` Hook | moejs（纯图片输出） | 列表网格永远渲染静态图片/占位样式；插件可解码冷门格式返回 `imagePath` 给宿主缓存。 |
@@ -116,7 +116,7 @@ my-plugin/
 ## 5. WebView 宿主协议与 `/_api/*` Bridge
 
 本地打包页面通过 `bowerplugin://localhost/<entry>` 加载：
-* **安全隔离**：`Untrusted: true`，临时独立 Session，严格 CSP，通过 `mygo.CallerPage` 绑定请求与窗口页面身份，URL 无法伪造插件身份。
+* **安全隔离**：不可信隔离会话与严格 CSP，在宿主侧绑定请求与窗口/预览页面身份（NSGo 侧按插件实例路由，过渡期旧宿主通过 `mygo.CallerPage` 校验），URL 无法伪造插件身份。
 * **权限指纹（`UIGranted`）**：敏感 API 需用户在设置中显式授权，授权指纹绑定 `permissions` 的 SHA-256，权限列表变更时自动失效。
 
 ### 可用 Bridge 端点
