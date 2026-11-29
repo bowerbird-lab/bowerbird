@@ -28,21 +28,38 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 					FlexShrink: 1,
 				},
 				Children: []nsgocore.Node{
-					ui.IconButton{
-						TestID:   "header-back",
-						Icon:     lucide.ChevronLeft,
-						Label:    tr.T("common.back"),
-						Variant:  ui.IconButtonGhost,
-						Disabled: func() bool { return !ws.CanGoBack() },
-						OnPress:  func() { ws.GoHistory(-1) },
-					},
-					ui.IconButton{
-						TestID:   "header-forward",
-						Icon:     lucide.ChevronRight,
-						Label:    tr.T("common.forward"),
-						Variant:  ui.IconButtonGhost,
-						Disabled: func() bool { return !ws.CanGoForward() },
-						OnPress:  func() { ws.GoHistory(1) },
+					nsgocore.View{
+						TestID: "header-nav-group",
+						Style: nsgocore.Style{
+							Direction:  nsgocore.Row,
+							AlignItems: nsgocore.AlignCenter,
+						},
+						StyleFunc: func() nsgocore.Style {
+							if liquidGlassEnabled(cx, host, ws) {
+								return glassCapsuleStyle(cx, 12, true).Merge(nsgocore.Style{
+									Padding: nsgocore.Symmetric(1, 2),
+								})
+							}
+							return nsgocore.Style{}
+						},
+						Children: []nsgocore.Node{
+							ui.IconButton{
+								TestID:   "header-back",
+								Icon:     lucide.ChevronLeft,
+								Label:    tr.T("common.back"),
+								Variant:  ui.IconButtonGhost,
+								Disabled: func() bool { return !ws.CanGoBack() },
+								OnPress:  func() { ws.GoHistory(-1) },
+							},
+							ui.IconButton{
+								TestID:   "header-forward",
+								Icon:     lucide.ChevronRight,
+								Label:    tr.T("common.forward"),
+								Variant:  ui.IconButtonGhost,
+								Disabled: func() bool { return !ws.CanGoForward() },
+								OnPress:  func() { ws.GoHistory(1) },
+							},
+						},
 					},
 					nsgocore.View{
 						Style: nsgocore.Style{Width: nsgocore.Pt(92)},
@@ -80,6 +97,12 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 						OnChange:    ws.SetSearch,
 						OnSubmit:    ws.SetSearch,
 						Style:       nsgocore.Style{Width: nsgocore.Pt(210), FlexShrink: 1},
+						StyleFunc: func() nsgocore.Style {
+							if liquidGlassEnabled(cx, host, ws) {
+								return glassCapsuleStyle(cx, 14, false)
+							}
+							return nsgocore.Style{}
+						},
 					},
 					ui.Textf(func() string {
 						return fmt.Sprintf("%d", ws.totalCount.Get())
@@ -134,6 +157,12 @@ func renderHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 					},
 					StyleFunc: func() nsgocore.Style {
 						if isActive() {
+							if liquidGlassEnabled(cx, host, ws) {
+								return nsgocore.Style{
+									Background:  ui.Alpha(colors.Surface(), 0.72),
+									BorderColor: nsgocore.Transparent,
+								}
+							}
 							return nsgocore.Style{
 								BorderWidth: 1,
 								Background:  colors.Surface(),
@@ -168,6 +197,9 @@ func renderHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 					BorderWidth:  1,
 				},
 				StyleFunc: func() nsgocore.Style {
+					if liquidGlassEnabled(cx, host, ws) {
+						return glassCapsuleStyle(cx, 12, true)
+					}
 					return nsgocore.Style{
 						Background:  colors.Inset(),
 						BorderColor: colors.Border(),

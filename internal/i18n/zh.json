@@ -380,6 +380,11 @@
       "titlebar": "标题栏使用材质",
       "titlebarDescription": "内容滚动到标题栏下方时使用系统模糊材质；未滚动时标题栏使用与主界面一致的底色。"
     },
+    "liquidGlass": {
+      "title": "液态玻璃",
+      "enable": "启用液态玻璃（macOS 26+）",
+      "description": "在 macOS 26 及以上版本的工具栏控件、筛选栏、弹出菜单与预览条上启用系统液态玻璃（Liquid Glass）效果；旧版 macOS 自动回退为毛玻璃模糊。"
+    },
     "experimental": {
       "title": "实验性界面",
       "insetUI": "内嵌圆角界面",

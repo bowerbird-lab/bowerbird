@@ -278,7 +278,11 @@ func (w *Workspace) Toast(kind ui.ToastType, title string) {
 	if w.toaster == nil || title == "" {
 		return
 	}
-	w.toaster.Show(ui.ToastContent{Type: kind, Title: title})
+	content := ui.ToastContent{Type: kind, Title: title}
+	if liquidGlassEnabled(w.scope, w.host, w) {
+		content.StyleFunc = func() nsgocore.Style { return glassPopoverStyle(w.scope, 14) }
+	}
+	w.toaster.Show(content)
 }
 
 // Navigate switches the workspace scope, records history, clears stale
@@ -1180,6 +1184,12 @@ func (w *Workspace) PickAndAddVariantFile(primaryID string) {
 
 // SavePrefs updates host preferences and keeps local workspace signal synced.
 func (w *Workspace) SavePrefs(fn func(*Prefs)) {
+	if w == nil || !w.bound || w.prefs == nil {
+		if w != nil && w.host != nil {
+			w.host.UpdatePrefs(fn)
+		}
+		return
+	}
 	cur := w.prefs.Get()
 	prevVariantMode := cur.VariantDisplayMode
 	prevSubs := cur.IncludeSubs

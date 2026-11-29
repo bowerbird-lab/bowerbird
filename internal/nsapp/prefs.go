@@ -32,6 +32,7 @@ const (
 type Prefs struct {
 	VibrancySidebar      bool     `json:"vibrancySidebar"`
 	VibrancyHeader       bool     `json:"vibrancyHeader"`
+	LiquidGlass          bool     `json:"liquidGlass"`
 	ExperimentalInsetUI  bool     `json:"experimentalInsetUi"`
 	ExperimentalInsetGap bool     `json:"experimentalInsetGap"`
 	LightTheme           string   `json:"lightTheme"`

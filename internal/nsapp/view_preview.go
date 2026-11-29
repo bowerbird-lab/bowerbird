@@ -90,7 +90,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 					},
 				}
 				if len(items) > 1 {
-					viewChildren = append(viewChildren, renderPreviewFilmstrip(cx, ws, idx, len(items)))
+					viewChildren = append(viewChildren, renderPreviewFilmstrip(cx, host, ws, idx, len(items)))
 				}
 
 				return nsgocore.View{
@@ -253,17 +253,23 @@ func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 	}
 
 	return nsgocore.View{
+		TestID: "preview-toolbar",
 		Style: nsgocore.Style{
 			Direction:      nsgocore.Row,
 			AlignItems:     nsgocore.AlignCenter,
 			JustifyContent: nsgocore.JustifySpaceBetween,
 			Padding:        nsgocore.Symmetric(8, 12),
-			Borders:        nsgocore.Edges{Bottom: 1},
 			Gap:            10,
 		},
 		StyleFunc: func() nsgocore.Style {
+			if liquidGlassEnabled(cx, host, ws) {
+				return glassPanelStyle(cx, 14).Merge(nsgocore.Style{
+					Margin: nsgocore.Edges{Top: 8, Left: 12, Right: 12, Bottom: 4},
+				})
+			}
 			return nsgocore.Style{
 				Background:  colors.Surface(),
+				Borders:     nsgocore.Edges{Bottom: 1},
 				BorderColor: colors.Border(),
 			}
 		},
@@ -282,7 +288,7 @@ func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 	}
 }
 
-func renderPreviewFilmstrip(cx *nsgocore.Scope, ws *Workspace, curIdx, total int) nsgocore.Node {
+func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace, curIdx, total int) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	start := max(0, curIdx-20)
 	end := min(total, curIdx+21)
@@ -323,21 +329,40 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, ws *Workspace, curIdx, total int
 			Children: []nsgocore.Node{content},
 		})
 	}
-	return ui.ScrollView{
-		Horizontal: true,
-		TestID:     "preview-filmstrip",
-		Style: nsgocore.Style{
-			Height:  nsgocore.Pt(60),
-			Borders: nsgocore.Edges{Top: 1},
+	return nsgocore.View{
+		TestID: "preview-filmstrip-bar",
+		StyleFunc: func() nsgocore.Style {
+			if liquidGlassEnabled(cx, host, ws) {
+				return glassPanelStyle(cx, 14).Merge(nsgocore.Style{
+					Margin: nsgocore.Edges{Top: 4, Left: 12, Right: 12, Bottom: 8},
+				})
+			}
+			return nsgocore.Style{
+				Background:  colors.Surface(),
+				Borders:     nsgocore.Edges{Top: 1},
+				BorderColor: colors.Border(),
+			}
 		},
-		EdgeColor: colors.Surface,
-		ContentStyle: nsgocore.Style{
-			Direction:  nsgocore.Row,
-			AlignItems: nsgocore.AlignCenter,
-			Gap:        6,
-			Padding:    nsgocore.Symmetric(6, 12),
+		Children: []nsgocore.Node{
+			ui.ScrollView{
+				Horizontal: true,
+				TestID:     "preview-filmstrip",
+				Style:      nsgocore.Style{Height: nsgocore.Pt(60)},
+				EdgeColor: func() nsgocore.Color {
+					if liquidGlassEnabled(cx, host, ws) {
+						return nsgocore.Transparent
+					}
+					return colors.Surface()
+				},
+				ContentStyle: nsgocore.Style{
+					Direction:  nsgocore.Row,
+					AlignItems: nsgocore.AlignCenter,
+					Gap:        6,
+					Padding:    nsgocore.Symmetric(6, 12),
+				},
+				Children: thumbs,
+			},
 		},
-		Children: thumbs,
 	}
 }
 

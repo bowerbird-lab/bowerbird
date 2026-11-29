@@ -13,6 +13,7 @@ import (
 	"bowerbird/internal/applogic"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
@@ -134,6 +135,7 @@ func TestKeyEventToAccelerator(t *testing.T) {
 func TestPrefsRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	want := DefaultPrefs()
+	want.LiquidGlass = true
 	want.LayoutMode = "grid"
 	want.SidebarWidth = 260
 	want.InspectorWidth = 340
@@ -145,9 +147,10 @@ func TestPrefsRoundTrip(t *testing.T) {
 		t.Fatalf("SavePrefs: %v", err)
 	}
 	got := LoadPrefs(dir)
-	if got.LayoutMode != want.LayoutMode || got.SidebarWidth != want.SidebarWidth ||
-		got.InspectorWidth != want.InspectorWidth || got.LightTheme != want.LightTheme ||
-		got.DarkTheme != want.DarkTheme || got.ShowNames != want.ShowNames {
+	if got.LiquidGlass != want.LiquidGlass || got.LayoutMode != want.LayoutMode ||
+		got.SidebarWidth != want.SidebarWidth || got.InspectorWidth != want.InspectorWidth ||
+		got.LightTheme != want.LightTheme || got.DarkTheme != want.DarkTheme ||
+		got.ShowNames != want.ShowNames {
 		t.Fatalf("LoadPrefs mismatch:\ngot:  %+v\nwant: %+v", got, want)
 	}
 }
@@ -811,5 +814,165 @@ func TestLibrarySwitcher_StableOrderAndDragReorder(t *testing.T) {
 	app.Find("id:switcher-lib-" + beta.ID)
 	if app.Exists("id:switcher-lib-" + gamma.ID) {
 		t.Fatal("expected non-matching inactive library Gamma filtered out of switcher search")
+	}
+}
+
+func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
+	// 1. macOS 26+ displays the Liquid Glass toggle in Settings and persists changes.
+	{
+		_, svc, dataDir := setupIsolatedService(t)
+		host := NewTestHost(svc, dataDir)
+		core.AttachHost(svc, host)
+		ws := NewWorkspace(host, svc)
+
+		app := nsgotest.Start(
+			t,
+			SettingsView(host, ws),
+			nsgotest.Size(960, 680),
+			nsgotest.Environment(nsgocore.Environment{
+				OS:        nsgocore.OSMacOS,
+				Idiom:     nsgocore.IdiomDesktop,
+				OSVersion: nsgocore.OSVersion{Major: 26, Minor: 0},
+			}),
+		)
+		app.Find("id:settings-liquid-glass")
+		assertNoRawI18nKeys(t, "SettingsView-MacOSGlass", app.Texts())
+
+		app.Press("id:settings-liquid-glass")
+		if !LoadPrefs(dataDir).LiquidGlass {
+			t.Fatal("expected LiquidGlass pref persisted true after enabling switch")
+		}
+		app.Press("id:settings-liquid-glass")
+		if LoadPrefs(dataDir).LiquidGlass {
+			t.Fatal("expected LiquidGlass pref persisted false after disabling switch")
+		}
+	}
+
+	// 2. Non-macOS targets omit the macOS-only Liquid Glass setting.
+	for _, tc := range []struct {
+		name string
+		os   nsgocore.OS
+	}{
+		{"windows", nsgocore.OSWindows},
+		{"linux", nsgocore.OSLinux},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, svc, dataDir := setupIsolatedService(t)
+			host := NewTestHost(svc, dataDir)
+			core.AttachHost(svc, host)
+			ws := NewWorkspace(host, svc)
+
+			app := nsgotest.Start(
+				t,
+				SettingsView(host, ws),
+				nsgotest.Size(960, 680),
+				nsgotest.Environment(nsgocore.Environment{
+					OS:    tc.os,
+					Idiom: nsgocore.IdiomDesktop,
+				}),
+			)
+			if app.Exists("id:settings-liquid-glass") {
+				t.Fatalf("did not expect macOS-only settings-liquid-glass on %s", tc.name)
+			}
+		})
+	}
+
+	// 3. Enabling/disabling LiquidGlass live-toggles GlassEffect across MainView chrome on macOS.
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "GlassLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	mainApp := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{
+			OS:        nsgocore.OSMacOS,
+			Idiom:     nsgocore.IdiomDesktop,
+			OSVersion: nsgocore.OSVersion{Major: 26, Minor: 0},
+		}),
+	)
+
+	if v := mainApp.Find("id:header-layout-switcher"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("initial header-layout-switcher Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("initial filter-bar Glass = %v, want GlassNone", v.Style.Glass)
+	}
+
+	mainApp.Post(func() {
+		ws.SavePrefs(func(p *Prefs) { p.LiquidGlass = true })
+	})
+	mainApp.Settle()
+
+	if v := mainApp.Find("id:header-layout-switcher"); v.Style.Glass != nsgocore.GlassRegular || !v.Style.GlassInteractive {
+		t.Fatalf("enabled header-layout-switcher Style = %+v, want GlassRegular + GlassInteractive", v.Style)
+	}
+	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassRegular {
+		t.Fatalf("enabled filter-bar Glass = %v, want GlassRegular", v.Style.Glass)
+	}
+	mainApp.Press("id:sidebar-library-switcher")
+	if v := mainApp.Find("id:sidebar-library-switcher"); v.Style.Glass != nsgocore.GlassRegular {
+		t.Fatalf("enabled sidebar-library-switcher Glass = %v, want GlassRegular", v.Style.Glass)
+	}
+
+	mainApp.Post(func() {
+		ws.SavePrefs(func(p *Prefs) { p.LiquidGlass = false })
+	})
+	mainApp.Settle()
+
+	if v := mainApp.Find("id:header-layout-switcher"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("disabled header-layout-switcher Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("disabled filter-bar Glass = %v, want GlassNone", v.Style.Glass)
+	}
+}
+
+func TestHostWindowMaterialScopeAndLiquidGlassIsolation(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+
+	nsgotest.Start(
+		t,
+		func(cx *nsgocore.Scope) nsgocore.Node {
+			host.BindScope(cx)
+			return nsgocore.View{}
+		},
+		nsgotest.Size(400, 300),
+		nsgotest.Environment(nsgocore.Environment{
+			OS:        nsgocore.OSMacOS,
+			Idiom:     nsgocore.IdiomDesktop,
+			OSVersion: nsgocore.OSVersion{Major: 26, Minor: 0},
+		}),
+	)
+
+	// Enable LiquidGlass while vibrancy stays off: no window may receive WindowMaterialSidebar.
+	_ = svc.SetVibrancyEnabled(false)
+	host.ApplyVibrancy(false)
+	host.UpdatePrefs(func(p *Prefs) { p.LiquidGlass = true })
+	for _, key := range []string{"main", "main-1", "settings", "logs", "setup", "about"} {
+		if got := host.windowMaterialFor(key); got != desktop.WindowMaterialNone {
+			t.Fatalf("vibrancy=off, liquidGlass=true: windowMaterialFor(%q) = %v, want WindowMaterialNone", key, got)
+		}
+	}
+
+	// Enable vibrancy: only main windows use WindowMaterialSidebar; secondary windows stay opaque.
+	host.ApplyVibrancy(true)
+	for _, key := range []string{"settings", "logs", "setup", "about"} {
+		if got := host.windowMaterialFor(key); got != desktop.WindowMaterialNone {
+			t.Fatalf("vibrancy=on: secondary windowMaterialFor(%q) = %v, want WindowMaterialNone", key, got)
+		}
+	}
+	for _, key := range []string{"main", "main-1", "main-2"} {
+		if got := host.windowMaterialFor(key); got != desktop.WindowMaterialSidebar {
+			t.Fatalf("vibrancy=on: main windowMaterialFor(%q) = %v, want WindowMaterialSidebar", key, got)
+		}
 	}
 }

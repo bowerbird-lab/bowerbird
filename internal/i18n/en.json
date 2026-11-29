@@ -380,6 +380,11 @@
       "titlebar": "Use the material in the title bar",
       "titlebarDescription": "Use the system blur material once content scrolls under the title bar; at rest it keeps the same background as the workspace."
     },
+    "liquidGlass": {
+      "title": "Liquid Glass",
+      "enable": "Enable Liquid Glass (macOS 26+)",
+      "description": "Use Apple's macOS 26+ Liquid Glass on floating toolbars, filter bars, popovers, and preview chrome; falls back to frosted blur on earlier macOS versions."
+    },
     "experimental": {
       "title": "Experimental UI",
       "insetUI": "Inset rounded UI",

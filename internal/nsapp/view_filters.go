@@ -103,7 +103,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 						})
 
 					case applogic.FilterColor:
-						children = append(children, renderColorFilterPopover(cx, ws, tr, colorOpen, curFilters, st))
+						children = append(children, renderColorFilterPopover(cx, host, ws, tr, colorOpen, curFilters, st))
 
 					case applogic.FilterFolder:
 						curVal := firstOrEmpty(curFilters.Folders)
@@ -254,7 +254,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 				}
 
 				// Manage pinned filters popover
-				children = append(children, renderManageFiltersPopover(cx, ws, tr, manageOpen, curPrefs))
+				children = append(children, renderManageFiltersPopover(cx, host, ws, tr, manageOpen, curPrefs))
 
 				// Reset all active filters / query button
 				if applogic.HasActiveFilters(curFilters) || strings.TrimSpace(ws.searchQuery.Get()) != "" {
@@ -271,16 +271,22 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 				return nsgocore.View{
 					TestID: "filter-bar",
 					Style: nsgocore.Style{
-						Direction:    nsgocore.Row,
-						Wrap:         nsgocore.Wrap,
-						AlignItems:   nsgocore.AlignCenter,
-						Gap:          6,
+						Direction:  nsgocore.Row,
+						Wrap:       nsgocore.Wrap,
+						AlignItems: nsgocore.AlignCenter,
+						Gap:        6,
 						Padding:    nsgocore.Edges{Left: 12, Right: 12, Top: 6, Bottom: 6},
-						Borders:    nsgocore.Edges{Bottom: 1},
 					},
 					StyleFunc: func() nsgocore.Style {
+						if liquidGlassEnabled(cx, host, ws) {
+							return glassPanelStyle(cx, 12).Merge(nsgocore.Style{
+								Margin:      nsgocore.Edges{Left: 10, Right: 10, Top: 4, Bottom: 4},
+								BorderColor: nsgocore.Transparent,
+							})
+						}
 						return nsgocore.Style{
 							Background:  colors.Background(),
+							Borders:     nsgocore.Edges{Bottom: 1},
 							BorderColor: colors.Border(),
 						}
 					},
@@ -291,7 +297,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 	}
 }
 
-func renderColorFilterPopover(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, open *nsgocore.Signal[bool], cur applogic.Filters, st *core.WorkspaceStats) nsgocore.Node {
+func renderColorFilterPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, open *nsgocore.Signal[bool], cur applogic.Filters, st *core.WorkspaceStats) nsgocore.Node {
 	selectedColor := firstOrEmpty(cur.Colors)
 	label := tr.T("filters.color")
 	variant := ui.ButtonOutline
@@ -344,10 +350,15 @@ func renderColorFilterPopover(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle
 		})
 	}
 
+	var popStyle nsgocore.Style
+	if liquidGlassEnabled(cx, host, ws) {
+		popStyle = glassPopoverStyle(cx, 14)
+	}
 	return ui.Popover{
 		TestID:       "filter-color",
 		Open:         open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
+		Style:        popStyle,
 		Trigger: ui.Button{
 			TestID:  "filter-color-btn",
 			Text:    label,
@@ -364,7 +375,7 @@ func renderColorFilterPopover(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle
 	}
 }
 
-func renderManageFiltersPopover(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, open *nsgocore.Signal[bool], prefs Prefs) nsgocore.Node {
+func renderManageFiltersPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, open *nsgocore.Signal[bool], prefs Prefs) nsgocore.Node {
 	labels := map[string]string{
 		applogic.FilterType:        tr.T("filters.type"),
 		applogic.FilterColor:       tr.T("filters.color"),
@@ -392,10 +403,15 @@ func renderManageFiltersPopover(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bund
 			},
 		})
 	}
+	var popStyle nsgocore.Style
+	if liquidGlassEnabled(cx, host, ws) {
+		popStyle = glassPopoverStyle(cx, 14)
+	}
 	return ui.Popover{
 		TestID:       "filter-manage",
 		Open:         open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
+		Style:        popStyle,
 		Trigger: ui.Button{
 			TestID:  "filter-manage-btn",
 			Text:    tr.T("filters.manageFilters"),
