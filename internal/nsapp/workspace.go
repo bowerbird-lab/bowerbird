@@ -106,6 +106,10 @@ type Workspace struct {
 	emptyTrashAlertOpen *nsgocore.Signal[bool]
 	folderDeletePending *nsgocore.Signal[*applogic.PendingFolderDelete]
 	expandedFolders     *nsgocore.Signal[map[string]bool]
+
+	draggingItemIDs  []string
+	dragPreviews     map[string]*dragPreview
+	dragPreviewOrder []string
 }
 
 // NewWorkspace constructs a Workspace bound to host and svc. Signals are
@@ -896,6 +900,335 @@ func (w *Workspace) ClearSelection() {
 // IsSelected reports whether id is currently selected.
 func (w *Workspace) IsSelected(id string) bool {
 	return slices.Contains(w.selectedIDs.Get(), id)
+}
+
+// SetSelection replaces the current selection with ids (in order) and updates
+// activeItem when exactly one item is selected.
+func (w *Workspace) SetSelection(ids []string) {
+	if len(ids) == 0 {
+		w.ClearSelection()
+		return
+	}
+	w.selectedIDs.Set(ids)
+	if len(ids) == 1 && w.svc != nil {
+		if item, err := w.svc.GetItem(ids[0]); err == nil && item != nil {
+			w.activeItem.Set(item)
+			w.LoadVariantGroup(item.ID)
+			return
+		}
+		for _, it := range w.items.Get() {
+			if it.ID == ids[0] {
+				cp := it
+				w.activeItem.Set(&cp)
+				w.LoadVariantGroup(cp.ID)
+				return
+			}
+		}
+	} else {
+		w.activeItem.Set(nil)
+		w.variantPrimary.Set(nil)
+		w.variantItems.Set(nil)
+		w.variantGroupID = ""
+	}
+}
+
+// DragItemIDs returns the item IDs a drag anchored at anchorID carries: the
+// whole selection in gallery order when anchorID is part of a multi-selection,
+// otherwise just anchorID.
+func (w *Workspace) DragItemIDs(anchorID string) []string {
+	if anchorID == "" {
+		return nil
+	}
+	sel := w.selectedIDs.Get()
+	if len(sel) <= 1 || !slices.Contains(sel, anchorID) {
+		return []string{anchorID}
+	}
+	selectedSet := make(map[string]bool, len(sel))
+	for _, id := range sel {
+		selectedSet[id] = true
+	}
+	items := w.items.Get()
+	ids := make([]string, 0, len(sel))
+	for _, it := range items {
+		if selectedSet[it.ID] {
+			ids = append(ids, it.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return []string{anchorID}
+	}
+	return ids
+}
+
+// StartItemDrag starts a native OS file drag session for the item(s) anchored
+// at anchorID, carrying all selected files when anchorID is in a multi-selection.
+func (w *Workspace) StartItemDrag(anchorID string) bool {
+	if w == nil || w.svc == nil || anchorID == "" {
+		return false
+	}
+	ids := w.DragItemIDs(anchorID)
+	if len(ids) == 0 {
+		return false
+	}
+	var dragItems []core.Item
+	if loaded, err := w.svc.GetWorkspaceItems(ids); err == nil && len(loaded) > 0 {
+		byID := make(map[string]core.Item, len(loaded))
+		for _, it := range loaded {
+			byID[it.ID] = it
+		}
+		for _, id := range ids {
+			if it, ok := byID[id]; ok {
+				dragItems = append(dragItems, it)
+			}
+		}
+	}
+	if len(dragItems) == 0 {
+		for _, id := range ids {
+			if it, err := w.svc.GetItem(id); err == nil && it != nil {
+				dragItems = append(dragItems, *it)
+			}
+		}
+	}
+	paths := make([]string, 0, len(dragItems))
+	for _, it := range dragItems {
+		if it.FilePath != "" {
+			paths = append(paths, it.FilePath)
+		}
+	}
+	if len(paths) == 0 {
+		return false
+	}
+
+	copied := slices.Clone(ids)
+	go func() {
+		if err := w.svc.RecordRecentlyUsed(copied); err == nil {
+			if recentIDs, err := w.svc.GetRecentlyUsedIDs(); err == nil {
+				w.postUI(func() { w.recentCount.Set(len(recentIDs)) })
+			}
+		}
+	}()
+
+	var previewPNG []byte
+	var hx, hy float64
+	if p := w.dragPreviewFor(dragItems); p != nil {
+		previewPNG = p.png
+		hx = float64(p.hotspot.X)
+		hy = float64(p.hotspot.Y)
+	}
+
+	w.draggingItemIDs = copied
+	core.LogDragTrace("nsapp-start-drag", fmt.Sprintf("ids=%v paths=%v previewBytes=%d", copied, paths, len(previewPNG)))
+	err := core.StartNativeFilesDrag(paths, previewPNG, hx, hy, func() {
+		w.postUI(func() {
+			w.draggingItemIDs = nil
+		})
+	})
+	if err != nil {
+		core.LogDragTrace("nsapp-start-drag-err", err.Error())
+		w.draggingItemIDs = nil
+		return false
+	}
+	return true
+}
+
+// CopySelected copies the selected items' files to the system clipboard.
+func (w *Workspace) CopySelected() {
+	if w == nil || w.svc == nil {
+		return
+	}
+	sel := w.selectedIDs.Get()
+	if len(sel) == 0 {
+		if active := w.activeItem.Get(); active != nil {
+			sel = []string{active.ID}
+		}
+	}
+	if len(sel) == 0 {
+		return
+	}
+	if err := w.svc.CopyItemsToClipboard(sel); err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	if w.host != nil {
+		w.Toast(ui.ToastInfo, w.host.Translator().T("common.copied"))
+	}
+}
+
+// TakeInternalItemDrag returns and clears the active in-app dragged item IDs
+// if a drag started from inside Bowerbird.
+func (w *Workspace) TakeInternalItemDrag() []string {
+	if len(w.draggingItemIDs) == 0 {
+		return nil
+	}
+	ids := slices.Clone(w.draggingItemIDs)
+	w.draggingItemIDs = nil
+	return ids
+}
+
+// MoveItemsToFolder moves items into targetFolderID, removing them from the
+// currently viewed folder when dragging out of a folder view.
+func (w *Workspace) MoveItemsToFolder(ids []string, targetFolderID string) {
+	if w.svc == nil || targetFolderID == "" || len(ids) == 0 {
+		return
+	}
+	fromFolderID := ""
+	if w.nav.Get() == NavFolder {
+		fromFolderID = w.folderID.Get()
+	}
+	for _, id := range ids {
+		_ = w.svc.MoveItemToFolder(id, fromFolderID, targetFolderID)
+	}
+	w.RefreshAll()
+}
+
+// LinkItemsAsVariants links draggedIDs as variants of targetID.
+func (w *Workspace) LinkItemsAsVariants(targetID string, draggedIDs []string) {
+	if w.svc == nil || targetID == "" || len(draggedIDs) == 0 {
+		return
+	}
+	variants := make([]string, 0, len(draggedIDs))
+	for _, id := range draggedIDs {
+		if id != "" && id != targetID {
+			variants = append(variants, id)
+		}
+	}
+	if len(variants) == 0 {
+		return
+	}
+	updated, err := w.svc.LinkVariants(targetID, variants)
+	if err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	if updated != nil {
+		w.SelectItem(updated.ID, false)
+	}
+	if w.host != nil {
+		w.Toast(ui.ToastSuccess, w.host.Translator().T("variants.grouped"))
+	}
+	w.RefreshAll()
+}
+
+// AddVariantFiles attaches dropped local files as variants of parentID.
+func (w *Workspace) AddVariantFiles(parentID string, paths []string) {
+	if w.svc == nil || parentID == "" || len(paths) == 0 {
+		return
+	}
+	var lastErr error
+	added := 0
+	for _, p := range paths {
+		if _, err := w.svc.AddVariantFromFile(parentID, p); err != nil {
+			lastErr = err
+		} else {
+			added++
+		}
+	}
+	if lastErr != nil && added == 0 {
+		w.Toast(ui.ToastError, lastErr.Error())
+		return
+	}
+	if w.host != nil {
+		w.Toast(ui.ToastSuccess, w.host.Translator().T("variants.added"))
+	}
+	w.RefreshAll()
+}
+
+// ImportPathsToFolder imports external files and assigns them to folderID.
+func (w *Workspace) ImportPathsToFolder(paths []string, folderID string) {
+	if w.svc == nil || len(paths) == 0 {
+		return
+	}
+	imported, err := w.svc.ImportFiles(paths)
+	if err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	if folderID != "" {
+		for _, it := range imported {
+			_ = w.svc.AddItemToFolder(it.ID, folderID)
+		}
+	}
+	w.RefreshAll()
+	if w.host != nil {
+		tr := w.host.Translator()
+		if len(imported) == 1 {
+			w.Toast(ui.ToastSuccess, tr.Tf("importing.importedAssets_one", map[string]any{"count": 1}))
+		} else {
+			w.Toast(ui.ToastSuccess, tr.Tf("importing.importedAssets_other", map[string]any{"count": len(imported)}))
+		}
+	}
+}
+
+// FolderCanNest reports whether parentID is outside folderID's subtree.
+func (w *Workspace) FolderCanNest(folderID, parentID string) bool {
+	return w.FolderIndex().CanNest(folderID, parentID)
+}
+
+// ReorderFolder moves draggedID before or after targetID among their shared siblings.
+func (w *Workspace) ReorderFolder(draggedID, targetID string, after bool) {
+	if w.svc == nil || draggedID == "" || targetID == "" || draggedID == targetID {
+		return
+	}
+	idx := w.FolderIndex()
+	dragged, ok := idx.ByID[draggedID]
+	if !ok {
+		return
+	}
+	siblings := idx.Children[dragged.ParentID]
+	next := make([]string, 0, len(siblings))
+	found := false
+	for _, s := range siblings {
+		if s.ID == draggedID {
+			found = true
+			continue
+		}
+		next = append(next, s.ID)
+	}
+	if !found {
+		return
+	}
+	at := -1
+	for i, id := range next {
+		if id == targetID {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return
+	}
+	if after {
+		at++
+	}
+	next = append(next, "")
+	copy(next[at+1:], next[at:])
+	next[at] = draggedID
+	if err := w.svc.SetFolderOrder(dragged.ParentID, next); err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	w.RefreshAll()
+}
+
+// MoveFolderToParent reparents folderID under parentID (or root when parentID == "").
+func (w *Workspace) MoveFolderToParent(folderID, parentID string) {
+	if w.svc == nil || folderID == "" || folderID == parentID || !w.FolderCanNest(folderID, parentID) {
+		return
+	}
+	if err := w.svc.MoveFolder(folderID, parentID); err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	if parentID != "" {
+		cur := w.expandedFolders.Get()
+		next := make(map[string]bool, len(cur)+1)
+		for k, v := range cur {
+			next[k] = v
+		}
+		next[parentID] = true
+		w.expandedFolders.Set(next)
+	}
+	w.RefreshAll()
 }
 
 // ToggleVariantExpanded expands/collapses stacked variants under cover itemID.

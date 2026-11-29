@@ -760,6 +760,9 @@ func (h *Host) WriteFilesToClipboard(paths []string) error {
 	if len(paths) == 0 {
 		return fmt.Errorf("no files to copy")
 	}
+	if err := core.CopyFilesToClipboard(paths); err == nil {
+		return nil
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		var aliases []string

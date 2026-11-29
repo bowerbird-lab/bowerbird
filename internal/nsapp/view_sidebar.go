@@ -699,7 +699,73 @@ func folderContextMenu(ws *Workspace, tr *i18n.Bundle, folder core.Folder) []des
 	}
 }
 
+const (
+	folderDropInto   = 0
+	folderDropBefore = -1
+	folderDropAfter  = 1
+	folderRowH       = 30.0
+)
+
+func classifyFolderDropZone(y float32) int {
+	switch {
+	case y < folderRowH*0.25:
+		return folderDropBefore
+	case y > folderRowH*0.75:
+		return folderDropAfter
+	default:
+		return folderDropInto
+	}
+}
+
 func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+	dragFolderID := nsgocore.NewSignal(cx, "")
+	dragFolderParentID := nsgocore.NewSignal(cx, "")
+	hoverFolderID := nsgocore.NewSignal(cx, "")
+	hoverFolderZone := nsgocore.NewSignal(cx, folderDropInto)
+	hoverRootHeader := nsgocore.NewSignal(cx, false)
+	var folderPointerDown bool
+	var folderDragOrigin nsgocore.Point
+	var pendingFolderID string
+	var pendingParentID string
+
+	resetFolderDrag := func() {
+		folderPointerDown = false
+		pendingFolderID = ""
+		pendingParentID = ""
+		dragFolderID.Set("")
+		dragFolderParentID.Set("")
+		hoverFolderID.Set("")
+		hoverFolderZone.Set(folderDropInto)
+		hoverRootHeader.Set(false)
+	}
+
+	commitFolderDrag := func() {
+		dID := dragFolderID.Get()
+		dParent := dragFolderParentID.Get()
+		if dID == "" {
+			resetFolderDrag()
+			return
+		}
+		if hoverRootHeader.Get() && dParent != "" {
+			ws.MoveFolderToParent(dID, "")
+			resetFolderDrag()
+			return
+		}
+		tID := hoverFolderID.Get()
+		zone := hoverFolderZone.Get()
+		if tID != "" && tID != dID {
+			idx := ws.FolderIndex()
+			if target, ok := idx.ByID[tID]; ok {
+				if dParent == target.ParentID && zone != folderDropInto {
+					ws.ReorderFolder(dID, tID, zone == folderDropAfter)
+				} else if ws.FolderCanNest(dID, tID) {
+					ws.MoveFolderToParent(dID, tID)
+				}
+			}
+		}
+		resetFolderDrag()
+	}
+
 	addBtn := ui.IconButton{
 		TestID:  "sidebar-new-folder",
 		Icon:    lucide.FolderPlus,
@@ -719,8 +785,49 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 
 	return nsgocore.View{
 		Style: nsgocore.Style{Gap: 4},
+		OnMouseMove: func(ev nsgocore.MouseEvent) {
+			if folderPointerDown && dragFolderID.Get() == "" && ev.PressedButton == nsgocore.MouseButtonLeft {
+				dx := float64(ev.PagePosition.X - folderDragOrigin.X)
+				dy := float64(ev.PagePosition.Y - folderDragOrigin.Y)
+				if dx*dx+dy*dy > 16 && pendingFolderID != "" {
+					dragFolderID.Set(pendingFolderID)
+					dragFolderParentID.Set(pendingParentID)
+				}
+			}
+		},
+		OnMouseUp: func(nsgocore.MouseButtonEvent) {
+			if dragFolderID.Get() != "" {
+				commitFolderDrag()
+			} else {
+				folderPointerDown = false
+				pendingFolderID = ""
+				pendingParentID = ""
+			}
+		},
 		Children: []nsgocore.Node{
-			uikit.SectionHeader(cx, tr.T("sidebar.folders"), addBtn),
+			nsgocore.View{
+				TestID: "sidebar-folders-header",
+				Style:  nsgocore.Style{CornerRadius: 6},
+				StyleFunc: func() nsgocore.Style {
+					if hoverRootHeader.Get() && dragFolderID.Get() != "" && dragFolderParentID.Get() != "" {
+						colors := ui.ColorsOf(cx)
+						return nsgocore.Style{Background: colors.Accent().Faded(0.16)}
+					}
+					return nsgocore.Style{Background: nsgocore.Transparent}
+				},
+				OnMouseMove: func(nsgocore.MouseEvent) {
+					if dragFolderID.Get() != "" && dragFolderParentID.Get() != "" {
+						hoverRootHeader.Set(true)
+						hoverFolderID.Set("")
+					}
+				},
+				OnMouseLeave: func(nsgocore.MouseEvent) {
+					hoverRootHeader.Set(false)
+				},
+				Children: []nsgocore.Node{
+					uikit.SectionHeader(cx, tr.T("sidebar.folders"), addBtn),
+				},
+			},
 			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 				colors := ui.ColorsOf(cx)
 				allFolders := ws.folders.Get()
@@ -737,6 +844,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 					hasChildren := len(children) > 0
 					isExpanded := expanded[folder.ID]
 					indent := nsgocore.Points(depth * 14)
+					fileDropOver := nsgocore.NewSignal(cx, false)
 
 					var disclosure nsgocore.Node = nsgocore.View{Style: nsgocore.Style{Width: nsgocore.Pt(18)}}
 					if hasChildren {
@@ -767,13 +875,83 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 						trailing = ui.Text(fmt.Sprintf("%d", folder.ItemCount), 11, ui.Regular, colors.Faint)
 					}
 
+					reorderIndicator := nsgocore.View{
+						PointerEvents: nsgocore.PointerEventsNone,
+						StyleFunc: func() nsgocore.Style {
+							dID := dragFolderID.Get()
+							if dID == "" || dID == folder.ID || hoverFolderID.Get() != folder.ID {
+								return nsgocore.Style{Position: nsgocore.Absolute, Height: nsgocore.Pt(0)}
+							}
+							zone := hoverFolderZone.Get()
+							if dragFolderParentID.Get() != folder.ParentID || zone == folderDropInto {
+								return nsgocore.Style{Position: nsgocore.Absolute, Height: nsgocore.Pt(0)}
+							}
+							st := nsgocore.Style{
+								Position:     nsgocore.Absolute,
+								Left:         nsgocore.Pt(4),
+								Right:        nsgocore.Pt(4),
+								Height:       nsgocore.Pt(2),
+								CornerRadius: 1,
+								Background:   colors.Accent(),
+							}
+							if zone == folderDropAfter {
+								st.Bottom = nsgocore.Pt(0)
+							} else {
+								st.Top = nsgocore.Pt(0)
+							}
+							return st
+						},
+					}
+
 					rows = append(rows, nsgocore.View{
 						TestID: "folder-" + folder.ID,
 						Style: nsgocore.Style{
-							Direction:  nsgocore.Row,
-							AlignItems: nsgocore.AlignCenter,
-							Padding:    nsgocore.Edges{Left: indent},
-							Gap:        2,
+							Direction:    nsgocore.Row,
+							AlignItems:   nsgocore.AlignCenter,
+							Padding:      nsgocore.Edges{Left: indent},
+							CornerRadius: 7,
+							Gap:          2,
+						},
+						StyleFunc: func() nsgocore.Style {
+							if fileDropOver.Get() {
+								return nsgocore.Style{Background: colors.Accent().Faded(0.16)}
+							}
+							dID := dragFolderID.Get()
+							if dID != "" && dID != folder.ID && hoverFolderID.Get() == folder.ID {
+								zone := hoverFolderZone.Get()
+								if (zone == folderDropInto || dragFolderParentID.Get() != folder.ParentID) && ws.FolderCanNest(dID, folder.ID) {
+									return nsgocore.Style{Background: colors.Accent().Faded(0.16)}
+								}
+							}
+							return nsgocore.Style{Background: nsgocore.Transparent}
+						},
+						OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
+							if ev.Button == nsgocore.MouseButtonLeft {
+								folderPointerDown = true
+								folderDragOrigin = ev.PagePosition
+								pendingFolderID = folder.ID
+								pendingParentID = folder.ParentID
+							}
+						},
+						OnMouseMove: func(ev nsgocore.MouseEvent) {
+							dID := dragFolderID.Get()
+							if dID != "" && dID != folder.ID {
+								hoverRootHeader.Set(false)
+								hoverFolderID.Set(folder.ID)
+								hoverFolderZone.Set(classifyFolderDropZone(float32(ev.Position.Y)))
+							}
+						},
+						OnFileDragEnter: func() { fileDropOver.Set(true) },
+						OnFileDragLeave: func() { fileDropOver.Set(false) },
+						OnFileDrop: func(uris []string) {
+							fileDropOver.Set(false)
+							if ids := ws.TakeInternalItemDrag(); len(ids) > 0 {
+								ws.MoveItemsToFolder(ids, folder.ID)
+								return
+							}
+							if paths := extractDropPaths(uris); len(paths) > 0 {
+								ws.ImportPathsToFolder(paths, folder.ID)
+							}
 						},
 						OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 							ws.PopupMenu(folderContextMenu(ws, tr, folder), ev.PagePosition)
@@ -793,6 +971,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 								},
 							},
 							trailing,
+							reorderIndicator,
 						},
 					})
 
