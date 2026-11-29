@@ -2,8 +2,10 @@ package nsapp
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
@@ -15,12 +17,141 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
+type galleryLayoutPrefs struct {
+	layoutMode string
+	rowHeight  float64
+	showNames  bool
+}
+
+type galleryTileSnap struct {
+	tile         uikit.GalleryTile
+	item         core.Item
+	imgPath      string
+	expanded     bool
+	variantCount int
+}
+
+type galleryGridRowSnap struct {
+	langVer   int
+	showNames bool
+	height    float32
+	tiles     []galleryTileSnap
+}
+
+func equalGalleryGridRowSnap(a, b galleryGridRowSnap) bool {
+	if a.langVer != b.langVer || a.showNames != b.showNames || a.height != b.height || len(a.tiles) != len(b.tiles) {
+		return false
+	}
+	for i := range a.tiles {
+		ta, tb := a.tiles[i], b.tiles[i]
+		if ta.tile != tb.tile ||
+			ta.imgPath != tb.imgPath ||
+			ta.expanded != tb.expanded ||
+			ta.variantCount != tb.variantCount ||
+			ta.item.ID != tb.item.ID ||
+			ta.item.Name != tb.item.Name ||
+			ta.item.Filename != tb.item.Filename ||
+			ta.item.Extension != tb.item.Extension ||
+			ta.item.Rating != tb.item.Rating ||
+			ta.item.VariantOf != tb.item.VariantOf ||
+			ta.item.MimeType != tb.item.MimeType {
+			return false
+		}
+	}
+	return true
+}
+
+type galleryListRowSnap struct {
+	langVer      int
+	rowHeight    float64
+	item         core.Item
+	imgPath      string
+	expanded     bool
+	variantCount int
+}
+
+func equalGalleryListRowSnap(a, b galleryListRowSnap) bool {
+	return a.langVer == b.langVer &&
+		a.rowHeight == b.rowHeight &&
+		a.imgPath == b.imgPath &&
+		a.expanded == b.expanded &&
+		a.variantCount == b.variantCount &&
+		a.item.ID == b.item.ID &&
+		a.item.Name == b.item.Name &&
+		a.item.Filename == b.item.Filename &&
+		a.item.Extension == b.item.Extension &&
+		a.item.Width == b.item.Width &&
+		a.item.Height == b.item.Height &&
+		a.item.Size == b.item.Size &&
+		a.item.Rating == b.item.Rating &&
+		a.item.VariantOf == b.item.VariantOf &&
+		a.item.MimeType == b.item.MimeType
+}
+
+const galleryWidthDebounce = 120 * time.Millisecond
+
+func galleryLayoutAnimation() nsgocore.LayoutAnimation {
+	return nsgocore.LayoutAnimation{
+		Create: &nsgocore.LayoutTransition{
+			Curve:    nsgocore.LayoutEaseInEaseOut,
+			Property: nsgocore.LayoutOpacity,
+			Duration: 180 * time.Millisecond,
+		},
+		Update: &nsgocore.LayoutTransition{
+			Curve:    nsgocore.LayoutEaseInEaseOut,
+			Duration: 220 * time.Millisecond,
+		},
+		Delete: &nsgocore.LayoutTransition{
+			Curve:    nsgocore.LayoutEaseInEaseOut,
+			Property: nsgocore.LayoutOpacity,
+			Duration: 140 * time.Millisecond,
+		},
+	}
+}
+
 func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	containerWidth := nsgocore.NewSignal[nsgocore.Points](cx, 840)
+	var hasLayoutWidth bool
+	var disposed bool
+	var widthTimer *time.Timer
+	var pendingWidth nsgocore.Points
+	cx.Cleanup(func() {
+		disposed = true
+		if widthTimer != nil {
+			widthTimer.Stop()
+			widthTimer = nil
+		}
+	})
+
+	layoutPrefsMemo := nsgocore.NewMemo(cx, func() galleryLayoutPrefs {
+		p := ws.prefs.Get()
+		return galleryLayoutPrefs{
+			layoutMode: p.LayoutMode,
+			rowHeight:  p.RowHeight,
+			showNames:  p.ShowNames,
+		}
+	})
+
+	var prevLP galleryLayoutPrefs
+	var hasPrevLP bool
+	cx.Effect(func() {
+		lp := layoutPrefsMemo.Get()
+		if !hasPrevLP {
+			prevLP = lp
+			hasPrevLP = true
+			return
+		}
+		if lp != prevLP {
+			prevLP = lp
+			if ws.prefs.Get().EnableTransitions {
+				cx.AnimateLayout(galleryLayoutAnimation())
+			}
+		}
+	})
 
 	rowsMemo := nsgocore.NewMemoFunc(cx, func() []uikit.GalleryRow {
-		p := ws.prefs.Get()
-		if p.LayoutMode == "list" {
+		lp := layoutPrefsMemo.Get()
+		if lp.layoutMode == "list" {
 			return nil
 		}
 		items := ws.items.Get()
@@ -41,15 +172,15 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			}
 		}
 		captionH := float32(0)
-		if p.ShowNames {
+		if lp.showNames {
 			captionH = 24
 		}
 		const gap float32 = 10
-		if p.LayoutMode == "grid" {
-			cols := max(int(w/(float32(p.RowHeight)+gap)), 2)
-			return uikit.ComputeGridRows(layoutItems, w, gap, cols, p.ShowNames, captionH)
+		if lp.layoutMode == "grid" {
+			cols := max(int(w/(float32(lp.rowHeight)+gap)), 2)
+			return uikit.ComputeGridRows(layoutItems, w, gap, cols, lp.showNames, captionH)
 		}
-		return uikit.ComputeJustifiedRows(layoutItems, w, float32(p.RowHeight), gap, p.ShowNames, captionH)
+		return uikit.ComputeJustifiedRows(layoutItems, w, float32(lp.rowHeight), gap, lp.showNames, captionH)
 	}, nil)
 
 	emptyView := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
@@ -84,19 +215,35 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			},
 			Empty: emptyView,
 			Row: func(cx *nsgocore.Scope, row nsgocore.ListRow) nsgocore.Node {
-				return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				rowSnapMemo := nsgocore.NewMemoFunc(cx, func() galleryListRowSnap {
+					var langVer int
 					if host != nil && host.langVer != nil {
-						_ = host.langVer.Get()
+						langVer = host.langVer.Get()
 					}
 					_ = ws.pageTick.Get()
-					tr := host.Translator()
 					idx := row.Index()
 					items := ws.items.Get()
 					if idx < 0 || idx >= len(items) {
-						return nil
+						return galleryListRowSnap{}
 					}
 					item := ws.ItemAt(idx)
-					return renderGalleryListRow(cx, ws, tr, item)
+					return galleryListRowSnap{
+						langVer:      langVer,
+						rowHeight:    layoutPrefsMemo.Get().rowHeight,
+						item:         item,
+						imgPath:      ItemImagePath(item),
+						expanded:     ws.expandedVariants.Get()[item.ID],
+						variantCount: len(item.Variants),
+					}
+				}, equalGalleryListRowSnap)
+
+				return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+					snap := rowSnapMemo.Get()
+					if snap.item.ID == "" {
+						return nil
+					}
+					tr := host.Translator()
+					return renderGalleryListRow(cx, ws, tr, snap.item, snap.rowHeight)
 				})
 			},
 		}
@@ -118,32 +265,57 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			},
 			Empty: emptyView,
 			Row: func(cx *nsgocore.Scope, row nsgocore.ListRow) nsgocore.Node {
-				return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				rowSnapMemo := nsgocore.NewMemoFunc(cx, func() galleryGridRowSnap {
+					var langVer int
 					if host != nil && host.langVer != nil {
-						_ = host.langVer.Get()
+						langVer = host.langVer.Get()
 					}
 					_ = ws.pageTick.Get()
-					tr := host.Translator()
 					idx := row.Index()
 					rows := rowsMemo.Get()
 					if idx < 0 || idx >= len(rows) {
-						return nil
+						return galleryGridRowSnap{}
 					}
 					r := rows[idx]
 					totalItems := len(ws.items.Get())
-					tiles := make([]nsgocore.Node, 0, len(r.Tiles))
+					expandedMap := ws.expandedVariants.Get()
+					tiles := make([]galleryTileSnap, 0, len(r.Tiles))
 					for _, tile := range r.Tiles {
 						if tile.Index < 0 || tile.Index >= totalItems {
 							continue
 						}
 						item := ws.ItemAt(tile.Index)
-						tiles = append(tiles, renderGalleryTile(cx, host, ws, tr, item, tile))
+						tiles = append(tiles, galleryTileSnap{
+							tile:         tile,
+							item:         item,
+							imgPath:      ItemImagePath(item),
+							expanded:     expandedMap[item.ID],
+							variantCount: len(item.Variants),
+						})
+					}
+					return galleryGridRowSnap{
+						langVer:   langVer,
+						showNames: layoutPrefsMemo.Get().showNames,
+						height:    r.Height,
+						tiles:     tiles,
+					}
+				}, equalGalleryGridRowSnap)
+
+				return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+					snap := rowSnapMemo.Get()
+					if len(snap.tiles) == 0 {
+						return nil
+					}
+					tr := host.Translator()
+					tiles := make([]nsgocore.Node, 0, len(snap.tiles))
+					for _, ts := range snap.tiles {
+						tiles = append(tiles, renderGalleryTile(cx, host, ws, tr, ts.item, ts.tile, snap.showNames))
 					}
 					return nsgocore.View{
 						Style: nsgocore.Style{
 							Direction:  nsgocore.Row,
 							Gap:        10,
-							Height:     nsgocore.Pt(nsgocore.Points(r.Height)),
+							Height:     nsgocore.Pt(nsgocore.Points(snap.height)),
 							AlignItems: nsgocore.AlignStart,
 						},
 						Children: tiles,
@@ -157,9 +329,40 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		TestID: "gallery-container",
 		Style:  ui.FillRest,
 		OnLayout: func(b nsgocore.Bounds) {
-			if b.Size.Width > 0 && b.Size.Width != containerWidth.Get() {
-				containerWidth.Set(b.Size.Width)
+			w := b.Size.Width
+			if w <= 0 {
+				return
 			}
+			if !hasLayoutWidth {
+				hasLayoutWidth = true
+				containerWidth.Set(w)
+				return
+			}
+			if math.Abs(float64(w-containerWidth.Get())) < 1 {
+				if widthTimer != nil {
+					widthTimer.Stop()
+					widthTimer = nil
+				}
+				return
+			}
+			if host == nil || host.app == nil {
+				containerWidth.Set(w)
+				return
+			}
+			pendingWidth = w
+			if widthTimer != nil {
+				widthTimer.Stop()
+			}
+			widthTimer = time.AfterFunc(galleryWidthDebounce, func() {
+				ws.postUI(func() {
+					if !disposed && pendingWidth > 0 && math.Abs(float64(pendingWidth-containerWidth.Get())) >= 1 {
+						if ws.prefs.Get().EnableTransitions {
+							cx.AnimateLayout(galleryLayoutAnimation())
+						}
+						containerWidth.Set(pendingWidth)
+					}
+				})
+			})
 		},
 		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 			ws.PopupMenu(viewContextMenu(ws, host.Translator()), ev.PagePosition)
@@ -167,7 +370,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		Children: []nsgocore.Node{
 			renderSubfolderStrip(cx, host, ws),
 			nsgocore.Show{
-				When: func() bool { return ws.prefs.Get().LayoutMode == "list" },
+				When: func() bool { return layoutPrefsMemo.Get().layoutMode == "list" },
 				Then: listModeView,
 				Else: gridModeView,
 			},
@@ -175,10 +378,9 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 	}
 }
 
-func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, item core.Item) nsgocore.Node {
+func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, item core.Item, rowHeight float64) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	p := ws.prefs.Get()
-	rowH := clampFloat(p.RowHeight/3.5, 42, 64, 48)
+	rowH := clampFloat(rowHeight/3.5, 42, 64, 48)
 	thumbSize := nsgocore.Points(rowH - 10)
 	kind := MediaKind(item)
 	imgPath := ItemImagePath(item)
@@ -509,7 +711,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 	})
 }
 
-func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, item core.Item, tile uikit.GalleryTile) nsgocore.Node {
+func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, item core.Item, tile uikit.GalleryTile, showNames bool) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	imgPath := ItemImagePath(item)
 	kind := MediaKind(item)
@@ -659,7 +861,7 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 		},
 	}
 
-	if ws.prefs.Get().ShowNames {
+	if showNames {
 		name := item.Name
 		if name == "" {
 			name = item.Filename

@@ -59,6 +59,7 @@ type Prefs struct {
 	PerfThumbCacheMB     int      `json:"perfThumbCacheMB"`
 	PerfMemoryReclaim    bool     `json:"perfMemoryReclaim"`
 	PerfMemoryLimitMB    int      `json:"perfMemoryLimitMB"`
+	EnableTransitions    bool     `json:"enableTransitions"`
 }
 
 // DefaultPrefs returns defaults matching the legacy native-ui.json contract.
@@ -85,10 +86,11 @@ func DefaultPrefs() Prefs {
 		PerfProfile:          "balanced",
 		PerfReleasePixels:    true,
 		PerfIdleCacheTrim:    true,
-		PerfIdleThumbKeep:    240,
-		PerfThumbCacheMB:     64,
+		PerfIdleThumbKeep:    64,
+		PerfThumbCacheMB:     128,
 		PerfMemoryReclaim:    true,
-		PerfMemoryLimitMB:    512,
+		PerfMemoryLimitMB:    160,
+		EnableTransitions:    true,
 	}
 }
 
@@ -119,6 +121,54 @@ func NormalizePrefs(p Prefs) Prefs {
 		p.PinnedFilters = slices.Clone(applogic.DefaultPinnedFilterCriteria)
 	}
 	return p
+}
+
+func applyPerfPreset(p *Prefs, preset string) {
+	if p == nil {
+		return
+	}
+	switch preset {
+	case "low-memory":
+		p.PerfProfile = "low-memory"
+		p.PerfReleasePixels = true
+		p.PerfIdleCacheTrim = true
+		p.PerfIdleThumbKeep = 32
+		p.PerfThumbCacheMB = 64
+		p.PerfMemoryReclaim = true
+		p.PerfMemoryLimitMB = 96
+		p.EnableTransitions = false
+	case "high-performance":
+		p.PerfProfile = "high-performance"
+		p.PerfReleasePixels = false
+		p.PerfIdleCacheTrim = false
+		p.PerfIdleThumbKeep = 128
+		p.PerfThumbCacheMB = 256
+		p.PerfMemoryReclaim = false
+		p.PerfMemoryLimitMB = 384
+		p.EnableTransitions = true
+	default:
+		p.PerfProfile = "balanced"
+		p.PerfReleasePixels = true
+		p.PerfIdleCacheTrim = true
+		p.PerfIdleThumbKeep = 64
+		p.PerfThumbCacheMB = 128
+		p.PerfMemoryReclaim = true
+		p.PerfMemoryLimitMB = 160
+		p.EnableTransitions = true
+	}
+}
+
+func detectPerfProfile(p Prefs) string {
+	switch {
+	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 32 && p.PerfThumbCacheMB == 64 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 96 && !p.EnableTransitions:
+		return "low-memory"
+	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 64 && p.PerfThumbCacheMB == 128 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 160 && p.EnableTransitions:
+		return "balanced"
+	case !p.PerfReleasePixels && !p.PerfIdleCacheTrim && p.PerfThumbCacheMB == 256 && !p.PerfMemoryReclaim && p.EnableTransitions:
+		return "high-performance"
+	default:
+		return "custom"
+	}
 }
 
 // LoadPrefs reads native-ui.json from userDataDir, falling back to DefaultPrefs.
