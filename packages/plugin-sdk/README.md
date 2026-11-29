@@ -2,9 +2,9 @@
 
 TypeScript SDK for **self-maintained, zero-build** Bowerbird plugins.
 
-The Bowerbird desktop app itself is completely native (`mygo/ui` + Go). Plugins
-are self-contained packages that extend Bowerbird without coupling plugin logic
-into the host app:
+The Bowerbird desktop app itself is completely native (Go + NSGo `v0.4.0`, with
+transitional compatibility for `mygo/ui`). Plugins are self-contained packages
+that extend Bowerbird without coupling plugin logic into the host app:
 
 1. **Isolated WebView pages** (`preview.entry`, `ui.windows`, `ui.panels`) —
    for custom file format previews, rich interactive tools, or controlled
@@ -106,9 +106,10 @@ untrusted, isolated session and can call the host bridge endpoints (subject to
 
 | Endpoint | Purpose |
 | --- | --- |
+| `GET /_api/theme` | Current host theme payload (`{ mode, light, dark }` with semantic colors and radii). |
 | `GET /_api/asset` | Selected asset metadata + base64 body (up to 24 MB). |
 | `GET /_api/asset/raw` | Streaming raw bytes of the selected asset (supports `Range`). |
-| `POST /_api/asset/save` | Save `create`, `replace`, or `variant` bytes back to the library. |
+| `POST /_api/asset/save` | Save `create`, `replace`, `variant`, or `page` bytes back to the library. |
 | `GET /_api/settings/{key}` | Read a declared plugin setting. |
 | `POST /_api/network` | HTTPS proxy scoped to `permissions.network`. |
 

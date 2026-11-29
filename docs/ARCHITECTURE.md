@@ -4,86 +4,108 @@
 
 # BowerBird Technical Architecture
 
-This document covers the repository layout, native plugin architecture, platform-specific drag-and-drop implementation, data & storage specification, and build internals. For quick start, running, and building, see [README.md](../README.md).
+This document covers the multi-module repository layout, the unified NSGo `v0.4.0` architecture across desktop and mobile, the plugin system, native drag-and-drop, data & storage specification, and build internals. For quick start commands, see [README.md](../README.md).
+
+## Architecture Overview
+
+BowerBird is organized as a **3-module Go workspace** paired with a **pnpm JS/TS monorepo**:
+
+- **Desktop application (`bowerbird` root module, Go `1.27`)**
+  - **Primary UI shell — NSGo `v0.4.0`**: `cmd/bowerbird/` + `internal/nsapp/`. Uses NSGo's native widget tree, fine-grained signals, `ui.SidebarShell` / `SidebarShellInset`, macOS 26+ Liquid Glass appearance, multi-window support (`desktop.OpenWindow`), native `core.Video` + `nsgo/audio`, QuickLook, and `nsgocore.WebSchemeRequest` for isolated plugin previews.
+  - **Shared core (`core/`)**: Pure-Go backend decoupled from any UI runtime via the `core.Host` interface (`core/host.go`). Handles `.library` SQLite indexing (`modernc.org/sqlite`), SHA-256 deduplication, unified workspace query engine (`QueryWorkspaceIndexContext`), perceptual color extraction & EXIF parsing, local asset HTTP streaming (`asset_server.go`), browser-extension REST API (`api_server.go` on `127.0.0.1:41595`), LAN mobile HTTP + WebSocket API (`mobile_api.go` + mDNS `zeroconf`), and platform-native drag/clipboard bridges.
+  - **Legacy desktop shell (transition period)**: `main_mygo.go` + `internal/app/` + `internal/player/` + `mygo.json` (`github.com/egoist/mygo v0.10.0`). Retained temporarily while release packaging completes cutover to NSGo.
+- **Cross-platform shared module (`shared/`, `github.com/owocc/bowerbird/shared`)**
+  - Depends **only** on `github.com/nsgo-dev/nsgo v0.4.0` (zero SQLite, zero `moejs`, zero cgo) so mobile builds stay lean.
+  - Provides the single source of truth for themes (`shared/theme/`) and shared headless layout calculators & native widgets (`shared/uikit/`).
+- **Mobile application (`mobile-nsgo/`, `github.com/owocc/bowerbird/mobile-nsgo`)**
+  - NSGo `v0.4.0` Go app embedded in a lightweight Kotlin Android host (`mobile-nsgo/android/`, Android SDK 36, `minSdk` 28, Keystore, NSD discovery, share intake, deep links).
+  - Reuses `shared/theme` and `shared/uikit`, talking to the desktop's `/api/v1` HTTP + WebSocket LAN API.
+- **Companion JS/TS apps & packages (`pnpm-workspace.yaml`)**
+  - `extension/`: Multi-browser web clipper built with **WXT** (MV3/MV2), **React 19**, and **Tailwind CSS 4**.
+  - `apps/marketplace/`: Plugin marketplace built with **TanStack Start / Router**, **React 19**, **Vite 8**, **Tailwind CSS 4**, deployed on **Cloudflare Workers**.
+  - `apps/docs/`: Developer documentation site built with **Astro 7**, **`@cloudflare/nimbus-docs`**, **Pagefind**, deployed on **Cloudflare Workers**.
+  - `packages/plugin-sdk/`: TypeScript types and manifest validator (`@bowerbird/plugin-sdk`).
+  - `packages/ui/`: Shared React UI kit (`@workspace/ui`) consumed by the browser extension.
 
 ## Project Structure
 
 ```text
-├── main_mygo.go                      # mygo application entry (windows, menus, tray, native OS file drop routing)
-├── mygo.json                         # mygo build configuration (app name, bundle id, version, dev/build commands)
-├── core/                             # Go backend package
+├── cmd/bowerbird/                    # Primary NSGo v0.4.0 desktop entry
+│   ├── main.go                       # nsgo.Run(...) bootstrap & service wiring
+│   ├── nsgo.yaml                     # NSGo app manifest (id, icons, url_schemes, build output)
+│   └── assets/                       # Embedded app & tray icons
+├── core/                             # UI-agnostic Go backend
 │   ├── models.go                     # Domain models (Item, ImageMeta, Folder, Tag, LibraryInfo)
 │   ├── library.go                    # SQLite indexing, import pipeline, folder/tag/trash CRUD
+│   ├── query_engine.go               # Unified workspace query, filtering & sorting engine
 │   ├── color_extractor.go            # Perceptual color palette quantizer & EXIF/image metadata parser
-│   ├── asset_server.go               # Local HTTP streaming server for originals, thumbnails & system icons
-│   ├── service.go                    # Application service exposed to the frontend via mygo.Bind
-│   ├── host.go                       # Host abstraction over the desktop runtime (events, dialogs, drag, main thread)
-│   └── drag_*.go                     # Platform-specific native OS drag-out & debug tracing
+│   ├── asset_server.go               # Local HTTP streaming server for originals, thumbnails & icons
+│   ├── api_server.go                 # Local REST API for browser extension (127.0.0.1:41595)
+│   ├── mobile_api.go                 # LAN /api/v1 HTTP + WebSocket API for mobile-nsgo
+│   ├── service.go                    # Application service facade
+│   ├── host.go                       # Desktop runtime abstraction (windows, events, dialogs, drag)
+│   └── drag_*.go                     # Native OS drag-out & clipboard (purego Darwin, cgo Darwin, OLE Windows)
 ├── internal/
-│   ├── app/                          # Native mygo/ui views & main-thread state machine
-│   │   ├── ui_main.go                # Workspace shell, routing, shortcuts
-│   │   ├── ui_gallery.go             # Justified gallery, selection, native drag
-│   │   ├── ui_inspector.go           # Native item inspector & plugin sections
-│   │   ├── ui_preview.go             # Image, markdown, audio, video & PSD previews
-│   │   └── ui_settings.go            # Settings, plugin manager and data locations
-│   ├── plugin/                       # Native plugin host (manifest, sandbox, built-ins)
-│   ├── player/                       # Go audio playback kernel
-│   └── i18n/                         # zh-CN / en dictionaries
-├── plugins/                          # Zero-build official plugins
-│   ├── markdown-preview/             # plugin.json + inspect hook
-│   ├── audio-player/
-│   ├── psd-preview/
-│   ├── prompt-metadata/
-│   └── pinterest/                    # Sandboxed URL resolver
-├── packages/plugin-sdk/              # TypeScript definitions for native plugins
-└── packages/ui/                      # Shared React component kit used by the browser extension
+│   ├── nsapp/                        # Primary NSGo v0.4.0 desktop UI & core.Host implementation
+│   │   ├── host.go                   # Multi-window, tray, menus, global hotkeys, lite mode
+│   │   ├── workspace.go              # Fine-grained Signal state & async query scheduling
+│   │   ├── view_main.go              # ui.SidebarShell / SidebarShellInset shell, drop & shortcuts
+│   │   ├── view_sidebar.go           # Library switcher, smart views, recursive folder tree
+│   │   ├── view_header.go            # Search, sort, layout switch, zoom slider, import actions
+│   │   ├── view_gallery.go           # Virtualized justified/grid gallery, selection & native drag
+│   │   ├── view_inspector.go         # Single/multi-select inspector & plugin sections
+│   │   ├── view_preview.go           # Native image/video/audio preview, QuickLook & WebView plugins
+│   │   ├── view_secondary.go         # Setup, Settings, Logs & secondary windows
+│   │   ├── glass.go                  # macOS 26+ Liquid Glass appearance styles
+│   │   ├── drag_preview.go           # Composite drag preview PNG renderer
+│   │   ├── plugin_preview_api.go     # bowerplugin:// scheme handler & /_api/* bridge for NSGo
+│   │   └── ui_*.go                   # Reusable desktop chrome, forms, dialogs & gallery parts
+│   ├── applogic/                     # Shared pure-Go desktop domain helpers (filters, history, delete plan)
+│   ├── plugin/                       # Plugin host (manifest, moejs sandbox, built-ins, UI grants/sessions)
+│   ├── i18n/                         # zh-CN / en dictionaries & OS language detection
+│   ├── win32/                        # Windows COM / OLE IDataObject helpers
+│   ├── app/                          # [Legacy] mygo/ui desktop views (retained during transition)
+│   ├── player/                       # [Legacy] mygo audio/ffmpeg playback kernel
+│   └── theme/                        # [Legacy] desktop theme wrapper
+├── shared/                           # Independent Go module shared by desktop & mobile (NSGo v0.4.0 only)
+│   ├── theme/                        # Single source of truth for JSON theme presets & token builder
+│   └── uikit/                        # Shared justified/grid layout math & cross-platform NSGo widgets
+├── mobile-nsgo/                      # Android NSGo v0.4.0 app + Kotlin host
+├── extension/                        # WXT + React 19 multi-browser web clipper
+├── apps/
+│   ├── marketplace/                  # TanStack Start + Cloudflare Workers plugin marketplace
+│   └── docs/                         # Astro 7 + Nimbus Docs developer documentation site
+├── packages/
+│   ├── plugin-sdk/                   # @bowerbird/plugin-sdk TypeScript definitions & validator
+│   └── ui/                           # @workspace/ui React components for the browser extension
+├── main_mygo.go                      # [Legacy] mygo desktop entry
+└── mygo.json                         # [Legacy] mygo build & packaging configuration
 ```
 
 ---
 
-## Native Plugin Architecture
+## Plugin Architecture
 
-The desktop app is rendered by `mygo/ui` (Go + GPU). There is no WebView, React runtime or plugin CSS: plugins return **plain JSON**, and the host paints the result with native views.
+The host application handles core media natively (built-in image preview plus two compiled-in playback plugins registered in `internal/plugin/official.go`: `official.audio-player` and `builtin.video`). All other format previews, metadata inspectors, tool windows, and URL resolvers (such as Markdown, PSD, AI prompt metadata, or Pinterest) are **external, zero-build plugins** distributed via `bowerbird-lab/plugins`.
 
-### Official plugins
+Plugins extend BowerBird through two sandboxed runtimes (see [PLUGIN_SYSTEM.md](PLUGIN_SYSTEM.md) for the authoritative contract):
 
-| Plugin ID | Version | Kind | Native renderer / capability |
-| :--- | :--- | :--- | :--- |
-| `official.markdown-preview` | `2.0.0` | preview | `markdown` — GFM rendering, frontmatter and outline inspection |
-| `official.audio-player` | `2.0.0` | preview | `audio` — playback, spectrum bars, scrubber, metadata |
-| `official.psd-preview` | `2.0.0` | preview | `psd` — composite decode, zoom, layer tree |
-| `official.prompt-metadata` | `2.0.0` | metadata | `prompt` — AI prompt field, copy action, full-text editor |
-| `builtin.video` | `2.0.0` | preview | `video` — ffmpeg frame decode + `ui.Video`, mygo audio output |
-| `official.pinterest` | `2.2.0` | resolver | `resolveUrl` in the embedded moejs runtime |
-
-Sources live in `plugins/<plugin-id>/` (`plugin.json`, plus `index.js` only for resolver plugins). There is no build step. Packaged builds register the same manifests as compiled-in built-ins, and a local folder overrides the bundled copy.
-
-### Manifest
-
-```json
-{
-  "id": "official.markdown-preview",
-  "name": "Markdown Preview",
-  "version": "2.0.0",
-  "kind": "preview",
-  "native": "markdown",
-  "extensions": ["md", "markdown"],
-  "mimePrefixes": ["text/markdown"],
-  "priority": 50
-}
-```
-
-Native preview plugins may omit `main`. JavaScript hooks (`resolveUrl`, `inspect`, `actions`, `runAction`, `thumbnail`) are optional but must be explicitly listed in `hooks`; the host never invokes an undeclared hook. They execute in an embedded **moejs** runtime with explicit network/process/link permissions, a memory limit and a timeout. No Node process is involved. Every hook start/end, result, error and host API call is written to the native plugin log; plugins can add their own entries with `host.log()` or `console.*`. TypeScript definitions live in `packages/plugin-sdk`; see `plugins/README.md` for the complete guide.
+1. **Isolated WebView pages** (`preview.entry`, `ui.windows`, `ui.panels`):
+   - Local plugin HTML/JS/CSS/WASM assets are served under `bowerplugin://localhost/<entry>` in an untrusted, isolated session (handled by `servePluginSchemeRequest` in `internal/nsapp/plugin_preview_api.go` on NSGo, and `mygo.WebView` on the legacy host).
+   - Supports transparent backgrounds and controlled `/_api/*` bridge endpoints (`/_api/theme`, `/_api/settings/{key}`, `/_api/network`, `/_api/asset`, `/_api/asset/raw`, `/_api/asset/save`) gated by `permissions` and explicit user consent (`UIGranted` SHA-256 fingerprint).
+2. **`moejs` in-process sandbox hooks** (`main` + `hooks`):
+   - Zero-build `.js` / `.ts` modules executed inside the embedded `github.com/MoeForge/moejs` runtime (no DOM, no Node process, 256 MB heap cap, 60s timeout).
+   - Standard hooks: `resolveUrl`, `inspect` (returns declarative JSON rendered natively by the host), `actions`, `runAction`, and `thumbnail`.
 
 ---
 
 ## Native Drag & Drop Out of the Window
 
-Dragging an asset to another application is platform-specific because an HTML5 drag from the webview only publishes text formats (`text/plain`, `text/uri-list`):
+Dragging assets from the native gallery to external applications (Finder, Explorer, Figma, Photoshop, browsers, etc.) is initiated directly from Go via `core.StartNativeFilesDrag` / `LibraryManager.StartDragItems`:
 
-- **Windows** (`core/drag_windows.go`): `frontend/src/lib/drag-out.ts` cancels the webview drag and calls `Service.StartDragItems` with the dragged item IDs. The Go side builds a shell data object (`SHCreateDataObject` → `CF_HDROP`) and runs `DoDragDrop` with `DROPEFFECT_COPY`.
-- **macOS** (`core/drag_darwin.go`): The webview drag session is preserved and its pasteboard is rewritten into `public.file-url` / `NSFilenamesPboardType`.
-- **In-App Drop Visuals**: Both the sidebar and main workspace use a non-intrusive `10%` opacity mask with a dashed border (`bg-foreground/10 border-dashed`) without obscuring folder names or shifting layout.
+- **macOS — pure Go (`core/drag_darwin_nocgo.go`, `!cgo`)**: Used by cgo-free NSGo builds. Calls AppKit (`NSDraggingSession`, `NSDraggingItem`, `NSURL`, `NSPasteboard`) directly through `github.com/ebitengine/purego/objc`, attaching composite drag preview PNGs (`internal/nsapp/drag_preview.go`) and publishing `public.file-url` + `NSFilenamesPboardType`.
+- **macOS — cgo (`core/drag_darwin.go`, `cgo`)**: Objective-C / AppKit implementation used when building with `CGO_ENABLED=1` (e.g., legacy `mygo` builds).
+- **Windows (`core/drag_windows.go` + `internal/win32/`)**: Builds a shell `IDataObject` via `SHCreateDataObject` (`CF_HDROP`, `FileGroupDescriptorW`, `FileContents`) and runs OLE `DoDragDrop` with `DROPEFFECT_COPY` so external drop targets can never move or delete library files.
 
 ### Drag & Drop Tracing
 
@@ -93,7 +115,7 @@ Every step of the drag-and-drop pipeline is logged to `drag-debug.log` in the us
 
 ## Data & Storage Architecture Specification
 
-Bowerbird enforces a strict physical separation between **User Libraries** and **Application State Data**:
+BowerBird enforces a strict physical separation between **User Libraries** and **Application State Data**:
 
 ```text
 ┌────────────────────────────────────────────────────────┐
@@ -110,59 +132,41 @@ Bowerbird enforces a strict physical separation between **User Libraries** and *
 │    macOS:   ~/Library/Application Support/bowerbird/   │
 │    Windows: %APPDATA%\bowerbird\                       │
 │    Linux:   ~/.config/bowerbird/                       │
-│    ├── user_data.json      # Global UI settings        │
-│    ├── app.log             # Diagnostics runtime logs  │
-│    ├── drag-debug.log      # Drag & Drop trace logs    │
-│    └── plugins/            # Installed remote plugins  │
-│        ├── installed.json  # Installed plugin registry │
-│        └── <plugin-id>/    # Extracted plugin bundle   │
-│            ├── manifest.json                           │
-│            └── index.js                                │
+│    ├── user_data.json       # Core library & app state │
+│    ├── native-ui.json       # Desktop UI preferences   │
+│    ├── native-plugins.json  # Plugin enable & settings │
+│    ├── themes/              # User JSON theme overrides│
+│    ├── app.log              # Diagnostics runtime logs │
+│    ├── drag-debug.log       # Drag & Drop trace logs   │
+│    └── plugins/             # Installed remote plugins │
+│        └── <plugin-id>/     # Extracted plugin bundle  │
+│            ├── plugin.json                             │
+│            ├── index.js     # Optional moejs hooks     │
+│            └── view.html    # Optional WebView UI      │
 └────────────────────────────────────────────────────────┘
 ```
 
-### Plugin Ecosystem & Distribution Specification
+### Plugin Ecosystem & Distribution
 
-1. **Native source layout** (`bowerbird-lab/plugins` `main` branch):
-   - Official plugins live in `plugins/<plugin-id>/` as `plugin.json` plus an optional zero-build `index.js`.
-   - Preview plugins declare a host renderer (`"native": "markdown"`); they ship no React components and need no Vite/Rollup output.
-2. **Dual-channel distribution**:
-   - Build artifacts are published from `bowerbird-lab/plugins` (`main` -> `repo` orphan branch + GitHub Releases).
-   - **`repo` orphan branch**: compact index metadata (`index.min.json`, `registry.json`) and `repo/<id>/plugin.json`.
-   - **GitHub Releases**: packaged zip bundles (`<plugin-id>-v<version>.zip`).
-3. **Marketplace & edge resolution**:
-   - The marketplace reads `PLUGIN_REPO_INDEX_URL` and downloads releases from `PLUGIN_RELEASE_BASE_URL` without proxying.
-4. **Runtime state**:
-   - `<UserDataDir>/plugins/installed.json` is the legacy WebView registry; the native host keeps enable/settings state in `native-plugins.json`.
-   - Settings → Data & Storage reveals both the plugin directory and the application data directory.
+1. **Source repository (`bowerbird-lab/plugins` `main` branch)**: Official and community zero-build plugins (`plugin.json`, optional `index.js` / `view.html` / `ui/`).
+2. **Dual-channel distribution**: Automated publishing to the `repo` orphan branch (`index.min.json`, `registry.json`, `repo/<id>/plugin.json`) and GitHub Releases (`<plugin-id>-v<version>.zip`).
+3. **Marketplace resolution**: `apps/marketplace` reads `PLUGIN_REPO_INDEX_URL` and serves direct release downloads from `PLUGIN_RELEASE_BASE_URL` without proxying.
 
 ---
 
 ## Build & Packaging Internals
 
-### cgo Requirement
+### NSGo Desktop & Mobile Builds
 
-The native macOS implementations in `core/` (`sysicon_darwin.go`, `videothumb_darwin.go`, `drag_darwin.go`) contain `import "C"`. With `CGO_ENABLED=0` Go silently drops them, and their `!darwin || ios` fallbacks are also excluded on darwin — so symbols like `StartDragItems` / `GetSystemFileIconPNG` vanish and the build fails with `undefined: ...` errors. The `pnpm dev` / `pnpm build:app*` scripts route through `scripts/mygo.mjs`, which forces `CGO_ENABLED=1` on every platform.
+- **Desktop (`cmd/bowerbird`)**: Built with `go tool nsgo build cmd/bowerbird` (configured in `cmd/bowerbird/nsgo.yaml`, output to `dist/nsgo`). On macOS, native file drag-out works without cgo thanks to `core/drag_darwin_nocgo.go` (`purego`).
+- **Android (`mobile-nsgo`)**: Built via `mobile-nsgo/scripts/build-aar.sh android_arm64` followed by `cd mobile-nsgo/android && ./gradlew assembleDebug` (see `.github/workflows/android.yml` and [mobile-nsgo/README.md](../mobile-nsgo/README.md)).
 
-### Workspace Package Resolution
+### Legacy `mygo` Packaging & cgo Requirement
 
-`@bowerbird/plugin-sdk` and `@workspace/ui` are consumed straight from TypeScript sources — `@bowerbird/plugin-sdk` publishes `dist/` output that only `pnpm --filter @bowerbird/plugin-sdk build` produces, and only npm publishing needs.
+The current desktop release workflow (`.github/workflows/release-app.yml`) and `pnpm build:app:*` scripts still build via `go tool mygo build` (routed through `scripts/mygo.mjs`, which sets `CGO_ENABLED=1` for cgo macOS bindings such as `core/sysicon_darwin.go`, `core/videothumb_darwin.go`, and `core/drag_darwin.go`).
 
-- **Type checking** — map the package in the consumer's `tsconfig.json` `paths` (substitutions resolve relative to `baseUrl`):
-  `"@bowerbird/plugin-sdk": ["../packages/plugin-sdk/src/index.ts"]`.
-- **Vite** — set `resolve.tsconfigPaths: true` so dev resolution matches `tsc` (`frontend/vite.config.ts`); production builds inline the sources either way.
+On Windows, `go tool mygo build -platform windows/amd64` outputs both the portable executable and an NSIS installer under `build/mygo/windows-amd64/` (requires `makensis` on `PATH` for local builds). CI publishes `bowerbird-windows-x64-portable.exe` and `bowerbird-windows-x64-installer.exe`, macOS `.dmg` + `.app.tar.gz` (`arm64` / `x64`), and Linux `.deb` + `.tar.gz`.
 
-Without the Vite option, dev fails with `Failed to resolve import "@bowerbird/plugin-sdk" from ... Does the file exist?`.
+### Workspace Package Resolution (JS/TS)
 
-### Windows Installer (NSIS)
-
-On Windows, `go tool mygo build` (via `pnpm run build:app:windows`) produces both the portable executable and an NSIS installer under `build/mygo/windows-amd64/`. The installer registers the app under *Apps & features*, installs the WebView2 runtime when it is missing, and asks the user whether to create shortcuts (Start Menu on by default, Desktop optional) plus whether to launch the app.
-
-The NSIS step runs as part of the mygo Windows packaging pipeline; GitHub's `windows-latest` runners build it out of the box. For local Windows builds, keep `makensis` available on `PATH`: install it with `scoop install nsis` (shim lands on `PATH`), `choco install nsis` (append `C:\Program Files (x86)\NSIS` to `PATH`), or `winget install NSIS.NSIS` (manual `PATH` entry required).
-
-```bash
-go tool mygo build
-# -> build/mygo/windows-amd64/   portable executable + NSIS installer
-```
-
-CI (`.github/workflows/release-app.yml`) publishes both as `bowerbird-windows-x64-portable.exe` and `bowerbird-windows-x64-installer.exe`.
+`@bowerbird/plugin-sdk` and `@workspace/ui` are consumed directly from TypeScript sources inside the workspace (`workspace:*`), while `pnpm --filter @bowerbird/plugin-sdk build` generates `dist/` for npm publishing (`.github/workflows/publish-sdk.yml`).
