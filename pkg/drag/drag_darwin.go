@@ -1,6 +1,6 @@
 //go:build darwin && !ios && cgo
 
-package core
+package drag
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
@@ -581,68 +581,21 @@ import (
 	"unsafe"
 )
 
-func init() {
+// InstallHook installs the macOS WKWebView pasteboard drag hook.
+func InstallHook() {
 	C.installNativeDragHook()
 }
 
-// StartDragItems starts a native drag session for the given asset items.
-//
-// macOS drags normally never reach this call: the WKWebView drag session
-// carries the whole selection and installNativeDragHook rewrites its pasteboard
-// into native file objects, multi-selection included. The single-item native
-// drag below stays available for callers that need to start a drag without a
-// webview gesture.
-func (m *LibraryManager) StartDragItems(ids []string) error {
-	switch len(ids) {
-	case 0:
-		return errors.New("no items to drag")
-	case 1:
-		return m.StartDrag(ids[0])
-	default:
-		LogDragTrace("start-drag", fmt.Sprintf("platform=darwin items=%d action=unsupported-without-webview-gesture", len(ids)))
-		return errors.New("starting a multi-item native drag without a webview gesture is not supported on macOS")
-	}
-}
-
-func (m *LibraryManager) StartDrag(id string) error {
-	item, err := m.GetItem(id)
-	if err != nil || item == nil {
-		return errors.New("item not found")
-	}
-
-	host := m.Host()
-	if host == nil {
-		return errors.New("no desktop host available")
-	}
-	handle := host.NativeWindowHandle()
-	if handle == 0 {
-		return errors.New("native window is nil")
-	}
-
-	filePath := item.FilePath
-	LogDragTrace("start-drag", fmt.Sprintf("id=%s platform=darwin path=%s", id, filePath))
-
-	var success bool
-	host.RunOnMain(func() {
-		cPath := C.CString(filePath)
-		defer C.freeCString(cPath)
-		success = bool(C.doNativeFileDrag(C.ulong(handle), cPath))
-	})
-
-	if !success {
-		return errors.New("failed to start native drag session")
-	}
-	return nil
-}
-
-// StartNativeFilesDrag starts a native macOS NSDraggingSession for one or more
+// StartFiles starts a native macOS NSDraggingSession for one or more
 // file paths using the current AppKit mouse event and optional PNG preview.
 // Must be called on the main/UI thread during a mouse drag gesture.
-func StartNativeFilesDrag(paths []string, previewPNG []byte, hotspotX, hotspotY float64, onEnd func()) error {
+func StartFiles(paths []string, opts Options) error {
+	onEnd := opts.OnEnd
+	previewPNG := opts.PreviewPNG
+	hotspotX := opts.HotspotX
+	hotspotY := opts.HotspotY
 	if len(paths) == 0 {
-		if onEnd != nil {
-			onEnd()
-		}
+		callOnEnd(onEnd)
 		return errors.New("no paths to drag")
 	}
 	cPaths := make([]*C.char, len(paths))
@@ -665,17 +618,15 @@ func StartNativeFilesDrag(paths []string, previewPNG []byte, hotspotX, hotspotY 
 	))
 	if !ok {
 		setActiveDragEndCallback(nil)
-		if onEnd != nil {
-			onEnd()
-		}
+		callOnEnd(onEnd)
 		return errors.New("failed to start native drag session")
 	}
 	return nil
 }
 
-// CopyFilesToClipboard writes the given file paths directly to the macOS general
+// CopyFiles writes the given file paths directly to the macOS general
 // pasteboard as native file URLs (and NSImage when a single image is copied).
-func CopyFilesToClipboard(paths []string) error {
+func CopyFiles(paths []string) error {
 	if len(paths) == 0 {
 		return errors.New("no files to copy")
 	}
@@ -684,44 +635,6 @@ func CopyFilesToClipboard(paths []string) error {
 		cPaths[i] = C.CString(p)
 		defer C.freeCString(cPaths[i])
 	}
-	ok := C.copyFilesToGeneralPasteboard((**C.char)(&cPaths[0]), C.int(len(paths)))
-	if !bool(ok) {
-		return errors.New("failed to write files to clipboard")
-	}
-	return nil
-}
-
-// CopyItemsToClipboard writes the given library items to the macOS general
-// pasteboard as native file URLs (and NSImage when a single image is copied).
-func (m *LibraryManager) CopyItemsToClipboard(ids []string) error {
-	if len(ids) == 0 {
-		return errors.New("no items to copy")
-	}
-
-	paths := make([]string, 0, len(ids))
-	for _, id := range ids {
-		item, err := m.GetItem(id)
-		if err != nil || item == nil || item.FilePath == "" {
-			continue
-		}
-		paths = append(paths, item.FilePath)
-	}
-	if len(paths) == 0 {
-		return errors.New("no valid files to copy")
-	}
-
-	// mygo's pure-Go clipboard writes native file lists on every platform; the
-	// cgo pasteboard below remains as the legacy fallback.
-	if host := m.Host(); host != nil {
-		return host.WriteFilesToClipboard(paths)
-	}
-
-	cPaths := make([]*C.char, len(paths))
-	for i, p := range paths {
-		cPaths[i] = C.CString(p)
-		defer C.freeCString(cPaths[i])
-	}
-
 	ok := C.copyFilesToGeneralPasteboard((**C.char)(&cPaths[0]), C.int(len(paths)))
 	if !bool(ok) {
 		return errors.New("failed to write files to clipboard")

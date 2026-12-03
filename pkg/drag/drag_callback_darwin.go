@@ -1,6 +1,6 @@
 //go:build darwin && !ios && cgo
 
-package core
+package drag
 
 import "C"
 import "sync"

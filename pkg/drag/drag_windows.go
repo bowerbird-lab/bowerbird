@@ -1,6 +1,6 @@
 //go:build windows
 
-package core
+package drag
 
 // Windows native drag-out for library assets.
 //
@@ -38,8 +38,6 @@ import (
 	"runtime"
 	"syscall"
 	"unsafe"
-
-	w32 "bowerbird/internal/win32"
 )
 
 // HRESULT / DROPEFFECT / DRAGDROP_* values returned by or passed to OLE.
@@ -83,11 +81,11 @@ var (
 // dropSourceVtbl is the IDropSource vtable. The field order is the COM contract
 // and must not be rearranged: OLE invokes these slots by index.
 type dropSourceVtbl struct {
-	queryInterface    w32.ComProc
-	addRef            w32.ComProc
-	release           w32.ComProc
-	queryContinueDrag w32.ComProc
-	giveFeedback      w32.ComProc
+	queryInterface    ComProc
+	addRef            ComProc
+	release           ComProc
+	queryContinueDrag ComProc
+	giveFeedback      ComProc
 }
 
 // dropSource mirrors the memory layout of a COM object: the first word is the
@@ -100,11 +98,11 @@ type dropSource struct {
 
 var theDropSource = &dropSource{
 	vtbl: &dropSourceVtbl{
-		queryInterface:    w32.NewComProc(dropSourceQueryInterface),
-		addRef:            w32.NewComProc(dropSourceAddRef),
-		release:           w32.NewComProc(dropSourceRelease),
-		queryContinueDrag: w32.NewComProc(dropSourceQueryContinueDrag),
-		giveFeedback:      w32.NewComProc(dropSourceGiveFeedback),
+		queryInterface:    NewComProc(dropSourceQueryInterface),
+		addRef:            NewComProc(dropSourceAddRef),
+		release:           NewComProc(dropSourceRelease),
+		queryContinueDrag: NewComProc(dropSourceQueryContinueDrag),
+		giveFeedback:      NewComProc(dropSourceGiveFeedback),
 	},
 }
 
@@ -221,7 +219,7 @@ type windowsDrag struct {
 }
 
 func (d *windowsDrag) release() {
-	(*w32.IDataObject)(d.object).Vtbl.CallRelease(d.object)
+	(*IDataObject)(d.object).Vtbl.CallRelease(d.object)
 	d.payload.free()
 }
 
@@ -267,7 +265,7 @@ func runWindowsFileDrag(paths []string) (uint32, error) {
 	// RPC_E_CHANGED_MODE, i.e. the thread is MTA) is recorded and the drag is
 	// still attempted so the failure shows up in the trace.
 	if hr, _, _ := procOleInitialize.Call(0); hr != hresultOK && hr != 1 {
-		LogDragTrace("start-drag", fmt.Sprintf("OleInitialize=0x%08x (thread is not an STA)", uint32(hr)))
+		trace("start-drag", fmt.Sprintf("OleInitialize=0x%08x (thread is not an STA)", uint32(hr)))
 	}
 
 	drag, err := newWindowsDrag(paths)
@@ -293,94 +291,32 @@ func runWindowsFileDrag(paths []string) (uint32, error) {
 	return effect, nil
 }
 
-// StartDragItems starts a native OS drag for the given library items. It returns
-// once the drag has ended, since the OLE loop owns the mouse until then; callers
-// in the webview fire it without awaiting the result.
-func (m *LibraryManager) StartDragItems(ids []string) error {
-	if len(ids) == 0 {
-		return errors.New("no items to drag")
-	}
-
-	host := m.Host()
-	if host == nil {
-		return errors.New("no desktop host available")
-	}
-	if host.NativeWindowHandle() == 0 {
-		return errors.New("native window is nil")
-	}
-
-	paths := make([]string, 0, len(ids))
-	for _, id := range ids {
-		item, err := m.GetItem(id)
-		if err != nil || item == nil {
-			LogDragTrace("start-drag", fmt.Sprintf("item %s not found, skipped", id))
-			continue
-		}
-		if info, statErr := os.Stat(item.FilePath); statErr != nil || info.IsDir() {
-			LogDragTrace("start-drag", fmt.Sprintf("path %s is not a readable file, skipped", item.FilePath))
-			continue
-		}
-		paths = append(paths, item.FilePath)
-	}
-	if len(paths) == 0 {
-		return errors.New("no draggable files resolved")
-	}
-
-	// The gesture is live only while the button is down. Starting the drag after
-	// the release would drop whatever is under the cursor immediately.
-	if state, _, _ := procGetAsyncKeyState.Call(vkLButton); state&0x8000 == 0 {
-		LogDragTrace("start-drag", "aborted: left mouse button already released")
-		return errors.New("drag gesture already ended")
-	}
-
-	LogDragTrace("start-drag", fmt.Sprintf("platform=windows items=%d paths=%v", len(paths), paths))
-
-	var (
-		effect uint32
-		err    error
-	)
-	host.RunOnMain(func() {
-		effect, err = runWindowsFileDrag(paths)
-	})
-	if err != nil {
-		LogDragTrace("drag-out-finished", fmt.Sprintf("error=%v", err))
-		return err
-	}
-
-	// effect 0x1 = copy, 0x2 = move, 0x4 = link; 0 means no target accepted the
-	// drop, which is the signal to compare against the target's own behaviour.
-	LogDragTrace("drag-out-finished", fmt.Sprintf("effect=0x%x accepted=%t items=%d", effect, effect != 0, len(paths)))
-	return nil
-}
-
-// StartNativeFilesDrag starts an OLE file drag session for the given file paths.
-func StartNativeFilesDrag(paths []string, _ []byte, _, _ float64, onEnd func()) error {
-	defer func() {
-		if onEnd != nil {
-			onEnd()
-		}
-	}()
+// StartFiles starts an OLE file drag session for the given file paths.
+func StartFiles(paths []string, opts Options) error {
+	defer callOnEnd(opts.OnEnd)
 	if len(paths) == 0 {
 		return errors.New("no paths to drag")
 	}
-	valid := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			valid = append(valid, p)
-		}
-	}
+	valid := ValidatePaths(paths)
 	if len(valid) == 0 {
 		return errors.New("no draggable files resolved")
 	}
 	if state, _, _ := procGetAsyncKeyState.Call(vkLButton); state&0x8000 == 0 {
+		trace("start-drag", "aborted: left mouse button already released")
 		return errors.New("drag gesture already ended")
 	}
-	_, err := runWindowsFileDrag(valid)
-	return err
+	trace("start-drag", fmt.Sprintf("platform=windows items=%d paths=%v", len(valid), valid))
+	effect, err := runWindowsFileDrag(valid)
+	if err != nil {
+		trace("drag-out-finished", fmt.Sprintf("error=%v", err))
+		return err
+	}
+	trace("drag-out-finished", fmt.Sprintf("effect=0x%x accepted=%t items=%d", effect, effect != 0, len(valid)))
+	return nil
 }
 
-// CopyFilesToClipboard writes file paths to the Windows clipboard via OLE.
-func CopyFilesToClipboard(paths []string) error {
+// CopyFiles writes file paths to the Windows clipboard via OLE.
+func CopyFiles(paths []string) error {
 	if len(paths) == 0 {
 		return errors.New("no files to copy")
 	}
@@ -398,51 +334,21 @@ func CopyFilesToClipboard(paths []string) error {
 	return nil
 }
 
-// CopyItemsToClipboard writes the given library items to the Windows clipboard
-// as a shell IDataObject (carrying CF_HDROP, FileGroupDescriptorW, etc.).
-func (m *LibraryManager) CopyItemsToClipboard(ids []string) error {
-	if len(ids) == 0 {
-		return errors.New("no items to copy")
-	}
+// InstallHook is a no-op on Windows.
+func InstallHook() {}
 
-	paths := make([]string, 0, len(ids))
-	for _, id := range ids {
-		item, err := m.GetItem(id)
-		if err != nil || item == nil || item.FilePath == "" {
-			continue
-		}
-		if info, statErr := os.Stat(item.FilePath); statErr != nil || info.IsDir() {
-			continue
-		}
-		paths = append(paths, item.FilePath)
-	}
-	if len(paths) == 0 {
-		return errors.New("no valid files to copy")
-	}
-
-	host := m.Host()
-	if host == nil {
-		return errors.New("no desktop host available")
-	}
-	if err := host.WriteFilesToClipboard(paths); err == nil {
-		return nil
-	}
-	var copyErr error
-	host.RunOnMain(func() {
-		_, _, _ = procOleInitialize.Call(0)
-		drag, err := newWindowsDrag(paths)
+// AugmentPasteboardForTesting validates file paths on Windows.
+func AugmentPasteboardForTesting(paths []string) ([]string, error) {
+	out := make([]string, 0, len(paths))
+	for _, path := range paths {
+		info, err := os.Stat(path)
 		if err != nil {
-			copyErr = err
-			return
+			return nil, err
 		}
-		defer drag.release()
-
-		hr, _, _ := procOleSetClipboard.Call(uintptr(drag.object))
-		if int32(hr) < 0 {
-			copyErr = fmt.Errorf("OleSetClipboard failed: 0x%08x", uint32(hr))
-			return
+		if info.IsDir() {
+			return nil, fmt.Errorf("%s is a directory", path)
 		}
-		_, _, _ = procOleFlushClipboard.Call()
-	})
-	return copyErr
+		out = append(out, path)
+	}
+	return out, nil
 }

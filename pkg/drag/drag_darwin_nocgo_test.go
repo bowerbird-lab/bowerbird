@@ -1,6 +1,6 @@
 //go:build darwin && !ios && !cgo
 
-package core
+package drag
 
 import (
 	"os"
@@ -19,7 +19,7 @@ func TestInitDarwinDragNoCgo(t *testing.T) {
 
 func TestStartNativeFilesDragValidationNoCgo(t *testing.T) {
 	var ended bool
-	if err := StartNativeFilesDrag(nil, nil, 0, 0, func() { ended = true }); err == nil {
+	if err := StartFiles(nil, Options{OnEnd: func() { ended = true }}); err == nil {
 		t.Fatal("expected error for empty paths")
 	}
 	if !ended {
@@ -27,7 +27,7 @@ func TestStartNativeFilesDragValidationNoCgo(t *testing.T) {
 	}
 
 	ended = false
-	if err := StartNativeFilesDrag([]string{filepath.Join(t.TempDir(), "missing.png")}, nil, 0, 0, func() { ended = true }); err == nil {
+	if err := StartFiles([]string{filepath.Join(t.TempDir(), "missing.png")}, Options{OnEnd: func() { ended = true }}); err == nil {
 		t.Fatal("expected error for nonexistent file")
 	}
 	if !ended {
@@ -40,7 +40,7 @@ func TestCopyFilesToClipboardNoCgo(t *testing.T) {
 	if err := os.WriteFile(tmp, []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := CopyFilesToClipboard([]string{tmp}); err != nil {
-		t.Fatalf("CopyFilesToClipboard failed: %v", err)
+	if err := CopyFiles([]string{tmp}); err != nil {
+		t.Fatalf("CopyFiles failed: %v", err)
 	}
 }

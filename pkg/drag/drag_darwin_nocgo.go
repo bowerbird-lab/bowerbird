@@ -1,6 +1,6 @@
 //go:build darwin && !ios && !cgo
 
-package core
+package drag
 
 import (
 	"errors"
@@ -297,36 +297,19 @@ func validateDragPaths(paths []string) []validatedFile {
 	return out
 }
 
-// StartDragItems starts a native drag session for the given asset items.
-func (m *LibraryManager) StartDragItems(ids []string) error {
-	if len(ids) == 0 {
-		return errors.New("no items to drag")
-	}
-	paths := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if item, err := m.GetItem(id); err == nil && item != nil && item.FilePath != "" {
-			paths = append(paths, item.FilePath)
-		}
-	}
-	if len(paths) == 0 {
-		return errors.New("no valid files to drag")
-	}
-	return StartNativeFilesDrag(paths, nil, 0, 0, nil)
-}
-
-// StartNativeFilesDrag starts a native macOS NSDraggingSession for one or more
+// StartFiles starts a native macOS NSDraggingSession for one or more
 // file paths using purego/objc (no cgo required, compatible with NSGo builds).
-func StartNativeFilesDrag(paths []string, previewPNG []byte, hotspotX, hotspotY float64, onEnd func()) error {
+func StartFiles(paths []string, opts Options) error {
+	onEnd := opts.OnEnd
+	previewPNG := opts.PreviewPNG
+	hotspotX := opts.HotspotX
+	hotspotY := opts.HotspotY
 	if len(paths) == 0 {
-		if onEnd != nil {
-			onEnd()
-		}
+		callOnEnd(onEnd)
 		return errors.New("no paths to drag")
 	}
 	if err := initDarwinDrag(); err != nil {
-		if onEnd != nil {
-			onEnd()
-		}
+		callOnEnd(onEnd)
 		return err
 	}
 
@@ -349,7 +332,7 @@ func StartNativeFilesDrag(paths []string, previewPNG []byte, hotspotX, hotspotY 
 		withAutoreleasePool(func() {
 			clsNSEvent := objc.ID(objc.GetClass("NSEvent"))
 			if objc.Send[uint](clsNSEvent, selPressedMouseButtons)&1 == 0 {
-				LogDragTrace("native-drag", "aborted: left mouse button not pressed")
+				trace("native-drag", "aborted: left mouse button not pressed")
 				fireDarwinDragEnded()
 				return
 			}
@@ -367,13 +350,13 @@ func StartNativeFilesDrag(paths []string, previewPNG []byte, hotspotX, hotspotY 
 				window = nsApp.Send(selMainWindow)
 			}
 			if window == 0 {
-				LogDragTrace("native-drag", "aborted: no active window")
+				trace("native-drag", "aborted: no active window")
 				fireDarwinDragEnded()
 				return
 			}
 			view := window.Send(selContentView)
 			if view == 0 {
-				LogDragTrace("native-drag", "aborted: no contentView")
+				trace("native-drag", "aborted: no contentView")
 				fireDarwinDragEnded()
 				return
 			}
@@ -464,7 +447,7 @@ func StartNativeFilesDrag(paths []string, previewPNG []byte, hotspotX, hotspotY 
 			}
 
 			if objc.Send[uint](dragItems, selCount) == 0 {
-				LogDragTrace("native-drag", "aborted: no valid NSDraggingItems created")
+				trace("native-drag", "aborted: no valid NSDraggingItems created")
 				fireDarwinDragEnded()
 				return
 			}
@@ -509,9 +492,9 @@ func StartNativeFilesDrag(paths []string, previewPNG []byte, hotspotX, hotspotY 
 				if pb := session.Send(selDraggingPasteboard); pb != 0 {
 					pb.Send(selSetPropertyListForType, nsPaths, nsString("NSFilenamesPboardType"))
 				}
-				LogDragTrace("native-drag", fmt.Sprintf("started NSDraggingSession items=%d", len(files)))
+				trace("native-drag", fmt.Sprintf("started NSDraggingSession items=%d", len(files)))
 			} else {
-				LogDragTrace("native-drag", "beginDraggingSessionWithItems returned nil")
+				trace("native-drag", "beginDraggingSessionWithItems returned nil")
 				fireDarwinDragEnded()
 			}
 		})
@@ -520,9 +503,9 @@ func StartNativeFilesDrag(paths []string, previewPNG []byte, hotspotX, hotspotY 
 	return nil
 }
 
-// CopyFilesToClipboard writes the given file paths directly to the macOS general
+// CopyFiles writes the given file paths directly to the macOS general
 // pasteboard as native file URLs (and NSImage when a single image is copied).
-func CopyFilesToClipboard(paths []string) error {
+func CopyFiles(paths []string) error {
 	if len(paths) == 0 {
 		return errors.New("no files to copy")
 	}
@@ -574,28 +557,8 @@ func CopyFilesToClipboard(paths []string) error {
 	return nil
 }
 
-// CopyItemsToClipboard writes the given library items to the macOS general
-// pasteboard as native file URLs (and NSImage when a single image is copied).
-func (m *LibraryManager) CopyItemsToClipboard(ids []string) error {
-	if len(ids) == 0 {
-		return errors.New("no items to copy")
-	}
-	paths := make([]string, 0, len(ids))
-	for _, id := range ids {
-		item, err := m.GetItem(id)
-		if err != nil || item == nil || item.FilePath == "" {
-			continue
-		}
-		paths = append(paths, item.FilePath)
-	}
-	if len(paths) == 0 {
-		return errors.New("no valid files to copy")
-	}
-	if host := m.Host(); host != nil {
-		return host.WriteFilesToClipboard(paths)
-	}
-	return CopyFilesToClipboard(paths)
-}
+// InstallHook is a no-op when running without cgo.
+func InstallHook() {}
 
 // AugmentPasteboardForTesting validates file paths when running without cgo.
 func AugmentPasteboardForTesting(paths []string) ([]string, error) {

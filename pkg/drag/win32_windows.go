@@ -8,7 +8,7 @@
 // repository depends on Wails. The declarations below mirror the COM contracts
 // (vtable order and struct layout) exactly; keep them in sync with the Win32
 // headers rather than rearranging fields.
-package win32
+package drag
 
 import (
 	"syscall"
