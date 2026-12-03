@@ -2,10 +2,11 @@ package core
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/owocc/bowerbird/drag"
 )
 
 // extractInternalItemID reports the item id of a path inside a library's
@@ -42,22 +43,7 @@ type NativeDropResult struct {
 // platforms hand over file:// URLs (percent-encoded), while native UI drops
 // usually hand over plain paths.
 func normalizeDropPath(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	if strings.HasPrefix(strings.ToLower(raw), "file:") {
-		if u, err := url.Parse(raw); err == nil && strings.EqualFold(u.Scheme, "file") {
-			p := u.Path
-			if p == "" {
-				p = u.Opaque
-			}
-			if p != "" {
-				raw = p
-			}
-		}
-	}
-	return filepath.Clean(raw)
+	return drag.NormalizeDropPath(raw)
 }
 
 // HandleNativeDrop routes files dropped on a window by the desktop shell.

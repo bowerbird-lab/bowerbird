@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sort"
 
-	"bowerbird/internal/applogic"
+	"bowerbird/pkg/applogic"
 
 	"github.com/nsgo-dev/nsgo/core"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
