@@ -6,6 +6,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	appui "bowerbird/pkg/ui"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 	"github.com/owocc/bowerbird/shared/uikit"
 
@@ -33,7 +34,7 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 				if label == "" {
 					label = r.Path
 				}
-				recentNodes = append(recentNodes, appButton(buttonSpec{
+				recentNodes = append(recentNodes, appui.Button(appui.ButtonSpec{
 					Text:       label,
 					Icon:       lucide.Clock,
 					Variant:    ui.ButtonGhost,
@@ -56,8 +57,8 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 				nsgocore.View{
 					Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
 					Children: []nsgocore.Node{
-						primaryButton("setup-create-btn", tr.T("setup.createTitle"), lucide.Plus, func() { ws.createLibOpen.Set(true) }),
-						outlineButton("setup-open-btn", tr.T("setup.openTitle"), lucide.FolderOpen, func() {
+						appui.PrimaryButton("setup-create-btn", tr.T("setup.createTitle"), lucide.Plus, func() { ws.createLibOpen.Set(true) }),
+						appui.OutlineButton("setup-open-btn", tr.T("setup.openTitle"), lucide.FolderOpen, func() {
 							cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.openTitle")}, func(dirs []nsgocore.Directory, err error) {
 								if err != nil || len(dirs) == 0 || dirs[0].Path == "" {
 									return
@@ -89,7 +90,7 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 				},
 				StyleFunc: ui.Filled(colors.Background),
 				Children: []nsgocore.Node{
-					surfaceBox(cx, surfaceBoxSpec{
+					appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
 						Style: nsgocore.Style{
 							Width:        nsgocore.Pt(460),
 							MaxWidth:     nsgocore.Pct(100),
@@ -170,7 +171,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "theme-mode",
 					Title: tr.T("settings.appearance.themeTitle"),
-					Control: appSelect(selectSpec[string]{
+					Control: appui.Select(appui.SelectSpec[string]{
 						TestID: "settings-theme-mode",
 						Value:  themeModeSig.Get,
 						Options: []ui.Option[string]{
@@ -187,7 +188,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "light-theme",
 					Title: tr.T("settings.themes.light"),
-					Control: appSelect(selectSpec[string]{
+					Control: appui.Select(appui.SelectSpec[string]{
 						TestID:  "settings-light-theme",
 						Options: lightOpts,
 						Value:   func() string { return host.prefs.Get().LightTheme },
@@ -199,7 +200,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "dark-theme",
 					Title: tr.T("settings.themes.dark"),
-					Control: appSelect(selectSpec[string]{
+					Control: appui.Select(appui.SelectSpec[string]{
 						TestID:  "settings-dark-theme",
 						Options: darkOpts,
 						Value:   func() string { return host.prefs.Get().DarkTheme },
@@ -211,26 +212,26 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "system-accent",
 					Title: tr.T("settings.themes.systemAccent"),
-					Control: appSwitch("settings-system-accent", func() bool { return host.prefs.Get().SystemAccent }, func(v bool) {
+					Control: appui.Switch("settings-system-accent", func() bool { return host.prefs.Get().SystemAccent }, func(v bool) {
 						updateSettingsPrefs(host, ws, func(p *Prefs) { p.SystemAccent = v })
 					}),
 				},
 				{
 					ID:    "vibrancy",
 					Title: tr.T("settings.vibrancy.enable"),
-					Control: appSwitch("settings-vibrancy", vibrancySig.Get, func(v bool) {
+					Control: appui.Switch("settings-vibrancy", vibrancySig.Get, func(v bool) {
 						vibrancySig.Set(v)
 						_ = svc.SetVibrancyEnabled(v)
 					}),
 				},
 			}
-			if isMacOS(cx) {
+			if appui.IsMacOS(cx) {
 				appearanceItems = append(appearanceItems, ui.SettingsItem{
 					ID:          "liquid-glass",
 					Title:       tr.T("settings.liquidGlass.enable"),
 					Description: tr.T("settings.liquidGlass.description"),
 					Keywords:    []string{"liquid", "glass", "macos", "tahoe", "26", "液态玻璃"},
-					Control: appSwitch("settings-liquid-glass", func() bool { return host.prefs.Get().LiquidGlass }, func(v bool) {
+					Control: appui.Switch("settings-liquid-glass", func() bool { return host.prefs.Get().LiquidGlass }, func(v bool) {
 						updateSettingsPrefs(host, ws, func(p *Prefs) { p.LiquidGlass = v })
 					}),
 				})
@@ -239,14 +240,14 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				ui.SettingsItem{
 					ID:    "inset-ui",
 					Title: tr.T("settings.experimental.insetUI"),
-					Control: appSwitch("settings-inset-ui", func() bool { return host.prefs.Get().ExperimentalInsetUI }, func(v bool) {
+					Control: appui.Switch("settings-inset-ui", func() bool { return host.prefs.Get().ExperimentalInsetUI }, func(v bool) {
 						updateSettingsPrefs(host, ws, func(p *Prefs) { p.ExperimentalInsetUI = v })
 					}),
 				},
 				ui.SettingsItem{
 					ID:    "variant-display",
 					Title: tr.T("settings.appearance.variantDisplay"),
-					Control: appSelect(selectSpec[string]{
+					Control: appui.Select(appui.SelectSpec[string]{
 						TestID: "settings-variant-display",
 						Value:  func() string { return host.prefs.Get().VariantDisplayMode },
 						Options: []ui.Option[string]{
@@ -261,7 +262,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				ui.SettingsItem{
 					ID:    "language",
 					Title: tr.T("settings.language.title"),
-					Control: appSelect(selectSpec[string]{
+					Control: appui.Select(appui.SelectSpec[string]{
 						TestID: "settings-language",
 						Value:  langSig.Get,
 						Options: []ui.Option[string]{
@@ -302,7 +303,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 								{
 									ID:    "import-mode",
 									Title: tr.T("settings.importMode.title"),
-									Control: appSelect(selectSpec[string]{
+									Control: appui.Select(appui.SelectSpec[string]{
 										TestID: "settings-import-mode",
 										Value:  importModeSig.Get,
 										Options: []ui.Option[string]{
@@ -318,28 +319,28 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 								{
 									ID:    "show-names",
 									Title: tr.T("contextMenu.showName"),
-									Control: appSwitch("settings-show-names", func() bool { return host.prefs.Get().ShowNames }, func(v bool) {
+									Control: appui.Switch("settings-show-names", func() bool { return host.prefs.Get().ShowNames }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.ShowNames = v })
 									}),
 								},
 								{
 									ID:    "include-subfolders",
 									Title: tr.T("workspace.includeSubfolders"),
-									Control: appSwitch("settings-include-subfolders", func() bool { return host.prefs.Get().IncludeSubs }, func(v bool) {
+									Control: appui.Switch("settings-include-subfolders", func() bool { return host.prefs.Get().IncludeSubs }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.IncludeSubs = v })
 									}),
 								},
 								{
 									ID:    "record-import-url",
 									Title: tr.T("settings.recordURL.title"),
-									Control: appSwitch("settings-record-url", func() bool { return host.prefs.Get().RecordImportURL }, func(v bool) {
+									Control: appui.Switch("settings-record-url", func() bool { return host.prefs.Get().RecordImportURL }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.RecordImportURL = v })
 									}),
 								},
 								{
 									ID:    "lightweight-mode",
 									Title: tr.T("settings.lightweight.enable"),
-									Control: appSwitch("settings-lightweight-mode", lightweightSig.Get, func(v bool) {
+									Control: appui.Switch("settings-lightweight-mode", lightweightSig.Get, func(v bool) {
 										lightweightSig.Set(v)
 										_ = svc.SetLightweightModeEnabled(v)
 									}),
@@ -362,7 +363,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Title:       tr.T("settings.perfProfile.title"),
 									Description: tr.T("settings.perfProfile.description"),
 									Keywords:    []string{"performance", "memory", "cache", "preset", "性能", "内存", "缓存"},
-									Control: appSelect(selectSpec[string]{
+									Control: appui.Select(appui.SelectSpec[string]{
 										TestID: "settings-perf-profile",
 										Value:  func() string { return detectPerfProfile(host.prefs.Get()) },
 										Options: []ui.Option[string]{
@@ -384,7 +385,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Title:       tr.T("settings.perfTransitions.title"),
 									Description: tr.T("settings.perfTransitions.description"),
 									Keywords:    []string{"animation", "transition", "smooth", "动画", "过渡"},
-									Control: appSwitch("settings-perf-transitions", func() bool { return host.prefs.Get().EnableTransitions }, func(v bool) {
+									Control: appui.Switch("settings-perf-transitions", func() bool { return host.prefs.Get().EnableTransitions }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.EnableTransitions = v
 											p.PerfProfile = detectPerfProfile(*p)
@@ -401,7 +402,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-release-pixels",
 									Title:       tr.T("settings.perfReleasePixels.title"),
 									Description: tr.T("settings.perfReleasePixels.description"),
-									Control: appSwitch("settings-perf-release-pixels", func() bool { return host.prefs.Get().PerfReleasePixels }, func(v bool) {
+									Control: appui.Switch("settings-perf-release-pixels", func() bool { return host.prefs.Get().PerfReleasePixels }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.PerfReleasePixels = v
 											p.PerfProfile = detectPerfProfile(*p)
@@ -412,7 +413,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-idle-cache-trim",
 									Title:       tr.T("settings.perfIdleCacheTrim.title"),
 									Description: tr.T("settings.perfIdleCacheTrim.description"),
-									Control: appSwitch("settings-perf-idle-cache-trim", func() bool { return host.prefs.Get().PerfIdleCacheTrim }, func(v bool) {
+									Control: appui.Switch("settings-perf-idle-cache-trim", func() bool { return host.prefs.Get().PerfIdleCacheTrim }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.PerfIdleCacheTrim = v
 											p.PerfProfile = detectPerfProfile(*p)
@@ -423,7 +424,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-idle-thumb-keep",
 									Title:       tr.T("settings.perfIdleThumbKeep.title"),
 									Description: tr.T("settings.perfIdleThumbKeep.description"),
-									Control: appSelect(selectSpec[int]{
+									Control: appui.Select(appui.SelectSpec[int]{
 										TestID: "settings-perf-idle-thumb-keep",
 										Value:  func() int { return host.prefs.Get().PerfIdleThumbKeep },
 										Options: []ui.Option[int]{
@@ -444,7 +445,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-thumb-cache-mb",
 									Title:       tr.T("settings.perfThumbCacheLimit.title"),
 									Description: tr.T("settings.perfThumbCacheLimit.description"),
-									Control: appSelect(selectSpec[int]{
+									Control: appui.Select(appui.SelectSpec[int]{
 										TestID: "settings-perf-thumb-cache-mb",
 										Value:  func() int { return host.prefs.Get().PerfThumbCacheMB },
 										Options: []ui.Option[int]{
@@ -465,7 +466,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-memory-reclaim",
 									Title:       tr.T("settings.perfMemoryReclaim.title"),
 									Description: tr.T("settings.perfMemoryReclaim.description"),
-									Control: appSwitch("settings-perf-memory-reclaim", func() bool { return host.prefs.Get().PerfMemoryReclaim }, func(v bool) {
+									Control: appui.Switch("settings-perf-memory-reclaim", func() bool { return host.prefs.Get().PerfMemoryReclaim }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.PerfMemoryReclaim = v
 											p.PerfProfile = detectPerfProfile(*p)
@@ -476,7 +477,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-memory-limit-mb",
 									Title:       tr.T("settings.perfMemoryLimit.title"),
 									Description: tr.T("settings.perfMemoryLimit.description"),
-									Control: appSelect(selectSpec[int]{
+									Control: appui.Select(appui.SelectSpec[int]{
 										TestID: "settings-perf-memory-limit-mb",
 										Value:  func() int { return host.prefs.Get().PerfMemoryLimitMB },
 										Options: []ui.Option[int]{
@@ -513,8 +514,8 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 							ID:    "plugin-list",
 							Title: tr.T("settings.plugins.title"),
 							Actions: []nsgocore.Node{
-								smallButton(ui.ButtonOutline, "settings-open-plugins", tr.T("settings.plugins.openFolder"), lucide.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
-								smallButton(ui.ButtonGhost, "settings-rescan-plugins", tr.T("settings.plugins.refresh"), lucide.RefreshCw, func() {
+								appui.SmallButton(ui.ButtonOutline, "settings-open-plugins", tr.T("settings.plugins.openFolder"), lucide.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
+								appui.SmallButton(ui.ButtonGhost, "settings-rescan-plugins", tr.T("settings.plugins.refresh"), lucide.RefreshCw, func() {
 									if host != nil && host.pluginHost != nil {
 										host.pluginHost.Scan()
 									}
@@ -562,8 +563,8 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 															ui.Text(p.Description, 11, ui.Regular, colors.Muted),
 														},
 													},
-													appBadge(badgeText, badgeVariant),
-													appSwitch("", func() bool { return p.Enabled }, func(v bool) {
+													appui.Badge(badgeText, badgeVariant),
+													appui.Switch("", func() bool { return p.Enabled }, func(v bool) {
 														_ = svc.SetPluginEnabled(p.ID, v)
 														if host != nil && host.pluginHost != nil {
 															host.pluginHost.SetEnabled(p.ID, v)
@@ -594,17 +595,17 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 								{
 									ID:      "open-user-data",
 									Title:   tr.T("settings.data.appDataFolderTitle"),
-									Control: outlineButton("settings-open-userdata", tr.T("settings.data.openAppDataFolder"), lucide.FolderOpen, func() { _ = svc.OpenUserDataFolder() }),
+									Control: appui.OutlineButton("settings-open-userdata", tr.T("settings.data.openAppDataFolder"), lucide.FolderOpen, func() { _ = svc.OpenUserDataFolder() }),
 								},
 								{
 									ID:      "open-plugins-data",
 									Title:   tr.T("settings.data.pluginsFolderTitle"),
-									Control: outlineButton("settings-open-plugins-data", tr.T("settings.data.openPluginsFolder"), lucide.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
+									Control: appui.OutlineButton("settings-open-plugins-data", tr.T("settings.data.openPluginsFolder"), lucide.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
 								},
 								{
 									ID:      "open-logs-window",
 									Title:   tr.T("logs.title"),
-									Control: outlineButton("settings-open-logs", tr.T("settings.storage.open"), lucide.Terminal, func() { _ = svc.OpenLogsWindow() }),
+									Control: appui.OutlineButton("settings-open-logs", tr.T("settings.storage.open"), lucide.Terminal, func() { _ = svc.OpenLogsWindow() }),
 								},
 							},
 						},
@@ -674,7 +675,7 @@ func renderShortcutRecorderDialog(
 		closeDialog()
 	}
 
-	return appDialog(cx, host, ws, dialogSpec{
+	return appDialog(cx, host, ws, appui.DialogSpec{
 		TestID: "shortcut-recorder-dialog",
 		Open:   func() bool { return editID.Get() != "" },
 		OnOpenChange: func(v bool, _ base.Reason) {
@@ -741,9 +742,9 @@ func renderShortcutRecorderDialog(
 			},
 		},
 		Footer: []nsgocore.Node{
-			outlineButton("shortcut-unset", tr.T("settings.shortcuts.unsetAction"), nil, func() { saveBinding("") }),
-			outlineButton("", tr.T("common.cancel"), nil, closeDialog),
-			appButton(buttonSpec{
+			appui.OutlineButton("shortcut-unset", tr.T("settings.shortcuts.unsetAction"), nil, func() { saveBinding("") }),
+			appui.OutlineButton("", tr.T("common.cancel"), nil, closeDialog),
+			appui.Button(appui.ButtonSpec{
 				TestID:   "shortcut-save",
 				Text:     tr.T("common.save"),
 				Variant:  ui.ButtonPrimary,
@@ -776,9 +777,9 @@ func buildShortcutSettingsGroups(
 					disp = tr.T("settings.shortcuts.unset")
 				}
 				if d.Fixed {
-					return appBadge(disp, ui.BadgeNeutral)
+					return appui.Badge(disp, ui.BadgeNeutral)
 				}
-				return smallButton(ui.ButtonOutline, "shortcut-edit-"+d.ID, disp, nil, func() {
+				return appui.SmallButton(ui.ButtonOutline, "shortcut-edit-"+d.ID, disp, nil, func() {
 					curAccel := shortcutsSig.Get().Accelerator(d.ID)
 					draftAccel.Set(curAccel)
 					conflictID.Set("")
@@ -795,7 +796,7 @@ func buildShortcutSettingsGroups(
 		var actions []nsgocore.Node
 		if i == 0 {
 			actions = []nsgocore.Node{
-				smallButton(ui.ButtonOutline, "settings-shortcuts-reset", tr.T("settings.shortcutsReset"), nil, func() {
+				appui.SmallButton(ui.ButtonOutline, "settings-shortcuts-reset", tr.T("settings.shortcutsReset"), nil, func() {
 					def := core.DefaultShortcutSettings()
 					if svc != nil {
 						_ = svc.SetShortcutSettings(def)
@@ -876,7 +877,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 				Style:     ui.FillRest,
 				StyleFunc: ui.Filled(colors.Background),
 				Children: []nsgocore.Node{
-					surfaceBox(cx, surfaceBoxSpec{
+					appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
 						Style: nsgocore.Style{
 							Direction:      nsgocore.Row,
 							AlignItems:     nsgocore.AlignCenter,
@@ -885,7 +886,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 							Gap:            8,
 						},
 						Children: []nsgocore.Node{
-							appInput(inputSpec{
+							appui.Input(appui.InputSpec{
 								TestID:      "logs-search",
 								Placeholder: tr.T("logs.searchPlaceholder"),
 								Value:       filterSig.Get,
@@ -893,7 +894,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 								Width:       260,
 								FlexShrink:  1,
 							}),
-							appSelect(selectSpec[string]{
+							appui.Select(appui.SelectSpec[string]{
 								TestID: "logs-level",
 								Value:  levelSig.Get,
 								Options: []ui.Option[string]{
@@ -909,10 +910,10 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 							nsgocore.View{
 								Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
 								Children: []nsgocore.Node{
-									smallButton(ui.ButtonOutline, "logs-refresh", tr.T("logs.refresh"), lucide.RefreshCw, func() {
+									appui.SmallButton(ui.ButtonOutline, "logs-refresh", tr.T("logs.refresh"), lucide.RefreshCw, func() {
 										entriesSig.Set(core.GetLogsSnapshot())
 									}),
-									smallButton(ui.ButtonOutline, "logs-clear", tr.T("logs.clear"), lucide.Trash, func() {
+									appui.SmallButton(ui.ButtonOutline, "logs-clear", tr.T("logs.clear"), lucide.Trash, func() {
 										if svc != nil {
 											_ = svc.ClearLogs()
 										} else {
@@ -920,7 +921,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 										}
 										entriesSig.Set(core.GetLogsSnapshot())
 									}),
-									smallButton(ui.ButtonGhost, "logs-reveal", tr.T("logs.revealFile"), lucide.FolderOpen, func() {
+									appui.SmallButton(ui.ButtonGhost, "logs-reveal", tr.T("logs.revealFile"), lucide.FolderOpen, func() {
 										if svc != nil {
 											_ = svc.RevealLogFile()
 										}
@@ -960,7 +961,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 								case "info":
 									badgeVariant = ui.BadgeAccent
 								}
-								return surfaceBox(cx, surfaceBoxSpec{
+								return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
 									TestID: fmt.Sprintf("log-row-%d", e.ID),
 									Style: nsgocore.Style{
 										Padding:      nsgocore.Symmetric(8, 10),
@@ -971,7 +972,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 										nsgocore.View{
 											Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 											Children: []nsgocore.Node{
-												appBadge(strings.ToUpper(e.Level), badgeVariant),
+												appui.Badge(strings.ToUpper(e.Level), badgeVariant),
 												ui.Text(e.Category, 11, ui.Semibold, colors.Accent),
 												ui.Text(e.Timestamp, 11, ui.Regular, colors.Muted),
 											},
@@ -1015,7 +1016,7 @@ func AboutView(host *Host) func(cx *nsgocore.Scope) nsgocore.Node {
 					ui.Icon(lucide.Sparkles, 32, colors.Accent),
 					ui.Text("Bowerbird", 20, ui.Bold, colors.Text),
 					ui.Text(tr.T("settings.aboutText"), 13, ui.Regular, colors.Muted),
-					outlineButton("about-close", tr.T("common.close"), nil, func() { host.CloseWindow("about") }),
+					appui.OutlineButton("about-close", tr.T("common.close"), nil, func() { host.CloseWindow("about") }),
 				},
 			}
 		})

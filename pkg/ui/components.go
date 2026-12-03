@@ -1,24 +1,24 @@
-package nsapp
+package ui
 
 import (
 	"fmt"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/ui"
+	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
 // ============================================================================
 // Buttons
 // ============================================================================
 
-// buttonSpec configures a standard desktop button rendered via appButton.
-type buttonSpec struct {
+// ButtonSpec configures a standard desktop button rendered via appButton.
+type ButtonSpec struct {
 	TestID     string
 	Text       string
 	TextFunc   func() string
 	Icon       func() *nsgocore.SVG
-	Variant    ui.ButtonVariant
-	Size       ui.Size
+	Variant    nsui.ButtonVariant
+	Size       nsui.Size
 	FullWidth  bool
 	AlignStart bool
 	Disabled   func() bool
@@ -26,9 +26,9 @@ type buttonSpec struct {
 	OnPress    func()
 }
 
-// appButton builds a standardized ui.Button for the desktop client so sizing,
+// appButton builds a standardized nsui.Button for the desktop client so sizing,
 // alignment, and variant styling stay consistent across all views.
-func appButton(spec buttonSpec) ui.Button {
+func Button(spec ButtonSpec) nsui.Button {
 	st := spec.Style
 	if spec.FullWidth {
 		st.Width = nsgocore.Pct(100)
@@ -36,7 +36,7 @@ func appButton(spec buttonSpec) ui.Button {
 	if spec.AlignStart {
 		st.JustifyContent = nsgocore.JustifyStart
 	}
-	return ui.Button{
+	return nsui.Button{
 		TestID:   spec.TestID,
 		Text:     spec.Text,
 		TextFunc: spec.TextFunc,
@@ -49,69 +49,69 @@ func appButton(spec buttonSpec) ui.Button {
 	}
 }
 
-func primaryButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) ui.Button {
-	return appButton(buttonSpec{
+func PrimaryButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
 		Icon:    icon,
-		Variant: ui.ButtonPrimary,
+		Variant: nsui.ButtonPrimary,
 		OnPress: onPress,
 	})
 }
 
-func outlineButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) ui.Button {
-	return appButton(buttonSpec{
+func OutlineButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
 		Icon:    icon,
-		Variant: ui.ButtonOutline,
+		Variant: nsui.ButtonOutline,
 		OnPress: onPress,
 	})
 }
 
-func ghostButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) ui.Button {
-	return appButton(buttonSpec{
+func GhostButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
 		Icon:    icon,
-		Variant: ui.ButtonGhost,
+		Variant: nsui.ButtonGhost,
 		OnPress: onPress,
 	})
 }
 
-func dangerButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) ui.Button {
-	return appButton(buttonSpec{
+func DangerButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
 		Icon:    icon,
-		Variant: ui.ButtonDanger,
+		Variant: nsui.ButtonDanger,
 		OnPress: onPress,
 	})
 }
 
-func secondaryButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) ui.Button {
-	return appButton(buttonSpec{
+func SecondaryButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
 		Icon:    icon,
-		Variant: ui.ButtonSecondary,
+		Variant: nsui.ButtonSecondary,
 		OnPress: onPress,
 	})
 }
 
-func smallButton(variant ui.ButtonVariant, testID, text string, icon func() *nsgocore.SVG, onPress func()) ui.Button {
-	return appButton(buttonSpec{
+func SmallButton(variant nsui.ButtonVariant, testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
 		Icon:    icon,
 		Variant: variant,
-		Size:    ui.SizeSmall,
+		Size:    nsui.SizeSmall,
 		OnPress: onPress,
 	})
 }
 
-func fullWidthButton(variant ui.ButtonVariant, testID, text string, icon func() *nsgocore.SVG, onPress func()) ui.Button {
-	return appButton(buttonSpec{
+func FullWidthButton(variant nsui.ButtonVariant, testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+	return Button(ButtonSpec{
 		TestID:    testID,
 		Text:      text,
 		Icon:      icon,
@@ -121,20 +121,20 @@ func fullWidthButton(variant ui.ButtonVariant, testID, text string, icon func() 
 	})
 }
 
-// iconButtonSpec configures a standardized square icon-only button.
-type iconButtonSpec struct {
+// IconButtonSpec configures a standardized square icon-only button.
+type IconButtonSpec struct {
 	TestID   string
 	Icon     func() *nsgocore.SVG
 	Label    string
-	Variant  ui.IconButtonVariant
+	Variant  nsui.IconButtonVariant
 	Size     nsgocore.Points
 	Disabled func() bool
 	Selected func() bool
 	OnPress  func()
 }
 
-func appIconButton(spec iconButtonSpec) ui.IconButton {
-	return ui.IconButton{
+func IconButton(spec IconButtonSpec) nsui.IconButton {
+	return nsui.IconButton{
 		TestID:   spec.TestID,
 		Icon:     spec.Icon,
 		Label:    spec.Label,
@@ -146,31 +146,31 @@ func appIconButton(spec iconButtonSpec) ui.IconButton {
 	}
 }
 
-func ghostIconButton(testID string, icon func() *nsgocore.SVG, label string, size nsgocore.Points, onPress func()) ui.IconButton {
-	return appIconButton(iconButtonSpec{
+func GhostIconButton(testID string, icon func() *nsgocore.SVG, label string, size nsgocore.Points, onPress func()) nsui.IconButton {
+	return IconButton(IconButtonSpec{
 		TestID:  testID,
 		Icon:    icon,
 		Label:   label,
-		Variant: ui.IconButtonGhost,
+		Variant: nsui.IconButtonGhost,
 		Size:    size,
 		OnPress: onPress,
 	})
 }
 
-func filledIconButton(testID string, icon func() *nsgocore.SVG, label string, onPress func()) ui.IconButton {
-	return appIconButton(iconButtonSpec{
+func FilledIconButton(testID string, icon func() *nsgocore.SVG, label string, onPress func()) nsui.IconButton {
+	return IconButton(IconButtonSpec{
 		TestID:  testID,
 		Icon:    icon,
 		Label:   label,
-		Variant: ui.IconButtonFilled,
+		Variant: nsui.IconButtonFilled,
 		OnPress: onPress,
 	})
 }
 
 // menuActionRow renders a full-width hoverable menu action row (icon + label)
 // used inside custom popovers such as the sidebar library switcher.
-func menuActionRow(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, onPress func()) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
+func MenuActionRow(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, onPress func()) nsgocore.Node {
+	colors := nsui.ColorsOf(cx)
 	return nsgocore.View{
 		TestID:  testID,
 		Label:   label,
@@ -188,24 +188,24 @@ func menuActionRow(cx *nsgocore.Scope, testID, label string, icon func() *nsgoco
 			return nsgocore.Style{Hover: &nsgocore.Style{Background: colors.Hover()}}
 		},
 		Children: []nsgocore.Node{
-			ui.Icon(icon, 14, colors.Muted),
+			nsui.Icon(icon, 14, colors.Muted),
 			nsgocore.Text{
 				Content:   label,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1, FlexShrink: 1},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: nsui.Colored(colors.Text),
 			},
 		},
 	}
 }
 
-// sidebarItemButton wraps ui.SidebarButton in a flex-growing container for use
+// sidebarItemButton wraps nsui.SidebarButton in a flex-growing container for use
 // inside sidebar rows (both smart navigation and folder tree nodes).
-func sidebarItemButton(testID, label string, icon func() *nsgocore.SVG, selected func() bool, onPress func()) nsgocore.Node {
+func SidebarItemButton(testID, label string, icon func() *nsgocore.SVG, selected func() bool, onPress func()) nsgocore.Node {
 	return nsgocore.View{
 		Style: nsgocore.Style{FlexGrow: 1, FlexShrink: 1},
 		Children: []nsgocore.Node{
-			ui.SidebarButton{
+			nsui.SidebarButton{
 				TestID:   testID,
 				Text:     label,
 				Icon:     icon,
@@ -218,19 +218,19 @@ func sidebarItemButton(testID, label string, icon func() *nsgocore.SVG, selected
 
 // sidebarNavButton wraps sidebarItemButton inside a row container with an
 // optional trailing item count badge.
-func sidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, selected func() bool, countFn func() int, onPress func()) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
+func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, selected func() bool, countFn func() int, onPress func()) nsgocore.Node {
+	colors := nsui.ColorsOf(cx)
 	children := []nsgocore.Node{
-		sidebarItemButton(testID, label, icon, selected, onPress),
+		SidebarItemButton(testID, label, icon, selected, onPress),
 	}
 	if countFn != nil {
-		children = append(children, ui.Textf(func() string {
+		children = append(children, nsui.Textf(func() string {
 			c := countFn()
 			if c <= 0 {
 				return ""
 			}
 			return fmt.Sprintf("%d", c)
-		}, 11, ui.Regular, colors.Muted))
+		}, 11, nsui.Regular, colors.Muted))
 	}
 	return nsgocore.View{
 		Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
@@ -242,26 +242,25 @@ func sidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsg
 // Segmented Control
 // ============================================================================
 
-// segmentedOption describes one selectable icon button inside segmentedControl.
-type segmentedOption struct {
+// SegmentedOption describes one selectable icon button inside segmentedControl.
+type SegmentedOption struct {
 	Value  string
 	TestID string
 	Label  string
 	Icon   func() *nsgocore.SVG
 }
 
-// segmentedControl renders a compact single-select icon toggle group that
-// automatically adopts the macOS Liquid Glass capsule look when enabled.
-func segmentedControl(
+// SegmentedControl renders a compact single-select icon toggle group that
+// automatically adopts the macOS Liquid Glass capsule look when glass returns true.
+func SegmentedControl(
 	cx *nsgocore.Scope,
-	host *Host,
-	ws *Workspace,
+	glass func() bool,
 	testID string,
-	options []segmentedOption,
+	options []SegmentedOption,
 	activeValue func() string,
 	onChange func(string),
 ) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
+	colors := nsui.ColorsOf(cx)
 	buttons := make([]nsgocore.Node, 0, len(options))
 	for _, opt := range options {
 		o := opt
@@ -280,9 +279,9 @@ func segmentedControl(
 			},
 			StyleFunc: func() nsgocore.Style {
 				if isActive() {
-					if liquidGlassEnabled(cx, host, ws) {
+					if glass != nil && glass() {
 						return nsgocore.Style{
-							Background:  ui.Alpha(colors.Surface(), 0.72),
+							Background:  nsui.Alpha(colors.Surface(), 0.72),
 							BorderColor: nsgocore.Transparent,
 						}
 					}
@@ -299,7 +298,7 @@ func segmentedControl(
 				}
 			},
 			Children: []nsgocore.Node{
-				ui.Icon(o.Icon, 13, func() nsgocore.Color {
+				nsui.Icon(o.Icon, 13, func() nsgocore.Color {
 					if isActive() {
 						return colors.Accent()
 					}
@@ -319,8 +318,8 @@ func segmentedControl(
 			BorderWidth:  1,
 		},
 		StyleFunc: func() nsgocore.Style {
-			if liquidGlassEnabled(cx, host, ws) {
-				return glassCapsuleStyle(cx, 12, true)
+			if glass != nil && glass() {
+				return GlassCapsuleStyle(cx, 12, true)
 			}
 			return nsgocore.Style{
 				Background:  colors.Inset(),
@@ -335,8 +334,8 @@ func segmentedControl(
 // Form Controls (Input, Select, Switch, Checkbox, Slider, Badge)
 // ============================================================================
 
-// inputSpec configures a desktop text input control.
-type inputSpec struct {
+// InputSpec configures a desktop text input control.
+type InputSpec struct {
 	TestID      string
 	Ref         *nsgocore.Ref
 	Placeholder string
@@ -351,7 +350,7 @@ type inputSpec struct {
 	StyleFunc   func() nsgocore.Style
 }
 
-func appInput(spec inputSpec) ui.Input {
+func Input(spec InputSpec) nsui.Input {
 	st := spec.Style
 	if spec.FullWidth {
 		st.Width = nsgocore.Pct(100)
@@ -361,7 +360,7 @@ func appInput(spec inputSpec) ui.Input {
 	if spec.FlexShrink > 0 {
 		st.FlexShrink = spec.FlexShrink
 	}
-	return ui.Input{
+	return nsui.Input{
 		TestID:      spec.TestID,
 		Ref:         spec.Ref,
 		Placeholder: spec.Placeholder,
@@ -374,25 +373,25 @@ func appInput(spec inputSpec) ui.Input {
 	}
 }
 
-// glassSearchInput renders a search text input with optional macOS Liquid Glass
-// capsule chrome when Liquid Glass is active.
-func glassSearchInput(cx *nsgocore.Scope, host *Host, ws *Workspace, spec inputSpec) ui.Input {
+// GlassSearchInput renders a search text input with optional macOS Liquid Glass
+// capsule chrome when glass is active.
+func GlassSearchInput(cx *nsgocore.Scope, glass func() bool, spec InputSpec) nsui.Input {
 	spec.StyleFunc = func() nsgocore.Style {
-		if liquidGlassEnabled(cx, host, ws) {
-			return glassCapsuleStyle(cx, 14, false)
+		if glass != nil && glass() {
+			return GlassCapsuleStyle(cx, 14, false)
 		}
 		return nsgocore.Style{}
 	}
-	return appInput(spec)
+	return Input(spec)
 }
 
-// selectSpec configures a typed dropdown select control.
-type selectSpec[T comparable] struct {
+// SelectSpec configures a typed dropdown select control.
+type SelectSpec[T comparable] struct {
 	TestID            string
 	Label             string
 	Placeholder       string
 	Value             func() T
-	Options           []ui.Option[T]
+	Options           []nsui.Option[T]
 	OnChange          func(T)
 	Searchable        bool
 	SearchPlaceholder string
@@ -401,12 +400,12 @@ type selectSpec[T comparable] struct {
 	Style             nsgocore.Style
 }
 
-func appSelect[T comparable](spec selectSpec[T]) ui.Select[T] {
+func Select[T comparable](spec SelectSpec[T]) nsui.Select[T] {
 	st := spec.Style
 	if spec.Width > 0 {
 		st.Width = nsgocore.Pt(spec.Width)
 	}
-	return ui.Select[T]{
+	return nsui.Select[T]{
 		TestID:            spec.TestID,
 		Label:             spec.Label,
 		Placeholder:       spec.Placeholder,
@@ -421,7 +420,7 @@ func appSelect[T comparable](spec selectSpec[T]) ui.Select[T] {
 }
 
 // filterSelect renders a compact pill-height dropdown used across the filter bar.
-func filterSelect(spec selectSpec[string]) ui.Select[string] {
+func FilterSelect(spec SelectSpec[string]) nsui.Select[string] {
 	pill := nsgocore.Style{
 		Width:    nsgocore.Pt(132),
 		Height:   nsgocore.Pt(28),
@@ -432,19 +431,19 @@ func filterSelect(spec selectSpec[string]) ui.Select[string] {
 		spec.Width = 0
 	}
 	spec.Style = pill.Merge(spec.Style)
-	return appSelect(spec)
+	return Select(spec)
 }
 
-func appSwitch(testID string, checked func() bool, onChange func(bool)) ui.Switch {
-	return ui.Switch{
+func Switch(testID string, checked func() bool, onChange func(bool)) nsui.Switch {
+	return nsui.Switch{
 		TestID:   testID,
 		Checked:  checked,
 		OnChange: onChange,
 	}
 }
 
-func appCheckbox(testID, text string, checked func() bool, onChange func(bool)) ui.Checkbox {
-	return ui.Checkbox{
+func Checkbox(testID, text string, checked func() bool, onChange func(bool)) nsui.Checkbox {
+	return nsui.Checkbox{
 		TestID:   testID,
 		Text:     text,
 		Checked:  checked,
@@ -452,14 +451,14 @@ func appCheckbox(testID, text string, checked func() bool, onChange func(bool)) 
 	}
 }
 
-func appBadge(text string, variant ui.BadgeVariant) ui.Badge {
-	return ui.Badge{
+func Badge(text string, variant nsui.BadgeVariant) nsui.Badge {
+	return nsui.Badge{
 		Text:    text,
 		Variant: variant,
 	}
 }
 
-type sliderSpec struct {
+type SliderSpec struct {
 	TestID   string
 	Label    string
 	Min      float64
@@ -470,8 +469,8 @@ type sliderSpec struct {
 	OnChange func(float64)
 }
 
-func appSlider(spec sliderSpec) ui.Slider {
-	return ui.Slider{
+func Slider(spec SliderSpec) nsui.Slider {
+	return nsui.Slider{
 		TestID:   spec.TestID,
 		Label:    spec.Label,
 		Min:      spec.Min,

@@ -10,6 +10,7 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/applogic"
+	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/drag"
 
@@ -285,7 +286,7 @@ func (w *Workspace) Toast(kind ui.ToastType, title string) {
 	}
 	content := ui.ToastContent{Type: kind, Title: title}
 	if liquidGlassEnabled(w.scope, w.host, w) {
-		content.StyleFunc = func() nsgocore.Style { return glassPopoverStyle(w.scope, 14) }
+		content.StyleFunc = func() nsgocore.Style { return appui.GlassPopoverStyle(w.scope, 14) }
 	}
 	w.toaster.Show(content)
 }

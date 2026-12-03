@@ -1,15 +1,15 @@
-package nsapp
+package ui
 
 import (
 	"fmt"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
-	"github.com/nsgo-dev/nsgo/ui"
+	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// mediaKindIcon returns the Lucide glyph corresponding to a media kind.
-func mediaKindIcon(kind string) func() *nsgocore.SVG {
+// MediaKindIcon returns the Lucide glyph corresponding to a media kind.
+func MediaKindIcon(kind string) func() *nsgocore.SVG {
 	switch kind {
 	case "video":
 		return lucide.Film
@@ -20,10 +20,10 @@ func mediaKindIcon(kind string) func() *nsgocore.SVG {
 	}
 }
 
-// mediaPlaceholder renders the inset fallback box used when an item lacks a
+// MediaPlaceholder renders the inset fallback box used when an item lacks a
 // raster thumbnail (shared across gallery list rows, grid tiles, and inspector).
-func mediaPlaceholder(cx *nsgocore.Scope, kind, ext string, iconSize nsgocore.Points, height nsgocore.Points, cornerRadius nsgocore.Points) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
+func MediaPlaceholder(cx *nsgocore.Scope, kind, ext string, iconSize nsgocore.Points, height nsgocore.Points, cornerRadius nsgocore.Points) nsgocore.Node {
+	colors := nsui.ColorsOf(cx)
 	st := nsgocore.Style{
 		Width:          nsgocore.Pct(100),
 		AlignItems:     nsgocore.AlignCenter,
@@ -37,22 +37,23 @@ func mediaPlaceholder(cx *nsgocore.Scope, kind, ext string, iconSize nsgocore.Po
 	if cornerRadius > 0 {
 		st.CornerRadius = cornerRadius
 	}
-	children := []nsgocore.Node{ui.Icon(mediaKindIcon(kind), iconSize, colors.Muted)}
+	children := []nsgocore.Node{nsui.Icon(MediaKindIcon(kind), iconSize, colors.Muted)}
 	if ext != "" {
 		st.Gap = 6
-		children = append(children, ui.Text(ext, 11, ui.Semibold, colors.Muted))
+		children = append(children, nsui.Text(ext, 11, nsui.Semibold, colors.Muted))
 	}
 	return nsgocore.View{
 		Style:     st,
-		StyleFunc: ui.Filled(colors.Inset),
+		StyleFunc: nsui.Filled(colors.Inset),
 		Children:  children,
 	}
 }
 
 // selectionRingOverlay renders the pointer-transparent accent outline placed
 // over gallery thumbnails to indicate selection or file-drop hover state.
-func selectionRingOverlay(cx *nsgocore.Scope, itemID string, radius nsgocore.Points, isSelected func() bool, isDropOver func() bool) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
+// SelectionRingOverlay renders an overlay ring over an item card when selected or drop-targeted.
+func SelectionRingOverlay(cx *nsgocore.Scope, itemID string, radius nsgocore.Points, isSelected func() bool, isDropOver func() bool) nsgocore.Node {
+	colors := nsui.ColorsOf(cx)
 	return nsgocore.View{
 		TestID:        "gallery-thumb-ring-" + itemID,
 		PointerEvents: nsgocore.PointerEventsNone,
@@ -83,8 +84,9 @@ func selectionRingOverlay(cx *nsgocore.Scope, itemID string, radius nsgocore.Poi
 
 // itemNamePill renders the single-line item title pill that highlights with the
 // theme accent color when the item is selected (shared by list and grid views).
-func itemNamePill(cx *nsgocore.Scope, itemID, name string, fontSize nsgocore.Points, unselectedWeight nsgocore.FontWeight, maxWidth nsgocore.Length, isSelected func() bool) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
+// ItemNamePill renders an item title pill with accent highlight when selected.
+func ItemNamePill(cx *nsgocore.Scope, itemID, name string, fontSize nsgocore.Points, unselectedWeight nsgocore.FontWeight, maxWidth nsgocore.Length, isSelected func() bool) nsgocore.Node {
+	colors := nsui.ColorsOf(cx)
 	return nsgocore.View{
 		TestID: "gallery-label-" + itemID,
 		Style: nsgocore.Style{
@@ -105,7 +107,7 @@ func itemNamePill(cx *nsgocore.Scope, itemID, name string, fontSize nsgocore.Poi
 				Style:    nsgocore.Style{FontSize: fontSize},
 				StyleFunc: func() nsgocore.Style {
 					if isSelected != nil && isSelected() {
-						return nsgocore.Style{Color: colors.OnAccent(), FontWeight: ui.Semibold}
+						return nsgocore.Style{Color: colors.OnAccent(), FontWeight: nsui.Semibold}
 					}
 					return nsgocore.Style{Color: colors.Text(), FontWeight: unselectedWeight}
 				},
@@ -116,8 +118,9 @@ func itemNamePill(cx *nsgocore.Scope, itemID, name string, fontSize nsgocore.Poi
 
 // variantTogglePill renders the clickable stacked-variant count badge used in
 // both gallery list rows (inline) and grid tiles (bottom-right overlay).
-func variantTogglePill(cx *nsgocore.Scope, itemID string, count int, label string, overlay bool, onToggle func()) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
+// VariantTogglePill renders a clickable variant count badge.
+func VariantTogglePill(cx *nsgocore.Scope, itemID string, count int, label string, overlay bool, onToggle func()) nsgocore.Node {
+	colors := nsui.ColorsOf(cx)
 	st := nsgocore.Style{
 		Direction:    nsgocore.Row,
 		AlignItems:   nsgocore.AlignCenter,
@@ -126,7 +129,7 @@ func variantTogglePill(cx *nsgocore.Scope, itemID string, count int, label strin
 		CornerRadius: 4,
 	}
 	fg := colors.OnAccent
-	styleFunc := ui.Filled(colors.Accent)
+	styleFunc := nsui.Filled(colors.Accent)
 	if overlay {
 		st.Position = nsgocore.Absolute
 		st.Bottom = nsgocore.Pt(6)
@@ -143,8 +146,8 @@ func variantTogglePill(cx *nsgocore.Scope, itemID string, count int, label strin
 		Style:     st,
 		StyleFunc: styleFunc,
 		Children: []nsgocore.Node{
-			ui.Icon(lucide.Layers, 10, fg),
-			ui.Text(fmt.Sprintf("%d", count), 10, ui.Semibold, fg),
+			nsui.Icon(lucide.Layers, 10, fg),
+			nsui.Text(fmt.Sprintf("%d", count), 10, nsui.Semibold, fg),
 		},
 	}
 }

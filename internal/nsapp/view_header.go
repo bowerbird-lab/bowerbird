@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"bowerbird/internal/i18n"
+	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -26,7 +27,7 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 				},
 				Children: []nsgocore.Node{
 					glassCapsuleGroup(cx, host, ws, "header-nav-group", 0, nsgocore.Symmetric(1, 2),
-						appIconButton(iconButtonSpec{
+						appui.IconButton(appui.IconButtonSpec{
 							TestID:   "header-back",
 							Icon:     lucide.ChevronLeft,
 							Label:    tr.T("common.back"),
@@ -34,7 +35,7 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 							Disabled: func() bool { return !ws.CanGoBack() },
 							OnPress:  func() { ws.GoHistory(-1) },
 						}),
-						appIconButton(iconButtonSpec{
+						appui.IconButton(appui.IconButtonSpec{
 							TestID:   "header-forward",
 							Icon:     lucide.ChevronRight,
 							Label:    tr.T("common.forward"),
@@ -46,7 +47,7 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 					nsgocore.View{
 						Style: nsgocore.Style{Width: nsgocore.Pt(92)},
 						Children: []nsgocore.Node{
-							appSlider(sliderSpec{
+							appui.Slider(appui.SliderSpec{
 								TestID: "header-zoom",
 								Label:  tr.T("header.zoomIn"),
 								Min:    minGalleryRowHeight,
@@ -71,7 +72,7 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 							}, 13, ui.Semibold, colors.Text)
 						},
 					},
-					glassSearchInput(cx, host, ws, inputSpec{
+					glassSearchInput(cx, host, ws, appui.InputSpec{
 						TestID:      "header-search",
 						Ref:         ws.searchRef,
 						Placeholder: tr.T("header.searchPlaceholder"),
@@ -87,7 +88,7 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 					nsgocore.Show{
 						When: func() bool { return strings.TrimSpace(ws.searchQuery.Get()) != "" },
 						Then: func(*nsgocore.Scope) nsgocore.Node {
-							return ghostIconButton("header-clear-search", lucide.X, tr.T("header.clearFilters"), 24, func() {
+							return appui.GhostIconButton("header-clear-search", lucide.X, tr.T("header.clearFilters"), 24, func() {
 								ws.SetSearch("")
 							})
 						},
@@ -106,7 +107,7 @@ func renderHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 				host,
 				ws,
 				"header-layout-switcher",
-				[]segmentedOption{
+				[]appui.SegmentedOption{
 					{Value: "justified", TestID: "header-layout-justified", Label: tr.T("contextMenu.layoutJustified"), Icon: lucide.Columns3},
 					{Value: "grid", TestID: "header-layout-grid", Label: tr.T("contextMenu.layoutGrid"), Icon: lucide.LayoutGrid},
 					{Value: "list", TestID: "header-layout-list", Label: tr.T("contextMenu.layoutList"), Icon: lucide.List},
@@ -133,12 +134,12 @@ func renderHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 					nsgocore.Show{
 						When: func() bool { return ws.nav.Get() == NavTrash },
 						Then: func(*nsgocore.Scope) nsgocore.Node {
-							return smallButton(ui.ButtonDanger, "header-empty-trash", tr.T("workspace.emptyTrash"), lucide.Trash, func() {
+							return appui.SmallButton(ui.ButtonDanger, "header-empty-trash", tr.T("workspace.emptyTrash"), lucide.Trash, func() {
 								ws.emptyTrashAlertOpen.Set(true)
 							})
 						},
 					},
-					ghostIconButton("header-refresh-btn", lucide.RefreshCw, tr.T("logs.refresh"), 0, func() {
+					appui.GhostIconButton("header-refresh-btn", lucide.RefreshCw, tr.T("logs.refresh"), 0, func() {
 						ws.RefreshAll()
 						ws.Toast(ui.ToastInfo, uikit.FormatBytes(ws.totalSize.Get()))
 					}),

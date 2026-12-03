@@ -1,4 +1,4 @@
-package nsapp
+package ui
 
 import (
 	"testing"
@@ -8,7 +8,7 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/nsgotest"
-	"github.com/nsgo-dev/nsgo/ui"
+	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
 func TestUIComponents_ButtonsSegmentedAndDialogs(t *testing.T) {
@@ -35,34 +35,34 @@ func TestUIComponents_ButtonsSegmentedAndDialogs(t *testing.T) {
 		return nsgocore.View{
 			Style: nsgocore.Style{Gap: 10, Padding: nsgocore.All(16)},
 			Children: []nsgocore.Node{
-				primaryButton("cmp-primary", "Primary", lucide.Plus, func() { clicked = true }),
-				ghostIconButton("cmp-icon", lucide.RefreshCw, "Refresh", 24, func() { iconClicked = true }),
-				segmentedControl(cx, nil, nil, "cmp-seg", []segmentedOption{
+				PrimaryButton("cmp-primary", "Primary", lucide.Plus, func() { clicked = true }),
+				GhostIconButton("cmp-icon", lucide.RefreshCw, "Refresh", 24, func() { iconClicked = true }),
+				SegmentedControl(cx, nil, "cmp-seg", []SegmentedOption{
 					{Value: "justified", TestID: "cmp-seg-justified", Label: "Justified", Icon: lucide.Columns3},
 					{Value: "grid", TestID: "cmp-seg-grid", Label: "Grid", Icon: lucide.LayoutGrid},
 				}, segValue.Get, segValue.Set),
-				outlineButton("cmp-open-dialog", "Open Prompt", nil, func() { dialogOpen.Set(true) }),
-				folderPickerPopover(cx, nil, nil, folderPickerSpec{
+				OutlineButton("cmp-open-dialog", "Open Prompt", nil, func() { dialogOpen.Set(true) }),
+				FolderPickerPopover(cx, nil, FolderPickerSpec{
 					TestID:        "cmp-folder-picker",
 					TriggerTestID: "cmp-folder-trigger",
 					TriggerText:   "Add Folder",
-					TriggerSize:   ui.SizeSmall,
+					TriggerSize:   nsui.SizeSmall,
 					Open:          folderOpen,
-					Options: []folderPickerOption{
+					Options: []FolderPickerOption{
 						{ID: "f1", Name: "References"},
 					},
 					OnSelect: func(id string) { chosenFolder = id },
 				}),
-				surfaceBox(cx, surfaceBoxSpec{
+				SurfaceBox(cx, SurfaceBoxSpec{
 					TestID:    "cmp-surface",
 					Hoverable: true,
 					Style:     nsgocore.Style{Padding: nsgocore.All(8), CornerRadius: 8},
 					Children: []nsgocore.Node{
-						itemNamePill(cx, "i1", "Artwork", 12, ui.Medium, nsgocore.Pct(100), func() bool { return true }),
-						variantTogglePill(cx, "i1", 3, "Expand", false, func() { variantHits++ }),
+						ItemNamePill(cx, "i1", "Artwork", 12, nsui.Medium, nsgocore.Pct(100), func() bool { return true }),
+						VariantTogglePill(cx, "i1", 3, "Expand", false, func() { variantHits++ }),
 					},
 				}),
-				promptDialog(cx, nil, nil, promptDialogSpec{
+				PromptDialog(cx, nil, PromptDialogSpec{
 					TestID:       "cmp-prompt",
 					InputTestID:  "cmp-prompt-input",
 					SubmitTestID: "cmp-prompt-submit",

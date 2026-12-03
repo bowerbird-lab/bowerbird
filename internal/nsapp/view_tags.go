@@ -7,6 +7,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -85,16 +86,16 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 						nsgocore.View{
 							Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
 							Children: []nsgocore.Node{
-								appInput(inputSpec{
+								appui.Input(appui.InputSpec{
 									TestID:      "tags-search",
 									Placeholder: tr.T("tags.searchPlaceholder"),
 									Value:       searchSig.Get,
 									OnChange:    searchSig.Set,
 									Width:       200,
 								}),
-								smallButton(alphaVariant, "tags-sort-alpha", tr.T("tags.alpha"), nil, func() { sortModeSig.Set("alpha") }),
-								smallButton(countVariant, "tags-sort-count", tr.T("tags.count"), nil, func() { sortModeSig.Set("count") }),
-								smallButton(ui.ButtonPrimary, "tags-new-btn", tr.T("tags.new"), lucide.Plus, func() {
+								appui.SmallButton(alphaVariant, "tags-sort-alpha", tr.T("tags.alpha"), nil, func() { sortModeSig.Set("alpha") }),
+								appui.SmallButton(countVariant, "tags-sort-count", tr.T("tags.count"), nil, func() { sortModeSig.Set("count") }),
+								appui.SmallButton(ui.ButtonPrimary, "tags-new-btn", tr.T("tags.new"), lucide.Plus, func() {
 									ws.tagNameDraft.Set("")
 									ws.createTagOpen.Set(true)
 								}),
@@ -148,7 +149,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 							ws.RefreshAll()
 						}
 
-						return surfaceBox(cx, surfaceBoxSpec{
+						return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
 							TestID:    "tag-row-" + tag.Name,
 							Label:     tag.Name,
 							Hoverable: true,
@@ -180,14 +181,14 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 									Children: []nsgocore.Node{
 										ui.Icon(lucide.Tag, 14, colors.Accent),
 										ui.Text(tag.Name, 13, ui.Medium, colors.Text),
-										appBadge(fmt.Sprintf("%d", tag.ItemCount), ui.BadgeNeutral),
+										appui.Badge(fmt.Sprintf("%d", tag.ItemCount), ui.BadgeNeutral),
 									},
 								},
 								nsgocore.View{
 									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
 									Children: []nsgocore.Node{
-										smallButton(ui.ButtonGhost, "tag-open-"+tag.Name, tr.T("tags.open"), nil, func() { ws.OpenTagFilter(tag.Name) }),
-										ghostIconButton("tag-delete-"+tag.Name, lucide.Trash, tr.T("tags.deleteTag"), 24, deleteTag),
+										appui.SmallButton(ui.ButtonGhost, "tag-open-"+tag.Name, tr.T("tags.open"), nil, func() { ws.OpenTagFilter(tag.Name) }),
+										appui.GhostIconButton("tag-delete-"+tag.Name, lucide.Trash, tr.T("tags.deleteTag"), 24, deleteTag),
 									},
 								},
 							},
