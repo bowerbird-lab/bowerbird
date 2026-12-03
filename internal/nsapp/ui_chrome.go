@@ -53,37 +53,124 @@ type workspaceFrameSpec struct {
 	RightLabel    string
 }
 
-// workspaceFrame builds the main ui.SidebarShell bound to Workspace layout prefs.
-func workspaceFrame(ws *Workspace, spec workspaceFrameSpec) ui.SidebarShell {
+// workspaceFrame builds the main three-pane desktop workspace shell.
+// The right inspector is mounted outside ui.SidebarShell so it renders directly
+// on the window chrome background without SidebarShell's 80% background tint.
+func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) nsgocore.Node {
 	variant := ui.SidebarShellPlain
 	if spec.InsetUI {
 		variant = ui.SidebarShellInset
 	}
-	return ui.SidebarShell{
-		TestID:             spec.TestID,
-		Variant:            variant,
-		Sidebar:            spec.Sidebar,
-		SidebarFooter:      spec.SidebarFooter,
-		Header:             spec.Header,
-		Actions:            spec.Actions,
-		Content:            spec.Content,
-		Open:               func() bool { return ws.prefs.Get().SidebarOpen },
-		OnOpenChange:       func(open bool) { ws.SavePrefs(func(p *Prefs) { p.SidebarOpen = open }) },
-		ToggleLabel:        spec.ToggleLabel,
-		Width:              func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
-		OnWidthChange:      func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.SidebarWidth = float64(w) }) },
-		DefaultWidth:       defaultSidebarW,
-		MinWidth:           minSidebarW,
-		MaxWidth:           maxSidebarW,
-		Right:              spec.Right,
-		RightOpen:          func() bool { return ws.prefs.Get().InspectorOpen },
-		OnRightOpenChange:  func(open bool) { ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = open }) },
-		RightToggleLabel:   spec.RightLabel,
-		RightWidth:         func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().InspectorWidth) },
-		OnRightWidthChange: func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.InspectorWidth = float64(w) }) },
-		RightDefaultWidth:  defaultInspectorW,
-		RightMinWidth:      minInspectorW,
-		RightMaxWidth:      maxInspectorW,
+	actions := append([]nsgocore.Node(nil), spec.Actions...)
+	if len(spec.Right) > 0 {
+		actions = append(actions, ui.IconButton{
+			Icon:     lucide.PanelRight,
+			Label:    spec.RightLabel,
+			Size:     32,
+			IconSize: 16.25,
+			OnPress:  func() { ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = !p.InspectorOpen }) },
+		})
+	}
+	shell := ui.SidebarShell{
+		TestID:        spec.TestID,
+		Variant:       variant,
+		Sidebar:       spec.Sidebar,
+		SidebarFooter: spec.SidebarFooter,
+		Header:        spec.Header,
+		Actions:       actions,
+		Content:       spec.Content,
+		Open:          func() bool { return ws.prefs.Get().SidebarOpen },
+		OnOpenChange:  func(open bool) { ws.SavePrefs(func(p *Prefs) { p.SidebarOpen = open }) },
+		ToggleLabel:   spec.ToggleLabel,
+		Width:         func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
+		OnWidthChange: func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.SidebarWidth = float64(w) }) },
+		DefaultWidth:  defaultSidebarW,
+		MinWidth:      minSidebarW,
+		MaxWidth:      maxSidebarW,
+	}
+	if len(spec.Right) == 0 {
+		return shell
+	}
+	return nsgocore.View{
+		Style: ui.FillRest.Merge(nsgocore.Style{Direction: nsgocore.Row}),
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{Background: ui.Chrome(cx)}
+		},
+		Children: []nsgocore.Node{
+			nsgocore.View{Style: ui.FillRest, Children: []nsgocore.Node{shell}},
+			nsgocore.Show{
+				When: func() bool { return ws.prefs.Get().InspectorOpen },
+				Then: func(cx *nsgocore.Scope) nsgocore.Node {
+					colors := ui.ColorsOf(cx)
+					var dragStartW float64
+					resizeHandle := nsgocore.View{
+						TestID: "right-resize",
+						Style: nsgocore.Style{
+							Position: nsgocore.Absolute,
+							Top:      nsgocore.Pt(0),
+							Bottom:   nsgocore.Pt(0),
+							Left:     nsgocore.Pt(0),
+							Width:    nsgocore.Pt(4),
+							ZIndex:   2,
+						},
+						Children: []nsgocore.Node{
+							nsgocore.Show{
+								When: func() bool { return !spec.InsetUI },
+								Then: func(cx *nsgocore.Scope) nsgocore.Node {
+									return nsgocore.View{
+										Style: nsgocore.Style{
+											Width:  nsgocore.Pt(1),
+											Height: nsgocore.Pct(100),
+										},
+										StyleFunc: func() nsgocore.Style {
+											return nsgocore.Style{Background: colors.Border()}
+										},
+									}
+								},
+							},
+						},
+						OnPan: func(ev nsgocore.PanEvent) {
+							switch ev.Phase {
+							case nsgocore.GestureBegan:
+								dragStartW = ws.prefs.Get().InspectorWidth
+							case nsgocore.GestureChanged, nsgocore.GestureEnded:
+								next := clampFloat(dragStartW-float64(ev.Translation.X), minInspectorW, maxInspectorW, defaultInspectorW)
+								ws.SavePrefs(func(p *Prefs) { p.InspectorWidth = next })
+							}
+						},
+					}
+					headerSpacer := nsgocore.View{
+						TestID:  "right-header",
+						Desktop: nsgocore.DesktopViewProps{WindowDrag: nsgocore.WindowDragOn},
+						StyleFunc: func() nsgocore.Style {
+							safe := nsgocore.Insets(cx)
+							return nsgocore.Style{
+								FlexShrink: 0,
+								Height:     nsgocore.Pt(ui.ShellHeaderHeight(cx) + safe.Top),
+							}
+						},
+					}
+					return nsgocore.View{
+						TestID: "right-panel",
+						StyleFunc: func() nsgocore.Style {
+							w := clampFloat(ws.prefs.Get().InspectorWidth, minInspectorW, maxInspectorW, defaultInspectorW)
+							return nsgocore.Style{
+								Width:      nsgocore.Pt(nsgocore.Points(w)),
+								FlexShrink: 0,
+								Height:     nsgocore.Pct(100),
+								MinHeight:  nsgocore.Pt(0),
+								Color:      colors.Text(),
+							}
+						},
+						Children: []nsgocore.Node{
+							resizeHandle,
+							headerSpacer,
+							nsgocore.View{Style: ui.FillRest, Children: spec.Right},
+						},
+					}
+				},
+			},
+		},
 	}
 }
 
