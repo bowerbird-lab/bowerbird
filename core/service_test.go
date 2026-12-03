@@ -1,4 +1,4 @@
-package main
+package core_test
 
 import (
 	"image"

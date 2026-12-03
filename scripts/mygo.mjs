@@ -24,7 +24,10 @@ if (args.length === 0) {
   process.exit(1);
 }
 
-const child = spawn("go", ["tool", "mygo", ...args], {
+const hasDirArg = args.slice(1).some((arg) => !arg.startsWith("-"));
+const finalArgs = hasDirArg ? args : [...args, "cmd/mygo"];
+
+const child = spawn("go", ["tool", "mygo", ...finalArgs], {
   stdio: "inherit",
   env: { ...process.env, CGO_ENABLED: "1" },
 });
