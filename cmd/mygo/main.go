@@ -24,7 +24,7 @@ import (
 	xdraw "golang.org/x/image/draw"
 )
 
-//go:embed assets/branding/app-icon.png
+//go:embed assets/app-icon.png
 var appIcon []byte
 
 // appIconRounded is the Windows/Linux icon: those platforms draw the icon
@@ -32,13 +32,13 @@ var appIcon []byte
 // source because the system applies its own mask (see macos.icon in
 // mygo.json).
 //
-//go:embed assets/branding/app-icon-rounded.png
+//go:embed assets/app-icon-rounded.png
 var appIconRounded []byte
 
 // trayIconTemplate is the macOS menu bar icon: black shapes on transparent,
 // 18pt (36px @2x), so the system can tint it for light and dark menu bars.
 //
-//go:embed assets/branding/tray-icon.png
+//go:embed assets/tray-icon.png
 var trayIconTemplate []byte
 
 type dropZoneWindowEntry struct {
