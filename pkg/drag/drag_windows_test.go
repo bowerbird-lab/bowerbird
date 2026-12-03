@@ -1,6 +1,6 @@
 //go:build windows
 
-package core
+package drag
 
 import (
 	"os"
@@ -9,8 +9,6 @@ import (
 	"syscall"
 	"testing"
 	"unsafe"
-
-	w32 "bowerbird/internal/win32"
 )
 
 // testDragData is the shell data object a drag would publish, kept alive for the
@@ -78,14 +76,14 @@ func TestShellDropPayloadExposesHDrop(t *testing.T) {
 	data := newTestDragData(t, paths)
 	defer data.release()
 
-	object := (*w32.IDataObject)(data.drag.object)
-	format := w32.FORMATETC{
-		CfFormat: w32.CF_HDROP,
+	object := (*IDataObject)(data.drag.object)
+	format := FORMATETC{
+		CfFormat: CF_HDROP,
 		DwAspect: dvaspectContent,
 		Lindex:   -1,
-		Tymed:    w32.TYMED_HGLOBAL,
+		Tymed:    TYMED_HGLOBAL,
 	}
-	var medium w32.STGMEDIUM
+	var medium STGMEDIUM
 	// Called through the vtable rather than the w32 wrapper so the HRESULT is
 	// checked directly (the wrapper reports the syscall's success errno as an
 	// error).
@@ -97,18 +95,18 @@ func TestShellDropPayloadExposesHDrop(t *testing.T) {
 	if int32(hr) < 0 {
 		t.Fatalf("GetData(CF_HDROP) failed: 0x%08x", uint32(hr))
 	}
-	if medium.Tymed != w32.TYMED_HGLOBAL {
+	if medium.Tymed != TYMED_HGLOBAL {
 		t.Fatalf("CF_HDROP delivered as tymed %d, want TYMED_HGLOBAL", medium.Tymed)
 	}
-	defer w32.GlobalFree(w32.HGLOBAL(medium.Union))
+	defer GlobalFree(HGLOBAL(medium.Union))
 
-	drop := w32.HDROP(medium.Union)
-	if _, count := w32.DragQueryFile(drop, 0xFFFFFFFF); count != uint(len(paths)) {
+	drop := HDROP(medium.Union)
+	if _, count := DragQueryFile(drop, 0xFFFFFFFF); count != uint(len(paths)) {
 		t.Fatalf("CF_HDROP carries %d paths, want %d", count, len(paths))
 	}
 	reported := make(map[string]bool, len(paths))
 	for i := range paths {
-		name, _ := w32.DragQueryFile(drop, uint(i))
+		name, _ := DragQueryFile(drop, uint(i))
 		reported[name] = true
 	}
 	for _, path := range paths {
@@ -142,16 +140,16 @@ func TestDragPayloadCarriesNoDragImage(t *testing.T) {
 	data := newTestDragData(t, paths)
 	defer data.release()
 
-	object := (*w32.IDataObject)(data.drag.object)
+	object := (*IDataObject)(data.drag.object)
 	// QueryGetData answers S_OK when the format is on offer and a failure HRESULT
 	// (S_FALSE, DV_E_FORMATETC) otherwise. Called through the vtable because the
 	// w32 wrapper reports the syscall's success errno as an error.
 	offered := func(format uint16) uint32 {
-		etc := w32.FORMATETC{
+		etc := FORMATETC{
 			CfFormat: format,
 			DwAspect: dvaspectContent,
 			Lindex:   -1,
-			Tymed:    w32.TYMED_HGLOBAL,
+			Tymed:    TYMED_HGLOBAL,
 		}
 		hr, _, _ := object.Vtbl.QueryGetData.Call(uintptr(data.drag.object), uintptr(unsafe.Pointer(&etc)))
 		return uint32(hr)
@@ -159,7 +157,7 @@ func TestDragPayloadCarriesNoDragImage(t *testing.T) {
 
 	// Control: the same call succeeds for the format we do publish, so the
 	// assertion below cannot pass just because QueryGetData never works here.
-	if hr := offered(w32.CF_HDROP); hr != hresultOK {
+	if hr := offered(CF_HDROP); hr != hresultOK {
 		t.Fatalf("QueryGetData(CF_HDROP) = 0x%08x, so this test cannot tell a missing drag image from a broken query", hr)
 	}
 	if hr := offered(uint16(dragImageFormat)); hr == hresultOK {

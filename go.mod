@@ -9,13 +9,17 @@ require (
 	github.com/egoist/mygo v0.10.0
 	github.com/grandcat/zeroconf v1.0.0
 	github.com/nsgo-dev/nsgo v0.4.0
+	github.com/owocc/bowerbird/drag v0.0.0-00010101000000-000000000000
 	github.com/owocc/bowerbird/shared v0.0.0-00010101000000-000000000000
 	golang.org/x/image v0.48.0
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.60.1
 )
 
-replace github.com/owocc/bowerbird/shared => ./shared
+replace (
+	github.com/owocc/bowerbird/drag => ./pkg/drag
+	github.com/owocc/bowerbird/shared => ./shared
+)
 
 require (
 	cloud.google.com/go/compute/metadata v0.3.0 // indirect
