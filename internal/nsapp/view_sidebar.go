@@ -9,6 +9,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	appui "bowerbird/pkg/ui"
 	"bowerbird/pkg/applogic"
 
 	"github.com/owocc/bowerbird/drag"
@@ -56,8 +57,8 @@ func renderSidebarFooter(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 				},
 				Children: []nsgocore.Node{
 					glassCapsuleGroup(cx, host, ws, "sidebar-footer-actions", 4, nsgocore.All(2),
-						ghostIconButton("sidebar-settings-btn", lucide.Settings, tr.T("appMenu.settings"), 0, func() { _ = ws.svc.OpenSettingsWindow() }),
-						ghostIconButton("sidebar-logs-btn", lucide.Terminal, tr.T("appMenu.logs"), 0, func() { _ = ws.svc.OpenLogsWindow() }),
+						appui.GhostIconButton("sidebar-settings-btn", lucide.Settings, tr.T("appMenu.settings"), 0, func() { _ = ws.svc.OpenSettingsWindow() }),
+						appui.GhostIconButton("sidebar-logs-btn", lucide.Terminal, tr.T("appMenu.logs"), 0, func() { _ = ws.svc.OpenLogsWindow() }),
 					),
 					ui.Textf(func() string {
 						st := ws.stats.Get()
@@ -191,7 +192,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	})
 
 	actionRow := func(testID, label string, icon func() *nsgocore.SVG, onPress func()) nsgocore.Node {
-		return menuActionRow(cx, testID, label, icon, onPress)
+		return appui.MenuActionRow(cx, testID, label, icon, onPress)
 	}
 
 	activeIDOf := func() string {
@@ -234,7 +235,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				},
 				StyleFunc: func() nsgocore.Style {
 					if liquidGlassEnabled(cx, host, ws) {
-						st := glassCapsuleStyle(cx, 10, true)
+						st := appui.GlassCapsuleStyle(cx, 10, true)
 						if open.Get() {
 							st.Background = ui.Alpha(colors.Surface(), 0.42)
 						}
@@ -257,7 +258,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				},
 				PopupStyleFunc: func() nsgocore.Style {
 					if liquidGlassEnabled(cx, host, ws) {
-						return glassPopoverStyle(cx, 14)
+						return appui.GlassPopoverStyle(cx, 14)
 					}
 					return ui.FinOf(cx).Menu().Over(nsgocore.Style{
 						BorderColor: colors.Border(),
@@ -266,7 +267,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				},
 				Trigger: triggerFace,
 				Children: []nsgocore.Node{
-					appInput(inputSpec{
+					appui.Input(appui.InputSpec{
 						TestID:      "switcher-search",
 						Placeholder: tr.T("sidebar.searchLibraryPlaceholder"),
 						Value:       searchSig.Get,
@@ -500,7 +501,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 							Children:     rows,
 						}
 					}),
-					hairlineDivider(cx, nsgocore.Symmetric(2, 4)),
+					appui.HairlineDivider(cx, nsgocore.Symmetric(2, 4)),
 					actionRow("switcher-create-new", tr.T("sidebar.createLibrary.action"), lucide.FolderPlus, func() {
 						closePopover()
 						ws.createLibOpen.Set(true)
@@ -549,7 +550,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 
 func renderSmartNavSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
 	itemRow := func(navID, testID, label string, icon func() *nsgocore.SVG, countFn func() int) nsgocore.Node {
-		return sidebarNavButton(
+		return appui.SidebarNavButton(
 			cx,
 			testID,
 			label,
@@ -690,7 +691,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 		resetFolderDrag()
 	}
 
-	addBtn := ghostIconButton("sidebar-new-folder", lucide.FolderPlus, tr.T("sidebar.newFolder"), 22, func() {
+	addBtn := appui.GhostIconButton("sidebar-new-folder", lucide.FolderPlus, tr.T("sidebar.newFolder"), 22, func() {
 		parent := ""
 		if ws.nav.Get() == NavFolder {
 			parent = ws.folderID.Get()
@@ -769,7 +770,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 						if isExpanded {
 							chev = lucide.ChevronDown
 						}
-						disclosure = ghostIconButton("folder-toggle-"+folder.ID, chev, folder.Name, 18, func() {
+						disclosure = appui.GhostIconButton("folder-toggle-"+folder.ID, chev, folder.Name, 18, func() {
 							cur := ws.expandedFolders.Get()
 							next := make(map[string]bool, len(cur)+1)
 							for k, v := range cur {
@@ -868,7 +869,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 						},
 						Children: []nsgocore.Node{
 							disclosure,
-							sidebarItemButton(
+							appui.SidebarItemButton(
 								"nav-folder-"+folder.ID,
 								strings.TrimSpace(folder.Name),
 								lucide.Folder,

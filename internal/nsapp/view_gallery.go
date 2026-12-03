@@ -10,6 +10,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/drag"
 	"github.com/owocc/bowerbird/shared/uikit"
@@ -627,7 +628,7 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 			Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
 		}
 	} else {
-		thumb = mediaPlaceholder(cx, kind, "", 16, 0, 0)
+		thumb = appui.MediaPlaceholder(cx, kind, "", 16, 0, 0)
 	}
 
 	thumbBox := nsgocore.View{
@@ -641,7 +642,7 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 		},
 		Children: []nsgocore.Node{
 			thumb,
-			selectionRingOverlay(cx, item.ID, 6, func() bool { return ws.IsSelected(item.ID) }, nil),
+			appui.SelectionRingOverlay(cx, item.ID, 6, func() bool { return ws.IsSelected(item.ID) }, nil),
 		},
 	}
 
@@ -672,7 +673,7 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 				AlignItems: nsgocore.AlignStart,
 			},
 			Children: []nsgocore.Node{
-				itemNamePill(cx, item.ID, name, 12.5, ui.Medium, nsgocore.Pct(100), func() bool { return ws.IsSelected(item.ID) }),
+				appui.ItemNamePill(cx, item.ID, name, 12.5, ui.Medium, nsgocore.Pct(100), func() bool { return ws.IsSelected(item.ID) }),
 			},
 		},
 	}
@@ -683,7 +684,7 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 		if ws.expandedVariants.Get()[itemID] {
 			toggleLabel = tr.T("variants.collapse")
 		}
-		rowChildren = append(rowChildren, variantTogglePill(cx, itemID, len(item.Variants)+1, toggleLabel, false, func() {
+		rowChildren = append(rowChildren, appui.VariantTogglePill(cx, itemID, len(item.Variants)+1, toggleLabel, false, func() {
 			ws.ToggleVariantExpanded(itemID)
 		}))
 	} else if item.VariantOf != "" {
@@ -852,7 +853,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			}
 
 			cardDropOver := nsgocore.NewSignal(cx, false)
-			cards = append(cards, surfaceBox(cx, surfaceBoxSpec{
+			cards = append(cards, appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
 				TestID:      "subfolder-card-" + c.ID,
 				Label:       c.Name,
 				Hoverable:   true,
@@ -937,7 +938,7 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 		if ext == "" {
 			ext = strings.ToUpper(strings.TrimPrefix(filepath.Ext(item.Filename), "."))
 		}
-		thumb = mediaPlaceholder(cx, kind, ext, 28, 0, 0)
+		thumb = appui.MediaPlaceholder(cx, kind, ext, 28, 0, 0)
 	}
 
 	var overlays []nsgocore.Node
@@ -954,7 +955,7 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 				Gap:          3,
 			},
 			StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Text().Faded(0.65)} },
-			Children:  []nsgocore.Node{ui.Icon(mediaKindIcon(kind), 11, colors.Background)},
+			Children:  []nsgocore.Node{ui.Icon(appui.MediaKindIcon(kind), 11, colors.Background)},
 		})
 	}
 	if item.Rating > 0 {
@@ -983,7 +984,7 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 			toggleLabel = tr.T("variants.collapse")
 		}
 		itemID := item.ID
-		overlays = append(overlays, variantTogglePill(cx, itemID, len(item.Variants)+1, toggleLabel, true, func() {
+		overlays = append(overlays, appui.VariantTogglePill(cx, itemID, len(item.Variants)+1, toggleLabel, true, func() {
 			ws.ToggleVariantExpanded(itemID)
 		}))
 	}
@@ -994,7 +995,7 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 	thumbChildren := make([]nsgocore.Node, 0, 2+len(overlays))
 	thumbChildren = append(thumbChildren, thumb)
 	thumbChildren = append(thumbChildren, overlays...)
-	thumbChildren = append(thumbChildren, selectionRingOverlay(cx, item.ID, 8, func() bool { return ws.IsSelected(item.ID) }, dropOver.Get))
+	thumbChildren = append(thumbChildren, appui.SelectionRingOverlay(cx, item.ID, 8, func() bool { return ws.IsSelected(item.ID) }, dropOver.Get))
 
 	children := []nsgocore.Node{
 		nsgocore.View{
@@ -1016,7 +1017,7 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 		if name == "" {
 			name = item.Filename
 		}
-		children = append(children, itemNamePill(cx, item.ID, name, 11, ui.Regular, nsgocore.Pt(nsgocore.Points(tile.Width)), func() bool { return ws.IsSelected(item.ID) }))
+		children = append(children, appui.ItemNamePill(cx, item.ID, name, 11, ui.Regular, nsgocore.Pt(nsgocore.Points(tile.Width)), func() bool { return ws.IsSelected(item.ID) }))
 	}
 
 	_ = host

@@ -15,6 +15,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	appui "bowerbird/pkg/ui"
 	"bowerbird/internal/plugin"
 	"github.com/owocc/bowerbird/shared/uikit"
 
@@ -154,29 +155,29 @@ func previewSupportsZoom(host *Host, item core.Item, kind string) bool {
 func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, item core.Item, idx, total int, kind string) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	actions := []nsgocore.Node{
-		ghostIconButton("preview-prev", lucide.ChevronLeft, tr.T("preview.previous"), 0, func() { ws.StepPreview(-1) }),
+		appui.GhostIconButton("preview-prev", lucide.ChevronLeft, tr.T("preview.previous"), 0, func() { ws.StepPreview(-1) }),
 		ui.Text(fmt.Sprintf("%d / %d", idx+1, total), 12, ui.Medium, colors.Muted),
-		ghostIconButton("preview-next", lucide.ChevronRight, tr.T("preview.next"), 0, func() { ws.StepPreview(1) }),
+		appui.GhostIconButton("preview-next", lucide.ChevronRight, tr.T("preview.next"), 0, func() { ws.StepPreview(1) }),
 	}
 
 	if previewSupportsZoom(host, item, kind) {
 		actions = append(actions,
-			ghostIconButton("preview-zoom-out", lucide.ZoomOut, tr.T("workspace.zoomOut"), 0, func() {
+			appui.GhostIconButton("preview-zoom-out", lucide.ZoomOut, tr.T("workspace.zoomOut"), 0, func() {
 				z := ws.previewZoom.Get() - 0.25
 				if z < 0.25 {
 					z = 0.25
 				}
 				ws.previewZoom.Set(z)
 			}),
-			smallButton(ui.ButtonGhost, "preview-fit", tr.T("zoom.fitToWindow"), nil, func() { ws.previewZoom.Set(1.0) }),
-			appButton(buttonSpec{
+			appui.SmallButton(ui.ButtonGhost, "preview-fit", tr.T("zoom.fitToWindow"), nil, func() { ws.previewZoom.Set(1.0) }),
+			appui.Button(appui.ButtonSpec{
 				TestID:   "preview-zoom-reset",
 				TextFunc: func() string { return fmt.Sprintf("%d%%", int(ws.previewZoom.Get()*100+0.5)) },
 				Variant:  ui.ButtonGhost,
 				Size:     ui.SizeSmall,
 				OnPress:  func() { ws.previewZoom.Set(1.0) },
 			}),
-			ghostIconButton("preview-zoom-in", lucide.ZoomIn, tr.T("workspace.zoomIn"), 0, func() {
+			appui.GhostIconButton("preview-zoom-in", lucide.ZoomIn, tr.T("workspace.zoomIn"), 0, func() {
 				z := ws.previewZoom.Get() + 0.25
 				if z > 4.0 {
 					z = 4.0
@@ -187,14 +188,14 @@ func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 	}
 
 	if desktop.CanQuickLook(cx) && item.FilePath != "" {
-		actions = append(actions, ghostIconButton("preview-quicklook", lucide.Eye, "Quick Look", 0, func() {
+		actions = append(actions, appui.GhostIconButton("preview-quicklook", lucide.Eye, "Quick Look", 0, func() {
 			desktop.QuickLook(cx, []string{item.FilePath}, 0)
 		}))
 	}
 
 	actions = append(actions,
-		ghostIconButton("preview-open-external", lucide.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), 0, func() { _ = ws.svc.OpenWithDefaultApp(item.ID) }),
-		ghostIconButton("preview-close", lucide.X, tr.T("common.close"), 0, func() { ws.previewOpen.Set(false) }),
+		appui.GhostIconButton("preview-open-external", lucide.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), 0, func() { _ = ws.svc.OpenWithDefaultApp(item.ID) }),
+		appui.GhostIconButton("preview-close", lucide.X, tr.T("common.close"), 0, func() { ws.previewOpen.Set(false) }),
 	)
 
 	title := item.Name
@@ -202,7 +203,7 @@ func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 		title = item.Filename
 	}
 
-	return chromeBar(cx, host, ws, chromeBarSpec{
+	return chromeBar(cx, host, ws, appui.ChromeBarSpec{
 		TestID: "preview-toolbar",
 		Style: nsgocore.Style{
 			Direction:      nsgocore.Row,
@@ -271,7 +272,7 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace, curId
 			Children: []nsgocore.Node{content},
 		})
 	}
-	return chromeBar(cx, host, ws, chromeBarSpec{
+	return chromeBar(cx, host, ws, appui.ChromeBarSpec{
 		TestID:        "preview-filmstrip-bar",
 		GlassRadius:   14,
 		GlassMargin:   nsgocore.Edges{Top: 4, Left: 12, Right: 12, Bottom: 8},
@@ -800,7 +801,7 @@ func renderAudioPreview(cx *nsgocore.Scope, tr *i18n.Bundle, item core.Item, pat
 	})
 	cx.Cleanup(player.Close)
 
-	return surfaceBox(cx, surfaceBoxSpec{
+	return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
 		TestID: "preview-audio",
 		Style: nsgocore.Style{
 			Width:        nsgocore.Pt(420),
@@ -822,7 +823,7 @@ func renderAudioPreview(cx *nsgocore.Scope, tr *i18n.Bundle, item core.Item, pat
 					},
 				},
 			},
-			appSlider(sliderSpec{
+			appui.Slider(appui.SliderSpec{
 				Label: tr.T("preview.audioHint"),
 				Min:   0,
 				MaxFunc: func() float64 {
@@ -847,7 +848,7 @@ func renderAudioPreview(cx *nsgocore.Scope, tr *i18n.Bundle, item core.Item, pat
 					ui.Textf(func() string {
 						return formatDuration(pos.Get()) + " / " + formatDuration(dur.Get())
 					}, 12, ui.Regular, colors.Muted),
-					appButton(buttonSpec{
+					appui.Button(appui.ButtonSpec{
 						TestID: "preview-audio-toggle",
 						TextFunc: func() string {
 							if playing.Get() {

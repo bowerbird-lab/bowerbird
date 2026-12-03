@@ -5,6 +5,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/drag"
 
@@ -161,7 +162,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 		}
 
 		return nsgocore.Group{
-			promptDialog(cx, host, ws, promptDialogSpec{
+			promptDialog(cx, host, ws, appui.PromptDialogSpec{
 				TestID:       "create-folder-dialog",
 				InputTestID:  "create-folder-name",
 				SubmitTestID: "create-folder-submit",
@@ -175,7 +176,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 				OnChange:     ws.folderNameDraft.Set,
 				OnSubmit:     createFolder,
 			}),
-			promptDialog(cx, host, ws, promptDialogSpec{
+			promptDialog(cx, host, ws, appui.PromptDialogSpec{
 				TestID:       "rename-folder-dialog",
 				InputTestID:  "rename-folder-name",
 				SubmitTestID: "rename-folder-submit",
@@ -189,7 +190,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 				OnChange:     ws.folderNameDraft.Set,
 				OnSubmit:     renameFolder,
 			}),
-			promptDialog(cx, host, ws, promptDialogSpec{
+			promptDialog(cx, host, ws, appui.PromptDialogSpec{
 				TestID:       "create-tag-dialog",
 				InputTestID:  "create-tag-name",
 				SubmitTestID: "create-tag-submit",
@@ -203,14 +204,14 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 				OnChange:     ws.tagNameDraft.Set,
 				OnSubmit:     createTag,
 			}),
-			appDialog(cx, host, ws, dialogSpec{
+			appDialog(cx, host, ws, appui.DialogSpec{
 				TestID:       "create-library-dialog",
 				Open:         ws.createLibOpen.Get,
 				OnOpenChange: func(v bool, _ base.Reason) { ws.createLibOpen.Set(v) },
 				OnConfirm:    createLib,
 				Title:        tr.T("setup.createTitle"),
 				Children: []nsgocore.Node{
-					appInput(inputSpec{
+					appui.Input(appui.InputSpec{
 						TestID:      "create-library-name",
 						Placeholder: tr.T("setup.libraryName"),
 						Value:       ws.newLibName.Get,
@@ -219,7 +220,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 					nsgocore.View{
 						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 						Children: []nsgocore.Node{
-							outlineButton("create-library-pick-dir", tr.T("setup.chooseFolder"), lucide.FolderOpen, func() {
+							appui.OutlineButton("create-library-pick-dir", tr.T("setup.chooseFolder"), lucide.FolderOpen, func() {
 								cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.chooseFolder")}, func(dirs []nsgocore.Directory, err error) {
 									if err == nil && len(dirs) > 0 && dirs[0].Path != "" {
 										ws.newLibParentDir.Set(dirs[0].Path)
@@ -237,11 +238,11 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 					},
 				},
 				Footer: []nsgocore.Node{
-					outlineButton("", tr.T("common.cancel"), nil, func() { ws.createLibOpen.Set(false) }),
-					primaryButton("create-library-submit", tr.T("common.create"), nil, createLib),
+					appui.OutlineButton("", tr.T("common.cancel"), nil, func() { ws.createLibOpen.Set(false) }),
+					appui.PrimaryButton("create-library-submit", tr.T("common.create"), nil, createLib),
 				},
 			}),
-			appAlertDialog(alertDialogSpec{
+			appui.AlertDialog(appui.AlertDialogSpec{
 				TestID:       "empty-trash-dialog",
 				Open:         ws.emptyTrashAlertOpen.Get,
 				OnOpenChange: func(v bool, _ base.Reason) { ws.emptyTrashAlertOpen.Set(v) },
@@ -267,7 +268,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 					},
 				},
 			}),
-			appDialog(cx, host, ws, dialogSpec{
+			appDialog(cx, host, ws, appui.DialogSpec{
 				TestID: "folder-delete-dialog",
 				Open:   func() bool { return ws.folderDeletePending.Get() != nil },
 				OnOpenChange: func(v bool, _ base.Reason) {
@@ -298,12 +299,12 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 							return nil
 						}
 						btns := []nsgocore.Node{
-							outlineButton("", tr.T("common.cancel"), nil, func() { ws.folderDeletePending.Set(nil) }),
+							appui.OutlineButton("", tr.T("common.cancel"), nil, func() { ws.folderDeletePending.Set(nil) }),
 						}
 						if len(pending.Plan.UnlinkIDs) > 0 {
-							btns = append(btns, secondaryButton("folder-delete-unlink-only", tr.T("workspace.removeFromFolder"), nil, func() { ws.ExecuteFolderDelete(pending, false) }))
+							btns = append(btns, appui.SecondaryButton("folder-delete-unlink-only", tr.T("workspace.removeFromFolder"), nil, func() { ws.ExecuteFolderDelete(pending, false) }))
 						}
-						btns = append(btns, dangerButton("folder-delete-confirm", tr.T("workspace.moveToTrash"), nil, func() { ws.ExecuteFolderDelete(pending, true) }))
+						btns = append(btns, appui.DangerButton("folder-delete-confirm", tr.T("workspace.moveToTrash"), nil, func() { ws.ExecuteFolderDelete(pending, true) }))
 						return nsgocore.View{
 							Style:    nsgocore.Style{Direction: nsgocore.Row, JustifyContent: nsgocore.JustifyEnd, Gap: 8},
 							Children: btns,

@@ -8,6 +8,7 @@ import (
 	"bowerbird/core"
 	"bowerbird/pkg/applogic"
 	"bowerbird/internal/i18n"
+	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -41,7 +42,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 				children := make([]nsgocore.Node, 0, 12)
 
 				// Sort dropdown
-				children = append(children, filterSelect(selectSpec[string]{
+				children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
 					TestID: "filter-sort",
 					Label:  tr.T("header.newest"),
 					Value:  func() string { return curSort },
@@ -58,7 +59,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 				// Include subfolders toggle when browsing a folder
 				if curNav == NavFolder {
-					children = append(children, appCheckbox(
+					children = append(children, appui.Checkbox(
 						"filter-include-subs",
 						tr.T("workspace.includeSubfolders"),
 						func() bool { return ws.prefs.Get().IncludeSubs },
@@ -72,7 +73,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 					switch crit {
 					case applogic.FilterType:
 						curVal := firstOrEmpty(curFilters.Types)
-						children = append(children, filterSelect(selectSpec[string]{
+						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
 							TestID:      "filter-type",
 							Label:       tr.T("filters.type"),
 							Placeholder: tr.T("filters.type"),
@@ -104,7 +105,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 						for _, fOpt := range folderIdx.Options {
 							opts = append(opts, ui.Option[string]{Value: fOpt.ID, Label: fOpt.Name})
 						}
-						children = append(children, filterSelect(selectSpec[string]{
+						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
 							TestID:            "filter-folder",
 							Label:             tr.T("filters.folder"),
 							Placeholder:       tr.T("filters.folder"),
@@ -123,7 +124,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 					case applogic.FilterOrientation:
 						curVal := firstOrEmpty(curFilters.Orientations)
-						children = append(children, filterSelect(selectSpec[string]{
+						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
 							TestID:      "filter-orientation",
 							Label:       tr.T("filters.orientation"),
 							Placeholder: tr.T("filters.orientation"),
@@ -143,7 +144,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 					case applogic.FilterSize:
 						curVal := firstOrEmpty(curFilters.Sizes)
-						children = append(children, filterSelect(selectSpec[string]{
+						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
 							TestID:      "filter-size",
 							Label:       tr.T("filters.size"),
 							Placeholder: tr.T("filters.size"),
@@ -163,7 +164,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 					case applogic.FilterURL:
 						curVal := presenceValue(curFilters, "url")
-						children = append(children, filterSelect(selectSpec[string]{
+						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
 							TestID:      "filter-url",
 							Label:       tr.T("filters.url"),
 							Placeholder: tr.T("filters.url"),
@@ -182,7 +183,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 					case applogic.FilterNotes:
 						curVal := presenceValue(curFilters, "note")
-						children = append(children, filterSelect(selectSpec[string]{
+						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
 							TestID:      "filter-notes",
 							Label:       tr.T("filters.notes"),
 							Placeholder: tr.T("filters.notes"),
@@ -206,7 +207,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 						} else if len(curFilters.Ratings) > 0 {
 							curVal = fmt.Sprintf("%d", curFilters.Ratings[0])
 						}
-						children = append(children, filterSelect(selectSpec[string]{
+						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
 							TestID:      "filter-rating",
 							Label:       tr.T("filters.rating"),
 							Placeholder: tr.T("filters.rating"),
@@ -242,10 +243,10 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 				// Reset all active filters / query button
 				if applogic.HasActiveFilters(curFilters) || strings.TrimSpace(ws.searchQuery.Get()) != "" {
-					children = append(children, smallButton(ui.ButtonGhost, "filter-reset", tr.T("filters.clearAll"), lucide.X, ws.ClearFilters))
+					children = append(children, appui.SmallButton(ui.ButtonGhost, "filter-reset", tr.T("filters.clearAll"), lucide.X, ws.ClearFilters))
 				}
 
-				return chromeBar(cx, host, ws, chromeBarSpec{
+				return chromeBar(cx, host, ws, appui.ChromeBarSpec{
 					TestID: "filter-bar",
 					Style: nsgocore.Style{
 						Direction:  nsgocore.Row,
@@ -303,7 +304,7 @@ func renderColorFilterPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 		}, "filter-color-swatches"),
 	}
 	if selectedColor != "" {
-		popChildren = append(popChildren, appButton(buttonSpec{
+		popChildren = append(popChildren, appui.Button(appui.ButtonSpec{
 			TestID:    "filter-color-clear",
 			Text:      tr.T("filters.allColors"),
 			Variant:   ui.ButtonGhost,
@@ -318,11 +319,11 @@ func renderColorFilterPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 		}))
 	}
 
-	return appPopover(cx, host, ws, popoverSpec{
+	return appPopover(cx, host, ws, appui.PopoverSpec{
 		TestID:       "filter-color",
 		Open:         open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
-		Trigger:      smallButton(variant, "filter-color-btn", label, lucide.Palette, nil),
+		Trigger:      appui.SmallButton(variant, "filter-color-btn", label, lucide.Palette, nil),
 		Width:        220,
 		Gap:          8,
 		Children:     popChildren,
@@ -344,7 +345,7 @@ func renderManageFiltersPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 	rows = append(rows, ui.Text(tr.T("filters.manageFilters"), 12, ui.Semibold, ui.ColorsOf(cx).Text))
 	for _, crit := range applogic.AllFilterCriteria {
 		c := crit
-		rows = append(rows, appCheckbox(
+		rows = append(rows, appui.Checkbox(
 			"filter-pin-"+c,
 			labels[c],
 			func() bool { return slices.Contains(ws.prefs.Get().PinnedFilters, c) },
@@ -355,11 +356,11 @@ func renderManageFiltersPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 			},
 		))
 	}
-	return appPopover(cx, host, ws, popoverSpec{
+	return appPopover(cx, host, ws, appui.PopoverSpec{
 		TestID:       "filter-manage",
 		Open:         open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
-		Trigger:      smallButton(ui.ButtonGhost, "filter-manage-btn", tr.T("filters.manageFilters"), lucide.SlidersHorizontal, nil),
+		Trigger:      appui.SmallButton(ui.ButtonGhost, "filter-manage-btn", tr.T("filters.manageFilters"), lucide.SlidersHorizontal, nil),
 		Width:        190,
 		Gap:          6,
 		Children:     rows,
