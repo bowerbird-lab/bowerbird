@@ -81,7 +81,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			},
 		}
 
-		return workspaceFrame(ws, workspaceFrameSpec{
+		return workspaceFrame(cx, ws, workspaceFrameSpec{
 			TestID:        "workspace-shell",
 			InsetUI:       insetMemo.Get(),
 			Sidebar:       renderSidebar(cx, host, ws),

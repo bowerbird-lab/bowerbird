@@ -1,17 +1,28 @@
 package nsapp
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	"image/png"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	"github.com/owocc/bowerbird/shared/uikit"
 
+	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+	xdraw "golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
 )
 
 func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
@@ -23,14 +34,14 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 				langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 					sel := ws.selectedIDs.Get()
 					if len(sel) == 0 {
-						return renderInspectorEmpty(cx, ws, tr)
+						return renderInspectorEmpty(cx, host, ws, tr)
 					}
 					if len(sel) > 1 {
 						return renderInspectorMulti(cx, host, ws, tr, sel)
 					}
 					item := ws.activeItem.Get()
 					if item == nil {
-						return renderInspectorEmpty(cx, ws, tr)
+						return renderInspectorEmpty(cx, host, ws, tr)
 					}
 					return renderInspectorSingle(cx, host, ws, tr, item)
 				}),
@@ -39,29 +50,410 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 	}
 }
 
-func renderInspectorEmpty(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+type libraryIconChoice struct {
+	Name string
+	Icon func() *nsgocore.SVG
+}
+
+var libraryIconChoices = []libraryIconChoice{
+	{Name: "library", Icon: lucide.Library},
+	{Name: "folder", Icon: lucide.Folder},
+	{Name: "image", Icon: lucide.Image},
+	{Name: "palette", Icon: lucide.Palette},
+	{Name: "sparkles", Icon: lucide.Sparkles},
+	{Name: "film", Icon: lucide.Film},
+	{Name: "music", Icon: lucide.Music},
+	{Name: "star", Icon: lucide.Star},
+	{Name: "book", Icon: lucide.Bookmark},
+}
+
+func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
+	lib := ws.library.Get()
+	if lib == nil {
+		return uikit.EmptyState(cx, lucide.Library, tr.T("sidebar.noLibrary"), tr.T("inspector.noSelectionHint"), "", nil, "inspector-empty")
+	}
+
+	iconPickerOpen := nsgocore.NewSignal(cx, false)
+	iconDragOver := nsgocore.NewSignal(cx, false)
+	renaming := nsgocore.NewSignal(cx, false)
+	nameDraft := nsgocore.NewSignal(cx, lib.Name)
+
+	commitRename := func() {
+		trimmed := strings.TrimSpace(nameDraft.Get())
+		renaming.Set(false)
+		if trimmed == "" || trimmed == lib.Name {
+			nameDraft.Set(lib.Name)
+			return
+		}
+		updated, err := ws.svc.UpdateLibraryDetails(trimmed, lib.Icon)
+		if err != nil {
+			ws.Toast(ui.ToastError, err.Error())
+			return
+		}
+		if updated != nil {
+			ws.library.Set(updated)
+		}
+		ws.RefreshAll()
+	}
+
+	choosePresetIcon := func(iconName string) {
+		iconPickerOpen.Set(false)
+		updated, err := ws.svc.UpdateLibraryDetails(lib.Name, iconName)
+		if err != nil {
+			ws.Toast(ui.ToastError, err.Error())
+			return
+		}
+		if updated != nil {
+			ws.library.Set(updated)
+		}
+		ws.RefreshAll()
+	}
+
+	pickIconFile := func() {
+		iconPickerOpen.Set(false)
+		cx.PickFiles(nsgocore.PickFilesOptions{
+			Title:    tr.T("inspector.iconChooseFile"),
+			Multiple: false,
+		}, func(files []nsgocore.File, err error) {
+			if err != nil || len(files) == 0 {
+				return
+			}
+			if p := strings.TrimSpace(files[0].Path); p != "" {
+				saveLibraryIconFromPath(ws, tr, p)
+			}
+		})
+	}
+
+	iconGrid := make([]nsgocore.Node, 0, len(libraryIconChoices))
+	for _, choice := range libraryIconChoices {
+		c := choice
+		active := lib.Icon != core.LibraryIconCustom && (lib.Icon == c.Name || (lib.Icon == "" && c.Name == "library"))
+		iconGrid = append(iconGrid, nsgocore.View{
+			TestID: "inspector-lib-icon-" + c.Name,
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pt(34),
+				Height:         nsgocore.Pt(34),
+				CornerRadius:   8,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				BorderWidth:    1,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if active {
+					return nsgocore.Style{
+						Background:  colors.Accent().Faded(0.16),
+						BorderColor: colors.Accent(),
+					}
+				}
+				return nsgocore.Style{
+					Background:  nsgocore.Transparent,
+					BorderColor: nsgocore.Transparent,
+					Hover:       &nsgocore.Style{Background: colors.Hover()},
+				}
+			},
+			OnPress: func(nsgocore.PressEvent) { choosePresetIcon(c.Name) },
+			Children: []nsgocore.Node{
+				ui.Icon(c.Icon, 16, func() nsgocore.Color {
+					if active {
+						return colors.Accent()
+					}
+					return colors.Text()
+				}),
+			},
+		})
+	}
+
+	popChildren := []nsgocore.Node{
+		nsgocore.View{
+			Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 6},
+			Children: iconGrid,
+		},
+		hairlineDivider(cx, nsgocore.Edges{Top: 2, Bottom: 2}),
+		fullWidthButton(ui.ButtonSecondary, "inspector-lib-icon-file", tr.T("inspector.iconChooseFile"), lucide.Upload, pickIconFile),
+	}
+	if lib.Icon == core.LibraryIconCustom {
+		popChildren = append(popChildren, fullWidthButton(ui.ButtonGhost, "inspector-lib-icon-reset", tr.T("common.reset"), lucide.RotateCcw, func() {
+			choosePresetIcon("")
+		}))
+	}
+
+	iconTile := nsgocore.View{
+		TestID: "inspector-library-icon-drop",
+		Style: nsgocore.Style{
+			CornerRadius: 11,
+			BorderWidth:  1.5,
+			Padding:      nsgocore.All(1),
+		},
+		StyleFunc: func() nsgocore.Style {
+			if iconDragOver.Get() {
+				return nsgocore.Style{
+					BorderColor: colors.Accent(),
+					Background:  colors.Accent().Faded(0.12),
+				}
+			}
+			return nsgocore.Style{BorderColor: nsgocore.Transparent}
+		},
+		OnFileDragEnter: func() { iconDragOver.Set(true) },
+		OnFileDragLeave: func() { iconDragOver.Set(false) },
+		OnFileDrop: func(uris []string) {
+			iconDragOver.Set(false)
+			paths := extractDropPaths(uris)
+			imgPath := firstImagePath(paths)
+			if imgPath == "" {
+				ws.Toast(ui.ToastError, tr.T("inspector.iconUnsupported"))
+				return
+			}
+			saveLibraryIconFromPath(ws, tr, imgPath)
+		},
+		Children: []nsgocore.Node{
+			base.Popover{
+				TestID:       "inspector-library-icon",
+				Open:         iconPickerOpen.Get,
+				OnOpenChange: func(open bool, _ base.Reason) { iconPickerOpen.Set(open) },
+				Placement:    nsgocore.PlaceBottom,
+				Align:        nsgocore.AlignStart,
+				Offset:       6,
+				Margin:       8,
+				Style: nsgocore.Style{
+					CornerRadius: 10,
+				},
+				PopupStyle: nsgocore.Style{
+					Width:        nsgocore.Pt(206),
+					Padding:      nsgocore.All(10),
+					CornerRadius: 12,
+					BorderWidth:  1,
+					Gap:          8,
+				},
+				PopupStyleFunc: func() nsgocore.Style {
+					if liquidGlassEnabled(cx, host, ws) {
+						return glassPopoverStyle(cx, 14)
+					}
+					return ui.FinOf(cx).Menu().Over(nsgocore.Style{
+						BorderColor: colors.Border(),
+						Color:       colors.Text(),
+					})
+				},
+				Trigger:  renderLibraryAvatar(cx, lib, 40),
+				Children: popChildren,
+			},
+		},
+	}
+
+	headerRow := nsgocore.View{
+		TestID: "inspector-library-header",
+		Style: nsgocore.Style{
+			Direction:  nsgocore.Row,
+			AlignItems: nsgocore.AlignCenter,
+			Gap:        10,
+		},
+		Children: []nsgocore.Node{
+			iconTile,
+			nsgocore.Show{
+				When: renaming.Get,
+				Then: func(cx *nsgocore.Scope) nsgocore.Node {
+					return nsgocore.View{
+						Style: nsgocore.Style{
+							Direction:  nsgocore.Row,
+							AlignItems: nsgocore.AlignCenter,
+							Gap:        4,
+							FlexGrow:   1,
+							FlexShrink: 1,
+							MinWidth:   nsgocore.Pt(0),
+						},
+						Children: []nsgocore.Node{
+							nsgocore.View{
+								Style: nsgocore.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: nsgocore.Pt(0)},
+								Children: []nsgocore.Node{
+									appInput(inputSpec{
+										TestID:      "inspector-library-name-input",
+										Placeholder: tr.T("inspector.renameLibrary"),
+										Value:       nameDraft.Get,
+										OnChange:    nameDraft.Set,
+										OnSubmit:    func(string) { commitRename() },
+									}),
+								},
+							},
+							ghostIconButton("inspector-library-name-save", lucide.Check, tr.T("common.save"), 26, commitRename),
+						},
+					}
+				},
+				Else: func(cx *nsgocore.Scope) nsgocore.Node {
+					return nsgocore.View{
+						Style: nsgocore.Style{
+							Direction:  nsgocore.Row,
+							AlignItems: nsgocore.AlignCenter,
+							Gap:        4,
+							FlexGrow:   1,
+							FlexShrink: 1,
+							MinWidth:   nsgocore.Pt(0),
+						},
+						Children: []nsgocore.Node{
+							nsgocore.Text{
+								Content:  lib.Name,
+								MaxLines: 1,
+								Style: nsgocore.Style{
+									FontSize:   15,
+									FontWeight: ui.Semibold,
+									FlexGrow:   1,
+									FlexShrink: 1,
+									MinWidth:   nsgocore.Pt(0),
+								},
+								StyleFunc: ui.Colored(colors.Text),
+							},
+							ghostIconButton("inspector-library-rename", lucide.Pencil, tr.T("inspector.renameLibrary"), 26, func() {
+								nameDraft.Set(lib.Name)
+								renaming.Set(true)
+							}),
+						},
+					}
+				},
+			},
+		},
+	}
+
 	st := ws.stats.Get()
-	var topColors []string
+	var totalItems int64 = lib.ItemCount
+	var totalSize int64
 	if st != nil {
-		topColors = st.TopColors
+		totalItems = int64(st.Total)
+		totalSize = st.TotalSize
 	}
-	children := []nsgocore.Node{
-		uikit.EmptyState(cx, lucide.Eye, tr.T("inspector.noSelection"), tr.T("inspector.noSelectionHint"), "", nil, "inspector-empty"),
+
+	pathRow := nsgocore.View{
+		TestID: "inspector-library-path",
+		Style: nsgocore.Style{
+			Direction:      nsgocore.Row,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifySpaceBetween,
+			Gap:            6,
+		},
+		Children: []nsgocore.Node{
+			ui.Text(strings.ToUpper(tr.T("inspector.libraryPath")), 10.5, ui.Semibold, colors.Faint),
+			ui.Button{
+				TestID:  "inspector-library-open",
+				Variant: ui.ButtonGhost,
+				Size:    ui.SizeSmall,
+				Text:    tr.T("settings.storage.open"),
+				Icon:    lucide.Folder,
+				Style:   nsgocore.Style{Padding: nsgocore.Edges{Left: 8, Right: 8, Top: 4, Bottom: 4}},
+				OnPress: func() {
+					if err := ws.svc.OpenFolder(lib.Path); err != nil {
+						ws.Toast(ui.ToastError, err.Error())
+					}
+				},
+			},
+		},
 	}
-	if len(topColors) > 0 {
-		children = append(children,
-			uikit.SectionHeader(cx, tr.T("inspector.colorPalette"), nil),
-			uikit.ColorSwatchBar(cx, topColors, func() string { return firstOrEmpty(ws.filters.Get().Colors) }, ws.ToggleColorFilter, "inspector-top-colors"),
+
+	return nsgocore.View{
+		TestID: "inspector-library",
+		Style:  nsgocore.Style{Gap: 10},
+		Children: []nsgocore.Node{
+			headerRow,
+			hairlineDivider(cx, nsgocore.Edges{}),
+			libraryMetaRow(cx, tr.T("settings.storage.items"), fmt.Sprintf("%d", totalItems)),
+			libraryMetaRow(cx, tr.T("inspector.storageUsed"), uikit.FormatBytes(totalSize)),
+			libraryMetaRow(cx, tr.T("sidebar.folders"), fmt.Sprintf("%d", len(ws.FolderIndex().Options))),
+			libraryMetaRow(cx, tr.T("sidebar.tags"), fmt.Sprintf("%d", len(ws.tags.Get()))),
+			libraryMetaRow(cx, tr.T("inspector.createdAt"), formatUnixDate(lib.CreatedAt)),
+			hairlineDivider(cx, nsgocore.Edges{}),
+			pathRow,
+		},
+	}
+}
+
+func libraryMetaRow(cx *nsgocore.Scope, label, value string) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	return nsgocore.View{
+		Style: nsgocore.Style{
+			Direction:      nsgocore.Row,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifySpaceBetween,
+			Gap:            8,
+		},
+		Children: []nsgocore.Node{
+			ui.Text(label, 12, ui.Regular, colors.Muted),
+			ui.Text(value, 12, ui.Medium, colors.Text),
+		},
+	}
+}
+
+func formatUnixDate(ts int64) string {
+	if ts <= 0 {
+		return "-"
+	}
+	if ts > 1_000_000_000_000 {
+		return time.UnixMilli(ts).Format("2006-01-02")
+	}
+	return time.Unix(ts, 0).Format("2006-01-02")
+}
+
+func firstImagePath(paths []string) string {
+	for _, p := range paths {
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":
+			return p
+		}
+	}
+	if len(paths) == 1 {
+		return paths[0]
+	}
+	return ""
+}
+
+func saveLibraryIconFromPath(ws *Workspace, tr *i18n.Bundle, path string) {
+	if ws == nil || ws.svc == nil || strings.TrimSpace(path) == "" {
+		return
+	}
+	go func() {
+		f, err := os.Open(path)
+		if err != nil {
+			ws.postUI(func() { ws.Toast(ui.ToastError, tr.T("inspector.iconUnsupported")) })
+			return
+		}
+		src, _, err := image.Decode(f)
+		_ = f.Close()
+		if err != nil {
+			ws.postUI(func() { ws.Toast(ui.ToastError, tr.T("inspector.iconUnsupported")) })
+			return
+		}
+
+		// Center-crop to square and scale to 256x256 PNG for crisp avatar rendering.
+		b := src.Bounds()
+		side := min(b.Dx(), b.Dy())
+		if side <= 0 {
+			ws.postUI(func() { ws.Toast(ui.ToastError, tr.T("inspector.iconUnsupported")) })
+			return
+		}
+		cropRect := image.Rect(
+			b.Min.X+(b.Dx()-side)/2,
+			b.Min.Y+(b.Dy()-side)/2,
+			b.Min.X+(b.Dx()-side)/2+side,
+			b.Min.Y+(b.Dy()-side)/2+side,
 		)
-	}
-	if st != nil {
-		children = append(children,
-			uikit.SectionHeader(cx, tr.T("inspector.classification"), nil),
-			ui.Text(fmt.Sprintf("%s · %s", tr.Tf("inspector.totalItems", map[string]any{"count": st.Total}), uikit.FormatBytes(st.TotalSize)), 12, ui.Regular, colors.Muted),
-		)
-	}
-	return nsgocore.View{Style: nsgocore.Style{Gap: 12}, Children: children}
+		const targetSize = 256
+		dst := image.NewNRGBA(image.Rect(0, 0, targetSize, targetSize))
+		xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, cropRect, xdraw.Over, nil)
+
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, dst); err != nil {
+			ws.postUI(func() { ws.Toast(ui.ToastError, err.Error()) })
+			return
+		}
+		info, err := ws.svc.SaveLibraryIcon(buf.Bytes())
+		ws.postUI(func() {
+			if err != nil {
+				ws.Toast(ui.ToastError, err.Error())
+				return
+			}
+			if info != nil {
+				ws.library.Set(info)
+			}
+			ws.RefreshAll()
+			ws.Toast(ui.ToastSuccess, tr.T("inspector.iconUpdated"))
+		})
+	}()
 }
 
 func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, sel []string) nsgocore.Node {
