@@ -10,6 +10,8 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+
+	"github.com/owocc/bowerbird/drag"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -790,7 +792,7 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 				ws.LinkItemsAsVariants(item.ID, ids)
 				return
 			}
-			if paths := extractDropPaths(uris); len(paths) > 0 {
+			if paths := drag.ExtractDropPaths(uris); len(paths) > 0 {
 				ws.AddVariantFiles(item.ID, paths)
 			}
 		},
@@ -867,7 +869,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 						ws.MoveItemsToFolder(ids, c.ID)
 						return
 					}
-					if paths := extractDropPaths(uris); len(paths) > 0 {
+					if paths := drag.ExtractDropPaths(uris); len(paths) > 0 {
 						ws.ImportPathsToFolder(paths, c.ID)
 					}
 				},
@@ -1063,7 +1065,7 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 				ws.LinkItemsAsVariants(item.ID, ids)
 				return
 			}
-			if paths := extractDropPaths(uris); len(paths) > 0 {
+			if paths := drag.ExtractDropPaths(uris); len(paths) > 0 {
 				ws.AddVariantFiles(item.ID, paths)
 			}
 		},
@@ -1075,16 +1077,6 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 		},
 		Children: children,
 	}
-}
-
-func extractDropPaths(uris []string) []string {
-	var paths []string
-	for _, u := range uris {
-		if f, err := nsgocore.FileFromURL(u); err == nil && f.Path != "" {
-			paths = append(paths, f.Path)
-		}
-	}
-	return paths
 }
 
 func viewContextMenu(ws *Workspace, tr *i18n.Bundle) []desktop.MenuItem {

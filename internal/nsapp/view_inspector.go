@@ -15,6 +15,8 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+
+	"github.com/owocc/bowerbird/drag"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -198,7 +200,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 		OnFileDragLeave: func() { iconDragOver.Set(false) },
 		OnFileDrop: func(uris []string) {
 			iconDragOver.Set(false)
-			paths := extractDropPaths(uris)
+			paths := drag.ExtractDropPaths(uris)
 			imgPath := firstImagePath(paths)
 			if imgPath == "" {
 				ws.Toast(ui.ToastError, tr.T("inspector.iconUnsupported"))

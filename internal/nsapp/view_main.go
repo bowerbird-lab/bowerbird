@@ -6,6 +6,8 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 
+	"github.com/owocc/bowerbird/drag"
+
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
@@ -52,7 +54,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				if ids := ws.TakeInternalItemDrag(); len(ids) > 0 {
 					return
 				}
-				if paths := extractDropPaths(uris); len(paths) > 0 {
+				if paths := drag.ExtractDropPaths(uris); len(paths) > 0 {
 					ws.ImportPaths(paths)
 				}
 			},

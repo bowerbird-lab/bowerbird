@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"bowerbird/core"
-	"bowerbird/internal/applogic"
+	"bowerbird/pkg/applogic"
+
+	"github.com/owocc/bowerbird/drag"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -1127,28 +1129,29 @@ func TestBuildDragPreview_SingleAndStacked(t *testing.T) {
 		}
 	}
 
-	single := buildDragPreview(load, []core.Item{{ID: "1"}})
-	if single == nil || len(single.png) == 0 {
+	single := drag.BuildPreview(1, func(int) image.Image { return load(core.Item{ID: "1"}) })
+	if single == nil || len(single.PNG) == 0 {
 		t.Fatal("expected single drag preview PNG")
 	}
-	decodedSingle, _, err := image.Decode(bytes.NewReader(single.png))
+	decodedSingle, _, err := image.Decode(bytes.NewReader(single.PNG))
 	if err != nil {
 		t.Fatalf("decode single preview: %v", err)
 	}
-	if decodedSingle.Bounds().Dx() != dragPreviewSingleEdge {
-		t.Fatalf("single preview width = %d, want %d", decodedSingle.Bounds().Dx(), dragPreviewSingleEdge)
+	if decodedSingle.Bounds().Dx() != drag.PreviewSingleEdge {
+		t.Fatalf("single preview width = %d, want %d", decodedSingle.Bounds().Dx(), drag.PreviewSingleEdge)
 	}
 
-	stacked := buildDragPreview(load, []core.Item{{ID: "1"}, {ID: "2"}, {ID: "3"}})
-	if stacked == nil || len(stacked.png) == 0 {
+	items := []core.Item{{ID: "1"}, {ID: "2"}, {ID: "3"}}
+	stacked := drag.BuildPreview(len(items), func(i int) image.Image { return load(items[i]) })
+	if stacked == nil || len(stacked.PNG) == 0 {
 		t.Fatal("expected stacked drag preview PNG")
 	}
-	decodedStacked, _, err := image.Decode(bytes.NewReader(stacked.png))
+	decodedStacked, _, err := image.Decode(bytes.NewReader(stacked.PNG))
 	if err != nil {
 		t.Fatalf("decode stacked preview: %v", err)
 	}
-	if decodedStacked.Bounds().Dx() != dragPreviewStackCanvas || decodedStacked.Bounds().Dy() != dragPreviewStackCanvas {
-		t.Fatalf("stacked preview size = %v, want %dx%d", decodedStacked.Bounds().Size(), dragPreviewStackCanvas, dragPreviewStackCanvas)
+	if decodedStacked.Bounds().Dx() != drag.PreviewStackCanvas || decodedStacked.Bounds().Dy() != drag.PreviewStackCanvas {
+		t.Fatalf("stacked preview size = %v, want %dx%d", decodedStacked.Bounds().Size(), drag.PreviewStackCanvas, drag.PreviewStackCanvas)
 	}
 }
 

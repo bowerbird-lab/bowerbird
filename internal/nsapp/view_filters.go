@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"bowerbird/core"
-	"bowerbird/internal/applogic"
+	"bowerbird/pkg/applogic"
 	"bowerbird/internal/i18n"
 	"github.com/owocc/bowerbird/shared/uikit"
 

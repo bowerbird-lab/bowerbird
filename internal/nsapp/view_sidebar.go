@@ -8,8 +8,10 @@ import (
 	"strings"
 
 	"bowerbird/core"
-	"bowerbird/internal/applogic"
 	"bowerbird/internal/i18n"
+	"bowerbird/pkg/applogic"
+
+	"github.com/owocc/bowerbird/drag"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -857,7 +859,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 								ws.MoveItemsToFolder(ids, folder.ID)
 								return
 							}
-							if paths := extractDropPaths(uris); len(paths) > 0 {
+							if paths := drag.ExtractDropPaths(uris); len(paths) > 0 {
 								ws.ImportPathsToFolder(paths, folder.ID)
 							}
 						},

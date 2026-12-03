@@ -8,8 +8,10 @@ import (
 	"sync"
 
 	"bowerbird/core"
-	"bowerbird/internal/applogic"
 	"bowerbird/internal/plugin"
+	"bowerbird/pkg/applogic"
+
+	"github.com/owocc/bowerbird/drag"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -108,8 +110,7 @@ type Workspace struct {
 	expandedFolders     *nsgocore.Signal[map[string]bool]
 
 	draggingItemIDs  []string
-	dragPreviews     map[string]*dragPreview
-	dragPreviewOrder []string
+	dragPreviewCache *drag.PreviewCache
 }
 
 // NewWorkspace constructs a Workspace bound to host and svc. Signals are
@@ -936,28 +937,7 @@ func (w *Workspace) SetSelection(ids []string) {
 // whole selection in gallery order when anchorID is part of a multi-selection,
 // otherwise just anchorID.
 func (w *Workspace) DragItemIDs(anchorID string) []string {
-	if anchorID == "" {
-		return nil
-	}
-	sel := w.selectedIDs.Get()
-	if len(sel) <= 1 || !slices.Contains(sel, anchorID) {
-		return []string{anchorID}
-	}
-	selectedSet := make(map[string]bool, len(sel))
-	for _, id := range sel {
-		selectedSet[id] = true
-	}
-	items := w.items.Get()
-	ids := make([]string, 0, len(sel))
-	for _, it := range items {
-		if selectedSet[it.ID] {
-			ids = append(ids, it.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return []string{anchorID}
-	}
-	return ids
+	return applogic.DragItemIDs(anchorID, w.selectedIDs.Get(), w.items.Get())
 }
 
 // StartItemDrag starts a native OS file drag session for the item(s) anchored
@@ -1011,9 +991,9 @@ func (w *Workspace) StartItemDrag(anchorID string) bool {
 	var previewPNG []byte
 	var hx, hy float64
 	if p := w.dragPreviewFor(dragItems); p != nil {
-		previewPNG = p.png
-		hx = float64(p.hotspot.X)
-		hy = float64(p.hotspot.Y)
+		previewPNG = p.PNG
+		hx = float64(p.Hotspot.X)
+		hy = float64(p.Hotspot.Y)
 	}
 
 	w.draggingItemIDs = copied
