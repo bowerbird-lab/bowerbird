@@ -12,3 +12,9 @@ dev:
   hot_reload: true
 build:
   output: dist/nsgo
+licenses:
+  allow:
+    - github.com/owocc/bowerbird/drag
+    - github.com/owocc/bowerbird/shared
+    - modernc.org/memory
+    - modernc.org/sqlite
