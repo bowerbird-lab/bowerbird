@@ -11,6 +11,7 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/applogic"
+	"bowerbird/pkg/preview"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/drag"
@@ -104,6 +105,7 @@ type Workspace struct {
 	previewOpen  *nsgocore.Signal[bool]
 	previewIndex *nsgocore.Signal[int]
 	previewZoom  *nsgocore.Signal[float64]
+	previewCtrl  *preview.Controller
 
 	createFolderOpen    *nsgocore.Signal[bool]
 	createFolderParent  *nsgocore.Signal[string]
@@ -1481,6 +1483,9 @@ func (w *Workspace) OpenPreview(id string) {
 	w.SelectItem(items[idx].ID, false)
 	w.previewIndex.Set(idx)
 	w.previewZoom.Set(1.0)
+	if ctrl := w.previewController(); ctrl != nil {
+		ctrl.Reset()
+	}
 	w.previewOpen.Set(true)
 	w.RecordUsed(items[idx].ID)
 }
@@ -1509,8 +1514,31 @@ func (w *Workspace) JumpPreview(index int) {
 	it := w.ItemAt(index)
 	w.previewIndex.Set(index)
 	w.previewZoom.Set(1.0)
+	if ctrl := w.previewController(); ctrl != nil {
+		ctrl.Reset()
+	}
 	w.SelectItem(it.ID, false)
 	w.RecordUsed(it.ID)
+}
+
+func (w *Workspace) setPreviewController(ctrl *preview.Controller) {
+	w.mu.Lock()
+	w.previewCtrl = ctrl
+	w.mu.Unlock()
+}
+
+func (w *Workspace) clearPreviewController(ctrl *preview.Controller) {
+	w.mu.Lock()
+	if w.previewCtrl == ctrl {
+		w.previewCtrl = nil
+	}
+	w.mu.Unlock()
+}
+
+func (w *Workspace) previewController() *preview.Controller {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.previewCtrl
 }
 
 // MoveSelection moves selection horizontally/vertically across current items.
