@@ -1,5 +1,5 @@
-// Package applogic provides pure-Go desktop workspace logic shared across UI
-// frontends (NSGo desktop and legacy mygo) with zero GUI framework coupling.
+// Package applogic provides pure-Go desktop workspace logic for the NSGo
+// desktop frontend with zero GUI framework coupling.
 package applogic
 
 import "bowerbird/core"

@@ -28,7 +28,7 @@ func OfficialManifests() []Manifest {
 			Kind:         "preview",
 			Native:       "video",
 			Priority:     90,
-			Description:  "Native video playback rendered by mygo/ui with ffmpeg frame decoding and mygo audio output.",
+			Description:  "Native video playback rendered by NSGo with ffmpeg frame decoding and native audio output.",
 			Author:       "Bowerbird Team",
 			License:      "MIT",
 			Extensions:   []string{"mp4", "mov", "qt", "webm", "mkv", "avi", "m4v", "flv", "f4v", "mts", "m2ts", "m3u8", "m3u", "mpd", "ogv", "ogm", "3gp", "3g2", "wmv", "asf", "mpg", "mpeg", "m2v", "vob", "rmvb", "rm"},

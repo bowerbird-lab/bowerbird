@@ -182,7 +182,7 @@ func TestArchIngestDecoupled(t *testing.T) {
 	}
 }
 
-// TestArchNSAppNoLegacyMyGo enforces that the NSGo desktop shell does not import legacy mygo/internal/app.
+// TestArchNSAppNoLegacyMyGo enforces that the NSGo desktop shell does not reintroduce legacy mygo/internal/app imports.
 func TestArchNSAppNoLegacyMyGo(t *testing.T) {
 	forbidden := []string{
 		"bowerbird/internal/app",
