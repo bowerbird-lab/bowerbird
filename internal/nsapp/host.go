@@ -18,6 +18,7 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	"bowerbird/internal/plugin"
+	"bowerbird/pkg/ingest"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -206,7 +207,7 @@ func (h *Host) Start() {
 			return
 		}
 		go func() {
-			if _, err := h.svc.ImportFiles(paths); err != nil {
+			if _, err := IngestPathsWithPluginHost(h.svc, h.pluginHost, paths, ingest.RootDestination()); err != nil {
 				log.Printf("[NSGo] import open files error: %v", err)
 				return
 			}

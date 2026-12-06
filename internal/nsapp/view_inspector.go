@@ -15,6 +15,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	"bowerbird/pkg/ingest"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/drag"
@@ -61,7 +62,15 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 	}
 
 	iconPickerOpen := nsgocore.NewSignal(cx, false)
-	iconDragOver := nsgocore.NewSignal(cx, false)
+	iconDrop := appui.BindDropTarget(cx, nil, func(uris []string) {
+		paths := drag.ExtractDropPaths(uris)
+		imgPath := firstImagePath(paths)
+		if imgPath == "" {
+			ws.Toast(ui.ToastError, tr.T("inspector.iconUnsupported"))
+			return
+		}
+		saveLibraryIconFromPath(ws, tr, imgPath)
+	})
 	renaming := nsgocore.NewSignal(cx, false)
 	nameDraft := nsgocore.NewSignal(cx, lib.Name)
 
@@ -172,7 +181,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			Padding:      nsgocore.All(1),
 		},
 		StyleFunc: func() nsgocore.Style {
-			if iconDragOver.Get() {
+			if iconDrop.Highlighted() {
 				return nsgocore.Style{
 					BorderColor: colors.Accent(),
 					Background:  colors.Accent().Faded(0.12),
@@ -180,18 +189,9 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			}
 			return nsgocore.Style{BorderColor: nsgocore.Transparent}
 		},
-		OnFileDragEnter: func() { iconDragOver.Set(true) },
-		OnFileDragLeave: func() { iconDragOver.Set(false) },
-		OnFileDrop: func(uris []string) {
-			iconDragOver.Set(false)
-			paths := drag.ExtractDropPaths(uris)
-			imgPath := firstImagePath(paths)
-			if imgPath == "" {
-				ws.Toast(ui.ToastError, tr.T("inspector.iconUnsupported"))
-				return
-			}
-			saveLibraryIconFromPath(ws, tr, imgPath)
-		},
+		OnFileDragEnter: iconDrop.OnFileDragEnter,
+		OnFileDragLeave: iconDrop.OnFileDragLeave,
+		OnFileDrop:      iconDrop.OnFileDrop,
 		Children: []nsgocore.Node{
 			base.Popover{
 				TestID:       "inspector-library-icon",
@@ -653,6 +653,22 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	}
 
 	var heroDragStarted bool
+	pageTargetID := item.ID
+	if item.VariantOf != "" {
+		pageTargetID = item.VariantOf
+	}
+	pagesDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
+		CanDrop: func() bool { return !item.InTrash },
+		Destination: func() ingest.Destination {
+			if vp := ws.variantPrimary.Get(); vp != nil && vp.ID != "" {
+				return ingest.PagesDestination(vp.ID)
+			}
+			return ingest.PagesDestination(pageTargetID)
+		},
+		AfterCommit: func(core.CommitIngestResult) {
+			ws.LoadVariantGroup(pageTargetID)
+		},
+	})
 	children := []nsgocore.Node{
 		nsgocore.View{
 			TestID: "inspector-hero",
@@ -661,8 +677,17 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				CornerRadius: 10,
 				BorderCurve:  nsgocore.BorderCurveContinuous,
 				Overflow:     nsgocore.Hidden,
+				BorderWidth:  1.5,
 			},
-			StyleFunc: ui.Filled(colors.Inset),
+			StyleFunc: func() nsgocore.Style {
+				if pagesDrop.Highlighted() {
+					return nsgocore.Style{Background: colors.Inset(), BorderColor: colors.Accent()}
+				}
+				return nsgocore.Style{Background: colors.Inset(), BorderColor: nsgocore.Transparent}
+			},
+			OnFileDragEnter: pagesDrop.OnFileDragEnter,
+			OnFileDragLeave: pagesDrop.OnFileDragLeave,
+			OnFileDrop:      pagesDrop.OnFileDrop,
 			OnPan: func(ev nsgocore.PanEvent) {
 				if ev.Phase == nsgocore.GestureBegan {
 					heroDragStarted = true
@@ -830,7 +855,28 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				},
 			}))
 		}
-		children = append(children, variantNodes...)
+		children = append(children, nsgocore.View{
+			TestID: "inspector-pages-drop",
+			Style: nsgocore.Style{
+				Gap:          6,
+				CornerRadius: 8,
+				BorderWidth:  1,
+				Padding:      nsgocore.All(4),
+			},
+			StyleFunc: func() nsgocore.Style {
+				if pagesDrop.Highlighted() {
+					return nsgocore.Style{
+						Background:  colors.Accent().Faded(0.08),
+						BorderColor: colors.Accent(),
+					}
+				}
+				return nsgocore.Style{BorderColor: nsgocore.Transparent}
+			},
+			OnFileDragEnter: pagesDrop.OnFileDragEnter,
+			OnFileDragLeave: pagesDrop.OnFileDragLeave,
+			OnFileDrop:      pagesDrop.OnFileDrop,
+			Children:        variantNodes,
+		})
 	}
 
 	// Historical versions section

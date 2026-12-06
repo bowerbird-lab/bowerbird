@@ -7,7 +7,6 @@ import (
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
 
-	"github.com/owocc/bowerbird/drag"
 	"github.com/owocc/bowerbird/shared/icons"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -49,16 +48,16 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 	})
 
 	return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+		contentDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
+			Destination:        ws.CurrentDropDestination,
+			IgnoreInternalSelf: true,
+		})
 		contentPane := nsgocore.View{
-			Style: ui.FillRest,
-			OnFileDrop: func(uris []string) {
-				if ids := ws.TakeInternalItemDrag(); len(ids) > 0 {
-					return
-				}
-				if paths := drag.ExtractDropPaths(uris); len(paths) > 0 {
-					ws.ImportPaths(paths)
-				}
-			},
+			TestID:          "workspace-content",
+			Style:           ui.FillRest,
+			OnFileDragEnter: contentDrop.OnFileDragEnter,
+			OnFileDragLeave: contentDrop.OnFileDragLeave,
+			OnFileDrop:      contentDrop.OnFileDrop,
 			Children: []nsgocore.Node{
 				renderFilterBar(cx, host, ws),
 				nsgocore.View{

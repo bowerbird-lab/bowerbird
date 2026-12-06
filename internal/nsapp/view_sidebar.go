@@ -9,10 +9,10 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
-	appui "bowerbird/pkg/ui"
 	"bowerbird/pkg/applogic"
+	"bowerbird/pkg/ingest"
+	appui "bowerbird/pkg/ui"
 
-	"github.com/owocc/bowerbird/drag"
 	"github.com/owocc/bowerbird/shared/icons"
 	"github.com/owocc/bowerbird/shared/uikit"
 
@@ -532,7 +532,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 }
 
 func renderSmartNavSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
-	itemRow := func(navID, testID, label string, icon func() *nsgocore.SVG, countFn func() int) nsgocore.Node {
+	itemRow := func(navID, testID, label string, icon func() *nsgocore.SVG, countFn func() int, drop ...appui.DropBinding) nsgocore.Node {
 		return appui.SidebarNavButton(
 			cx,
 			testID,
@@ -541,8 +541,15 @@ func renderSmartNavSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) n
 			func() bool { return ws.nav.Get() == navID },
 			countFn,
 			func() { ws.Navigate(navID, "") },
+			drop...,
 		)
 	}
+	allDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
+		Destination: func() ingest.Destination { return ingest.RootDestination() },
+	})
+	trashDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
+		Destination: func() ingest.Destination { return ingest.TrashDestination() },
+	})
 
 	return nsgocore.View{
 		Style: nsgocore.Style{Gap: 2},
@@ -552,7 +559,7 @@ func renderSmartNavSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) n
 					return st.Total
 				}
 				return 0
-			}),
+			}, allDrop),
 			itemRow(NavRecent, "nav-recent", tr.T("sidebar.recent"), icons.Clock, ws.recentCount.Get),
 			itemRow(NavUntagged, "nav-untagged", tr.T("sidebar.untagged"), icons.Inbox, func() int {
 				if st := ws.stats.Get(); st != nil {
@@ -567,7 +574,7 @@ func renderSmartNavSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) n
 				return 0
 			}),
 			itemRow(NavTags, "nav-tags", tr.T("sidebar.tags"), icons.Tag, func() int { return len(ws.tags.Get()) }),
-			itemRow(NavTrash, "nav-trash", tr.T("sidebar.trash"), icons.Trash, ws.trashCount.Get),
+			itemRow(NavTrash, "nav-trash", tr.T("sidebar.trash"), icons.Trash, ws.trashCount.Get, trashDrop),
 		},
 	}
 }
@@ -745,7 +752,11 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 					hasChildren := len(children) > 0
 					isExpanded := expanded[folder.ID]
 					indent := nsgocore.Points(depth * 14)
-					fileDropOver := nsgocore.NewSignal(cx, false)
+					folderDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
+						Destination: func() ingest.Destination {
+							return ingest.FolderDestination(folder.ID)
+						},
+					})
 
 					var disclosure nsgocore.Node = nsgocore.View{Style: nsgocore.Style{Width: nsgocore.Pt(18)}}
 					if hasChildren {
@@ -807,7 +818,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 							Gap:          2,
 						},
 						StyleFunc: func() nsgocore.Style {
-							if fileDropOver.Get() {
+							if folderDrop.Highlighted() {
 								return nsgocore.Style{Background: colors.Accent().Faded(0.16)}
 							}
 							dID := dragFolderID.Get()
@@ -835,18 +846,9 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 								hoverFolderZone.Set(classifyFolderDropZone(float32(ev.Position.Y)))
 							}
 						},
-						OnFileDragEnter: func() { fileDropOver.Set(true) },
-						OnFileDragLeave: func() { fileDropOver.Set(false) },
-						OnFileDrop: func(uris []string) {
-							fileDropOver.Set(false)
-							if ids := ws.TakeInternalItemDrag(); len(ids) > 0 {
-								ws.MoveItemsToFolder(ids, folder.ID)
-								return
-							}
-							if paths := drag.ExtractDropPaths(uris); len(paths) > 0 {
-								ws.ImportPathsToFolder(paths, folder.ID)
-							}
-						},
+						OnFileDragEnter: folderDrop.OnFileDragEnter,
+						OnFileDragLeave: folderDrop.OnFileDragLeave,
+						OnFileDrop:      folderDrop.OnFileDrop,
 						OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 							ws.PopupMenu(folderContextMenu(ws, tr, folder), ev.PagePosition)
 						},
