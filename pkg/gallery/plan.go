@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	widthDebounce      = 48 * time.Millisecond
+	widthDebounce      = 80 * time.Millisecond
 	scrollCoalesceWait = 32 * time.Millisecond
 	defaultViewportH   = 760.0
 	minOverscan        = 420.0
@@ -108,8 +108,10 @@ type crossZoomGhost struct {
 	slots         []crossZoomGhostSlot
 	totalH        float32
 	offsetY       float64
+	originXPct    float32
 	oldOriginY    float64
 	newOriginY    float64
+	oldStartScale float64
 	oldEndScale   float64
 	newStartScale float64
 }
@@ -117,7 +119,7 @@ type crossZoomGhost struct {
 func buildCrossZoomGhost(
 	prev planState,
 	prevScrollY, nextScrollY, vpH, focusY, canvasHeaderH float64,
-	scaleRatio float64,
+	scaleRatio, oldStartScale float64,
 	imagePathAt func(int) string,
 ) *crossZoomGhost {
 	if scaleRatio <= 0 || len(prev.plan.Slots) == 0 {
@@ -153,24 +155,34 @@ func buildCrossZoomGhost(
 	}
 
 	var oldEndScale, newStartScale float64
-	switch {
-	case math.Abs(scaleRatio-1.0) < 0.02:
-		oldEndScale = 1.0
+	originXPct := float32(50)
+	if oldStartScale > 0 && math.Abs(oldStartScale-1.0) >= 0.01 {
+		oldEndScale = oldStartScale
 		newStartScale = 1.0
-	case scaleRatio < 1.0:
-		oldEndScale = clampFloat(scaleRatio, 0.55, 0.85, 0.72)
-		newStartScale = clampFloat(1.0/oldEndScale, 1.15, 1.55, 1.35)
-	default:
-		oldEndScale = clampFloat(scaleRatio, 1.18, 1.65, 1.38)
-		newStartScale = clampFloat(1.0/oldEndScale, 0.60, 0.86, 0.72)
+		originXPct = 0
+	} else {
+		oldStartScale = 1.0
+		switch {
+		case math.Abs(scaleRatio-1.0) < 0.02:
+			oldEndScale = 1.0
+			newStartScale = 1.0
+		case scaleRatio < 1.0:
+			oldEndScale = clampFloat(scaleRatio, 0.55, 0.85, 0.72)
+			newStartScale = clampFloat(1.0/oldEndScale, 1.15, 1.55, 1.35)
+		default:
+			oldEndScale = clampFloat(scaleRatio, 1.18, 1.65, 1.38)
+			newStartScale = clampFloat(1.0/oldEndScale, 0.60, 0.86, 0.72)
+		}
 	}
 
 	return &crossZoomGhost{
 		slots:         slots,
 		totalH:        prev.padY*2 + prev.plan.TotalHeight,
 		offsetY:       nextScrollY - prevScrollY,
+		originXPct:    originXPct,
 		oldOriginY:    max(0.0, prevScrollY+focusY-canvasHeaderH),
 		newOriginY:    max(0.0, nextScrollY+focusY-canvasHeaderH),
+		oldStartScale: oldStartScale,
 		oldEndScale:   oldEndScale,
 		newStartScale: newStartScale,
 	}

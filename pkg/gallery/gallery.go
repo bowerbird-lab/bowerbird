@@ -133,6 +133,8 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	crossZoomPhase := nsgocore.NewSignal(cx, crossZoomIdle)
 	pinchLiveScale := nsgocore.NewSignal(cx, 1.0)
 	pinchSnapBack := nsgocore.NewSignal(cx, false)
+	liveWidthScale := nsgocore.NewSignal(cx, 1.0)
+	settledWidthScale := 1.0
 
 	var scrollY float64
 	var maxScrollY float64
@@ -275,8 +277,13 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		}
 
 		if crossZoomRatio > 0 && transitionsEnabled && !spec.SyncMode {
+			oldStart := 1.0
+			if justifiedWidthChanged && settledWidthScale != 1.0 {
+				oldStart = settledWidthScale
+			}
+			settledWidthScale = 1.0
 			cancelCrossZoom()
-			if ghost := buildCrossZoomGhost(prevPlan, prevScrollY, scrollY, vpH, focusY, canvasHeaderHSig.Get(), crossZoomRatio, spec.ImagePathAt); ghost != nil {
+			if ghost := buildCrossZoomGhost(prevPlan, prevScrollY, scrollY, vpH, focusY, canvasHeaderHSig.Get(), crossZoomRatio, oldStart, spec.ImagePathAt); ghost != nil {
 				gen := crossZoomGen
 				crossZoomGhost.Set(ghost)
 				crossZoomPhase.Set(crossZoomStart)
@@ -555,6 +562,13 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 										Properties: nsgocore.TransitionTransform | nsgocore.TransitionOpacity,
 									}
 								}
+							} else if ws := liveWidthScale.Get(); ws != 1.0 {
+								originY := max(0.0, scrollY-canvasHeaderHSig.Get())
+								st.Transform = nsgocore.Transform{Scale: float32(ws)}
+								st.TransformOrigin = nsgocore.ObjectPosition{
+									X: nsgocore.PositionAxis{Offset: nsgocore.Pct(0)},
+									Y: nsgocore.PositionAxis{Offset: nsgocore.Pt(nsgocore.Points(originY))},
+								}
 							} else if scale := pinchLiveScale.Get(); scale != 1.0 || pinchSnapBack.Get() {
 								originY := max(0.0, scrollY+pinchFocusY-headerH-canvasHeaderHSig.Get())
 								st.Transform = nsgocore.Transform{Scale: float32(scale)}
@@ -626,7 +640,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 											Width:    nsgocore.Pct(100),
 											Height:   nsgocore.Pt(nsgocore.Points(ghost.totalH)),
 											TransformOrigin: nsgocore.ObjectPosition{
-												X: nsgocore.PositionAxis{Offset: nsgocore.Pct(50)},
+												X: nsgocore.PositionAxis{Offset: nsgocore.Pct(ghost.originXPct)},
 												Y: nsgocore.PositionAxis{Offset: nsgocore.Pt(nsgocore.Points(ghost.oldOriginY))},
 											},
 										}
@@ -640,7 +654,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 											}
 										} else {
 											st.Opacity = nsgocore.Alpha(1)
-											st.Transform = nsgocore.Transform{Scale: 1}
+											st.Transform = nsgocore.Transform{Scale: float32(ghost.oldStartScale)}
 										}
 										return st
 									},
@@ -729,6 +743,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 					widthTimer.Stop()
 					widthTimer = nil
 				}
+				if liveWidthScale.Get() != 1.0 {
+					liveWidthScale.Set(1.0)
+				}
 				return
 			}
 			if spec.SyncMode || layoutPrefsMemo.Get().layoutMode == ModeGrid {
@@ -736,8 +753,14 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 					widthTimer.Stop()
 					widthTimer = nil
 				}
+				if liveWidthScale.Get() != 1.0 {
+					liveWidthScale.Set(1.0)
+				}
 				containerWidth.Set(w)
 				return
+			}
+			if cw := float64(containerWidth.Get()); cw > 0 {
+				liveWidthScale.Set(float64(w) / cw)
 			}
 			pendingWidth = w
 			if widthTimer != nil {
@@ -746,6 +769,8 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			widthTimer = time.AfterFunc(widthDebounce, func() {
 				spec.PostUI(func() {
 					if !disposed && pendingWidth > 0 && math.Abs(float64(pendingWidth-containerWidth.Get())) >= 1 {
+						settledWidthScale = liveWidthScale.Get()
+						liveWidthScale.Set(1.0)
 						containerWidth.Set(pendingWidth)
 					}
 				})
