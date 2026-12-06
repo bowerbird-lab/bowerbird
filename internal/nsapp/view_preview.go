@@ -17,12 +17,12 @@ import (
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
 	"bowerbird/internal/plugin"
+	"github.com/owocc/bowerbird/shared/icons"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/audio"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -52,7 +52,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 				items := ws.items.Get()
 				idx := ws.previewIndex.Get()
 				if len(items) == 0 || idx < 0 || idx >= len(items) {
-					return uikit.EmptyState(cx, lucide.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), func() { ws.previewOpen.Set(false) }, "preview-empty")
+					return uikit.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), func() { ws.previewOpen.Set(false) }, "preview-empty")
 				}
 
 				cur := hydratePreviewItem(ws, idx)
@@ -155,14 +155,14 @@ func previewSupportsZoom(host *Host, item core.Item, kind string) bool {
 func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, item core.Item, idx, total int, kind string) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	actions := []nsgocore.Node{
-		appui.GhostIconButton("preview-prev", lucide.ChevronLeft, tr.T("preview.previous"), 0, func() { ws.StepPreview(-1) }),
+		appui.GhostIconButton("preview-prev", icons.ChevronLeft, tr.T("preview.previous"), 0, func() { ws.StepPreview(-1) }),
 		ui.Text(fmt.Sprintf("%d / %d", idx+1, total), 12, ui.Medium, colors.Muted),
-		appui.GhostIconButton("preview-next", lucide.ChevronRight, tr.T("preview.next"), 0, func() { ws.StepPreview(1) }),
+		appui.GhostIconButton("preview-next", icons.ChevronRight, tr.T("preview.next"), 0, func() { ws.StepPreview(1) }),
 	}
 
 	if previewSupportsZoom(host, item, kind) {
 		actions = append(actions,
-			appui.GhostIconButton("preview-zoom-out", lucide.ZoomOut, tr.T("workspace.zoomOut"), 0, func() {
+			appui.GhostIconButton("preview-zoom-out", icons.ZoomOut, tr.T("workspace.zoomOut"), 0, func() {
 				z := ws.previewZoom.Get() - 0.25
 				if z < 0.25 {
 					z = 0.25
@@ -177,7 +177,7 @@ func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 				Size:     ui.SizeSmall,
 				OnPress:  func() { ws.previewZoom.Set(1.0) },
 			}),
-			appui.GhostIconButton("preview-zoom-in", lucide.ZoomIn, tr.T("workspace.zoomIn"), 0, func() {
+			appui.GhostIconButton("preview-zoom-in", icons.ZoomIn, tr.T("workspace.zoomIn"), 0, func() {
 				z := ws.previewZoom.Get() + 0.25
 				if z > 4.0 {
 					z = 4.0
@@ -188,14 +188,14 @@ func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 	}
 
 	if desktop.CanQuickLook(cx) && item.FilePath != "" {
-		actions = append(actions, appui.GhostIconButton("preview-quicklook", lucide.Eye, "Quick Look", 0, func() {
+		actions = append(actions, appui.GhostIconButton("preview-quicklook", icons.Eye, "Quick Look", 0, func() {
 			desktop.QuickLook(cx, []string{item.FilePath}, 0)
 		}))
 	}
 
 	actions = append(actions,
-		appui.GhostIconButton("preview-open-external", lucide.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), 0, func() { _ = ws.svc.OpenWithDefaultApp(item.ID) }),
-		appui.GhostIconButton("preview-close", lucide.X, tr.T("common.close"), 0, func() { ws.previewOpen.Set(false) }),
+		appui.GhostIconButton("preview-open-external", icons.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), 0, func() { _ = ws.svc.OpenWithDefaultApp(item.ID) }),
+		appui.GhostIconButton("preview-close", icons.X, tr.T("common.close"), 0, func() { ws.previewOpen.Set(false) }),
 	)
 
 	title := item.Name
@@ -248,7 +248,7 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace, curId
 				Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
 			}
 		} else {
-			content = ui.Icon(lucide.File, 16, colors.Muted)
+			content = ui.Icon(icons.File, 16, colors.Muted)
 		}
 		isCurrent := index == curIdx
 		thumbs = append(thumbs, nsgocore.View{
@@ -426,7 +426,7 @@ func renderFallbackPreviewState(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bund
 	if detail != "" {
 		sub = detail
 	}
-	return uikit.EmptyState(cx, lucide.FileText, item.Name, sub, tr.T("contextMenu.openWithDefaultApp"), func() {
+	return uikit.EmptyState(cx, icons.FileText, item.Name, sub, tr.T("contextMenu.openWithDefaultApp"), func() {
 		_ = ws.svc.OpenWithDefaultApp(item.ID)
 	}, "preview-file-fallback")
 }
@@ -813,7 +813,7 @@ func renderAudioPreview(cx *nsgocore.Scope, tr *i18n.Bundle, item core.Item, pat
 			nsgocore.View{
 				Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 10},
 				Children: []nsgocore.Node{
-					ui.Icon(lucide.Music, 24, colors.Accent),
+					ui.Icon(icons.Music, 24, colors.Accent),
 					nsgocore.View{
 						Style: nsgocore.Style{Gap: 2},
 						Children: []nsgocore.Node{

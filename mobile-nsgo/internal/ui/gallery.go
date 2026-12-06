@@ -7,7 +7,6 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 
 	appstate "github.com/owocc/bowerbird/mobile-nsgo/internal/app"
@@ -16,6 +15,7 @@ import (
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/storage"
 	apptheme "github.com/owocc/bowerbird/mobile-nsgo/internal/theme"
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/transport"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 const maxAnimatedGIFBytes = 8 << 20 // 8 MiB
@@ -64,7 +64,7 @@ func (a *App) galleryPageFor(cx *core.Scope, frame *folderFrame) core.Node {
 		leadingBtn = mobileIconButton(cx, mobileIconBtnSpec{
 			TestID:  "gallery.drawer",
 			Label:   "菜单",
-			Icon:    lucide.Menu,
+			Icon:    icons.Menu,
 			Variant: mobileIconSurface,
 			OnPress: func() {
 				a.setDrawerOpen(cx, !a.drawerOpen.Get())
@@ -74,7 +74,7 @@ func (a *App) galleryPageFor(cx *core.Scope, frame *folderFrame) core.Node {
 		leadingBtn = mobileIconButton(cx, mobileIconBtnSpec{
 			TestID:  "gallery.back",
 			Label:   "返回",
-			Icon:    lucide.ChevronLeft,
+			Icon:    icons.ChevronLeft,
 			Variant: mobileIconSurface,
 			OnPress: func() {
 				a.popFolder()
@@ -183,7 +183,7 @@ func (a *App) galleryPageFor(cx *core.Scope, frame *folderFrame) core.Node {
 											AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 										},
 										OnPress:  func(core.PressEvent) { a.openSearchPage() },
-										Children: []core.Node{nsui.Icon(lucide.Search, 20, colors.Text)},
+										Children: []core.Node{nsui.Icon(icons.Search, 20, colors.Text)},
 									},
 									core.View{
 										TestID: "gallery.more",
@@ -193,7 +193,7 @@ func (a *App) galleryPageFor(cx *core.Scope, frame *folderFrame) core.Node {
 										},
 										OnPress: func(core.PressEvent) { a.menuOpen.Set(true) },
 										Children: []core.Node{
-											nsui.Icon(lucide.Ellipsis, 20, colors.Text),
+											nsui.Icon(icons.Ellipsis, 20, colors.Text),
 											core.Show{
 												When: func() bool {
 													a.rev.Get()
@@ -336,7 +336,7 @@ func (a *App) galleryPageFor(cx *core.Scope, frame *folderFrame) core.Node {
 					}
 				},
 				OnPress:  func(core.PressEvent) { a.pickAndUpload(cx) },
-				Children: []core.Node{nsui.Icon(lucide.ImagePlus, 22, colors.OnAccent)},
+				Children: []core.Node{nsui.Icon(icons.ImagePlus, 22, colors.OnAccent)},
 			}
 		},
 	}
@@ -889,8 +889,8 @@ func (a *App) galleryListRowFor(cx *core.Scope, isSearch bool, row core.ListRow,
 			Children: []core.Node{
 				core.Show{
 					When: func() bool { r, _ := rowAt(); return r.Collapsed },
-					Then: func(cx *core.Scope) core.Node { return nsui.Icon(lucide.ChevronRight, 14, colors.Muted) },
-					Else: func(cx *core.Scope) core.Node { return nsui.Icon(lucide.ChevronDown, 14, colors.Muted) },
+					Then: func(cx *core.Scope) core.Node { return nsui.Icon(icons.ChevronRight, 14, colors.Muted) },
+					Else: func(cx *core.Scope) core.Node { return nsui.Icon(icons.ChevronDown, 14, colors.Muted) },
 				},
 				core.Text{ContentFunc: func() string {
 					r, _ := rowAt()
@@ -993,7 +993,7 @@ func (a *App) folderCardTile(cx *core.Scope, folderAt func() (model.Folder, bool
 							case 0:
 								previewBody = core.View{
 									Style:    core.Style{Width: core.Pct(100), Height: core.Pct(100), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-									Children: []core.Node{nsui.Icon(lucide.Folder, 24, colors.Accent)},
+									Children: []core.Node{nsui.Icon(icons.Folder, 24, colors.Accent)},
 								}
 							case 1:
 								previewBody = core.Image{
@@ -1014,7 +1014,7 @@ func (a *App) folderCardTile(cx *core.Scope, folderAt func() (model.Folder, bool
 										StyleFunc: func() core.Style {
 											return core.Style{FlexGrow: 1, FlexShrink: 1, Height: core.Pct(100), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Background: colors.Hover()}
 										},
-										Children: []core.Node{nsui.Icon(lucide.Folder, 12, colors.Faint)},
+										Children: []core.Node{nsui.Icon(icons.Folder, 12, colors.Faint)},
 									}
 								}
 								previewBody = core.View{
@@ -1038,7 +1038,7 @@ func (a *App) folderCardTile(cx *core.Scope, folderAt func() (model.Folder, bool
 						core.View{
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4, Height: core.Pt(18)},
 							Children: []core.Node{
-								nsui.Icon(lucide.Folder, 12, colors.Muted),
+								nsui.Icon(icons.Folder, 12, colors.Muted),
 								core.Text{
 									ContentFunc: func() string {
 										if f, ok := folderAt(); ok {
@@ -1152,7 +1152,7 @@ func (a *App) slotTile(cx *core.Scope, slotAt func() (TileSlot, bool), from stri
 										Padding: core.Symmetric(2, 5), CornerRadius: 4, Background: colors.AccentFill(),
 									},
 									Children: []core.Node{
-										nsui.Icon(lucide.Layers, 10, colors.OnAccent),
+										nsui.Icon(icons.Layers, 10, colors.OnAccent),
 										core.Text{Content: itoa(slot.Item.PageCount()),
 											Style: core.Style{FontSize: 10, LineHeight: 13, Color: colors.OnAccent()}},
 									},
@@ -1164,7 +1164,7 @@ func (a *App) slotTile(cx *core.Scope, slotAt func() (TileSlot, bool), from stri
 									Position: core.Absolute, Left: core.Pt(5), Top: core.Pt(5),
 									Padding: core.Symmetric(2, 5), CornerRadius: 4, Background: themeRole(cx, "badge"),
 								},
-								Children: []core.Node{nsui.Icon(lucide.Layers, 10, func() core.Color { return themeRole(cx, "onBadge") })},
+								Children: []core.Node{nsui.Icon(icons.Layers, 10, func() core.Color { return themeRole(cx, "onBadge") })},
 							}
 						}},
 						core.Show{When: func() bool { return badgeText() != "" }, Then: func(cx *core.Scope) core.Node {
@@ -1191,7 +1191,7 @@ func (a *App) slotTile(cx *core.Scope, slotAt func() (TileSlot, bool), from stri
 									core.View{
 										Style: core.Style{Width: core.Pt(20), Height: core.Pt(20), CornerRadius: 10,
 											Background: colors.AccentFill(), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-										Children: []core.Node{nsui.Icon(lucide.Check, 13, colors.OnAccent)},
+										Children: []core.Node{nsui.Icon(icons.Check, 13, colors.OnAccent)},
 									},
 								},
 							}
@@ -1508,7 +1508,7 @@ func (a *App) batchFolderDialog(cx *core.Scope) core.Node {
 							a.runBatchAddFolder(cx, folder)
 						},
 						Children: []core.Node{
-							core.Icon{SVG: lucide.Folder(), Style: core.Style{FontSize: 16, Color: colors.Muted()}},
+							core.Icon{SVG: icons.Folder(), Style: core.Style{FontSize: 16, Color: colors.Muted()}},
 							core.Text{Content: folder.Name, Style: nsui.TypeBody.Merge(core.Style{Color: colors.Text(), FlexGrow: 1})},
 							core.Text{Content: itoa(folder.ItemCount), Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Muted()})},
 						},

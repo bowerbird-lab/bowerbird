@@ -13,11 +13,11 @@ import (
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/drag"
+	"github.com/owocc/bowerbird/shared/icons"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -190,7 +190,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 	emptyView := langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 		return uikit.EmptyState(
 			cx,
-			lucide.Image,
+			icons.Image,
 			tr.T("gallery.empty"),
 			tr.T("gallery.emptyHint"),
 			tr.T("contextMenu.importLocalFiles"),
@@ -694,7 +694,7 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 				CornerRadius: 4,
 			},
 			StyleFunc: ui.Filled(colors.Inset),
-			Children:  []nsgocore.Node{ui.Icon(lucide.Layers, 10, colors.Muted)},
+			Children:  []nsgocore.Node{ui.Icon(icons.Layers, 10, colors.Muted)},
 		})
 	}
 
@@ -702,7 +702,7 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 		rowChildren = append(rowChildren, nsgocore.View{
 			Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 2},
 			Children: []nsgocore.Node{
-				ui.Icon(lucide.Star, 11, colors.Warn),
+				ui.Icon(icons.Star, 11, colors.Warn),
 				ui.Text(fmt.Sprintf("%d", item.Rating), 11, ui.Semibold, colors.Warn),
 			},
 		})
@@ -840,7 +840,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 					JustifyContent: nsgocore.JustifyCenter,
 				},
 				StyleFunc: ui.Filled(colors.Inset),
-				Children:  []nsgocore.Node{ui.Icon(lucide.Folder, 18, colors.Accent)},
+				Children:  []nsgocore.Node{ui.Icon(icons.Folder, 18, colors.Accent)},
 			}
 			if len(pv.Items) > 0 {
 				if p := ItemImagePath(pv.Items[0]); p != "" {
@@ -972,7 +972,7 @@ func renderGalleryTile(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.B
 			},
 			StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Text().Faded(0.65)} },
 			Children: []nsgocore.Node{
-				ui.Icon(lucide.Star, 10, colors.Warn),
+				ui.Icon(icons.Star, 10, colors.Warn),
 				ui.Text(fmt.Sprintf("%d", item.Rating), 10, ui.Semibold, colors.Background),
 			},
 		})

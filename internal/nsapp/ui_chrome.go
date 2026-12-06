@@ -4,9 +4,10 @@ import (
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
 
+	"github.com/owocc/bowerbird/shared/icons"
+
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -108,10 +109,20 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 	if spec.InsetUI {
 		variant = ui.SidebarShellInset
 	}
+	header := append([]nsgocore.Node{
+		ui.IconButton{
+			TestID:   "sidebar-toggle",
+			Icon:     icons.SidebarOutline,
+			Label:    spec.ToggleLabel,
+			Size:     32,
+			IconSize: 16.25,
+			OnPress:  func() { ws.SavePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen }) },
+		},
+	}, spec.Header...)
 	actions := append([]nsgocore.Node(nil), spec.Actions...)
 	if len(spec.Right) > 0 {
 		actions = append(actions, ui.IconButton{
-			Icon:     lucide.PanelRight,
+			Icon:     icons.PanelRight,
 			Label:    spec.RightLabel,
 			Size:     32,
 			IconSize: 16.25,
@@ -123,12 +134,10 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 		Variant:       variant,
 		Sidebar:       spec.Sidebar,
 		SidebarFooter: spec.SidebarFooter,
-		Header:        spec.Header,
+		Header:        header,
 		Actions:       actions,
 		Content:       spec.Content,
 		Open:          func() bool { return ws.prefs.Get().SidebarOpen },
-		OnOpenChange:  func(open bool) { ws.SavePrefs(func(p *Prefs) { p.SidebarOpen = open }) },
-		ToggleLabel:   spec.ToggleLabel,
 		Width:         func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
 		OnWidthChange: func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.SidebarWidth = float64(w) }) },
 		DefaultWidth:  defaultSidebarW,

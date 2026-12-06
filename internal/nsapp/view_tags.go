@@ -8,11 +8,11 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -95,7 +95,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 								}),
 								appui.SmallButton(alphaVariant, "tags-sort-alpha", tr.T("tags.alpha"), nil, func() { sortModeSig.Set("alpha") }),
 								appui.SmallButton(countVariant, "tags-sort-count", tr.T("tags.count"), nil, func() { sortModeSig.Set("count") }),
-								appui.SmallButton(ui.ButtonPrimary, "tags-new-btn", tr.T("tags.new"), lucide.Plus, func() {
+								appui.SmallButton(ui.ButtonPrimary, "tags-new-btn", tr.T("tags.new"), icons.Plus, func() {
 									ws.tagNameDraft.Set("")
 									ws.createTagOpen.Set(true)
 								}),
@@ -120,7 +120,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 				Empty: langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 					return uikit.EmptyState(
 						cx,
-						lucide.Tag,
+						icons.Tag,
 						tr.T("tags.empty"),
 						tr.T("tags.emptyHint"),
 						tr.T("tags.new"),
@@ -179,7 +179,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 								nsgocore.View{
 									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8, FlexGrow: 1, FlexShrink: 1},
 									Children: []nsgocore.Node{
-										ui.Icon(lucide.Tag, 14, colors.Accent),
+										ui.Icon(icons.Tag, 14, colors.Accent),
 										ui.Text(tag.Name, 13, ui.Medium, colors.Text),
 										appui.Badge(fmt.Sprintf("%d", tag.ItemCount), ui.BadgeNeutral),
 									},
@@ -188,7 +188,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
 									Children: []nsgocore.Node{
 										appui.SmallButton(ui.ButtonGhost, "tag-open-"+tag.Name, tr.T("tags.open"), nil, func() { ws.OpenTagFilter(tag.Name) }),
-										appui.GhostIconButton("tag-delete-"+tag.Name, lucide.Trash, tr.T("tags.deleteTag"), 24, deleteTag),
+										appui.GhostIconButton("tag-delete-"+tag.Name, icons.Trash, tr.T("tags.deleteTag"), 24, deleteTag),
 									},
 								},
 							},

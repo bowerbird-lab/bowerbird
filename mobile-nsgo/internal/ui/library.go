@@ -3,10 +3,10 @@ package ui
 import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/storage"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 func (a *App) menuDialog(cx *core.Scope) core.Node {
@@ -86,41 +86,41 @@ func (a *App) menuDialog(cx *core.Scope) core.Node {
 				}
 
 				items := []core.Node{
-					row(lucide.RefreshCw, "刷新", "", false, func() {
+					row(icons.RefreshCw, "刷新", "", false, func() {
 						a.menuOpen.Set(false)
 						a.refreshGalleryView(cx, true)
 					}),
 				}
 				if a.sidebarView != SidebarTrash && a.sidebarView != SidebarHistory {
-					items = append(items, row(lucide.SlidersHorizontal, "筛选", filterBadge, false, func() {
+					items = append(items, row(icons.SlidersHorizontal, "筛选", filterBadge, false, func() {
 						a.menuOpen.Set(false)
 						a.openFilterSheet("gallery")
 					}))
 				}
 				items = append(items,
-					row(lucide.Clock, "历史保存", historySaveBadge, false, func() {
+					row(icons.Clock, "历史保存", historySaveBadge, false, func() {
 						a.menuOpen.Set(false)
 						a.inboxBackScreen = screenGallery
 						a.screen.Set(screenInbox)
 						a.loadSaveHistoryItems(cx)
 					}),
-					row(lucide.ArrowLeftRight, "切换资源库", a.libraryName(), false, func() {
+					row(icons.ArrowLeftRight, "切换资源库", a.libraryName(), false, func() {
 						a.menuOpen.Set(false)
 						a.openLibraries(cx)
 					}),
 					colRow,
 				)
 				if a.sidebarView == SidebarTrash && len(a.gallery.Snapshot().Items) > 0 {
-					items = append(items, row(lucide.Trash, "清空废纸篓", "", true, func() {
+					items = append(items, row(icons.Trash, "清空废纸篓", "", true, func() {
 						a.menuOpen.Set(false)
 						a.emptyTrashOpen.Set(true)
 					}))
 				}
-				items = append(items, row(lucide.Settings, "设置", "", false, func() {
+				items = append(items, row(icons.Settings, "设置", "", false, func() {
 					a.menuOpen.Set(false)
 					a.openSettings(screenGallery)
 				}))
-				items = append(items, row(lucide.LogOut, "断开连接", "", true, func() {
+				items = append(items, row(icons.LogOut, "断开连接", "", true, func() {
 					a.menuOpen.Set(false)
 					a.confirmDisc.Set(true)
 				}))

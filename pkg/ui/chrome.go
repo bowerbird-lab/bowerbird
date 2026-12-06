@@ -3,8 +3,8 @@ package ui
 import (
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 // GlassCapsuleGroup wraps compact toolbar action clusters and switches to
@@ -294,7 +294,7 @@ func FolderPickerPopover(cx *nsgocore.Scope, glass func() bool, spec FolderPicke
 		o := opt
 		rows = append(rows, Button(ButtonSpec{
 			Text:       o.Name,
-			Icon:       lucide.Folder,
+			Icon:       icons.Folder,
 			Variant:    nsui.ButtonGhost,
 			Size:       nsui.SizeSmall,
 			FullWidth:  true,
@@ -312,7 +312,7 @@ func FolderPickerPopover(cx *nsgocore.Scope, glass func() bool, spec FolderPicke
 		Trigger: Button(ButtonSpec{
 			TestID:     spec.TriggerTestID,
 			Text:       spec.TriggerText,
-			Icon:       lucide.FolderPlus,
+			Icon:       icons.FolderPlus,
 			Variant:    nsui.ButtonOutline,
 			Size:       spec.TriggerSize,
 			FullWidth:  true,

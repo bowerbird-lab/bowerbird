@@ -12,11 +12,11 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/model"
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/transport"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 func (a *App) openDetail(cx *core.Scope, flatIndex int, from string, src core.Bounds) {
@@ -1003,7 +1003,7 @@ func (a *App) detailPage(cx *core.Scope) core.Node {
 					},
 					Children: []core.Node{
 						mobileIconButton(cx, mobileIconBtnSpec{
-							TestID: "detail.back", Label: "返回", Icon: lucide.ArrowLeft,
+							TestID: "detail.back", Label: "返回", Icon: icons.ArrowLeft,
 							Variant: mobileIconGhost, Tint: onPreview,
 							OnPress: func() { a.backFromDetail() },
 						}),
@@ -1020,7 +1020,7 @@ func (a *App) detailPage(cx *core.Scope) core.Node {
 								Style: nsui.TypeCaption.Merge(core.Style{Color: onPreviewMuted()})},
 						}},
 						mobileIconButton(cx, mobileIconBtnSpec{
-							TestID: "detail.meta", Label: "信息", Icon: lucide.Info, IconSize: 19,
+							TestID: "detail.meta", Label: "信息", Icon: icons.Info, IconSize: 19,
 							Variant: mobileIconGhost, Tint: onPreview,
 							OnPress: func() {
 								a.ensureItemDetail(cx, item.ID)
@@ -1028,22 +1028,22 @@ func (a *App) detailPage(cx *core.Scope) core.Node {
 							},
 						}),
 						mobileIconButton(cx, mobileIconBtnSpec{
-							TestID: "detail.copy", Label: "复制", Icon: lucide.Copy, IconSize: 19,
+							TestID: "detail.copy", Label: "复制", Icon: icons.Copy, IconSize: 19,
 							Variant: mobileIconGhost, Tint: onPreview,
 							OnPress: func() { a.copyItemContent(cx, item) },
 						}),
 						mobileIconButton(cx, mobileIconBtnSpec{
-							TestID: "detail.download", Label: "下载", Icon: lucide.Download, IconSize: 19,
+							TestID: "detail.download", Label: "下载", Icon: icons.Download, IconSize: 19,
 							Variant: mobileIconGhost, Tint: onPreview,
 							OnPress: func() { a.exportItem(cx, item, false) },
 						}),
 						mobileIconButton(cx, mobileIconBtnSpec{
-							TestID: "detail.share", Label: "分享", Icon: lucide.Share2, IconSize: 19,
+							TestID: "detail.share", Label: "分享", Icon: icons.Share2, IconSize: 19,
 							Variant: mobileIconGhost, Tint: onPreview,
 							OnPress: func() { a.exportItem(cx, item, true) },
 						}),
 						mobileIconButton(cx, mobileIconBtnSpec{
-							TestID: "detail.delete", Label: "删除", Icon: lucide.Trash, IconSize: 19,
+							TestID: "detail.delete", Label: "删除", Icon: icons.Trash, IconSize: 19,
 							Variant: mobileIconGhost, Tint: onPreview,
 							OnPress: func() {
 								a.quickDelTarget = item
@@ -1119,7 +1119,7 @@ func (a *App) detailPage(cx *core.Scope) core.Node {
 							},
 							Children: []core.Node{
 								mobileIconButton(cx, mobileIconBtnSpec{
-									TestID: "detail.pagePrev", Label: "上一页", Icon: lucide.ChevronLeft, IconSize: 18,
+									TestID: "detail.pagePrev", Label: "上一页", Icon: icons.ChevronLeft, IconSize: 18,
 									Variant: mobileIconGhost, Tint: func() core.Color {
 										if pageIdx == 0 {
 											return onPreviewMuted()
@@ -1143,7 +1143,7 @@ func (a *App) detailPage(cx *core.Scope) core.Node {
 									},
 								},
 								mobileIconButton(cx, mobileIconBtnSpec{
-									TestID: "detail.pageNext", Label: "下一页", Icon: lucide.ChevronRight, IconSize: 18,
+									TestID: "detail.pageNext", Label: "下一页", Icon: icons.ChevronRight, IconSize: 18,
 									Variant: mobileIconGhost, Tint: func() core.Color {
 										if pageIdx >= len(pages)-1 {
 											return onPreviewMuted()
@@ -1190,7 +1190,7 @@ func (a *App) detailPage(cx *core.Scope) core.Node {
 													goToPage(pageIdx - 1)
 												}
 											},
-											Children: []core.Node{nsui.Icon(lucide.ChevronLeft, 15, func() core.Color {
+											Children: []core.Node{nsui.Icon(icons.ChevronLeft, 15, func() core.Color {
 												if pageIdx == 0 {
 													return onPreviewMuted()
 												}
@@ -1204,7 +1204,7 @@ func (a *App) detailPage(cx *core.Scope) core.Node {
 											},
 											OnPress: func(core.PressEvent) { a.detailChrome.Set(true) },
 											Children: []core.Node{
-												nsui.Icon(lucide.Layers, 13, onPreview),
+												nsui.Icon(icons.Layers, 13, onPreview),
 												core.Text{
 													Content: itoa(pageIdx+1) + " / " + itoa(len(pages)),
 													Style:   nsui.TypeCaption.Merge(core.Style{Color: onPreview()}),
@@ -1222,7 +1222,7 @@ func (a *App) detailPage(cx *core.Scope) core.Node {
 													goToPage(pageIdx + 1)
 												}
 											},
-											Children: []core.Node{nsui.Icon(lucide.ChevronRight, 15, func() core.Color {
+											Children: []core.Node{nsui.Icon(icons.ChevronRight, 15, func() core.Color {
 												if pageIdx >= len(pages)-1 {
 													return onPreviewMuted()
 												}
@@ -1516,7 +1516,7 @@ func (a *App) metadataSheet(cx *core.Scope, item model.ItemSummary) core.Node {
 					var copyBtn core.Node = core.View{}
 					if copyable {
 						copyBtn = mobileIconButton(cx, mobileIconBtnSpec{
-							Icon:     lucide.Copy,
+							Icon:     icons.Copy,
 							Label:    "复制" + label,
 							IconSize: 16,
 							Variant:  mobileIconGhost,
@@ -1590,7 +1590,7 @@ func (a *App) metadataSheet(cx *core.Scope, item model.ItemSummary) core.Node {
 								swatch,
 								core.Text{Content: dc, Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Text(), FlexGrow: 1})},
 								mobileIconButton(cx, mobileIconBtnSpec{
-									Icon: lucide.Copy, Label: "复制主色", IconSize: 16, Variant: mobileIconGhost,
+									Icon: icons.Copy, Label: "复制主色", IconSize: 16, Variant: mobileIconGhost,
 									OnPress: func() { copyField("主色", dc) },
 								}),
 							},
@@ -1613,7 +1613,7 @@ func (a *App) metadataSheet(cx *core.Scope, item model.ItemSummary) core.Node {
 								core.Text{Content: "调色板", Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Muted(), Width: core.Pt(76)})},
 								core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6, FlexGrow: 1}, Children: swatches},
 								mobileIconButton(cx, mobileIconBtnSpec{
-									Icon: lucide.Copy, Label: "复制调色板", IconSize: 16, Variant: mobileIconGhost,
+									Icon: icons.Copy, Label: "复制调色板", IconSize: 16, Variant: mobileIconGhost,
 									OnPress: func() { copyField("调色板", strings.Join(detail.Palette, ", ")) },
 								}),
 							},

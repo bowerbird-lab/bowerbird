@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 //go:embed assets/welcome_hero.png
@@ -219,7 +219,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 											return mobileIconButton(cx, mobileIconBtnSpec{
 												TestID:  "welcome.back",
 												Label:   "返回",
-												Icon:    lucide.ChevronLeft,
+												Icon:    icons.ChevronLeft,
 												Variant: mobileIconGhost,
 												OnPress: func() {
 													if a.welcomeSheetMode.Get() != "" {
@@ -289,7 +289,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 											return mobileIconButton(cx, mobileIconBtnSpec{
 												TestID:   "welcome.discover.refresh",
 												Label:    "刷新",
-												Icon:     lucide.RefreshCw,
+												Icon:     icons.RefreshCw,
 												IconSize: 18,
 												Variant:  mobileIconGhost,
 												Disabled: func() bool { return a.discovering.Get() },
@@ -303,7 +303,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 											return mobileIconButton(cx, mobileIconBtnSpec{
 												TestID:   "welcome.settings",
 												Label:    "设置",
-												Icon:     lucide.Settings,
+												Icon:     icons.Settings,
 												IconSize: 18,
 												Variant:  mobileIconGhost,
 												OnPress:  func() { a.openSettings(screenWelcome) },
@@ -436,7 +436,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 									welcomePillButton(cx, welcomePillSpec{
 										TestID:    "welcome.scan",
 										Text:      "扫码连接",
-										Icon:      lucide.ScanQrCode(),
+										Icon:      icons.ScanQrCode(),
 										Bg:        scanBg,
 										BgPressed: scanBgPressed,
 										Fg:        scanText,
@@ -454,7 +454,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 									welcomePillButton(cx, welcomePillSpec{
 										TestID:    "welcome.manual",
 										Text:      "手动输入",
-										Icon:      lucide.Keyboard(),
+										Icon:      icons.Keyboard(),
 										Bg:        manualBg,
 										BgPressed: manualBgPressed,
 										Fg:        manualText,
@@ -464,7 +464,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 									welcomePillButton(cx, welcomePillSpec{
 										TestID:    "welcome.discover",
 										Text:      "发现电脑",
-										Icon:      lucide.Search(),
+										Icon:      icons.Search(),
 										Bg:        scanBg,
 										BgPressed: scanBgPressed,
 										Fg:        scanText,
@@ -548,7 +548,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 									mobileActionButton(cx, colors, mobileBtnSpec{
 										TestID:  "welcome.scan.toManual",
 										Text:    "改用手动输入",
-										Icon:    lucide.Keyboard,
+										Icon:    icons.Keyboard,
 										Variant: nsui.ButtonSecondary,
 										OnPress: func() { a.setWelcomeSheetMode("manual") },
 									}),
@@ -758,7 +758,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 													welcomePillButton(cx, welcomePillSpec{
 														TestID:    "welcome.connect",
 														Text:      "连接",
-														Icon:      lucide.ArrowRight(),
+														Icon:      icons.ArrowRight(),
 														Bg:        manualBg,
 														BgPressed: manualBgPressed,
 														Fg:        manualText,
@@ -837,7 +837,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 													welcomePillButton(cx, welcomePillSpec{
 														TestID:    "welcome.pair",
 														Text:      "配对",
-														Icon:      lucide.Check(),
+														Icon:      icons.Check(),
 														Bg:        manualBg,
 														BgPressed: manualBgPressed,
 														Fg:        manualText,
@@ -847,7 +847,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 													mobileActionButton(cx, colors, mobileBtnSpec{
 														TestID:  "welcome.pair.back",
 														Text:    "修改 IP 地址",
-														Icon:    lucide.ChevronLeft,
+														Icon:    icons.ChevronLeft,
 														Variant: nsui.ButtonGhost,
 														OnPress: func() {
 															a.welcomeManualPair.Set(false)

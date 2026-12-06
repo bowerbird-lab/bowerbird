@@ -2,8 +2,8 @@ package ui
 
 import (
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 // appHeaderSpec describes the shared header container used by the gallery and
@@ -72,7 +72,7 @@ func (a *App) appHeader(cx *core.Scope, spec appHeaderSpec) core.Node {
 			row = append(row, mobileIconButton(cx, mobileIconBtnSpec{
 				TestID:  spec.TestID + ".back",
 				Label:   label,
-				Icon:    lucide.ChevronLeft,
+				Icon:    icons.ChevronLeft,
 				Variant: mobileIconGhost,
 				OnPress: spec.OnBack,
 			}))

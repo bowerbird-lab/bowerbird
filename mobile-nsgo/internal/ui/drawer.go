@@ -6,10 +6,10 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/model"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 // sheetPan follows a drag on a drawer's handle only, leaving the panel and
@@ -381,9 +381,9 @@ func (a *App) leftDrawerPanel(cx *core.Scope) core.Node {
 			}
 			var expandBtn core.Node = core.View{}
 			if hasChildren {
-				chev := lucide.ChevronRight
+				chev := icons.ChevronRight
 				if expanded {
-					chev = lucide.ChevronDown
+					chev = icons.ChevronDown
 				}
 				expandBtn = core.View{
 					Role:  core.RoleButton,
@@ -417,7 +417,7 @@ func (a *App) leftDrawerPanel(cx *core.Scope) core.Node {
 					a.selectFolder(cx, f.ID)
 				},
 				Children: []core.Node{
-					core.Icon{SVG: lucide.Folder(), Style: core.Style{FontSize: 16, Color: muted}},
+					core.Icon{SVG: icons.Folder(), Style: core.Style{FontSize: 16, Color: muted}},
 					core.Text{Content: f.Name, MaxLines: 1, Style: nsui.TypeBody.Merge(core.Style{Color: fg, FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)})},
 					core.Text{Content: itoa(f.ItemCount), Style: nsui.TypeCaption.Merge(core.Style{Color: muted})},
 					expandBtn,
@@ -479,7 +479,7 @@ func (a *App) leftDrawerPanel(cx *core.Scope) core.Node {
 						Children: []core.Node{
 							core.Text{ContentFunc: func() string { a.rev.Get(); return a.libraryName() }, MaxLines: 1,
 								Style: nsui.TypeTitle.Merge(core.Style{FlexShrink: 1}), StyleFunc: nsui.Colored(colors.Text)},
-							core.Icon{SVG: lucide.ChevronDown(), Style: core.Style{FontSize: 16}, StyleFunc: nsui.Colored(colors.Muted)},
+							core.Icon{SVG: icons.ChevronDown(), Style: core.Style{FontSize: 16}, StyleFunc: nsui.Colored(colors.Muted)},
 						},
 					},
 					core.View{
@@ -500,7 +500,7 @@ func (a *App) leftDrawerPanel(cx *core.Scope) core.Node {
 							a.setDrawerOpen(cx, false)
 							a.openSearchPage()
 						},
-						Children: []core.Node{nsui.Icon(lucide.Search, 18, colors.Text)},
+						Children: []core.Node{nsui.Icon(icons.Search, 18, colors.Text)},
 					},
 				},
 			},
@@ -517,11 +517,11 @@ func (a *App) leftDrawerPanel(cx *core.Scope) core.Node {
 							Top: safe.Top + 62, Bottom: safe.Bottom + 8, Left: safe.Left + 4, Right: 4,
 						}}
 					}, Children: []core.Node{
-						collectionRow(lucide.Inbox, "全部素材", SidebarAll, func() string { a.rev.Get(); return statText(a.stats.Total) }, "drawer.all"),
-						collectionRow(lucide.Tag, "未打标签", SidebarUntagged, func() string { a.rev.Get(); return statText(a.stats.UntaggedCount) }, "drawer.untagged"),
-						collectionRow(lucide.FolderOpen, "未分类", SidebarUncategorized, func() string { a.rev.Get(); return statText(a.stats.UncategorizedCount) }, "drawer.uncategorized"),
-						collectionRow(lucide.Clock, "使用历史", SidebarHistory, func() string { a.rev.Get(); return itoa(len(a.historyIDs)) }, "drawer.history"),
-						collectionRow(lucide.Trash, "废纸篓", SidebarTrash, func() string { a.rev.Get(); return statText(a.stats.TrashCount) }, "drawer.trash"),
+						collectionRow(icons.Inbox, "全部素材", SidebarAll, func() string { a.rev.Get(); return statText(a.stats.Total) }, "drawer.all"),
+						collectionRow(icons.Tag, "未打标签", SidebarUntagged, func() string { a.rev.Get(); return statText(a.stats.UntaggedCount) }, "drawer.untagged"),
+						collectionRow(icons.FolderOpen, "未分类", SidebarUncategorized, func() string { a.rev.Get(); return statText(a.stats.UncategorizedCount) }, "drawer.uncategorized"),
+						collectionRow(icons.Clock, "使用历史", SidebarHistory, func() string { a.rev.Get(); return itoa(len(a.historyIDs)) }, "drawer.history"),
+						collectionRow(icons.Trash, "废纸篓", SidebarTrash, func() string { a.rev.Get(); return statText(a.stats.TrashCount) }, "drawer.trash"),
 						folderTree,
 					}},
 				},

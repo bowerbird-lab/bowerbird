@@ -7,12 +7,12 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -36,7 +36,7 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 				}
 				recentNodes = append(recentNodes, appui.Button(appui.ButtonSpec{
 					Text:       label,
-					Icon:       lucide.Clock,
+					Icon:       icons.Clock,
 					Variant:    ui.ButtonGhost,
 					FullWidth:  true,
 					AlignStart: true,
@@ -57,8 +57,8 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 				nsgocore.View{
 					Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
 					Children: []nsgocore.Node{
-						appui.PrimaryButton("setup-create-btn", tr.T("setup.createTitle"), lucide.Plus, func() { ws.createLibOpen.Set(true) }),
-						appui.OutlineButton("setup-open-btn", tr.T("setup.openTitle"), lucide.FolderOpen, func() {
+						appui.PrimaryButton("setup-create-btn", tr.T("setup.createTitle"), icons.Plus, func() { ws.createLibOpen.Set(true) }),
+						appui.OutlineButton("setup-open-btn", tr.T("setup.openTitle"), icons.FolderOpen, func() {
 							cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.openTitle")}, func(dirs []nsgocore.Directory, err error) {
 								if err != nil || len(dirs) == 0 || dirs[0].Path == "" {
 									return
@@ -282,7 +282,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "appearance",
 					Title: tr.T("settings.nav.appearance"),
-					Icon:  lucide.Palette,
+					Icon:  icons.Palette,
 					Groups: []ui.SettingsGroup{
 						{
 							ID:    "theme",
@@ -294,7 +294,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "general",
 					Title: tr.T("settings.nav.general"),
-					Icon:  lucide.HardDrive,
+					Icon:  icons.HardDrive,
 					Groups: []ui.SettingsGroup{
 						{
 							ID:    "general-group",
@@ -352,7 +352,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "performance",
 					Title: tr.T("settings.performance"),
-					Icon:  lucide.Gauge,
+					Icon:  icons.Gauge,
 					Groups: []ui.SettingsGroup{
 						{
 							ID:    "perf-preset",
@@ -502,20 +502,20 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:     "shortcuts",
 					Title:  tr.T("settings.nav.shortcuts"),
-					Icon:   lucide.Keyboard,
+					Icon:   icons.Keyboard,
 					Groups: shortcutGroups,
 				},
 				{
 					ID:    "plugins",
 					Title: tr.T("settings.nav.plugins"),
-					Icon:  lucide.Sparkles,
+					Icon:  icons.Sparkles,
 					Groups: []ui.SettingsGroup{
 						{
 							ID:    "plugin-list",
 							Title: tr.T("settings.plugins.title"),
 							Actions: []nsgocore.Node{
-								appui.SmallButton(ui.ButtonOutline, "settings-open-plugins", tr.T("settings.plugins.openFolder"), lucide.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
-								appui.SmallButton(ui.ButtonGhost, "settings-rescan-plugins", tr.T("settings.plugins.refresh"), lucide.RefreshCw, func() {
+								appui.SmallButton(ui.ButtonOutline, "settings-open-plugins", tr.T("settings.plugins.openFolder"), icons.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
+								appui.SmallButton(ui.ButtonGhost, "settings-rescan-plugins", tr.T("settings.plugins.refresh"), icons.RefreshCw, func() {
 									if host != nil && host.pluginHost != nil {
 										host.pluginHost.Scan()
 									}
@@ -586,7 +586,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "data",
 					Title: tr.T("settings.nav.data"),
-					Icon:  lucide.Terminal,
+					Icon:  icons.Terminal,
 					Groups: []ui.SettingsGroup{
 						{
 							ID:    "data-storage",
@@ -595,17 +595,17 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 								{
 									ID:      "open-user-data",
 									Title:   tr.T("settings.data.appDataFolderTitle"),
-									Control: appui.OutlineButton("settings-open-userdata", tr.T("settings.data.openAppDataFolder"), lucide.FolderOpen, func() { _ = svc.OpenUserDataFolder() }),
+									Control: appui.OutlineButton("settings-open-userdata", tr.T("settings.data.openAppDataFolder"), icons.FolderOpen, func() { _ = svc.OpenUserDataFolder() }),
 								},
 								{
 									ID:      "open-plugins-data",
 									Title:   tr.T("settings.data.pluginsFolderTitle"),
-									Control: appui.OutlineButton("settings-open-plugins-data", tr.T("settings.data.openPluginsFolder"), lucide.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
+									Control: appui.OutlineButton("settings-open-plugins-data", tr.T("settings.data.openPluginsFolder"), icons.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
 								},
 								{
 									ID:      "open-logs-window",
 									Title:   tr.T("logs.title"),
-									Control: appui.OutlineButton("settings-open-logs", tr.T("settings.storage.open"), lucide.Terminal, func() { _ = svc.OpenLogsWindow() }),
+									Control: appui.OutlineButton("settings-open-logs", tr.T("settings.storage.open"), icons.Terminal, func() { _ = svc.OpenLogsWindow() }),
 								},
 							},
 						},
@@ -910,10 +910,10 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 							nsgocore.View{
 								Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
 								Children: []nsgocore.Node{
-									appui.SmallButton(ui.ButtonOutline, "logs-refresh", tr.T("logs.refresh"), lucide.RefreshCw, func() {
+									appui.SmallButton(ui.ButtonOutline, "logs-refresh", tr.T("logs.refresh"), icons.RefreshCw, func() {
 										entriesSig.Set(core.GetLogsSnapshot())
 									}),
-									appui.SmallButton(ui.ButtonOutline, "logs-clear", tr.T("logs.clear"), lucide.Trash, func() {
+									appui.SmallButton(ui.ButtonOutline, "logs-clear", tr.T("logs.clear"), icons.Trash, func() {
 										if svc != nil {
 											_ = svc.ClearLogs()
 										} else {
@@ -921,7 +921,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 										}
 										entriesSig.Set(core.GetLogsSnapshot())
 									}),
-									appui.SmallButton(ui.ButtonGhost, "logs-reveal", tr.T("logs.revealFile"), lucide.FolderOpen, func() {
+									appui.SmallButton(ui.ButtonGhost, "logs-reveal", tr.T("logs.revealFile"), icons.FolderOpen, func() {
 										if svc != nil {
 											_ = svc.RevealLogFile()
 										}
@@ -943,7 +943,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 							}
 							return i
 						},
-						Empty: uikit.EmptyState(cx, lucide.Terminal, tr.T("logs.empty"), "", "", nil, "logs-empty"),
+						Empty: uikit.EmptyState(cx, icons.Terminal, tr.T("logs.empty"), "", "", nil, "logs-empty"),
 						Row: func(cx *nsgocore.Scope, row nsgocore.ListRow) nsgocore.Node {
 							return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 								rows := filteredMemo.Get()
@@ -1013,7 +1013,7 @@ func AboutView(host *Host) func(cx *nsgocore.Scope) nsgocore.Node {
 				},
 				StyleFunc: ui.Filled(colors.Background),
 				Children: []nsgocore.Node{
-					ui.Icon(lucide.Sparkles, 32, colors.Accent),
+					ui.Icon(icons.Sparkles, 32, colors.Accent),
 					ui.Text("Bowerbird", 20, ui.Bold, colors.Text),
 					ui.Text(tr.T("settings.aboutText"), 13, ui.Regular, colors.Muted),
 					appui.OutlineButton("about-close", tr.T("common.close"), nil, func() { host.CloseWindow("about") }),

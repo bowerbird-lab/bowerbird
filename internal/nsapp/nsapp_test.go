@@ -1218,3 +1218,31 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 		t.Fatalf("expected 1 primary item after linking variant, got %d", got)
 	}
 }
+
+func TestWorkspace_SidebarToggleButtonTogglesSidebarOpen(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+
+	libParent := filepath.Join(t.TempDir(), "Libs")
+	if _, err := svc.CreateLibrary(libParent, "SidebarLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	ws := NewWorkspace(host, svc)
+	ws.RefreshAll()
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1100, 720))
+	if !ws.prefs.Get().SidebarOpen {
+		t.Fatal("expected SidebarOpen to default to true")
+	}
+
+	app.Press("id:sidebar-toggle")
+	if ws.prefs.Get().SidebarOpen {
+		t.Fatal("expected SidebarOpen=false after pressing sidebar-toggle")
+	}
+
+	app.Press("id:sidebar-toggle")
+	if !ws.prefs.Get().SidebarOpen {
+		t.Fatal("expected SidebarOpen=true after pressing sidebar-toggle again")
+	}
+}

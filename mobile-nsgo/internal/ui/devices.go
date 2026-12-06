@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/storage"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 //go:embed assets/card_style_1.png
@@ -305,7 +305,7 @@ func (a *App) devicesPage(cx *core.Scope) core.Node {
 											return core.View{
 												Style: core.Style{Padding: core.Symmetric(32, 16), AlignItems: core.AlignCenter, Gap: 8},
 												Children: []core.Node{
-													core.Icon{SVG: lucide.Monitor(), Style: core.Style{FontSize: 36, Color: colors.Faint()}},
+													core.Icon{SVG: icons.Monitor(), Style: core.Style{FontSize: 36, Color: colors.Faint()}},
 													core.Text{Content: "还没有保存的电脑连接", Style: nsui.TypeBody, StyleFunc: nsui.Colored(colors.Muted)},
 												},
 											}
@@ -392,7 +392,7 @@ func (a *App) devicesPage(cx *core.Scope) core.Node {
 								},
 								Children: []core.Node{
 									core.Icon{
-										SVG:   lucide.Plus(),
+										SVG:   icons.Plus(),
 										Style: core.Style{FontSize: 18, Color: colors.Background()},
 									},
 									core.Text{
@@ -714,14 +714,18 @@ func (a *App) newDeviceDialog(cx *core.Scope) core.Node {
 												core.View{
 													StyleFunc: func() core.Style {
 														return core.Style{
+															Direction:    core.Row,
+															AlignItems:   core.AlignCenter,
+															Gap:          5,
 															Padding:      core.Symmetric(4, 12),
 															CornerRadius: 999,
 															Background:   colors.Accent().Faded(0.16),
 														}
 													},
 													Children: []core.Node{
+														nsui.Icon(icons.Sparkles, 12, colors.Accent),
 														core.Text{
-															Content: "✨ 新电脑已就绪",
+															Content: "新电脑已就绪",
 															StyleFunc: func() core.Style {
 																return core.Style{FontSize: 12, LineHeight: 16, FontWeight: 700, Color: colors.Accent()}
 															},
@@ -745,7 +749,7 @@ func (a *App) newDeviceDialog(cx *core.Scope) core.Node {
 												core.View{
 													Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 													Children: []core.Node{
-														core.Icon{SVG: lucide.Monitor(), Style: core.Style{FontSize: 15, Color: colors.Muted()}},
+														core.Icon{SVG: icons.Monitor(), Style: core.Style{FontSize: 15, Color: colors.Muted()}},
 														core.Text{
 															Content: func() string {
 																if len(c.CandidateIPs) > 1 {
@@ -762,7 +766,7 @@ func (a *App) newDeviceDialog(cx *core.Scope) core.Node {
 												core.View{
 													Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 													Children: []core.Node{
-														core.Icon{SVG: lucide.FolderOpen(), Style: core.Style{FontSize: 15, Color: colors.Accent()}},
+														core.Icon{SVG: icons.FolderOpen(), Style: core.Style{FontSize: 15, Color: colors.Accent()}},
 														core.Text{
 															Content:   "当前 Lab：" + labName,
 															MaxLines:  1,
@@ -928,7 +932,7 @@ func (a *App) deviceEditSheet(cx *core.Scope) core.Node {
 								}
 							},
 							Children: []core.Node{
-								core.Icon{SVG: lucide.Monitor(), Style: core.Style{FontSize: 16, Color: colors.Muted()}},
+								core.Icon{SVG: icons.Monitor(), Style: core.Style{FontSize: 16, Color: colors.Muted()}},
 								core.Text{
 									Content: func() string {
 										if len(c.CandidateIPs) > 1 {

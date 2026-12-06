@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 )
 
@@ -148,7 +148,7 @@ func Chip(cx *core.Scope, icon func() *core.SVG, label string, active func() boo
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
 			},
-			Children: []core.Node{ui.Icon(lucide.X, 10, fg)},
+			Children: []core.Node{ui.Icon(icons.X, 10, fg)},
 		})
 	}
 
@@ -184,12 +184,12 @@ func Chip(cx *core.Scope, icon func() *core.SVG, label string, active func() boo
 
 // TagChip renders a tag capsule with optional selection toggle and remove button.
 func TagChip(cx *core.Scope, label string, active func() bool, onPress func(), onRemove func(), testID string) core.Node {
-	return Chip(cx, lucide.Tag, label, active, onPress, onRemove, testID)
+	return Chip(cx, icons.Tag, label, active, onPress, onRemove, testID)
 }
 
 // FolderChip renders a folder capsule with optional selection toggle and remove button.
 func FolderChip(cx *core.Scope, label string, active func() bool, onPress func(), onRemove func(), testID string) core.Node {
-	return Chip(cx, lucide.Folder, label, active, onPress, onRemove, testID)
+	return Chip(cx, icons.Folder, label, active, onPress, onRemove, testID)
 }
 
 // EmptyState renders a centred placeholder card with an icon, title, subtitle

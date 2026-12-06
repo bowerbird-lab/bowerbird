@@ -9,11 +9,11 @@ import (
 	"bowerbird/pkg/applogic"
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -243,7 +243,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 				// Reset all active filters / query button
 				if applogic.HasActiveFilters(curFilters) || strings.TrimSpace(ws.searchQuery.Get()) != "" {
-					children = append(children, appui.SmallButton(ui.ButtonGhost, "filter-reset", tr.T("filters.clearAll"), lucide.X, ws.ClearFilters))
+					children = append(children, appui.SmallButton(ui.ButtonGhost, "filter-reset", tr.T("filters.clearAll"), icons.X, ws.ClearFilters))
 				}
 
 				return chromeBar(cx, host, ws, appui.ChromeBarSpec{
@@ -323,7 +323,7 @@ func renderColorFilterPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 		TestID:       "filter-color",
 		Open:         open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
-		Trigger:      appui.SmallButton(variant, "filter-color-btn", label, lucide.Palette, nil),
+		Trigger:      appui.SmallButton(variant, "filter-color-btn", label, icons.Palette, nil),
 		Width:        220,
 		Gap:          8,
 		Children:     popChildren,
@@ -360,7 +360,7 @@ func renderManageFiltersPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 		TestID:       "filter-manage",
 		Open:         open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
-		Trigger:      appui.SmallButton(ui.ButtonGhost, "filter-manage-btn", tr.T("filters.manageFilters"), lucide.SlidersHorizontal, nil),
+		Trigger:      appui.SmallButton(ui.ButtonGhost, "filter-manage-btn", tr.T("filters.manageFilters"), icons.SlidersHorizontal, nil),
 		Width:        190,
 		Gap:          6,
 		Children:     rows,
