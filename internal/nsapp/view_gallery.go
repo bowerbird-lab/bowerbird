@@ -27,6 +27,11 @@ type galleryLayoutPrefs struct {
 	showNames  bool
 }
 
+type folderDisplayPrefs struct {
+	displayMode string
+	styleMode   string
+}
+
 type galleryTileSnap struct {
 	tile         uikit.GalleryTile
 	item         core.Item
@@ -122,7 +127,19 @@ func toGalleryItem(ws *Workspace, it core.Item) gallery.Item {
 }
 
 func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
+	syncMode := ws.syncLoad || host == nil || host.app == nil
 	canvasWidth := nsgocore.NewSignal(cx, 840.0)
+	var hasCanvasWidth bool
+	var canvasDisposed bool
+	var canvasWidthTimer *time.Timer
+	var pendingCanvasWidth float64
+	cx.Cleanup(func() {
+		canvasDisposed = true
+		if canvasWidthTimer != nil {
+			canvasWidthTimer.Stop()
+			canvasWidthTimer = nil
+		}
+	})
 	return gallery.Render(cx, gallery.Spec{
 		LayoutMode: func() string { return ws.prefs.Get().LayoutMode },
 		RowHeight:  ws.RowHeight,
@@ -211,9 +228,37 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		CanvasHeader: func(cx *nsgocore.Scope) nsgocore.Node {
 			return nsgocore.View{
 				OnLayout: func(b nsgocore.Bounds) {
-					if w := float64(b.Size.Width); w > 0 && math.Abs(canvasWidth.Get()-w) >= 1 {
-						canvasWidth.Set(w)
+					w := float64(b.Size.Width)
+					if w <= 0 {
+						return
 					}
+					if !hasCanvasWidth {
+						hasCanvasWidth = true
+						canvasWidth.Set(w)
+						return
+					}
+					if math.Abs(canvasWidth.Get()-w) < 1 {
+						if canvasWidthTimer != nil {
+							canvasWidthTimer.Stop()
+							canvasWidthTimer = nil
+						}
+						return
+					}
+					if syncMode {
+						canvasWidth.Set(w)
+						return
+					}
+					pendingCanvasWidth = w
+					if canvasWidthTimer != nil {
+						canvasWidthTimer.Stop()
+					}
+					canvasWidthTimer = time.AfterFunc(160*time.Millisecond, func() {
+						ws.postUI(func() {
+							if !canvasDisposed && pendingCanvasWidth > 0 && math.Abs(canvasWidth.Get()-pendingCanvasWidth) >= 1 {
+								canvasWidth.Set(pendingCanvasWidth)
+							}
+						})
+					})
 				},
 				Children: []nsgocore.Node{renderSubfolderCanvas(cx, host, ws, canvasWidth)},
 			}
@@ -232,7 +277,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			})
 		},
 		PostUI:   ws.postUI,
-		SyncMode: ws.syncLoad || host == nil || host.app == nil,
+		SyncMode: syncMode,
 	})
 }
 
@@ -260,7 +305,7 @@ func subfolderItemCount(c core.Folder, pv core.FolderPreview) int {
 	return c.ItemCount
 }
 
-func subfolderCardBox(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core.Folder, style nsgocore.Style, children []nsgocore.Node) nsgocore.Node {
+func subfolderCardBox(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core.Folder, style nsgocore.Style, styleFunc func() nsgocore.Style, children []nsgocore.Node) nsgocore.Node {
 	cardDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
 		Destination: func() ingest.Destination {
 			return ingest.FolderDestination(c.ID)
@@ -275,8 +320,9 @@ func subfolderCardBox(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core
 		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 			ws.PopupMenu(folderContextMenu(ws, tr, c), ev.PagePosition)
 		},
-		Style:    style,
-		Children: children,
+		Style:     style,
+		StyleFunc: styleFunc,
+		Children:  children,
 	})
 }
 
@@ -292,8 +338,11 @@ func renderFolderPreviewTile(cx *nsgocore.Scope, ws *Workspace, item core.Item, 
 }
 
 func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
+	displayModeMemo := nsgocore.NewMemo(cx, func() string {
+		return ws.prefs.Get().FolderDisplayMode
+	})
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-		if ws.prefs.Get().FolderDisplayMode != FolderDisplayStrip {
+		if displayModeMemo.Get() != FolderDisplayStrip {
 			return nil
 		}
 		children, tr, previews, ok := activeSubfolders(host, ws)
@@ -338,6 +387,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 					CornerRadius: 10,
 					Gap:          8,
 				},
+				nil,
 				[]nsgocore.Node{
 					thumbNode,
 					nsgocore.View{
@@ -375,8 +425,37 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 }
 
 func renderSubfolderCanvas(cx *nsgocore.Scope, host *Host, ws *Workspace, canvasWidth *nsgocore.Signal[float64]) nsgocore.Node {
+	const (
+		padX        = 12.0
+		gap         = 10.0
+		targetCardW = 172.0
+		cardH       = 158.0
+		thumbH      = 114.0
+	)
+	folderPrefsMemo := nsgocore.NewMemo(cx, func() folderDisplayPrefs {
+		p := ws.prefs.Get()
+		styleMode := p.FolderStyleMode
+		if styleMode == "" {
+			styleMode = FolderStyleSimple
+		}
+		return folderDisplayPrefs{
+			displayMode: p.FolderDisplayMode,
+			styleMode:   styleMode,
+		}
+	})
+	cardWidthMemo := nsgocore.NewMemo(cx, func() float64 {
+		availW := max(canvasWidth.Get()-padX*2, 200.0)
+		cols := max(int((availW+gap)/(targetCardW+gap)), 1)
+		cardW := math.Floor((availW - gap*float64(cols-1)) / float64(cols))
+		if cardW < 132 {
+			cardW = 132
+		}
+		return cardW
+	})
+
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-		if ws.prefs.Get().FolderDisplayMode != FolderDisplayCanvas {
+		fp := folderPrefsMemo.Get()
+		if fp.displayMode != FolderDisplayCanvas {
 			return nil
 		}
 		children, tr, previews, ok := activeSubfolders(host, ws)
@@ -416,35 +495,17 @@ func renderSubfolderCanvas(cx *nsgocore.Scope, host *Host, ws *Workspace, canvas
 			},
 		}
 
-		const padX = 12.0
 		sectionChildren := []nsgocore.Node{headerToggle}
 		if !collapsed {
-			const (
-				gap         = 10.0
-				targetCardW = 172.0
-				cardH       = 158.0
-				thumbH      = 114.0
-			)
-			availW := max(canvasWidth.Get()-padX*2, 200.0)
-			cols := max(int((availW+gap)/(targetCardW+gap)), 1)
-			cardW := math.Floor((availW - gap*float64(cols-1)) / float64(cols))
-			if cardW < 132 {
-				cardW = 132
-			}
-
-			folderStyle := ws.prefs.Get().FolderStyleMode
-			if folderStyle == "" {
-				folderStyle = FolderStyleSimple
-			}
 			cards := make([]nsgocore.Node, 0, len(children))
 			for _, child := range children {
 				c := child
 				pv := previews[c.ID]
 				count := subfolderItemCount(c, pv)
-				if folderStyle == FolderStyleRefined {
-					cards = append(cards, renderRefinedFolderCard(cx, ws, tr, c, pv, count, cardW, cardH))
+				if fp.styleMode == FolderStyleRefined {
+					cards = append(cards, renderRefinedFolderCard(cx, ws, tr, c, pv, count, cardWidthMemo.Get, cardH))
 				} else {
-					cards = append(cards, renderSimpleFolderCard(cx, ws, tr, c, pv, count, cardW, cardH, thumbH))
+					cards = append(cards, renderSimpleFolderCard(cx, ws, tr, c, pv, count, cardWidthMemo.Get, cardH, thumbH))
 				}
 			}
 
@@ -470,7 +531,7 @@ func renderSubfolderCanvas(cx *nsgocore.Scope, host *Host, ws *Workspace, canvas
 	})
 }
 
-func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core.Folder, pv core.FolderPreview, count int, cardW, cardH, thumbH float64) nsgocore.Node {
+func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core.Folder, pv core.FolderPreview, count int, cardWidthFn func() float64, cardH, thumbH float64) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	var thumbContent nsgocore.Node
 	switch len(pv.Items) {
@@ -573,17 +634,19 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 	return subfolderCardBox(
 		cx, ws, tr, c,
 		nsgocore.Style{
-			Width:        nsgocore.Pt(nsgocore.Points(cardW)),
 			Height:       nsgocore.Pt(nsgocore.Points(cardH)),
 			Padding:      nsgocore.All(6),
 			CornerRadius: 10,
 			Gap:          6,
 		},
+		func() nsgocore.Style {
+			return nsgocore.Style{Width: nsgocore.Pt(nsgocore.Points(cardWidthFn()))}
+		},
 		[]nsgocore.Node{previewBox, footerRow},
 	)
 }
 
-func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core.Folder, pv core.FolderPreview, count int, cardW, cardH float64) nsgocore.Node {
+func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core.Folder, pv core.FolderPreview, count int, cardWidthFn func() float64, cardH float64) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	hovered := nsgocore.NewSignal(cx, false)
 	cardDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
@@ -831,7 +894,6 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 		Label:  c.Name,
 		Role:   nsgocore.RoleButton,
 		Style: nsgocore.Style{
-			Width:          nsgocore.Pt(nsgocore.Points(cardW)),
 			Height:         nsgocore.Pt(nsgocore.Points(cardH)),
 			Padding:        nsgocore.Symmetric(8, 8),
 			CornerRadius:   12,
@@ -851,6 +913,7 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 				border = colors.Border()
 			}
 			return nsgocore.Style{
+				Width:       nsgocore.Pt(nsgocore.Points(cardWidthFn())),
 				Background:  bg,
 				BorderColor: border,
 				Transition: nsgocore.Transition{

@@ -33,6 +33,7 @@ type darwinSlider struct {
 	view        objc.ID
 	minVal      float64
 	maxVal      float64
+	step        float64
 	val         float64
 	hasVal      bool
 	dragging    bool
@@ -115,6 +116,9 @@ func initDarwinSliderRuntime() {
 							}
 						}
 						v := s.value()
+						if s.step > 0 && s.hasVal && math.Abs(v-s.lastEmitted) < 1e-6 {
+							return
+						}
 						s.dragging = dragging
 						s.lastEmit = time.Now()
 						s.lastEmitted = v
@@ -209,19 +213,37 @@ func (s *darwinSlider) measure() {
 	s.cx.SetSize(nsgocore.Size{Height: nsgocore.Points(fit.Height)})
 }
 
+func (s *darwinSlider) applyStep() {
+	if s.step > 0 && s.maxVal > s.minVal {
+		ticks := max(int(math.Round((s.maxVal-s.minVal)/s.step))+1, 2)
+		s.view.Send(selSetNumberOfTickMarks, ticks)
+		s.view.Send(selSetAllowsTickMarkValues, true)
+		return
+	}
+	s.view.Send(selSetNumberOfTickMarks, 0)
+	s.view.Send(selSetAllowsTickMarkValues, false)
+}
+
 func (s *darwinSlider) SetProp(name string, value any) {
 	switch name {
 	case "min":
 		if v, ok := value.(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v != s.minVal {
 			s.minVal = v
 			s.view.Send(selSetMinValue, v)
+			s.applyStep()
 			s.applyValue()
 		}
 	case "max":
 		if v, ok := value.(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v != s.maxVal {
 			s.maxVal = v
 			s.view.Send(selSetMaxValue, v)
+			s.applyStep()
 			s.applyValue()
+		}
+	case "step":
+		if v, ok := value.(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v != s.step {
+			s.step = v
+			s.applyStep()
 		}
 	case "value":
 		if v, ok := value.(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {

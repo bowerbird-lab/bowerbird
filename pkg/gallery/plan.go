@@ -2,6 +2,7 @@ package gallery
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/owocc/bowerbird/shared/uikit"
@@ -10,11 +11,37 @@ import (
 )
 
 const (
-	widthDebounce      = 120 * time.Millisecond
+	widthDebounce      = 160 * time.Millisecond
 	scrollCoalesceWait = 32 * time.Millisecond
 	defaultViewportH   = 760.0
 	minOverscan        = 420.0
+	gridReferenceWidth = 840.0
 )
+
+// gridColsForZoom derives a stable column count for ModeGrid from the zoom
+// rowHeight alone so window/sidebar resizing scales tiles in place without
+// reflowing items across rows.
+func gridColsForZoom(rowHeight float64) int {
+	return max(int(math.Round(gridReferenceWidth/(rowHeight+10))), 2)
+}
+
+func stepRowHeightForGridCols(curRowH float64, deltaCols int, bounds ZoomBounds) (float64, bool) {
+	b := bounds.normalized()
+	curCols := gridColsForZoom(curRowH)
+	maxCols := gridColsForZoom(b.Min)
+	targetCols := curCols + deltaCols
+	if targetCols < 2 {
+		targetCols = 2
+	}
+	if targetCols > maxCols {
+		targetCols = maxCols
+	}
+	if targetCols == curCols {
+		return curRowH, false
+	}
+	nextRowH := ClampRowHeight(gridReferenceWidth/float64(targetCols)-10.0, b)
+	return nextRowH, gridColsForZoom(nextRowH) != curCols
+}
 
 type layoutPrefs struct {
 	layoutMode string
@@ -44,6 +71,24 @@ type planState struct {
 	itemCount int
 }
 
+func equalPlanState(a, b planState) bool {
+	if a.lp.layoutMode != b.lp.layoutMode ||
+		a.lp.showNames != b.lp.showNames ||
+		a.cw != b.cw ||
+		a.padX != b.padX ||
+		a.padY != b.padY ||
+		a.cols != b.cols ||
+		a.firstID != b.firstID ||
+		a.itemCount != b.itemCount ||
+		a.plan.TotalHeight != b.plan.TotalHeight {
+		return false
+	}
+	if a.lp.layoutMode != ModeGrid && a.lp.rowHeight != b.lp.rowHeight {
+		return false
+	}
+	return slices.Equal(a.plan.Slots, b.plan.Slots)
+}
+
 type scrollBand struct {
 	startY float64
 	endY   float64
@@ -65,6 +110,87 @@ func layoutAnimation() nsgocore.LayoutAnimation {
 			Property: nsgocore.LayoutOpacity,
 			Duration: 140 * time.Millisecond,
 		},
+	}
+}
+
+const (
+	crossZoomDuration = 220 * time.Millisecond
+	crossZoomIdle     = 0
+	crossZoomStart    = 1
+	crossZoomEnd      = 2
+)
+
+type crossZoomGhostSlot struct {
+	x, y, w, h float32
+	imgPath    string
+}
+
+type crossZoomGhost struct {
+	slots         []crossZoomGhostSlot
+	totalH        float32
+	offsetY       float64
+	oldOriginY    float64
+	newOriginY    float64
+	oldEndScale   float64
+	newStartScale float64
+}
+
+func buildCrossZoomGhost(
+	prev planState,
+	prevScrollY, nextScrollY, vpH, focusY, canvasHeaderH float64,
+	curCols int,
+	imagePathAt func(int) string,
+) *crossZoomGhost {
+	if prev.cols <= 0 || curCols <= 0 || prev.cols == curCols || len(prev.plan.Slots) == 0 {
+		return nil
+	}
+	bandTop := float32(max(0.0, prevScrollY-canvasHeaderH-float64(prev.padY)))
+	bandBot := float32(max(0.0, prevScrollY+vpH-canvasHeaderH-float64(prev.padY)))
+	firstSlot, lastSlot, ok := prev.plan.VisibleSlotRange(bandTop, bandBot)
+	if !ok || lastSlot <= firstSlot {
+		return nil
+	}
+
+	slots := make([]crossZoomGhostSlot, 0, lastSlot-firstSlot)
+	for i := firstSlot; i < lastSlot; i++ {
+		s := prev.plan.Slots[i]
+		if s.Index < 0 || s.Index >= prev.itemCount {
+			continue
+		}
+		var imgPath string
+		if imagePathAt != nil {
+			imgPath = imagePathAt(s.Index)
+		}
+		slots = append(slots, crossZoomGhostSlot{
+			x:       prev.padX + s.X,
+			y:       prev.padY + s.Y,
+			w:       s.W,
+			h:       s.H,
+			imgPath: imgPath,
+		})
+	}
+	if len(slots) == 0 {
+		return nil
+	}
+
+	ratio := float64(prev.cols) / float64(curCols)
+	var oldEndScale, newStartScale float64
+	if curCols > prev.cols {
+		oldEndScale = clampFloat(ratio, 0.55, 0.85, 0.72)
+		newStartScale = clampFloat(1.0/oldEndScale, 1.15, 1.55, 1.35)
+	} else {
+		oldEndScale = clampFloat(ratio, 1.18, 1.65, 1.38)
+		newStartScale = clampFloat(1.0/oldEndScale, 0.60, 0.86, 0.72)
+	}
+
+	return &crossZoomGhost{
+		slots:         slots,
+		totalH:        prev.padY*2 + prev.plan.TotalHeight,
+		offsetY:       nextScrollY - prevScrollY,
+		oldOriginY:    max(0.0, prevScrollY+focusY-canvasHeaderH),
+		newOriginY:    max(0.0, nextScrollY+focusY-canvasHeaderH),
+		oldEndScale:   oldEndScale,
+		newStartScale: newStartScale,
 	}
 }
 
@@ -109,7 +235,7 @@ func computePlanState(lp layoutPrefs, ratios []float32, cw float32, count int, f
 		captionH = 24
 	}
 	if lp.layoutMode == ModeGrid {
-		cols := max(int(w/(float32(lp.rowHeight)+gap)), 2)
+		cols := max(int(lp.rowHeight), 2)
 		return planState{
 			plan:      uikit.BuildGridPlan(count, w, gap, cols, lp.showNames, captionH),
 			lp:        lp,

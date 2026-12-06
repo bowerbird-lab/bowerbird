@@ -1765,6 +1765,19 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 		t.Fatalf("expected refined folder card hover state to show surface & border, got bg=%v border=%v", hoverCard.Style.Background, hoverCard.Style.BorderColor)
 	}
 
+	// Toggling SidebarOpen or resizing the window must update card width via StyleFunc
+	// without tearing down and recreating the folder card subtree (hovered signal stays intact).
+	wBeforeResize := hoverCard.Bounds().Size.Width
+	ws.SavePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen })
+	mainApp.Resize(760, 760)
+	afterResizeCard := mainApp.Find("id:subfolder-card-" + childRich.ID)
+	if afterResizeCard.Style.Background == nsgocore.Transparent || afterResizeCard.Style.BorderColor == nsgocore.Transparent {
+		t.Fatalf("expected folder card to preserve state across sidebar toggle and resize, got bg=%v border=%v", afterResizeCard.Style.Background, afterResizeCard.Style.BorderColor)
+	}
+	if afterResizeCard.Bounds().Size.Width == wBeforeResize {
+		t.Fatalf("expected folder card width to update after resize (remained %v)", wBeforeResize)
+	}
+
 	mainApp.Press("id:subfolder-card-" + childRich.ID)
 	if got := ws.folderID.Get(); got != childRich.ID {
 		t.Fatalf("after clicking canvas folder card, folderID = %q, want %q", got, childRich.ID)

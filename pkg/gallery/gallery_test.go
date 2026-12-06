@@ -213,3 +213,133 @@ func TestGalleryCanvasHeaderLayoutAndSelection(t *testing.T) {
 		t.Fatalf("after collapsing canvas header, gallery-canvas Y = %v, want 0", y)
 	}
 }
+
+func TestGalleryResizeDoesNotRequeryVisibleItems(t *testing.T) {
+	items := make([]Item, 6)
+	for i := range items {
+		items[i] = Item{
+			ID:     fmt.Sprintf("item-%03d", i),
+			Name:   fmt.Sprintf("Item %d", i),
+			Width:  800,
+			Height: 600,
+		}
+	}
+
+	var itemAtCalls int
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		return Render(cx, Spec{
+			LayoutMode: func() string { return ModeGrid },
+			RowHeight:  func() float64 { return 180 },
+			Count:      func() int { return len(items) },
+			IDAt:       func(i int) string { return items[i].ID },
+			DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt: func(i int, _ string) Item {
+				itemAtCalls++
+				return items[i]
+			},
+			SyncMode: true,
+		})
+	}, nsgotest.Size(1000, 720))
+
+	if itemAtCalls != len(items) {
+		t.Fatalf("initial ItemAt calls = %d, want %d", itemAtCalls, len(items))
+	}
+	wBefore := app.Find("id:gallery-item-item-000").Bounds().Size.Width
+
+	itemAtCalls = 0
+	app.Resize(640, 720)
+
+	if itemAtCalls != 0 {
+		t.Fatalf("expected 0 ItemAt calls for already-visible items after resize, got %d", itemAtCalls)
+	}
+	wAfter := app.Find("id:gallery-item-item-000").Bounds().Size.Width
+	if wAfter == wBefore {
+		t.Fatalf("expected gallery item width to update after resize (remained %v)", wAfter)
+	}
+}
+
+func TestGalleryGridKeepsColumnCountOnResize(t *testing.T) {
+	items := make([]Item, 8)
+	for i := range items {
+		items[i] = Item{
+			ID:     fmt.Sprintf("item-%03d", i),
+			Name:   fmt.Sprintf("Item %d", i),
+			Width:  800,
+			Height: 600,
+		}
+	}
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		return Render(cx, Spec{
+			LayoutMode: func() string { return ModeGrid },
+			RowHeight:  func() float64 { return 190 }, // gridColsForZoom(190) == 4
+			Count:      func() int { return len(items) },
+			IDAt:       func(i int) string { return items[i].ID },
+			DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:     func(i int, _ string) Item { return items[i] },
+			SyncMode:   true,
+		})
+	}, nsgotest.Size(1000, 720))
+
+	row0YBefore := app.Find("id:gallery-item-item-000").Bounds().Origin.Y
+	item3YBefore := app.Find("id:gallery-item-item-003").Bounds().Origin.Y
+	if item3YBefore != row0YBefore {
+		t.Fatalf("expected item-003 on row 0 (Y=%v), got Y=%v", row0YBefore, item3YBefore)
+	}
+	item4YBefore := app.Find("id:gallery-item-item-004").Bounds().Origin.Y
+	if item4YBefore <= row0YBefore {
+		t.Fatalf("expected item-004 on row 1 (>%v), got Y=%v", row0YBefore, item4YBefore)
+	}
+
+	// Narrowing the window must scale tiles in place without changing column count.
+	app.Resize(600, 720)
+	row0YAfter := app.Find("id:gallery-item-item-000").Bounds().Origin.Y
+	item3YAfter := app.Find("id:gallery-item-item-003").Bounds().Origin.Y
+	if item3YAfter != row0YAfter {
+		t.Fatalf("expected item-003 to stay on row 0 after resize (Y=%v), got Y=%v", row0YAfter, item3YAfter)
+	}
+	item4YAfter := app.Find("id:gallery-item-item-004").Bounds().Origin.Y
+	if item4YAfter <= row0YAfter {
+		t.Fatalf("expected item-004 to stay on row 1 after resize (>%v), got Y=%v", row0YAfter, item4YAfter)
+	}
+}
+
+func TestBuildCrossZoomGhostScalesAndSlots(t *testing.T) {
+	ratios := make([]float32, 20)
+	for i := range ratios {
+		ratios[i] = 1.0
+	}
+	prev := computePlanState(layoutPrefs{layoutMode: ModeGrid, rowHeight: float64(gridColsForZoom(280))}, ratios, 840, len(ratios), "item-000")
+	if prev.cols != 3 {
+		t.Fatalf("prev.cols = %d, want 3", prev.cols)
+	}
+
+	// Zoom out: 3 cols -> 5 cols
+	ghostOut := buildCrossZoomGhost(prev, 0, 0, 700, 245, 0, 5, func(i int) string {
+		return fmt.Sprintf("thumb-%d.jpg", i)
+	})
+	if ghostOut == nil || len(ghostOut.slots) == 0 {
+		t.Fatalf("expected non-empty cross-zoom ghost slots")
+	}
+	if ghostOut.oldEndScale >= 1.0 || ghostOut.newStartScale <= 1.0 {
+		t.Fatalf("expected zoom-out oldEndScale < 1 and newStartScale > 1, got old=%v new=%v",
+			ghostOut.oldEndScale, ghostOut.newStartScale)
+	}
+
+	// Zoom in: 5 cols -> 3 cols
+	prev5 := computePlanState(layoutPrefs{layoutMode: ModeGrid, rowHeight: float64(gridColsForZoom(155))}, ratios, 840, len(ratios), "item-000")
+	if prev5.cols != 5 {
+		t.Fatalf("prev5.cols = %d, want 5", prev5.cols)
+	}
+	ghostIn := buildCrossZoomGhost(prev5, 100, 140, 700, 245, 0, 3, nil)
+	if ghostIn == nil {
+		t.Fatalf("expected non-nil zoom-in ghost")
+	}
+	if ghostIn.oldEndScale <= 1.0 || ghostIn.newStartScale >= 1.0 {
+		t.Fatalf("expected zoom-in oldEndScale > 1 and newStartScale < 1, got old=%v new=%v",
+			ghostIn.oldEndScale, ghostIn.newStartScale)
+	}
+	if ghostIn.offsetY != 40 {
+		t.Fatalf("expected offsetY = 40, got %v", ghostIn.offsetY)
+	}
+}
