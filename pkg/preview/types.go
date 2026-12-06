@@ -138,8 +138,12 @@ type Options struct {
 	// subsequent keyboard events route directly to it.
 	AutoFocus bool
 
-	OnNavigate func(delta int)
-	OnDismiss  func()
+	OnNavigate     func(delta int)
+	// OnPageNavigate is invoked on Up/Down arrow keys when the viewport is not
+	// zoomed or pannable (for switching pages inside a grouped item). Returning
+	// true consumes the key event.
+	OnPageNavigate func(delta int) bool
+	OnDismiss      func()
 	OnKeyDown  func(nsgocore.KeyEvent) bool
 	OnKeyUp    func(nsgocore.KeyEvent)
 }

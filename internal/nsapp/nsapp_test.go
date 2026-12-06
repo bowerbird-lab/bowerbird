@@ -13,6 +13,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/pkg/applogic"
+	"bowerbird/pkg/preview"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/drag"
@@ -1439,4 +1440,179 @@ func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 			t.Fatalf("vibrancy fade child %d EdgeColor = %#08x, want 0 (transparent)", idx, uint32(got))
 		}
 	}
+}
+
+type testPreviewOverlay struct {
+	open *nsgocore.Signal[bool]
+}
+
+func (o testPreviewOverlay) ID() string { return "test.custom-overlay" }
+
+func (o testPreviewOverlay) Visible(PreviewOverlayContext) bool { return true }
+
+func (o testPreviewOverlay) HeaderButton(_ *nsgocore.Scope, _ PreviewOverlayContext) nsgocore.Node {
+	return appui.GhostIconButton("test-overlay-toggle", nil, "Toggle Test Overlay", 0, func() {
+		o.open.Set(!o.open.Get())
+	})
+}
+
+func (o testPreviewOverlay) OverlayLayer(_ *nsgocore.Scope, _ PreviewOverlayContext, vp func() preview.ViewportState) nsgocore.Node {
+	return nsgocore.Show{
+		When: o.open.Get,
+		Then: func(*nsgocore.Scope) nsgocore.Node {
+			return nsgocore.View{
+				TestID: "test-overlay-panel",
+				StyleFunc: func() nsgocore.Style {
+					st := vp()
+					return nsgocore.Style{
+						Position: nsgocore.Absolute,
+						Top:      nsgocore.Pt(12),
+						Left:     nsgocore.Pt(12),
+						Width:    nsgocore.Pt(nsgocore.Points(min(140, st.StageWidth))),
+						Height:   nsgocore.Pt(40),
+					}
+				},
+			}
+		},
+	}
+}
+
+func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "PreviewPagesLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	sampleDir := t.TempDir()
+	pCover := writeTestPNG(t, sampleDir, "01-cover.png", 96, 64, color.RGBA{R: 220, G: 60, B: 60, A: 255})
+	pTwo := writeTestPNG(t, sampleDir, "02-second.png", 96, 64, color.RGBA{R: 60, G: 200, B: 60, A: 255})
+	pThree := writeTestPNG(t, sampleDir, "03-third.png", 96, 64, color.RGBA{R: 60, G: 60, B: 220, A: 255})
+	pSingle := writeTestPNG(t, sampleDir, "04-single.png", 96, 64, color.RGBA{R: 220, G: 180, B: 40, A: 255})
+
+	imported, err := svc.ImportFiles([]string{pCover, pTwo, pThree, pSingle})
+	if err != nil || len(imported) != 4 {
+		t.Fatalf("ImportFiles: len=%d err=%v", len(imported), err)
+	}
+	idByFile := make(map[string]string, len(imported))
+	for _, it := range imported {
+		idByFile[it.Filename] = it.ID
+	}
+	coverID := idByFile["01-cover.png"]
+	twoID := idByFile["02-second.png"]
+	threeID := idByFile["03-third.png"]
+	singleID := idByFile["04-single.png"]
+
+	if _, err := svc.LinkVariants(coverID, []string{twoID, threeID}); err != nil {
+		t.Fatalf("LinkVariants: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	var rootScope *nsgocore.Scope
+	app := nsgotest.Start(
+		t,
+		func(cx *nsgocore.Scope) nsgocore.Node {
+			rootScope = cx
+			return MainView(host, ws)(cx)
+		},
+		nsgotest.Size(1280, 820),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	// Verify custom overlay registration works alongside the built-in pages overlay.
+	customOpen := nsgocore.NewSignal(rootScope, false)
+	ws.RegisterPreviewOverlay(testPreviewOverlay{open: customOpen})
+
+	// Open preview on the grouped cover item.
+	ws.OpenPreview(coverID)
+	app.Settle()
+
+	app.Find("id:preview-overlay")
+	app.Find("id:preview-variants-toggle")
+	app.Find("id:preview-pages-panel")
+	app.Find("id:preview-page-pick-" + coverID)
+	app.Find("id:preview-page-pick-" + twoID)
+	app.Find("id:preview-page-pick-" + threeID)
+
+	// Custom registered header button toggles custom sibling overlay inside preview-stage.
+	app.Find("id:test-overlay-toggle")
+	if app.Exists("id:test-overlay-panel") {
+		t.Fatal("expected test-overlay-panel hidden initially")
+	}
+	app.Press("id:test-overlay-toggle")
+	app.Find("id:test-overlay-panel")
+	app.Press("id:test-overlay-toggle")
+	if app.Exists("id:test-overlay-panel") {
+		t.Fatal("expected test-overlay-panel hidden after second toggle")
+	}
+
+	// Header button toggles the pages overlay panel closed and back open.
+	app.Press("id:preview-variants-toggle")
+	if app.Exists("id:preview-pages-panel") {
+		t.Fatal("expected preview-pages-panel to close after pressing preview-variants-toggle")
+	}
+	app.Press("id:preview-variants-toggle")
+	app.Find("id:preview-pages-panel")
+
+	// Clicking a page card in the overlay switches the previewed page.
+	app.Press("id:preview-page-pick-" + twoID)
+	if got := ws.CurrentPreviewItem().ID; got != twoID {
+		t.Fatalf("after picking page 2: CurrentPreviewItem().ID = %q, want %q", got, twoID)
+	}
+
+	// Down/Up keys step through pages with wrap-around.
+	app.Key("down")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != threeID {
+		t.Fatalf("after Down: CurrentPreviewItem().ID = %q, want %q", got, threeID)
+	}
+	app.Key("down")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after wrap Down: CurrentPreviewItem().ID = %q, want %q", got, coverID)
+	}
+	app.Key("up")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != threeID {
+		t.Fatalf("after wrap Up: CurrentPreviewItem().ID = %q, want %q", got, threeID)
+	}
+
+	// Clicking a page row in the Inspector while preview is open also switches the preview page.
+	app.Press("id:inspector-variant-primary")
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after Inspector click: CurrentPreviewItem().ID = %q, want %q", got, coverID)
+	}
+
+	// Sorting pages via the overlay header sort popover reverses order (03-third becomes cover).
+	app.Press("id:preview-pages-sort-menu-btn")
+	app.Find("id:preview-pages-sort-name-desc")
+	app.Press("id:preview-pages-sort-name-desc")
+	if vp := ws.variantPrimary.Get(); vp == nil || vp.ID != threeID {
+		t.Fatalf("after sort name desc: primary = %+v, want %q", vp, threeID)
+	}
+
+	// Navigating to the single-page item clears page selection and hides the toggle & panel.
+	ws.OpenPreview(singleID)
+	app.Settle()
+	if app.Exists("id:preview-variants-toggle") || app.Exists("id:preview-pages-panel") {
+		t.Fatal("expected variants toggle and panel hidden on single-page item")
+	}
+	app.Key("down")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != singleID {
+		t.Fatalf("Down on single-page item switched to %q, want %q", got, singleID)
+	}
+
+	// Opening preview directly on a collapsed variant ID targets its group cover and shows that page.
+	app.Press("id:preview-close")
+	ws.OpenPreview(twoID)
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != twoID {
+		t.Fatalf("OpenPreview(variant) CurrentPreviewItem().ID = %q, want %q", got, twoID)
+	}
+	app.Find("id:preview-pages-panel")
+	assertNoRawI18nKeys(t, "MainView-PreviewPages", app.Texts())
 }

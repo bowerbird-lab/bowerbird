@@ -785,38 +785,47 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	vp := ws.variantPrimary.Get()
 	vList := ws.variantItems.Get()
 	if vp != nil && len(vList) > 0 {
+		allPages := make([]core.Item, 0, 1+len(vList))
+		allPages = append(allPages, *vp)
+		allPages = append(allPages, vList...)
+
 		variantNodes := make([]nsgocore.Node, 0, len(vList)+2)
-		variantNodes = append(variantNodes, uikit.SectionHeader(cx, tr.Tf("variants.titleCount", map[string]any{"count": len(vList) + 1}), nil))
+		variantNodes = append(variantNodes, uikit.SectionHeader(
+			cx,
+			tr.Tf("variants.titleCount", map[string]any{"count": len(allPages)}),
+			renderVariantSortControls(cx, host, ws, tr, "inspector-variant", vp.ID, allPages),
+		))
 		variantNodes = append(variantNodes, appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-			TestID:  "inspector-variant-primary",
-			Style:   compactRowStyle,
-			OnPress: func(nsgocore.PressEvent) { ws.SelectItem(vp.ID, false) },
+			TestID:      "inspector-variant-primary",
+			Style:       compactRowStyle,
+			Highlighted: func() bool { return item.ID == vp.ID },
+			OnPress:     func(nsgocore.PressEvent) { ws.SelectOrPreviewVariant(*vp) },
+			OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
+				ws.PopupMenu(pageItemContextMenu(ws, tr, vp.ID, allPages, *vp, 0), ev.PagePosition)
+			},
 			Children: []nsgocore.Node{
 				nsgocore.Text{Content: vp.Name, MaxLines: 1, Style: nsgocore.Style{FontSize: 12, FlexGrow: 1}, StyleFunc: ui.Colored(colors.Text)},
 				appui.Badge(tr.T("variants.primaryBadge"), ui.BadgeAccent),
 			},
 		}))
-		for _, vr := range vList {
+		for idx, vr := range vList {
 			v := vr
+			pageIdx := idx + 1
 			variantNodes = append(variantNodes, appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-				TestID:  "inspector-variant-" + v.ID,
-				Style:   compactRowStyle,
-				OnPress: func(nsgocore.PressEvent) { ws.SelectItem(v.ID, false) },
+				TestID:      "inspector-variant-" + v.ID,
+				Style:       compactRowStyle,
+				Highlighted: func() bool { return item.ID == v.ID },
+				OnPress:     func(nsgocore.PressEvent) { ws.SelectOrPreviewVariant(v) },
+				OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
+					ws.PopupMenu(pageItemContextMenu(ws, tr, vp.ID, allPages, v, pageIdx), ev.PagePosition)
+				},
 				Children: []nsgocore.Node{
 					nsgocore.Text{Content: v.Name, MaxLines: 1, Style: nsgocore.Style{FontSize: 12, FlexGrow: 1}, StyleFunc: ui.Colored(colors.Text)},
 					appui.GhostIconButton("variant-set-primary-"+v.ID, icons.Crown, tr.T("variants.setPrimary"), 20, func() {
-						if _, err := ws.svc.SetPrimaryVariant(vp.ID, v.ID); err != nil {
-							ws.Toast(ui.ToastError, err.Error())
-							return
-						}
-						ws.RefreshAll()
+						ws.SetPrimaryVariant(vp.ID, v.ID)
 					}),
 					appui.GhostIconButton("variant-unlink-"+v.ID, icons.Unlink, tr.T("variants.unlink"), 20, func() {
-						if _, err := ws.svc.UnlinkVariant(vp.ID, v.ID); err != nil {
-							ws.Toast(ui.ToastError, err.Error())
-							return
-						}
-						ws.RefreshAll()
+						ws.UnlinkVariant(vp.ID, v.ID)
 					}),
 				},
 			}))

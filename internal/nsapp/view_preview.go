@@ -33,6 +33,8 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		ZoomStep:       0.25,
 		EnableSpacePan: false,
 		AutoFocus:      true,
+		OnNavigate:     func(delta int) { ws.StepPreview(delta) },
+		OnPageNavigate: func(delta int) bool { return ws.StepPreviewPage(delta) },
 	})
 	ws.setPreviewController(ctrl)
 	unsubZoom := ctrl.Subscribe(func(st preview.ViewportState) {
@@ -44,6 +46,17 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		unsubZoom()
 		ws.clearPreviewController(ctrl)
 	})
+
+	settings := core.DefaultShortcutSettings()
+	if ws.svc != nil {
+		settings = ws.svc.GetShortcutSettings()
+	}
+	if upKey := AcceleratorForNSGo(settings.Accelerator(core.ShortcutMoveUp)); upKey != "" {
+		cx.OnKey(upKey, func() { ws.StepPreviewPage(-1) })
+	}
+	if downKey := AcceleratorForNSGo(settings.Accelerator(core.ShortcutMoveDown)); downKey != "" {
+		cx.OnKey(downKey, func() { ws.StepPreviewPage(1) })
+	}
 
 	return nsgocore.View{
 		TestID: "preview-overlay",
@@ -59,16 +72,27 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		Children: []nsgocore.Node{
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				_ = ws.pageTick.Get()
+				if ws.previewVariantID != nil {
+					_ = ws.previewVariantID.Get()
+				}
 				items := ws.items.Get()
 				idx := ws.previewIndex.Get()
 				if len(items) == 0 || idx < 0 || idx >= len(items) {
-					return uikit.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), func() { ws.previewOpen.Set(false) }, "preview-empty")
+					return uikit.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), ws.ClosePreview, "preview-empty")
 				}
 
-				cur := hydratePreviewItem(ws, idx)
+				cur := ws.CurrentPreviewItem()
 				kind := MediaKind(cur)
-				toolbar := renderPreviewToolbar(cx, host, ws, ctrl, tr, cur, idx, len(items), kind)
-				stage := renderPreviewStage(cx, host, ws, ctrl, tr, cur, kind)
+				overlayCtx := PreviewOverlayContext{
+					Host:       host,
+					Workspace:  ws,
+					Controller: ctrl,
+					Translator: tr,
+					Item:       cur,
+					MediaKind:  kind,
+				}
+				toolbar := renderPreviewToolbar(cx, host, ws, ctrl, tr, cur, idx, len(items), kind, overlayCtx)
+				stage := renderPreviewStage(cx, host, ws, ctrl, tr, cur, kind, overlayCtx)
 
 				viewChildren := []nsgocore.Node{
 					toolbar,
@@ -95,6 +119,7 @@ func renderPreviewStage(
 	tr *i18n.Bundle,
 	item core.Item,
 	kind string,
+	overlayCtx PreviewOverlayContext,
 ) nsgocore.Node {
 	var postUI func(func())
 	if host != nil {
@@ -119,6 +144,21 @@ func renderPreviewStage(
 		},
 		PostUI:   postUI,
 		SyncMode: host == nil || host.syncLoad,
+		OverlayLayers: func(cx *nsgocore.Scope, vp func() preview.ViewportState) []nsgocore.Node {
+			overlays := ws.PreviewOverlays()
+			if len(overlays) == 0 {
+				return nil
+			}
+			var layers []nsgocore.Node
+			for _, ov := range overlays {
+				if ov.Visible(overlayCtx) {
+					if layer := ov.OverlayLayer(cx, overlayCtx, vp); layer != nil {
+						layers = append(layers, layer)
+					}
+				}
+			}
+			return layers
+		},
 	}
 	return preview.Render(cx, spec)
 }
@@ -285,7 +325,7 @@ func previewSupportsZoom(host *Host, item core.Item, kind string) bool {
 	return ok
 }
 
-func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *preview.Controller, tr *i18n.Bundle, item core.Item, idx, total int, kind string) nsgocore.Node {
+func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *preview.Controller, tr *i18n.Bundle, item core.Item, idx, total int, kind string, overlayCtx PreviewOverlayContext) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	actions := []nsgocore.Node{
 		appui.GhostIconButton("preview-prev", icons.ChevronLeft, tr.T("preview.previous"), 0, func() { ws.StepPreview(-1) }),
@@ -316,7 +356,16 @@ func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *p
 
 	actions = append(actions,
 		appui.GhostIconButton("preview-open-external", icons.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), 0, func() { _ = ws.svc.OpenWithDefaultApp(item.ID) }),
-		appui.GhostIconButton("preview-close", icons.X, tr.T("common.close"), 0, func() { ws.previewOpen.Set(false) }),
+	)
+	for _, ov := range ws.PreviewOverlays() {
+		if ov.Visible(overlayCtx) {
+			if btn := ov.HeaderButton(cx, overlayCtx); btn != nil {
+				actions = append(actions, btn)
+			}
+		}
+	}
+	actions = append(actions,
+		appui.GhostIconButton("preview-close", icons.X, tr.T("common.close"), 0, ws.ClosePreview),
 	)
 
 	title := item.Name

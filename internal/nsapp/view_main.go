@@ -344,7 +344,7 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 	})
 	on(settings.Accelerator(core.ShortcutTogglePreview), func() {
 		if ws.previewOpen.Get() {
-			ws.previewOpen.Set(false)
+			ws.ClosePreview()
 			return
 		}
 		if sel := ws.selectedIDs.Get(); len(sel) > 0 {
@@ -353,7 +353,7 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 	})
 	on(settings.Accelerator(core.ShortcutDismiss), func() {
 		if ws.previewOpen.Get() {
-			ws.previewOpen.Set(false)
+			ws.ClosePreview()
 			return
 		}
 		ws.ClearSelection()
