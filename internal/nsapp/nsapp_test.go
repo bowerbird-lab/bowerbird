@@ -13,6 +13,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/pkg/applogic"
+	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/drag"
 	"github.com/owocc/bowerbird/shared/uikit"
@@ -232,6 +233,22 @@ func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
 	if app.Exists("id:header-import-btn") {
 		t.Fatal("expected standalone header-import-btn to be removed")
 	}
+
+	zoomSlider := app.FindMounted("id:header-zoom")
+	if zoomSlider.Component != appui.NativeSliderComponent {
+		t.Fatalf("header-zoom Component = %q, want %q", zoomSlider.Component, appui.NativeSliderComponent)
+	}
+	if zoomSlider.NativeProps["min"] != minGalleryRowHeight || zoomSlider.NativeProps["max"] != maxGalleryRowHeight {
+		t.Fatalf("header-zoom bounds props = %+v, want min=%v max=%v", zoomSlider.NativeProps, minGalleryRowHeight, maxGalleryRowHeight)
+	}
+	if zoomSlider.NativeProps["value"] != defaultRowHeight {
+		t.Fatalf("header-zoom initial value = %v, want %v", zoomSlider.NativeProps["value"], defaultRowHeight)
+	}
+	app.Emit("id:header-zoom", "change", 260.0)
+	if got := ws.prefs.Get().RowHeight; got != 260.0 {
+		t.Fatalf("RowHeight after native slider change = %v, want 260", got)
+	}
+	app.Emit("id:header-zoom", "change", defaultRowHeight)
 
 	// Switch layout modes justified -> grid -> list -> justified and verify persistence.
 	app.Press("id:header-layout-grid")

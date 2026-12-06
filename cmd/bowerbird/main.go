@@ -6,6 +6,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/nsapp"
+	appui "bowerbird/pkg/ui"
 
 	"github.com/nsgo-dev/nsgo"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -31,6 +32,17 @@ func main() {
 	svc := core.NewService(mgr)
 	core.AttachManager(svc, mgr)
 
+	runOpts := []nsgo.Option{
+		nsgo.WindowSize(1280, 800),
+		nsgo.WindowConstraints(nsgocore.WindowConstraints{
+			MinWidth:  900,
+			MinHeight: 600,
+		}),
+	}
+	for name, factory := range appui.NativeComponents() {
+		runOpts = append(runOpts, nsgo.Component(name, factory))
+	}
+
 	nsgo.Run(func(app *nsgocore.Scope) {
 		host := nsapp.NewHost(app, mgr, svc, nsapp.HostAssets{
 			TrayIcon: trayIconPNG,
@@ -39,11 +51,5 @@ func main() {
 		core.AttachHost(svc, host)
 		core.SetLogHost(host)
 		host.Start()
-	},
-		nsgo.WindowSize(1280, 800),
-		nsgo.WindowConstraints(nsgocore.WindowConstraints{
-			MinWidth:  900,
-			MinHeight: 600,
-		}),
-	)
+	}, runOpts...)
 }
