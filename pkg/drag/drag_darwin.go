@@ -577,7 +577,6 @@ static int testPasteboardAugmentation(const char **paths, int count, char ***out
 import "C"
 import (
 	"errors"
-	"fmt"
 	"unsafe"
 )
 

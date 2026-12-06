@@ -18,8 +18,8 @@ jobs:
           go-version-file: go.mod
       - name: Architecture & module boundary tests
         run: go test -v -run TestArch .
-      - name: Core, plugin, and NSGo desktop tests
-        run: go test ./core ./internal/applogic ./internal/i18n ./internal/nsapp ./internal/plugin ./internal/theme
+      - name: Core, plugin, pkg, and NSGo desktop tests
+        run: go test ./core ./internal/i18n ./internal/nsapp ./internal/plugin ./internal/theme ./pkg/...
       - name: Shared module tests
         working-directory: shared
         run: go test ./...
