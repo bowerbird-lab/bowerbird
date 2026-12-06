@@ -119,3 +119,68 @@ func TestUIComponents_ButtonsSegmentedAndDialogs(t *testing.T) {
 		t.Fatal("expected promptDialog to close after submit")
 	}
 }
+
+func TestSlider_MacOSNativeAndFallback(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+
+	var macVal *nsgocore.Signal[float64]
+	macApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		macVal = nsgocore.NewSignal(cx, 190.0)
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(92)},
+			Children: []nsgocore.Node{
+				Slider(SliderSpec{
+					TestID:   "zoom",
+					Label:    "Zoom",
+					Min:      90,
+					Max:      420,
+					Value:    macVal.Get,
+					OnChange: macVal.Set,
+				}),
+			},
+		}
+	}, nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
+
+	nativeView := macApp.FindMounted("id:zoom")
+	if nativeView.Component != NativeSliderComponent {
+		t.Fatalf("macOS slider Component = %q, want %q", nativeView.Component, NativeSliderComponent)
+	}
+	if nativeView.NativeProps["min"] != 90.0 || nativeView.NativeProps["max"] != 420.0 || nativeView.NativeProps["value"] != 190.0 {
+		t.Fatalf("macOS slider NativeProps = %+v", nativeView.NativeProps)
+	}
+	macApp.Emit("id:zoom", "change", 280.0)
+	if got := macVal.Get(); got != 280.0 {
+		t.Fatalf("macOS slider value after Emit = %v, want 280", got)
+	}
+
+	var linuxVal *nsgocore.Signal[float64]
+	linuxApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		linuxVal = nsgocore.NewSignal(cx, 190.0)
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(92)},
+			Children: []nsgocore.Node{
+				Slider(SliderSpec{
+					TestID:   "zoom",
+					Label:    "Zoom",
+					Min:      90,
+					Max:      420,
+					Value:    linuxVal.Get,
+					OnChange: linuxVal.Set,
+				}),
+			},
+		}
+	}, nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop}))
+
+	fallbackView := linuxApp.Find("id:zoom")
+	if fallbackView.Component != "" {
+		t.Fatalf("non-macOS slider Component = %q, want empty fallback", fallbackView.Component)
+	}
+	if fallbackView.Bounds().Size.Height != 20 {
+		t.Fatalf("fallback slider height = %v, want 20 (no bottom marks)", fallbackView.Bounds().Size.Height)
+	}
+	if len(fallbackView.Children) == 0 || len(fallbackView.Children[0].Children) == 0 || len(fallbackView.Children[0].Children[0].Children) != 2 {
+		t.Fatalf("unexpected fallback slider hierarchy (expected no step marks): %+v", fallbackView.Children)
+	}
+}
