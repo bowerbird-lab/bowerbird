@@ -76,6 +76,20 @@ for (const file of srcFiles) {
   }
 }
 
+// 4b. Frontmatter title renders the page <h1>; forbid duplicate body `# ` H1 in docs/*.mdx
+const docsMdxFiles = walkFiles(path.join(root, "src/content/docs"), [".mdx"]);
+for (const file of docsMdxFiles) {
+  const content = fs.readFileSync(file, "utf8");
+  const fmMatch = content.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n([\s\S]*)$/);
+  const body = fmMatch ? fmMatch[1] : content;
+  // Strip fenced code blocks before checking for markdown H1 headings
+  const bodyNoCode = body.replace(/^```[\s\S]*?^```/gm, "");
+  if (/^#\s+/m.test(bodyNoCode)) {
+    const rel = path.relative(root, file);
+    errors.push(`${rel}: duplicate H1 (# Heading) in body; frontmatter 'title' already renders <h1>`);
+  }
+}
+
 // 5. wrangler.jsonc static deploy config
 const wranglerRaw = readText("wrangler.jsonc");
 if (wranglerRaw) {

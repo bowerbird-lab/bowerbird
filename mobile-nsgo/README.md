@@ -8,7 +8,7 @@ the desktop `/api/v1` HTTP + WebSocket API.
 Status: **P0–P5 vertical slices implemented**. Pairing, gallery paging,
 search, detail, download/share/delete, inbox, multi-select, QR scanning,
 library switching, appearance settings and desktop-compatible themes are in
-place. See `reports/移动端NSGo实施任务计划.md`.
+place.
 
 ## Appearance
 

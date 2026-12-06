@@ -84,8 +84,7 @@ pnpm clean               # Remove build outputs
 
 ## Documentation
 
-- [Technical Architecture](docs/ARCHITECTURE.md) — Multi-module NSGo architecture, project layout, native drag & drop, plugin host, storage specification, and build internals.
-- [Plugin System Specification](docs/PLUGIN_SYSTEM.md) — Single source of truth for `plugin.json`, `bowerplugin://` WebView bridge (`/_api/*`), and `moejs` sandbox hooks.
+- [Plugin SDK](packages/plugin-sdk/README.md) — TypeScript types, manifest validator (`core/plugin_manifest.go` / `packages/plugin-sdk/src/manifest.ts`), and plugin authoring guide.
 - [Mobile Client (NSGo)](mobile-nsgo/README.md) — Android NSGo + Kotlin host architecture and build instructions.
 - [Browser Extension](extension/README.md) — WXT web clipper features and local desktop REST API.
 - [Changelog](CHANGELOG.md) — Release history.

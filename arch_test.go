@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -169,6 +170,36 @@ func TestArchNoHardcodedExternalPlugins(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatalf("walk %s: %v", dir, err)
+		}
+	}
+}
+
+// TestArchMarkdownLinks verifies that relative local links in tracked top-level/package READMEs resolve to existing files.
+func TestArchMarkdownLinks(t *testing.T) {
+	mdFiles := []string{
+		"README.md",
+		"README.zh-CN.md",
+		"AGENTS.md",
+		filepath.Join("mobile-nsgo", "README.md"),
+		filepath.Join("extension", "README.md"),
+		filepath.Join("packages", "plugin-sdk", "README.md"),
+	}
+	linkRe := regexp.MustCompile(`\]\(([^)#\s]+)(?:#[^)\s]*)?\)`)
+	for _, md := range mdFiles {
+		data, err := os.ReadFile(md)
+		if err != nil {
+			t.Fatalf("read %s: %v", md, err)
+		}
+		dir := filepath.Dir(md)
+		for _, m := range linkRe.FindAllStringSubmatch(string(data), -1) {
+			target := m[1]
+			if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") || strings.HasPrefix(target, "mailto:") {
+				continue
+			}
+			resolved := filepath.Join(dir, target)
+			if _, err := os.Stat(resolved); err != nil {
+				t.Errorf("%s contains broken relative link %q (resolved %s): %v", md, target, resolved, err)
+			}
 		}
 	}
 }
