@@ -18,11 +18,11 @@ import (
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/drag"
+	"github.com/owocc/bowerbird/shared/icons"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
@@ -53,28 +53,11 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 	}
 }
 
-type libraryIconChoice struct {
-	Name string
-	Icon func() *nsgocore.SVG
-}
-
-var libraryIconChoices = []libraryIconChoice{
-	{Name: "library", Icon: lucide.Library},
-	{Name: "folder", Icon: lucide.Folder},
-	{Name: "image", Icon: lucide.Image},
-	{Name: "palette", Icon: lucide.Palette},
-	{Name: "sparkles", Icon: lucide.Sparkles},
-	{Name: "film", Icon: lucide.Film},
-	{Name: "music", Icon: lucide.Music},
-	{Name: "star", Icon: lucide.Star},
-	{Name: "book", Icon: lucide.Bookmark},
-}
-
 func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	lib := ws.library.Get()
 	if lib == nil {
-		return uikit.EmptyState(cx, lucide.Library, tr.T("sidebar.noLibrary"), tr.T("inspector.noSelectionHint"), "", nil, "inspector-empty")
+		return uikit.EmptyState(cx, icons.Library, tr.T("sidebar.noLibrary"), tr.T("inspector.noSelectionHint"), "", nil, "inspector-empty")
 	}
 
 	iconPickerOpen := nsgocore.NewSignal(cx, false)
@@ -128,8 +111,8 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 		})
 	}
 
-	iconGrid := make([]nsgocore.Node, 0, len(libraryIconChoices))
-	for _, choice := range libraryIconChoices {
+	iconGrid := make([]nsgocore.Node, 0, len(icons.LibraryChoices))
+	for _, choice := range icons.LibraryChoices {
 		c := choice
 		active := lib.Icon != core.LibraryIconCustom && (lib.Icon == c.Name || (lib.Icon == "" && c.Name == "library"))
 		iconGrid = append(iconGrid, nsgocore.View{
@@ -173,10 +156,10 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			Children: iconGrid,
 		},
 		appui.HairlineDivider(cx, nsgocore.Edges{Top: 2, Bottom: 2}),
-		appui.FullWidthButton(ui.ButtonSecondary, "inspector-lib-icon-file", tr.T("inspector.iconChooseFile"), lucide.Upload, pickIconFile),
+		appui.FullWidthButton(ui.ButtonSecondary, "inspector-lib-icon-file", tr.T("inspector.iconChooseFile"), icons.Upload, pickIconFile),
 	}
 	if lib.Icon == core.LibraryIconCustom {
-		popChildren = append(popChildren, appui.FullWidthButton(ui.ButtonGhost, "inspector-lib-icon-reset", tr.T("common.reset"), lucide.RotateCcw, func() {
+		popChildren = append(popChildren, appui.FullWidthButton(ui.ButtonGhost, "inspector-lib-icon-reset", tr.T("common.reset"), icons.RotateCcw, func() {
 			choosePresetIcon("")
 		}))
 	}
@@ -277,7 +260,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 									}),
 								},
 							},
-							appui.GhostIconButton("inspector-library-name-save", lucide.Check, tr.T("common.save"), 26, commitRename),
+							appui.GhostIconButton("inspector-library-name-save", icons.Check, tr.T("common.save"), 26, commitRename),
 						},
 					}
 				},
@@ -304,7 +287,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 								},
 								StyleFunc: ui.Colored(colors.Text),
 							},
-							appui.GhostIconButton("inspector-library-rename", lucide.Pencil, tr.T("inspector.renameLibrary"), 26, func() {
+							appui.GhostIconButton("inspector-library-rename", icons.Pencil, tr.T("inspector.renameLibrary"), 26, func() {
 								nameDraft.Set(lib.Name)
 								renaming.Set(true)
 							}),
@@ -338,7 +321,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 				Variant: ui.ButtonGhost,
 				Size:    ui.SizeSmall,
 				Text:    tr.T("settings.storage.open"),
-				Icon:    lucide.Folder,
+				Icon:    icons.Folder,
 				Style:   nsgocore.Style{Padding: nsgocore.Edges{Left: 8, Right: 8, Top: 4, Bottom: 4}},
 				OnPress: func() {
 					if err := ws.svc.OpenFolder(lib.Path); err != nil {
@@ -532,16 +515,16 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 				ws.ClearSelection()
 				ws.RefreshAll()
 			}),
-			appui.FullWidthButton(ui.ButtonDanger, "inspector-batch-delete", tr.T("multiInspector.deletePermanently"), lucide.Trash, func() {
+			appui.FullWidthButton(ui.ButtonDanger, "inspector-batch-delete", tr.T("multiInspector.deletePermanently"), icons.Trash, func() {
 				ws.RequestDeleteSelected()
 			}),
 		)
 	} else {
 		children = append(children,
-			appui.FullWidthButton(ui.ButtonOutline, "inspector-group-variants", tr.T("variants.groupSelected"), lucide.Layers, func() {
+			appui.FullWidthButton(ui.ButtonOutline, "inspector-group-variants", tr.T("variants.groupSelected"), icons.Layers, func() {
 				ws.GroupSelectedAsVariants(sel[0])
 			}),
-			appui.FullWidthButton(ui.ButtonDanger, "inspector-batch-trash", tr.T("multiInspector.moveToTrash"), lucide.Trash, func() {
+			appui.FullWidthButton(ui.ButtonDanger, "inspector-batch-trash", tr.T("multiInspector.moveToTrash"), icons.Trash, func() {
 				ws.RequestDeleteSelected()
 			}),
 		)
@@ -824,14 +807,14 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				OnPress: func(nsgocore.PressEvent) { ws.SelectItem(v.ID, false) },
 				Children: []nsgocore.Node{
 					nsgocore.Text{Content: v.Name, MaxLines: 1, Style: nsgocore.Style{FontSize: 12, FlexGrow: 1, FlexShrink: 1}, StyleFunc: ui.Colored(colors.Text)},
-					appui.GhostIconButton("variant-set-primary-"+v.ID, lucide.Crown, tr.T("variants.setPrimary"), 20, func() {
+					appui.GhostIconButton("variant-set-primary-"+v.ID, icons.Crown, tr.T("variants.setPrimary"), 20, func() {
 						if _, err := ws.svc.SetPrimaryVariant(vp.ID, v.ID); err != nil {
 							ws.Toast(ui.ToastError, err.Error())
 							return
 						}
 						ws.RefreshAll()
 					}),
-					appui.GhostIconButton("variant-unlink-"+v.ID, lucide.Unlink, tr.T("variants.unlink"), 20, func() {
+					appui.GhostIconButton("variant-unlink-"+v.ID, icons.Unlink, tr.T("variants.unlink"), 20, func() {
 						if _, err := ws.svc.UnlinkVariant(vp.ID, v.ID); err != nil {
 							ws.Toast(ui.ToastError, err.Error())
 							return
@@ -859,7 +842,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 						Style:     nsgocore.Style{FontSize: 11, FlexGrow: 1, FlexShrink: 1},
 						StyleFunc: ui.Colored(colors.Muted),
 					},
-					appui.GhostIconButton("version-restore-"+v.ID, lucide.RotateCcw, tr.T("versions.restore"), 20, func() {
+					appui.GhostIconButton("version-restore-"+v.ID, icons.RotateCcw, tr.T("versions.restore"), 20, func() {
 						if updated, err := ws.svc.RestoreItemVersion(item.ID, v.ID); err != nil {
 							ws.Toast(ui.ToastError, err.Error())
 						} else {
@@ -869,7 +852,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 							ws.RefreshAll()
 						}
 					}),
-					appui.GhostIconButton("version-delete-"+v.ID, lucide.Trash, tr.T("versions.delete"), 20, func() {
+					appui.GhostIconButton("version-delete-"+v.ID, icons.Trash, tr.T("versions.delete"), 20, func() {
 						if updated, err := ws.svc.DeleteItemVersion(item.ID, v.ID); err != nil {
 							ws.Toast(ui.ToastError, err.Error())
 						} else {
@@ -908,14 +891,14 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			Value:       promptSignal.Get,
 			OnChange:    promptSignal.Set,
 		}),
-		appui.FullWidthButton(ui.ButtonPrimary, "inspector-save", tr.T("common.save"), lucide.Check, saveDetails),
+		appui.FullWidthButton(ui.ButtonPrimary, "inspector-save", tr.T("common.save"), icons.Check, saveDetails),
 		nsgocore.View{
 			Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
 			Children: []nsgocore.Node{
-				appui.FilledIconButton("inspector-preview-btn", lucide.Eye, tr.T("inspector.preview"), func() { ws.OpenPreview(item.ID) }),
-				appui.FilledIconButton("inspector-reveal-btn", lucide.FolderOpen, tr.T("inspector.revealInFinder"), func() { _ = ws.svc.RevealInFinder(item.ID) }),
-				appui.FilledIconButton("inspector-open-btn", lucide.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), func() { _ = ws.svc.OpenWithDefaultApp(item.ID) }),
-				appui.FilledIconButton("inspector-trash-btn", lucide.Trash, tr.T("inspector.moveToTrash"), func() { ws.RequestDeleteSelected() }),
+				appui.FilledIconButton("inspector-preview-btn", icons.Eye, tr.T("inspector.preview"), func() { ws.OpenPreview(item.ID) }),
+				appui.FilledIconButton("inspector-reveal-btn", icons.FolderOpen, tr.T("inspector.revealInFinder"), func() { _ = ws.svc.RevealInFinder(item.ID) }),
+				appui.FilledIconButton("inspector-open-btn", icons.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), func() { _ = ws.svc.OpenWithDefaultApp(item.ID) }),
+				appui.FilledIconButton("inspector-trash-btn", icons.Trash, tr.T("inspector.moveToTrash"), func() { ws.RequestDeleteSelected() }),
 			},
 		},
 	)

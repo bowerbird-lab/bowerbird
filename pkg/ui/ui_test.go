@@ -3,10 +3,10 @@ package ui
 import (
 	"testing"
 
+	"github.com/owocc/bowerbird/shared/icons"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
@@ -35,11 +35,11 @@ func TestUIComponents_ButtonsSegmentedAndDialogs(t *testing.T) {
 		return nsgocore.View{
 			Style: nsgocore.Style{Gap: 10, Padding: nsgocore.All(16)},
 			Children: []nsgocore.Node{
-				PrimaryButton("cmp-primary", "Primary", lucide.Plus, func() { clicked = true }),
-				GhostIconButton("cmp-icon", lucide.RefreshCw, "Refresh", 24, func() { iconClicked = true }),
+				PrimaryButton("cmp-primary", "Primary", icons.Plus, func() { clicked = true }),
+				GhostIconButton("cmp-icon", icons.RefreshCw, "Refresh", 24, func() { iconClicked = true }),
 				SegmentedControl(cx, nil, "cmp-seg", []SegmentedOption{
-					{Value: "justified", TestID: "cmp-seg-justified", Label: "Justified", Icon: lucide.Columns3},
-					{Value: "grid", TestID: "cmp-seg-grid", Label: "Grid", Icon: lucide.LayoutGrid},
+					{Value: "justified", TestID: "cmp-seg-justified", Label: "Justified", Icon: icons.Columns3},
+					{Value: "grid", TestID: "cmp-seg-grid", Label: "Grid", Icon: icons.LayoutGrid},
 				}, segValue.Get, segValue.Set),
 				OutlineButton("cmp-open-dialog", "Open Prompt", nil, func() { dialogOpen.Set(true) }),
 				FolderPickerPopover(cx, nil, FolderPickerSpec{

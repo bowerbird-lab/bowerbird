@@ -8,10 +8,10 @@ import (
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/drag"
+	"github.com/owocc/bowerbird/shared/icons"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -220,7 +220,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 					nsgocore.View{
 						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 						Children: []nsgocore.Node{
-							appui.OutlineButton("create-library-pick-dir", tr.T("setup.chooseFolder"), lucide.FolderOpen, func() {
+							appui.OutlineButton("create-library-pick-dir", tr.T("setup.chooseFolder"), icons.FolderOpen, func() {
 								cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.chooseFolder")}, func(dirs []nsgocore.Directory, err error) {
 									if err == nil && len(dirs) > 0 && dirs[0].Path != "" {
 										ws.newLibParentDir.Set(dirs[0].Path)

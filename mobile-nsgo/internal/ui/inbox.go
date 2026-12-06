@@ -7,13 +7,13 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/model"
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/platform"
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/storage"
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/transport"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 func (a *App) inboxPage(cx *core.Scope) core.Node {
@@ -34,7 +34,7 @@ func (a *App) inboxPage(cx *core.Scope) core.Node {
 			mobileIconButton(cx, mobileIconBtnSpec{
 				TestID:  "historySave.back",
 				Label:   "返回",
-				Icon:    lucide.ArrowLeft,
+				Icon:    icons.ArrowLeft,
 				Variant: mobileIconGhost,
 				OnPress: back,
 			}),
@@ -124,7 +124,7 @@ func (a *App) saveHistoryRow(cx *core.Scope, row core.ListRow) core.Node {
 			Style: core.Style{Width: core.Pt(48), Height: core.Pt(48), CornerRadius: 8, Background: colors.Inset(),
 				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 			Children: []core.Node{
-				core.Icon{SVG: lucide.File(), Style: core.Style{FontSize: 20, Color: colors.Muted()}},
+				core.Icon{SVG: icons.File(), Style: core.Style{FontSize: 20, Color: colors.Muted()}},
 			},
 		}
 	}
@@ -163,7 +163,7 @@ func (a *App) saveHistoryRow(cx *core.Scope, row core.ListRow) core.Node {
 				core.Text{Content: item.Name, MaxLines: 1, Style: nsui.TypeBody.Merge(core.Style{Color: colors.Text()})},
 				core.Text{Content: subText, MaxLines: 1, Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Muted()})},
 			}},
-			core.Icon{SVG: lucide.ChevronRight(), Style: core.Style{FontSize: 16, Color: colors.Faint()}},
+			core.Icon{SVG: icons.ChevronRight(), Style: core.Style{FontSize: 16, Color: colors.Faint()}},
 		},
 	}
 }
@@ -342,7 +342,7 @@ func (a *App) shareFolderPickerDialog(cx *core.Scope) core.Node {
 						Style:   drawerRowStyle(colors),
 						OnPress: func(core.PressEvent) { pickFolder("") },
 						Children: []core.Node{
-							core.Icon{SVG: lucide.Inbox(), Style: core.Style{FontSize: 18, Color: colors.Accent()}},
+							core.Icon{SVG: icons.Inbox(), Style: core.Style{FontSize: 18, Color: colors.Accent()}},
 							core.Text{Content: "全部 (当前资源库)", Style: nsui.TypeBody.Merge(core.Style{Color: colors.Text(), FlexGrow: 1})},
 						},
 					},
@@ -359,7 +359,7 @@ func (a *App) shareFolderPickerDialog(cx *core.Scope) core.Node {
 						Style:   drawerRowStyle(colors),
 						OnPress: func(core.PressEvent) { pickFolder(folder.ID) },
 						Children: []core.Node{
-							core.Icon{SVG: lucide.Folder(), Style: core.Style{FontSize: 18, Color: colors.Muted()}},
+							core.Icon{SVG: icons.Folder(), Style: core.Style{FontSize: 18, Color: colors.Muted()}},
 							core.Text{Content: folder.Name, MaxLines: 1, Style: nsui.TypeBody.Merge(core.Style{Color: colors.Text(), FlexGrow: 1})},
 							core.Text{Content: itoa(folder.ItemCount), Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Muted()})},
 						},

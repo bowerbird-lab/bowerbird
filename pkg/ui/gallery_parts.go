@@ -4,19 +4,19 @@ import (
 	"fmt"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// MediaKindIcon returns the Lucide glyph corresponding to a media kind.
+// MediaKindIcon returns the icon glyph corresponding to a media kind.
 func MediaKindIcon(kind string) func() *nsgocore.SVG {
 	switch kind {
 	case "video":
-		return lucide.Film
+		return icons.Film
 	case "audio":
-		return lucide.Music
+		return icons.Music
 	default:
-		return lucide.File
+		return icons.File
 	}
 }
 
@@ -146,7 +146,7 @@ func VariantTogglePill(cx *nsgocore.Scope, itemID string, count int, label strin
 		Style:     st,
 		StyleFunc: styleFunc,
 		Children: []nsgocore.Node{
-			nsui.Icon(lucide.Layers, 10, fg),
+			nsui.Icon(icons.Layers, 10, fg),
 			nsui.Text(fmt.Sprintf("%d", count), 10, nsui.Semibold, fg),
 		},
 	}

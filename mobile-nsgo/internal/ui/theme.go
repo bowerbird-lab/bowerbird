@@ -8,11 +8,11 @@ import (
 	"strconv"
 
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/storage"
 	apptheme "github.com/owocc/bowerbird/mobile-nsgo/internal/theme"
+	"github.com/owocc/bowerbird/shared/icons"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 )
 
@@ -498,7 +498,7 @@ func (a *App) themePickerSheet(cx *core.Scope) core.Node {
 									StyleFunc: nsui.Colored(colors.Faint)},
 							}},
 							core.Show{When: selected, Then: func(cx *core.Scope) core.Node {
-								return nsui.Icon(lucide.Check, 18, colors.Accent)
+								return nsui.Icon(icons.Check, 18, colors.Accent)
 							}},
 						},
 					})
@@ -574,7 +574,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 					}
 					return core.View{Style: core.Style{Direction: core.Row, Gap: 4}, Children: chips}
 				}),
-				core.Icon{SVG: lucide.ChevronRight(), Style: core.Style{FontSize: 14, Color: colors.Faint()}},
+				core.Icon{SVG: icons.ChevronRight(), Style: core.Style{FontSize: 14, Color: colors.Faint()}},
 			},
 		}
 	}
@@ -799,7 +799,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 				TestID:           "settings.header",
 				Children: []core.Node{
 					core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{
-						appCircleButton(cx, "settings.back", lucide.ChevronLeft, func(core.PressEvent) { a.closeSettings() }),
+						appCircleButton(cx, "settings.back", icons.ChevronLeft, func(core.PressEvent) { a.closeSettings() }),
 						core.Text{Content: "设置", Role: core.RoleHeader,
 							Style:     nsui.TypeTitle.Merge(core.Style{FlexGrow: 1, TextAlign: core.TextAlignCenter}),
 							StyleFunc: nsui.Colored(colors.Text)},

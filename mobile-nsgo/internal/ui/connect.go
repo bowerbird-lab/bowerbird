@@ -7,8 +7,8 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/app"
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/platform"
@@ -35,7 +35,7 @@ func (a *App) connect(cx *core.Scope) core.Node {
 						mobileIconButton(cx, mobileIconBtnSpec{
 							TestID:  "connect.back",
 							Label:   "返回",
-							Icon:    lucide.ChevronLeft,
+							Icon:    icons.ChevronLeft,
 							Variant: mobileIconGhost,
 							OnPress: func() {
 								a.formErr.Set("")
@@ -50,7 +50,7 @@ func (a *App) connect(cx *core.Scope) core.Node {
 						mobileIconButton(cx, mobileIconBtnSpec{
 							TestID:  "connect.settings",
 							Label:   "设置",
-							Icon:    lucide.Settings,
+							Icon:    icons.Settings,
 							Variant: mobileIconGhost,
 							OnPress: func() { a.openSettings(screenConnect) },
 						}),

@@ -6,12 +6,12 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 
 	appstate "github.com/owocc/bowerbird/mobile-nsgo/internal/app"
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/model"
 	"github.com/owocc/bowerbird/mobile-nsgo/internal/query"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 func (a *App) openSearchPage() {
@@ -49,7 +49,7 @@ func (a *App) searchPage(cx *core.Scope) core.Node {
 		TestID: "search.header",
 		Children: []core.Node{
 			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{
-				appCircleButton(cx, "search.back", lucide.ChevronLeft, func(core.PressEvent) {
+				appCircleButton(cx, "search.back", icons.ChevronLeft, func(core.PressEvent) {
 					a.detailFrom = screenGallery
 					a.screen.Set(screenGallery)
 				}),
@@ -140,7 +140,7 @@ func (a *App) searchFilterRow(cx *core.Scope) core.Node {
 	children := []core.Node{mobileIconButton(cx, mobileIconBtnSpec{
 		TestID:   "search.filter",
 		Label:    "添加筛选条件",
-		Icon:     lucide.Plus,
+		Icon:     icons.Plus,
 		IconSize: 20,
 		Variant:  mobileIconSurface,
 		OnPress:  func() { a.openFilterSheet("search") },

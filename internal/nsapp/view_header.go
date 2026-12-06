@@ -6,10 +6,10 @@ import (
 
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -29,7 +29,7 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 					glassCapsuleGroup(cx, host, ws, "header-nav-group", 0, nsgocore.Symmetric(1, 2),
 						appui.IconButton(appui.IconButtonSpec{
 							TestID:   "header-back",
-							Icon:     lucide.ChevronLeft,
+							Icon:     icons.ChevronLeft,
 							Label:    tr.T("common.back"),
 							Variant:  ui.IconButtonGhost,
 							Disabled: func() bool { return !ws.CanGoBack() },
@@ -37,7 +37,7 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 						}),
 						appui.IconButton(appui.IconButtonSpec{
 							TestID:   "header-forward",
-							Icon:     lucide.ChevronRight,
+							Icon:     icons.ChevronRight,
 							Label:    tr.T("common.forward"),
 							Variant:  ui.IconButtonGhost,
 							Disabled: func() bool { return !ws.CanGoForward() },
@@ -88,7 +88,7 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 					nsgocore.Show{
 						When: func() bool { return strings.TrimSpace(ws.searchQuery.Get()) != "" },
 						Then: func(*nsgocore.Scope) nsgocore.Node {
-							return appui.GhostIconButton("header-clear-search", lucide.X, tr.T("header.clearFilters"), 24, func() {
+							return appui.GhostIconButton("header-clear-search", icons.X, tr.T("header.clearFilters"), 24, func() {
 								ws.SetSearch("")
 							})
 						},
@@ -108,9 +108,9 @@ func renderHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 				ws,
 				"header-layout-switcher",
 				[]appui.SegmentedOption{
-					{Value: "justified", TestID: "header-layout-justified", Label: tr.T("contextMenu.layoutJustified"), Icon: lucide.Columns3},
-					{Value: "grid", TestID: "header-layout-grid", Label: tr.T("contextMenu.layoutGrid"), Icon: lucide.LayoutGrid},
-					{Value: "list", TestID: "header-layout-list", Label: tr.T("contextMenu.layoutList"), Icon: lucide.List},
+					{Value: "justified", TestID: "header-layout-justified", Label: tr.T("contextMenu.layoutJustified"), Icon: icons.Columns3},
+					{Value: "grid", TestID: "header-layout-grid", Label: tr.T("contextMenu.layoutGrid"), Icon: icons.LayoutGrid},
+					{Value: "list", TestID: "header-layout-list", Label: tr.T("contextMenu.layoutList"), Icon: icons.List},
 				},
 				func() string {
 					if m := ws.prefs.Get().LayoutMode; m != "" {
@@ -134,12 +134,12 @@ func renderHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 					nsgocore.Show{
 						When: func() bool { return ws.nav.Get() == NavTrash },
 						Then: func(*nsgocore.Scope) nsgocore.Node {
-							return appui.SmallButton(ui.ButtonDanger, "header-empty-trash", tr.T("workspace.emptyTrash"), lucide.Trash, func() {
+							return appui.SmallButton(ui.ButtonDanger, "header-empty-trash", tr.T("workspace.emptyTrash"), icons.Trash, func() {
 								ws.emptyTrashAlertOpen.Set(true)
 							})
 						},
 					},
-					appui.GhostIconButton("header-refresh-btn", lucide.RefreshCw, tr.T("logs.refresh"), 0, func() {
+					appui.GhostIconButton("header-refresh-btn", icons.RefreshCw, tr.T("logs.refresh"), 0, func() {
 						ws.RefreshAll()
 						ws.Toast(ui.ToastInfo, uikit.FormatBytes(ws.totalSize.Get()))
 					}),

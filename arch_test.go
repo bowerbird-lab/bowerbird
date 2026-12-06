@@ -203,3 +203,29 @@ func TestArchMarkdownLinks(t *testing.T) {
 		}
 	}
 }
+
+// TestArchUnifiedSVGIcons enforces that NSGo desktop, shared, and mobile UI
+// packages source their icons from shared/icons rather than importing upstream
+// icon packs directly.
+func TestArchUnifiedSVGIcons(t *testing.T) {
+	forbidden := "github.com/nsgo-dev/nsgo/icons/"
+	targets := []struct {
+		dir     string
+		pattern string
+	}{
+		{".", "./internal/nsapp/..."},
+		{".", "./pkg/ui/..."},
+		{"shared", "./..."},
+		{"mobile-nsgo", "./internal/ui/..."},
+	}
+	for _, target := range targets {
+		pkgs := listGoPackages(t, target.dir, target.pattern)
+		for _, pkg := range pkgs {
+			for _, imp := range pkg.Imports {
+				if strings.HasPrefix(imp, forbidden) {
+					t.Errorf("package %s must use github.com/owocc/bowerbird/shared/icons instead of %s", pkg.ImportPath, imp)
+				}
+			}
+		}
+	}
+}
