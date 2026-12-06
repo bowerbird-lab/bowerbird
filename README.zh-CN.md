@@ -84,8 +84,7 @@ pnpm clean               # 清理构建产物
 
 ## 相关文档
 
-- [技术架构文档](docs/ARCHITECTURE.zh-CN.md) — 多模块 NSGo 架构、项目目录结构、系统级拖拽导出、插件宿主、数据与存储规范及构建打包细节。
-- [插件系统与 API 规范](docs/PLUGIN_SYSTEM.md) — `plugin.json`、`bowerplugin://` WebView Bridge（`/_api/*`）与 `moejs` 沙箱 Hooks 的单一权威契约。
+- [插件 SDK](packages/plugin-sdk/README.md) — TypeScript 类型定义、清单校验器（`core/plugin_manifest.go` / `packages/plugin-sdk/src/manifest.ts`）与插件开发指南。
 - [移动端客户端（NSGo）](mobile-nsgo/README.md) — Android NSGo + Kotlin 宿主架构与构建步骤。
 - [浏览器扩展](extension/README.md) — WXT 网页剪藏功能与桌面端本地 REST API 说明。
 - [更新日志](CHANGELOG.md) — 各版本变更记录。
