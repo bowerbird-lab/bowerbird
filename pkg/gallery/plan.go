@@ -134,11 +134,14 @@ func computePlanState(lp layoutPrefs, ratios []float32, cw float32, count int, f
 
 // computeFocalAnchorScrollY preserves the visual focal row position across
 // zoom and container-width transitions while keeping scrollY=0 pinned at top.
-func computeFocalAnchorScrollY(prev, cur planState, scrollY, vpH, focusY float64) (nextScrollY, nextMaxScroll float64, changed bool) {
+func computeFocalAnchorScrollY(prev, cur planState, scrollY, vpH, focusY, canvasHeaderH float64) (nextScrollY, nextMaxScroll float64, changed bool) {
 	if scrollY <= 2 || len(prev.plan.Slots) == 0 || len(cur.plan.Slots) != len(prev.plan.Slots) {
 		return scrollY, 0, false
 	}
-	prevAnchorY := scrollY + focusY - float64(prev.padY)
+	prevAnchorY := scrollY + focusY - canvasHeaderH - float64(prev.padY)
+	if prevAnchorY <= 0 {
+		return scrollY, 0, false
+	}
 	first, _, ok := prev.plan.VisibleSlotRange(float32(prevAnchorY), float32(prevAnchorY)+1)
 	if !ok {
 		if prevAnchorY < 0 {
@@ -160,9 +163,9 @@ func computeFocalAnchorScrollY(prev, cur planState, scrollY, vpH, focusY float64
 	frac := clampFloat((prevAnchorY-float64(oldSlot.Y))/max(float64(oldSlot.FullH), 1), 0, 1, 0.5)
 	newSlot := cur.plan.Slots[idx]
 	nextAnchorY := float64(newSlot.Y) + frac*float64(newSlot.FullH)
-	nextTotalH := float64(cur.padY*2 + cur.plan.TotalHeight)
+	nextTotalH := canvasHeaderH + float64(cur.padY*2+cur.plan.TotalHeight)
 	nextMaxScroll = max(0.0, nextTotalH-vpH)
-	nextScrollY = clampFloat(nextAnchorY+float64(cur.padY)-focusY, 0, nextMaxScroll, 0)
+	nextScrollY = clampFloat(nextAnchorY+canvasHeaderH+float64(cur.padY)-focusY, 0, nextMaxScroll, 0)
 	return nextScrollY, nextMaxScroll, math.Abs(nextScrollY-scrollY) >= 1
 }
 

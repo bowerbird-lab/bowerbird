@@ -2,8 +2,10 @@ package nsapp
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
@@ -120,6 +122,7 @@ func toGalleryItem(ws *Workspace, it core.Item) gallery.Item {
 }
 
 func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
+	canvasWidth := nsgocore.NewSignal(cx, 840.0)
 	return gallery.Render(cx, gallery.Spec{
 		LayoutMode: func() string { return ws.prefs.Get().LayoutMode },
 		RowHeight:  ws.RowHeight,
@@ -205,6 +208,16 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		Header: func(cx *nsgocore.Scope) nsgocore.Node {
 			return renderSubfolderStrip(cx, host, ws)
 		},
+		CanvasHeader: func(cx *nsgocore.Scope) nsgocore.Node {
+			return nsgocore.View{
+				OnLayout: func(b nsgocore.Bounds) {
+					if w := float64(b.Size.Width); w > 0 && math.Abs(canvasWidth.Get()-w) >= 1 {
+						canvasWidth.Set(w)
+					}
+				},
+				Children: []nsgocore.Node{renderSubfolderCanvas(cx, host, ws, canvasWidth)},
+			}
+		},
 		Empty: func(*nsgocore.Scope) nsgocore.Node {
 			return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				return uikit.EmptyState(
@@ -223,30 +236,77 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 	})
 }
 
+func activeSubfolders(host *Host, ws *Workspace) ([]core.Folder, *i18n.Bundle, map[string]core.FolderPreview, bool) {
+	if ws.nav.Get() != NavFolder || ws.folderID.Get() == "" {
+		return nil, nil, nil, false
+	}
+	if ws.folders != nil {
+		_ = ws.folders.Get()
+	}
+	children := ws.FolderIndex().Children[ws.folderID.Get()]
+	if len(children) == 0 {
+		return nil, nil, nil, false
+	}
+	if host != nil && host.langVer != nil {
+		_ = host.langVer.Get()
+	}
+	return children, host.Translator(), ws.folderPreviews.Get(), true
+}
+
+func subfolderItemCount(c core.Folder, pv core.FolderPreview) int {
+	if pv.Total > 0 {
+		return pv.Total
+	}
+	return c.ItemCount
+}
+
+func subfolderCardBox(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core.Folder, style nsgocore.Style, children []nsgocore.Node) nsgocore.Node {
+	cardDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
+		Destination: func() ingest.Destination {
+			return ingest.FolderDestination(c.ID)
+		},
+	})
+	return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
+		TestID:    "subfolder-card-" + c.ID,
+		Label:     c.Name,
+		Hoverable: true,
+		Drop:      &cardDrop,
+		OnPress:   func(nsgocore.PressEvent) { ws.Navigate(NavFolder, c.ID) },
+		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
+			ws.PopupMenu(folderContextMenu(ws, tr, c), ev.PagePosition)
+		},
+		Style:    style,
+		Children: children,
+	})
+}
+
+func renderFolderPreviewTile(cx *nsgocore.Scope, ws *Workspace, item core.Item, fallbackIconSize nsgocore.Points) nsgocore.Node {
+	if p := ws.ItemImagePathCached(item); p != "" {
+		return nsgocore.Image{
+			Source:     nsgocore.Src(p),
+			ResizeMode: nsgocore.Cover,
+			Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
+		}
+	}
+	return appui.MediaPlaceholder(cx, MediaKind(item), "", fallbackIconSize, 0, 0)
+}
+
 func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-		if ws.nav.Get() != NavFolder || ws.folderID.Get() == "" {
+		if ws.prefs.Get().FolderDisplayMode != FolderDisplayStrip {
 			return nil
 		}
-		children := ws.FolderIndex().Children[ws.folderID.Get()]
-		if len(children) == 0 {
+		children, tr, previews, ok := activeSubfolders(host, ws)
+		if !ok {
 			return nil
 		}
-		if host != nil && host.langVer != nil {
-			_ = host.langVer.Get()
-		}
-		tr := host.Translator()
 		colors := ui.ColorsOf(cx)
-		previews := ws.folderPreviews.Get()
 
 		cards := make([]nsgocore.Node, 0, len(children))
 		for _, child := range children {
 			c := child
 			pv := previews[c.ID]
-			count := c.ItemCount
-			if pv.Total > 0 {
-				count = pv.Total
-			}
+			count := subfolderItemCount(c, pv)
 			var thumbNode nsgocore.Node = nsgocore.View{
 				Style: nsgocore.Style{
 					Width:          nsgocore.Pt(40),
@@ -268,21 +328,9 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				}
 			}
 
-			cardDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
-				Destination: func() ingest.Destination {
-					return ingest.FolderDestination(c.ID)
-				},
-			})
-			cards = append(cards, appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-				TestID:    "subfolder-card-" + c.ID,
-				Label:     c.Name,
-				Hoverable: true,
-				Drop:      &cardDrop,
-				OnPress:   func(nsgocore.PressEvent) { ws.Navigate(NavFolder, c.ID) },
-				OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
-					ws.PopupMenu(folderContextMenu(ws, tr, c), ev.PagePosition)
-				},
-				Style: nsgocore.Style{
+			cards = append(cards, subfolderCardBox(
+				cx, ws, tr, c,
+				nsgocore.Style{
 					Direction:    nsgocore.Row,
 					AlignItems:   nsgocore.AlignCenter,
 					Width:        nsgocore.Pt(164),
@@ -290,7 +338,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 					CornerRadius: 10,
 					Gap:          8,
 				},
-				Children: []nsgocore.Node{
+				[]nsgocore.Node{
 					thumbNode,
 					nsgocore.View{
 						Style: nsgocore.Style{FlexGrow: 1, Gap: 2},
@@ -300,7 +348,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 						},
 					},
 				},
-			}))
+			))
 		}
 
 		return nsgocore.View{
@@ -324,6 +372,505 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			},
 		}
 	})
+}
+
+func renderSubfolderCanvas(cx *nsgocore.Scope, host *Host, ws *Workspace, canvasWidth *nsgocore.Signal[float64]) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		if ws.prefs.Get().FolderDisplayMode != FolderDisplayCanvas {
+			return nil
+		}
+		children, tr, previews, ok := activeSubfolders(host, ws)
+		if !ok {
+			return nil
+		}
+		colors := ui.ColorsOf(cx)
+		collapsed := ws.subfoldersCollapsed != nil && ws.subfoldersCollapsed.Get()
+
+		chev := icons.ChevronDown
+		if collapsed {
+			chev = icons.ChevronRight
+		}
+		headerToggle := nsgocore.View{
+			TestID: "gallery-subfolders-toggle",
+			Label:  tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}),
+			Role:   nsgocore.RoleButton,
+			OnPress: func(nsgocore.PressEvent) {
+				if ws.subfoldersCollapsed != nil {
+					ws.subfoldersCollapsed.Set(!ws.subfoldersCollapsed.Get())
+				}
+			},
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				AlignSelf:    nsgocore.AlignStart,
+				Gap:          6,
+				Padding:      nsgocore.Symmetric(4, 6),
+				CornerRadius: 6,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{Hover: &nsgocore.Style{Background: colors.Hover()}}
+			},
+			Children: []nsgocore.Node{
+				ui.Icon(chev, 13, colors.Muted),
+				ui.Text(tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}), 12, ui.Semibold, colors.Text),
+			},
+		}
+
+		const padX = 12.0
+		sectionChildren := []nsgocore.Node{headerToggle}
+		if !collapsed {
+			const (
+				gap         = 10.0
+				targetCardW = 172.0
+				cardH       = 158.0
+				thumbH      = 114.0
+			)
+			availW := max(canvasWidth.Get()-padX*2, 200.0)
+			cols := max(int((availW+gap)/(targetCardW+gap)), 1)
+			cardW := math.Floor((availW - gap*float64(cols-1)) / float64(cols))
+			if cardW < 132 {
+				cardW = 132
+			}
+
+			folderStyle := ws.prefs.Get().FolderStyleMode
+			if folderStyle == "" {
+				folderStyle = FolderStyleSimple
+			}
+			cards := make([]nsgocore.Node, 0, len(children))
+			for _, child := range children {
+				c := child
+				pv := previews[c.ID]
+				count := subfolderItemCount(c, pv)
+				if folderStyle == FolderStyleRefined {
+					cards = append(cards, renderRefinedFolderCard(cx, ws, tr, c, pv, count, cardW, cardH))
+				} else {
+					cards = append(cards, renderSimpleFolderCard(cx, ws, tr, c, pv, count, cardW, cardH, thumbH))
+				}
+			}
+
+			sectionChildren = append(sectionChildren, nsgocore.View{
+				TestID: "gallery-subfolders-grid",
+				Style: nsgocore.Style{
+					Direction: nsgocore.Row,
+					Wrap:      nsgocore.Wrap,
+					Gap:       gap,
+				},
+				Children: cards,
+			})
+		}
+
+		return nsgocore.View{
+			TestID: "gallery-subfolders",
+			Style: nsgocore.Style{
+				Padding: nsgocore.Edges{Left: padX, Right: padX, Top: 10, Bottom: 4},
+				Gap:     8,
+			},
+			Children: sectionChildren,
+		}
+	})
+}
+
+func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core.Folder, pv core.FolderPreview, count int, cardW, cardH, thumbH float64) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	var thumbContent nsgocore.Node
+	switch len(pv.Items) {
+	case 0:
+		thumbContent = nsgocore.View{
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pct(100),
+				Height:         nsgocore.Pct(100),
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+			},
+			Children: []nsgocore.Node{ui.Icon(icons.Folder, 28, colors.Accent)},
+		}
+	case 1:
+		thumbContent = renderFolderPreviewTile(cx, ws, pv.Items[0], 22)
+	default:
+		rows := make([]nsgocore.Node, 0, 2)
+		for r := range 2 {
+			cells := make([]nsgocore.Node, 0, 2)
+			for col := range 2 {
+				idx := r*2 + col
+				var cellChild nsgocore.Node
+				if idx < len(pv.Items) {
+					cellChild = renderFolderPreviewTile(cx, ws, pv.Items[idx], 13)
+				} else {
+					cellChild = nsgocore.View{
+						Style: nsgocore.Style{
+							Width:          nsgocore.Pct(100),
+							Height:         nsgocore.Pct(100),
+							AlignItems:     nsgocore.AlignCenter,
+							JustifyContent: nsgocore.JustifyCenter,
+						},
+						Children: []nsgocore.Node{ui.Icon(icons.Folder, 12, func() nsgocore.Color { return colors.Muted().Faded(0.45) })},
+					}
+				}
+				cells = append(cells, nsgocore.View{
+					Style: nsgocore.Style{
+						FlexGrow:   1,
+						FlexShrink: nsgocore.Shrink(1),
+						Height:     nsgocore.Pct(100),
+						Overflow:   nsgocore.Hidden,
+					},
+					StyleFunc: ui.Filled(colors.Surface),
+					Children:  []nsgocore.Node{cellChild},
+				})
+			}
+			rows = append(rows, nsgocore.View{
+				Style: nsgocore.Style{
+					Direction:  nsgocore.Row,
+					Width:      nsgocore.Pct(100),
+					FlexGrow:   1,
+					FlexShrink: nsgocore.Shrink(1),
+					Gap:        2,
+				},
+				Children: cells,
+			})
+		}
+		thumbContent = nsgocore.View{
+			Style: nsgocore.Style{
+				Width:  nsgocore.Pct(100),
+				Height: nsgocore.Pt(nsgocore.Points(thumbH)),
+				Gap:    2,
+			},
+			Children: rows,
+		}
+	}
+
+	previewBox := nsgocore.View{
+		Style: nsgocore.Style{
+			Width:        nsgocore.Pct(100),
+			Height:       nsgocore.Pt(nsgocore.Points(thumbH)),
+			CornerRadius: 7,
+			Overflow:     nsgocore.Hidden,
+		},
+		StyleFunc: ui.Filled(colors.Inset),
+		Children:  []nsgocore.Node{thumbContent},
+	}
+
+	footerRow := nsgocore.View{
+		Style: nsgocore.Style{
+			Direction:  nsgocore.Row,
+			AlignItems: nsgocore.AlignCenter,
+			Width:      nsgocore.Pct(100),
+			Height:     nsgocore.Pt(22),
+			Padding:    nsgocore.Symmetric(0, 2),
+			Gap:        5,
+		},
+		Children: []nsgocore.Node{
+			ui.Icon(icons.Folder, 13, colors.Muted),
+			nsgocore.Text{
+				Content:   c.Name,
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+				StyleFunc: ui.Colored(colors.Text),
+			},
+			ui.Text(fmt.Sprintf("%d", count), 11, ui.Regular, colors.Muted),
+		},
+	}
+
+	return subfolderCardBox(
+		cx, ws, tr, c,
+		nsgocore.Style{
+			Width:        nsgocore.Pt(nsgocore.Points(cardW)),
+			Height:       nsgocore.Pt(nsgocore.Points(cardH)),
+			Padding:      nsgocore.All(6),
+			CornerRadius: 10,
+			Gap:          6,
+		},
+		[]nsgocore.Node{previewBox, footerRow},
+	)
+}
+
+func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core.Folder, pv core.FolderPreview, count int, cardW, cardH float64) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	hovered := nsgocore.NewSignal(cx, false)
+	cardDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
+		Destination: func() ingest.Destination {
+			return ingest.FolderDestination(c.ID)
+		},
+	})
+	isActive := func() bool {
+		return hovered.Get() || cardDrop.Highlighted()
+	}
+
+	animDur := func() time.Duration {
+		if ws.prefs.Get().EnableTransitions {
+			return 220 * time.Millisecond
+		}
+		return 0
+	}
+	animEase := nsgocore.Curve{0.22, 1, 0.36, 1}
+
+	const (
+		folderW = 118.0
+		folderH = 92.0
+		pocketH = 62.0
+	)
+
+	backCanvas := nsgocore.Canvas{
+		Style: nsgocore.Style{
+			Position: nsgocore.Absolute,
+			Bottom:   nsgocore.Pt(0),
+			Width:    nsgocore.Pt(folderW),
+			Height:   nsgocore.Pt(folderH),
+		},
+		Draw: func(d *nsgocore.Drawing, sz nsgocore.Size) {
+			w, h := float32(sz.Width), float32(sz.Height)
+			if w <= 0 || h <= 0 {
+				return
+			}
+			base := colors.Accent()
+			topCol := nsgocore.RGB(0x000000).Faded(0.24).Over(base)
+			botCol := nsgocore.RGB(0x000000).Faded(0.38).Over(base)
+			r := float32(10)
+			tabW := w * 0.40
+			stepEnd := w * 0.52
+			shY := float32(11)
+
+			d.MoveTo(r, 0)
+			d.LineTo(tabW-6, 0)
+			d.QuadTo(tabW+2, 0, tabW+6, shY*0.55)
+			d.QuadTo(stepEnd-4, shY, stepEnd+6, shY)
+			d.LineTo(w-r, shY)
+			d.QuadTo(w, shY, w, shY+r)
+			d.LineTo(w, h-r)
+			d.QuadTo(w, h, w-r, h)
+			d.LineTo(r, h)
+			d.QuadTo(0, h, 0, h-r)
+			d.LineTo(0, r)
+			d.QuadTo(0, 0, r, 0)
+			d.ClosePath()
+			d.SetFillGradient(nsgocore.CanvasLinear(0, 0, 0, h,
+				nsgocore.GradientStop{Offset: 0, Color: topCol},
+				nsgocore.GradientStop{Offset: 1, Color: botCol},
+			))
+			d.Fill()
+		},
+	}
+
+	previewSheet := func(idx int, restRot, hoverRot, restX, hoverX, restY, hoverY float32) nsgocore.Node {
+		var inner nsgocore.Node
+		if idx < len(pv.Items) {
+			inner = renderFolderPreviewTile(cx, ws, pv.Items[idx], 15)
+		} else {
+			// Subtle blank sheet placeholder when folder has fewer than 2 items.
+			inner = nsgocore.View{
+				Style: nsgocore.Style{
+					Width:   nsgocore.Pct(100),
+					Height:  nsgocore.Pct(100),
+					Padding: nsgocore.All(7),
+					Gap:     4,
+				},
+				StyleFunc: ui.Filled(colors.Surface),
+				Children: []nsgocore.Node{
+					nsgocore.View{
+						Style:     nsgocore.Style{Width: nsgocore.Pct(78), Height: nsgocore.Pt(4), CornerRadius: 2},
+						StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Muted().Faded(0.28)} },
+					},
+					nsgocore.View{
+						Style:     nsgocore.Style{Width: nsgocore.Pct(56), Height: nsgocore.Pt(4), CornerRadius: 2},
+						StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Muted().Faded(0.2)} },
+					},
+				},
+			}
+		}
+
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Position:     nsgocore.Absolute,
+				Bottom:       nsgocore.Pt(20),
+				Width:        nsgocore.Pt(50),
+				Height:       nsgocore.Pt(62),
+				CornerRadius: 7,
+				BorderWidth:  2,
+				Overflow:     nsgocore.Hidden,
+				Shadows: []nsgocore.BoxShadow{
+					{Offset: nsgocore.Point{Y: 3}, Blur: 8, Color: nsgocore.RGB(0x000000).Faded(0.22)},
+				},
+			},
+			StyleFunc: func() nsgocore.Style {
+				trf := nsgocore.Transform{Rotate: restRot, TranslateX: nsgocore.Points(restX), TranslateY: nsgocore.Points(restY), Scale: 1}
+				if isActive() {
+					trf = nsgocore.Transform{Rotate: hoverRot, TranslateX: nsgocore.Points(hoverX), TranslateY: nsgocore.Points(hoverY), Scale: 1.04}
+				}
+				return nsgocore.Style{
+					BorderColor: nsgocore.RGB(0xffffff).Faded(0.9),
+					Background:  colors.Surface(),
+					Transform:   trf,
+					Transition: nsgocore.Transition{
+						Duration:   animDur(),
+						Easing:     animEase,
+						Properties: nsgocore.TransitionTransform,
+					},
+				}
+			},
+			Children: []nsgocore.Node{inner},
+		}
+	}
+
+	var previewNodes []nsgocore.Node
+	switch len(pv.Items) {
+	case 0:
+		previewNodes = []nsgocore.Node{
+			previewSheet(0, -5, -9, -12, -18, 8, -2),
+			previewSheet(1, 5, 9, 12, 18, 10, 0),
+		}
+	case 1:
+		previewNodes = []nsgocore.Node{
+			previewSheet(0, -3, -5, 0, 0, 5, -6),
+		}
+	default:
+		previewNodes = []nsgocore.Node{
+			previewSheet(0, -6, -10, -14, -20, 6, -5),
+			previewSheet(1, 6, 10, 14, 20, 8, -3),
+		}
+	}
+
+	frontCanvas := nsgocore.Canvas{
+		Style: nsgocore.Style{
+			Position: nsgocore.Absolute,
+			Bottom:   nsgocore.Pt(0),
+			Width:    nsgocore.Pt(folderW),
+			Height:   nsgocore.Pt(pocketH),
+		},
+		StyleFunc: func() nsgocore.Style {
+			trf := nsgocore.Transform{TranslateY: 0, ScaleY: 1}
+			if isActive() {
+				trf = nsgocore.Transform{TranslateY: 3, ScaleY: 0.94}
+			}
+			return nsgocore.Style{
+				Transform: trf,
+				Transition: nsgocore.Transition{
+					Duration:   animDur(),
+					Easing:     animEase,
+					Properties: nsgocore.TransitionTransform,
+				},
+			}
+		},
+		Draw: func(d *nsgocore.Drawing, sz nsgocore.Size) {
+			w, h := float32(sz.Width), float32(sz.Height)
+			if w <= 0 || h <= 0 {
+				return
+			}
+			base := colors.Accent()
+			topCol := nsgocore.RGB(0xffffff).Faded(0.18).Over(base)
+			botCol := nsgocore.RGB(0x000000).Faded(0.14).Over(base)
+			r := float32(10)
+			lipX0 := w * 0.38
+			lipX1 := w * 0.50
+			lipDrop := float32(8)
+
+			d.MoveTo(r, 0)
+			d.LineTo(lipX0-6, 0)
+			d.QuadTo(lipX0+2, 0, lipX0+6, lipDrop*0.5)
+			d.QuadTo(lipX1-4, lipDrop, lipX1+6, lipDrop)
+			d.LineTo(w-r, lipDrop)
+			d.QuadTo(w, lipDrop, w, lipDrop+r)
+			d.LineTo(w, h-r)
+			d.QuadTo(w, h, w-r, h)
+			d.LineTo(r, h)
+			d.QuadTo(0, h, 0, h-r)
+			d.LineTo(0, r)
+			d.QuadTo(0, 0, r, 0)
+			d.ClosePath()
+			d.SetFillGradient(nsgocore.CanvasLinear(0, 0, 0, h,
+				nsgocore.GradientStop{Offset: 0, Color: topCol},
+				nsgocore.GradientStop{Offset: 0.55, Color: base},
+				nsgocore.GradientStop{Offset: 1, Color: botCol},
+			))
+			d.Fill()
+
+			d.SetStrokeColor(nsgocore.RGB(0xffffff).Faded(0.32))
+			d.SetLineWidth(1.2)
+			d.Stroke()
+		},
+	}
+
+	folderVisualChildren := make([]nsgocore.Node, 0, 2+len(previewNodes))
+	folderVisualChildren = append(folderVisualChildren, backCanvas)
+	folderVisualChildren = append(folderVisualChildren, previewNodes...)
+	folderVisualChildren = append(folderVisualChildren, frontCanvas)
+
+	folderStage := nsgocore.View{
+		TestID: "subfolder-refined-visual-" + c.ID,
+		Style: nsgocore.Style{
+			Width:          nsgocore.Pt(folderW + 12),
+			Height:         nsgocore.Pt(folderH + 10),
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyEnd,
+		},
+		Children: folderVisualChildren,
+	}
+
+	meta := nsgocore.View{
+		Style: nsgocore.Style{
+			Width:      nsgocore.Pct(100),
+			AlignItems: nsgocore.AlignCenter,
+			Gap:        2,
+		},
+		Children: []nsgocore.Node{
+			nsgocore.Text{
+				Content:   c.Name,
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ui.Semibold, TextAlign: nsgocore.TextAlignCenter, MaxWidth: nsgocore.Pct(100)},
+				StyleFunc: ui.Colored(colors.Text),
+			},
+			nsgocore.Text{
+				Content:   tr.Tf("workspace.itemCount", map[string]any{"count": count}),
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 11, FontWeight: ui.Regular, TextAlign: nsgocore.TextAlignCenter, MaxWidth: nsgocore.Pct(100)},
+				StyleFunc: ui.Colored(colors.Muted),
+			},
+		},
+	}
+
+	return nsgocore.View{
+		TestID: "subfolder-card-" + c.ID,
+		Label:  c.Name,
+		Role:   nsgocore.RoleButton,
+		Style: nsgocore.Style{
+			Width:          nsgocore.Pt(nsgocore.Points(cardW)),
+			Height:         nsgocore.Pt(nsgocore.Points(cardH)),
+			Padding:        nsgocore.Symmetric(8, 8),
+			CornerRadius:   12,
+			BorderWidth:    1,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+			Gap:            6,
+		},
+		StyleFunc: func() nsgocore.Style {
+			bg := nsgocore.Transparent
+			border := nsgocore.Transparent
+			if cardDrop.Highlighted() {
+				bg = colors.Accent().Faded(0.14)
+				border = colors.Accent()
+			} else if hovered.Get() {
+				bg = colors.Surface()
+				border = colors.Border()
+			}
+			return nsgocore.Style{
+				Background:  bg,
+				BorderColor: border,
+				Transition: nsgocore.Transition{
+					Duration:   160 * time.Millisecond,
+					Easing:     animEase,
+					Properties: nsgocore.TransitionBackground | nsgocore.TransitionBorder,
+				},
+			}
+		},
+		OnMouseEnter:    func(nsgocore.MouseEvent) { hovered.Set(true) },
+		OnMouseLeave:    func(nsgocore.MouseEvent) { hovered.Set(false) },
+		OnPress:         func(nsgocore.PressEvent) { ws.Navigate(NavFolder, c.ID) },
+		OnFileDragEnter: cardDrop.OnFileDragEnter,
+		OnFileDragLeave: cardDrop.OnFileDragLeave,
+		OnFileDrop:      cardDrop.OnFileDrop,
+		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
+			ws.PopupMenu(folderContextMenu(ws, tr, c), ev.PagePosition)
+		},
+		Children: []nsgocore.Node{folderStage, meta},
+	}
 }
 
 func viewContextMenu(ws *Workspace, tr *i18n.Bundle) []desktop.MenuItem {

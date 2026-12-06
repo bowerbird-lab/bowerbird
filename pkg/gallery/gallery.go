@@ -111,6 +111,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	marqueeActive := nsgocore.NewSignal(cx, false)
 	marqueeRect := nsgocore.NewSignal(cx, marqueeBoxRect{})
 	viewportHSig := nsgocore.NewSignal(cx, defaultViewportH)
+	canvasHeaderHSig := nsgocore.NewSignal(cx, 0.0)
 	scrollWindowSig := nsgocore.NewSignal(cx, scrollBand{startY: 0, endY: 1600})
 
 	var scrollY float64
@@ -209,7 +210,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				if cur.itemCount == 0 {
 					scrollY = 0
 					maxScrollY = 0
-				} else if cur.padY*2+cur.plan.TotalHeight <= float32(scrollY) {
+				} else if canvasHeaderHSig.Get()+float64(cur.padY*2+cur.plan.TotalHeight) <= scrollY {
 					scrollY = 0
 					syncBandNow(0)
 				}
@@ -235,7 +236,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		if pinchActive && pinchFocusY >= headerH {
 			focusY = clampFloat(pinchFocusY-headerH, 0, vpH, focusY)
 		}
-		if nextY, nextMax, changed := computeFocalAnchorScrollY(prevPlan, cur, scrollY, vpH, focusY); changed {
+		if nextY, nextMax, changed := computeFocalAnchorScrollY(prevPlan, cur, scrollY, vpH, focusY, canvasHeaderHSig.Get()); changed {
 			maxScrollY = nextMax
 			scrollY = nextY
 			syncBandNow(nextY)
@@ -250,9 +251,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		if ps.itemCount == 0 || len(ps.plan.Slots) == 0 || spec.IDAt == nil {
 			return nil
 		}
+		ch := canvasHeaderHSig.Get()
 		band := scrollWindowSig.Get()
-		topY := float32(max(0.0, band.startY-float64(ps.padY)))
-		botY := float32(max(0.0, band.endY-float64(ps.padY)))
+		topY := float32(max(0.0, band.startY-ch-float64(ps.padY)))
+		botY := float32(max(0.0, band.endY-ch-float64(ps.padY)))
 		firstSlot, lastSlot, ok := ps.plan.VisibleSlotRange(topY, botY)
 		if !ok {
 			return nil
@@ -289,9 +291,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		if ps.itemCount == 0 || len(ps.plan.Slots) == 0 {
 			return
 		}
+		ch := canvasHeaderHSig.Get()
 		band := scrollWindowSig.Get()
-		topY := float32(max(0.0, band.startY-float64(ps.padY)))
-		botY := float32(max(0.0, band.endY-float64(ps.padY)))
+		topY := float32(max(0.0, band.startY-ch-float64(ps.padY)))
+		botY := float32(max(0.0, band.endY-ch-float64(ps.padY)))
 		_, lastSlot, ok := ps.plan.VisibleSlotRange(topY, botY)
 		if !ok {
 			return
@@ -326,7 +329,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	})
 
 	itemAtPoint := func(x, y float64) int {
-		adjY := y - headerH + scrollY
+		adjY := y - headerH + scrollY - canvasHeaderHSig.Get()
 		if adjY < 0 {
 			return -1
 		}
@@ -351,10 +354,11 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			Height: nsgocore.Points(bh),
 		})
 
+		ch := canvasHeaderHSig.Get()
 		cLeft := math.Min(marqueeStartX, marqueeCurX)
 		cRight := math.Max(marqueeStartX, marqueeCurX)
-		cTop := math.Min(marqueeStartContentY, marqueeCurY-headerH+scrollY)
-		cBottom := math.Max(marqueeStartContentY, marqueeCurY-headerH+scrollY)
+		cTop := math.Min(marqueeStartContentY, marqueeCurY-headerH+scrollY) - ch
+		cBottom := math.Max(marqueeStartContentY, marqueeCurY-headerH+scrollY) - ch
 
 		ps := planMemo.Get()
 		if ps.itemCount == 0 || spec.IDAt == nil || spec.SetSelection == nil {
@@ -415,55 +419,74 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		return spec.Count != nil && spec.Count() > 0
 	}
 
+	scrollChildren := make([]nsgocore.Node, 0, 2)
+	if spec.CanvasHeader != nil {
+		scrollChildren = append(scrollChildren, nsgocore.View{
+			TestID: "gallery-canvas-header",
+			OnLayout: func(b nsgocore.Bounds) {
+				h := float64(b.Size.Height)
+				if math.Abs(canvasHeaderHSig.Get()-h) >= 1 {
+					canvasHeaderHSig.Set(h)
+					syncBandNow(scrollY)
+				}
+			},
+			Children: []nsgocore.Node{spec.CanvasHeader(cx)},
+		})
+	}
+	scrollChildren = append(scrollChildren, nsgocore.Show{
+		When: func() bool { return !hasItems() },
+		Then: func(cx *nsgocore.Scope) nsgocore.Node {
+			var inner nsgocore.Node
+			if spec.Empty != nil {
+				inner = spec.Empty(cx)
+			}
+			return nsgocore.View{
+				StyleFunc: func() nsgocore.Style {
+					ch := canvasHeaderHSig.Get()
+					minH := max(viewportHSig.Get(), 320.0)
+					if ch > 0 {
+						minH = max(viewportHSig.Get()-ch, 220.0)
+					}
+					return nsgocore.Style{
+						Width:          nsgocore.Pct(100),
+						MinHeight:      nsgocore.Pt(nsgocore.Points(minH)),
+						JustifyContent: nsgocore.JustifyCenter,
+						AlignItems:     nsgocore.AlignCenter,
+					}
+				},
+				Children: []nsgocore.Node{inner},
+			}
+		},
+		Else: func(cx *nsgocore.Scope) nsgocore.Node {
+			return nsgocore.View{
+				TestID: "gallery-canvas",
+				StyleFunc: func() nsgocore.Style {
+					ps := planMemo.Get()
+					totalH := ps.padY*2 + ps.plan.TotalHeight
+					return nsgocore.Style{
+						Width:  nsgocore.Pct(100),
+						Height: nsgocore.Pt(nsgocore.Points(totalH)),
+					}
+				},
+				Children: []nsgocore.Node{
+					nsgocore.Each(
+						visibleSlotsMemo.Get,
+						func(s visibleSlotItem) string { return s.id },
+						func(cx *nsgocore.Scope, slotFn func() visibleSlotItem, _ func() int) nsgocore.Node {
+							return renderVirtualSlot(cx, &spec, slotFn)
+						},
+					),
+				},
+			}
+		},
+	})
+
 	scrollNode := nsgocore.Scroll{
 		TestID:   "gallery-list",
 		Ref:      scrollRef,
 		Style:    ui.FillRest,
 		OnScroll: onScroll,
-		Children: []nsgocore.Node{
-			nsgocore.Show{
-				When: func() bool { return !hasItems() },
-				Then: func(cx *nsgocore.Scope) nsgocore.Node {
-					var inner nsgocore.Node
-					if spec.Empty != nil {
-						inner = spec.Empty(cx)
-					}
-					return nsgocore.View{
-						StyleFunc: func() nsgocore.Style {
-							return nsgocore.Style{
-								Width:          nsgocore.Pct(100),
-								MinHeight:      nsgocore.Pt(nsgocore.Points(max(viewportHSig.Get(), 320))),
-								JustifyContent: nsgocore.JustifyCenter,
-								AlignItems:     nsgocore.AlignCenter,
-							}
-						},
-						Children: []nsgocore.Node{inner},
-					}
-				},
-				Else: func(cx *nsgocore.Scope) nsgocore.Node {
-					return nsgocore.View{
-						TestID: "gallery-canvas",
-						StyleFunc: func() nsgocore.Style {
-							ps := planMemo.Get()
-							totalH := ps.padY*2 + ps.plan.TotalHeight
-							return nsgocore.Style{
-								Width:  nsgocore.Pct(100),
-								Height: nsgocore.Pt(nsgocore.Points(totalH)),
-							}
-						},
-						Children: []nsgocore.Node{
-							nsgocore.Each(
-								visibleSlotsMemo.Get,
-								func(s visibleSlotItem) string { return s.id },
-								func(cx *nsgocore.Scope, slotFn func() visibleSlotItem, _ func() int) nsgocore.Node {
-									return renderVirtualSlot(cx, &spec, slotFn)
-								},
-							),
-						},
-					}
-				},
-			},
-		},
+		Children: scrollChildren,
 	}
 
 	children := make([]nsgocore.Node, 0, 3)
@@ -473,6 +496,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				headerH = float64(b.Size.Height)
 				if vpH := currentViewportH(); math.Abs(viewportHSig.Get()-vpH) >= 1 {
 					viewportHSig.Set(vpH)
+					syncBandNow(scrollY)
 				}
 			},
 			Children: []nsgocore.Node{spec.Header(cx)},
@@ -591,7 +615,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				return
 			}
 			px, py := float64(ev.Position.X), float64(ev.Position.Y)
-			if py < headerH || itemAtPoint(px, py) >= 0 {
+			if py < headerH || (py-headerH+scrollY) < canvasHeaderHSig.Get() || itemAtPoint(px, py) >= 0 {
 				return
 			}
 			marqueeActive.Set(true)

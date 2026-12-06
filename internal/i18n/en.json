@@ -368,7 +368,16 @@
       "variantDisplay": "Page group display",
       "variantDisplayDescription": "Choose whether grouped pages are stacked under the cover or shown flat.",
       "variantStacked": "Stacked (collapse under cover)",
-      "variantFlat": "Flat (show all pages)"
+      "variantFlat": "Flat (show all pages)",
+      "folderDisplay": "Folder display",
+      "folderDisplayDescription": "Choose whether subfolders appear as a pinned horizontal scroll row or directly as cards inside the gallery canvas.",
+      "folderStrip": "Single-row scroll (pinned top strip)",
+      "folderCanvas": "Canvas cards (render in gallery canvas)",
+      "folderHidden": "Hidden (sidebar only)",
+      "folderStyle": "Folder style",
+      "folderStyleDescription": "Switch between minimal cards and refined layered folders with two-file previews and hover animation in canvas mode.",
+      "folderStyleSimple": "Simple",
+      "folderStyleRefined": "Refined (layered 2-file preview)"
     },
     "vibrancy": {
       "title": "Material settings",
