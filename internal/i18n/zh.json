@@ -368,7 +368,16 @@
       "variantDisplay": "页面组显示方式",
       "variantDisplayDescription": "选择在画廊中将页面收纳到封面下，还是平铺显示全部页面。",
       "variantStacked": "收纳显示（折叠到封面）",
-      "variantFlat": "平铺显示（显示全部页面）"
+      "variantFlat": "平铺显示（显示全部页面）",
+      "folderDisplay": "文件夹显示方式",
+      "folderDisplayDescription": "选择在文件夹视图中以顶部单行滚动，还是直接作为文件夹卡片渲染到画布中。",
+      "folderStrip": "单行滚动（顶部横向滚动条）",
+      "folderCanvas": "画布渲染（直接显示在画布中）",
+      "folderHidden": "不显示（仅在侧边栏显示）",
+      "folderStyle": "文件夹样式",
+      "folderStyleDescription": "在简约卡片与精致立体文件夹样式之间切换（画布渲染时支持双文件预览与悬浮动画）。",
+      "folderStyleSimple": "简约",
+      "folderStyleRefined": "精致（立体双文件预览）"
     },
     "vibrancy": {
       "title": "材质设置",

@@ -245,8 +245,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					}),
 				},
 				ui.SettingsItem{
-					ID:    "variant-display",
-					Title: tr.T("settings.appearance.variantDisplay"),
+					ID:          "variant-display",
+					Title:       tr.T("settings.appearance.variantDisplay"),
+					Description: tr.T("settings.appearance.variantDisplayDescription"),
 					Control: appui.Select(appui.SelectSpec[string]{
 						TestID: "settings-variant-display",
 						Value:  func() string { return host.prefs.Get().VariantDisplayMode },
@@ -256,6 +257,41 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						},
 						OnChange: func(v string) {
 							updateSettingsPrefs(host, ws, func(p *Prefs) { p.VariantDisplayMode = v })
+						},
+					}),
+				},
+				ui.SettingsItem{
+					ID:          "folder-display",
+					Title:       tr.T("settings.appearance.folderDisplay"),
+					Description: tr.T("settings.appearance.folderDisplayDescription"),
+					Keywords:    []string{"folder", "subfolder", "canvas", "scroll", "strip", "文件夹", "子文件夹", "画布", "滚动"},
+					Control: appui.Select(appui.SelectSpec[string]{
+						TestID: "settings-folder-display",
+						Value:  func() string { return host.prefs.Get().FolderDisplayMode },
+						Options: []ui.Option[string]{
+							{Value: FolderDisplayStrip, Label: tr.T("settings.appearance.folderStrip")},
+							{Value: FolderDisplayCanvas, Label: tr.T("settings.appearance.folderCanvas")},
+							{Value: FolderDisplayHidden, Label: tr.T("settings.appearance.folderHidden")},
+						},
+						OnChange: func(v string) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.FolderDisplayMode = v })
+						},
+					}),
+				},
+				ui.SettingsItem{
+					ID:          "folder-style",
+					Title:       tr.T("settings.appearance.folderStyle"),
+					Description: tr.T("settings.appearance.folderStyleDescription"),
+					Keywords:    []string{"folder", "style", "simple", "refined", "animation", "preview", "文件夹", "样式", "简约", "精致", "动画"},
+					Control: appui.Select(appui.SelectSpec[string]{
+						TestID: "settings-folder-style",
+						Value:  func() string { return host.prefs.Get().FolderStyleMode },
+						Options: []ui.Option[string]{
+							{Value: FolderStyleSimple, Label: tr.T("settings.appearance.folderStyleSimple")},
+							{Value: FolderStyleRefined, Label: tr.T("settings.appearance.folderStyleRefined")},
+						},
+						OnChange: func(v string) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.FolderStyleMode = v })
 						},
 					}),
 				},

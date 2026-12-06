@@ -25,6 +25,13 @@ const (
 	maxInspectorW        = 460.0
 	minGalleryRowHeight  = 90.0
 	maxGalleryRowHeight  = 420.0
+
+	FolderDisplayStrip  = "strip"
+	FolderDisplayCanvas = "canvas"
+	FolderDisplayHidden = "hidden"
+
+	FolderStyleSimple  = "simple"
+	FolderStyleRefined = "refined"
 )
 
 // Prefs mirrors the <UserDataDir>/native-ui.json appearance and workspace
@@ -46,6 +53,8 @@ type Prefs struct {
 	ShowExt              bool     `json:"showExt"`
 	LayoutMode           string   `json:"layoutMode"`
 	VariantDisplayMode   string   `json:"variantDisplayMode"`
+	FolderDisplayMode    string   `json:"folderDisplayMode"`
+	FolderStyleMode      string   `json:"folderStyleMode"`
 	SortOrder            string   `json:"sortOrder"`
 	RowHeight            float64  `json:"rowHeight"`
 	IncludeSubs          bool     `json:"includeSubfolders"`
@@ -79,6 +88,8 @@ func DefaultPrefs() Prefs {
 		ShowExt:              true,
 		LayoutMode:           "justified",
 		VariantDisplayMode:   "stacked",
+		FolderDisplayMode:    FolderDisplayStrip,
+		FolderStyleMode:      FolderStyleSimple,
 		SortOrder:            "desc",
 		RowHeight:            defaultRowHeight,
 		PinnedFilters:        slices.Clone(applogic.DefaultPinnedFilterCriteria),
@@ -110,6 +121,12 @@ func NormalizePrefs(p Prefs) Prefs {
 	}
 	if p.VariantDisplayMode != "stacked" && p.VariantDisplayMode != "flat" {
 		p.VariantDisplayMode = "stacked"
+	}
+	if p.FolderDisplayMode != FolderDisplayStrip && p.FolderDisplayMode != FolderDisplayCanvas && p.FolderDisplayMode != FolderDisplayHidden {
+		p.FolderDisplayMode = FolderDisplayStrip
+	}
+	if p.FolderStyleMode != FolderStyleSimple && p.FolderStyleMode != FolderStyleRefined {
+		p.FolderStyleMode = FolderStyleSimple
 	}
 	if p.SortOrder == "" {
 		p.SortOrder = "desc"

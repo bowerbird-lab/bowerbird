@@ -110,8 +110,9 @@ type Spec struct {
 	OnBackgroundContextMenu func(pos nsgocore.Point)
 
 	// Extension slots & UI scheduling
-	Header   func(cx *nsgocore.Scope) nsgocore.Node
-	Empty    func(cx *nsgocore.Scope) nsgocore.Node
+	Header       func(cx *nsgocore.Scope) nsgocore.Node
+	CanvasHeader func(cx *nsgocore.Scope) nsgocore.Node
+	Empty        func(cx *nsgocore.Scope) nsgocore.Node
 	PostUI   func(fn func())
 	SyncMode bool
 }

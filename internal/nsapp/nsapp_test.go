@@ -144,6 +144,8 @@ func TestPrefsRoundTrip(t *testing.T) {
 	want := DefaultPrefs()
 	want.LiquidGlass = true
 	want.LayoutMode = "grid"
+	want.FolderDisplayMode = FolderDisplayCanvas
+	want.FolderStyleMode = FolderStyleRefined
 	want.SidebarWidth = 260
 	want.InspectorWidth = 340
 	want.LightTheme = "sand-light"
@@ -155,10 +157,18 @@ func TestPrefsRoundTrip(t *testing.T) {
 	}
 	got := LoadPrefs(dir)
 	if got.LiquidGlass != want.LiquidGlass || got.LayoutMode != want.LayoutMode ||
+		got.FolderDisplayMode != want.FolderDisplayMode ||
+		got.FolderStyleMode != want.FolderStyleMode ||
 		got.SidebarWidth != want.SidebarWidth || got.InspectorWidth != want.InspectorWidth ||
 		got.LightTheme != want.LightTheme || got.DarkTheme != want.DarkTheme ||
 		got.ShowNames != want.ShowNames {
 		t.Fatalf("LoadPrefs mismatch:\ngot:  %+v\nwant: %+v", got, want)
+	}
+	if norm := NormalizePrefs(Prefs{FolderDisplayMode: "bogus"}); norm.FolderDisplayMode != FolderDisplayStrip {
+		t.Fatalf("NormalizePrefs bogus FolderDisplayMode = %q, want %q", norm.FolderDisplayMode, FolderDisplayStrip)
+	}
+	if norm := NormalizePrefs(Prefs{FolderStyleMode: "bogus"}); norm.FolderStyleMode != FolderStyleSimple {
+		t.Fatalf("NormalizePrefs bogus FolderStyleMode = %q, want %q", norm.FolderStyleMode, FolderStyleSimple)
 	}
 }
 
@@ -1615,4 +1625,148 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 	}
 	app.Find("id:preview-pages-panel")
 	assertNoRawI18nKeys(t, "MainView-PreviewPages", app.Texts())
+}
+
+func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "FolderDisplayLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	if err := svc.SetLanguage("en"); err != nil {
+		t.Fatalf("SetLanguage: %v", err)
+	}
+
+	parentFolder, err := svc.CreateFolder("Parent", "")
+	if err != nil {
+		t.Fatalf("CreateFolder parent: %v", err)
+	}
+	childRich, err := svc.CreateFolder("Shots", parentFolder.ID)
+	if err != nil {
+		t.Fatalf("CreateFolder childRich: %v", err)
+	}
+	childEmpty, err := svc.CreateFolder("Refs", parentFolder.ID)
+	if err != nil {
+		t.Fatalf("CreateFolder childEmpty: %v", err)
+	}
+
+	sampleDir := t.TempDir()
+	p1 := writeTestPNG(t, sampleDir, "parent-item.png", 100, 80, color.RGBA{R: 220, G: 80, B: 80, A: 255})
+	p2 := writeTestPNG(t, sampleDir, "shot-1.png", 100, 80, color.RGBA{R: 80, G: 180, B: 80, A: 255})
+	p3 := writeTestPNG(t, sampleDir, "shot-2.png", 100, 80, color.RGBA{R: 80, G: 120, B: 220, A: 255})
+	imported, err := svc.ImportFiles([]string{p1, p2, p3})
+	if err != nil || len(imported) != 3 {
+		t.Fatalf("ImportFiles: len=%d err=%v", len(imported), err)
+	}
+	var parentItemID string
+	for _, it := range imported {
+		if strings.Contains(it.Filename, "parent-item") {
+			parentItemID = it.ID
+			if err := svc.AddItemToFolder(it.ID, parentFolder.ID); err != nil {
+				t.Fatalf("AddItemToFolder parent: %v", err)
+			}
+		} else {
+			if err := svc.AddItemToFolder(it.ID, childRich.ID); err != nil {
+				t.Fatalf("AddItemToFolder childRich: %v", err)
+			}
+		}
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	mainApp := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 680))
+
+	// Navigate to parent folder; default mode is strip (single-row horizontal scroll).
+	mainApp.Press("id:nav-folder-" + parentFolder.ID)
+	mainApp.Find("id:gallery-subfolders")
+	mainApp.Find("id:subfolder-card-" + childRich.ID)
+	mainApp.Find("id:subfolder-card-" + childEmpty.ID)
+	if mainApp.Exists("id:gallery-subfolders-grid") {
+		t.Fatal("expected strip mode not to render canvas grid")
+	}
+	stripCanvasY := mainApp.Find("id:gallery-canvas").Bounds().Origin.Y
+	stripHeaderY := mainApp.Find("id:gallery-subfolders").Bounds().Origin.Y
+	if stripCanvasY <= stripHeaderY {
+		t.Fatalf("expected strip gallery-subfolders (%v) above gallery-canvas (%v)", stripHeaderY, stripCanvasY)
+	}
+
+	// Switch to canvas mode via Appearance settings dropdown.
+	settingsApp.Find("id:settings-folder-display")
+	assertNoRawI18nKeys(t, "SettingsView-FolderDisplay", settingsApp.Texts())
+	settingsApp.Press("id:settings-folder-display")
+	settingsApp.Press("text:" + host.Translator().T("settings.appearance.folderCanvas"))
+	mainApp.Settle()
+
+	if got := ws.prefs.Get().FolderDisplayMode; got != FolderDisplayCanvas {
+		t.Fatalf("FolderDisplayMode = %q, want %q", got, FolderDisplayCanvas)
+	}
+	if persisted := LoadPrefs(dataDir); persisted.FolderDisplayMode != FolderDisplayCanvas {
+		t.Fatalf("persisted FolderDisplayMode = %q, want %q", persisted.FolderDisplayMode, FolderDisplayCanvas)
+	}
+	mainApp.Find("id:gallery-subfolders")
+	mainApp.Find("id:gallery-subfolders-toggle")
+	mainApp.Find("id:gallery-subfolders-grid")
+	mainApp.Find("id:subfolder-card-" + childRich.ID)
+	mainApp.Find("id:subfolder-card-" + childEmpty.ID)
+	mainApp.Find("id:gallery-item-" + parentItemID)
+	if h := mainApp.Find("id:gallery-canvas-header").Bounds().Size.Height; h <= 0 {
+		t.Fatalf("expected non-zero gallery-canvas-header height in canvas mode, got %v", h)
+	}
+
+	// Toggle collapse/expand on the canvas folder section.
+	mainApp.Press("id:gallery-subfolders-toggle")
+	if mainApp.Exists("id:gallery-subfolders-grid") {
+		t.Fatal("expected gallery-subfolders-grid to collapse when toggle is pressed")
+	}
+	mainApp.Press("id:gallery-subfolders-toggle")
+	mainApp.Find("id:gallery-subfolders-grid")
+
+	// Switch to hidden mode via Appearance settings dropdown.
+	settingsApp.Press("id:settings-folder-display")
+	settingsApp.Press("text:" + host.Translator().T("settings.appearance.folderHidden"))
+	mainApp.Settle()
+	if mainApp.Exists("id:gallery-subfolders") {
+		t.Fatal("expected gallery-subfolders to be hidden in hidden mode")
+	}
+	mainApp.Find("id:gallery-item-" + parentItemID)
+
+	// Switch back to canvas mode, test refined folder style via Appearance settings, hover animation states, and click navigation.
+	settingsApp.Press("id:settings-folder-display")
+	settingsApp.Press("text:" + host.Translator().T("settings.appearance.folderCanvas"))
+	settingsApp.Find("id:settings-folder-style")
+	settingsApp.Press("id:settings-folder-style")
+	settingsApp.Press("text:" + host.Translator().T("settings.appearance.folderStyleRefined"))
+	mainApp.Settle()
+
+	if got := ws.prefs.Get().FolderStyleMode; got != FolderStyleRefined {
+		t.Fatalf("FolderStyleMode = %q, want %q", got, FolderStyleRefined)
+	}
+	if persisted := LoadPrefs(dataDir); persisted.FolderStyleMode != FolderStyleRefined {
+		t.Fatalf("persisted FolderStyleMode = %q, want %q", persisted.FolderStyleMode, FolderStyleRefined)
+	}
+	mainApp.Find("id:subfolder-refined-visual-" + childRich.ID)
+	mainApp.Find("id:subfolder-refined-visual-" + childEmpty.ID)
+
+	restCard := mainApp.Find("id:subfolder-card-" + childRich.ID)
+	if restCard.Style.Background != nsgocore.Transparent || restCard.Style.BorderColor != nsgocore.Transparent {
+		t.Fatalf("expected refined folder card rest state transparent, got bg=%v border=%v", restCard.Style.Background, restCard.Style.BorderColor)
+	}
+	mainApp.Hover("id:subfolder-card-" + childRich.ID)
+	hoverCard := mainApp.Find("id:subfolder-card-" + childRich.ID)
+	if hoverCard.Style.Background == nsgocore.Transparent || hoverCard.Style.BorderColor == nsgocore.Transparent {
+		t.Fatalf("expected refined folder card hover state to show surface & border, got bg=%v border=%v", hoverCard.Style.Background, hoverCard.Style.BorderColor)
+	}
+
+	mainApp.Press("id:subfolder-card-" + childRich.ID)
+	if got := ws.folderID.Get(); got != childRich.ID {
+		t.Fatalf("after clicking canvas folder card, folderID = %q, want %q", got, childRich.ID)
+	}
 }
