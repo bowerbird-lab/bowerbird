@@ -723,6 +723,17 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 	if zoomedImgSize.Width <= baseImgSize.Width || zoomedImgSize.Height <= baseImgSize.Height {
 		t.Fatalf("expected zoom-in to enlarge preview-image bounds: base=%+v zoomed=%+v", baseImgSize, zoomedImgSize)
 	}
+	if ctrl := ws.previewController(); ctrl == nil {
+		t.Fatal("expected active preview controller")
+	} else {
+		ctrl.SetZoom(10.0)
+		app.Settle()
+		if got := ws.previewZoom.Get(); got != 8.0 {
+			t.Fatalf("expected preview zoom clamped to 8.0 (800%%), got %v", got)
+		}
+		app.Find("text:800%")
+		app.Press("id:preview-fit")
+	}
 
 	// 3. Preview Markdown document when no WebView markdown plugin overrides it.
 	ws.OpenPreview(mdID)

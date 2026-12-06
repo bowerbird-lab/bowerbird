@@ -379,12 +379,30 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 		_ = ws.svc.OpenLogsWindow()
 	})
 	on(settings.Accelerator(core.ShortcutZoomIn), func() {
+		if ws.previewOpen.Get() {
+			if ctrl := ws.previewController(); ctrl != nil && ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomIn()
+			}
+			return
+		}
 		ws.SetRowHeight(min(maxGalleryRowHeight, ws.RowHeight()+20), true)
 	})
 	on(settings.Accelerator(core.ShortcutZoomOut), func() {
+		if ws.previewOpen.Get() {
+			if ctrl := ws.previewController(); ctrl != nil && ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomOut()
+			}
+			return
+		}
 		ws.SetRowHeight(max(minGalleryRowHeight, ws.RowHeight()-20), true)
 	})
 	on(settings.Accelerator(core.ShortcutZoomReset), func() {
+		if ws.previewOpen.Get() {
+			if ctrl := ws.previewController(); ctrl != nil && ctrl.StateUntracked().Zoomable {
+				ctrl.Reset()
+			}
+			return
+		}
 		ws.SetRowHeight(defaultRowHeight, true)
 	})
 	deleteHandler := func() { ws.RequestDeleteSelected() }
