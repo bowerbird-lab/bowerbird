@@ -36,7 +36,8 @@
   ],
   "scripts": {
     "build": "tsc",
-    "check": "tsc --noEmit",
+    "test": "pnpm run build && node --test test/*.test.mjs",
+    "check": "tsc --noEmit && pnpm run test",
     "prepublishOnly": "pnpm run build"
   },
   "devDependencies": {

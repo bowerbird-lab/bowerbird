@@ -5,7 +5,7 @@ import type {
   PluginManifest,
   PluginPermissions,
   PluginSetting,
-} from "./types";
+} from "./types.js";
 
 export interface ManifestValidationResult {
   valid: boolean;
@@ -35,8 +35,8 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
 
   if (typeof m.id !== "string" || !m.id.trim()) {
     errors.push("Missing or invalid 'id': must be a non-empty string");
-  } else if (!/^[a-zA-Z0-9_\-.]+$/.test(m.id)) {
-    errors.push("Invalid 'id': only alphanumeric characters, dots, dashes and underscores are allowed");
+  } else if (m.id.includes("..") || !/^[a-zA-Z0-9_\-.]+$/.test(m.id)) {
+    errors.push("Invalid 'id': only alphanumeric characters, dots, dashes and underscores are allowed (no '..')");
   }
   if (typeof m.name !== "string" || !m.name.trim()) {
     errors.push("Missing or invalid 'name': must be a non-empty string");
@@ -156,8 +156,12 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
       }
     }
   }
-  if (typeof m.main === "string" && m.main.trim() && (!Array.isArray(m.hooks) || m.hooks.length === 0)) {
+  const hasMain = typeof m.main === "string" && m.main.trim().length > 0;
+  if (hasMain && (!Array.isArray(m.hooks) || m.hooks.length === 0)) {
     errors.push("JavaScript plugins must declare the hooks they export in 'hooks'");
+  }
+  if (!hasMain && Array.isArray(m.hooks) && m.hooks.length > 0) {
+    errors.push("Plugins without 'main' cannot declare JavaScript hooks");
   }
   if (m.permissions !== undefined) {
     const permissions = m.permissions as Record<string, unknown>;
