@@ -244,12 +244,11 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 							AlignItems: nsgocore.AlignCenter,
 							Gap:        4,
 							FlexGrow:   1,
-							FlexShrink: 1,
 							MinWidth:   nsgocore.Pt(0),
 						},
 						Children: []nsgocore.Node{
 							nsgocore.View{
-								Style: nsgocore.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: nsgocore.Pt(0)},
+								Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
 								Children: []nsgocore.Node{
 									appui.Input(appui.InputSpec{
 										TestID:      "inspector-library-name-input",
@@ -271,7 +270,6 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 							AlignItems: nsgocore.AlignCenter,
 							Gap:        4,
 							FlexGrow:   1,
-							FlexShrink: 1,
 							MinWidth:   nsgocore.Pt(0),
 						},
 						Children: []nsgocore.Node{
@@ -282,7 +280,6 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 									FontSize:   15,
 									FontWeight: ui.Semibold,
 									FlexGrow:   1,
-									FlexShrink: 1,
 									MinWidth:   nsgocore.Pt(0),
 								},
 								StyleFunc: ui.Colored(colors.Text),
@@ -795,7 +792,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			Style:   compactRowStyle,
 			OnPress: func(nsgocore.PressEvent) { ws.SelectItem(vp.ID, false) },
 			Children: []nsgocore.Node{
-				nsgocore.Text{Content: vp.Name, MaxLines: 1, Style: nsgocore.Style{FontSize: 12, FlexGrow: 1, FlexShrink: 1}, StyleFunc: ui.Colored(colors.Text)},
+				nsgocore.Text{Content: vp.Name, MaxLines: 1, Style: nsgocore.Style{FontSize: 12, FlexGrow: 1}, StyleFunc: ui.Colored(colors.Text)},
 				appui.Badge(tr.T("variants.primaryBadge"), ui.BadgeAccent),
 			},
 		}))
@@ -806,7 +803,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				Style:   compactRowStyle,
 				OnPress: func(nsgocore.PressEvent) { ws.SelectItem(v.ID, false) },
 				Children: []nsgocore.Node{
-					nsgocore.Text{Content: v.Name, MaxLines: 1, Style: nsgocore.Style{FontSize: 12, FlexGrow: 1, FlexShrink: 1}, StyleFunc: ui.Colored(colors.Text)},
+					nsgocore.Text{Content: v.Name, MaxLines: 1, Style: nsgocore.Style{FontSize: 12, FlexGrow: 1}, StyleFunc: ui.Colored(colors.Text)},
 					appui.GhostIconButton("variant-set-primary-"+v.ID, icons.Crown, tr.T("variants.setPrimary"), 20, func() {
 						if _, err := ws.svc.SetPrimaryVariant(vp.ID, v.ID); err != nil {
 							ws.Toast(ui.ToastError, err.Error())
@@ -839,7 +836,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					nsgocore.Text{
 						Content:   fmt.Sprintf("%s (%s)", v.Filename, uikit.FormatBytes(v.Size)),
 						MaxLines:  1,
-						Style:     nsgocore.Style{FontSize: 11, FlexGrow: 1, FlexShrink: 1},
+						Style:     nsgocore.Style{FontSize: 11, FlexGrow: 1},
 						StyleFunc: ui.Colored(colors.Muted),
 					},
 					appui.GhostIconButton("version-restore-"+v.ID, icons.RotateCcw, tr.T("versions.restore"), 20, func() {

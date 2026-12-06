@@ -491,7 +491,7 @@ func (a *App) themePickerSheet(cx *core.Scope) core.Node {
 						},
 						Children: []core.Node{
 							core.View{Style: core.Style{Direction: core.Row, Gap: 4}, Children: chips},
-							core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 1}, Children: []core.Node{
+							core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 1}, Children: []core.Node{
 								core.Text{Content: themeLabel(t), MaxLines: 1, Style: nsui.TypeBody,
 									StyleFunc: nsui.Colored(colors.Text)},
 								core.Text{Content: t.ID, MaxLines: 1, Style: nsui.TypeCaption,
@@ -554,7 +554,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 			},
 			OnPress: func(core.PressEvent) { a.openThemePicker(appearance) },
 			Children: []core.Node{
-				core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+				core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
 					core.Text{Content: name, Style: nsui.TypeBody, StyleFunc: nsui.Colored(colors.Text)},
 					core.Text{ContentFunc: func() string { return a.currentThemeLabel(appearance) },
 						MaxLines: 1, Style: nsui.TypeCaption, StyleFunc: nsui.Colored(colors.Muted)},
@@ -601,7 +601,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 			border := themeColor(th.Colors.Border)
 			return core.View{
 				StyleFunc: func() core.Style {
-					return core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 8,
+					return core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 8,
 						Padding: core.All(12), CornerRadius: 12, Background: bg,
 						BorderWidth: 1, BorderColor: border}
 				},
@@ -647,7 +647,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 		},
 		Children: []core.Node{
 			core.Scroll{
-				Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinHeight: core.Pt(0)},
+				Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
 				Children: []core.Node{
 					core.View{StyleFunc: func() core.Style {
 						safe := cx.Env().SafeArea()
@@ -674,7 +674,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 							}},
 							divider,
 							core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{
-								core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+								core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
 									core.Text{Content: "列数密度", Style: nsui.TypeBody, StyleFunc: nsui.Colored(colors.Text)},
 									core.Text{ContentFunc: func() string { return a.layoutSummaryLabel() + " · 也支持双指捏合切换" },
 										Style: nsui.TypeCaption, StyleFunc: nsui.Colored(colors.Muted)},
@@ -692,7 +692,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 							}},
 							divider,
 							core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10}, Children: []core.Node{
-								core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+								core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
 									core.Text{Content: "预见式返回", Style: nsui.TypeBody, StyleFunc: nsui.Colored(colors.Text)},
 									core.Text{Content: "在 Android 上侧滑返回时预览上一页面。",
 										MaxLines: 2, Style: nsui.TypeCaption, StyleFunc: nsui.Colored(colors.Muted)},
@@ -702,7 +702,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 							}},
 							divider,
 							core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10}, Children: []core.Node{
-								core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+								core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
 									core.Text{Content: "页面组折叠显示", Style: nsui.TypeBody, StyleFunc: nsui.Colored(colors.Text)},
 									core.Text{Content: "开启后在画廊中将多页收纳到封面下；关闭则平铺显示全部页面。",
 										MaxLines: 2, Style: nsui.TypeCaption, StyleFunc: nsui.Colored(colors.Muted)},
@@ -721,7 +721,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 							}},
 							divider,
 							core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10}, Children: []core.Node{
-								core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+								core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
 									core.Text{Content: "保存成功通知", Style: nsui.TypeBody, StyleFunc: nsui.Colored(colors.Text)},
 									core.Text{Content: "分享保存到电脑后发送系统通知。",
 										MaxLines: 2, Style: nsui.TypeCaption, StyleFunc: nsui.Colored(colors.Muted)},
@@ -743,7 +743,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 						),
 						card("强调色",
 							core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10}, Children: []core.Node{
-								core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+								core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
 									core.Text{Content: "跟随系统强调色", Style: nsui.TypeBody, StyleFunc: nsui.Colored(colors.Text)},
 									core.Text{ContentFunc: func() string {
 										if accentAvailable {

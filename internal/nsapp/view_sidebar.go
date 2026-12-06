@@ -157,14 +157,13 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				AlignItems: nsgocore.AlignCenter,
 				Gap:        8,
 				FlexGrow:   1,
-				FlexShrink: 1,
 			},
 			Children: []nsgocore.Node{
 				renderLibraryAvatar(cx, activeLib, 26),
 				nsgocore.Text{
 					Content:   name,
 					MaxLines:  1,
-					Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ui.Semibold, FlexGrow: 1, FlexShrink: 1},
+					Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ui.Semibold, FlexGrow: 1},
 					StyleFunc: ui.Colored(colors.Text),
 				},
 				ui.Icon(icons.ChevronsUpDown, 13, colors.Muted),
@@ -313,7 +312,6 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 										FontSize:   12,
 										FontWeight: map[bool]nsgocore.FontWeight{true: ui.Semibold, false: ui.Regular}[isActive],
 										FlexGrow:   1,
-										FlexShrink: 1,
 									},
 									StyleFunc: func() nsgocore.Style {
 										if isActive {

@@ -78,7 +78,7 @@ func (a *App) appHeader(cx *core.Scope, spec appHeaderSpec) core.Node {
 			}))
 		}
 		row = append(row, core.Text{Content: spec.Title, MaxLines: 1, Role: core.RoleHeader,
-			Style:     nsui.TypeTitle.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)}),
+			Style:     nsui.TypeTitle.Merge(core.Style{FlexGrow: 1, MinWidth: core.Pt(0)}),
 			StyleFunc: nsui.Colored(colors.Text)})
 		row = append(row, spec.Trailing...)
 		content = []core.Node{core.View{

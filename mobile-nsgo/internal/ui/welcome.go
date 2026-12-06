@@ -236,7 +236,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 								},
 							},
 							core.View{
-								Style: core.Style{FlexGrow: 1, FlexShrink: 1, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+								Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 								Children: []core.Node{
 									core.Show{
 										When: func() bool { return a.welcomeSheetMode.Get() != "" },
@@ -325,7 +325,6 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 							}
 							return core.Style{
 								FlexGrow:   1,
-								FlexShrink: 1,
 								Opacity:    core.Alpha(op),
 								Transform:  core.Transform{TranslateY: ty},
 								Transition: welcomeCardTransition,
@@ -356,7 +355,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 								Source:     core.ImageSource{Data: welcomeHeroPNG},
 								ResizeMode: core.Contain,
 								Style: core.Style{
-									FlexShrink: 1,
+									FlexShrink: core.Shrink(1),
 									Width:      core.Pct(100),
 									Height:     core.Pt(330),
 									MinHeight:  core.Pt(160),
@@ -570,7 +569,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 								slideW = 240
 							}
 							return core.Scroll{
-								Style: core.Style{FlexGrow: 1, FlexShrink: 1, Width: core.Pct(100), MinHeight: core.Pt(0)},
+								Style: core.Style{FlexGrow: 1, Width: core.Pct(100), MinHeight: core.Pt(0)},
 								Children: []core.Node{
 									core.View{
 										TestID: "welcome.manualPanel",
@@ -620,7 +619,6 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 																		StyleFunc: func() core.Style {
 																			return core.Style{
 																				FlexGrow:         1,
-																				FlexShrink:       1,
 																				MinWidth:         core.Pt(0),
 																				Height:           core.Pt(62),
 																				Padding:          core.Symmetric(0, 4),
@@ -869,7 +867,7 @@ func (a *App) welcome(cx *core.Scope) core.Node {
 						When: func() bool { return a.welcomeSheetMode.Get() == "discover" },
 						Then: func(cx *core.Scope) core.Node {
 							return core.Scroll{
-								Style: core.Style{FlexGrow: 1, FlexShrink: 1, Width: core.Pct(100), MinHeight: core.Pt(0)},
+								Style: core.Style{FlexGrow: 1, Width: core.Pct(100), MinHeight: core.Pt(0)},
 								Children: []core.Node{
 									core.View{
 										TestID: "welcome.discoverPanel",

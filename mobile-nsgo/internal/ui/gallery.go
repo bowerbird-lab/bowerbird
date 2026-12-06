@@ -307,10 +307,10 @@ func (a *App) galleryPageFor(cx *core.Scope, frame *folderFrame) core.Node {
 				return core.Text{Content: "加载更多…", Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Muted(), TextAlign: core.TextAlignCenter, Padding: core.All(12)})}
 			}},
 			Empty: a.emptyStateFor(cx, frame),
-			Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinHeight: core.Pt(0), Padding: core.Edges{Top: 56, Left: contentPad, Right: contentPad}},
+			Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), Padding: core.Edges{Top: 56, Left: contentPad, Right: contentPad}},
 		}
 		gridNode = core.View{
-			Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinHeight: core.Pt(0)},
+			Style:    core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
 			Children: []core.Node{bodyList},
 			OnPinch: func(ev core.GestureEvent) {
 				a.handlePinchDensity(cx, ev)
@@ -445,7 +445,7 @@ func (a *App) nativeGridNode(cx *core.Scope, isSearch bool) core.Node {
 func (a *App) nativeGridNodeFor(cx *core.Scope, isSearch bool, frame *folderFrame) core.Node {
 	return core.Native{
 		Component: "gallery_grid",
-		Style:     core.Style{FlexGrow: 1, FlexShrink: 1, MinHeight: core.Pt(0)},
+		Style:     core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
 		PropsFunc: func() map[string]any {
 			a.galleryRev.Get()
 			g := a.gallery
@@ -1007,12 +1007,12 @@ func (a *App) folderCardTile(cx *core.Scope, folderAt func() (model.Folder, bool
 										return core.Image{
 											Source:     core.Src(urls[idx]),
 											ResizeMode: core.Cover,
-											Style:      core.Style{FlexGrow: 1, FlexShrink: 1, Height: core.Pct(100)},
+											Style:      core.Style{FlexGrow: 1, Height: core.Pct(100)},
 										}
 									}
 									return core.View{
 										StyleFunc: func() core.Style {
-											return core.Style{FlexGrow: 1, FlexShrink: 1, Height: core.Pct(100), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Background: colors.Hover()}
+											return core.Style{FlexGrow: 1, Height: core.Pct(100), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Background: colors.Hover()}
 										},
 										Children: []core.Node{nsui.Icon(icons.Folder, 12, colors.Faint)},
 									}
@@ -1047,7 +1047,7 @@ func (a *App) folderCardTile(cx *core.Scope, folderAt func() (model.Folder, bool
 										return ""
 									},
 									MaxLines:  1,
-									Style:     nsui.TypeCaption.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)}),
+									Style:     nsui.TypeCaption.Merge(core.Style{FlexGrow: 1, MinWidth: core.Pt(0)}),
 									StyleFunc: nsui.Colored(colors.Text),
 								},
 								core.Text{
@@ -1357,7 +1357,7 @@ func (a *App) quickPreviewSheet(cx *core.Scope) core.Node {
 					core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10}, Children: []core.Node{
 						core.Image{Source: core.Src(thumbURL), ResizeMode: core.Cover,
 							Style: core.Style{Width: core.Pt(64), Height: core.Pt(64), CornerRadius: 8, Background: colors.Inset()}},
-						core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+						core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
 							core.Text{Content: item.DisplayName(), MaxLines: 1, Style: nsui.TypeBody.Merge(core.Style{Color: colors.Text()})},
 							core.Text{Content: model.FormatSize(item.Size), Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Muted()})},
 						}},

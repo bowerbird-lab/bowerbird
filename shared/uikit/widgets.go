@@ -248,7 +248,6 @@ func EmptyState(cx *core.Scope, icon func() *core.SVG, title, subtitle, actionLa
 		TestID: testID,
 		Style: core.Style{
 			FlexGrow:       1,
-			FlexShrink:     1,
 			MinHeight:      core.Pt(220),
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,

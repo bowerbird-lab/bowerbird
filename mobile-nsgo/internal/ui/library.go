@@ -125,7 +125,7 @@ func (a *App) menuDialog(cx *core.Scope) core.Node {
 					a.confirmDisc.Set(true)
 				}))
 				return core.Scroll{
-					Style:    core.Style{FlexShrink: 1, MinHeight: core.Pt(0)},
+					Style:    core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)},
 					Children: []core.Node{core.View{Style: core.Style{Gap: 8}, Children: items}},
 				}
 			}),
@@ -201,7 +201,7 @@ func (a *App) librariesDialog(cx *core.Scope) core.Node {
 							}
 						},
 						Children: []core.Node{
-							core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+							core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
 								core.Text{Content: lib.Name + " · " + itoa(int(lib.ItemCount)) + " 项", MaxLines: 1,
 									Style: nsui.TypeBody.Merge(core.Style{Color: colors.Text()})},
 								core.Text{Content: subtitle, MaxLines: 1, Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Muted()})},

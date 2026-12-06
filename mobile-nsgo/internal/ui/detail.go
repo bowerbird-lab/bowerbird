@@ -1007,7 +1007,7 @@ func (a *App) detailPage(cx *core.Scope) core.Node {
 							Variant: mobileIconGhost, Tint: onPreview,
 							OnPress: func() { a.backFromDetail() },
 						}),
-						core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 1}, Children: []core.Node{
+						core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 1}, Children: []core.Node{
 							core.Text{Content: item.DisplayName(), MaxLines: 1,
 								Style: nsui.TypeBody.Merge(core.Style{Color: onPreview()})},
 							core.Text{Content: func() string {
@@ -1080,7 +1080,7 @@ func (a *App) detailPage(cx *core.Scope) core.Node {
 										CornerRadius: 6, Overflow: core.Hidden,
 										BorderWidth: bw, BorderColor: bc,
 										Background: themeRole(cx, "surfaceAlt"),
-										FlexShrink: 0,
+										FlexShrink: core.NoShrink,
 									}
 								},
 								OnPress: func(core.PressEvent) { goToPage(idxCopy) },
@@ -1134,7 +1134,7 @@ func (a *App) detailPage(cx *core.Scope) core.Node {
 								}),
 								core.Scroll{
 									Horizontal: true,
-									Style:      core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+									Style:      core.Style{FlexGrow: 1, MinWidth: core.Pt(0)},
 									Children: []core.Node{
 										core.View{
 											Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
@@ -1527,7 +1527,7 @@ func (a *App) metadataSheet(cx *core.Scope, item model.ItemSummary) core.Node {
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, Padding: core.Symmetric(4, 0)},
 						Children: []core.Node{
 							core.Text{Content: label, Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Muted(), Width: core.Pt(76)})},
-							core.Text{Content: value, MaxLines: 4, Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Text(), FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)})},
+							core.Text{Content: value, MaxLines: 4, Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Text(), FlexGrow: 1, MinWidth: core.Pt(0)})},
 							copyBtn,
 						},
 					}

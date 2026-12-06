@@ -35,7 +35,7 @@ func (a *App) searchPage(cx *core.Scope) core.Node {
 		ReturnKeyType: core.ReturnKeySearch, TestID: "search.text",
 		StyleFunc: func() core.Style {
 			return core.Style{
-				FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Height: core.Pt(mobileIconButtonSize),
+				FlexGrow: 1, MinWidth: core.Pt(0), Height: core.Pt(mobileIconButtonSize),
 				CornerRadius: themeButtonRadius(cx), Padding: core.Symmetric(0, 18),
 				Background: colors.Field(), BorderWidth: 1, BorderColor: colors.FieldBorder(),
 				FontSize: 14, LineHeight: 18, Color: colors.Text(),
@@ -86,7 +86,7 @@ func (a *App) searchPage(cx *core.Scope) core.Node {
 			Empty: core.View{Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Padding: core.All(24)}, Children: []core.Node{
 				core.Text{Content: "输入关键词，或选择筛选条件", Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Muted()})},
 			}},
-			Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinHeight: core.Pt(0)},
+			Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
 		}
 	}
 	return core.View{

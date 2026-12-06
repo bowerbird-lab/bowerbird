@@ -23,7 +23,6 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 					AlignItems: nsgocore.AlignCenter,
 					Gap:        6,
 					FlexGrow:   1,
-					FlexShrink: 1,
 				},
 				Children: []nsgocore.Node{
 					glassCapsuleGroup(cx, host, ws, "header-nav-group", 0, nsgocore.Symmetric(1, 2),
@@ -80,7 +79,7 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 						OnChange:    ws.SetSearch,
 						OnSubmit:    ws.SetSearch,
 						Width:       210,
-						FlexShrink:  1,
+						FlexShrink:  nsgocore.Shrink(1),
 					}),
 					ui.Textf(func() string {
 						return fmt.Sprintf("%d", ws.totalCount.Get())
