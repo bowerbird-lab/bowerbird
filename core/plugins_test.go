@@ -131,6 +131,7 @@ func TestValidateManifest_AllKinds(t *testing.T) {
 			Author:  "Bowerbird Team",
 			Kind:    kind,
 			Main:    "index.js",
+			Hooks:   []string{"inspect"},
 		}
 		if err := ValidateManifest(&m); err != nil {
 			t.Fatalf("ValidateManifest(kind=%q) unexpected error: %v", kind, err)
@@ -440,6 +441,7 @@ func TestAPIServer_PluginEndpoints(t *testing.T) {
 				Kind:     "preview",
 				Priority: 50,
 				Main:     "index.js",
+				Hooks:    []string{"inspect"},
 			})
 		case "/plugin/index.js":
 			_, _ = w.Write([]byte("console.log('confirmed');"))

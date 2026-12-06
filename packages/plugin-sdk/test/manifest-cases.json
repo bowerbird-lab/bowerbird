@@ -1,0 +1,177 @@
+[
+  {
+    "name": "valid js hook plugin with settingOptions",
+    "valid": true,
+    "manifest": {
+      "id": "example.ai-inspector",
+      "name": "AI Inspector",
+      "version": "1.0.0",
+      "kind": "metadata",
+      "main": "index.js",
+      "hooks": ["inspect", "settingOptions"],
+      "permissions": { "network": ["api.example.com", "*.example.com"], "assets": ["read"] }
+    }
+  },
+  {
+    "name": "valid webview preview plugin",
+    "valid": true,
+    "manifest": {
+      "id": "example.psd",
+      "name": "PSD Preview",
+      "version": "1.0.0",
+      "kind": "preview",
+      "extensions": ["psd"],
+      "preview": { "entry": "view.html", "supportsZoom": true },
+      "permissions": { "assets": ["read"] }
+    }
+  },
+  {
+    "name": "valid external https ui window with inspector action",
+    "valid": true,
+    "manifest": {
+      "id": "example.studio",
+      "name": "Studio",
+      "version": "1.0.0",
+      "ui": {
+        "windows": [{ "id": "main", "title": "Main", "url": "https://studio.example.com/", "interceptDownloads": true }],
+        "inspector": [{ "id": "open", "type": "window", "title": "Open Studio", "window": "main" }]
+      }
+    }
+  },
+  {
+    "name": "reject missing runtime entry (no main, preview, native, or ui)",
+    "valid": false,
+    "manifest": {
+      "id": "example.empty",
+      "name": "Empty",
+      "version": "1.0.0"
+    }
+  },
+  {
+    "name": "reject id with path traversal dots",
+    "valid": false,
+    "manifest": {
+      "id": "example..bad",
+      "name": "Bad",
+      "version": "1.0.0",
+      "main": "index.js",
+      "hooks": ["inspect"]
+    }
+  },
+  {
+    "name": "reject main without hooks",
+    "valid": false,
+    "manifest": {
+      "id": "example.nohooks",
+      "name": "No Hooks",
+      "version": "1.0.0",
+      "main": "index.js"
+    }
+  },
+  {
+    "name": "reject hooks without main",
+    "valid": false,
+    "manifest": {
+      "id": "example.hooksonly",
+      "name": "Hooks Only",
+      "version": "1.0.0",
+      "preview": { "entry": "view.html" },
+      "hooks": ["inspect"]
+    }
+  },
+  {
+    "name": "reject unknown hook",
+    "valid": false,
+    "manifest": {
+      "id": "example.badhook",
+      "name": "Bad Hook",
+      "version": "1.0.0",
+      "main": "index.js",
+      "hooks": ["notARealHook"]
+    }
+  },
+  {
+    "name": "reject ui window with both entry and url",
+    "valid": false,
+    "manifest": {
+      "id": "example.both",
+      "name": "Both",
+      "version": "1.0.0",
+      "ui": {
+        "windows": [{ "id": "w", "entry": "ui/index.html", "url": "https://example.com/" }]
+      }
+    }
+  },
+  {
+    "name": "reject ui panel with external url",
+    "valid": false,
+    "manifest": {
+      "id": "example.panelurl",
+      "name": "Panel URL",
+      "version": "1.0.0",
+      "ui": {
+        "panels": [{ "id": "p", "url": "https://example.com/" }]
+      }
+    }
+  },
+  {
+    "name": "reject http external url",
+    "valid": false,
+    "manifest": {
+      "id": "example.http",
+      "name": "HTTP",
+      "version": "1.0.0",
+      "ui": {
+        "windows": [{ "id": "w", "url": "http://example.com/" }]
+      }
+    }
+  },
+  {
+    "name": "reject inspector referencing unknown window",
+    "valid": false,
+    "manifest": {
+      "id": "example.orphan",
+      "name": "Orphan",
+      "version": "1.0.0",
+      "ui": {
+        "windows": [{ "id": "w", "entry": "ui/index.html" }],
+        "inspector": [{ "id": "act", "type": "window", "title": "Go", "window": "missing" }]
+      }
+    }
+  },
+  {
+    "name": "reject bare wildcard network permission",
+    "valid": false,
+    "manifest": {
+      "id": "example.wildnet",
+      "name": "WildNet",
+      "version": "1.0.0",
+      "main": "index.js",
+      "hooks": ["resolveUrl"],
+      "permissions": { "network": ["*"] }
+    }
+  },
+  {
+    "name": "reject bare wildcard process permission",
+    "valid": false,
+    "manifest": {
+      "id": "example.wildproc",
+      "name": "WildProc",
+      "version": "1.0.0",
+      "main": "index.js",
+      "hooks": ["thumbnail"],
+      "permissions": { "process": ["*"] }
+    }
+  },
+  {
+    "name": "reject unknown asset permission",
+    "valid": false,
+    "manifest": {
+      "id": "example.badasset",
+      "name": "BadAsset",
+      "version": "1.0.0",
+      "preview": { "entry": "view.html" },
+      "permissions": { "assets": ["delete"] }
+    }
+  }
+]

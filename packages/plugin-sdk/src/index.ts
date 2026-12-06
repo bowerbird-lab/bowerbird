@@ -1,3 +1,3 @@
-export * from "./types";
-export * from "./manifest";
-export * from "./helper";
+export * from "./types.js";
+export * from "./manifest.js";
+export * from "./helper.js";

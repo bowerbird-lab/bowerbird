@@ -249,6 +249,9 @@ func ValidatePluginManifest(m *PluginManifest) error {
 		normalizedHooks = append(normalizedHooks, hook)
 	}
 	m.Hooks = normalizedHooks
+	if m.Main == "" && m.Native == "" && m.Preview.Entry == "" && len(m.UI.Windows) == 0 && len(m.UI.Panels) == 0 {
+		return errors.New("plugin must declare at least one of main, preview.entry, native, or ui (windows/panels)")
+	}
 	if m.Main != "" && len(m.Hooks) == 0 {
 		return errors.New("JavaScript plugins must declare hooks in plugin.json")
 	}
