@@ -3,6 +3,7 @@ package nsapp
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
@@ -14,6 +15,17 @@ import (
 )
 
 func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
+	syncMode := ws.syncLoad || host == nil || host.app == nil
+	var zoomDisposed bool
+	var zoomTimer *time.Timer
+	var pendingZoom float64
+	cx.Cleanup(func() {
+		zoomDisposed = true
+		if zoomTimer != nil {
+			zoomTimer.Stop()
+			zoomTimer = nil
+		}
+	})
 	return []nsgocore.Node{
 		langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 			colors := ui.ColorsOf(cx)
@@ -59,7 +71,22 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 								},
 								Value: ws.RowHeight,
 								OnChange: func(v float64) {
-									ws.SetRowHeight(v, false)
+									if syncMode {
+										ws.SetRowHeight(v, false)
+										return
+									}
+									pendingZoom = v
+									if zoomTimer != nil {
+										zoomTimer.Stop()
+									}
+									zoomTimer = time.AfterFunc(90*time.Millisecond, func() {
+										ws.postUI(func() {
+											if !zoomDisposed {
+												zoomTimer = nil
+												ws.SetRowHeight(pendingZoom, false)
+											}
+										})
+									})
 								},
 							}),
 						},

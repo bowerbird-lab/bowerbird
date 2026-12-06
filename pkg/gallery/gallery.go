@@ -242,13 +242,13 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			return
 		}
 
-		var discreteZoom bool
 		if spec.ConsumeZoomAnimate != nil {
-			discreteZoom = spec.ConsumeZoomAnimate()
+			_ = spec.ConsumeZoomAnimate()
 		}
 		modeOrNamesChanged := cur.lp.layoutMode != prevPlan.lp.layoutMode || cur.lp.showNames != prevPlan.lp.showNames
 		gridColsChanged := cur.lp.layoutMode == ModeGrid && prevPlan.lp.layoutMode == ModeGrid && cur.cols != prevPlan.cols
-		widthChanged := math.Abs(float64(cur.cw-prevPlan.cw)) >= 1
+		justifiedZoomChanged := cur.lp.layoutMode == ModeJustified && prevPlan.lp.layoutMode == ModeJustified && math.Abs(cur.lp.rowHeight-prevPlan.lp.rowHeight) >= 8
+		justifiedWidthChanged := cur.lp.layoutMode == ModeJustified && prevPlan.lp.layoutMode == ModeJustified && math.Abs(float64(cur.cw-prevPlan.cw)) >= 1
 		transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
 
 		vpH := currentViewportH()
@@ -265,13 +265,22 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
 		}
 
-		if gridColsChanged && transitionsEnabled && !spec.SyncMode {
+		var crossZoomRatio float64
+		if gridColsChanged && prevPlan.cols > 0 && cur.cols > 0 {
+			crossZoomRatio = float64(prevPlan.cols) / float64(cur.cols)
+		} else if justifiedZoomChanged && prevPlan.lp.rowHeight > 0 && cur.lp.rowHeight > 0 {
+			crossZoomRatio = cur.lp.rowHeight / prevPlan.lp.rowHeight
+		} else if justifiedWidthChanged {
+			crossZoomRatio = 1.0
+		}
+
+		if crossZoomRatio > 0 && transitionsEnabled && !spec.SyncMode {
 			cancelCrossZoom()
-			if ghost := buildCrossZoomGhost(prevPlan, prevScrollY, scrollY, vpH, focusY, canvasHeaderHSig.Get(), cur.cols, spec.ImagePathAt); ghost != nil {
+			if ghost := buildCrossZoomGhost(prevPlan, prevScrollY, scrollY, vpH, focusY, canvasHeaderHSig.Get(), crossZoomRatio, spec.ImagePathAt); ghost != nil {
 				gen := crossZoomGen
 				crossZoomGhost.Set(ghost)
 				crossZoomPhase.Set(crossZoomStart)
-				crossZoomStartTimer = time.AfterFunc(16*time.Millisecond, func() {
+				crossZoomStartTimer = time.AfterFunc(8*time.Millisecond, func() {
 					spec.PostUI(func() {
 						if !disposed && gen == crossZoomGen {
 							crossZoomStartTimer = nil
@@ -292,18 +301,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				crossZoomGhost.Set(nil)
 				crossZoomPhase.Set(crossZoomIdle)
 			}
-		} else {
-			shouldAnimate := modeOrNamesChanged
-			if cur.lp.layoutMode != ModeGrid {
-				shouldAnimate = shouldAnimate || discreteZoom || widthChanged
-			} else if modeOrNamesChanged {
-				cancelCrossZoom()
-				crossZoomGhost.Set(nil)
-				crossZoomPhase.Set(crossZoomIdle)
-			}
-			if shouldAnimate && transitionsEnabled {
-				cx.AnimateLayout(layoutAnimation())
-			}
+		} else if modeOrNamesChanged {
+			cancelCrossZoom()
+			crossZoomGhost.Set(nil)
+			crossZoomPhase.Set(crossZoomIdle)
 		}
 
 		prevPlan = cur
@@ -799,7 +800,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 						pinchBaseScale = float64(ev.Value)
 						pinchSnapBack.Set(false)
 						pinchLiveScale.Set(1.0)
-						spec.SetRowHeight(nextRowH, !isGrid)
+						spec.SetRowHeight(nextRowH, false)
 						return
 					}
 				}

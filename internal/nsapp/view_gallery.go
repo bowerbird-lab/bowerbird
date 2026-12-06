@@ -252,7 +252,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 					if canvasWidthTimer != nil {
 						canvasWidthTimer.Stop()
 					}
-					canvasWidthTimer = time.AfterFunc(160*time.Millisecond, func() {
+					canvasWidthTimer = time.AfterFunc(48*time.Millisecond, func() {
 						ws.postUI(func() {
 							if !canvasDisposed && pendingCanvasWidth > 0 && math.Abs(canvasWidth.Get()-pendingCanvasWidth) >= 1 {
 								canvasWidth.Set(pendingCanvasWidth)
