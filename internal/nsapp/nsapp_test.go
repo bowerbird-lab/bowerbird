@@ -1360,3 +1360,83 @@ func TestWorkspace_GalleryVirtualizationAndLiveZoom(t *testing.T) {
 		t.Fatalf("cached second read = %q, want %q", again, wantThumb)
 	}
 }
+
+func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+
+	libParent := filepath.Join(t.TempDir(), "Libs")
+	if _, err := svc.CreateLibrary(libParent, "SidebarFadeLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	for i := range 24 {
+		if _, err := svc.CreateFolder(fmt.Sprintf("Folder %02d", i), ""); err != nil {
+			t.Fatalf("CreateFolder %d: %v", i, err)
+		}
+	}
+
+	ws := NewWorkspace(host, svc)
+	ws.RefreshAll()
+
+	var rootScope *nsgocore.Scope
+	app := nsgotest.Start(
+		t,
+		func(cx *nsgocore.Scope) nsgocore.Node {
+			rootScope = cx
+			return MainView(host, ws)(cx)
+		},
+		nsgotest.Size(1100, 420),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	// Switch to sand-light where Background (#f7f3eb) differs clearly from sidebar Chrome (#e8e0d2).
+	app.Post(func() {
+		host.UpdatePrefs(func(p *Prefs) {
+			p.LightTheme = "sand-light"
+			p.ExperimentalInsetUI = true
+		})
+	})
+	app.Settle()
+
+	shellBg := app.Find("id:workspace-shell").Style.Background
+	if shellBg == 0 {
+		t.Fatalf("expected non-zero opaque sidebar chrome background, got %v", shellBg)
+	}
+	if bg := rootScope.Palette().Background; shellBg == bg {
+		t.Fatalf("expected sand-light chrome (%#08x) to differ from background (%#08x)", uint32(shellBg), uint32(bg))
+	}
+
+	frame := app.Find("id:sidebar-scroll").Parent
+	if len(frame.Children) < 3 {
+		t.Fatalf("sidebar-scroll frame children = %d, want >= 3 (scroll + top/bottom fades)", len(frame.Children))
+	}
+	for _, idx := range []int{1, 2} {
+		fade := frame.Children[idx]
+		if fade.Style.Effects == nil || len(fade.Style.Effects.Gradients) == 0 || len(fade.Style.Effects.Gradients[0].Stops) == 0 {
+			t.Fatalf("fade child %d missing gradient stops: %+v", idx, fade.Style)
+		}
+		got := fade.Style.Effects.Gradients[0].Stops[0].Color
+		if uint32(got) != uint32(shellBg) {
+			t.Fatalf("fade child %d EdgeColor = %#08x, want sidebar chrome %#08x", idx, uint32(got), uint32(shellBg))
+		}
+	}
+
+	// When window material (vibrancy) is active, Chrome returns 0 so no opaque band paints over the material.
+	app.SetEnvironment(nsgocore.Environment{
+		OS:             nsgocore.OSMacOS,
+		Idiom:          nsgocore.IdiomDesktop,
+		WindowMaterial: nsgocore.WindowMaterialSidebar,
+	})
+	frame = app.Find("id:sidebar-scroll").Parent
+	for _, idx := range []int{1, 2} {
+		fade := frame.Children[idx]
+		if fade.Style.Effects == nil || len(fade.Style.Effects.Gradients) == 0 || len(fade.Style.Effects.Gradients[0].Stops) == 0 {
+			t.Fatalf("vibrancy fade child %d missing gradient stops: %+v", idx, fade.Style)
+		}
+		got := fade.Style.Effects.Gradients[0].Stops[0].Color
+		if got != 0 {
+			t.Fatalf("vibrancy fade child %d EdgeColor = %#08x, want 0 (transparent)", idx, uint32(got))
+		}
+	}
+}

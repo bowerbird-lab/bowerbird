@@ -30,7 +30,11 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 				Children: []nsgocore.Node{
 					renderLibrarySwitcher(cx, host, ws, tr),
 					ui.ScrollView{
-						Style:        ui.FillRest,
+						TestID: "sidebar-scroll",
+						Style:  ui.FillRest,
+						EdgeColor: func() nsgocore.Color {
+							return ui.Chrome(cx)
+						},
 						ContentStyle: nsgocore.Style{Gap: 12, Padding: nsgocore.Symmetric(8, 8)},
 						Children: []nsgocore.Node{
 							renderSmartNavSection(cx, ws, tr),
