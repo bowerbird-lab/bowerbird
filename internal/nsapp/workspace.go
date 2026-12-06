@@ -12,6 +12,7 @@ import (
 	"bowerbird/internal/i18n"
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/applogic"
+	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/preview"
 	appui "bowerbird/pkg/ui"
 
@@ -72,6 +73,7 @@ type Workspace struct {
 	syncLoad   bool
 	extensions []PreviewExtension
 	overlays   []PreviewOverlay
+	ingestMW   []ingest.Middleware
 
 	scope      *nsgocore.Scope
 	searchRef  *nsgocore.Ref
@@ -327,6 +329,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 		Nav:       NavAll,
 		SortOrder: p.SortOrder,
 	})
+	w.RegisterMobileURLImporter()
 	w.RefreshAll()
 }
 
@@ -1269,54 +1272,22 @@ func (w *Workspace) LinkItemsAsVariants(targetID string, draggedIDs []string) {
 	w.RefreshAll()
 }
 
-// AddVariantFiles attaches dropped local files as variants of parentID.
+// AddVariantFiles attaches dropped local files or URLs as pages/variants of parentID.
 func (w *Workspace) AddVariantFiles(parentID string, paths []string) {
-	if w.svc == nil || parentID == "" || len(paths) == 0 {
+	if w == nil || w.svc == nil || parentID == "" || len(paths) == 0 {
 		return
 	}
-	var lastErr error
-	added := 0
-	for _, p := range paths {
-		if _, err := w.svc.AddVariantFromFile(parentID, p); err != nil {
-			lastErr = err
-		} else {
-			added++
-		}
-	}
-	if lastErr != nil && added == 0 {
-		w.Toast(ui.ToastError, lastErr.Error())
-		return
-	}
-	if w.host != nil {
-		w.Toast(ui.ToastSuccess, w.host.Translator().T("variants.added"))
-	}
-	w.RefreshAll()
+	w.HandleDrop(paths, nil, ingest.PagesDestination(parentID), func(core.CommitIngestResult) {
+		w.LoadVariantGroup(parentID)
+	})
 }
 
-// ImportPathsToFolder imports external files and assigns them to folderID.
+// ImportPathsToFolder imports external files/folders/URLs and assigns them to folderID.
 func (w *Workspace) ImportPathsToFolder(paths []string, folderID string) {
-	if w.svc == nil || len(paths) == 0 {
+	if w == nil || w.svc == nil || len(paths) == 0 {
 		return
 	}
-	imported, err := w.svc.ImportFiles(paths)
-	if err != nil {
-		w.Toast(ui.ToastError, err.Error())
-		return
-	}
-	if folderID != "" {
-		for _, it := range imported {
-			_ = w.svc.AddItemToFolder(it.ID, folderID)
-		}
-	}
-	w.RefreshAll()
-	if w.host != nil {
-		tr := w.host.Translator()
-		if len(imported) == 1 {
-			w.Toast(ui.ToastSuccess, tr.Tf("importing.importedAssets_one", map[string]any{"count": 1}))
-		} else {
-			w.Toast(ui.ToastSuccess, tr.Tf("importing.importedAssets_other", map[string]any{"count": len(imported)}))
-		}
-	}
+	w.HandleDrop(paths, nil, ingest.FolderDestination(folderID))
 }
 
 // FolderCanNest reports whether parentID is outside folderID's subtree.
@@ -1678,30 +1649,22 @@ func (w *Workspace) MoveSelection(delta int) {
 	}
 }
 
-// ImportPaths imports local files into the active library and refreshes.
+// ImportPaths imports local files/folders/URLs into the library root and refreshes.
 func (w *Workspace) ImportPaths(paths []string) {
-	if w.svc == nil || len(paths) == 0 {
+	if w == nil || w.svc == nil || len(paths) == 0 {
 		return
 	}
-	imported, err := w.svc.ImportFiles(paths)
-	if err != nil {
-		w.Toast(ui.ToastError, err.Error())
-		return
-	}
-	w.RefreshAll()
-	if w.host != nil {
-		tr := w.host.Translator()
-		if len(imported) == 1 {
-			w.Toast(ui.ToastSuccess, tr.Tf("importing.importedAssets_one", map[string]any{"count": 1}))
-		} else {
-			w.Toast(ui.ToastSuccess, tr.Tf("importing.importedAssets_other", map[string]any{"count": len(imported)}))
-		}
-	}
+	w.HandleDrop(paths, nil, ingest.RootDestination())
 }
 
-// PickAndImportFiles opens the native file picker and imports selected assets.
+// PickAndImportFiles opens the native file picker and imports selected assets
+// into the active workspace destination (current folder when viewing a folder).
 func (w *Workspace) PickAndImportFiles() {
 	if w == nil || w.scope == nil {
+		return
+	}
+	dest := w.CurrentDropDestination()
+	if dest.Kind == ingest.DestReject {
 		return
 	}
 	title := "Choose files to import"
@@ -1718,11 +1681,11 @@ func (w *Workspace) PickAndImportFiles() {
 				paths = append(paths, f.Path)
 			}
 		}
-		w.ImportPaths(paths)
+		w.HandleDrop(paths, nil, dest)
 	})
 }
 
-// PickAndAddVariantFile picks a single file and attaches it to primaryID as a variant page.
+// PickAndAddVariantFile picks file(s) and attaches them to primaryID as variant pages.
 func (w *Workspace) PickAndAddVariantFile(primaryID string) {
 	if w == nil || w.scope == nil || w.svc == nil || primaryID == "" {
 		return
@@ -1731,18 +1694,22 @@ func (w *Workspace) PickAndAddVariantFile(primaryID string) {
 	if w.host != nil {
 		title = w.host.Translator().T("variants.addFile")
 	}
-	w.scope.PickFiles(nsgocore.PickFilesOptions{Title: title, Multiple: false}, func(files []nsgocore.File, err error) {
-		if err != nil || len(files) == 0 || files[0].Path == "" {
+	w.scope.PickFiles(nsgocore.PickFilesOptions{Title: title, Multiple: true}, func(files []nsgocore.File, err error) {
+		if err != nil || len(files) == 0 {
 			return
 		}
-		if _, addErr := w.svc.AddVariantFromFile(primaryID, files[0].Path); addErr != nil {
-			w.Toast(ui.ToastError, addErr.Error())
+		paths := make([]string, 0, len(files))
+		for _, f := range files {
+			if f.Path != "" {
+				paths = append(paths, f.Path)
+			}
+		}
+		if len(paths) == 0 {
 			return
 		}
-		w.RefreshAll()
-		if w.host != nil {
-			w.Toast(ui.ToastSuccess, w.host.Translator().T("variants.added"))
-		}
+		w.HandleDrop(paths, nil, ingest.PagesDestination(primaryID), func(core.CommitIngestResult) {
+			w.LoadVariantGroup(primaryID)
+		})
 	})
 }
 

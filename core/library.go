@@ -1310,16 +1310,23 @@ func (m *LibraryManager) importFilesWithProgress(sourcePaths []string, onProgres
 }
 
 type importJob struct {
-	index    int
-	srcPath  string
-	folderID string
-	tags     []string
+	index     int
+	srcPath   string
+	folderID  string
+	folderIDs []string
+	tags      []string
+	name      string
+	note      string
+	url       string
+	rating    int
+	prompt    string
 }
 
 type preparedImportResult struct {
 	index      int
 	item       *Item
 	folderID   string
+	folderIDs  []string
 	tags       []string
 	isExisting bool
 	hasThumb   int
@@ -1327,6 +1334,45 @@ type preparedImportResult struct {
 	metaJSON   string
 	err        error
 	srcPath    string
+}
+
+func collectJobFolders(folderID string, folderIDs []string) []string {
+	seen := make(map[string]bool, 1+len(folderIDs))
+	var out []string
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	add(folderID)
+	for _, id := range folderIDs {
+		add(id)
+	}
+	return out
+}
+
+func mergeUniqueStringSlice(existing, extra []string) []string {
+	if len(extra) == 0 {
+		return existing
+	}
+	seen := make(map[string]bool, len(existing)+len(extra))
+	out := make([]string, 0, len(existing)+len(extra))
+	for _, s := range existing {
+		if t := strings.TrimSpace(s); t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	for _, s := range extra {
+		if t := strings.TrimSpace(s); t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func importWorkerCount(total int) int {
@@ -1414,17 +1460,11 @@ func (m *LibraryManager) runConcurrentImportJobs(jobs []importJob, onProgress Pr
 						_ = os.RemoveAll(res.item.ItemPath)
 					}
 					prevCopy := *prev
-					if res.folderID != "" {
-						hasFolder := false
-						for _, f := range prevCopy.Folders {
-							if f == res.folderID {
-								hasFolder = true
-								break
-							}
-						}
-						if !hasFolder {
-							prevCopy.Folders = append(append([]string{}, prevCopy.Folders...), res.folderID)
-						}
+					if fids := collectJobFolders(res.folderID, res.folderIDs); len(fids) > 0 {
+						prevCopy.Folders = mergeUniqueStringSlice(prevCopy.Folders, fids)
+					}
+					if len(res.tags) > 0 {
+						prevCopy.Tags = mergeUniqueStringSlice(prevCopy.Tags, res.tags)
 					}
 					res.item = &prevCopy
 					res.isExisting = true
@@ -1475,8 +1515,8 @@ func (m *LibraryManager) commitImportBatch(batch []preparedImportResult, emitDes
 	tCommitStart := time.Now()
 	tx, commitErr := db.Begin()
 	if commitErr == nil {
-		itemStmt, itemStmtErr := tx.Prepare(`INSERT INTO items (id, hex, name, extension, filename, size, mime_type, width, height, has_thumbnail, dominant_color, palette, meta_json, tags, created_at, imported_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		itemStmt, itemStmtErr := tx.Prepare(`INSERT INTO items (id, hex, name, extension, filename, size, mime_type, width, height, has_thumbnail, dominant_color, palette, meta_json, tags, note, url, rating, prompt, created_at, imported_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 			hex = excluded.hex,
 			name = excluded.name,
@@ -1505,7 +1545,9 @@ func (m *LibraryManager) commitImportBatch(batch []preparedImportResult, emitDes
 			if !r.isExisting && itemStmtErr == nil {
 				_, _ = itemStmt.Exec(
 					r.item.ID, r.item.Hex, r.item.Name, r.item.Extension, r.item.Filename, r.item.Size, r.item.MimeType,
-					r.item.Width, r.item.Height, r.hasThumb, r.item.DominantColor, r.paletteStr, r.metaJSON, tagsStr, r.item.CreatedAt, r.item.ImportedAt, r.item.UpdatedAt,
+					r.item.Width, r.item.Height, r.hasThumb, r.item.DominantColor, r.paletteStr, r.metaJSON, tagsStr,
+					r.item.Note, r.item.URL, r.item.Rating, r.item.Prompt,
+					r.item.CreatedAt, r.item.ImportedAt, r.item.UpdatedAt,
 				)
 			}
 			for _, tg := range tags {
@@ -1514,8 +1556,10 @@ func (m *LibraryManager) commitImportBatch(batch []preparedImportResult, emitDes
 					_, _ = tx.Exec("INSERT OR IGNORE INTO tags (name, created_at, color) VALUES (?, ?, '')", clean, now)
 				}
 			}
-			if r.folderID != "" && folderStmtErr == nil {
-				_, _ = folderStmt.Exec(r.item.ID, r.folderID, now)
+			if folderStmtErr == nil {
+				for _, fid := range collectJobFolders(r.folderID, r.folderIDs) {
+					_, _ = folderStmt.Exec(r.item.ID, fid, now)
+				}
 			}
 		}
 		if itemStmt != nil {
@@ -1545,17 +1589,13 @@ func (m *LibraryManager) commitImportBatch(batch []preparedImportResult, emitDes
 	// Update in-memory cache in a single O(N) pass for the entire batch
 	tCacheStart := time.Now()
 	var batchItems []Item
-	batchFolderID := ""
 	for _, r := range batch {
 		if r.item != nil {
 			batchItems = append(batchItems, *r.item)
-			if batchFolderID == "" && r.folderID != "" {
-				batchFolderID = r.folderID
-			}
 		}
 	}
 	if len(batchItems) > 0 {
-		m.upsertItemsInCache(batchItems, batchFolderID)
+		m.upsertItemsInCache(batchItems, "")
 	}
 	cacheMs := time.Since(tCacheStart).Milliseconds()
 
@@ -2081,27 +2121,29 @@ func (m *LibraryManager) prepareSingleFileImport(job importJob) preparedImportRe
 	itemLock := m.acquireItemLock("hex:" + contentHex)
 	defer itemLock.Unlock()
 
+	jobFolders := collectJobFolders(job.folderID, job.folderIDs)
 	existing, err := m.findDuplicateByHex(db, contentHex)
 	if err == nil && existing != nil && itemPayloadPresent(existing) {
 		if tempPath != "" {
 			_ = os.Remove(tempPath)
 		}
-		if job.folderID != "" {
-			hasFolder := false
-			for _, f := range existing.Folders {
-				if f == job.folderID {
-					hasFolder = true
-					break
+		if len(jobFolders) > 0 {
+			existing.Folders = mergeUniqueStringSlice(existing.Folders, jobFolders)
+		}
+		if len(job.tags) > 0 {
+			existing.Tags = mergeUniqueStringSlice(existing.Tags, job.tags)
+			for _, tg := range job.tags {
+				if clean := strings.TrimSpace(tg); clean != "" {
+					_ = m.AddTagToItem(existing.ID, clean)
 				}
-			}
-			if !hasFolder {
-				existing.Folders = append(append([]string{}, existing.Folders...), job.folderID)
 			}
 		}
 		return preparedImportResult{
 			index:      job.index,
 			item:       existing,
 			folderID:   job.folderID,
+			folderIDs:  jobFolders,
+			tags:       existing.Tags,
 			isExisting: true,
 			srcPath:    srcPath,
 		}
@@ -2181,18 +2223,22 @@ func (m *LibraryManager) prepareSingleFileImport(job importJob) preparedImportRe
 		time.Since(tPrepStart).Milliseconds(),
 	)
 	folders := []string{}
-	if job.folderID != "" {
-		folders = []string{job.folderID}
+	if len(jobFolders) > 0 {
+		folders = jobFolders
 	}
-	itemTags := job.tags
+	itemTags := mergeUniqueStringSlice(nil, job.tags)
 	if itemTags == nil {
 		itemTags = []string{}
+	}
+	itemName := nameWithoutExt
+	if strings.TrimSpace(job.name) != "" {
+		itemName = strings.TrimSpace(job.name)
 	}
 
 	item := Item{
 		ID:            itemID,
 		Hex:           contentHex,
-		Name:          nameWithoutExt,
+		Name:          itemName,
 		Extension:     ext,
 		Filename:      originalFilename,
 		Size:          size,
@@ -2203,6 +2249,10 @@ func (m *LibraryManager) prepareSingleFileImport(job importJob) preparedImportRe
 		DominantColor: dominantColor,
 		Palette:       palette,
 		Meta:          imgMeta,
+		Note:          strings.TrimSpace(job.note),
+		URL:           strings.TrimSpace(job.url),
+		Rating:        job.rating,
+		Prompt:        strings.TrimSpace(job.prompt),
 		Tags:          itemTags,
 		Folders:       folders,
 		CreatedAt:     createdAt,
@@ -2227,6 +2277,10 @@ func (m *LibraryManager) prepareSingleFileImport(job importJob) preparedImportRe
 			DominantColor: itemCopy.DominantColor,
 			Palette:       itemCopy.Palette,
 			Meta:          itemCopy.Meta,
+			Note:          itemCopy.Note,
+			URL:           itemCopy.URL,
+			Rating:        itemCopy.Rating,
+			Prompt:        itemCopy.Prompt,
 			Tags:          itemCopy.Tags,
 			Folders:       itemCopy.Folders,
 			CreatedAt:     itemCopy.CreatedAt,
@@ -2251,7 +2305,8 @@ func (m *LibraryManager) prepareSingleFileImport(job importJob) preparedImportRe
 		index:      job.index,
 		item:       &item,
 		folderID:   job.folderID,
-		tags:       job.tags,
+		folderIDs:  folders,
+		tags:       itemTags,
 		isExisting: false,
 		hasThumb:   hasThumbInt,
 		paletteStr: paletteStr,

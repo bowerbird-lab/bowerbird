@@ -216,9 +216,9 @@ func SidebarItemButton(testID, label string, icon func() *nsgocore.SVG, selected
 	}
 }
 
-// sidebarNavButton wraps sidebarItemButton inside a row container with an
+// SidebarNavButton wraps SidebarItemButton inside a row container with an
 // optional trailing item count badge.
-func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, selected func() bool, countFn func() int, onPress func()) nsgocore.Node {
+func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, selected func() bool, countFn func() int, onPress func(), drop ...DropBinding) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	children := []nsgocore.Node{
 		SidebarItemButton(testID, label, icon, selected, onPress),
@@ -232,10 +232,23 @@ func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsg
 			return fmt.Sprintf("%d", c)
 		}, 11, nsui.Regular, colors.Muted))
 	}
-	return nsgocore.View{
-		Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+	row := nsgocore.View{
+		Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4, CornerRadius: 7},
 		Children: children,
 	}
+	if len(drop) > 0 {
+		d := drop[0]
+		row.OnFileDragEnter = d.OnFileDragEnter
+		row.OnFileDragLeave = d.OnFileDragLeave
+		row.OnFileDrop = d.OnFileDrop
+		row.StyleFunc = func() nsgocore.Style {
+			if d.Highlighted != nil && d.Highlighted() {
+				return nsgocore.Style{Background: colors.Accent().Faded(0.16)}
+			}
+			return nsgocore.Style{Background: nsgocore.Transparent}
+		}
+	}
+	return row
 }
 
 // ============================================================================

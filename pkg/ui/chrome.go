@@ -81,6 +81,7 @@ type SurfaceBoxSpec struct {
 	Highlighted     func() bool
 	OnPress         func(nsgocore.PressEvent)
 	OnContextMenu   func(nsgocore.ContextMenuEvent)
+	Drop            *DropBinding
 	OnFileDragEnter func()
 	OnFileDragLeave func()
 	OnFileDrop      func([]string)
@@ -95,19 +96,37 @@ func SurfaceBox(cx *nsgocore.Scope, spec SurfaceBoxSpec) nsgocore.Node {
 	if st.BorderWidth == 0 {
 		st.BorderWidth = 1
 	}
+	highlighted := spec.Highlighted
+	onDragEnter := spec.OnFileDragEnter
+	onDragLeave := spec.OnFileDragLeave
+	onDrop := spec.OnFileDrop
+	if spec.Drop != nil {
+		if highlighted == nil {
+			highlighted = spec.Drop.Highlighted
+		}
+		if onDragEnter == nil {
+			onDragEnter = spec.Drop.OnFileDragEnter
+		}
+		if onDragLeave == nil {
+			onDragLeave = spec.Drop.OnFileDragLeave
+		}
+		if onDrop == nil {
+			onDrop = spec.Drop.OnFileDrop
+		}
+	}
 	return nsgocore.View{
 		TestID:          spec.TestID,
 		Label:           spec.Label,
 		Style:           st,
 		OnPress:         spec.OnPress,
 		OnContextMenu:   spec.OnContextMenu,
-		OnFileDragEnter: spec.OnFileDragEnter,
-		OnFileDragLeave: spec.OnFileDragLeave,
-		OnFileDrop:      spec.OnFileDrop,
+		OnFileDragEnter: onDragEnter,
+		OnFileDragLeave: onDragLeave,
+		OnFileDrop:      onDrop,
 		StyleFunc: func() nsgocore.Style {
 			bg := colors.Surface()
 			border := colors.Border()
-			if spec.Highlighted != nil && spec.Highlighted() {
+			if highlighted != nil && highlighted() {
 				bg = colors.Accent().Faded(0.16)
 				border = colors.Accent()
 			}

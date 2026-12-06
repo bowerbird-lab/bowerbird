@@ -7,6 +7,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/preview"
 	appui "bowerbird/pkg/ui"
 
@@ -71,6 +72,23 @@ func renderPreviewPagesPanel(cx *nsgocore.Scope, ctx PreviewOverlayContext) nsgo
 	ws := ctx.Workspace
 	colors := ui.ColorsOf(cx)
 
+	pagesDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
+		CanDrop: func() bool { return !ctx.Item.InTrash },
+		Destination: func() ingest.Destination {
+			if vp := ws.variantPrimary.Get(); vp != nil && vp.ID != "" {
+				return ingest.PagesDestination(vp.ID)
+			}
+			targetID := ctx.Item.ID
+			if ctx.Item.VariantOf != "" {
+				targetID = ctx.Item.VariantOf
+			}
+			return ingest.PagesDestination(targetID)
+		},
+		AfterCommit: func(core.CommitIngestResult) {
+			ws.LoadVariantGroup(ctx.Item.ID)
+		},
+	})
+
 	return nsgocore.View{
 		TestID: "preview-pages-panel",
 		Style: nsgocore.Style{
@@ -83,17 +101,27 @@ func renderPreviewPagesPanel(cx *nsgocore.Scope, ctx PreviewOverlayContext) nsgo
 			Overflow: nsgocore.Hidden,
 		},
 		StyleFunc: func() nsgocore.Style {
+			var st nsgocore.Style
 			if liquidGlassEnabled(cx, host, ws) {
-				return appui.GlassPopoverStyle(cx, 14)
+				st = appui.GlassPopoverStyle(cx, 14)
+			} else {
+				st = nsgocore.Style{
+					Background:   colors.Surface(),
+					CornerRadius: 12,
+					BorderWidth:  1,
+					BorderColor:  colors.Border(),
+					Shadows:      []nsgocore.BoxShadow{{Offset: nsgocore.Point{Y: 6}, Blur: 20, Color: nsgocore.RGBA(0, 0.14)}},
+				}
 			}
-			return nsgocore.Style{
-				Background:   colors.Surface(),
-				CornerRadius: 12,
-				BorderWidth:  1,
-				BorderColor:  colors.Border(),
-				Shadows:      []nsgocore.BoxShadow{{Offset: nsgocore.Point{Y: 6}, Blur: 20, Color: nsgocore.RGBA(0, 0.14)}},
+			if pagesDrop.Highlighted() {
+				st.BorderWidth = 2
+				st.BorderColor = colors.Accent()
 			}
+			return st
 		},
+		OnFileDragEnter: pagesDrop.OnFileDragEnter,
+		OnFileDragLeave: pagesDrop.OnFileDragLeave,
+		OnFileDrop:      pagesDrop.OnFileDrop,
 		// Absorb pointer/wheel/gesture events on the overlay panel so interactions
 		// inside it never zoom or pan the underlying preview stage.
 		OnMouseDown: func(nsgocore.MouseButtonEvent) {},

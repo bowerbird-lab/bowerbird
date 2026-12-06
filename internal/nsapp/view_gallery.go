@@ -8,9 +8,9 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	"bowerbird/pkg/gallery"
+	"bowerbird/pkg/ingest"
 	appui "bowerbird/pkg/ui"
 
-	"github.com/owocc/bowerbird/drag"
 	"github.com/owocc/bowerbird/shared/icons"
 	"github.com/owocc/bowerbird/shared/uikit"
 
@@ -192,13 +192,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		OnDragStart:   func(id string) { ws.StartItemDrag(id) },
 		CanDropOnItem: func() bool { return ws.nav.Get() != NavTrash },
 		OnDropOnItem: func(targetID string, uris []string) {
-			if ids := ws.TakeInternalItemDrag(); len(ids) > 0 {
-				ws.LinkItemsAsVariants(targetID, ids)
-				return
-			}
-			if paths := drag.ExtractDropPaths(uris); len(paths) > 0 {
-				ws.AddVariantFiles(targetID, paths)
-			}
+			ws.HandleDrop(uris, ws.TakeInternalItemDrag(), ingest.PagesDestination(targetID))
 		},
 
 		OnItemContextMenu: func(it gallery.Item, pos nsgocore.Point) {
@@ -274,27 +268,19 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				}
 			}
 
-			cardDropOver := nsgocore.NewSignal(cx, false)
+			cardDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
+				Destination: func() ingest.Destination {
+					return ingest.FolderDestination(c.ID)
+				},
+			})
 			cards = append(cards, appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-				TestID:      "subfolder-card-" + c.ID,
-				Label:       c.Name,
-				Hoverable:   true,
-				Highlighted: cardDropOver.Get,
-				OnPress:     func(nsgocore.PressEvent) { ws.Navigate(NavFolder, c.ID) },
+				TestID:    "subfolder-card-" + c.ID,
+				Label:     c.Name,
+				Hoverable: true,
+				Drop:      &cardDrop,
+				OnPress:   func(nsgocore.PressEvent) { ws.Navigate(NavFolder, c.ID) },
 				OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 					ws.PopupMenu(folderContextMenu(ws, tr, c), ev.PagePosition)
-				},
-				OnFileDragEnter: func() { cardDropOver.Set(true) },
-				OnFileDragLeave: func() { cardDropOver.Set(false) },
-				OnFileDrop: func(uris []string) {
-					cardDropOver.Set(false)
-					if ids := ws.TakeInternalItemDrag(); len(ids) > 0 {
-						ws.MoveItemsToFolder(ids, c.ID)
-						return
-					}
-					if paths := drag.ExtractDropPaths(uris); len(paths) > 0 {
-						ws.ImportPathsToFolder(paths, c.ID)
-					}
 				},
 				Style: nsgocore.Style{
 					Direction:    nsgocore.Row,
