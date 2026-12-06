@@ -443,11 +443,25 @@ func (a *App) nativeGridNode(cx *core.Scope, isSearch bool) core.Node {
 }
 
 func (a *App) nativeGridNodeFor(cx *core.Scope, isSearch bool, frame *folderFrame) core.Node {
+	type nativeEntriesKey struct {
+		rev       int
+		folderID  string
+		collapsed bool
+		foldPages bool
+		multi     bool
+		count     int
+		firstID   string
+		folderCnt int
+	}
+	var cachedKey nativeEntriesKey
+	var cachedEntries []map[string]any
+	var hasCached bool
+
 	return core.Native{
 		Component: "gallery_grid",
 		Style:     core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
 		PropsFunc: func() map[string]any {
-			a.galleryRev.Get()
+			rev := a.galleryRev.Get()
 			g := a.gallery
 			from := screenGallery
 			scrollSeq := a.galleryScrollSeq.Get()
@@ -462,19 +476,44 @@ func (a *App) nativeGridNodeFor(cx *core.Scope, isSearch bool, frame *folderFram
 				}
 			}
 			snap := g.Snapshot()
-			entries := a.buildNativeGridEntries(snap.Items, false, from)
+			folderID := ""
+			collapsed := false
 			if !isSearch {
-				folderID := ""
-				collapsed := a.subfoldersCollapsed
+				collapsed = a.subfoldersCollapsed
 				if frame != nil {
 					folderID = frame.folderID
 					collapsed = frame.subfoldersCollapsed
 				} else if a.sidebarView == SidebarFolder {
 					folderID = a.activeFolderID
 				}
-				if subEntries := a.buildNativeSubfolderEntriesFor(folderID, collapsed); len(subEntries) > 0 {
-					entries = append(subEntries, entries...)
+			}
+			firstID := ""
+			if len(snap.Items) > 0 {
+				firstID = snap.Items[0].ID
+			}
+			key := nativeEntriesKey{
+				rev:       rev,
+				folderID:  folderID,
+				collapsed: collapsed,
+				foldPages: a.foldPageGroups(),
+				multi:     from == screenGallery && a.multiSelect.Get(),
+				count:     len(snap.Items),
+				firstID:   firstID,
+				folderCnt: len(a.folders),
+			}
+			var entries []map[string]any
+			if hasCached && key == cachedKey {
+				entries = cachedEntries
+			} else {
+				entries = a.buildNativeGridEntries(snap.Items, false, from)
+				if !isSearch {
+					if subEntries := a.buildNativeSubfolderEntriesFor(folderID, collapsed); len(subEntries) > 0 {
+						entries = append(subEntries, entries...)
+					}
 				}
+				cachedKey = key
+				cachedEntries = entries
+				hasCached = true
 			}
 			emptyText := ""
 			if len(entries) == 0 {

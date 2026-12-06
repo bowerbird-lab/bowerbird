@@ -151,3 +151,76 @@ func TestWidgets_RenderAndInteract(t *testing.T) {
 		t.Fatal("expected empty state CTA button press to fire")
 	}
 }
+
+func TestGalleryPlan_JustifiedGridListAndSpatialQueries(t *testing.T) {
+	items := []LayoutItem{
+		{Index: 0, ID: "a", Width: 1600, Height: 900},
+		{Index: 1, ID: "b", Width: 900, Height: 1600},
+		{Index: 2, ID: "c", Width: 1200, Height: 800},
+		{Index: 3, ID: "d", Width: 2000, Height: 1000},
+		{Index: 4, ID: "e", Width: 800, Height: 800},
+	}
+	ratios := make([]float32, len(items))
+	for i, it := range items {
+		ratios[i] = ItemAspectRatio(it.Width, it.Height)
+	}
+
+	legacyRows := ComputeJustifiedRows(items, 720, 180, 10, true, 24)
+	plan := BuildJustifiedPlan(ratios, 720, 180, 10, true, 24)
+	if len(plan.Rows) != len(legacyRows) || len(plan.Slots) != len(items) {
+		t.Fatalf("plan rows=%d slots=%d, want rows=%d slots=%d", len(plan.Rows), len(plan.Slots), len(legacyRows), len(items))
+	}
+	for r, lr := range legacyRows {
+		pr := plan.Rows[r]
+		if pr.Height != lr.Height || pr.End-pr.Start != len(lr.Tiles) {
+			t.Fatalf("row %d mismatch: plan=%+v legacy=%+v", r, pr, lr)
+		}
+		for k, lt := range lr.Tiles {
+			ps := plan.Slots[pr.Start+k]
+			if ps.W != lt.Width || ps.H != lt.Height {
+				t.Fatalf("tile %d,%d mismatch: plan=%+v legacy=%+v", r, k, ps, lt)
+			}
+		}
+	}
+
+	// Verify hit testing and visible slot range.
+	s2 := plan.Slots[2]
+	if got := plan.IndexAtPoint(s2.X+s2.W*0.5, s2.Y+s2.FullH*0.5); got != 2 {
+		t.Fatalf("IndexAtPoint(slot 2 center) = %d, want 2", got)
+	}
+	first, last, ok := plan.VisibleSlotRange(plan.Rows[1].Y+1, plan.Rows[1].Y+plan.Rows[1].Height-1)
+	if !ok || first != plan.Rows[1].Start || last != plan.Rows[1].End {
+		t.Fatalf("VisibleSlotRange row 1 = (%d,%d,%v), want (%d,%d,true)", first, last, ok, plan.Rows[1].Start, plan.Rows[1].End)
+	}
+	hits := plan.AppendItemsInRect(nil, s2.X+1, s2.Y+1, s2.X+s2.W-1, s2.Y+s2.H-1)
+	if len(hits) != 1 || hits[0] != 2 {
+		t.Fatalf("AppendItemsInRect = %v, want [2]", hits)
+	}
+
+	// Grid plan
+	grid := BuildGridPlan(5, 620, 10, 3, true, 20)
+	if len(grid.Rows) != 2 || grid.Slots[0].W != 200 || grid.Slots[0].FullH != 220 {
+		t.Fatalf("unexpected grid plan: rows=%d slot0=%+v", len(grid.Rows), grid.Slots[0])
+	}
+
+	// List plan
+	list := BuildListPlan(4, 500, 48, 2)
+	if len(list.Rows) != 4 || list.TotalHeight != 4*48+3*2 {
+		t.Fatalf("unexpected list plan: rows=%d totalH=%v", len(list.Rows), list.TotalHeight)
+	}
+	if got := list.IndexAtPoint(100, 52); got != 1 {
+		t.Fatalf("list IndexAtPoint(100, 52) = %d, want 1", got)
+	}
+}
+
+func BenchmarkBuildJustifiedPlan_50k(b *testing.B) {
+	ratios := make([]float32, 50000)
+	for i := range ratios {
+		ratios[i] = ItemAspectRatio(600+(i*37)%3000, 400+(i*53)%2000)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		p := BuildJustifiedPlan(ratios, 1200, 190, 10, true, 24)
+		_, _, _ = p.VisibleSlotRange(20000, 21000)
+	}
+}

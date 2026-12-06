@@ -122,6 +122,26 @@ func TestArchCoreUIAgnostic(t *testing.T) {
 	}
 }
 
+// TestArchGalleryDecoupled enforces that pkg/gallery stays domain-agnostic and
+// does not depend on bowerbird/core or internal packages.
+func TestArchGalleryDecoupled(t *testing.T) {
+	forbidden := []string{
+		"bowerbird/core",
+		"bowerbird/internal",
+		"modernc.org/sqlite",
+	}
+	pkgs := listGoPackages(t, ".", "./pkg/gallery/...")
+	for _, pkg := range pkgs {
+		for _, imp := range pkg.Imports {
+			for _, bad := range forbidden {
+				if imp == bad || strings.HasPrefix(imp, bad+"/") {
+					t.Errorf("pkg/gallery package %s must stay decoupled and not import %s", pkg.ImportPath, imp)
+				}
+			}
+		}
+	}
+}
+
 // TestArchNSAppNoLegacyMyGo enforces that the NSGo desktop shell does not import legacy mygo/internal/app.
 func TestArchNSAppNoLegacyMyGo(t *testing.T) {
 	forbidden := []string{
@@ -215,6 +235,7 @@ func TestArchUnifiedSVGIcons(t *testing.T) {
 	}{
 		{".", "./internal/nsapp/..."},
 		{".", "./pkg/ui/..."},
+		{".", "./pkg/gallery/..."},
 		{"shared", "./..."},
 		{"mobile-nsgo", "./internal/ui/..."},
 	}

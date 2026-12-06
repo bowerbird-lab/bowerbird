@@ -14,18 +14,38 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
- * Multi-threaded thumbnail loader with memory LruCache and disk cache.
- * Strips ?token= from cache keys so tokens never hit disk cache filenames.
+ * Multi-threaded thumbnail loader with memory LruCache, LIFO priority scheduling
+ * (most recently bound visible tiles load first), in-flight request deduplication,
+ * and LRU-cached cache keys.
  */
 object ThumbLoader {
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
     private val main = Handler(Looper.getMainLooper())
-    private val pool = Executors.newFixedThreadPool(4) { r ->
+
+    private class LifoBlockingDeque : LinkedBlockingDeque<Runnable>() {
+        override fun offer(e: Runnable): Boolean = offerFirst(e)
+        override fun offer(e: Runnable, timeout: Long, unit: TimeUnit): Boolean = offerFirst(e, timeout, unit)
+    }
+
+    private val pool = ThreadPoolExecutor(
+        4,
+        4,
+        30L,
+        TimeUnit.SECONDS,
+        LifoBlockingDeque()
+    ) { r ->
         Thread(r, "bb-thumbs").apply { isDaemon = true }
     }
     private val decodedAtPx = ConcurrentHashMap<String, Int>()
+    private val keyCache = LruCache<String, String>(2048)
+
+    private class PendingTarget(val view: WeakReference<ImageView>, val expectedKey: String)
+    private val inFlight = HashMap<String, MutableList<PendingTarget>>()
 
     private val memCache: LruCache<String, Bitmap> by lazy {
         val maxKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
@@ -62,15 +82,47 @@ object ThumbLoader {
         }
         val ref = WeakReference(imageView)
         val appCtx = context.applicationContext
+        val inflightKey = "$key@$sizePx"
+        val shouldStart = synchronized(inFlight) {
+            val existing = inFlight[inflightKey]
+            if (existing != null) {
+                existing.add(PendingTarget(ref, key))
+                false
+            } else {
+                inFlight[inflightKey] = mutableListOf(PendingTarget(ref, key))
+                true
+            }
+        }
+        if (!shouldStart) return
+
         pool.execute {
-            if (ref.get()?.tag != key) return@execute
-            val bmp = loadOrFetch(appCtx, url, key, sizePx) ?: return@execute
-            decodedAtPx[key] = sizePx
-            memCache.put(key, bmp)
-            main.post {
-                val view = ref.get() ?: return@post
-                if (view.tag == key) {
-                    view.setImageBitmap(bmp)
+            val stillNeeded = synchronized(inFlight) {
+                val list = inFlight[inflightKey]
+                list != null && list.any { it.view.get()?.tag == it.expectedKey }
+            }
+            if (!stillNeeded) {
+                synchronized(inFlight) { inFlight.remove(inflightKey) }
+                return@execute
+            }
+            var bmp: Bitmap? = null
+            try {
+                bmp = loadOrFetch(appCtx, url, key, sizePx)
+            } finally {
+                val waiters = synchronized(inFlight) { inFlight.remove(inflightKey) }
+                if (bmp != null) {
+                    decodedAtPx[key] = sizePx
+                    memCache.put(key, bmp)
+                    val loaded = bmp
+                    if (waiters != null && waiters.isNotEmpty()) {
+                        main.post {
+                            for (w in waiters) {
+                                val view = w.view.get() ?: continue
+                                if (view.tag == w.expectedKey) {
+                                    view.setImageBitmap(loaded)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -126,8 +178,30 @@ object ThumbLoader {
     }
 
     private fun cacheKey(rawUrl: String): String {
-        val clean = rawUrl.replace(Regex("([?&])token=[^&]*"), "$1")
+        keyCache.get(rawUrl)?.let { return it }
+        val clean = stripTokenParam(rawUrl)
         val digest = MessageDigest.getInstance("SHA-256").digest(clean.toByteArray())
-        return digest.joinToString("") { "%02x".format(it) }
+        val chars = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            chars[i * 2] = HEX_CHARS[v ushr 4]
+            chars[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        val key = String(chars)
+        keyCache.put(rawUrl, key)
+        return key
+    }
+
+    private fun stripTokenParam(rawUrl: String): String {
+        val idx = rawUrl.indexOf("token=")
+        if (idx <= 0) return rawUrl
+        val prev = rawUrl[idx - 1]
+        if (prev != '?' && prev != '&') return rawUrl
+        val end = rawUrl.indexOf('&', idx)
+        return if (end < 0) {
+            rawUrl.substring(0, idx)
+        } else {
+            rawUrl.substring(0, idx) + rawUrl.substring(end)
+        }
     }
 }

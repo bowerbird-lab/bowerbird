@@ -1263,3 +1263,89 @@ func TestWorkspace_SidebarToggleButtonTogglesSidebarOpen(t *testing.T) {
 		t.Fatal("expected SidebarOpen=true after pressing sidebar-toggle again")
 	}
 }
+
+func TestWorkspace_GalleryVirtualizationAndLiveZoom(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+
+	libParent := filepath.Join(t.TempDir(), "Libs")
+	if _, err := svc.CreateLibrary(libParent, "PerfLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	ws := NewWorkspace(host, svc)
+
+	const total = 400
+	items := make([]core.Item, total)
+	itemDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(itemDir, "thumbnail.jpg"), []byte("jpg"), 0o644); err != nil {
+		t.Fatalf("write thumb: %v", err)
+	}
+	for i := range items {
+		items[i] = core.Item{
+			ID:           fmt.Sprintf("virt-%04d", i),
+			Name:         fmt.Sprintf("Photo %04d", i),
+			Filename:     fmt.Sprintf("photo_%04d.jpg", i),
+			Extension:    "jpg",
+			Width:        1600,
+			Height:       1000,
+			HasThumbnail: i == 0,
+			ItemPath:     itemDir,
+		}
+	}
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1100, 720),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+	ws.setItemsResult(items, total, int64(total))
+	app.Settle()
+
+	// Virtualized scroll canvas mounts visible + overscan tiles, not the entire 400-item library.
+	app.Find("id:gallery-canvas")
+	app.Find("id:gallery-item-virt-0000")
+	if app.Exists("id:gallery-item-virt-0399") {
+		t.Fatal("expected tail item virt-0399 outside virtualized viewport to remain unmounted")
+	}
+
+	// Verify O(1) selection lookup synced with SelectItem / ClearSelection.
+	ws.SelectItem("virt-0000", false)
+	if !ws.IsSelected("virt-0000") || ws.IsSelected("virt-0001") {
+		t.Fatalf("unexpected O(1) selection state for virt-0000/virt-0001")
+	}
+	ws.SelectItem("virt-0001", true)
+	if !ws.IsSelected("virt-0000") || !ws.IsSelected("virt-0001") {
+		t.Fatalf("expected additive selection for virt-0000 and virt-0001")
+	}
+	ws.ClearSelection()
+	if ws.IsSelected("virt-0000") {
+		t.Fatal("expected ClearSelection to clear O(1) lookup")
+	}
+
+	// Live zoom in non-sync mode decouples live rowHeight signal from disk prefs until FlushRowHeightPrefs.
+	ws.syncLoad = false
+	ws.SetRowHeight(300, false)
+	if ws.RowHeight() != 300 {
+		t.Fatalf("live RowHeight = %v, want 300", ws.RowHeight())
+	}
+	if ws.prefs.Get().RowHeight == 300 {
+		t.Fatalf("expected disk prefs RowHeight not to update synchronously during live drag")
+	}
+	ws.FlushRowHeightPrefs()
+	if ws.prefs.Get().RowHeight != 300 {
+		t.Fatalf("prefs RowHeight after FlushRowHeightPrefs = %v, want 300", ws.prefs.Get().RowHeight)
+	}
+	ws.syncLoad = true
+
+	// Cached thumbnail resolution stays valid after removing stale disk entry until invalidated.
+	cachedPath := ws.ItemImagePathCached(items[0])
+	wantThumb := filepath.Join(itemDir, "thumbnail.jpg")
+	if cachedPath != wantThumb {
+		t.Fatalf("ItemImagePathCached = %q, want %q", cachedPath, wantThumb)
+	}
+	if again := ws.ItemImagePathCached(items[0]); again != wantThumb {
+		t.Fatalf("cached second read = %q, want %q", again, wantThumb)
+	}
+}

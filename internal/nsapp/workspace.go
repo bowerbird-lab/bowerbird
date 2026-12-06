@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/internal/plugin"
@@ -61,13 +62,16 @@ type Workspace struct {
 	loadSeq    int64
 	restoring  bool
 
-	prefs            *nsgocore.Signal[Prefs]
-	nav              *nsgocore.Signal[string]
-	folderID         *nsgocore.Signal[string]
-	searchQuery      *nsgocore.Signal[string]
-	sortOrder        *nsgocore.Signal[string]
-	filters          *nsgocore.Signal[applogic.Filters]
-	expandedVariants *nsgocore.Signal[map[string]bool]
+	prefs              *nsgocore.Signal[Prefs]
+	rowHeight          *nsgocore.Signal[float64]
+	rowHeightSaveTimer *time.Timer
+	zoomAnimate        bool
+	nav                *nsgocore.Signal[string]
+	folderID           *nsgocore.Signal[string]
+	searchQuery        *nsgocore.Signal[string]
+	sortOrder          *nsgocore.Signal[string]
+	filters            *nsgocore.Signal[applogic.Filters]
+	expandedVariants   *nsgocore.Signal[map[string]bool]
 
 	library        *nsgocore.Signal[*core.LibraryInfo]
 	recentLibs     *nsgocore.Signal[[]core.LibraryRef]
@@ -78,14 +82,19 @@ type Workspace struct {
 	trashCount     *nsgocore.Signal[int]
 	recentCount    *nsgocore.Signal[int]
 
-	items      *nsgocore.Signal[[]core.Item]
-	totalCount *nsgocore.Signal[int]
-	totalSize  *nsgocore.Signal[int64]
-	loading    *nsgocore.Signal[bool]
-	pageTick   *nsgocore.Signal[int]
-	historyVer *nsgocore.Signal[int]
+	items          *nsgocore.Signal[[]core.Item]
+	totalCount     *nsgocore.Signal[int]
+	totalSize      *nsgocore.Signal[int64]
+	loading        *nsgocore.Signal[bool]
+	pageTick       *nsgocore.Signal[int]
+	historyVer     *nsgocore.Signal[int]
+	itemIndexMu    sync.RWMutex
+	itemIndexByID  map[string]int
+	thumbPathMu    sync.RWMutex
+	thumbPathCache map[string]string
 
 	selectedIDs    *nsgocore.Signal[[]string]
+	selectedLookup map[string]bool
 	selectedAnchor *nsgocore.Signal[int]
 	activeItem     *nsgocore.Signal[*core.Item]
 	variantPrimary *nsgocore.Signal[*core.Item]
@@ -175,6 +184,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 
 	w.toaster = ui.NewToaster(cx)
 	w.prefs = nsgocore.NewSignalFunc(cx, p, nil)
+	w.rowHeight = nsgocore.NewSignal(cx, p.RowHeight)
 	w.nav = nsgocore.NewSignal(cx, NavAll)
 	w.folderID = nsgocore.NewSignal(cx, "")
 	w.searchQuery = nsgocore.NewSignal(cx, "")
@@ -244,6 +254,10 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	}
 
 	cx.Cleanup(func() {
+		if w.rowHeightSaveTimer != nil {
+			w.rowHeightSaveTimer.Stop()
+			w.rowHeightSaveTimer = nil
+		}
 		if w.loadCancel != nil {
 			w.loadCancel()
 		}
@@ -302,7 +316,7 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	}
 	w.nav.Set(nav)
 	w.folderID.Set(folderID)
-	w.selectedIDs.Set(nil)
+	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
 	w.activeItem.Set(nil)
 	w.variantPrimary.Set(nil)
@@ -326,7 +340,7 @@ func (w *Workspace) OpenTagFilter(tagName string) {
 	w.nav.Set(NavAll)
 	w.folderID.Set("")
 	w.searchQuery.Set(quoteFilterToken("tag", tagName))
-	w.selectedIDs.Set(nil)
+	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
 	w.activeItem.Set(nil)
 	w.previewOpen.Set(false)
@@ -417,7 +431,7 @@ func (w *Workspace) GoHistory(delta int) {
 	if entry.SortOrder != "" && entry.SortOrder != w.sortOrder.Get() {
 		w.sortOrder.Set(entry.SortOrder)
 	}
-	w.selectedIDs.Set(nil)
+	w.setSelectedIDs(nil)
 	w.activeItem.Set(nil)
 	w.previewOpen.Set(false)
 	w.restoring = false
@@ -664,7 +678,7 @@ func (w *Workspace) RefreshWorkspace() {
 }
 
 func (w *Workspace) clearLibraryState() {
-	w.selectedIDs.Set(nil)
+	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
 	w.activeItem.Set(nil)
 	w.variantPrimary.Set(nil)
@@ -683,11 +697,20 @@ func (w *Workspace) clearLibraryState() {
 	if w.thumbQueue != nil {
 		w.thumbQueue.Reset()
 	}
+	w.thumbPathMu.Lock()
+	w.thumbPathCache = nil
+	w.thumbPathMu.Unlock()
+	w.itemIndexMu.Lock()
+	w.itemIndexByID = nil
+	w.itemIndexMu.Unlock()
 }
 
 func (w *Workspace) setItemsResult(items []core.Item, total int, totalSize int64) {
 	firstHydrated := len(items) > 0 && items[0].FilePath != ""
 	w.pageCache.Reset(firstHydrated)
+	w.itemIndexMu.Lock()
+	w.itemIndexByID = nil
+	w.itemIndexMu.Unlock()
 	w.items.Set(items)
 	w.totalCount.Set(total)
 	w.totalSize.Set(totalSize)
@@ -715,6 +738,48 @@ func (w *Workspace) ItemAt(index int) core.Item {
 		}
 	}
 	return item
+}
+
+// ItemByIndexOrID returns the current item matching index/id and triggers lazy page hydration.
+func (w *Workspace) ItemByIndexOrID(index int, id string) core.Item {
+	items := w.items.Get()
+	if index >= 0 && index < len(items) && items[index].ID == id {
+		return w.ItemAt(index)
+	}
+	if id == "" || len(items) == 0 {
+		return core.Item{}
+	}
+	w.itemIndexMu.RLock()
+	idxMap := w.itemIndexByID
+	w.itemIndexMu.RUnlock()
+	if idxMap == nil {
+		idxMap = make(map[string]int, len(items))
+		for i, it := range items {
+			idxMap[it.ID] = i
+		}
+		w.itemIndexMu.Lock()
+		w.itemIndexByID = idxMap
+		w.itemIndexMu.Unlock()
+	}
+	if found, ok := idxMap[id]; ok {
+		return w.ItemAt(found)
+	}
+	return core.Item{}
+}
+
+// PrefetchPage proactively hydrates the page containing index if not yet loaded.
+func (w *Workspace) PrefetchPage(index int) {
+	if w.svc == nil || w.pageCache == nil {
+		return
+	}
+	items := w.items.Get()
+	if index < 0 || index >= len(items) {
+		return
+	}
+	page := index / applogic.WorkspacePageSize
+	if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
+		w.requestItemPage(page, items)
+	}
 }
 
 func (w *Workspace) requestItemPage(page int, items []core.Item) {
@@ -761,18 +826,30 @@ func (w *Workspace) applyThumbnailUpdate(updated *core.Item) {
 	if updated == nil {
 		return
 	}
+	if updated.ItemPath != "" {
+		w.thumbPathMu.Lock()
+		delete(w.thumbPathCache, updated.ItemPath)
+		w.thumbPathMu.Unlock()
+	}
 	items := w.items.Get()
-	changed := false
-	for i := range items {
-		if items[i].ID == updated.ID {
-			items[i] = *updated
-			changed = true
-			break
+	idx := -1
+	w.itemIndexMu.RLock()
+	if i, ok := w.itemIndexByID[updated.ID]; ok && i >= 0 && i < len(items) && items[i].ID == updated.ID {
+		idx = i
+	}
+	w.itemIndexMu.RUnlock()
+	if idx < 0 {
+		for i := range items {
+			if items[i].ID == updated.ID {
+				idx = i
+				break
+			}
 		}
 	}
-	if !changed {
+	if idx < 0 {
 		return
 	}
+	items[idx] = *updated
 	if active := w.activeItem.Get(); active != nil && active.ID == updated.ID {
 		cp := *updated
 		w.activeItem.Set(&cp)
@@ -803,6 +880,41 @@ func fetchFolderPreviews(svc *core.Service, idx *applogic.FolderIndex, nav, fold
 	return out
 }
 
+// setSelectedIDs updates both the reactive selectedIDs signal and the O(1)
+// selectedLookup table so gallery tiles never linearly scan selections.
+func (w *Workspace) setSelectedIDs(ids []string) {
+	if len(ids) == 0 {
+		w.selectedLookup = nil
+		if w.selectedIDs != nil {
+			w.selectedIDs.Set(nil)
+		}
+		return
+	}
+	lookup := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		lookup[id] = true
+	}
+	w.selectedLookup = lookup
+	if w.selectedIDs != nil {
+		w.selectedIDs.Set(ids)
+	}
+}
+
+func (w *Workspace) indexOfItem(id string, items []core.Item) int {
+	w.itemIndexMu.RLock()
+	if i, ok := w.itemIndexByID[id]; ok && i >= 0 && i < len(items) && items[i].ID == id {
+		w.itemIndexMu.RUnlock()
+		return i
+	}
+	w.itemIndexMu.RUnlock()
+	for i := range items {
+		if items[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
 // SelectItem updates selection state with single, additive (Cmd/Ctrl), or range
 // (Shift) semantics and hydrates single selection into activeItem.
 func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
@@ -812,13 +924,7 @@ func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 	}
 	isRange := len(rangeSelect) > 0 && rangeSelect[0]
 	items := w.items.Get()
-	clickedIdx := -1
-	for i, it := range items {
-		if it.ID == id {
-			clickedIdx = i
-			break
-		}
-	}
+	clickedIdx := w.indexOfItem(id, items)
 
 	var next []string
 	switch {
@@ -848,20 +954,18 @@ func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 		}
 	}
 
-	w.selectedIDs.Set(next)
+	w.setSelectedIDs(next)
 	if len(next) == 1 && w.svc != nil {
 		if item, err := w.svc.GetItem(next[0]); err == nil && item != nil {
 			w.activeItem.Set(item)
 			w.LoadVariantGroup(item.ID)
 			return
 		}
-		for _, it := range items {
-			if it.ID == next[0] {
-				cp := it
-				w.activeItem.Set(&cp)
-				w.LoadVariantGroup(cp.ID)
-				return
-			}
+		if idx := w.indexOfItem(next[0], items); idx >= 0 {
+			cp := items[idx]
+			w.activeItem.Set(&cp)
+			w.LoadVariantGroup(cp.ID)
+			return
 		}
 	} else {
 		w.activeItem.Set(nil)
@@ -881,7 +985,7 @@ func (w *Workspace) SelectAll() {
 	for i, it := range items {
 		ids[i] = it.ID
 	}
-	w.selectedIDs.Set(ids)
+	w.setSelectedIDs(ids)
 	if len(ids) == 1 {
 		w.SelectItem(ids[0], false)
 	} else {
@@ -891,7 +995,7 @@ func (w *Workspace) SelectAll() {
 
 // ClearSelection deselects all items.
 func (w *Workspace) ClearSelection() {
-	w.selectedIDs.Set(nil)
+	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
 	w.activeItem.Set(nil)
 	w.variantPrimary.Set(nil)
@@ -899,9 +1003,16 @@ func (w *Workspace) ClearSelection() {
 	w.variantGroupID = ""
 }
 
-// IsSelected reports whether id is currently selected.
+// IsSelected reports whether id is currently selected in O(1) time while
+// keeping reactive subscription on selectedIDs.
 func (w *Workspace) IsSelected(id string) bool {
-	return slices.Contains(w.selectedIDs.Get(), id)
+	if w == nil || id == "" {
+		return false
+	}
+	if w.selectedIDs != nil {
+		_ = w.selectedIDs.Get()
+	}
+	return w.selectedLookup[id]
 }
 
 // SetSelection replaces the current selection with ids (in order) and updates
@@ -911,20 +1022,19 @@ func (w *Workspace) SetSelection(ids []string) {
 		w.ClearSelection()
 		return
 	}
-	w.selectedIDs.Set(ids)
+	w.setSelectedIDs(ids)
 	if len(ids) == 1 && w.svc != nil {
 		if item, err := w.svc.GetItem(ids[0]); err == nil && item != nil {
 			w.activeItem.Set(item)
 			w.LoadVariantGroup(item.ID)
 			return
 		}
-		for _, it := range w.items.Get() {
-			if it.ID == ids[0] {
-				cp := it
-				w.activeItem.Set(&cp)
-				w.LoadVariantGroup(cp.ID)
-				return
-			}
+		items := w.items.Get()
+		if idx := w.indexOfItem(ids[0], items); idx >= 0 {
+			cp := items[idx]
+			w.activeItem.Set(&cp)
+			w.LoadVariantGroup(cp.ID)
+			return
 		}
 	} else {
 		w.activeItem.Set(nil)
@@ -1496,6 +1606,77 @@ func (w *Workspace) PickAndAddVariantFile(primaryID string) {
 	})
 }
 
+// RowHeight returns the live gallery row height signal value without
+// triggering full prefs subscribers during rapid zoom slider drags.
+func (w *Workspace) RowHeight() float64 {
+	if w == nil {
+		return defaultRowHeight
+	}
+	if w.rowHeight != nil {
+		return w.rowHeight.Get()
+	}
+	if w.prefs != nil {
+		return w.prefs.Get().RowHeight
+	}
+	return defaultRowHeight
+}
+
+// SetRowHeight updates the live gallery row height and schedules a debounced
+// preference save in live mode (or commits synchronously in test mode).
+func (w *Workspace) SetRowHeight(v float64, animate bool) {
+	if w == nil {
+		return
+	}
+	clamped := clampFloat(v, minGalleryRowHeight, maxGalleryRowHeight, defaultRowHeight)
+	w.mu.Lock()
+	if animate {
+		w.zoomAnimate = true
+	}
+	w.mu.Unlock()
+
+	if w.rowHeight != nil {
+		w.rowHeight.Set(clamped)
+	}
+	if w.syncLoad || w.host == nil || w.prefs == nil {
+		w.SavePrefs(func(p *Prefs) { p.RowHeight = clamped })
+		return
+	}
+	w.mu.Lock()
+	if w.rowHeightSaveTimer != nil {
+		w.rowHeightSaveTimer.Stop()
+	}
+	w.rowHeightSaveTimer = time.AfterFunc(180*time.Millisecond, func() {
+		w.postUI(func() {
+			w.FlushRowHeightPrefs()
+		})
+	})
+	w.mu.Unlock()
+}
+
+// ConsumeZoomAnimate reports and clears whether the pending RowHeight change
+// came from a discrete action (shortcut/preset) rather than continuous drag.
+func (w *Workspace) ConsumeZoomAnimate() bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	v := w.zoomAnimate
+	w.zoomAnimate = false
+	w.mu.Unlock()
+	return v
+}
+
+// FlushRowHeightPrefs commits any pending live RowHeight change to Prefs.
+func (w *Workspace) FlushRowHeightPrefs() {
+	if w == nil || !w.bound || w.rowHeight == nil || w.prefs == nil {
+		return
+	}
+	target := clampFloat(w.rowHeight.Get(), minGalleryRowHeight, maxGalleryRowHeight, defaultRowHeight)
+	if w.prefs.Get().RowHeight != target {
+		w.SavePrefs(func(p *Prefs) { p.RowHeight = target })
+	}
+}
+
 // SavePrefs updates host preferences and keeps local workspace signal synced.
 func (w *Workspace) SavePrefs(fn func(*Prefs)) {
 	if w == nil || !w.bound || w.prefs == nil {
@@ -1510,6 +1691,9 @@ func (w *Workspace) SavePrefs(fn func(*Prefs)) {
 	fn(&cur)
 	cur = NormalizePrefs(cur)
 	w.prefs.Set(cur)
+	if w.rowHeight != nil && w.rowHeight.Get() != cur.RowHeight {
+		w.rowHeight.Set(cur.RowHeight)
+	}
 	sortChanged := cur.SortOrder != w.sortOrder.Get()
 	if sortChanged {
 		w.sortOrder.Set(cur.SortOrder)
@@ -1578,6 +1762,40 @@ func (w *Workspace) SwitchLibrary(path string) {
 	}
 	w.clearLibraryState()
 	w.RefreshAll()
+}
+
+// ItemImagePathCached resolves the local thumbnail or image path for item and
+// caches thumbnail disk probes keyed by ItemPath so gallery rendering avoids
+// repeated os.Stat calls across scroll and zoom passes.
+func (w *Workspace) ItemImagePathCached(item core.Item) string {
+	if item.HasThumbnail && item.ItemPath != "" {
+		if w != nil {
+			w.thumbPathMu.RLock()
+			if cached, ok := w.thumbPathCache[item.ItemPath]; ok {
+				w.thumbPathMu.RUnlock()
+				return cached
+			}
+			w.thumbPathMu.RUnlock()
+		}
+		resolved := core.ResolveThumbnailPath(item.ItemPath)
+		if w != nil && resolved != "" {
+			w.thumbPathMu.Lock()
+			if w.thumbPathCache == nil {
+				w.thumbPathCache = make(map[string]string, 256)
+			}
+			// Keep cache bounded without needing an LRU structure on huge libraries.
+			if len(w.thumbPathCache) > 32768 {
+				clear(w.thumbPathCache)
+			}
+			w.thumbPathCache[item.ItemPath] = resolved
+			w.thumbPathMu.Unlock()
+		}
+		return resolved
+	}
+	if MediaKind(item) == "image" && item.FilePath != "" {
+		return item.FilePath
+	}
+	return ""
 }
 
 // ItemImagePath returns the best local filesystem path to render for an item card.
