@@ -315,7 +315,7 @@ func TestBuildCrossZoomGhostScalesAndSlots(t *testing.T) {
 	}
 
 	// Zoom out: 3 cols -> 5 cols (ratio 3/5)
-	ghostOut := buildCrossZoomGhost(prev, 0, 0, 700, 245, 0, 3.0/5.0, func(i int) string {
+	ghostOut := buildCrossZoomGhost(prev, 0, 0, 700, 245, 0, 3.0/5.0, 1.0, func(i int) string {
 		return fmt.Sprintf("thumb-%d.jpg", i)
 	})
 	if ghostOut == nil || len(ghostOut.slots) == 0 {
@@ -331,7 +331,7 @@ func TestBuildCrossZoomGhostScalesAndSlots(t *testing.T) {
 	if prev5.cols != 5 {
 		t.Fatalf("prev5.cols = %d, want 5", prev5.cols)
 	}
-	ghostIn := buildCrossZoomGhost(prev5, 100, 140, 700, 245, 0, 5.0/3.0, nil)
+	ghostIn := buildCrossZoomGhost(prev5, 100, 140, 700, 245, 0, 5.0/3.0, 1.0, nil)
 	if ghostIn == nil {
 		t.Fatalf("expected non-nil zoom-in ghost")
 	}
