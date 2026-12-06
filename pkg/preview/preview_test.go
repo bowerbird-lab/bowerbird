@@ -408,3 +408,38 @@ func TestRenderRasterDocumentFallbackAndWebView(t *testing.T) {
 		t.Fatal("expected bowerplugin scheme handler registered")
 	}
 }
+
+func TestControllerPageNavigationAndZoomPanPrecedence(t *testing.T) {
+	var pageDeltas []int
+	ctrl := NewController(nil, Options{
+		OnPageNavigate: func(delta int) bool {
+			pageDeltas = append(pageDeltas, delta)
+			return true
+		},
+	})
+	ctrl.SetStageSize(800, 600)
+	ctrl.ConfigureForItem(true, 400, 300)
+
+	// At 1x fit zoom, Up/Down step through pages.
+	if !ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "Down"}) {
+		t.Fatal("expected Down to be consumed by OnPageNavigate at 1x zoom")
+	}
+	if !ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "Up"}) {
+		t.Fatal("expected Up to be consumed by OnPageNavigate at 1x zoom")
+	}
+	if len(pageDeltas) != 2 || pageDeltas[0] != 1 || pageDeltas[1] != -1 {
+		t.Fatalf("pageDeltas = %v, want [1 -1]", pageDeltas)
+	}
+
+	// When zoomed in and pannable, Up/Down pan vertically instead of changing page.
+	ctrl.SetZoom(4.0)
+	if !ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "Down"}) {
+		t.Fatal("expected Down to be consumed for panning when zoomed")
+	}
+	if len(pageDeltas) != 2 {
+		t.Fatalf("expected OnPageNavigate not to fire while zoomed, got %v", pageDeltas)
+	}
+	if ctrl.StateUntracked().OffsetY >= 0 {
+		t.Fatalf("expected vertical pan offset < 0 after Down, got %v", ctrl.StateUntracked().OffsetY)
+	}
+}

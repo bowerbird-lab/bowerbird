@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bowerbird/core"
+	"bowerbird/internal/i18n"
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/applogic"
 	"bowerbird/pkg/preview"
@@ -40,6 +41,26 @@ type PreviewExtension interface {
 	Render(cx *nsgocore.Scope, item core.Item) nsgocore.Node
 }
 
+// PreviewOverlayContext exposes the active preview item, controller, and
+// translator to registered preview header buttons and stage overlay layers.
+type PreviewOverlayContext struct {
+	Host       *Host
+	Workspace  *Workspace
+	Controller *preview.Controller
+	Translator *i18n.Bundle
+	Item       core.Item
+	MediaKind  string
+}
+
+// PreviewOverlay registers an action/toggle button in the preview header
+// toolbar paired with a sibling overlay layer inside preview.Spec.OverlayLayers.
+type PreviewOverlay interface {
+	ID() string
+	Visible(ctx PreviewOverlayContext) bool
+	HeaderButton(cx *nsgocore.Scope, ctx PreviewOverlayContext) nsgocore.Node
+	OverlayLayer(cx *nsgocore.Scope, ctx PreviewOverlayContext, vp func() preview.ViewportState) nsgocore.Node
+}
+
 // Workspace holds the reactive UI state, lazy page cache, history stack,
 // thumbnail backfill scheduler, and core.Service coordinator for one window.
 type Workspace struct {
@@ -50,6 +71,7 @@ type Workspace struct {
 	bound      bool
 	syncLoad   bool
 	extensions []PreviewExtension
+	overlays   []PreviewOverlay
 
 	scope      *nsgocore.Scope
 	searchRef  *nsgocore.Ref
@@ -94,18 +116,21 @@ type Workspace struct {
 	thumbPathMu    sync.RWMutex
 	thumbPathCache map[string]string
 
-	selectedIDs    *nsgocore.Signal[[]string]
-	selectedLookup map[string]bool
-	selectedAnchor *nsgocore.Signal[int]
-	activeItem     *nsgocore.Signal[*core.Item]
-	variantPrimary *nsgocore.Signal[*core.Item]
-	variantItems   *nsgocore.Signal[[]core.Item]
-	variantGroupID string
+	selectedIDs      *nsgocore.Signal[[]string]
+	selectedLookup   map[string]bool
+	selectedAnchor   *nsgocore.Signal[int]
+	activeItem       *nsgocore.Signal[*core.Item]
+	variantPrimary   *nsgocore.Signal[*core.Item]
+	variantItems     *nsgocore.Signal[[]core.Item]
+	variantGroupID   string
+	variantGroupSort map[string]variantGroupSortState
 
-	previewOpen  *nsgocore.Signal[bool]
-	previewIndex *nsgocore.Signal[int]
-	previewZoom  *nsgocore.Signal[float64]
-	previewCtrl  *preview.Controller
+	previewOpen      *nsgocore.Signal[bool]
+	previewIndex     *nsgocore.Signal[int]
+	previewZoom      *nsgocore.Signal[float64]
+	previewVariantID *nsgocore.Signal[string]
+	previewPagesOpen *nsgocore.Signal[bool]
+	previewCtrl      *preview.Controller
 
 	createFolderOpen    *nsgocore.Signal[bool]
 	createFolderParent  *nsgocore.Signal[string]
@@ -137,7 +162,35 @@ func NewWorkspace(host *Host, svc *core.Service) *Workspace {
 		pageCache: applogic.NewPageCache(),
 		history:   applogic.NewHistoryStack(),
 		folderIdx: applogic.NewFolderIndex(nil),
+		overlays:  []PreviewOverlay{pagesPreviewOverlay{}},
 	}
+}
+
+// RegisterPreviewOverlay registers a preview header button and stage overlay layer.
+func (w *Workspace) RegisterPreviewOverlay(ov PreviewOverlay) {
+	if w == nil || ov == nil {
+		return
+	}
+	w.mu.Lock()
+	for i, existing := range w.overlays {
+		if existing.ID() == ov.ID() && ov.ID() != "" {
+			w.overlays[i] = ov
+			w.mu.Unlock()
+			return
+		}
+	}
+	w.overlays = append(w.overlays, ov)
+	w.mu.Unlock()
+}
+
+// PreviewOverlays returns a snapshot of registered preview overlays.
+func (w *Workspace) PreviewOverlays() []PreviewOverlay {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.overlays)
 }
 
 // RegisterPreviewExtension registers a native preview renderer extension.
@@ -219,6 +272,8 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.previewOpen = nsgocore.NewSignal(cx, false)
 	w.previewIndex = nsgocore.NewSignal(cx, 0)
 	w.previewZoom = nsgocore.NewSignal(cx, 1.0)
+	w.previewVariantID = nsgocore.NewSignal(cx, "")
+	w.previewPagesOpen = nsgocore.NewSignal(cx, true)
 
 	w.createFolderOpen = nsgocore.NewSignal(cx, false)
 	w.createFolderParent = nsgocore.NewSignal(cx, "")
@@ -324,7 +379,11 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	w.variantPrimary.Set(nil)
 	w.variantItems.Set(nil)
 	w.variantGroupID = ""
+	w.variantGroupSort = nil
 	w.previewOpen.Set(false)
+	if w.previewVariantID != nil {
+		w.previewVariantID.Set("")
+	}
 	if !w.restoring {
 		w.recordHistory()
 	}
@@ -613,6 +672,8 @@ func (w *Workspace) RefreshAll() {
 			w.loading.Set(false)
 			if !libChanged && active != nil {
 				w.activeItem.Set(active)
+				w.LoadVariantGroup(active.ID)
+				w.syncPreviewIndexForItem(active, items)
 			}
 			if fetchErr != nil {
 				w.Toast(ui.ToastError, fetchErr.Error())
@@ -664,6 +725,8 @@ func (w *Workspace) RefreshWorkspace() {
 			w.loading.Set(false)
 			if active != nil {
 				w.activeItem.Set(active)
+				w.LoadVariantGroup(active.ID)
+				w.syncPreviewIndexForItem(active, items)
 			}
 			if fetchErr != nil {
 				w.Toast(ui.ToastError, fetchErr.Error())
@@ -686,7 +749,11 @@ func (w *Workspace) clearLibraryState() {
 	w.variantPrimary.Set(nil)
 	w.variantItems.Set(nil)
 	w.variantGroupID = ""
+	w.variantGroupSort = nil
 	w.previewOpen.Set(false)
+	if w.previewVariantID != nil {
+		w.previewVariantID.Set("")
+	}
 	w.filters.Set(applogic.Filters{})
 	w.searchQuery.Set("")
 	w.nav.Set(NavAll)
@@ -1470,24 +1537,66 @@ func (w *Workspace) RecordUsed(id string) {
 // OpenPreview opens the in-app media preview overlay on item id.
 func (w *Workspace) OpenPreview(id string) {
 	items := w.items.Get()
-	idx := 0
+	if len(items) == 0 {
+		return
+	}
+	idx := -1
 	for i, it := range items {
 		if it.ID == id {
 			idx = i
 			break
 		}
 	}
-	if len(items) == 0 {
-		return
+	variantID := ""
+	if idx < 0 && w.svc != nil && id != "" {
+		if loaded, err := w.svc.GetItem(id); err == nil && loaded != nil && loaded.VariantOf != "" {
+			for i, it := range items {
+				if it.ID == loaded.VariantOf {
+					idx = i
+					variantID = id
+					cp := *loaded
+					w.activeItem.Set(&cp)
+					break
+				}
+			}
+		}
 	}
-	w.SelectItem(items[idx].ID, false)
+	if idx < 0 {
+		idx = 0
+	}
+	if variantID == "" {
+		w.SelectItem(items[idx].ID, false)
+	} else {
+		w.LoadVariantGroup(variantID)
+	}
+	if w.previewVariantID != nil {
+		w.previewVariantID.Set(variantID)
+	}
 	w.previewIndex.Set(idx)
 	w.previewZoom.Set(1.0)
 	if ctrl := w.previewController(); ctrl != nil {
 		ctrl.Reset()
 	}
 	w.previewOpen.Set(true)
-	w.RecordUsed(items[idx].ID)
+	if variantID != "" {
+		w.RecordUsed(variantID)
+	} else {
+		w.RecordUsed(items[idx].ID)
+	}
+}
+
+// ClosePreview closes the in-app media preview overlay and clears any active
+// page-group selection inside the preview.
+func (w *Workspace) ClosePreview() {
+	if w == nil {
+		return
+	}
+	if w.previewOpen != nil {
+		w.previewOpen.Set(false)
+	}
+	if w.previewVariantID != nil {
+		w.previewVariantID.Set("")
+	}
 }
 
 // StepPreview moves the preview overlay by delta items (+1 next, -1 prev).
@@ -1512,6 +1621,9 @@ func (w *Workspace) JumpPreview(index int) {
 		return
 	}
 	it := w.ItemAt(index)
+	if w.previewVariantID != nil {
+		w.previewVariantID.Set("")
+	}
 	w.previewIndex.Set(index)
 	w.previewZoom.Set(1.0)
 	if ctrl := w.previewController(); ctrl != nil {

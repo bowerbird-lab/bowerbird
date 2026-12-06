@@ -814,9 +814,15 @@ func (c *Controller) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 			c.PanBy(0, step)
 			return true
 		}
+		if opts.OnPageNavigate != nil && opts.OnPageNavigate(-1) {
+			return true
+		}
 	case "down":
 		if isZoomedOrPannable {
 			c.PanBy(0, -step)
+			return true
+		}
+		if opts.OnPageNavigate != nil && opts.OnPageNavigate(1) {
 			return true
 		}
 	}
