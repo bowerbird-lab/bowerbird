@@ -21,8 +21,23 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	var widthTimer *time.Timer
 	var scrollCoalesceTimer *time.Timer
 	var pendingWidth nsgocore.Points
+	var crossZoomStartTimer *time.Timer
+	var crossZoomEndTimer *time.Timer
+	var crossZoomGen uint64
+	cancelCrossZoom := func() {
+		crossZoomGen++
+		if crossZoomStartTimer != nil {
+			crossZoomStartTimer.Stop()
+			crossZoomStartTimer = nil
+		}
+		if crossZoomEndTimer != nil {
+			crossZoomEndTimer.Stop()
+			crossZoomEndTimer = nil
+		}
+	}
 	cx.Cleanup(func() {
 		disposed = true
+		cancelCrossZoom()
 		if widthTimer != nil {
 			widthTimer.Stop()
 			widthTimer = nil
@@ -56,6 +71,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		rowH := spec.ZoomBounds.Default
 		if spec.RowHeight != nil {
 			rowH = ClampRowHeight(spec.RowHeight(), spec.ZoomBounds)
+		}
+		if mode == ModeGrid {
+			rowH = float64(gridColsForZoom(rowH))
 		}
 		var showNames bool
 		if spec.ShowNames != nil {
@@ -100,9 +118,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			firstID = spec.IDAt(0)
 		}
 		return computePlanState(lp, ratios, cw, count, firstID)
-	}, func(a, b planState) bool {
-		return false
-	})
+	}, equalPlanState)
 
 	type marqueeBoxRect struct {
 		X, Y, Width, Height nsgocore.Points
@@ -113,6 +129,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	viewportHSig := nsgocore.NewSignal(cx, defaultViewportH)
 	canvasHeaderHSig := nsgocore.NewSignal(cx, 0.0)
 	scrollWindowSig := nsgocore.NewSignal(cx, scrollBand{startY: 0, endY: 1600})
+	crossZoomGhost := nsgocore.NewSignal[*crossZoomGhost](cx, nil)
+	crossZoomPhase := nsgocore.NewSignal(cx, crossZoomIdle)
+	pinchLiveScale := nsgocore.NewSignal(cx, 1.0)
+	pinchSnapBack := nsgocore.NewSignal(cx, false)
 
 	var scrollY float64
 	var maxScrollY float64
@@ -125,7 +145,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 
 	var pinchActive bool
 	var pinchBaseRowH float64
-	var pinchLastApplied float64
+	var pinchBaseScale float64 = 1.0
 	var pinchFocusY float64
 
 	var marqueeStartX float64
@@ -205,6 +225,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 
 		if !sameDataset || !geometryChanged {
 			if !sameDataset {
+				cancelCrossZoom()
+				crossZoomGhost.Set(nil)
+				crossZoomPhase.Set(crossZoomIdle)
 				clear(prefetchedPaths)
 				prefetchedFirstID = cur.firstID
 				if cur.itemCount == 0 {
@@ -227,20 +250,60 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		gridColsChanged := cur.lp.layoutMode == ModeGrid && prevPlan.lp.layoutMode == ModeGrid && cur.cols != prevPlan.cols
 		widthChanged := math.Abs(float64(cur.cw-prevPlan.cw)) >= 1
 		transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
-		if (discreteZoom || modeOrNamesChanged || gridColsChanged || widthChanged) && transitionsEnabled {
-			cx.AnimateLayout(layoutAnimation())
-		}
 
 		vpH := currentViewportH()
 		focusY := vpH * 0.35
 		if pinchActive && pinchFocusY >= headerH {
 			focusY = clampFloat(pinchFocusY-headerH, 0, vpH, focusY)
 		}
-		if nextY, nextMax, changed := computeFocalAnchorScrollY(prevPlan, cur, scrollY, vpH, focusY, canvasHeaderHSig.Get()); changed {
+		prevScrollY := scrollY
+		nextY, nextMax, scrollChanged := computeFocalAnchorScrollY(prevPlan, cur, scrollY, vpH, focusY, canvasHeaderHSig.Get())
+		if scrollChanged {
 			maxScrollY = nextMax
 			scrollY = nextY
 			syncBandNow(nextY)
 			scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+		}
+
+		if gridColsChanged && transitionsEnabled && !spec.SyncMode {
+			cancelCrossZoom()
+			if ghost := buildCrossZoomGhost(prevPlan, prevScrollY, scrollY, vpH, focusY, canvasHeaderHSig.Get(), cur.cols, spec.ImagePathAt); ghost != nil {
+				gen := crossZoomGen
+				crossZoomGhost.Set(ghost)
+				crossZoomPhase.Set(crossZoomStart)
+				crossZoomStartTimer = time.AfterFunc(16*time.Millisecond, func() {
+					spec.PostUI(func() {
+						if !disposed && gen == crossZoomGen {
+							crossZoomStartTimer = nil
+							crossZoomPhase.Set(crossZoomEnd)
+						}
+					})
+				})
+				crossZoomEndTimer = time.AfterFunc(crossZoomDuration+48*time.Millisecond, func() {
+					spec.PostUI(func() {
+						if !disposed && gen == crossZoomGen {
+							crossZoomEndTimer = nil
+							crossZoomGhost.Set(nil)
+							crossZoomPhase.Set(crossZoomIdle)
+						}
+					})
+				})
+			} else {
+				crossZoomGhost.Set(nil)
+				crossZoomPhase.Set(crossZoomIdle)
+			}
+		} else {
+			shouldAnimate := modeOrNamesChanged
+			if cur.lp.layoutMode != ModeGrid {
+				shouldAnimate = shouldAnimate || discreteZoom || widthChanged
+			} else if modeOrNamesChanged {
+				cancelCrossZoom()
+				crossZoomGhost.Set(nil)
+				crossZoomPhase.Set(crossZoomIdle)
+			}
+			if shouldAnimate && transitionsEnabled {
+				cx.AnimateLayout(layoutAnimation())
+			}
 		}
 
 		prevPlan = cur
@@ -458,24 +521,133 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			}
 		},
 		Else: func(cx *nsgocore.Scope) nsgocore.Node {
+			colors := ui.ColorsOf(cx)
 			return nsgocore.View{
-				TestID: "gallery-canvas",
-				StyleFunc: func() nsgocore.Style {
-					ps := planMemo.Get()
-					totalH := ps.padY*2 + ps.plan.TotalHeight
-					return nsgocore.Style{
-						Width:  nsgocore.Pct(100),
-						Height: nsgocore.Pt(nsgocore.Points(totalH)),
-					}
-				},
+				Style: nsgocore.Style{Width: nsgocore.Pct(100)},
 				Children: []nsgocore.Node{
-					nsgocore.Each(
-						visibleSlotsMemo.Get,
-						func(s visibleSlotItem) string { return s.id },
-						func(cx *nsgocore.Scope, slotFn func() visibleSlotItem, _ func() int) nsgocore.Node {
-							return renderVirtualSlot(cx, &spec, slotFn)
+					nsgocore.View{
+						TestID: "gallery-canvas",
+						StyleFunc: func() nsgocore.Style {
+							ps := planMemo.Get()
+							totalH := ps.padY*2 + ps.plan.TotalHeight
+							st := nsgocore.Style{
+								Width:  nsgocore.Pct(100),
+								Height: nsgocore.Pt(nsgocore.Points(totalH)),
+							}
+							phase := crossZoomPhase.Get()
+							if ghost := crossZoomGhost.Get(); phase != crossZoomIdle && ghost != nil {
+								origin := nsgocore.ObjectPosition{
+									X: nsgocore.PositionAxis{Offset: nsgocore.Pct(50)},
+									Y: nsgocore.PositionAxis{Offset: nsgocore.Pt(nsgocore.Points(ghost.newOriginY))},
+								}
+								if phase == crossZoomStart {
+									st.Opacity = nsgocore.Alpha(0)
+									st.Transform = nsgocore.Transform{Scale: float32(ghost.newStartScale)}
+									st.TransformOrigin = origin
+								} else {
+									st.Opacity = nsgocore.Alpha(1)
+									st.Transform = nsgocore.Transform{Scale: 1}
+									st.TransformOrigin = origin
+									st.Transition = nsgocore.Transition{
+										Duration:   crossZoomDuration,
+										Easing:     nsgocore.Curve{0.22, 1, 0.36, 1},
+										Properties: nsgocore.TransitionTransform | nsgocore.TransitionOpacity,
+									}
+								}
+							} else if scale := pinchLiveScale.Get(); scale != 1.0 || pinchSnapBack.Get() {
+								originY := max(0.0, scrollY+pinchFocusY-headerH-canvasHeaderHSig.Get())
+								st.Transform = nsgocore.Transform{Scale: float32(scale)}
+								st.TransformOrigin = nsgocore.ObjectPosition{
+									X: nsgocore.PositionAxis{Offset: nsgocore.Pct(50)},
+									Y: nsgocore.PositionAxis{Offset: nsgocore.Pt(nsgocore.Points(originY))},
+								}
+								if pinchSnapBack.Get() && scale == 1.0 {
+									st.Transition = nsgocore.Transition{
+										Duration:   160 * time.Millisecond,
+										Easing:     nsgocore.Curve{0.22, 1, 0.36, 1},
+										Properties: nsgocore.TransitionTransform,
+									}
+								}
+							}
+							return st
 						},
-					),
+						Children: []nsgocore.Node{
+							nsgocore.Each(
+								visibleSlotsMemo.Get,
+								func(s visibleSlotItem) string { return s.id },
+								func(cx *nsgocore.Scope, slotFn func() visibleSlotItem, _ func() int) nsgocore.Node {
+									return renderVirtualSlot(cx, &spec, slotFn)
+								},
+							),
+						},
+					},
+					nsgocore.Show{
+						When: func() bool { return crossZoomGhost.Get() != nil },
+						Then: func(cx *nsgocore.Scope) nsgocore.Node {
+							return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+								ghost := crossZoomGhost.Get()
+								if ghost == nil {
+									return nil
+								}
+								children := make([]nsgocore.Node, 0, len(ghost.slots))
+								for _, s := range ghost.slots {
+									var inner nsgocore.Node
+									if s.imgPath != "" {
+										inner = nsgocore.Image{
+											Source:     nsgocore.Src(s.imgPath),
+											ResizeMode: nsgocore.Cover,
+											Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
+										}
+									}
+									children = append(children, nsgocore.View{
+										Style: nsgocore.Style{
+											Position:     nsgocore.Absolute,
+											Left:         nsgocore.Pt(nsgocore.Points(s.x)),
+											Top:          nsgocore.Pt(nsgocore.Points(s.y)),
+											Width:        nsgocore.Pt(nsgocore.Points(s.w)),
+											Height:       nsgocore.Pt(nsgocore.Points(s.h)),
+											CornerRadius: 8,
+											Overflow:     nsgocore.Hidden,
+										},
+										StyleFunc: ui.Filled(colors.Surface),
+										Children:  []nsgocore.Node{inner},
+									})
+								}
+								return nsgocore.View{
+									TestID:        "gallery-crosszoom-ghost",
+									PointerEvents: nsgocore.PointerEventsNone,
+									StyleFunc: func() nsgocore.Style {
+										phase := crossZoomPhase.Get()
+										st := nsgocore.Style{
+											Position: nsgocore.Absolute,
+											Left:     nsgocore.Pt(0),
+											Top:      nsgocore.Pt(nsgocore.Points(ghost.offsetY)),
+											Width:    nsgocore.Pct(100),
+											Height:   nsgocore.Pt(nsgocore.Points(ghost.totalH)),
+											TransformOrigin: nsgocore.ObjectPosition{
+												X: nsgocore.PositionAxis{Offset: nsgocore.Pct(50)},
+												Y: nsgocore.PositionAxis{Offset: nsgocore.Pt(nsgocore.Points(ghost.oldOriginY))},
+											},
+										}
+										if phase == crossZoomEnd {
+											st.Opacity = nsgocore.Alpha(0)
+											st.Transform = nsgocore.Transform{Scale: float32(ghost.oldEndScale)}
+											st.Transition = nsgocore.Transition{
+												Duration:   crossZoomDuration,
+												Easing:     nsgocore.Curve{0.22, 1, 0.36, 1},
+												Properties: nsgocore.TransitionTransform | nsgocore.TransitionOpacity,
+											}
+										} else {
+											st.Opacity = nsgocore.Alpha(1)
+											st.Transform = nsgocore.Transform{Scale: 1}
+										}
+										return st
+									},
+									Children: children,
+								}
+							})
+						},
+					},
 				},
 			}
 		},
@@ -558,7 +730,11 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				}
 				return
 			}
-			if spec.SyncMode {
+			if spec.SyncMode || layoutPrefsMemo.Get().layoutMode == ModeGrid {
+				if widthTimer != nil {
+					widthTimer.Stop()
+					widthTimer = nil
+				}
 				containerWidth.Set(w)
 				return
 			}
@@ -578,28 +754,65 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			if !hasItems() || spec.RowHeight == nil || spec.SetRowHeight == nil {
 				return
 			}
+			isGrid := layoutPrefsMemo.Get().layoutMode == ModeGrid
 			switch ev.Phase {
 			case nsgocore.GestureBegan:
 				pinchActive = true
 				pinchBaseRowH = spec.RowHeight()
-				pinchLastApplied = pinchBaseRowH
+				pinchBaseScale = 1.0
 				pinchFocusY = float64(ev.Position.Y)
+				pinchSnapBack.Set(false)
+				pinchLiveScale.Set(1.0)
 			case nsgocore.GestureChanged:
 				if !pinchActive || pinchBaseRowH <= 0 {
 					pinchActive = true
 					pinchBaseRowH = spec.RowHeight()
+					pinchBaseScale = 1.0
 				}
 				pinchFocusY = float64(ev.Position.Y)
 				if ev.Value <= 0 {
 					return
 				}
-				next := ClampRowHeight(pinchBaseRowH*float64(ev.Value), spec.ZoomBounds)
-				if math.Abs(next-pinchLastApplied) >= 1 {
-					pinchLastApplied = next
-					spec.SetRowHeight(next, false)
+				if pinchBaseScale <= 0 {
+					pinchBaseScale = 1.0
 				}
+				relScale := float64(ev.Value) / pinchBaseScale
+				const (
+					zoomInThreshold  = 1.38
+					zoomOutThreshold = 0.70
+				)
+				curRowH := spec.RowHeight()
+				if relScale >= zoomInThreshold || relScale <= zoomOutThreshold {
+					var nextRowH float64
+					var changed bool
+					if isGrid {
+						deltaCols := 1
+						if relScale >= zoomInThreshold {
+							deltaCols = -1
+						}
+						nextRowH, changed = stepRowHeightForGridCols(curRowH, deltaCols, spec.ZoomBounds)
+					} else {
+						nextRowH = ClampRowHeight(curRowH*relScale, spec.ZoomBounds)
+						changed = math.Abs(nextRowH-curRowH) >= 1
+					}
+					if changed {
+						pinchBaseScale = float64(ev.Value)
+						pinchSnapBack.Set(false)
+						pinchLiveScale.Set(1.0)
+						spec.SetRowHeight(nextRowH, !isGrid)
+						return
+					}
+				}
+				clampedScale := clampFloat(relScale, 0.65, 1.42, 1.0)
+				pinchSnapBack.Set(false)
+				pinchLiveScale.Set(clampedScale)
 			case nsgocore.GestureEnded, nsgocore.GestureCancelled:
 				pinchActive = false
+				pinchBaseScale = 1.0
+				if pinchLiveScale.Get() != 1.0 {
+					pinchSnapBack.Set(true)
+					pinchLiveScale.Set(1.0)
+				}
 				if spec.FlushRowHeight != nil {
 					spec.FlushRowHeight()
 				}

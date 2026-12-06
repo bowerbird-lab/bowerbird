@@ -16,16 +16,19 @@ import (
 func renderVirtualSlot(cx *nsgocore.Scope, spec *Spec, slotFn func() visibleSlotItem) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	itemID := slotFn().id
+	slotIndexMemo := nsgocore.NewMemo(cx, func() int {
+		return slotFn().index
+	})
 
 	itemMemo := nsgocore.NewMemoFunc(cx, func() Item {
 		if spec.DataRev != nil {
 			_ = spec.DataRev()
 		}
-		s := slotFn()
+		idx := slotIndexMemo.Get()
 		if spec.ItemAt == nil {
-			return Item{ID: s.id}
+			return Item{ID: itemID}
 		}
-		return spec.ItemAt(s.index, s.id)
+		return spec.ItemAt(idx, itemID)
 	}, equalItemDisplay)
 
 	imgPathMemo := nsgocore.NewMemo(cx, func() string {

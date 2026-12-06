@@ -77,6 +77,7 @@ type SurfaceBoxSpec struct {
 	TestID          string
 	Label           string
 	Style           nsgocore.Style
+	StyleFunc       func() nsgocore.Style
 	Hoverable       bool
 	Highlighted     func() bool
 	OnPress         func(nsgocore.PressEvent)
@@ -130,10 +131,12 @@ func SurfaceBox(cx *nsgocore.Scope, spec SurfaceBoxSpec) nsgocore.Node {
 				bg = colors.Accent().Faded(0.16)
 				border = colors.Accent()
 			}
-			out := nsgocore.Style{
-				Background:  bg,
-				BorderColor: border,
+			var out nsgocore.Style
+			if spec.StyleFunc != nil {
+				out = spec.StyleFunc()
 			}
+			out.Background = bg
+			out.BorderColor = border
 			if spec.Hoverable {
 				out.Hover = &nsgocore.Style{Background: colors.Hover()}
 			}

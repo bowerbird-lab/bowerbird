@@ -481,6 +481,7 @@ type SliderSpec struct {
 	Max      float64
 	MaxFunc  func() float64
 	Step     float64
+	StepFunc func() float64
 	Value    func() float64
 	OnChange func(float64)
 	Disabled func() bool
@@ -520,6 +521,15 @@ func Slider(spec SliderSpec) nsgocore.Node {
 					}
 					if spec.Disabled != nil {
 						props["disabled"] = spec.Disabled()
+					}
+					step := spec.Step
+					if spec.StepFunc != nil {
+						step = spec.StepFunc()
+					}
+					if step > 0 {
+						props["step"] = step
+					} else {
+						props["step"] = 0.0
 					}
 					if spec.Size != "" {
 						props["size"] = spec.Size
