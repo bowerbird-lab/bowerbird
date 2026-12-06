@@ -6,12 +6,10 @@ import (
 	"time"
 
 	"github.com/owocc/bowerbird/shared/uikit"
-
-	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
 
 const (
-	widthDebounce      = 160 * time.Millisecond
+	widthDebounce      = 48 * time.Millisecond
 	scrollCoalesceWait = 32 * time.Millisecond
 	defaultViewportH   = 760.0
 	minOverscan        = 420.0
@@ -94,25 +92,6 @@ type scrollBand struct {
 	endY   float64
 }
 
-func layoutAnimation() nsgocore.LayoutAnimation {
-	return nsgocore.LayoutAnimation{
-		Create: &nsgocore.LayoutTransition{
-			Curve:    nsgocore.LayoutEaseInEaseOut,
-			Property: nsgocore.LayoutOpacity,
-			Duration: 180 * time.Millisecond,
-		},
-		Update: &nsgocore.LayoutTransition{
-			Curve:    nsgocore.LayoutEaseInEaseOut,
-			Duration: 220 * time.Millisecond,
-		},
-		Delete: &nsgocore.LayoutTransition{
-			Curve:    nsgocore.LayoutEaseInEaseOut,
-			Property: nsgocore.LayoutOpacity,
-			Duration: 140 * time.Millisecond,
-		},
-	}
-}
-
 const (
 	crossZoomDuration = 220 * time.Millisecond
 	crossZoomIdle     = 0
@@ -138,10 +117,10 @@ type crossZoomGhost struct {
 func buildCrossZoomGhost(
 	prev planState,
 	prevScrollY, nextScrollY, vpH, focusY, canvasHeaderH float64,
-	curCols int,
+	scaleRatio float64,
 	imagePathAt func(int) string,
 ) *crossZoomGhost {
-	if prev.cols <= 0 || curCols <= 0 || prev.cols == curCols || len(prev.plan.Slots) == 0 {
+	if scaleRatio <= 0 || len(prev.plan.Slots) == 0 {
 		return nil
 	}
 	bandTop := float32(max(0.0, prevScrollY-canvasHeaderH-float64(prev.padY)))
@@ -173,13 +152,16 @@ func buildCrossZoomGhost(
 		return nil
 	}
 
-	ratio := float64(prev.cols) / float64(curCols)
 	var oldEndScale, newStartScale float64
-	if curCols > prev.cols {
-		oldEndScale = clampFloat(ratio, 0.55, 0.85, 0.72)
+	switch {
+	case math.Abs(scaleRatio-1.0) < 0.02:
+		oldEndScale = 1.0
+		newStartScale = 1.0
+	case scaleRatio < 1.0:
+		oldEndScale = clampFloat(scaleRatio, 0.55, 0.85, 0.72)
 		newStartScale = clampFloat(1.0/oldEndScale, 1.15, 1.55, 1.35)
-	} else {
-		oldEndScale = clampFloat(ratio, 1.18, 1.65, 1.38)
+	default:
+		oldEndScale = clampFloat(scaleRatio, 1.18, 1.65, 1.38)
 		newStartScale = clampFloat(1.0/oldEndScale, 0.60, 0.86, 0.72)
 	}
 
