@@ -192,7 +192,7 @@ func MenuActionRow(cx *nsgocore.Scope, testID, label string, icon func() *nsgoco
 			nsgocore.Text{
 				Content:   label,
 				MaxLines:  1,
-				Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1, FlexShrink: 1},
+				Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1},
 				StyleFunc: nsui.Colored(colors.Text),
 			},
 		},
@@ -203,7 +203,7 @@ func MenuActionRow(cx *nsgocore.Scope, testID, label string, icon func() *nsgoco
 // inside sidebar rows (both smart navigation and folder tree nodes).
 func SidebarItemButton(testID, label string, icon func() *nsgocore.SVG, selected func() bool, onPress func()) nsgocore.Node {
 	return nsgocore.View{
-		Style: nsgocore.Style{FlexGrow: 1, FlexShrink: 1},
+		Style: nsgocore.Style{FlexGrow: 1},
 		Children: []nsgocore.Node{
 			nsui.SidebarButton{
 				TestID:   testID,
@@ -345,7 +345,7 @@ type InputSpec struct {
 	Multiline   bool
 	FullWidth   bool
 	Width       nsgocore.Points
-	FlexShrink  float32
+	FlexShrink  nsgocore.FlexShrink
 	Style       nsgocore.Style
 	StyleFunc   func() nsgocore.Style
 }
@@ -357,7 +357,7 @@ func Input(spec InputSpec) nsui.Input {
 	} else if spec.Width > 0 {
 		st.Width = nsgocore.Pt(spec.Width)
 	}
-	if spec.FlexShrink > 0 {
+	if spec.FlexShrink.IsSet() {
 		st.FlexShrink = spec.FlexShrink
 	}
 	return nsui.Input{

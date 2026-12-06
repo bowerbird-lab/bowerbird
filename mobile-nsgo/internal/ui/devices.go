@@ -239,7 +239,6 @@ func (a *App) devicesPage(cx *core.Scope) core.Node {
 				StyleFunc: func() core.Style {
 					return core.Style{
 						FlexGrow:    1,
-						FlexShrink:  1,
 						Width:       core.Pct(100),
 						MinHeight:   core.Pt(0),
 						Background:  colors.Surface(),
@@ -251,7 +250,6 @@ func (a *App) devicesPage(cx *core.Scope) core.Node {
 					core.Scroll{
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
 							Width:      core.Pct(100),
 							MinHeight:  core.Pt(0),
 						},
@@ -653,7 +651,6 @@ func (a *App) newDeviceDialog(cx *core.Scope) core.Node {
 												selected := a.deviceEditStyle.Get() == idx
 												st := core.Style{
 													FlexGrow:     1,
-													FlexShrink:   1,
 													MinWidth:     core.Pt(0),
 													Padding:      core.Symmetric(8, 4),
 													CornerRadius: 18,
@@ -868,7 +865,6 @@ func (a *App) deviceEditSheet(cx *core.Scope) core.Node {
 								selected := a.deviceEditStyle.Get() == idx
 								st := core.Style{
 									FlexGrow:     1,
-									FlexShrink:   1,
 									MinWidth:     core.Pt(0),
 									Padding:      core.Symmetric(10, 6),
 									CornerRadius: nsui.RadiusCard,

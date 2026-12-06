@@ -201,7 +201,7 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 						StyleFunc: func() nsgocore.Style {
 							safe := nsgocore.Insets(cx)
 							return nsgocore.Style{
-								FlexShrink: 0,
+								FlexShrink: nsgocore.NoShrink,
 								Height:     nsgocore.Pt(ui.ShellHeaderHeight(cx) + safe.Top),
 							}
 						},
@@ -212,7 +212,7 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 							w := clampFloat(ws.prefs.Get().InspectorWidth, minInspectorW, maxInspectorW, defaultInspectorW)
 							return nsgocore.Style{
 								Width:      nsgocore.Pt(nsgocore.Points(w)),
-								FlexShrink: 0,
+								FlexShrink: nsgocore.NoShrink,
 								Height:     nsgocore.Pct(100),
 								MinHeight:  nsgocore.Pt(0),
 								Color:      colors.Text(),

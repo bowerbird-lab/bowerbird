@@ -668,7 +668,6 @@ func renderGalleryListRow(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, it
 		nsgocore.View{
 			Style: nsgocore.Style{
 				FlexGrow:   1,
-				FlexShrink: 1,
 				MinWidth:   nsgocore.Pt(0),
 				AlignItems: nsgocore.AlignStart,
 			},
@@ -885,7 +884,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				Children: []nsgocore.Node{
 					thumbNode,
 					nsgocore.View{
-						Style: nsgocore.Style{FlexGrow: 1, FlexShrink: 1, Gap: 2},
+						Style: nsgocore.Style{FlexGrow: 1, Gap: 2},
 						Children: []nsgocore.Node{
 							ui.Text(c.Name, 12, ui.Medium, colors.Text),
 							ui.Text(fmt.Sprintf("%d", count), 11, ui.Regular, colors.Muted),

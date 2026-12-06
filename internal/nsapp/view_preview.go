@@ -67,7 +67,6 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 						Style: nsgocore.Style{
 							Width:      nsgocore.Pct(100),
 							FlexGrow:   1,
-							FlexShrink: 1,
 							MinWidth:   nsgocore.Pt(0),
 							MinHeight:  nsgocore.Pt(0),
 							Overflow:   nsgocore.Hidden,
@@ -220,7 +219,7 @@ func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			nsgocore.Text{
 				Content:   title,
 				MaxLines:  1,
-				Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1, FlexShrink: 1},
+				Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1},
 				StyleFunc: ui.Colored(colors.Text),
 			},
 			nsgocore.View{

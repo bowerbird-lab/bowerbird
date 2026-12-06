@@ -177,7 +177,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 							},
 							Children: []nsgocore.Node{
 								nsgocore.View{
-									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8, FlexGrow: 1, FlexShrink: 1},
+									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8, FlexGrow: 1},
 									Children: []nsgocore.Node{
 										ui.Icon(icons.Tag, 14, colors.Accent),
 										ui.Text(tag.Name, 13, ui.Medium, colors.Text),

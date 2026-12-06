@@ -106,7 +106,7 @@ func (a *App) bottomDrawer(cx *core.Scope, s bottomDrawerSpec) core.Node {
 		if s.Title != "" {
 			headChildren = append(headChildren, core.Text{
 				Content:   s.Title,
-				Style:     nsui.TypeTitle.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)}),
+				Style:     nsui.TypeTitle.Merge(core.Style{FlexGrow: 1, MinWidth: core.Pt(0)}),
 				StyleFunc: nsui.Colored(colors.Text),
 			})
 		}
@@ -418,7 +418,7 @@ func (a *App) leftDrawerPanel(cx *core.Scope) core.Node {
 				},
 				Children: []core.Node{
 					core.Icon{SVG: icons.Folder(), Style: core.Style{FontSize: 16, Color: muted}},
-					core.Text{Content: f.Name, MaxLines: 1, Style: nsui.TypeBody.Merge(core.Style{Color: fg, FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)})},
+					core.Text{Content: f.Name, MaxLines: 1, Style: nsui.TypeBody.Merge(core.Style{Color: fg, FlexGrow: 1, MinWidth: core.Pt(0)})},
 					core.Text{Content: itoa(f.ItemCount), Style: nsui.TypeCaption.Merge(core.Style{Color: muted})},
 					expandBtn,
 				},
@@ -468,7 +468,7 @@ func (a *App) leftDrawerPanel(cx *core.Scope) core.Node {
 						TestID: "drawer.library",
 						StyleFunc: func() core.Style {
 							return core.Style{
-								FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0),
+								FlexGrow: 1, MinWidth: core.Pt(0),
 								MinHeight: core.Pt(42),
 								Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6,
 								Padding: core.Symmetric(8, 12), CornerRadius: themeButtonRadius(cx),
@@ -478,7 +478,7 @@ func (a *App) leftDrawerPanel(cx *core.Scope) core.Node {
 						OnPress: func(core.PressEvent) { a.openLibraries(cx) },
 						Children: []core.Node{
 							core.Text{ContentFunc: func() string { a.rev.Get(); return a.libraryName() }, MaxLines: 1,
-								Style: nsui.TypeTitle.Merge(core.Style{FlexShrink: 1}), StyleFunc: nsui.Colored(colors.Text)},
+								Style: nsui.TypeTitle.Merge(core.Style{FlexShrink: core.Shrink(1)}), StyleFunc: nsui.Colored(colors.Text)},
 							core.Icon{SVG: icons.ChevronDown(), Style: core.Style{FontSize: 16}, StyleFunc: nsui.Colored(colors.Muted)},
 						},
 					},
@@ -506,7 +506,7 @@ func (a *App) leftDrawerPanel(cx *core.Scope) core.Node {
 			},
 			core.Scroll{
 				TestID: "drawer.scroll",
-				Style:  core.Style{FlexGrow: 1, FlexShrink: 1, MinHeight: core.Pt(0)},
+				Style:  core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
 				Behavior: core.ScrollBehavior{
 					NoBounces: true,
 				},

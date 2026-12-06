@@ -68,7 +68,7 @@ func (a *App) inboxPage(cx *core.Scope) core.Node {
 		Count: func() int { a.rev.Get(); return len(a.saveHistoryItems) },
 		Key:   func(i int) any { a.rev.Get(); return a.saveHistoryItems[i].ID },
 		Row:   func(cx *core.Scope, row core.ListRow) core.Node { return a.saveHistoryRow(cx, row) },
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinHeight: core.Pt(0)},
+		Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
 	}
 
 	var body core.Node = list
@@ -159,7 +159,7 @@ func (a *App) saveHistoryRow(cx *core.Scope, row core.ListRow) core.Node {
 		},
 		Children: []core.Node{
 			thumbNode,
-			core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+			core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
 				core.Text{Content: item.Name, MaxLines: 1, Style: nsui.TypeBody.Merge(core.Style{Color: colors.Text()})},
 				core.Text{Content: subText, MaxLines: 1, Style: nsui.TypeCaption.Merge(core.Style{Color: colors.Muted()})},
 			}},
@@ -366,7 +366,7 @@ func (a *App) shareFolderPickerDialog(cx *core.Scope) core.Node {
 					})
 				}
 				return core.Scroll{
-					Style:    core.Style{FlexShrink: 1, MinHeight: core.Pt(0), MaxHeight: core.Pt(380)},
+					Style:    core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), MaxHeight: core.Pt(380)},
 					Children: []core.Node{core.View{Style: core.Style{Gap: 6}, Children: rows}},
 				}
 			}),

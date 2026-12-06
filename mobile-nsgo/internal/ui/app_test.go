@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +21,26 @@ func TestMain(m *testing.M) { nsgotest.Main(m) }
 func isolatedRoot(t *testing.T) func(*core.Scope) core.Node {
 	dir := t.TempDir()
 	return func(cx *core.Scope) core.Node { return rootWithDir(cx, dir) }
+}
+
+func enterManualServerURL(t *testing.T, app *nsgotest.App, rawURL string) {
+	t.Helper()
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatalf("parse server URL %q: %v", rawURL, err)
+	}
+	octets := strings.Split(u.Hostname(), ".")
+	if len(octets) != 4 {
+		t.Fatalf("unexpected server host %q", u.Hostname())
+	}
+	app.WaitFor("id:welcome.ip.0", 2*time.Second)
+	for i, oct := range octets {
+		app.Type("id:welcome.ip."+itoa(i), oct)
+	}
+	if port := u.Port(); port != "" {
+		app.Clear("id:welcome.port")
+		app.Type("id:welcome.port", port)
+	}
 }
 
 func TestWelcomeScreenRendersAndSwitchesToManualConnect(t *testing.T) {
@@ -241,8 +263,7 @@ func TestPairingToGalleryDrawerFilterAndDetailFlow(t *testing.T) {
 
 	app := nsgotest.Start(t, isolatedRoot(t), nsgotest.Size(420, 800))
 	app.Press("id:welcome.manual")
-	app.WaitFor("id:welcome.ip.0", 2*time.Second)
-	app.Type("id:welcome.ip.0", srv.URL)
+	enterManualServerURL(t, app, srv.URL)
 	app.Press("id:welcome.connect")
 	app.WaitFor("id:welcome.code", 2*time.Second)
 
@@ -327,8 +348,7 @@ func TestPreviewKeepsGalleryScrollOffset(t *testing.T) {
 
 	app := nsgotest.Start(t, isolatedRoot(t), nsgotest.Size(420, 800))
 	app.Press("id:welcome.manual")
-	app.WaitFor("id:welcome.ip.0", 2*time.Second)
-	app.Type("id:welcome.ip.0", srv.URL)
+	enterManualServerURL(t, app, srv.URL)
 	app.Press("id:welcome.connect")
 	app.WaitFor("id:gallery.list", 2*time.Second)
 
@@ -379,8 +399,7 @@ func TestFilterSheetAppliesSizeAndRatingQueries(t *testing.T) {
 
 	app := nsgotest.Start(t, isolatedRoot(t), nsgotest.Size(420, 800))
 	app.Press("id:welcome.manual")
-	app.WaitFor("id:welcome.ip.0", 2*time.Second)
-	app.Type("id:welcome.ip.0", srv.URL)
+	enterManualServerURL(t, app, srv.URL)
 	app.Press("id:welcome.connect")
 	app.WaitFor("id:gallery.more", 2*time.Second)
 
@@ -557,8 +576,7 @@ func TestPreviewMatchAnimatesAndCleansUp(t *testing.T) {
 	}, nsgotest.Size(420, 800))
 
 	app.Press("id:welcome.manual")
-	app.WaitFor("id:welcome.ip.0", 2*time.Second)
-	app.Type("id:welcome.ip.0", srv.URL)
+	enterManualServerURL(t, app, srv.URL)
 	app.Press("id:welcome.connect")
 	app.WaitFor("id:gallery.tile", 2*time.Second)
 

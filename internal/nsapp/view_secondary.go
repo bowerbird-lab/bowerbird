@@ -557,7 +557,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 												},
 												Children: []nsgocore.Node{
 													nsgocore.View{
-														Style: nsgocore.Style{FlexGrow: 1, FlexShrink: 1},
+														Style: nsgocore.Style{FlexGrow: 1},
 														Children: []nsgocore.Node{
 															ui.Text(fmt.Sprintf("%s (%s)", p.Name, p.Version), 13, ui.Medium, colors.Text),
 															ui.Text(p.Description, 11, ui.Regular, colors.Muted),
@@ -892,7 +892,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 								Value:       filterSig.Get,
 								OnChange:    filterSig.Set,
 								Width:       260,
-								FlexShrink:  1,
+								FlexShrink:  nsgocore.Shrink(1),
 							}),
 							appui.Select(appui.SelectSpec[string]{
 								TestID: "logs-level",

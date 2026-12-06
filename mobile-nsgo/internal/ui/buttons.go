@@ -150,7 +150,6 @@ func mobileActionButton(cx *core.Scope, colors nsui.Colors, spec mobileBtnSpec) 
 			}
 			if spec.Flex > 0 {
 				st.FlexGrow = spec.Flex
-				st.FlexShrink = 1
 			}
 			if border != 0 {
 				st.BorderWidth = 1
