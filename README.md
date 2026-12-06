@@ -22,7 +22,7 @@
 
 Point BowerBird at a folder of images and video and it becomes a portable `.library` package: every file is SHA-256 hashed, thumbnailed, palette-extracted, and indexed locally with SQLite. No upload, no account, no cloud.
 
-BowerBird is built on a unified **Go + [NSGo](https://github.com/nsgo-dev/nsgo) (`v0.4.0`)** native UI architecture across desktop (`cmd/bowerbird`, `internal/nsapp`) and Android (`mobile-nsgo`), sharing themes and UI primitives via `shared/`. The same monorepo also houses the browser clipper extension, plugin marketplace, plugin SDK, and developer docs site.
+BowerBird is built on a unified **Go + [NSGo](https://github.com/nsgo-dev/nsgo) (`v0.4.0`)** native UI architecture across desktop (`cmd/bowerbird`, `internal/nsapp`) and Android (`mobile-nsgo`), sharing themes and UI primitives via `shared/`. The repository also houses the browser clipper extension (`extension/`) and plugin SDK (`packages/plugin-sdk`).
 
 > **Transition note:** The legacy `mygo` desktop entry (`main_mygo.go` / `internal/app`) and its `mygo` release pipeline remain in-tree during the NSGo cutover.
 
@@ -32,7 +32,7 @@ BowerBird is built on a unified **Go + [NSGo](https://github.com/nsgo-dev/nsgo) 
 - **Visual search & filtering** — Automatic dominant color & 6-color palette extraction, perceptual ΔE color matching, EXIF metadata, virtual folders, tags, multi-page collections, and orientation/type filters.
 - **Native desktop experience** — Justified & grid virtualized gallery, multi-window mode, inset sidebar & macOS 26+ Liquid Glass appearance, inline preview (image, native video/audio, Spacebar QuickLook), and native OS drag-out to external apps (pure-Go `purego` on macOS, OLE `CF_HDROP` on Windows).
 - **Extensible plugin system** — Built-in core media playback (`audio`, `video`) plus external zero-build plugins combining isolated `bowerplugin://` WebView pages (`preview.entry`, `ui.windows`, `ui.panels`) and in-process `moejs` sandbox hooks (`resolveUrl`, `inspect`, `actions`, `runAction`, `thumbnail`).
-- **Companion ecosystem** — NSGo Android app syncing over LAN (`/api/v1` HTTP + WebSocket + mDNS), WXT/React multi-browser web clipper (`extension/`), TanStack Start plugin marketplace (`apps/marketplace/`), and Astro docs site (`apps/docs/`).
+- **Companion ecosystem** — NSGo Android app syncing over LAN (`/api/v1` HTTP + WebSocket + mDNS), WXT/React multi-browser web clipper (`extension/`), standalone [plugin marketplace](https://github.com/bowerbird-lab/marketplace), and [developer docs site](https://github.com/bowerbird-lab/docs).
 
 ## Development & Build
 
@@ -45,8 +45,6 @@ pnpm dev:nsgo            # NSGo v0.4.0 native desktop app (cmd/bowerbird)
 pnpm check:nsgo          # Validate NSGo desktop app configuration & build
 pnpm dev                 # Legacy mygo desktop app (via scripts/mygo.mjs, CGO_ENABLED=1)
 
-pnpm dev:marketplace     # Plugin marketplace (apps/marketplace)
-pnpm dev:docs            # Developer docs site (apps/docs)
 pnpm dev:extension       # Browser extension (Chrome; :firefox also available)
 ```
 
@@ -68,8 +66,6 @@ pnpm build:app:linux     # Linux amd64
 # JS/TS Workspace Targets
 pnpm build:packages      # Shared TypeScript packages (@bowerbird/plugin-sdk, @workspace/ui)
 pnpm build:extension     # Browser extension (Chrome; :firefox / :edge / :safari)
-pnpm build:marketplace   # Plugin marketplace
-pnpm build:docs          # Developer docs site
 ```
 
 ### Test & Clean

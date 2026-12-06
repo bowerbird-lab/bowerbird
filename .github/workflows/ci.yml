@@ -38,7 +38,5 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Plugin SDK typecheck & manifest parity tests
         run: pnpm --filter @bowerbird/plugin-sdk check
-      - name: Docs invariants & Nimbus lint
-        run: pnpm --filter bowerbird-docs check
       - name: Workspace typecheck
         run: pnpm typecheck

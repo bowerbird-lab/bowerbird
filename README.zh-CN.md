@@ -22,7 +22,7 @@
 
 把 BowerBird 指向一个装着图片和视频的文件夹，它就会变成一个可随手搬走的 `.library` 包：每个文件当场计算 SHA-256 哈希、生成缩略图、提取配色并通过 SQLite 建立索引。无需上传，无需账号，也不经过任何云端。
 
-BowerBird 采用全平台统一的 **Go + [NSGo](https://github.com/nsgo-dev/nsgo)（`v0.4.0`）** 原生 UI 架构，覆盖桌面端（`cmd/bowerbird`、`internal/nsapp`）与 Android 移动端（`mobile-nsgo`），并通过独立模块 `shared/` 共享主题引擎与基础 UI 组件。同一工作区内还包含浏览器剪藏扩展、插件市场、插件 SDK 与开发者文档站点。
+BowerBird 采用全平台统一的 **Go + [NSGo](https://github.com/nsgo-dev/nsgo)（`v0.4.0`）** 原生 UI 架构，覆盖桌面端（`cmd/bowerbird`、`internal/nsapp`）与 Android 移动端（`mobile-nsgo`），并通过独立模块 `shared/` 共享主题引擎与基础 UI 组件。仓库内还包含浏览器剪藏扩展（`extension/`）与插件 SDK（`packages/plugin-sdk`）。
 
 > **架构过渡说明**：仓库在完成 NSGo 全面切换期间仍保留旧版 `mygo` 桌面入口（`main_mygo.go` / `internal/app`）及其发布流水线。
 
@@ -32,7 +32,7 @@ BowerBird 采用全平台统一的 **Go + [NSGo](https://github.com/nsgo-dev/nsg
 - **按画面找图与多维筛选** — 自动提取主色与 6 色感知调色板、ΔE 感知配色筛选、EXIF 元数据解析、虚拟文件夹、标签、多页集合（Pages）以及方向/类型筛选。
 - **原生桌面交互体验** — 等比（Justified）与网格虚拟化画廊、多窗口模式、Inset 侧边栏与 macOS 26+ Liquid Glass 外观、内联预览（图片、原生视频/音频、空格键 QuickLook），以及系统级拖拽导出到外部应用（macOS 支持纯 Go `purego`，Windows 使用 OLE `CF_HDROP`）。
 - **可扩展插件体系** — 核心内置音频与视频播放，其余格式预览与工具通过免构建外部插件扩展，结合隔离 `bowerplugin://` WebView 页面（`preview.entry`、`ui.windows`、`ui.panels`）与进程内 `moejs` 沙箱 Hooks（`resolveUrl`、`inspect`、`actions`、`runAction`、`thumbnail`）。
-- **全生态配套** — 基于 NSGo 的 Android 客户端（通过局域网 `/api/v1` HTTP + WebSocket + mDNS 互联）、WXT/React 多浏览器剪藏扩展（`extension/`）、TanStack Start 插件市场（`apps/marketplace/`）与 Astro 文档站点（`apps/docs/`）。
+- **全生态配套** — 基于 NSGo 的 Android 客户端（通过局域网 `/api/v1` HTTP + WebSocket + mDNS 互联）、WXT/React 多浏览器剪藏扩展（`extension/`），以及独立仓库维护的[插件市场](https://github.com/bowerbird-lab/marketplace)与[开发者文档站点](https://github.com/bowerbird-lab/docs)。
 
 ## 运行与构建
 
@@ -45,8 +45,6 @@ pnpm dev:nsgo            # NSGo v0.4.0 原生桌面端开发模式（cmd/bowerbi
 pnpm check:nsgo          # 校验 NSGo 桌面端配置与构建
 pnpm dev                 # 旧版 mygo 桌面端开发模式（经由 scripts/mygo.mjs，自动启用 CGO_ENABLED=1）
 
-pnpm dev:marketplace     # 插件市场（apps/marketplace）开发服务器
-pnpm dev:docs            # 文档站点（apps/docs）开发服务器
 pnpm dev:extension       # 浏览器扩展开发（Chrome；另有 :firefox 变体）
 ```
 
@@ -68,8 +66,6 @@ pnpm build:app:linux     # Linux amd64
 # JS/TS 工作区子项目
 pnpm build:packages      # 共用 TypeScript 包（@bowerbird/plugin-sdk、@workspace/ui）
 pnpm build:extension     # 浏览器扩展（Chrome；另有 :firefox / :edge / :safari）
-pnpm build:marketplace   # 插件市场应用
-pnpm build:docs          # 文档站点
 ```
 
 ### 测试与清理
