@@ -1,0 +1,658 @@
+package gallery
+
+import (
+	"math"
+	"slices"
+	"time"
+
+	"github.com/owocc/bowerbird/shared/uikit"
+
+	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
+)
+
+// Render mounts a virtualized, zoomable gallery inside cx configured by spec.
+func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
+	spec := rawSpec.withDefaults()
+
+	containerWidth := nsgocore.NewSignal[nsgocore.Points](cx, spec.DefaultWidth)
+	var hasLayoutWidth bool
+	var disposed bool
+	var widthTimer *time.Timer
+	var scrollCoalesceTimer *time.Timer
+	var pendingWidth nsgocore.Points
+	cx.Cleanup(func() {
+		disposed = true
+		if widthTimer != nil {
+			widthTimer.Stop()
+			widthTimer = nil
+		}
+		if scrollCoalesceTimer != nil {
+			scrollCoalesceTimer.Stop()
+			scrollCoalesceTimer = nil
+		}
+		if spec.FlushRowHeight != nil {
+			spec.FlushRowHeight()
+		}
+	})
+
+	if spec.ImageCacheLimitMB != nil {
+		cx.Effect(func() {
+			mb := spec.ImageCacheLimitMB()
+			if mb <= 0 {
+				mb = 512
+			}
+			cx.SetImageCacheLimit(int64(mb) << 20)
+		})
+	}
+
+	layoutPrefsMemo := nsgocore.NewMemo(cx, func() layoutPrefs {
+		mode := ModeJustified
+		if spec.LayoutMode != nil {
+			if m := spec.LayoutMode(); m != "" {
+				mode = m
+			}
+		}
+		rowH := spec.ZoomBounds.Default
+		if spec.RowHeight != nil {
+			rowH = ClampRowHeight(spec.RowHeight(), spec.ZoomBounds)
+		}
+		var showNames bool
+		if spec.ShowNames != nil {
+			showNames = spec.ShowNames()
+		}
+		return layoutPrefs{
+			layoutMode: mode,
+			rowHeight:  rowH,
+			showNames:  showNames,
+		}
+	})
+
+	ratiosMemo := nsgocore.NewMemoFunc(cx, func() []float32 {
+		if spec.DataRev != nil {
+			_ = spec.DataRev()
+		}
+		if spec.Count == nil {
+			return nil
+		}
+		n := spec.Count()
+		if n <= 0 {
+			return nil
+		}
+		out := make([]float32, n)
+		for i := range n {
+			var w, h int
+			if spec.DimsAt != nil {
+				w, h = spec.DimsAt(i)
+			}
+			out[i] = uikit.ItemAspectRatio(w, h)
+		}
+		return out
+	}, slices.Equal)
+
+	planMemo := nsgocore.NewMemoFunc(cx, func() planState {
+		lp := layoutPrefsMemo.Get()
+		ratios := ratiosMemo.Get()
+		cw := float32(containerWidth.Get())
+		count := len(ratios)
+		firstID := ""
+		if count > 0 && spec.IDAt != nil {
+			firstID = spec.IDAt(0)
+		}
+		return computePlanState(lp, ratios, cw, count, firstID)
+	}, func(a, b planState) bool {
+		return false
+	})
+
+	type marqueeBoxRect struct {
+		X, Y, Width, Height nsgocore.Points
+	}
+	scrollRef := &nsgocore.Ref{}
+	marqueeActive := nsgocore.NewSignal(cx, false)
+	marqueeRect := nsgocore.NewSignal(cx, marqueeBoxRect{})
+	viewportHSig := nsgocore.NewSignal(cx, defaultViewportH)
+	scrollWindowSig := nsgocore.NewSignal(cx, scrollBand{startY: 0, endY: 1600})
+
+	var scrollY float64
+	var maxScrollY float64
+	var headerH float64
+	var containerH float64
+	var lastScrollAt time.Time
+	var lastScrollY float64
+	var prefetchedFirstID string
+	prefetchedPaths := make(map[string]struct{}, 256)
+
+	var pinchActive bool
+	var pinchBaseRowH float64
+	var pinchLastApplied float64
+	var pinchFocusY float64
+
+	var marqueeStartX float64
+	var marqueeStartContentY float64
+	var marqueeCurX float64
+	var marqueeCurY float64
+	var marqueeAdditive bool
+	var marqueeBase []string
+
+	currentViewportH := func() float64 {
+		if containerH-headerH > 120 {
+			return containerH - headerH
+		}
+		return defaultViewportH
+	}
+
+	syncBandNow := func(y float64) {
+		vpH := currentViewportH()
+		overscan := max(vpH*0.75, minOverscan)
+		startY := max(0.0, y-overscan)
+		endY := y + vpH + overscan
+		cur := scrollWindowSig.Get()
+		if math.Abs(cur.startY-startY) > 1 || math.Abs(cur.endY-endY) > 1 {
+			scrollWindowSig.Set(scrollBand{startY: startY, endY: endY})
+		}
+	}
+
+	updateScrollWindowForScroll := func(y float64, velocityPtPerSec float64, deltaY float64) {
+		vpH := currentViewportH()
+		overscan := max(vpH*0.75, minOverscan)
+		keepMargin := overscan * 0.35
+		cur := scrollWindowSig.Get()
+
+		needTop := y < cur.startY+keepMargin && cur.startY > 0
+		needBottom := y+vpH > cur.endY-keepMargin
+		if !needTop && !needBottom {
+			return
+		}
+
+		bigJump := deltaY > vpH*1.5 || velocityPtPerSec > 3800
+		if bigJump && !spec.SyncMode {
+			if scrollCoalesceTimer != nil {
+				scrollCoalesceTimer.Stop()
+			}
+			scrollCoalesceTimer = time.AfterFunc(scrollCoalesceWait, func() {
+				spec.PostUI(func() {
+					if !disposed {
+						syncBandNow(scrollY)
+					}
+				})
+			})
+			return
+		}
+
+		if scrollCoalesceTimer != nil {
+			scrollCoalesceTimer.Stop()
+			scrollCoalesceTimer = nil
+		}
+		syncBandNow(y)
+	}
+
+	var prevPlan planState
+	var hasPrevPlan bool
+	cx.Effect(func() {
+		cur := planMemo.Get()
+		if !hasPrevPlan {
+			prevPlan = cur
+			hasPrevPlan = true
+			return
+		}
+
+		sameDataset := prevPlan.itemCount > 0 && cur.itemCount == prevPlan.itemCount && cur.firstID == prevPlan.firstID
+		geometryChanged := cur.lp.rowHeight != prevPlan.lp.rowHeight ||
+			cur.cw != prevPlan.cw ||
+			cur.lp.layoutMode != prevPlan.lp.layoutMode ||
+			cur.lp.showNames != prevPlan.lp.showNames
+
+		if !sameDataset || !geometryChanged {
+			if !sameDataset {
+				clear(prefetchedPaths)
+				prefetchedFirstID = cur.firstID
+				if cur.itemCount == 0 {
+					scrollY = 0
+					maxScrollY = 0
+				} else if cur.padY*2+cur.plan.TotalHeight <= float32(scrollY) {
+					scrollY = 0
+					syncBandNow(0)
+				}
+			}
+			prevPlan = cur
+			return
+		}
+
+		var discreteZoom bool
+		if spec.ConsumeZoomAnimate != nil {
+			discreteZoom = spec.ConsumeZoomAnimate()
+		}
+		modeOrNamesChanged := cur.lp.layoutMode != prevPlan.lp.layoutMode || cur.lp.showNames != prevPlan.lp.showNames
+		gridColsChanged := cur.lp.layoutMode == ModeGrid && prevPlan.lp.layoutMode == ModeGrid && cur.cols != prevPlan.cols
+		widthChanged := math.Abs(float64(cur.cw-prevPlan.cw)) >= 1
+		transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
+		if (discreteZoom || modeOrNamesChanged || gridColsChanged || widthChanged) && transitionsEnabled {
+			cx.AnimateLayout(layoutAnimation())
+		}
+
+		vpH := currentViewportH()
+		focusY := vpH * 0.35
+		if pinchActive && pinchFocusY >= headerH {
+			focusY = clampFloat(pinchFocusY-headerH, 0, vpH, focusY)
+		}
+		if nextY, nextMax, changed := computeFocalAnchorScrollY(prevPlan, cur, scrollY, vpH, focusY); changed {
+			maxScrollY = nextMax
+			scrollY = nextY
+			syncBandNow(nextY)
+			scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+		}
+
+		prevPlan = cur
+	})
+
+	visibleSlotsMemo := nsgocore.NewMemoFunc(cx, func() []visibleSlotItem {
+		ps := planMemo.Get()
+		if ps.itemCount == 0 || len(ps.plan.Slots) == 0 || spec.IDAt == nil {
+			return nil
+		}
+		band := scrollWindowSig.Get()
+		topY := float32(max(0.0, band.startY-float64(ps.padY)))
+		botY := float32(max(0.0, band.endY-float64(ps.padY)))
+		firstSlot, lastSlot, ok := ps.plan.VisibleSlotRange(topY, botY)
+		if !ok {
+			return nil
+		}
+		listMode := ps.lp.layoutMode == ModeList
+		out := make([]visibleSlotItem, 0, lastSlot-firstSlot)
+		for i := firstSlot; i < lastSlot; i++ {
+			s := ps.plan.Slots[i]
+			if s.Index < 0 || s.Index >= ps.itemCount {
+				continue
+			}
+			id := spec.IDAt(s.Index)
+			if id == "" {
+				continue
+			}
+			out = append(out, visibleSlotItem{
+				index:     s.Index,
+				id:        id,
+				listMode:  listMode,
+				showNames: ps.lp.showNames,
+				rowHeight: ps.lp.rowHeight,
+				x:         ps.padX + s.X,
+				y:         ps.padY + s.Y,
+				w:         s.W,
+				h:         s.H,
+				fullH:     s.FullH,
+			})
+		}
+		return out
+	}, slices.Equal)
+
+	cx.Effect(func() {
+		ps := planMemo.Get()
+		if ps.itemCount == 0 || len(ps.plan.Slots) == 0 {
+			return
+		}
+		band := scrollWindowSig.Get()
+		topY := float32(max(0.0, band.startY-float64(ps.padY)))
+		botY := float32(max(0.0, band.endY-float64(ps.padY)))
+		_, lastSlot, ok := ps.plan.VisibleSlotRange(topY, botY)
+		if !ok {
+			return
+		}
+		if ps.firstID != prefetchedFirstID {
+			clear(prefetchedPaths)
+			prefetchedFirstID = ps.firstID
+		}
+		if spec.OnPrefetchRange != nil {
+			if endIdx := itemsPrefetchEnd(ps.itemCount, lastSlot); endIdx >= 0 {
+				spec.OnPrefetchRange(endIdx)
+			}
+		}
+		if spec.SyncMode || spec.ImagePathAt == nil {
+			return
+		}
+		prefetchLim := min(ps.itemCount-1, lastSlot+24)
+		for i := max(0, lastSlot); i <= prefetchLim; i++ {
+			p := spec.ImagePathAt(i)
+			if p == "" {
+				continue
+			}
+			if _, seen := prefetchedPaths[p]; seen {
+				continue
+			}
+			if len(prefetchedPaths) > 4096 {
+				clear(prefetchedPaths)
+			}
+			prefetchedPaths[p] = struct{}{}
+			cx.PrefetchImage(nsgocore.Src(p), nil)
+		}
+	})
+
+	itemAtPoint := func(x, y float64) int {
+		adjY := y - headerH + scrollY
+		if adjY < 0 {
+			return -1
+		}
+		ps := planMemo.Get()
+		if ps.itemCount == 0 {
+			return -1
+		}
+		return ps.plan.IndexAtPoint(float32(x)-ps.padX, float32(adjY)-ps.padY)
+	}
+
+	updateMarquee := func() {
+		y0 := marqueeStartContentY - scrollY + headerH
+		y1 := marqueeCurY
+		bx := math.Min(marqueeStartX, marqueeCurX)
+		by := math.Min(y0, y1)
+		bw := math.Abs(marqueeCurX - marqueeStartX)
+		bh := math.Abs(y1 - y0)
+		marqueeRect.Set(marqueeBoxRect{
+			X:      nsgocore.Points(bx),
+			Y:      nsgocore.Points(by),
+			Width:  nsgocore.Points(bw),
+			Height: nsgocore.Points(bh),
+		})
+
+		cLeft := math.Min(marqueeStartX, marqueeCurX)
+		cRight := math.Max(marqueeStartX, marqueeCurX)
+		cTop := math.Min(marqueeStartContentY, marqueeCurY-headerH+scrollY)
+		cBottom := math.Max(marqueeStartContentY, marqueeCurY-headerH+scrollY)
+
+		ps := planMemo.Get()
+		if ps.itemCount == 0 || spec.IDAt == nil || spec.SetSelection == nil {
+			return
+		}
+		hitIndices := ps.plan.AppendItemsInRect(nil, float32(cLeft)-ps.padX, float32(cTop)-ps.padY, float32(cRight)-ps.padX, float32(cBottom)-ps.padY)
+		next := make([]string, 0, len(marqueeBase)+len(hitIndices))
+		seen := make(map[string]bool, len(marqueeBase)+len(hitIndices))
+		if marqueeAdditive {
+			for _, id := range marqueeBase {
+				if id != "" && !seen[id] {
+					seen[id] = true
+					next = append(next, id)
+				}
+			}
+		}
+		for _, idx := range hitIndices {
+			if idx >= 0 && idx < ps.itemCount {
+				id := spec.IDAt(idx)
+				if id != "" && !seen[id] {
+					seen[id] = true
+					next = append(next, id)
+				}
+			}
+		}
+		spec.SetSelection(next)
+	}
+
+	onScroll := func(ev nsgocore.ScrollEvent) {
+		if ev.Stale {
+			return
+		}
+		now := time.Now()
+		newY := float64(ev.Offset.Y)
+		if ev.ContentSize.Height > ev.Size.Height {
+			maxScrollY = float64(ev.ContentSize.Height - ev.Size.Height)
+		} else {
+			maxScrollY = 0
+		}
+		if ev.Size.Height > 0 {
+			containerH = float64(ev.Size.Height) + headerH
+		}
+
+		dy := math.Abs(newY - lastScrollY)
+		var vel float64
+		if !lastScrollAt.IsZero() {
+			if dt := now.Sub(lastScrollAt).Seconds(); dt > 0.001 && dt < 0.25 {
+				vel = dy / dt
+			}
+		}
+		lastScrollAt = now
+		lastScrollY = newY
+		scrollY = newY
+		updateScrollWindowForScroll(newY, vel, dy)
+	}
+
+	hasItems := func() bool {
+		return spec.Count != nil && spec.Count() > 0
+	}
+
+	scrollNode := nsgocore.Scroll{
+		TestID:   "gallery-list",
+		Ref:      scrollRef,
+		Style:    ui.FillRest,
+		OnScroll: onScroll,
+		Children: []nsgocore.Node{
+			nsgocore.Show{
+				When: func() bool { return !hasItems() },
+				Then: func(cx *nsgocore.Scope) nsgocore.Node {
+					var inner nsgocore.Node
+					if spec.Empty != nil {
+						inner = spec.Empty(cx)
+					}
+					return nsgocore.View{
+						StyleFunc: func() nsgocore.Style {
+							return nsgocore.Style{
+								Width:          nsgocore.Pct(100),
+								MinHeight:      nsgocore.Pt(nsgocore.Points(max(viewportHSig.Get(), 320))),
+								JustifyContent: nsgocore.JustifyCenter,
+								AlignItems:     nsgocore.AlignCenter,
+							}
+						},
+						Children: []nsgocore.Node{inner},
+					}
+				},
+				Else: func(cx *nsgocore.Scope) nsgocore.Node {
+					return nsgocore.View{
+						TestID: "gallery-canvas",
+						StyleFunc: func() nsgocore.Style {
+							ps := planMemo.Get()
+							totalH := ps.padY*2 + ps.plan.TotalHeight
+							return nsgocore.Style{
+								Width:  nsgocore.Pct(100),
+								Height: nsgocore.Pt(nsgocore.Points(totalH)),
+							}
+						},
+						Children: []nsgocore.Node{
+							nsgocore.Each(
+								visibleSlotsMemo.Get,
+								func(s visibleSlotItem) string { return s.id },
+								func(cx *nsgocore.Scope, slotFn func() visibleSlotItem, _ func() int) nsgocore.Node {
+									return renderVirtualSlot(cx, &spec, slotFn)
+								},
+							),
+						},
+					}
+				},
+			},
+		},
+	}
+
+	children := make([]nsgocore.Node, 0, 3)
+	if spec.Header != nil {
+		children = append(children, nsgocore.View{
+			OnLayout: func(b nsgocore.Bounds) {
+				headerH = float64(b.Size.Height)
+				if vpH := currentViewportH(); math.Abs(viewportHSig.Get()-vpH) >= 1 {
+					viewportHSig.Set(vpH)
+				}
+			},
+			Children: []nsgocore.Node{spec.Header(cx)},
+		})
+	}
+	children = append(children,
+		scrollNode,
+		nsgocore.Show{
+			When: marqueeActive.Get,
+			Then: func(cx *nsgocore.Scope) nsgocore.Node {
+				colors := ui.ColorsOf(cx)
+				return nsgocore.View{
+					TestID:        "gallery-marquee-box",
+					PointerEvents: nsgocore.PointerEventsNone,
+					StyleFunc: func() nsgocore.Style {
+						r := marqueeRect.Get()
+						if r.Width < 2 && r.Height < 2 {
+							return nsgocore.Style{Position: nsgocore.Absolute, Width: nsgocore.Pt(0), Height: nsgocore.Pt(0)}
+						}
+						return nsgocore.Style{
+							Position:     nsgocore.Absolute,
+							Left:         nsgocore.Pt(r.X),
+							Top:          nsgocore.Pt(r.Y),
+							Width:        nsgocore.Pt(r.Width),
+							Height:       nsgocore.Pt(r.Height),
+							CornerRadius: 3,
+							BorderWidth:  1,
+							BorderColor:  colors.Accent().Faded(0.85),
+							Background:   colors.Accent().Faded(0.18),
+						}
+					},
+				}
+			},
+		},
+	)
+
+	return nsgocore.View{
+		TestID: "gallery-container",
+		Style:  ui.FillRest,
+		OnLayout: func(b nsgocore.Bounds) {
+			containerH = float64(b.Size.Height)
+			if vpH := currentViewportH(); math.Abs(viewportHSig.Get()-vpH) >= 1 {
+				viewportHSig.Set(vpH)
+				syncBandNow(scrollY)
+			}
+			w := b.Size.Width
+			if w <= 0 {
+				return
+			}
+			if !hasLayoutWidth {
+				hasLayoutWidth = true
+				containerWidth.Set(w)
+				return
+			}
+			if math.Abs(float64(w-containerWidth.Get())) < 1 {
+				if widthTimer != nil {
+					widthTimer.Stop()
+					widthTimer = nil
+				}
+				return
+			}
+			if spec.SyncMode {
+				containerWidth.Set(w)
+				return
+			}
+			pendingWidth = w
+			if widthTimer != nil {
+				widthTimer.Stop()
+			}
+			widthTimer = time.AfterFunc(widthDebounce, func() {
+				spec.PostUI(func() {
+					if !disposed && pendingWidth > 0 && math.Abs(float64(pendingWidth-containerWidth.Get())) >= 1 {
+						containerWidth.Set(pendingWidth)
+					}
+				})
+			})
+		},
+		OnPinch: func(ev nsgocore.GestureEvent) {
+			if !hasItems() || spec.RowHeight == nil || spec.SetRowHeight == nil {
+				return
+			}
+			switch ev.Phase {
+			case nsgocore.GestureBegan:
+				pinchActive = true
+				pinchBaseRowH = spec.RowHeight()
+				pinchLastApplied = pinchBaseRowH
+				pinchFocusY = float64(ev.Position.Y)
+			case nsgocore.GestureChanged:
+				if !pinchActive || pinchBaseRowH <= 0 {
+					pinchActive = true
+					pinchBaseRowH = spec.RowHeight()
+				}
+				pinchFocusY = float64(ev.Position.Y)
+				if ev.Value <= 0 {
+					return
+				}
+				next := ClampRowHeight(pinchBaseRowH*float64(ev.Value), spec.ZoomBounds)
+				if math.Abs(next-pinchLastApplied) >= 1 {
+					pinchLastApplied = next
+					spec.SetRowHeight(next, false)
+				}
+			case nsgocore.GestureEnded, nsgocore.GestureCancelled:
+				pinchActive = false
+				if spec.FlushRowHeight != nil {
+					spec.FlushRowHeight()
+				}
+			}
+		},
+		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
+			if spec.OnBackgroundContextMenu != nil {
+				spec.OnBackgroundContextMenu(ev.PagePosition)
+			}
+		},
+		OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
+			if ev.Button != nsgocore.MouseButtonLeft || !hasItems() {
+				return
+			}
+			px, py := float64(ev.Position.X), float64(ev.Position.Y)
+			if py < headerH || itemAtPoint(px, py) >= 0 {
+				return
+			}
+			marqueeActive.Set(true)
+			marqueeStartX = px
+			marqueeStartContentY = py - headerH + scrollY
+			marqueeCurX = px
+			marqueeCurY = py
+			additive := ev.Modifiers.Platform || ev.Modifiers.Control || ev.Modifiers.Shift
+			marqueeAdditive = additive
+			if additive && spec.SelectedIDs != nil {
+				marqueeBase = slices.Clone(spec.SelectedIDs())
+			} else {
+				marqueeBase = nil
+				if spec.ClearSelect != nil {
+					spec.ClearSelect()
+				}
+			}
+			updateMarquee()
+		},
+		OnMouseMove: func(ev nsgocore.MouseEvent) {
+			if !marqueeActive.Get() {
+				return
+			}
+			marqueeCurX = float64(ev.Position.X)
+			marqueeCurY = float64(ev.Position.Y)
+			if containerH > 120 && marqueeCurY > containerH-40 && maxScrollY > 0 {
+				nextY := math.Min(maxScrollY, scrollY+(marqueeCurY-(containerH-40))*0.25)
+				if nextY != scrollY {
+					scrollY = nextY
+					syncBandNow(nextY)
+					scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+				}
+			} else if marqueeCurY < headerH+40 && scrollY > 0 {
+				nextY := math.Max(0, scrollY-((headerH+40)-marqueeCurY)*0.25)
+				if nextY != scrollY {
+					scrollY = nextY
+					syncBandNow(nextY)
+					scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+				}
+			}
+			updateMarquee()
+		},
+		OnMouseUp: func(ev nsgocore.MouseButtonEvent) {
+			if !marqueeActive.Get() {
+				return
+			}
+			startY := marqueeStartContentY - scrollY + headerH
+			dx := marqueeCurX - marqueeStartX
+			dy := marqueeCurY - startY
+			if dx*dx+dy*dy < 16 && !marqueeAdditive {
+				if idx := itemAtPoint(float64(ev.Position.X), float64(ev.Position.Y)); idx >= 0 && spec.IDAt != nil {
+					if id := spec.IDAt(idx); id != "" && spec.SelectItem != nil {
+						spec.SelectItem(id, false, false)
+					}
+				} else if spec.ClearSelect != nil {
+					spec.ClearSelect()
+				}
+			}
+			marqueeActive.Set(false)
+			marqueeBase = nil
+		},
+		Children: children,
+	}
+}

@@ -64,7 +64,6 @@ func SelectionRingOverlay(cx *nsgocore.Scope, itemID string, radius nsgocore.Poi
 			Right:        nsgocore.Pt(0),
 			Bottom:       nsgocore.Pt(0),
 			CornerRadius: radius,
-			BorderCurve:  nsgocore.BorderCurveContinuous,
 		},
 		StyleFunc: func() nsgocore.Style {
 			if isDropOver != nil && isDropOver() {
@@ -86,6 +85,16 @@ func SelectionRingOverlay(cx *nsgocore.Scope, itemID string, radius nsgocore.Poi
 // theme accent color when the item is selected (shared by list and grid views).
 // ItemNamePill renders an item title pill with accent highlight when selected.
 func ItemNamePill(cx *nsgocore.Scope, itemID, name string, fontSize nsgocore.Points, unselectedWeight nsgocore.FontWeight, maxWidth nsgocore.Length, isSelected func() bool) nsgocore.Node {
+	return itemNamePillNode(cx, itemID, name, nil, fontSize, unselectedWeight, maxWidth, isSelected)
+}
+
+// ItemNamePillFunc renders an item title pill whose label updates reactively
+// via nameFn without remounting the surrounding tile view.
+func ItemNamePillFunc(cx *nsgocore.Scope, itemID string, nameFn func() string, fontSize nsgocore.Points, unselectedWeight nsgocore.FontWeight, maxWidth nsgocore.Length, isSelected func() bool) nsgocore.Node {
+	return itemNamePillNode(cx, itemID, "", nameFn, fontSize, unselectedWeight, maxWidth, isSelected)
+}
+
+func itemNamePillNode(cx *nsgocore.Scope, itemID, name string, nameFn func() string, fontSize nsgocore.Points, unselectedWeight nsgocore.FontWeight, maxWidth nsgocore.Length, isSelected func() bool) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	return nsgocore.View{
 		TestID: "gallery-label-" + itemID,
@@ -102,9 +111,10 @@ func ItemNamePill(cx *nsgocore.Scope, itemID, name string, fontSize nsgocore.Poi
 		},
 		Children: []nsgocore.Node{
 			nsgocore.Text{
-				Content:  name,
-				MaxLines: 1,
-				Style:    nsgocore.Style{FontSize: fontSize},
+				Content:     name,
+				ContentFunc: nameFn,
+				MaxLines:    1,
+				Style:       nsgocore.Style{FontSize: fontSize},
 				StyleFunc: func() nsgocore.Style {
 					if isSelected != nil && isSelected() {
 						return nsgocore.Style{Color: colors.OnAccent(), FontWeight: nsui.Semibold}

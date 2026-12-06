@@ -986,7 +986,7 @@ class GalleryGridComponent(
         private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1f
+            strokeWidth = dp(1).toFloat()
         }
         private val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -1264,13 +1264,18 @@ class GalleryGridComponent(
                 lm = createLayoutManager(next)
                 rv.layoutManager = lm
                 rv.adapter = adapter
-            } else {
-                when (val cur = lm) {
-                    is GridLayoutManager -> if (cur.spanCount != next.cols) cur.spanCount = next.cols
-                    is WaterfallLayoutManager -> cur.setSpanCount(next.cols)
-                }
+                adapter.notifyDataSetChanged()
+                return
             }
-            adapter.notifyDataSetChanged()
+            when (val cur = lm) {
+                is GridLayoutManager -> if (cur.spanCount != next.cols) cur.spanCount = next.cols
+                is WaterfallLayoutManager -> cur.setSpanCount(next.cols)
+            }
+            if (items.isNotEmpty()) {
+                adapter.notifyItemRangeChanged(0, items.size, "layout")
+            } else {
+                adapter.notifyDataSetChanged()
+            }
         }
 
         fun firstVisiblePosition(): Int {

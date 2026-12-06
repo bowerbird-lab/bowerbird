@@ -51,9 +51,9 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 								Label:  tr.T("header.zoomIn"),
 								Min:    minGalleryRowHeight,
 								Max:    maxGalleryRowHeight,
-								Value:  func() float64 { return ws.prefs.Get().RowHeight },
+								Value:  ws.RowHeight,
 								OnChange: func(v float64) {
-									ws.SavePrefs(func(p *Prefs) { p.RowHeight = v })
+									ws.SetRowHeight(v, false)
 								},
 							}),
 						},

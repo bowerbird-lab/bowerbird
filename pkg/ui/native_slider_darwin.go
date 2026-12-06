@@ -6,6 +6,7 @@ import (
 	"math"
 	"structs"
 	"sync"
+	"time"
 
 	"github.com/ebitengine/purego/objc"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -28,12 +29,15 @@ type cgRect struct {
 }
 
 type darwinSlider struct {
-	cx     *nsgocore.NativeContext
-	view   objc.ID
-	minVal float64
-	maxVal float64
-	val    float64
-	hasVal bool
+	cx          *nsgocore.NativeContext
+	view        objc.ID
+	minVal      float64
+	maxVal      float64
+	val         float64
+	hasVal      bool
+	dragging    bool
+	lastEmit    time.Time
+	lastEmitted float64
 }
 
 var (
@@ -60,6 +64,9 @@ var (
 	selIntrinsicContentSize       objc.SEL
 	selRespondsToSelector         objc.SEL
 	selSetVertical                objc.SEL
+	selSharedApplication          objc.SEL
+	selCurrentEvent               objc.SEL
+	selEventType                  objc.SEL
 	defaultSliderInitialFrameRect = cgRect{Size: cgSize{Width: 100, Height: 20}}
 )
 
@@ -84,6 +91,9 @@ func initDarwinSliderRuntime() {
 		selIntrinsicContentSize = objc.RegisterName("intrinsicContentSize")
 		selRespondsToSelector = objc.RegisterName("respondsToSelector:")
 		selSetVertical = objc.RegisterName("setVertical:")
+		selSharedApplication = objc.RegisterName("sharedApplication")
+		selCurrentEvent = objc.RegisterName("currentEvent")
+		selEventType = objc.RegisterName("type")
 
 		cls, err := objc.RegisterClass(
 			"BowerbirdSliderTarget",
@@ -94,7 +104,20 @@ func initDarwinSliderRuntime() {
 				Cmd: selChanged,
 				Fn: func(_ objc.ID, _ objc.SEL, sender objc.ID) {
 					if s := darwinSliders[sender]; s != nil {
+						dragging := false
+						if app := objc.ID(objc.GetClass("NSApplication")).Send(selSharedApplication); app != 0 {
+							if ev := app.Send(selCurrentEvent); ev != 0 {
+								// NSEventTypeLeftMouseDown = 1, NSEventTypeLeftMouseDragged = 6
+								switch objc.Send[uint](ev, selEventType) {
+								case 1, 6:
+									dragging = true
+								}
+							}
+						}
 						v := s.value()
+						s.dragging = dragging
+						s.lastEmit = time.Now()
+						s.lastEmitted = v
 						s.val = v
 						s.hasVal = true
 						s.cx.Emit("change", v)
@@ -158,11 +181,18 @@ func (s *darwinSlider) applyValue() {
 	if !s.hasVal {
 		return
 	}
+	if s.dragging && time.Since(s.lastEmit) < 400*time.Millisecond {
+		return
+	}
+	s.dragging = false
+	if !s.lastEmit.IsZero() && time.Since(s.lastEmit) < 180*time.Millisecond && math.Abs(s.val-s.lastEmitted) < 2.0 {
+		return
+	}
 	v := s.val
 	if s.maxVal >= s.minVal {
 		v = min(max(v, s.minVal), s.maxVal)
 	}
-	if math.Abs(s.value()-v) > 1e-9 {
+	if math.Abs(s.value()-v) > 1e-6 {
 		s.view.Send(selSetDoubleValue, v)
 	}
 }
@@ -182,13 +212,13 @@ func (s *darwinSlider) measure() {
 func (s *darwinSlider) SetProp(name string, value any) {
 	switch name {
 	case "min":
-		if v, ok := value.(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		if v, ok := value.(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v != s.minVal {
 			s.minVal = v
 			s.view.Send(selSetMinValue, v)
 			s.applyValue()
 		}
 	case "max":
-		if v, ok := value.(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		if v, ok := value.(float64); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v != s.maxVal {
 			s.maxVal = v
 			s.view.Send(selSetMaxValue, v)
 			s.applyValue()
