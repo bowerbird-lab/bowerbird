@@ -232,7 +232,7 @@ static void bowerbird_winAsyncDragImage(id self, SEL _cmd, NSImage* img, NSPoint
 
 // 7. Capture the live left-mouse-down event on the AppKit main thread so async
 // callers (like nsgo's engine goroutine) can hand the real mouseDown NSEvent to
-// beginDraggingSessionWithItems:event:source: on the main queue, matching mygo.
+// beginDraggingSessionWithItems:event:source: on the main queue.
 static NSEvent *lastLeftMouseDownEvent = nil;
 static void (*orig_sendEvent)(id, SEL, NSEvent *) = NULL;
 static void bowerbird_sendEvent(id self, SEL _cmd, NSEvent *event) {

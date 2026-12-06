@@ -1,13 +1,11 @@
 //go:build windows
 
-// Package win32 holds the small slice of the Win32 / OLE COM API that core's
+// Package drag holds the small slice of the Win32 / OLE COM API that core's
 // native Windows drag and clipboard code needs.
 //
-// It exists so core does not have to pull the whole Wails runtime in just for
-// its w32 helpers: the desktop shell is the mygo host, and nothing else in this
-// repository depends on Wails. The declarations below mirror the COM contracts
-// (vtable order and struct layout) exactly; keep them in sync with the Win32
-// headers rather than rearranging fields.
+// The declarations below mirror the COM contracts (vtable order and struct
+// layout) exactly; keep them in sync with the Win32 headers rather than
+// rearranging fields.
 package drag
 
 import (

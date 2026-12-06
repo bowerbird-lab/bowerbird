@@ -25,9 +25,6 @@ extension/.wxt
 .gocache/
 .gomodcache/
 .pnpm-store/
-/build/mygo/
-# mygo CLI dev cache and local dev binary produced by `pnpm dev`
-/.mygo/
 /bowerbird
 .tmp-*
 /tmp-*
@@ -35,3 +32,4 @@ extension/.wxt
 # NSGo CLI dev/check caches
 .nsgo/
 **/.nsgo/
+.alma-snapshots

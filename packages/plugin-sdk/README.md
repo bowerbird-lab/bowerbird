@@ -2,8 +2,7 @@
 
 TypeScript SDK for **self-maintained, zero-build** Bowerbird plugins.
 
-The Bowerbird desktop app itself is completely native (Go + NSGo `v0.4.0`, with
-transitional compatibility for `mygo/ui`). Plugins are self-contained packages
+The Bowerbird desktop app itself is completely native (Go + NSGo). Plugins are self-contained packages
 that extend Bowerbird without coupling plugin logic into the host app:
 
 1. **Isolated WebView pages** (`preview.entry`, `ui.windows`, `ui.panels`) —

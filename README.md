@@ -15,16 +15,13 @@
 
 <p align="center">
   <a href="https://awesomensgo.dev/apps/bowerbird"><img src="https://awesomensgo.dev/badge.svg" alt="Listed on Awesome NSGo" height="22"></a>
-  <a href="https://awesomemygo.dev/apps/bowerbird"><img src="https://awesomemygo.dev/badge.svg" alt="Listed on Awesome MyGo" height="22"></a>
 </p>
 
 ---
 
 Point BowerBird at a folder of images and video and it becomes a portable `.library` package: every file is SHA-256 hashed, thumbnailed, palette-extracted, and indexed locally with SQLite. No upload, no account, no cloud.
 
-BowerBird is built on a unified **Go + [NSGo](https://github.com/nsgo-dev/nsgo) (`v0.4.0`)** native UI architecture across desktop (`cmd/bowerbird`, `internal/nsapp`) and Android (`mobile-nsgo`), sharing themes and UI primitives via `shared/`. The repository also houses the browser clipper extension (`extension/`) and plugin SDK (`packages/plugin-sdk`).
-
-> **Transition note:** The legacy `mygo` desktop entry (`main_mygo.go` / `internal/app`) and its `mygo` release pipeline remain in-tree during the NSGo cutover.
+BowerBird is built on a unified **Go + [NSGo](https://github.com/nsgo-dev/nsgo)** native UI architecture across desktop (`cmd/bowerbird`, `internal/nsapp`) and Android (`mobile-nsgo`), sharing themes and UI primitives via `shared/`. The repository also houses the browser clipper extension (`extension/`) and plugin SDK (`packages/plugin-sdk`).
 
 ## Features
 
@@ -41,9 +38,8 @@ All root scripts are defined in `package.json` (requires Go `1.27+` and `pnpm`).
 ### Run in Development
 
 ```bash
-pnpm dev:nsgo            # NSGo v0.4.0 native desktop app (cmd/bowerbird)
+pnpm dev                 # NSGo native desktop app (cmd/bowerbird)
 pnpm check:nsgo          # Validate NSGo desktop app configuration & build
-pnpm dev                 # Legacy mygo desktop app (via scripts/mygo.mjs, CGO_ENABLED=1)
 
 pnpm dev:extension       # Browser extension (Chrome; :firefox also available)
 ```
@@ -52,13 +48,10 @@ pnpm dev:extension       # Browser extension (Chrome; :firefox also available)
 
 ```bash
 # Desktop (NSGo)
-pnpm build:nsgo          # Build NSGo desktop app (output: dist/nsgo)
-
-# Desktop (legacy mygo packaging & CI release targets)
-pnpm build               # Current platform
-pnpm build:app:macos     # macOS (darwin/arm64 + darwin/amd64)
-pnpm build:app:windows   # Windows amd64 (portable exe + NSIS installer)
-pnpm build:app:linux     # Linux amd64
+pnpm build               # Current platform (output: dist/nsgo)
+pnpm build:app:macos     # macOS (macos_arm64 + macos_x64)
+pnpm build:app:windows   # Windows (windows_x64)
+pnpm build:app:linux     # Linux (linux_x64)
 
 # Mobile (NSGo Android — see mobile-nsgo/README.md)
 # cd mobile-nsgo && ./scripts/build-aar.sh android_arm64 && cd android && ./gradlew assembleDebug

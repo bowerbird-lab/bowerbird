@@ -7,19 +7,19 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "node scripts/mygo.mjs dev",
+    "dev": "go tool nsgo dev cmd/bowerbird",
     "dev:nsgo": "go tool nsgo dev cmd/bowerbird",
     "build:nsgo": "go tool nsgo build cmd/bowerbird",
     "check:nsgo": "go tool nsgo check cmd/bowerbird",
     "test:nsgo": "go test -v ./internal/nsapp/... ./shared/...",
     "dev:extension": "pnpm --filter bowerbird-web-extension dev",
     "dev:extension:firefox": "pnpm --filter bowerbird-web-extension dev:firefox",
-    "build:app": "node scripts/mygo.mjs build",
-    "build:app:macos": "node scripts/mygo.mjs build -platform \"darwin/arm64,darwin/amd64\"",
-    "build:app:macos:arm64": "node scripts/mygo.mjs build -platform darwin/arm64",
-    "build:app:macos:x64": "node scripts/mygo.mjs build -platform darwin/amd64",
-    "build:app:windows": "node scripts/mygo.mjs build -platform windows/amd64",
-    "build:app:linux": "node scripts/mygo.mjs build -platform linux/amd64",
+    "build:app": "go tool nsgo build cmd/bowerbird",
+    "build:app:macos": "go tool nsgo build -target macos_arm64,macos_x64 cmd/bowerbird",
+    "build:app:macos:arm64": "go tool nsgo build -target macos_arm64 cmd/bowerbird",
+    "build:app:macos:x64": "go tool nsgo build -target macos_x64 cmd/bowerbird",
+    "build:app:windows": "go tool nsgo build -target windows_x64 cmd/bowerbird",
+    "build:app:linux": "go tool nsgo build -target linux_x64 cmd/bowerbird",
     "build:extension": "pnpm --filter bowerbird-web-extension build",
     "build:extension:firefox": "pnpm --filter bowerbird-web-extension build:firefox",
     "build:extension:edge": "pnpm --filter bowerbird-web-extension build:edge",
@@ -33,11 +33,11 @@
     "zip:extension": "pnpm --filter bowerbird-web-extension zip",
     "zip:extension:firefox": "pnpm --filter bowerbird-web-extension zip:firefox",
     "zip:extension:safari": "pnpm --filter bowerbird-web-extension zip:safari",
-    "clean": "rm -rf frontend/dist dist build/mygo",
+    "clean": "rm -rf dist",
     "reset": "pnpm run clean && pnpm install",
-    "build": "node scripts/mygo.mjs build",
-    "build:release": "node scripts/mygo.mjs build",
-    "build:all": "node scripts/mygo.mjs build"
+    "build": "go tool nsgo build cmd/bowerbird",
+    "build:release": "go tool nsgo build cmd/bowerbird",
+    "build:all": "go tool nsgo build -target macos_arm64,macos_x64,windows_x64,linux_x64 cmd/bowerbird"
   },
   "devDependencies": {
     "typescript": "^5.2.2"

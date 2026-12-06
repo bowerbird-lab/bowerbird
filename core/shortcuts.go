@@ -408,13 +408,6 @@ func AcceleratorDisplay(accel string) string {
 	return strings.Join(keys, "+")
 }
 
-// AcceleratorForMyGo maps stored accelerators onto mygo's syntax.
-func AcceleratorForMyGo(accel string) string {
-	accel = NormalizeAccelerator(accel)
-	accel = strings.ReplaceAll(accel, "CmdOrCtrl", "CmdOrCtrl")
-	return accel
-}
-
 // shortcutKeyDisplay shortens the key names whose full spelling would crowd a
 // menu row or a Settings badge.
 func shortcutKeyDisplay(key string) string {

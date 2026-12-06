@@ -15,16 +15,13 @@
 
 <p align="center">
   <a href="https://awesomensgo.dev/apps/bowerbird"><img src="https://awesomensgo.dev/badge.svg" alt="Listed on Awesome NSGo" height="22"></a>
-  <a href="https://awesomemygo.dev/apps/bowerbird"><img src="https://awesomemygo.dev/badge.svg" alt="Listed on Awesome MyGo" height="22"></a>
 </p>
 
 ---
 
 把 BowerBird 指向一个装着图片和视频的文件夹，它就会变成一个可随手搬走的 `.library` 包：每个文件当场计算 SHA-256 哈希、生成缩略图、提取配色并通过 SQLite 建立索引。无需上传，无需账号，也不经过任何云端。
 
-BowerBird 采用全平台统一的 **Go + [NSGo](https://github.com/nsgo-dev/nsgo)（`v0.4.0`）** 原生 UI 架构，覆盖桌面端（`cmd/bowerbird`、`internal/nsapp`）与 Android 移动端（`mobile-nsgo`），并通过独立模块 `shared/` 共享主题引擎与基础 UI 组件。仓库内还包含浏览器剪藏扩展（`extension/`）与插件 SDK（`packages/plugin-sdk`）。
-
-> **架构过渡说明**：仓库在完成 NSGo 全面切换期间仍保留旧版 `mygo` 桌面入口（`main_mygo.go` / `internal/app`）及其发布流水线。
+BowerBird 采用全平台统一的 **Go + [NSGo](https://github.com/nsgo-dev/nsgo)** 原生 UI 架构，覆盖桌面端（`cmd/bowerbird`、`internal/nsapp`）与 Android 移动端（`mobile-nsgo`），并通过独立模块 `shared/` 共享主题引擎与基础 UI 组件。仓库内还包含浏览器剪藏扩展（`extension/`）与插件 SDK（`packages/plugin-sdk`）。
 
 ## 核心特性
 
@@ -41,9 +38,8 @@ BowerBird 采用全平台统一的 **Go + [NSGo](https://github.com/nsgo-dev/nsg
 ### 开发运行
 
 ```bash
-pnpm dev:nsgo            # NSGo v0.4.0 原生桌面端开发模式（cmd/bowerbird）
+pnpm dev                 # NSGo 原生桌面端开发模式（cmd/bowerbird）
 pnpm check:nsgo          # 校验 NSGo 桌面端配置与构建
-pnpm dev                 # 旧版 mygo 桌面端开发模式（经由 scripts/mygo.mjs，自动启用 CGO_ENABLED=1）
 
 pnpm dev:extension       # 浏览器扩展开发（Chrome；另有 :firefox 变体）
 ```
@@ -52,13 +48,10 @@ pnpm dev:extension       # 浏览器扩展开发（Chrome；另有 :firefox 变�
 
 ```bash
 # 桌面端（NSGo）
-pnpm build:nsgo          # 构建 NSGo 桌面应用（产物位于 dist/nsgo）
-
-# 桌面端（旧版 mygo 打包与当前 CI 发布目标）
-pnpm build               # 当前平台构建
-pnpm build:app:macos     # macOS 双架构（darwin/arm64 + darwin/amd64）
-pnpm build:app:windows   # Windows amd64（便携 exe + NSIS 安装包）
-pnpm build:app:linux     # Linux amd64
+pnpm build               # 当前平台构建（产物位于 dist/nsgo）
+pnpm build:app:macos     # macOS 双架构（macos_arm64 + macos_x64）
+pnpm build:app:windows   # Windows（windows_x64）
+pnpm build:app:linux     # Linux（linux_x64）
 
 # 移动端（NSGo Android — 详见 mobile-nsgo/README.md）
 # cd mobile-nsgo && ./scripts/build-aar.sh android_arm64 && cd android && ./gradlew assembleDebug

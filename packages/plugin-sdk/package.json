@@ -32,7 +32,7 @@
     "plugin",
     "sdk",
     "native",
-    "mygo"
+    "nsgo"
   ],
   "scripts": {
     "build": "tsc",
