@@ -311,6 +311,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 					}),
 				},
 			}),
+			renderPeersModal(cx, host, ws),
 		}
 	})
 }

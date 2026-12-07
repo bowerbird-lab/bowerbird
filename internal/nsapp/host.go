@@ -18,6 +18,7 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	"bowerbird/internal/plugin"
+	"bowerbird/pkg/connect"
 	"bowerbird/pkg/ingest"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -41,6 +42,8 @@ type Host struct {
 	assets      HostAssets
 	userDataDir string
 	themes      *ThemeCatalog
+	peerEnv     connect.Env
+	peerStore   *connect.PeerStore
 
 	prefs      *nsgocore.Signal[Prefs]
 	themeVer   *nsgocore.Signal[int]
@@ -83,9 +86,36 @@ func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, a
 	h.pluginHost = ph
 	if app != nil {
 		h.engineGID.Store(currentGID())
+		h.peerEnv = connect.HostEnv(app)
 		h.BindScope(app)
 	}
 	return h
+}
+
+// isMobileRuntime reports whether the process is running on Android or iOS.
+func isMobileRuntime() bool {
+	return runtime.GOOS == "android" || runtime.GOOS == "ios"
+}
+
+// IsMobile reports whether the host is running on a mobile platform.
+func (h *Host) IsMobile() bool {
+	return isMobileRuntime() || (h != nil && h.peerEnv.HasHost)
+}
+
+// PeerEnv returns the platform capabilities (discovery, scanner, secure store, share intake).
+func (h *Host) PeerEnv() connect.Env {
+	if h == nil {
+		return connect.Env{}
+	}
+	return h.peerEnv
+}
+
+// PeerStore returns the persisted multi-peer connection store.
+func (h *Host) PeerStore() *connect.PeerStore {
+	if h == nil {
+		return nil
+	}
+	return h.peerStore
 }
 
 // NewTestHost creates a Host suitable for headless nsgotest suites without an OS
@@ -132,6 +162,7 @@ func (h *Host) MatchPreviewWebView(item core.Item) *plugin.Plugin {
 
 func newHostBase(mgr *core.LibraryManager, svc *core.Service, userDataDir string, assets HostAssets, syncLoad bool) *Host {
 	prefs := LoadPrefs(userDataDir)
+	pStore, _ := connect.NewPeerStore(filepath.Join(userDataDir, "peers.json"))
 	return &Host{
 		mgr:         mgr,
 		svc:         svc,
@@ -139,6 +170,7 @@ func newHostBase(mgr *core.LibraryManager, svc *core.Service, userDataDir string
 		assets:      assets,
 		userDataDir: userDataDir,
 		themes:      LoadThemeCatalog(userDataDir),
+		peerStore:   pStore,
 		prefsCache:  prefs,
 		keyedWins:   make(map[string]*desktop.Window),
 		winScopes:   make(map[string]*nsgocore.Scope),
@@ -189,6 +221,23 @@ func (h *Host) resolveInitialAppearance() nsgocore.Appearance {
 // global hotkeys and opens the initial main window.
 func (h *Host) Start() {
 	if h.app == nil {
+		return
+	}
+	if isMobileRuntime() {
+		// On mobile, the PeerServer defaults to off unless explicitly enabled
+		// by the user, and UI renders directly into the single mobile surface.
+		h.Subscribe(func(name string, _ any) {
+			if name == core.LanguageChangedEvent && h.langVer != nil {
+				h.langVer.Set(h.langVer.Get() + 1)
+			}
+		})
+		h.app.OnHostEvent("openUrl", func(data any) {
+			if raw, ok := data.(string); ok {
+				h.handleProtocolURL(raw)
+			}
+		})
+		ws := h.ensureMainWorkspace()
+		h.app.SetMainView(h.wrapWindow("main", MainView(h, ws)))
 		return
 	}
 	desktop.SetShutdownMode(h.app, desktop.ShutdownOnExplicit)
@@ -529,7 +578,7 @@ func (h *Host) CloseWindow(name string) {
 
 // OpenMainWindow implements core.Host.
 func (h *Host) OpenMainWindow() {
-	if h.app == nil {
+	if h.app == nil || isMobileRuntime() {
 		return
 	}
 	h.RunOnMain(func() {

@@ -1,5 +1,7 @@
 package core
 
+import "bowerbird/pkg/peerserver"
+
 // LibraryInfo represents metadata about an opened library.
 type LibraryInfo struct {
 	ID   string `json:"id"`
@@ -155,13 +157,7 @@ type ImportItemOptions struct {
 }
 
 // NetworkInterfaceInfo describes an available network interface for mobile discovery.
-type NetworkInterfaceInfo struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Type     string   `json:"type"` // "lan" | "tailscale" | "other"
-	IPs      []string `json:"ips"`
-	Selected bool     `json:"selected"`
-}
+type NetworkInterfaceInfo = peerserver.NetworkInterfaceInfo
 
 // MobileLibraryEntry represents a library for mobile listing and switching.
 type MobileLibraryEntry struct {

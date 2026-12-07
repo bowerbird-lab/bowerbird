@@ -7,19 +7,19 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "go tool nsgo dev cmd/bowerbird",
-    "dev:nsgo": "go tool nsgo dev cmd/bowerbird",
-    "build:nsgo": "go tool nsgo build cmd/bowerbird",
-    "check:nsgo": "go tool nsgo check cmd/bowerbird",
+    "dev": "go tool nsgo dev .",
+    "dev:nsgo": "go tool nsgo dev .",
+    "build:nsgo": "go tool nsgo build .",
+    "check:nsgo": "go tool nsgo check .",
     "test:nsgo": "go test -v ./internal/nsapp/... ./shared/...",
     "dev:extension": "pnpm --filter bowerbird-web-extension dev",
     "dev:extension:firefox": "pnpm --filter bowerbird-web-extension dev:firefox",
-    "build:app": "go tool nsgo build cmd/bowerbird",
-    "build:app:macos": "go tool nsgo build -target macos_arm64,macos_x64 cmd/bowerbird",
-    "build:app:macos:arm64": "go tool nsgo build -target macos_arm64 cmd/bowerbird",
-    "build:app:macos:x64": "go tool nsgo build -target macos_x64 cmd/bowerbird",
-    "build:app:windows": "go tool nsgo build -target windows_x64 cmd/bowerbird",
-    "build:app:linux": "go tool nsgo build -target linux_x64 cmd/bowerbird",
+    "build:app": "go tool nsgo build .",
+    "build:app:macos": "go tool nsgo build -target macos_arm64,macos_x64 .",
+    "build:app:macos:arm64": "go tool nsgo build -target macos_arm64 .",
+    "build:app:macos:x64": "go tool nsgo build -target macos_x64 .",
+    "build:app:windows": "go tool nsgo build -target windows_x64 .",
+    "build:app:linux": "go tool nsgo build -target linux_x64 .",
     "build:extension": "pnpm --filter bowerbird-web-extension build",
     "build:extension:firefox": "pnpm --filter bowerbird-web-extension build:firefox",
     "build:extension:edge": "pnpm --filter bowerbird-web-extension build:edge",
@@ -35,9 +35,9 @@
     "zip:extension:safari": "pnpm --filter bowerbird-web-extension zip:safari",
     "clean": "rm -rf dist",
     "reset": "pnpm run clean && pnpm install",
-    "build": "go tool nsgo build cmd/bowerbird",
-    "build:release": "go tool nsgo build cmd/bowerbird",
-    "build:all": "go tool nsgo build -target macos_arm64,macos_x64,windows_x64,linux_x64 cmd/bowerbird"
+    "build": "go tool nsgo build .",
+    "build:release": "go tool nsgo build .",
+    "build:all": "go tool nsgo build -target macos_arm64,macos_x64,windows_x64,linux_x64 ."
   },
   "devDependencies": {
     "typescript": "^5.2.2"

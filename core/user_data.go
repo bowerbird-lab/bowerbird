@@ -315,6 +315,8 @@ type MobileTokenEntry struct {
 	Token      string `json:"token"`
 	DeviceName string `json:"deviceName,omitempty"`
 	Source     string `json:"source,omitempty"`
+	Platform   string `json:"platform,omitempty"`
+	DeviceID   string `json:"deviceId,omitempty"`
 	CreatedAt  int64  `json:"createdAt"`
 	LastUsedAt int64  `json:"lastUsedAt,omitempty"`
 }
