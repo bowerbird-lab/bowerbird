@@ -83,13 +83,14 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			},
 		}
 
+		headerSlot := renderMainHeader(cx, host, ws)
 		return workspaceFrame(cx, ws, workspaceFrameSpec{
 			TestID:        "workspace-shell",
 			InsetUI:       insetMemo.Get(),
 			Sidebar:       renderSidebar(cx, host, ws),
 			SidebarFooter: renderSidebarFooter(cx, host, ws),
-			Header:        renderHeader(cx, host, ws),
-			Actions:       renderHeaderActions(cx, host, ws),
+			Header:        headerSlot.Content,
+			Actions:       headerSlot.Actions,
 			Content:       []nsgocore.Node{contentPane},
 			Right:         renderInspector(cx, host, ws),
 			ToggleLabel:   tr.T("common.toggleSidebar"),

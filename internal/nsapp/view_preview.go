@@ -17,7 +17,6 @@ import (
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -90,11 +89,9 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 					Item:       cur,
 					MediaKind:  kind,
 				}
-				toolbar := renderPreviewToolbar(cx, host, ws, ctrl, tr, cur, idx, len(items), kind, overlayCtx)
 				stage := renderPreviewStage(cx, host, ws, ctrl, tr, cur, kind, overlayCtx)
 
 				viewChildren := []nsgocore.Node{
-					toolbar,
 					stage,
 				}
 				if len(items) > 1 {
@@ -320,82 +317,6 @@ func previewSupportsZoom(host *Host, item core.Item, kind string) bool {
 	}
 	_, ok := nativeRasterDecoder(host, itemExtension(item))
 	return ok
-}
-
-func renderPreviewToolbar(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *preview.Controller, tr *i18n.Bundle, item core.Item, idx, total int, kind string, overlayCtx PreviewOverlayContext) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
-	actions := []nsgocore.Node{
-		appui.GhostIconButton("preview-prev", icons.ChevronLeft, tr.T("preview.previous"), 0, func() { ws.StepPreview(-1) }),
-		ui.Text(fmt.Sprintf("%d / %d", idx+1, total), 12, ui.Medium, colors.Muted),
-		appui.GhostIconButton("preview-next", icons.ChevronRight, tr.T("preview.next"), 0, func() { ws.StepPreview(1) }),
-	}
-
-	if previewSupportsZoom(host, item, kind) {
-		actions = append(actions,
-			appui.GhostIconButton("preview-zoom-out", icons.ZoomOut, tr.T("workspace.zoomOut"), 0, ctrl.ZoomOut),
-			appui.SmallButton(ui.ButtonGhost, "preview-fit", tr.T("zoom.fitToWindow"), nil, ctrl.Reset),
-			appui.Button(appui.ButtonSpec{
-				TestID:   "preview-zoom-reset",
-				TextFunc: func() string { return fmt.Sprintf("%d%%", int(ctrl.State().Zoom*100+0.5)) },
-				Variant:  ui.ButtonGhost,
-				Size:     ui.SizeSmall,
-				OnPress:  ctrl.Reset,
-			}),
-			appui.GhostIconButton("preview-zoom-in", icons.ZoomIn, tr.T("workspace.zoomIn"), 0, ctrl.ZoomIn),
-		)
-	}
-
-	if desktop.CanQuickLook(cx) && item.FilePath != "" {
-		actions = append(actions, appui.GhostIconButton("preview-quicklook", icons.Eye, "Quick Look", 0, func() {
-			desktop.QuickLook(cx, []string{item.FilePath}, 0)
-		}))
-	}
-
-	actions = append(actions,
-		appui.GhostIconButton("preview-open-external", icons.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), 0, func() { _ = ws.svc.OpenWithDefaultApp(item.ID) }),
-	)
-	for _, ov := range ws.PreviewOverlays() {
-		if ov.Visible(overlayCtx) {
-			if btn := ov.HeaderButton(cx, overlayCtx); btn != nil {
-				actions = append(actions, btn)
-			}
-		}
-	}
-	actions = append(actions,
-		appui.GhostIconButton("preview-close", icons.X, tr.T("common.close"), 0, ws.ClosePreview),
-	)
-
-	title := item.Name
-	if title == "" {
-		title = item.Filename
-	}
-
-	return chromeBar(cx, host, ws, appui.ChromeBarSpec{
-		TestID: "preview-toolbar",
-		Style: nsgocore.Style{
-			Direction:      nsgocore.Row,
-			AlignItems:     nsgocore.AlignCenter,
-			JustifyContent: nsgocore.JustifySpaceBetween,
-			Padding:        nsgocore.Symmetric(8, 12),
-			Gap:            10,
-		},
-		GlassRadius:   14,
-		GlassMargin:   nsgocore.Edges{Top: 8, Left: 12, Right: 12, Bottom: 4},
-		StandardBg:    colors.Surface,
-		StandardEdges: nsgocore.Edges{Bottom: 1},
-		Children: []nsgocore.Node{
-			nsgocore.Text{
-				Content:   title,
-				MaxLines:  1,
-				Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1},
-				StyleFunc: ui.Colored(colors.Text),
-			},
-			nsgocore.View{
-				Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
-				Children: actions,
-			},
-		},
-	})
 }
 
 func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace, curIdx, total int) nsgocore.Node {
