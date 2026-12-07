@@ -13,9 +13,30 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-func renderVirtualSlot(cx *nsgocore.Scope, spec *Spec, slotFn func() visibleSlotItem) nsgocore.Node {
+func renderVirtualSlot(
+	cx *nsgocore.Scope,
+	spec *Spec,
+	slotFn func() visibleSlotItem,
+	activePagesID *nsgocore.Signal[string],
+	pagesExpanded *nsgocore.Signal[bool],
+	togglePagesOverlay func(string),
+	closePagesOverlay func(),
+) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	itemID := slotFn().id
+	transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
+	isPagesOverlayOpen := func() bool {
+		return activePagesID != nil && activePagesID.Get() == itemID && (pagesExpanded == nil || pagesExpanded.Get())
+	}
+	togglePages := func() {
+		if spec.VariantPagesAt != nil && togglePagesOverlay != nil {
+			togglePagesOverlay(itemID)
+			return
+		}
+		if spec.OnToggleVariants != nil {
+			spec.OnToggleVariants(itemID)
+		}
+	}
 	slotIndexMemo := nsgocore.NewMemo(cx, func() int {
 		return slotFn().index
 	})
@@ -134,14 +155,21 @@ func renderVirtualSlot(cx *nsgocore.Scope, spec *Spec, slotFn func() visibleSlot
 							if it.VariantCount <= 0 {
 								return nil
 							}
+							expanded := it.VariantExpanded || isPagesOverlayOpen()
 							label := ""
 							if spec.VariantToggleLabel != nil {
-								label = spec.VariantToggleLabel(it.VariantExpanded)
+								label = spec.VariantToggleLabel(expanded)
 							}
-							return appui.VariantTogglePill(cx, itemID, it.VariantCount+1, label, true, func() {
-								if spec.OnToggleVariants != nil {
-									spec.OnToggleVariants(itemID)
-								}
+							topLeft := it.MediaKind != "video" && it.MediaKind != "audio"
+							return appui.PagesTogglePill(cx, appui.PagesTogglePillSpec{
+								ItemID:            itemID,
+								Count:             it.VariantCount + 1,
+								Label:             label,
+								Overlay:           true,
+								TopLeft:           topLeft,
+								Expanded:          expanded,
+								EnableTransitions: transitionsEnabled,
+								OnToggle:          togglePages,
 							})
 						})
 					},
@@ -215,14 +243,19 @@ func renderVirtualSlot(cx *nsgocore.Scope, spec *Spec, slotFn func() visibleSlot
 					return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 						it := itemMemo.Get()
 						if it.VariantCount > 0 {
+							expanded := it.VariantExpanded || isPagesOverlayOpen()
 							label := ""
 							if spec.VariantToggleLabel != nil {
-								label = spec.VariantToggleLabel(it.VariantExpanded)
+								label = spec.VariantToggleLabel(expanded)
 							}
-							return appui.VariantTogglePill(cx, itemID, it.VariantCount+1, label, false, func() {
-								if spec.OnToggleVariants != nil {
-									spec.OnToggleVariants(itemID)
-								}
+							return appui.PagesTogglePill(cx, appui.PagesTogglePillSpec{
+								ItemID:            itemID,
+								Count:             it.VariantCount + 1,
+								Label:             label,
+								Overlay:           false,
+								Expanded:          expanded,
+								EnableTransitions: transitionsEnabled,
+								OnToggle:          togglePages,
 							})
 						}
 						if it.VariantOf != "" {
@@ -345,6 +378,9 @@ func renderVirtualSlot(cx *nsgocore.Scope, spec *Spec, slotFn func() visibleSlot
 			if dragStarted {
 				dragStarted = false
 				return
+			}
+			if activePagesID != nil && activePagesID.Get() != "" && activePagesID.Get() != itemID && closePagesOverlay != nil {
+				closePagesOverlay()
 			}
 			isRange := ev.Modifiers.Shift
 			additive := ev.Modifiers.Control || ev.Modifiers.Platform

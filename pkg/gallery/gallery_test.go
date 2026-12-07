@@ -3,6 +3,7 @@ package gallery
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -341,5 +342,176 @@ func TestBuildCrossZoomGhostScalesAndSlots(t *testing.T) {
 	}
 	if ghostIn.offsetY != 40 {
 		t.Fatalf("expected offsetY = 40, got %v", ghostIn.offsetY)
+	}
+}
+
+func TestGalleryPagesOverlayExpandsInPlaceWithoutReflow(t *testing.T) {
+	cover := Item{
+		ID:           "cover-1",
+		Name:         "48th Street",
+		Width:        600,
+		Height:       800,
+		VariantCount: 2,
+	}
+	neighbor := Item{
+		ID:     "other-1",
+		Name:   "Neighbor",
+		Width:  600,
+		Height: 800,
+	}
+	page2 := Item{ID: "page-2", Name: "Meeting Notes", Width: 600, Height: 800, VariantOf: "cover-1"}
+	page3 := Item{ID: "page-3", Name: "Things to buy", Width: 600, Height: 800, VariantOf: "cover-1"}
+	items := []Item{cover, neighbor}
+
+	var selectedID string
+	var activatedID string
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		sel := nsgocore.NewSignal(cx, "")
+		return Render(cx, Spec{
+			LayoutMode:        func() string { return ModeGrid },
+			RowHeight:         func() float64 { return 180 },
+			EnableTransitions: func() bool { return false },
+			Count:             func() int { return len(items) },
+			IDAt:              func(i int) string { return items[i].ID },
+			DimsAt:            func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:            func(i int, _ string) Item { return items[i] },
+			IsSelected:        func(id string) bool { return sel.Get() == id },
+			SelectItem: func(id string, _, _ bool) {
+				selectedID = id
+				sel.Set(id)
+			},
+			ClearSelect: func() { sel.Set("") },
+			OnActivate:  func(id string) { activatedID = id },
+			VariantPagesAt: func(id string) []Item {
+				if id == "cover-1" {
+					return []Item{cover, page2, page3}
+				}
+				return nil
+			},
+			SyncMode: true,
+		})
+	}, nsgotest.Size(1000, 720))
+
+	neighborBoundsBefore := app.Find("id:gallery-item-other-1").Bounds()
+
+	// Single-clicking the cover card only selects it; overlay stays closed.
+	app.Press("id:gallery-item-cover-1")
+	if selectedID != "cover-1" {
+		t.Fatalf("selectedID = %q, want cover-1", selectedID)
+	}
+	if app.Exists("id:gallery-pages-overlay-cover-1") {
+		t.Fatalf("expected pages overlay to stay closed on card click")
+	}
+
+	// Clicking the pages pill expands all child pages in an overlay without reflowing neighbor.
+	app.Press("id:gallery-variant-toggle-cover-1")
+	backdrop := app.Find("id:gallery-pages-backdrop")
+	if backdrop.Bounds().Size.Height < 700 {
+		t.Fatalf("expected backdrop to cover full viewport height (>=700), got %v", backdrop.Bounds().Size.Height)
+	}
+	app.Find("id:gallery-pages-overlay-cover-1")
+	app.Find("id:gallery-item-page-2")
+	app.Find("id:gallery-item-page-3")
+
+	neighborBoundsAfter := app.Find("id:gallery-item-other-1").Bounds()
+	if neighborBoundsAfter != neighborBoundsBefore {
+		t.Fatalf("neighbor reflowed on overlay expand: before=%+v after=%+v", neighborBoundsBefore, neighborBoundsAfter)
+	}
+
+	// Clicking a child page selects it; double-clicking activates it.
+	app.Press("id:gallery-item-page-2")
+	if selectedID != "page-2" {
+		t.Fatalf("selectedID after clicking overlay page = %q, want page-2", selectedID)
+	}
+	app.DoublePress("id:gallery-item-page-3")
+	if activatedID != "page-3" {
+		t.Fatalf("activatedID after double-clicking overlay page = %q, want page-3", activatedID)
+	}
+
+	// Clicking the backdrop collapses the overlay; re-opening and clicking the cover toggle also collapses.
+	app.Press("id:gallery-pages-backdrop")
+	if app.Exists("id:gallery-pages-overlay-cover-1") {
+		t.Fatalf("expected pages overlay to close on backdrop click")
+	}
+	app.Press("id:gallery-variant-toggle-cover-1")
+	app.Find("id:gallery-pages-overlay-cover-1")
+	app.Press("id:gallery-pages-cover-toggle-cover-1")
+	if app.Exists("id:gallery-pages-overlay-cover-1") {
+		t.Fatalf("expected pages overlay to close on cover toggle click")
+	}
+}
+
+func TestGalleryPagesOverlayWithTransitionsDoesNotLoop(t *testing.T) {
+	cover := Item{ID: "cover-1", Name: "Cover", Width: 600, Height: 800, VariantCount: 1}
+	page2 := Item{ID: "page-2", Name: "Page 2", Width: 600, Height: 800, VariantOf: "cover-1"}
+	items := []Item{cover}
+
+	var postCalls int
+	var app *nsgotest.App
+	app = nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		return Render(cx, Spec{
+			LayoutMode:        func() string { return ModeGrid },
+			RowHeight:         func() float64 { return 180 },
+			EnableTransitions: func() bool { return true },
+			Count:             func() int { return len(items) },
+			IDAt:              func(i int) string { return items[i].ID },
+			DimsAt:            func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:            func(i int, _ string) Item { return items[i] },
+			VariantPagesAt: func(id string) []Item {
+				if id == "cover-1" {
+					return []Item{cover, page2}
+				}
+				return nil
+			},
+			PostUI: func(fn func()) {
+				postCalls++
+				if app != nil {
+					app.Post(fn)
+				}
+			},
+		})
+	}, nsgotest.Size(800, 600))
+
+	app.Press("id:gallery-variant-toggle-cover-1")
+	app.WaitUntil(time.Second, func() bool { return postCalls >= 1 })
+	app.Settle()
+	app.Find("id:gallery-pages-overlay-cover-1")
+	app.Find("id:gallery-item-page-2")
+	if postCalls > 4 {
+		t.Fatalf("expected bounded PostUI calls (no infinite re-render loop), got %d", postCalls)
+	}
+}
+
+func TestLayoutFanPagesSpreadsAroundCover(t *testing.T) {
+	widths := []float64{100, 100, 100}
+
+	// Cover on left -> fans to the right.
+	right := layoutFanPages(visibleSlotItem{x: 20, y: 40, w: 100, h: 120}, widths, 120, 800, 16, 10)
+	if right[0].x <= 120 || right[1].x <= right[0].x || right[2].x <= right[1].x {
+		t.Fatalf("expected pages to fan right from x=20, got %+v", right)
+	}
+
+	// Cover on right edge -> fans to the left.
+	left := layoutFanPages(visibleSlotItem{x: 680, y: 40, w: 100, h: 120}, widths, 120, 800, 16, 10)
+	if left[0].x >= 680 || left[1].x >= left[0].x || left[2].x >= left[1].x {
+		t.Fatalf("expected pages to fan left from x=680, got %+v", left)
+	}
+
+	// Many pages with cover on left -> all rows align to right edge of cover (never under cover), at most 3 per row.
+	many := []float64{120, 120, 120, 120, 120}
+	rightStart := float64(20 + 100 + 10)
+	multiRow := layoutFanPages(visibleSlotItem{x: 20, y: 40, w: 100, h: 120}, many, 120, 800, 16, 10)
+	rowCounts := map[float64]int{}
+	for i, p := range multiRow {
+		if p.x < rightStart {
+			t.Fatalf("page %d wrapped under cover (x=%v < rightStart=%v)", i, p.x, rightStart)
+		}
+		rowCounts[p.y]++
+		if rowCounts[p.y] > 3 {
+			t.Fatalf("expected at most 3 pages per row, row y=%v got %d", p.y, rowCounts[p.y])
+		}
+	}
+	if multiRow[3].x != rightStart || multiRow[3].y <= 40 {
+		t.Fatalf("expected 4th page to start row 2 at x=%v, got %+v", rightStart, multiRow[3])
 	}
 }

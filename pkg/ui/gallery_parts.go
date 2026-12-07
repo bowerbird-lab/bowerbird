@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"time"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	nsui "github.com/nsgo-dev/nsgo/ui"
@@ -126,10 +127,22 @@ func itemNamePillNode(cx *nsgocore.Scope, itemID, name string, nameFn func() str
 	}
 }
 
-// variantTogglePill renders the clickable stacked-variant count badge used in
-// both gallery list rows (inline) and grid tiles (bottom-right overlay).
-// VariantTogglePill renders a clickable variant count badge.
-func VariantTogglePill(cx *nsgocore.Scope, itemID string, count int, label string, overlay bool, onToggle func()) nsgocore.Node {
+// PagesTogglePillSpec configures the clickable pages/variant count pill.
+type PagesTogglePillSpec struct {
+	TestID            string
+	ItemID            string
+	Count             int
+	Label             string
+	Overlay           bool
+	TopLeft           bool
+	Expanded          bool
+	EnableTransitions bool
+	OnToggle          func()
+}
+
+// PagesTogglePill renders a clickable pages count badge with hover, expanded
+// highlight, and optional transition feedback.
+func PagesTogglePill(cx *nsgocore.Scope, spec PagesTogglePillSpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	st := nsgocore.Style{
 		Direction:    nsgocore.Row,
@@ -139,25 +152,71 @@ func VariantTogglePill(cx *nsgocore.Scope, itemID string, count int, label strin
 		CornerRadius: 4,
 	}
 	fg := colors.OnAccent
-	styleFunc := nsui.Filled(colors.Accent)
-	if overlay {
+	if spec.Overlay {
 		st.Position = nsgocore.Absolute
-		st.Bottom = nsgocore.Pt(6)
-		st.Right = nsgocore.Pt(6)
 		st.CornerRadius = 999
-		fg = colors.Background
-		styleFunc = func() nsgocore.Style { return nsgocore.Style{Background: colors.Text().Faded(0.75)} }
+		st.Padding = nsgocore.Symmetric(3, 7)
+		if spec.TopLeft {
+			st.Top = nsgocore.Pt(6)
+			st.Left = nsgocore.Pt(6)
+		} else {
+			st.Bottom = nsgocore.Pt(6)
+			st.Right = nsgocore.Pt(6)
+		}
+		if !spec.Expanded {
+			fg = colors.Background
+		}
+	}
+	if spec.EnableTransitions {
+		st.Transition = nsgocore.Transition{
+			Duration:   150 * time.Millisecond,
+			Easing:     nsgocore.Curve{X1: 0.22, Y1: 1, X2: 0.36, Y2: 1},
+			Properties: nsgocore.TransitionBackground | nsgocore.TransitionTransform,
+		}
+	}
+	styleFunc := func() nsgocore.Style {
+		if spec.Expanded || !spec.Overlay {
+			return nsgocore.Style{
+				Background: colors.Accent(),
+				Hover: &nsgocore.Style{
+					Background: colors.Accent().Faded(0.88),
+					Transform:  nsgocore.Transform{Scale: 1.04},
+				},
+			}
+		}
+		return nsgocore.Style{
+			Background: colors.Text().Faded(0.78),
+			Hover: &nsgocore.Style{
+				Background: colors.Text().Faded(0.92),
+				Transform:  nsgocore.Transform{Scale: 1.04},
+			},
+		}
+	}
+	testID := spec.TestID
+	if testID == "" {
+		testID = "gallery-variant-toggle-" + spec.ItemID
 	}
 	return nsgocore.View{
-		TestID:    "gallery-variant-toggle-" + itemID,
-		Label:     label,
+		TestID:    testID,
+		Label:     spec.Label,
 		Role:      nsgocore.RoleButton,
-		OnPress:   func(nsgocore.PressEvent) { onToggle() },
+		OnPress:   func(nsgocore.PressEvent) { if spec.OnToggle != nil { spec.OnToggle() } },
 		Style:     st,
 		StyleFunc: styleFunc,
 		Children: []nsgocore.Node{
 			nsui.Icon(icons.Layers, 10, fg),
-			nsui.Text(fmt.Sprintf("%d", count), 10, nsui.Semibold, fg),
+			nsui.Text(fmt.Sprintf("%d", spec.Count), 10, nsui.Semibold, fg),
 		},
 	}
+}
+
+// VariantTogglePill renders a clickable variant count badge.
+func VariantTogglePill(cx *nsgocore.Scope, itemID string, count int, label string, overlay bool, onToggle func()) nsgocore.Node {
+	return PagesTogglePill(cx, PagesTogglePillSpec{
+		ItemID:   itemID,
+		Count:    count,
+		Label:    label,
+		Overlay:  overlay,
+		OnToggle: onToggle,
+	})
 }
