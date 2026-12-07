@@ -101,6 +101,7 @@ type Spec struct {
 	OnActivate         func(id string)
 	OnToggleVariants   func(id string)
 	VariantToggleLabel func(expanded bool) string
+	VariantPagesAt     func(id string) []Item
 	OnDragStart        func(id string)
 	CanDropOnItem      func() bool
 	OnDropOnItem       func(targetID string, uris []string)
