@@ -642,6 +642,23 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 														},
 													},
 													appui.Badge(badgeText, badgeVariant),
+													func() nsgocore.Node {
+														if !p.Enabled || host == nil || host.pluginHost == nil {
+															return nil
+														}
+														pl, ok := host.pluginHost.Get(p.ID)
+														if !ok || len(pl.Manifest.UI.Windows) == 0 {
+															return nil
+														}
+														win := pl.Manifest.UI.Windows[0]
+														btnLabel := win.Title
+														if btnLabel == "" {
+															btnLabel = tr.T("common.openPluginWindow")
+														}
+														return appui.SmallButton(ui.ButtonOutline, "settings-plugin-open-"+p.ID, btnLabel, icons.ExternalLink, func() {
+															_ = host.OpenPluginWindow(p.ID, win.ID, nil)
+														})
+													}(),
 													appui.Switch("", func() bool { return p.Enabled }, func(v bool) {
 														_ = svc.SetPluginEnabled(p.ID, v)
 														if host != nil && host.pluginHost != nil {

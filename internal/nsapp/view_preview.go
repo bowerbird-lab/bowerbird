@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -227,13 +226,8 @@ func buildPreviewItem(host *Host, ws *Workspace, item core.Item, kind string) pr
 }
 
 func buildPluginWebViewConfig(host *Host, pl *plugin.Plugin, item core.Item) *preview.WebViewConfig {
-	parts := strings.Split(strings.TrimPrefix(pl.Manifest.Preview.Entry, "/"), "/")
-	for i := range parts {
-		parts[i] = url.PathEscape(parts[i])
-	}
-	targetURL := "bowerplugin://localhost/" + strings.Join(parts, "/")
 	return &preview.WebViewConfig{
-		URL:       targetURL,
+		URL:       buildPluginEntryURL(pl.Manifest.Preview.Entry),
 		Scheme:    "bowerplugin",
 		PinchZoom: pl.Manifest.SupportsZoom,
 		Incognito: true,

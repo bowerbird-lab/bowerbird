@@ -919,6 +919,27 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		}
 	}
 
+	if pluginActions := host.InspectorPluginActions(*item); len(pluginActions) > 0 {
+		for _, act := range pluginActions {
+			a := act
+			label := a.Title
+			if label == "" {
+				label = tr.T("common.openPluginWindow")
+			}
+			children = append(children, appui.FullWidthButton(
+				ui.ButtonOutline,
+				"inspector-plugin-"+a.PluginID+"-"+a.ActionID,
+				label,
+				icons.ExternalLink,
+				func() {
+					if err := host.OpenPluginWindow(a.PluginID, a.WindowID, item); err != nil {
+						ws.Toast(ui.ToastError, err.Error())
+					}
+				},
+			))
+		}
+	}
+
 	children = append(children,
 		uikit.SectionHeader(cx, tr.T("inspector.url"), nil),
 		appui.Input(appui.InputSpec{
