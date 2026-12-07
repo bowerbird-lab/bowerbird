@@ -981,6 +981,13 @@ func viewContextMenu(ws *Workspace, tr *i18n.Bundle) []desktop.MenuItem {
 			OnSelect: ws.PickAndImportFiles,
 		})
 	}
+	items = append(items, desktop.MenuItem{
+		Label: tr.T("contextMenu.refresh"),
+		OnSelect: func() {
+			ws.RefreshAll()
+			ws.Toast(ui.ToastInfo, uikit.FormatBytes(ws.totalSize.Get()))
+		},
+	})
 	if len(ws.items.Get()) > 0 {
 		items = append(items, desktop.MenuItem{
 			Label:    tr.T("contextMenu.selectAll"),

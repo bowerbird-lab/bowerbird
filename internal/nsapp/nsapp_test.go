@@ -263,20 +263,31 @@ func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
 	}
 	app.Emit("id:header-zoom", "change", defaultRowHeight)
 
+	// Header actions no longer show layout switcher or refresh button.
+	if matches := app.Query("id:header-layout-switcher"); len(matches) != 0 {
+		t.Fatalf("expected header-layout-switcher to be removed, got %d", len(matches))
+	}
+	if matches := app.Query("id:header-refresh-btn"); len(matches) != 0 {
+		t.Fatalf("expected header-refresh-btn to be removed, got %d", len(matches))
+	}
+
 	// Switch layout modes justified -> grid -> list -> justified and verify persistence.
-	app.Press("id:header-layout-grid")
+	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "grid" }) })
+	app.Settle()
 	if got := ws.prefs.Get().LayoutMode; got != "grid" {
 		t.Fatalf("layout mode = %q, want grid", got)
 	}
 	if persisted := LoadPrefs(dataDir); persisted.LayoutMode != "grid" {
 		t.Fatalf("persisted layout mode = %q, want grid", persisted.LayoutMode)
 	}
-	app.Press("id:header-layout-list")
+	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "list" }) })
+	app.Settle()
 	if got := ws.prefs.Get().LayoutMode; got != "list" {
 		t.Fatalf("layout mode = %q, want list", got)
 	}
 	app.Find("id:gallery-item-" + sunsetID)
-	app.Press("id:header-layout-justified")
+	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "justified" }) })
+	app.Settle()
 	if got := ws.prefs.Get().LayoutMode; got != "justified" {
 		t.Fatalf("layout mode = %q, want justified", got)
 	}
@@ -673,11 +684,7 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 	)
 
 	// 1. Verify selection highlights thumbnail border & filename pill ONLY (not outer item box) in grid & list modes,
-	// and unselected rings/pills/inactive header layout buttons stay genuinely borderless / transparent.
-	inactiveLayoutBtn := app.Find("id:header-layout-grid")
-	if inactiveLayoutBtn.Style.BorderWidth != 0 {
-		t.Fatalf("expected inactive layout button borderWidth 0, got %v", inactiveLayoutBtn.Style.BorderWidth)
-	}
+	// and unselected rings/pills stay genuinely borderless / transparent.
 	app.Press("id:gallery-item-" + pngID)
 	outerItem := app.Find("id:gallery-item-" + pngID)
 	if outerItem.Style.BorderWidth != 0 {
@@ -700,7 +707,8 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 		t.Fatalf("expected unselected filename pill background Transparent, got %v", otherLabel.Style.Background)
 	}
 
-	app.Press("id:header-layout-list")
+	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "list" }) })
+	app.Settle()
 	listOuter := app.Find("id:gallery-item-" + pngID)
 	if listOuter.Style.BorderWidth != 0 || (listOuter.Style.Background != 0 && listOuter.Style.Background != nsgocore.Transparent) {
 		t.Fatalf("expected list row outer box unhighlighted, got border=%v bg=%v", listOuter.Style.BorderWidth, listOuter.Style.Background)
@@ -944,8 +952,8 @@ func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
 		}),
 	)
 
-	if v := mainApp.Find("id:header-layout-switcher"); v.Style.Glass != nsgocore.GlassNone {
-		t.Fatalf("initial header-layout-switcher Glass = %v, want GlassNone", v.Style.Glass)
+	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("initial header-search Glass = %v, want GlassNone", v.Style.Glass)
 	}
 	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassNone {
 		t.Fatalf("initial filter-bar Glass = %v, want GlassNone", v.Style.Glass)
@@ -956,8 +964,8 @@ func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
 	})
 	mainApp.Settle()
 
-	if v := mainApp.Find("id:header-layout-switcher"); v.Style.Glass != nsgocore.GlassRegular || !v.Style.GlassInteractive {
-		t.Fatalf("enabled header-layout-switcher Style = %+v, want GlassRegular + GlassInteractive", v.Style)
+	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassRegular {
+		t.Fatalf("enabled header-search Glass = %v, want GlassRegular", v.Style.Glass)
 	}
 	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassRegular {
 		t.Fatalf("enabled filter-bar Glass = %v, want GlassRegular", v.Style.Glass)
@@ -972,8 +980,8 @@ func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
 	})
 	mainApp.Settle()
 
-	if v := mainApp.Find("id:header-layout-switcher"); v.Style.Glass != nsgocore.GlassNone {
-		t.Fatalf("disabled header-layout-switcher Glass = %v, want GlassNone", v.Style.Glass)
+	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("disabled header-search Glass = %v, want GlassNone", v.Style.Glass)
 	}
 	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassNone {
 		t.Fatalf("disabled filter-bar Glass = %v, want GlassNone", v.Style.Glass)
@@ -1884,5 +1892,37 @@ func TestInspectorPanelSlideAnimation(t *testing.T) {
 	app.Advance(panelSlideDuration / 2 + 20*time.Millisecond)
 	if matches := app.Query("id:right-panel"); len(matches) != 0 {
 		t.Fatalf("closed right-panel should be hidden, got %d matches", len(matches))
+	}
+}
+
+func TestGalleryContextMenuIncludesRefresh(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		bindHostTheme(cx, host)
+		ws.Bind(cx)
+		return nsgocore.View{Style: ui.FillRest}
+	}, nsgotest.Size(400, 300))
+	_ = app
+
+	tr := host.Translator()
+	menu := viewContextMenu(ws, tr)
+	wantLabel := tr.T("contextMenu.refresh")
+	found := false
+	for _, item := range menu {
+		if item.Label == wantLabel {
+			found = true
+			if item.OnSelect == nil {
+				t.Fatal("contextMenu.refresh OnSelect is nil")
+			}
+			item.OnSelect()
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected %q in gallery context menu", wantLabel)
 	}
 }

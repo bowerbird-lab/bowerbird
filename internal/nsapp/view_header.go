@@ -1,14 +1,12 @@
 package nsapp
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
-	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -113,9 +111,6 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 						Width:       210,
 						FlexShrink:  nsgocore.Shrink(1),
 					}),
-					ui.Textf(func() string {
-						return fmt.Sprintf("%d", ws.totalCount.Get())
-					}, 12, ui.Regular, colors.Muted),
 					nsgocore.Show{
 						When: func() bool { return strings.TrimSpace(ws.searchQuery.Get()) != "" },
 						Then: func(*nsgocore.Scope) nsgocore.Node {
@@ -133,47 +128,12 @@ func renderHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
 func renderHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
 	return []nsgocore.Node{
 		langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-			layoutSwitcher := segmentedControl(
-				cx,
-				host,
-				ws,
-				"header-layout-switcher",
-				[]appui.SegmentedOption{
-					{Value: "justified", TestID: "header-layout-justified", Label: tr.T("contextMenu.layoutJustified"), Icon: icons.Columns3},
-					{Value: "grid", TestID: "header-layout-grid", Label: tr.T("contextMenu.layoutGrid"), Icon: icons.LayoutGrid},
-					{Value: "list", TestID: "header-layout-list", Label: tr.T("contextMenu.layoutList"), Icon: icons.List},
-				},
-				func() string {
-					if m := ws.prefs.Get().LayoutMode; m != "" {
-						return m
-					}
-					return "justified"
-				},
-				func(mode string) {
-					ws.SavePrefs(func(p *Prefs) { p.LayoutMode = mode })
-				},
-			)
-
-			return nsgocore.View{
-				Style: nsgocore.Style{
-					Direction:  nsgocore.Row,
-					AlignItems: nsgocore.AlignCenter,
-					Gap:        6,
-				},
-				Children: []nsgocore.Node{
-					layoutSwitcher,
-					nsgocore.Show{
-						When: func() bool { return ws.nav.Get() == NavTrash },
-						Then: func(*nsgocore.Scope) nsgocore.Node {
-							return appui.SmallButton(ui.ButtonDanger, "header-empty-trash", tr.T("workspace.emptyTrash"), icons.Trash, func() {
-								ws.emptyTrashAlertOpen.Set(true)
-							})
-						},
-					},
-					appui.GhostIconButton("header-refresh-btn", icons.RefreshCw, tr.T("logs.refresh"), 0, func() {
-						ws.RefreshAll()
-						ws.Toast(ui.ToastInfo, uikit.FormatBytes(ws.totalSize.Get()))
-					}),
+			return nsgocore.Show{
+				When: func() bool { return ws.nav.Get() == NavTrash },
+				Then: func(*nsgocore.Scope) nsgocore.Node {
+					return appui.SmallButton(ui.ButtonDanger, "header-empty-trash", tr.T("workspace.emptyTrash"), icons.Trash, func() {
+						ws.emptyTrashAlertOpen.Set(true)
+					})
 				},
 			}
 		}),
