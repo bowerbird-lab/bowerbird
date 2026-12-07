@@ -203,7 +203,9 @@ func renderPreviewPagesPanel(cx *nsgocore.Scope, ctx PreviewOverlayContext) nsgo
 							Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
 						}
 					} else {
-						thumbContent = appui.MediaPlaceholder(cx, MediaKind(v), "", 24, previewPageThumbHeight, 7)
+						ext := strings.ToUpper(strings.TrimPrefix(v.Extension, "."))
+						mk := MediaKind(v)
+						thumbContent = appui.MediaPlaceholder(cx, mk, ext, 24, previewPageThumbHeight, 7, host.ResolveFileIcon(v.Extension, mk))
 					}
 
 					var topBadge nsgocore.Node

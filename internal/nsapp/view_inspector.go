@@ -552,7 +552,9 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pt(180)},
 		}
 	} else {
-		thumb = appui.MediaPlaceholder(cx, MediaKind(*item), "", 28, 120, 8)
+		ext := strings.ToUpper(strings.TrimPrefix(item.Extension, "."))
+		mk := MediaKind(*item)
+		thumb = appui.MediaPlaceholder(cx, mk, ext, 28, 120, 8, host.ResolveFileIcon(item.Extension, mk))
 	}
 
 	tagNodes := make([]nsgocore.Node, 0, len(item.Tags))

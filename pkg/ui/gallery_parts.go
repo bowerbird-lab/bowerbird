@@ -23,8 +23,16 @@ func MediaKindIcon(kind string) func() *nsgocore.SVG {
 
 // MediaPlaceholder renders the inset fallback box used when an item lacks a
 // raster thumbnail (shared across gallery list rows, grid tiles, and inspector).
-func MediaPlaceholder(cx *nsgocore.Scope, kind, ext string, iconSize nsgocore.Points, height nsgocore.Points, cornerRadius nsgocore.Points) nsgocore.Node {
-	colors := nsui.ColorsOf(cx)
+func MediaPlaceholder(cx *nsgocore.Scope, kind, ext string, iconSize nsgocore.Points, height nsgocore.Points, cornerRadius nsgocore.Points, styleOverride ...FileIconStyle) nsgocore.Node {
+	docSize := iconSize * 2.1
+	if iconSize <= 18 {
+		docSize = iconSize * 1.5
+	}
+	return MediaPlaceholderFunc(cx, kind, ext, func() nsgocore.Points { return docSize }, height, cornerRadius, styleOverride...)
+}
+
+// MediaPlaceholderFunc renders MediaPlaceholder with a reactive file icon size.
+func MediaPlaceholderFunc(cx *nsgocore.Scope, kind, ext string, docSizeFn func() nsgocore.Points, height nsgocore.Points, cornerRadius nsgocore.Points, styleOverride ...FileIconStyle) nsgocore.Node {
 	st := nsgocore.Style{
 		Width:          nsgocore.Pct(100),
 		AlignItems:     nsgocore.AlignCenter,
@@ -38,15 +46,11 @@ func MediaPlaceholder(cx *nsgocore.Scope, kind, ext string, iconSize nsgocore.Po
 	if cornerRadius > 0 {
 		st.CornerRadius = cornerRadius
 	}
-	children := []nsgocore.Node{nsui.Icon(MediaKindIcon(kind), iconSize, colors.Muted)}
-	if ext != "" {
-		st.Gap = 6
-		children = append(children, nsui.Text(ext, 11, nsui.Semibold, colors.Muted))
-	}
 	return nsgocore.View{
-		Style:     st,
-		StyleFunc: nsui.Filled(colors.Inset),
-		Children:  children,
+		Style: st,
+		Children: []nsgocore.Node{
+			FileIconFunc(cx, ext, kind, docSizeFn, styleOverride...),
+		},
 	}
 }
 

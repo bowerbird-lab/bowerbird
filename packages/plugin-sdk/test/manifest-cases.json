@@ -173,5 +173,46 @@
       "preview": { "entry": "view.html" },
       "permissions": { "assets": ["delete"] }
     }
+  },
+  {
+    "name": "valid preview plugin with formatIcons",
+    "valid": true,
+    "manifest": {
+      "id": "example.spreadsheet",
+      "name": "Spreadsheet Preview",
+      "version": "1.0.0",
+      "extensions": ["xlsx", "csv"],
+      "preview": { "entry": "view.html" },
+      "formatIcons": {
+        "xlsx": { "color": "#00A86B", "icon": "layout-grid" },
+        "csv": { "color": "#059669", "icon": "icons/csv.svg" }
+      }
+    }
+  },
+  {
+    "name": "reject formatIcons with invalid hex color",
+    "valid": false,
+    "manifest": {
+      "id": "example.badcolor",
+      "name": "Bad Color",
+      "version": "1.0.0",
+      "preview": { "entry": "view.html" },
+      "formatIcons": {
+        "xlsx": { "color": "green", "icon": "layout-grid" }
+      }
+    }
+  },
+  {
+    "name": "reject formatIcons with path traversal icon",
+    "valid": false,
+    "manifest": {
+      "id": "example.badiconpath",
+      "name": "Bad Icon Path",
+      "version": "1.0.0",
+      "preview": { "entry": "view.html" },
+      "formatIcons": {
+        "xlsx": { "color": "#00A86B", "icon": "../secret.svg" }
+      }
+    }
   }
 ]

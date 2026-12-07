@@ -136,6 +136,9 @@ func renderPreviewStage(
 			ImageLoadFailed: tr.T("preview.imageLoadFailed"),
 		},
 		DecodePixels: decodeRasterPreview(itemExtension(item)),
+		ResolveFileIcon: func(ext, mediaKind string) appui.FileIconStyle {
+			return host.ResolveFileIcon(ext, mediaKind)
+		},
 		OnOpenExternal: func(it preview.Item) {
 			if ws.svc != nil && it.ID != "" {
 				_ = ws.svc.OpenWithDefaultApp(it.ID)

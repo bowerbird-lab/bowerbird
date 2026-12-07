@@ -31,15 +31,23 @@ type PluginManifest struct {
 	Permissions   PluginPermissions   `json:"permissions,omitempty"`
 	UI            PluginUI            `json:"ui,omitempty"`
 	Settings      []PluginSetting     `json:"settings,omitempty"`
-	Hooks         []string            `json:"hooks,omitempty"`
-	Icon          string              `json:"icon,omitempty"`
-	Homepage      string              `json:"homepage,omitempty"`
+	Hooks         []string                    `json:"hooks,omitempty"`
+	Icon          string                      `json:"icon,omitempty"`
+	FormatIcons   map[string]FormatIconConfig `json:"formatIcons,omitempty"`
+	Homepage      string                      `json:"homepage,omitempty"`
 	Repository    string              `json:"repository,omitempty"`
 	License       string              `json:"license,omitempty"`
 	DownloadURL   string              `json:"downloadUrl,omitempty"`
 	Builtin       bool                `json:"builtin,omitempty"`
 	Platforms     []string            `json:"platforms,omitempty"`
 	Extra         map[string]any      `json:"-,"`
+}
+
+// FormatIconConfig configures the file-type fallback icon (color + inner icon)
+// for a format supported by the plugin.
+type FormatIconConfig struct {
+	Color string `json:"color,omitempty"`
+	Icon  string `json:"icon,omitempty"`
 }
 
 // PreviewContribution describes a plugin-provided preview view.
@@ -103,6 +111,26 @@ type PluginSetting struct {
 	Secret      bool                  `json:"secret,omitempty"`
 	Options     []PluginSettingOption `json:"options,omitempty"`
 	OptionsHook string                `json:"optionsHook,omitempty"`
+}
+
+func isValidHexColor(s string) bool {
+	if !strings.HasPrefix(s, "#") {
+		return false
+	}
+	hex := s[1:]
+	switch len(hex) {
+	case 3, 4, 6, 8:
+	default:
+		return false
+	}
+	for i := 0; i < len(hex); i++ {
+		c := hex[i]
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !isHex {
+			return false
+		}
+	}
+	return true
 }
 
 // CleanRelativePluginPath validates that a plugin-relative file path stays inside the plugin directory.
@@ -231,6 +259,33 @@ func ValidatePluginManifest(m *PluginManifest) error {
 		}
 	}
 	m.Extensions = NormalizePluginExtensions(m.Extensions)
+	if len(m.FormatIcons) > 0 {
+		normalizedIcons := make(map[string]FormatIconConfig, len(m.FormatIcons))
+		for rawKey, cfg := range m.FormatIcons {
+			key := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(rawKey), "."))
+			if key == "" {
+				return errors.New("formatIcons key must not be empty")
+			}
+			cfg.Color = strings.TrimSpace(cfg.Color)
+			cfg.Icon = strings.TrimSpace(cfg.Icon)
+			if cfg.Color != "" && !isValidHexColor(cfg.Color) {
+				return fmt.Errorf("invalid formatIcons color %q for %q", cfg.Color, rawKey)
+			}
+			if cfg.Icon != "" {
+				if strings.Contains(cfg.Icon, "/") || strings.Contains(cfg.Icon, "\\") || strings.HasSuffix(strings.ToLower(cfg.Icon), ".svg") {
+					cleanIcon, err := CleanRelativePluginPath(cfg.Icon)
+					if err != nil {
+						return fmt.Errorf("formatIcons icon path must stay inside plugin directory: %q", cfg.Icon)
+					}
+					cfg.Icon = cleanIcon
+				} else if strings.Contains(cfg.Icon, "..") {
+					return fmt.Errorf("invalid formatIcons icon name %q", cfg.Icon)
+				}
+			}
+			normalizedIcons[key] = cfg
+		}
+		m.FormatIcons = normalizedIcons
+	}
 	allowedHooks := map[string]bool{"resolveUrl": true, "inspect": true, "actions": true, "runAction": true, "thumbnail": true, "settingOptions": true}
 	seenHooks := map[string]bool{}
 	normalizedHooks := make([]string, 0, len(m.Hooks))

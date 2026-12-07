@@ -3,6 +3,7 @@ package nsapp
 import (
 	"fmt"
 	"log"
+	"mime"
 	"net/url"
 	"os"
 	"os/exec"
@@ -21,6 +22,9 @@ import (
 	"bowerbird/pkg/connect"
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/mobile"
+	appui "bowerbird/pkg/ui"
+
+	"github.com/owocc/bowerbird/shared/icons"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -69,6 +73,8 @@ type Host struct {
 	prefsCache       Prefs
 	prefsSaveTimer   *time.Timer
 	prefsSavePending bool
+	pluginSVGMu      sync.RWMutex
+	pluginSVGCache   map[string]*nsgocore.SVG
 }
 
 // NewHost builds the production desktop core.Host attached to the NSGo app scope.
@@ -159,6 +165,74 @@ func (h *Host) MatchPreviewWebView(item core.Item) *plugin.Plugin {
 		return nil
 	}
 	return pl
+}
+
+// ResolveFileIcon resolves the FileIconStyle for a file extension and media kind,
+// checking enabled plugin formatIcons overrides before falling back to defaults.
+func (h *Host) ResolveFileIcon(ext, mediaKind string) appui.FileIconStyle {
+	style := appui.DefaultFileIconStyle(ext, mediaKind)
+	if h == nil || h.pluginHost == nil {
+		return style
+	}
+	normExt := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))
+	mimeType := ""
+	if normExt != "" {
+		mimeType = mime.TypeByExtension("." + normExt)
+	}
+	cfg, pluginDir, ok := h.pluginHost.MatchFormatIcon(normExt, mimeType)
+	if !ok {
+		return style
+	}
+	if cfg.Color != "" {
+		if parsed, err := nsgocore.ParseColor(cfg.Color); err == nil {
+			style.Color = parsed
+		}
+	}
+	if cfg.Icon != "" {
+		if strings.HasSuffix(strings.ToLower(cfg.Icon), ".svg") || strings.Contains(cfg.Icon, "/") {
+			if svg := h.loadPluginSVG(pluginDir, cfg.Icon); svg != nil {
+				style.Icon = func() *nsgocore.SVG { return svg }
+			}
+		} else if svg := icons.Load(cfg.Icon); svg != nil {
+			style.Icon = func() *nsgocore.SVG { return svg }
+		}
+	}
+	return style
+}
+
+func (h *Host) loadPluginSVG(pluginDir, relPath string) *nsgocore.SVG {
+	if h == nil || pluginDir == "" || relPath == "" {
+		return nil
+	}
+	cleanRel, err := core.CleanRelativePluginPath(relPath)
+	if err != nil {
+		return nil
+	}
+	fullPath := filepath.Join(pluginDir, filepath.FromSlash(cleanRel))
+	h.pluginSVGMu.RLock()
+	if h.pluginSVGCache != nil {
+		if cached, ok := h.pluginSVGCache[fullPath]; ok {
+			h.pluginSVGMu.RUnlock()
+			return cached
+		}
+	}
+	h.pluginSVGMu.RUnlock()
+
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		return nil
+	}
+	parsed, err := nsgocore.ParseSVG(data)
+	if err != nil {
+		return nil
+	}
+	h.pluginSVGMu.Lock()
+	if h.pluginSVGCache == nil {
+		h.pluginSVGCache = map[string]*nsgocore.SVG{}
+	}
+	h.pluginSVGCache[fullPath] = parsed
+	h.pluginSVGMu.Unlock()
+	return parsed
 }
 
 func newHostBase(mgr *core.LibraryManager, svc *core.Service, userDataDir string, assets HostAssets, syncLoad bool) *Host {
