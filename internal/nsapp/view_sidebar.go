@@ -775,9 +775,10 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 						})
 					}
 
-					var trailing nsgocore.Node
+					var countFn func() int
 					if folder.ItemCount > 0 {
-						trailing = ui.Text(fmt.Sprintf("%d", folder.ItemCount), 11, ui.Regular, colors.Faint)
+						count := folder.ItemCount
+						countFn = func() int { return count }
 					}
 
 					reorderIndicator := nsgocore.View{
@@ -855,13 +856,14 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 						Children: []nsgocore.Node{
 							disclosure,
 							appui.SidebarItemButton(
+								cx,
 								"nav-folder-"+folder.ID,
 								strings.TrimSpace(folder.Name),
 								icons.Folder,
 								func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() == folder.ID },
+								countFn,
 								func() { ws.Navigate(NavFolder, folder.ID) },
 							),
-							trailing,
 							reorderIndicator,
 						},
 					})

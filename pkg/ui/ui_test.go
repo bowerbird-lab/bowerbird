@@ -184,3 +184,58 @@ func TestSlider_MacOSNativeAndFallback(t *testing.T) {
 		t.Fatalf("unexpected fallback slider hierarchy (expected no step marks): %+v", fallbackView.Children)
 	}
 }
+
+func TestSidebarItemButton_CountInsideBackgroundAndHoverSelected(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var selectedNav *nsgocore.Signal[string]
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		selectedNav = nsgocore.NewSignal(cx, "all")
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(220), Padding: nsgocore.All(8), Gap: 4},
+			Children: []nsgocore.Node{
+				SidebarNavButton(cx, "nav-all", "All", icons.LayoutGrid,
+					func() bool { return selectedNav.Get() == "all" },
+					func() int { return 42 },
+					func() { selectedNav.Set("all") },
+				),
+				SidebarNavButton(cx, "nav-recent", "Recent", icons.Clock,
+					func() bool { return selectedNav.Get() == "recent" },
+					func() int { return 7 },
+					func() { selectedNav.Set("recent") },
+				),
+			},
+		}
+	}, nsgotest.Size(400, 300))
+
+	navAll := app.Find("id:nav-all")
+	if navAll.Style.Background == nsgocore.Transparent || navAll.Style.Background == 0 {
+		t.Fatalf("expected selected nav-all to have non-transparent background, got %+v", navAll.Style.Background)
+	}
+	countAll := app.Find("42")
+	allBounds := navAll.Bounds()
+	countAllBounds := countAll.Bounds()
+	if countAllBounds.Origin.X < allBounds.Origin.X ||
+		countAllBounds.Origin.X+countAllBounds.Size.Width > allBounds.Origin.X+allBounds.Size.Width ||
+		countAllBounds.Origin.Y < allBounds.Origin.Y ||
+		countAllBounds.Origin.Y+countAllBounds.Size.Height > allBounds.Origin.Y+allBounds.Size.Height {
+		t.Fatalf("expected count 42 bounds %+v to be inside nav-all bounds %+v", countAllBounds, allBounds)
+	}
+
+	navRecentRest := app.Find("id:nav-recent")
+	if navRecentRest.Style.Background != 0 && navRecentRest.Style.Background != nsgocore.Transparent {
+		t.Fatalf("expected unselected resting nav-recent to have transparent background, got %+v", navRecentRest.Style.Background)
+	}
+	app.Hover("id:nav-recent")
+	navRecentHover := app.Find("id:nav-recent")
+	if navRecentHover.Style.Background == nsgocore.Transparent || navRecentHover.Style.Background == 0 {
+		t.Fatalf("expected hovered nav-recent to have non-transparent background, got %+v", navRecentHover.Style.Background)
+	}
+	countRecent := app.Find("7")
+	recentBounds := navRecentHover.Bounds()
+	countRecentBounds := countRecent.Bounds()
+	if countRecentBounds.Origin.X < recentBounds.Origin.X ||
+		countRecentBounds.Origin.X+countRecentBounds.Size.Width > recentBounds.Origin.X+recentBounds.Size.Width {
+		t.Fatalf("expected count 7 bounds %+v to be inside nav-recent bounds %+v", countRecentBounds, recentBounds)
+	}
+}
