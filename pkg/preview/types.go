@@ -8,6 +8,8 @@ package preview
 import (
 	"image"
 
+	appui "bowerbird/pkg/ui"
+
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
 
@@ -271,16 +273,17 @@ type PixelDecoder func(path string) (rgba *image.RGBA, natW, natH int, err error
 
 // Spec configures the center-stage preview component.
 type Spec struct {
-	TestID         string
-	Controller     *Controller
-	Options        Options
-	Item           Item
-	Labels         Labels
-	DecodePixels   PixelDecoder
-	MaxDocBytes    int64
-	OnOpenExternal func(item Item)
-	PostUI         func(fn func())
-	SyncMode       bool
+	TestID          string
+	Controller      *Controller
+	Options         Options
+	Item            Item
+	Labels          Labels
+	DecodePixels    PixelDecoder
+	MaxDocBytes     int64
+	ResolveFileIcon appui.FileIconResolver
+	OnOpenExternal  func(item Item)
+	PostUI          func(fn func())
+	SyncMode        bool
 
 	// OverlayLayers renders optional sibling layers (such as multi-layer canvases,
 	// annotations, or crop guides) above the preview content inside the same stage.

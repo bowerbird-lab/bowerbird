@@ -2,7 +2,9 @@ package gallery
 
 import (
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	appui "bowerbird/pkg/ui"
 
@@ -66,6 +68,7 @@ func renderVirtualSlot(
 	}
 
 	dropOver := nsgocore.NewSignal(cx, false)
+	hovered := nsgocore.NewSignal(cx, false)
 	var dragStarted bool
 
 	tileContent := func(cx *nsgocore.Scope) nsgocore.Node {
@@ -77,12 +80,27 @@ func renderVirtualSlot(
 			},
 			StyleFunc: func() nsgocore.Style {
 				s := slotFn()
+				bg := colors.Surface()
+				if imgPathMemo.Get() == "" {
+					if hovered.Get() {
+						bg = colors.Surface()
+					} else {
+						bg = nsgocore.Transparent
+					}
+				}
 				return nsgocore.Style{
 					Width:      nsgocore.Pt(nsgocore.Points(s.w)),
 					Height:     nsgocore.Pt(nsgocore.Points(s.h)),
-					Background: colors.Surface(),
+					Background: bg,
+					Transition: nsgocore.Transition{
+						Duration:   160 * time.Millisecond,
+						Easing:     nsgocore.EaseOut,
+						Properties: nsgocore.TransitionBackground,
+					},
 				}
 			},
+			OnMouseEnter: func(nsgocore.MouseEvent) { hovered.Set(true) },
+			OnMouseLeave: func(nsgocore.MouseEvent) { hovered.Set(false) },
 			Children: []nsgocore.Node{
 				nsgocore.Show{
 					When: func() bool { return imgPathMemo.Get() != "" },
@@ -95,7 +113,14 @@ func renderVirtualSlot(
 					},
 					Else: func(cx *nsgocore.Scope) nsgocore.Node {
 						it := itemMemo.Get()
-						return appui.MediaPlaceholder(cx, it.MediaKind, strings.ToUpper(strings.TrimPrefix(it.Extension, ".")), 28, 0, 0)
+						var styleOverride []appui.FileIconStyle
+						if spec.ResolveFileIcon != nil {
+							styleOverride = []appui.FileIconStyle{spec.ResolveFileIcon(it.Extension, it.MediaKind)}
+						}
+						return appui.MediaPlaceholderFunc(cx, it.MediaKind, strings.ToUpper(strings.TrimPrefix(it.Extension, ".")), func() nsgocore.Points {
+							s := slotFn()
+							return nsgocore.Points(max(36.0, math.Round(float64(min(s.w, s.h))*0.44)))
+						}, 0, 0, styleOverride...)
 					},
 				},
 				nsgocore.Show{
@@ -198,10 +223,14 @@ func renderVirtualSlot(
 			},
 			StyleFunc: func() nsgocore.Style {
 				ts := nsgocore.Points(max(float64(slotFn().fullH)-10, 24))
+				bg := colors.Surface()
+				if imgPathMemo.Get() == "" {
+					bg = nsgocore.Transparent
+				}
 				return nsgocore.Style{
 					Width:      nsgocore.Pt(ts),
 					Height:     nsgocore.Pt(ts),
-					Background: colors.Surface(),
+					Background: bg,
 				}
 			},
 			Children: []nsgocore.Node{
@@ -215,7 +244,15 @@ func renderVirtualSlot(
 						}
 					},
 					Else: func(cx *nsgocore.Scope) nsgocore.Node {
-						return appui.MediaPlaceholder(cx, itemMemo.Get().MediaKind, "", 16, 0, 0)
+						it := itemMemo.Get()
+						var styleOverride []appui.FileIconStyle
+						if spec.ResolveFileIcon != nil {
+							styleOverride = []appui.FileIconStyle{spec.ResolveFileIcon(it.Extension, it.MediaKind)}
+						}
+						return appui.MediaPlaceholderFunc(cx, it.MediaKind, strings.ToUpper(strings.TrimPrefix(it.Extension, ".")), func() nsgocore.Points {
+							ts := max(float64(slotFn().fullH)-10, 24)
+							return nsgocore.Points(max(24.0, math.Round(ts*0.78)))
+						}, 0, 0, styleOverride...)
 					},
 				},
 				appui.SelectionRingOverlay(cx, itemID, 6, selMemo.Get, nil),

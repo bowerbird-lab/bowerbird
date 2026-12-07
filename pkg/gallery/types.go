@@ -5,6 +5,8 @@
 package gallery
 
 import (
+	appui "bowerbird/pkg/ui"
+
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
 
@@ -88,6 +90,7 @@ type Spec struct {
 	DimsAt          func(index int) (width, height int)
 	ItemAt          func(index int, expectedID string) Item
 	ImagePathAt     func(index int) string
+	ResolveFileIcon appui.FileIconResolver
 	OnPrefetchRange func(endIndex int)
 
 	// Selection & marquee

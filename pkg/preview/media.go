@@ -64,7 +64,7 @@ func RenderContent(cx *nsgocore.Scope, rawSpec Spec, ctrl *Controller) nsgocore.
 	case KindDocument:
 		return renderDocumentPreview(cx, spec, vp, item)
 	default:
-		return wrapCenteredStage(vp, renderFallbackState(cx, spec, item, item.Detail))
+		return wrapCenteredStage(vp, renderFallbackState(cx, spec, item, item.Detail, vp))
 	}
 }
 
@@ -108,17 +108,81 @@ func wrapCenteredStage(vp func() ViewportState, child nsgocore.Node) nsgocore.No
 	}
 }
 
-func renderFallbackState(cx *nsgocore.Scope, spec Spec, item Item, detail string) nsgocore.Node {
+func renderFallbackState(cx *nsgocore.Scope, spec Spec, item Item, detail string, vp func() ViewportState) nsgocore.Node {
 	ext := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(item.Extension), "."))
 	sub := detail
 	if sub == "" {
-		sub = fmt.Sprintf("%s · %s", ext, uikit.FormatBytes(item.Size))
+		if ext != "" {
+			sub = fmt.Sprintf("%s · %s", ext, uikit.FormatBytes(item.Size))
+		} else {
+			sub = uikit.FormatBytes(item.Size)
+		}
 	}
 	var onOpen func()
 	if spec.OnOpenExternal != nil {
 		onOpen = func() { spec.OnOpenExternal(item) }
 	}
-	return uikit.EmptyState(cx, icons.FileText, item.Name, sub, spec.Labels.OpenWithDefault, onOpen, "preview-file-fallback")
+	colors := ui.ColorsOf(cx)
+	var styleOverride []appui.FileIconStyle
+	if spec.ResolveFileIcon != nil {
+		styleOverride = []appui.FileIconStyle{spec.ResolveFileIcon(item.Extension, string(item.Kind))}
+	}
+	sizeFn := func() nsgocore.Points {
+		if vp == nil {
+			return 84
+		}
+		st := vp()
+		dim := math.Min(st.StageWidth, st.StageHeight)
+		if dim <= 0 {
+			return 84
+		}
+		sz := math.Round(dim * 0.22)
+		if sz < 72 {
+			sz = 72
+		} else if sz > 160 {
+			sz = 160
+		}
+		return nsgocore.Points(sz)
+	}
+	children := []nsgocore.Node{
+		appui.FileIconFunc(cx, item.Extension, string(item.Kind), sizeFn, styleOverride...),
+	}
+	if item.Name != "" {
+		children = append(children, ui.Text(item.Name, 15, ui.Semibold, colors.Text))
+	}
+	if sub != "" {
+		children = append(children, nsgocore.Text{
+			Content: sub,
+			Style: nsgocore.Style{
+				FontSize:   13,
+				LineHeight: 18,
+				TextAlign:  nsgocore.TextAlignCenter,
+				MaxWidth:   nsgocore.Pt(340),
+			},
+			StyleFunc: ui.Colored(colors.Muted),
+		})
+	}
+	if spec.Labels.OpenWithDefault != "" && onOpen != nil {
+		children = append(children, ui.Button{
+			TestID:  "preview-file-fallback-action",
+			Text:    spec.Labels.OpenWithDefault,
+			Variant: ui.ButtonPrimary,
+			OnPress: onOpen,
+			Style:   nsgocore.Style{Margin: nsgocore.Edges{Top: 6}},
+		})
+	}
+	return nsgocore.View{
+		TestID: "preview-file-fallback",
+		Style: nsgocore.Style{
+			Width:          nsgocore.Pct(100),
+			Height:         nsgocore.Pct(100),
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+			Gap:            10,
+			Padding:        nsgocore.All(24),
+		},
+		Children: children,
+	}
 }
 
 func renderViewportImage(
@@ -177,12 +241,12 @@ func renderImagePreview(cx *nsgocore.Scope, spec Spec, ctrl *Controller, item It
 	thumbPath := item.ThumbPath
 
 	if primaryPath == "" {
-		return wrapCenteredStage(ctrl.State, renderFallbackState(cx, spec, item, spec.Labels.ImageLoadFailed))
+		return wrapCenteredStage(ctrl.State, renderFallbackState(cx, spec, item, spec.Labels.ImageLoadFailed, ctrl.State))
 	}
 
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		if msg := loadErr.Get(); msg != "" {
-			return wrapCenteredStage(ctrl.State, renderFallbackState(cx, spec, item, msg))
+			return wrapCenteredStage(ctrl.State, renderFallbackState(cx, spec, item, msg, ctrl.State))
 		}
 		return renderViewportImage(
 			ctrl,
@@ -282,7 +346,7 @@ func renderRasterPreview(cx *nsgocore.Scope, spec Spec, ctrl *Controller, item I
 			})
 		}
 		if msg := errSig.Get(); msg != "" {
-			return wrapCenteredStage(ctrl.State, renderFallbackState(cx, spec, item, msg))
+			return wrapCenteredStage(ctrl.State, renderFallbackState(cx, spec, item, msg, ctrl.State))
 		}
 		return renderViewportImage(
 			ctrl,
@@ -360,7 +424,7 @@ func renderDocumentPreview(cx *nsgocore.Scope, spec Spec, vp func() ViewportStat
 			return wrapCenteredStage(vp, ui.Spinner{Size: 28})
 		}
 		if msg := errSig.Get(); msg != "" {
-			return wrapCenteredStage(vp, renderFallbackState(cx, spec, item, msg))
+			return wrapCenteredStage(vp, renderFallbackState(cx, spec, item, msg, vp))
 		}
 		return ui.ScrollView{
 			TestID: "preview-document",

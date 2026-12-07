@@ -182,6 +182,9 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		ItemAt: func(idx int, expectedID string) gallery.Item {
 			return toGalleryItem(ws, ws.ItemByIndexOrID(idx, expectedID))
 		},
+		ResolveFileIcon: func(ext, mediaKind string) appui.FileIconStyle {
+			return host.ResolveFileIcon(ext, mediaKind)
+		},
 		ImagePathAt: func(idx int) string {
 			items := ws.items.Get()
 			if idx >= 0 && idx < len(items) {
@@ -349,7 +352,8 @@ func renderFolderPreviewTile(cx *nsgocore.Scope, ws *Workspace, item core.Item, 
 			Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
 		}
 	}
-	return appui.MediaPlaceholder(cx, MediaKind(item), "", fallbackIconSize, 0, 0)
+	ext := strings.ToUpper(strings.TrimPrefix(item.Extension, "."))
+	return appui.MediaPlaceholder(cx, MediaKind(item), ext, fallbackIconSize, 0, 0, ws.host.ResolveFileIcon(item.Extension, MediaKind(item)))
 }
 
 func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {

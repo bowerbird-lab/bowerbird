@@ -1,4 +1,5 @@
 import type {
+  FormatIconConfig,
   NativeRenderer,
   PluginHookName,
   PluginKind,
@@ -199,6 +200,39 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
   if (m.settings !== undefined && !Array.isArray(m.settings)) {
     errors.push("If specified, 'settings' must be an array");
   }
+  if (m.formatIcons !== undefined) {
+    if (!m.formatIcons || typeof m.formatIcons !== "object" || Array.isArray(m.formatIcons)) {
+      errors.push("If specified, 'formatIcons' must be an object map");
+    } else {
+      for (const [rawKey, rawCfg] of Object.entries(m.formatIcons as Record<string, unknown>)) {
+        const key = rawKey.trim().replace(/^\./, "").toLowerCase();
+        if (!key) {
+          errors.push("formatIcons keys must not be empty");
+          continue;
+        }
+        if (!rawCfg || typeof rawCfg !== "object" || Array.isArray(rawCfg)) {
+          errors.push(`Invalid formatIcons entry for '${rawKey}'`);
+          continue;
+        }
+        const cfg = rawCfg as Record<string, unknown>;
+        if (cfg.color !== undefined) {
+          if (typeof cfg.color !== "string" || !/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(cfg.color.trim())) {
+            errors.push(`Invalid formatIcons color for '${rawKey}'`);
+          }
+        }
+        if (cfg.icon !== undefined) {
+          if (typeof cfg.icon !== "string" || !cfg.icon.trim()) {
+            errors.push(`Invalid formatIcons icon for '${rawKey}'`);
+          } else {
+            const iconVal = cfg.icon.trim();
+            if (iconVal.startsWith("/") || iconVal.includes("\\") || iconVal === ".." || iconVal.startsWith("../") || iconVal.includes("/../") || iconVal.includes("..")) {
+              errors.push(`formatIcons icon path must stay inside its directory: '${iconVal}'`);
+            }
+          }
+        }
+      }
+    }
+  }
 
   return { valid: errors.length === 0, errors };
 }
@@ -236,6 +270,18 @@ export function normalizePluginManifest(manifest: PluginManifest): PluginManifes
     settings: (manifest.settings ?? []) as PluginSetting[],
     hooks: normalizeList(manifest.hooks) as PluginHookName[],
   };
+  if (manifest.formatIcons) {
+    const formatIcons: Record<string, FormatIconConfig> = {};
+    for (const [rawKey, cfg] of Object.entries(manifest.formatIcons)) {
+      const key = rawKey.trim().replace(/^\./, "").toLowerCase();
+      if (!key) continue;
+      formatIcons[key] = {
+        ...(cfg.color ? { color: cfg.color.trim() } : {}),
+        ...(cfg.icon ? { icon: cfg.icon.trim() } : {}),
+      };
+    }
+    normalized.formatIcons = formatIcons;
+  }
   if (!normalized.main && (normalized.native || preview?.entry || normalized.ui?.windows?.length || normalized.ui?.panels?.length)) {
     delete normalized.main;
   } else if (!normalized.main) {

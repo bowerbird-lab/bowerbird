@@ -249,7 +249,12 @@ func renderOverlayCoverCard(
 			Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
 		}
 	} else {
-		thumbInner = appui.MediaPlaceholder(cx, cover.MediaKind, strings.ToUpper(strings.TrimPrefix(cover.Extension, ".")), 28, 0, 0)
+		var styleOverride []appui.FileIconStyle
+		if spec.ResolveFileIcon != nil {
+			styleOverride = []appui.FileIconStyle{spec.ResolveFileIcon(cover.Extension, cover.MediaKind)}
+		}
+		docSize := nsgocore.Points(max(36.0, min(slot.w, slot.h)*0.44))
+		thumbInner = appui.MediaPlaceholderFunc(cx, cover.MediaKind, strings.ToUpper(strings.TrimPrefix(cover.Extension, ".")), func() nsgocore.Points { return docSize }, 0, 0, styleOverride...)
 	}
 	label := ""
 	if spec.VariantToggleLabel != nil {
@@ -260,6 +265,10 @@ func renderOverlayCoverCard(
 		TestID: "gallery-pages-cover-" + cover.ID,
 		Label:  cover.Name,
 		StyleFunc: func() nsgocore.Style {
+			bg := colors.Surface()
+			if cover.ImagePath == "" {
+				bg = nsgocore.Transparent
+			}
 			return nsgocore.Style{
 				Position:     nsgocore.Absolute,
 				Left:         nsgocore.Pt(nsgocore.Points(slot.x)),
@@ -268,7 +277,7 @@ func renderOverlayCoverCard(
 				Height:       nsgocore.Pt(nsgocore.Points(slot.h)),
 				CornerRadius: 8,
 				Overflow:     nsgocore.Hidden,
-				Background:   colors.Surface(),
+				Background:   bg,
 			}
 		},
 		OnPress: func(ev nsgocore.PressEvent) {
@@ -327,7 +336,12 @@ func renderFanPageCard(
 			Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
 		}
 	} else {
-		thumbInner = appui.MediaPlaceholder(cx, page.MediaKind, strings.ToUpper(strings.TrimPrefix(page.Extension, ".")), 24, 0, 0)
+		var styleOverride []appui.FileIconStyle
+		if spec.ResolveFileIcon != nil {
+			styleOverride = []appui.FileIconStyle{spec.ResolveFileIcon(page.Extension, page.MediaKind)}
+		}
+		docSize := nsgocore.Points(max(32.0, min(pos.w, pos.h)*0.44))
+		thumbInner = appui.MediaPlaceholderFunc(cx, page.MediaKind, strings.ToUpper(strings.TrimPrefix(page.Extension, ".")), func() nsgocore.Points { return docSize }, 0, 0, styleOverride...)
 	}
 
 	startDX := float64(coverSlot.x) - pos.x
@@ -347,8 +361,12 @@ func renderFanPageCard(
 			Overflow:     nsgocore.Hidden,
 		},
 		StyleFunc: func() nsgocore.Style {
+			bg := colors.Surface()
+			if page.ImagePath == "" {
+				bg = nsgocore.Transparent
+			}
 			st := nsgocore.Style{
-				Background: colors.Surface(),
+				Background: bg,
 				Hover: &nsgocore.Style{
 					Transform: nsgocore.Transform{Scale: 1.04, TranslateY: -3},
 				},
