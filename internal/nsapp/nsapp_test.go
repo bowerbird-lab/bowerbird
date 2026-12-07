@@ -1417,7 +1417,7 @@ func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
 	)
 
-	// Switch to sand-light where Background (#f7f3eb) differs clearly from sidebar Chrome (#e8e0d2).
+	// Switch to sand-light where Background (#f7f3eb) differs clearly from sidebar Chrome (#ece5d8).
 	app.Post(func() {
 		host.UpdatePrefs(func(p *Prefs) {
 			p.LightTheme = "sand-light"
@@ -1465,6 +1465,20 @@ func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 		if got != 0 {
 			t.Fatalf("vibrancy fade child %d EdgeColor = %#08x, want 0 (transparent)", idx, uint32(got))
 		}
+	}
+
+	// Switch to dark mode (default-dark) with vibrancy off: sidebar chrome uses #252526.
+	app.SetEnvironment(nsgocore.Environment{
+		OS:    nsgocore.OSMacOS,
+		Idiom: nsgocore.IdiomDesktop,
+	})
+	app.Post(func() {
+		_ = svc.SetTheme(core.ThemeDark)
+		host.ApplyVibrancy(false)
+	})
+	app.Settle()
+	if got := app.Find("id:workspace-shell").Style.Background; uint32(got) != uint32(nsgocore.RGB(0x252526)) {
+		t.Fatalf("default-dark opaque sidebar chrome = %#08x, want %#08x", uint32(got), uint32(nsgocore.RGB(0x252526)))
 	}
 }
 
