@@ -884,7 +884,8 @@
     "libraryName": "Library name",
     "libraryNameRequired": "Enter a library name",
     "openHint": "Open an existing .library folder.",
-    "openTitle": "Open an existing library"
+    "openTitle": "Open an existing library",
+    "pairComputer": "Pair with computer"
   },
   "sidebar": {
     "all": "All",

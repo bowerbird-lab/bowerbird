@@ -50,28 +50,70 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 				}))
 			}
 
+			isMobile := host != nil && host.IsMobile()
+			openLib := func() {
+				cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.openTitle")}, func(dirs []nsgocore.Directory, err error) {
+					if err != nil || len(dirs) == 0 || dirs[0].Path == "" {
+						return
+					}
+					if _, openErr := ws.svc.OpenLibrary(dirs[0].Path); openErr != nil {
+						ws.Toast(ui.ToastError, openErr.Error())
+						return
+					}
+					ws.RefreshAll()
+				})
+			}
+
+			var actionsNode nsgocore.Node
+			if isMobile {
+				actionsNode = nsgocore.View{
+					Style: nsgocore.Style{Direction: nsgocore.Column, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
+					Children: []nsgocore.Node{
+						appui.Button(appui.ButtonSpec{
+							TestID:    "setup-create-btn",
+							Text:      tr.T("setup.createTitle"),
+							Icon:      icons.Plus,
+							Variant:   ui.ButtonPrimary,
+							FullWidth: true,
+							OnPress:   func() { ws.createLibOpen.Set(true) },
+						}),
+						appui.Button(appui.ButtonSpec{
+							TestID:    "setup-open-btn",
+							Text:      tr.T("setup.openTitle"),
+							Icon:      icons.FolderOpen,
+							Variant:   ui.ButtonOutline,
+							FullWidth: true,
+							OnPress:   openLib,
+						}),
+						appui.Button(appui.ButtonSpec{
+							TestID:    "setup-pair-btn",
+							Text:      tr.T("setup.pairComputer"),
+							Icon:      icons.Monitor,
+							Variant:   ui.ButtonSecondary,
+							FullWidth: true,
+							OnPress: func() {
+								if ws.peersOpen != nil {
+									ws.peersOpen.Set(true)
+								}
+							},
+						}),
+					},
+				}
+			} else {
+				actionsNode = nsgocore.View{
+					Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
+					Children: []nsgocore.Node{
+						appui.PrimaryButton("setup-create-btn", tr.T("setup.createTitle"), icons.Plus, func() { ws.createLibOpen.Set(true) }),
+						appui.OutlineButton("setup-open-btn", tr.T("setup.openTitle"), icons.FolderOpen, openLib),
+					},
+				}
+			}
+
 			cardChildren := []nsgocore.Node{
 				ui.Text("Bowerbird", 22, ui.Bold, colors.Text),
 				ui.Text(tr.T("setup.title"), 15, ui.Semibold, colors.Text),
 				ui.Text(tr.T("setup.subtitle"), 13, ui.Regular, colors.Muted),
-				nsgocore.View{
-					Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
-					Children: []nsgocore.Node{
-						appui.PrimaryButton("setup-create-btn", tr.T("setup.createTitle"), icons.Plus, func() { ws.createLibOpen.Set(true) }),
-						appui.OutlineButton("setup-open-btn", tr.T("setup.openTitle"), icons.FolderOpen, func() {
-							cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.openTitle")}, func(dirs []nsgocore.Directory, err error) {
-								if err != nil || len(dirs) == 0 || dirs[0].Path == "" {
-									return
-								}
-								if _, openErr := ws.svc.OpenLibrary(dirs[0].Path); openErr != nil {
-									ws.Toast(ui.ToastError, openErr.Error())
-									return
-								}
-								ws.RefreshAll()
-							})
-						}),
-					},
-				},
+				actionsNode,
 			}
 			if len(recentNodes) > 0 {
 				cardChildren = append(cardChildren,
@@ -619,6 +661,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						},
 					},
 				},
+				renderMobileSettingsCategory(cx, host, ws, tr),
 				{
 					ID:    "data",
 					Title: tr.T("settings.nav.data"),
