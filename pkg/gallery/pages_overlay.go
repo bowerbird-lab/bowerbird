@@ -2,9 +2,9 @@ package gallery
 
 import (
 	"math"
-	"strings"
 	"time"
 
+	"bowerbird/pkg/thumb"
 	appui "bowerbird/pkg/ui"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -241,21 +241,13 @@ func renderOverlayCoverCard(
 	selFn := func() bool {
 		return spec.IsSelected != nil && spec.IsSelected(cover.ID)
 	}
-	var thumbInner nsgocore.Node
-	if cover.ImagePath != "" {
-		thumbInner = nsgocore.Image{
-			Source:     nsgocore.Src(cover.ImagePath),
-			ResizeMode: nsgocore.Cover,
-			Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
-		}
-	} else {
-		var styleOverride []appui.FileIconStyle
-		if spec.ResolveFileIcon != nil {
-			styleOverride = []appui.FileIconStyle{spec.ResolveFileIcon(cover.Extension, cover.MediaKind)}
-		}
-		docSize := nsgocore.Points(max(36.0, min(slot.w, slot.h)*0.44))
-		thumbInner = appui.MediaPlaceholderFunc(cx, cover.MediaKind, strings.ToUpper(strings.TrimPrefix(cover.Extension, ".")), func() nsgocore.Points { return docSize }, 0, 0, styleOverride...)
-	}
+	thumbInner := thumb.Render(cx, thumb.Spec{
+		ImagePath:       cover.ImagePath,
+		Ext:             cover.Extension,
+		MediaKind:       cover.MediaKind,
+		DocSize:         nsgocore.Points(max(36.0, min(slot.w, slot.h)*0.44)),
+		ResolveFileIcon: spec.ResolveFileIcon,
+	})
 	label := ""
 	if spec.VariantToggleLabel != nil {
 		label = spec.VariantToggleLabel(true)
@@ -328,21 +320,13 @@ func renderFanPageCard(
 		return spec.IsSelected != nil && spec.IsSelected(pageID)
 	}
 
-	var thumbInner nsgocore.Node
-	if page.ImagePath != "" {
-		thumbInner = nsgocore.Image{
-			Source:     nsgocore.Src(page.ImagePath),
-			ResizeMode: nsgocore.Cover,
-			Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
-		}
-	} else {
-		var styleOverride []appui.FileIconStyle
-		if spec.ResolveFileIcon != nil {
-			styleOverride = []appui.FileIconStyle{spec.ResolveFileIcon(page.Extension, page.MediaKind)}
-		}
-		docSize := nsgocore.Points(max(32.0, min(pos.w, pos.h)*0.44))
-		thumbInner = appui.MediaPlaceholderFunc(cx, page.MediaKind, strings.ToUpper(strings.TrimPrefix(page.Extension, ".")), func() nsgocore.Points { return docSize }, 0, 0, styleOverride...)
-	}
+	thumbInner := thumb.Render(cx, thumb.Spec{
+		ImagePath:       page.ImagePath,
+		Ext:             page.Extension,
+		MediaKind:       page.MediaKind,
+		DocSize:         nsgocore.Points(max(32.0, min(pos.w, pos.h)*0.44)),
+		ResolveFileIcon: spec.ResolveFileIcon,
+	})
 
 	startDX := float64(coverSlot.x) - pos.x
 	startDY := float64(coverSlot.y) - pos.y

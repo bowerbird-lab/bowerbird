@@ -9,6 +9,7 @@ import (
 	"bowerbird/internal/i18n"
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/preview"
+	"bowerbird/pkg/thumb"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
@@ -195,18 +196,15 @@ func renderPreviewPagesPanel(cx *nsgocore.Scope, ctx PreviewOverlayContext) nsgo
 					isCurrent := v.ID == curID
 
 					imgPath := ws.ItemImagePathCached(v)
-					var thumbContent nsgocore.Node
-					if imgPath != "" {
-						thumbContent = nsgocore.Image{
-							Source:     nsgocore.Src(imgPath),
-							ResizeMode: nsgocore.Cover,
-							Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
-						}
-					} else {
-						ext := strings.ToUpper(strings.TrimPrefix(v.Extension, "."))
-						mk := MediaKind(v)
-						thumbContent = appui.MediaPlaceholder(cx, mk, ext, 24, previewPageThumbHeight, 7, host.ResolveFileIcon(v.Extension, mk))
-					}
+					thumbContent := thumb.Render(cx, thumb.Spec{
+						ImagePath:       imgPath,
+						Ext:             v.Extension,
+						MediaKind:       MediaKind(v),
+						Height:          previewPageThumbHeight,
+						CornerRadius:    7,
+						DocSize:         50,
+						ResolveFileIcon: host.ResolveFileIcon,
+					})
 
 					var topBadge nsgocore.Node
 					if isPrimary {

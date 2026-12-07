@@ -11,6 +11,7 @@ import (
 	"bowerbird/internal/i18n"
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/preview"
+	"bowerbird/pkg/thumb"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
@@ -133,7 +134,7 @@ func renderPreviewStage(
 			ImageLoadFailed: tr.T("preview.imageLoadFailed"),
 		},
 		DecodePixels: decodeRasterPreview(itemExtension(item)),
-		ResolveFileIcon: func(ext, mediaKind string) appui.FileIconStyle {
+		ResolveFileIcon: func(ext, mediaKind string) thumb.FileIconStyle {
 			return host.ResolveFileIcon(ext, mediaKind)
 		},
 		OnOpenExternal: func(it preview.Item) {
@@ -328,16 +329,13 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace, curId
 		index := i
 		it := ws.ItemAt(index)
 		imgPath := ItemImagePath(it)
-		var content nsgocore.Node
-		if imgPath != "" {
-			content = nsgocore.Image{
-				Source:     nsgocore.Src(imgPath),
-				ResizeMode: nsgocore.Cover,
-				Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
-			}
-		} else {
-			content = ui.Icon(icons.File, 16, colors.Muted)
-		}
+		content := thumb.Render(cx, thumb.Spec{
+			ImagePath:       imgPath,
+			Ext:             it.Extension,
+			MediaKind:       MediaKind(it),
+			DocSize:         thumb.DocSizeForBox(52, 44, 24),
+			ResolveFileIcon: host.ResolveFileIcon,
+		})
 		isCurrent := index == curIdx
 		thumbs = append(thumbs, nsgocore.View{
 			TestID:  fmt.Sprintf("preview-filmstrip-%d", index),

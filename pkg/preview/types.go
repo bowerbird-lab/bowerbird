@@ -8,7 +8,7 @@ package preview
 import (
 	"image"
 
-	appui "bowerbird/pkg/ui"
+	"bowerbird/pkg/thumb"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
@@ -280,7 +280,7 @@ type Spec struct {
 	Labels          Labels
 	DecodePixels    PixelDecoder
 	MaxDocBytes     int64
-	ResolveFileIcon appui.FileIconResolver
+	ResolveFileIcon thumb.FileIconResolver
 	OnOpenExternal  func(item Item)
 	PostUI          func(fn func())
 	SyncMode        bool

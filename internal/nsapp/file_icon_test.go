@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"bowerbird/internal/plugin"
-	appui "bowerbird/pkg/ui"
+	"bowerbird/pkg/thumb"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
@@ -61,7 +61,7 @@ func TestHostResolveFileIconWithPluginOverrides(t *testing.T) {
 
 	// Unmatched extension falls back to default style.
 	pdfStyle := host.ResolveFileIcon("pdf", "other")
-	defPDF := appui.DefaultFileIconStyle("pdf", "other")
+	defPDF := thumb.DefaultFileIconStyle("pdf", "other")
 	if pdfStyle.Color != defPDF.Color {
 		t.Fatalf("expected default pdf color %#x, got %#x", defPDF.Color, pdfStyle.Color)
 	}
@@ -69,7 +69,7 @@ func TestHostResolveFileIconWithPluginOverrides(t *testing.T) {
 	// Disabling the plugin restores default styles.
 	host.pluginHost.SetEnabled("test.format-icons", false)
 	xlsxDisabled := host.ResolveFileIcon("xlsx", "other")
-	defXLSX := appui.DefaultFileIconStyle("xlsx", "other")
+	defXLSX := thumb.DefaultFileIconStyle("xlsx", "other")
 	if xlsxDisabled.Color != defXLSX.Color {
 		t.Fatalf("expected default xlsx color after disable %#x, got %#x", defXLSX.Color, xlsxDisabled.Color)
 	}
