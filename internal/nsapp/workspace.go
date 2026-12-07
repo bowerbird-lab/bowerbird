@@ -145,6 +145,7 @@ type Workspace struct {
 	newLibName          *nsgocore.Signal[string]
 	newLibParentDir     *nsgocore.Signal[string]
 	emptyTrashAlertOpen *nsgocore.Signal[bool]
+	peersOpen           *nsgocore.Signal[bool]
 	folderDeletePending *nsgocore.Signal[*applogic.PendingFolderDelete]
 	expandedFolders     *nsgocore.Signal[map[string]bool]
 	subfoldersCollapsed *nsgocore.Signal[bool]
@@ -289,6 +290,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.newLibName = nsgocore.NewSignal(cx, "My Library")
 	w.newLibParentDir = nsgocore.NewSignal(cx, "")
 	w.emptyTrashAlertOpen = nsgocore.NewSignal(cx, false)
+	w.peersOpen = nsgocore.NewSignal(cx, false)
 	w.folderDeletePending = nsgocore.NewSignal[*applogic.PendingFolderDelete](cx, nil)
 	w.expandedFolders = nsgocore.NewSignalFunc(cx, map[string]bool{}, nil)
 	w.subfoldersCollapsed = nsgocore.NewSignal(cx, false)

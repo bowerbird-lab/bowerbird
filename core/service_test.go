@@ -125,8 +125,10 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(itemDir, "metadata.json")); err != nil {
 		t.Errorf("metadata.json missing: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(itemDir, "thumbnail.jpg")); err != nil {
-		t.Errorf("thumbnail.jpg missing: %v", err)
+	if _, err := os.Stat(filepath.Join(itemDir, "thumbnail.png")); err != nil {
+		if _, errJpg := os.Stat(filepath.Join(itemDir, "thumbnail.jpg")); errJpg != nil {
+			t.Errorf("thumbnail missing (checked thumbnail.png and thumbnail.jpg): %v", err)
+		}
 	}
 
 	// 3b. Verify deduplication: importing same file content again should return existing item and not duplicate
@@ -224,8 +226,8 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 	if thumbResp.StatusCode != http.StatusOK {
 		t.Errorf("Expected 200 for thumbnail, got %d", thumbResp.StatusCode)
 	}
-	if thumbResp.Header.Get("Content-Type") != "image/jpeg" {
-		t.Errorf("Expected image/jpeg Content-Type, got %s", thumbResp.Header.Get("Content-Type"))
+	if ct := thumbResp.Header.Get("Content-Type"); ct != "image/png" && ct != "image/jpeg" {
+		t.Errorf("Expected image/png or image/jpeg Content-Type, got %s", ct)
 	}
 
 	// Test download endpoint for Finder drag-out

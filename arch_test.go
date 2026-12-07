@@ -240,7 +240,6 @@ func TestArchMarkdownLinks(t *testing.T) {
 		"README.md",
 		"README.zh-CN.md",
 		"AGENTS.md",
-		filepath.Join("mobile-nsgo", "README.md"),
 		filepath.Join("extension", "README.md"),
 		filepath.Join("packages", "plugin-sdk", "README.md"),
 	}
@@ -278,7 +277,6 @@ func TestArchUnifiedSVGIcons(t *testing.T) {
 		{".", "./pkg/gallery/..."},
 		{".", "./pkg/preview/..."},
 		{"shared", "./..."},
-		{"mobile-nsgo", "./internal/ui/..."},
 	}
 	for _, target := range targets {
 		pkgs := listGoPackages(t, target.dir, target.pattern)
@@ -286,6 +284,47 @@ func TestArchUnifiedSVGIcons(t *testing.T) {
 			for _, imp := range pkg.Imports {
 				if strings.HasPrefix(imp, forbidden) {
 					t.Errorf("package %s must use github.com/owocc/bowerbird/shared/icons instead of %s", pkg.ImportPath, imp)
+				}
+			}
+		}
+	}
+}
+
+// TestArchConnectDecoupled enforces that pkg/connect stays domain-agnostic and
+// does not depend on bowerbird/core, internal packages, or sqlite.
+func TestArchConnectDecoupled(t *testing.T) {
+	forbidden := []string{
+		"bowerbird/core",
+		"bowerbird/internal",
+		"modernc.org/sqlite",
+	}
+	pkgs := listGoPackages(t, ".", "./pkg/connect/...")
+	for _, pkg := range pkgs {
+		for _, imp := range pkg.Imports {
+			for _, bad := range forbidden {
+				if imp == bad || strings.HasPrefix(imp, bad+"/") {
+					t.Errorf("pkg/connect package %s must stay decoupled and not import %s", pkg.ImportPath, imp)
+				}
+			}
+		}
+	}
+}
+
+// TestArchPeerServerDecoupled enforces that pkg/peerserver stays independent of
+// bowerbird/core, internal packages, nsgo, and sqlite.
+func TestArchPeerServerDecoupled(t *testing.T) {
+	forbidden := []string{
+		"bowerbird/core",
+		"bowerbird/internal",
+		"github.com/nsgo-dev/nsgo",
+		"modernc.org/sqlite",
+	}
+	pkgs := listGoPackages(t, ".", "./pkg/peerserver/...")
+	for _, pkg := range pkgs {
+		for _, imp := range pkg.Imports {
+			for _, bad := range forbidden {
+				if imp == bad || strings.HasPrefix(imp, bad+"/") {
+					t.Errorf("pkg/peerserver package %s must stay decoupled and not import %s", pkg.ImportPath, imp)
 				}
 			}
 		}

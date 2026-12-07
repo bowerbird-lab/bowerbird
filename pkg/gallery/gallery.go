@@ -558,7 +558,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 									st.TransformOrigin = origin
 									st.Transition = nsgocore.Transition{
 										Duration:   crossZoomDuration,
-										Easing:     nsgocore.Curve{0.22, 1, 0.36, 1},
+										Easing:     nsgocore.Curve{X1: 0.22, Y1: 1, X2: 0.36, Y2: 1},
 										Properties: nsgocore.TransitionTransform | nsgocore.TransitionOpacity,
 									}
 								}
@@ -579,7 +579,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 								if pinchSnapBack.Get() && scale == 1.0 {
 									st.Transition = nsgocore.Transition{
 										Duration:   160 * time.Millisecond,
-										Easing:     nsgocore.Curve{0.22, 1, 0.36, 1},
+										Easing:     nsgocore.Curve{X1: 0.22, Y1: 1, X2: 0.36, Y2: 1},
 										Properties: nsgocore.TransitionTransform,
 									}
 								}
@@ -649,7 +649,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 											st.Transform = nsgocore.Transform{Scale: float32(ghost.oldEndScale)}
 											st.Transition = nsgocore.Transition{
 												Duration:   crossZoomDuration,
-												Easing:     nsgocore.Curve{0.22, 1, 0.36, 1},
+												Easing:     nsgocore.Curve{X1: 0.22, Y1: 1, X2: 0.36, Y2: 1},
 												Properties: nsgocore.TransitionTransform | nsgocore.TransitionOpacity,
 											}
 										} else {

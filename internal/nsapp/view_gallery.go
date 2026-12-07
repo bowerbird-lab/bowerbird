@@ -664,7 +664,7 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 		}
 		return 0
 	}
-	animEase := nsgocore.Curve{0.22, 1, 0.36, 1}
+	animEase := nsgocore.Curve{X1: 0.22, Y1: 1, X2: 0.36, Y2: 1}
 
 	const (
 		folderW = 118.0

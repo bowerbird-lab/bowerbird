@@ -147,6 +147,33 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 	if len(spec.Right) == 0 {
 		return shell
 	}
+	if ws != nil && ws.host != nil && ws.host.IsMobile() {
+		return nsgocore.View{
+			Style: ui.FillRest,
+			Children: []nsgocore.Node{
+				shell,
+				nsgocore.Show{
+					When: func() bool { return ws.prefs.Get().InspectorOpen },
+					Then: func(cx *nsgocore.Scope) nsgocore.Node {
+						colors := ui.ColorsOf(cx)
+						return nsgocore.View{
+							TestID: "mobile-inspector-overlay",
+							Style: nsgocore.Style{
+								Position:   nsgocore.Absolute,
+								Top:        nsgocore.Pt(0),
+								Right:      nsgocore.Pt(0),
+								Bottom:     nsgocore.Pt(0),
+								Width:      nsgocore.Pct(85),
+								ZIndex:     30,
+								Background: colors.Surface(),
+							},
+							Children: spec.Right,
+						}
+					},
+				},
+			},
+		}
+	}
 	return nsgocore.View{
 		Style: ui.FillRest.Merge(nsgocore.Style{Direction: nsgocore.Row}),
 		StyleFunc: func() nsgocore.Style {

@@ -170,6 +170,11 @@ func renderHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 							})
 						},
 					},
+					appui.GhostIconButton("header-peers-btn", icons.ScanQrCode, "Peers", 0, func() {
+						if ws.peersOpen != nil {
+							ws.peersOpen.Set(true)
+						}
+					}),
 					appui.GhostIconButton("header-refresh-btn", icons.RefreshCw, tr.T("logs.refresh"), 0, func() {
 						ws.RefreshAll()
 						ws.Toast(ui.ToastInfo, uikit.FormatBytes(ws.totalSize.Get()))

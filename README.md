@@ -21,7 +21,7 @@
 
 Point BowerBird at a folder of images and video and it becomes a portable `.library` package: every file is SHA-256 hashed, thumbnailed, palette-extracted, and indexed locally with SQLite. No upload, no account, no cloud.
 
-BowerBird is built on a unified **Go + [NSGo](https://github.com/nsgo-dev/nsgo)** native UI architecture across desktop (`cmd/bowerbird`, `internal/nsapp`) and Android (`mobile-nsgo`), sharing themes and UI primitives via `shared/`. The repository also houses the browser clipper extension (`extension/`) and plugin SDK (`packages/plugin-sdk`).
+BowerBird is built on a unified **Go + [NSGo](https://github.com/nsgo-dev/nsgo)** native UI architecture at the repository root (`main.go`, `internal/nsapp`, `android/`), sharing themes and UI primitives via `shared/` and peer-to-peer connectivity via `pkg/connect` and `pkg/peerserver`. The repository also houses the browser clipper extension (`extension/`) and plugin SDK (`packages/plugin-sdk`).
 
 ## Features
 
@@ -38,7 +38,7 @@ All root scripts are defined in `package.json` (requires Go `1.27+` and `pnpm`).
 ### Run in Development
 
 ```bash
-pnpm dev                 # NSGo native desktop app (cmd/bowerbird)
+pnpm dev                 # NSGo native app (root)
 pnpm check:nsgo          # Validate NSGo desktop app configuration & build
 
 pnpm dev:extension       # Browser extension (Chrome; :firefox also available)
@@ -53,8 +53,8 @@ pnpm build:app:macos     # macOS (macos_arm64 + macos_x64)
 pnpm build:app:windows   # Windows (windows_x64)
 pnpm build:app:linux     # Linux (linux_x64)
 
-# Mobile (NSGo Android — see mobile-nsgo/README.md)
-# cd mobile-nsgo && ./scripts/build-aar.sh android_arm64 && cd android && ./gradlew assembleDebug
+# Mobile (NSGo Android — unified root app)
+# go tool nsgo build -embed -target android_arm64 . && cd android && ./gradlew assembleDebug
 
 # JS/TS Workspace Targets
 pnpm build:packages      # Shared TypeScript packages (@bowerbird/plugin-sdk, @workspace/ui)
@@ -74,6 +74,6 @@ pnpm clean               # Remove build outputs
 ## Documentation
 
 - [Plugin SDK](packages/plugin-sdk/README.md) — TypeScript types, manifest validator (`core/plugin_manifest.go` / `packages/plugin-sdk/src/manifest.ts`), and plugin authoring guide.
-- [Mobile Client (NSGo)](mobile-nsgo/README.md) — Android NSGo + Kotlin host architecture and build instructions.
+- [Android Host](android/) — Android NSGo + Kotlin host for QR scanning, mDNS discovery, and share intake.
 - [Browser Extension](extension/README.md) — WXT web clipper features and local desktop REST API.
 - [Changelog](CHANGELOG.md) — Release history.
