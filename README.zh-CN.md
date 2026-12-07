@@ -14,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/bowerbird-lab/bowerbird/actions/workflows/ci.yml"><img src="https://github.com/bowerbird-lab/bowerbird/actions/workflows/ci.yml/badge.svg" alt="CI" height="22"></a>
   <a href="https://awesomensgo.dev/apps/bowerbird"><img src="https://awesomensgo.dev/badge.svg" alt="Listed on Awesome NSGo" height="22"></a>
 </p>
 
