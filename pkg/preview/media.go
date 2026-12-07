@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"bowerbird/pkg/thumb"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
 	"github.com/owocc/bowerbird/shared/uikit"
@@ -123,9 +124,9 @@ func renderFallbackState(cx *nsgocore.Scope, spec Spec, item Item, detail string
 		onOpen = func() { spec.OnOpenExternal(item) }
 	}
 	colors := ui.ColorsOf(cx)
-	var styleOverride []appui.FileIconStyle
+	var styleOverride []thumb.FileIconStyle
 	if spec.ResolveFileIcon != nil {
-		styleOverride = []appui.FileIconStyle{spec.ResolveFileIcon(item.Extension, string(item.Kind))}
+		styleOverride = []thumb.FileIconStyle{spec.ResolveFileIcon(item.Extension, string(item.Kind))}
 	}
 	sizeFn := func() nsgocore.Points {
 		if vp == nil {
@@ -145,7 +146,7 @@ func renderFallbackState(cx *nsgocore.Scope, spec Spec, item Item, detail string
 		return nsgocore.Points(sz)
 	}
 	children := []nsgocore.Node{
-		appui.FileIconFunc(cx, item.Extension, string(item.Kind), sizeFn, styleOverride...),
+		thumb.FileIconFunc(cx, item.Extension, string(item.Kind), sizeFn, styleOverride...),
 	}
 	if item.Name != "" {
 		children = append(children, ui.Text(item.Name, 15, ui.Semibold, colors.Text))

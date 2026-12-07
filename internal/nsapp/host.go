@@ -22,7 +22,7 @@ import (
 	"bowerbird/pkg/connect"
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/mobile"
-	appui "bowerbird/pkg/ui"
+	"bowerbird/pkg/thumb"
 
 	"github.com/owocc/bowerbird/shared/icons"
 
@@ -169,8 +169,8 @@ func (h *Host) MatchPreviewWebView(item core.Item) *plugin.Plugin {
 
 // ResolveFileIcon resolves the FileIconStyle for a file extension and media kind,
 // checking enabled plugin formatIcons overrides before falling back to defaults.
-func (h *Host) ResolveFileIcon(ext, mediaKind string) appui.FileIconStyle {
-	style := appui.DefaultFileIconStyle(ext, mediaKind)
+func (h *Host) ResolveFileIcon(ext, mediaKind string) thumb.FileIconStyle {
+	style := thumb.DefaultFileIconStyle(ext, mediaKind)
 	if h == nil || h.pluginHost == nil {
 		return style
 	}

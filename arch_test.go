@@ -122,6 +122,26 @@ func TestArchCoreUIAgnostic(t *testing.T) {
 	}
 }
 
+// TestArchThumbDecoupled enforces that pkg/thumb stays domain-agnostic and
+// does not depend on bowerbird/core or internal packages.
+func TestArchThumbDecoupled(t *testing.T) {
+	forbidden := []string{
+		"bowerbird/core",
+		"bowerbird/internal",
+		"modernc.org/sqlite",
+	}
+	pkgs := listGoPackages(t, ".", "./pkg/thumb/...")
+	for _, pkg := range pkgs {
+		for _, imp := range pkg.Imports {
+			for _, bad := range forbidden {
+				if imp == bad || strings.HasPrefix(imp, bad+"/") {
+					t.Errorf("pkg/thumb package %s must stay decoupled and not import %s", pkg.ImportPath, imp)
+				}
+			}
+		}
+	}
+}
+
 // TestArchGalleryDecoupled enforces that pkg/gallery stays domain-agnostic and
 // does not depend on bowerbird/core or internal packages.
 func TestArchGalleryDecoupled(t *testing.T) {
@@ -274,6 +294,7 @@ func TestArchUnifiedSVGIcons(t *testing.T) {
 	}{
 		{".", "./internal/nsapp/..."},
 		{".", "./pkg/ui/..."},
+		{".", "./pkg/thumb/..."},
 		{".", "./pkg/gallery/..."},
 		{".", "./pkg/preview/..."},
 		{"shared", "./..."},

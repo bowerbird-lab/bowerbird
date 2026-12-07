@@ -1,4 +1,4 @@
-package ui
+package thumb
 
 import (
 	"testing"
@@ -41,7 +41,7 @@ func TestDefaultFileIconStyle(t *testing.T) {
 	}
 }
 
-func TestFileIconAndMediaPlaceholderRender(t *testing.T) {
+func TestFileIconAndPlaceholderRender(t *testing.T) {
 	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
 	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		cx.SetTheme(theme)
@@ -54,7 +54,13 @@ func TestFileIconAndMediaPlaceholderRender(t *testing.T) {
 					Icon:  icons.Sparkles,
 				}),
 				FileIcon(cx, "xlsx", "other", 24),
-				MediaPlaceholder(cx, "other", "markdown", 28, 120, 8),
+				Placeholder(cx, "other", "markdown", 58, 120, 8),
+				Render(cx, Spec{
+					Ext:       ".glb",
+					MediaKind: "other",
+					DocSize:   32,
+					Height:    44,
+				}),
 			},
 		}
 	}, nsgotest.Size(400, 400))
@@ -62,6 +68,7 @@ func TestFileIconAndMediaPlaceholderRender(t *testing.T) {
 	app.Find("text:XLSX")
 	app.Find("text:CUSTOM")
 	app.Find("text:MARKDOWN")
+	app.Find("text:GLB")
 }
 
 func TestFileIconFuncReactiveResize(t *testing.T) {

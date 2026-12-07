@@ -1,4 +1,4 @@
-package ui
+package thumb
 
 import (
 	"math"
@@ -47,18 +47,18 @@ type formatStyleSpec struct {
 }
 
 var (
-	spreadsheetStyle = formatStyleSpec{color: 0x00A86B, icon: icons.LayoutGrid}
-	pdfStyle         = formatStyleSpec{color: 0xEF4444, icon: icons.FileText}
-	documentStyle    = formatStyleSpec{color: 0x3B82F6, icon: icons.FileText}
-	textStyle        = formatStyleSpec{color: 0x64748B, icon: icons.FileText}
+	spreadsheetStyle  = formatStyleSpec{color: 0x00A86B, icon: icons.LayoutGrid}
+	pdfStyle          = formatStyleSpec{color: 0xEF4444, icon: icons.FileText}
+	documentStyle     = formatStyleSpec{color: 0x3B82F6, icon: icons.FileText}
+	textStyle         = formatStyleSpec{color: 0x64748B, icon: icons.FileText}
 	presentationStyle = formatStyleSpec{color: 0xF97316, icon: icons.Monitor}
-	codeStyle        = formatStyleSpec{color: 0x6366F1, icon: icons.Terminal}
-	designStyle      = formatStyleSpec{color: 0x8B5CF6, icon: icons.Layers}
-	videoStyle       = formatStyleSpec{color: 0xEC4899, icon: icons.Film}
-	audioStyle       = formatStyleSpec{color: 0xF59E0B, icon: icons.Music}
-	imageStyle       = formatStyleSpec{color: 0x06B6D4, icon: icons.Image}
-	archiveStyle     = formatStyleSpec{color: 0x78716C, icon: icons.Inbox}
-	fallbackStyle    = formatStyleSpec{color: 0x6B7280, icon: icons.File}
+	codeStyle         = formatStyleSpec{color: 0x6366F1, icon: icons.Terminal}
+	designStyle       = formatStyleSpec{color: 0x8B5CF6, icon: icons.Layers}
+	videoStyle        = formatStyleSpec{color: 0xEC4899, icon: icons.Film}
+	audioStyle        = formatStyleSpec{color: 0xF59E0B, icon: icons.Music}
+	imageStyle        = formatStyleSpec{color: 0x06B6D4, icon: icons.Image}
+	archiveStyle      = formatStyleSpec{color: 0x78716C, icon: icons.Inbox}
+	fallbackStyle     = formatStyleSpec{color: 0x6B7280, icon: icons.File}
 )
 
 var defaultFormatStyles = map[string]formatStyleSpec{
@@ -92,6 +92,23 @@ var defaultFormatStyles = map[string]formatStyleSpec{
 	"dmg": archiveStyle, "iso": archiveStyle,
 }
 
+// MediaKindIcon returns the icon glyph corresponding to a media kind.
+func MediaKindIcon(kind string) func() *nsgocore.SVG {
+	switch kind {
+	case "video":
+		return icons.Film
+	case "audio":
+		return icons.Music
+	default:
+		return icons.File
+	}
+}
+
+// NormalizeExt returns the trimmed, uppercased extension without a leading dot.
+func NormalizeExt(ext string) string {
+	return strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(ext), "."))
+}
+
 // DefaultFileIconStyle returns the built-in color and icon for a file extension
 // and media kind.
 func DefaultFileIconStyle(ext, mediaKind string) FileIconStyle {
@@ -114,7 +131,7 @@ func DefaultFileIconStyle(ext, mediaKind string) FileIconStyle {
 // FileIconLabelFontSize computes an auto-scaled font size for the uppercase
 // extension label inside a FileIcon of the given height.
 func FileIconLabelFontSize(ext string, iconHeight nsgocore.Points) nsgocore.Points {
-	label := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(ext), "."))
+	label := NormalizeExt(ext)
 	if label == "" || iconHeight <= 0 {
 		return 0
 	}
@@ -212,7 +229,7 @@ func FileIconFunc(cx *nsgocore.Scope, ext, mediaKind string, sizeFn func() nsgoc
 		})
 	}
 
-	label := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(ext), "."))
+	label := NormalizeExt(ext)
 	if label != "" {
 		children = append(children, nsgocore.Show{
 			When: func() bool {

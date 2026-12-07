@@ -9,51 +9,6 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// MediaKindIcon returns the icon glyph corresponding to a media kind.
-func MediaKindIcon(kind string) func() *nsgocore.SVG {
-	switch kind {
-	case "video":
-		return icons.Film
-	case "audio":
-		return icons.Music
-	default:
-		return icons.File
-	}
-}
-
-// MediaPlaceholder renders the inset fallback box used when an item lacks a
-// raster thumbnail (shared across gallery list rows, grid tiles, and inspector).
-func MediaPlaceholder(cx *nsgocore.Scope, kind, ext string, iconSize nsgocore.Points, height nsgocore.Points, cornerRadius nsgocore.Points, styleOverride ...FileIconStyle) nsgocore.Node {
-	docSize := iconSize * 2.1
-	if iconSize <= 18 {
-		docSize = iconSize * 1.5
-	}
-	return MediaPlaceholderFunc(cx, kind, ext, func() nsgocore.Points { return docSize }, height, cornerRadius, styleOverride...)
-}
-
-// MediaPlaceholderFunc renders MediaPlaceholder with a reactive file icon size.
-func MediaPlaceholderFunc(cx *nsgocore.Scope, kind, ext string, docSizeFn func() nsgocore.Points, height nsgocore.Points, cornerRadius nsgocore.Points, styleOverride ...FileIconStyle) nsgocore.Node {
-	st := nsgocore.Style{
-		Width:          nsgocore.Pct(100),
-		AlignItems:     nsgocore.AlignCenter,
-		JustifyContent: nsgocore.JustifyCenter,
-	}
-	if height > 0 {
-		st.Height = nsgocore.Pt(height)
-	} else {
-		st.Height = nsgocore.Pct(100)
-	}
-	if cornerRadius > 0 {
-		st.CornerRadius = cornerRadius
-	}
-	return nsgocore.View{
-		Style: st,
-		Children: []nsgocore.Node{
-			FileIconFunc(cx, ext, kind, docSizeFn, styleOverride...),
-		},
-	}
-}
-
 // selectionRingOverlay renders the pointer-transparent accent outline placed
 // over gallery thumbnails to indicate selection or file-drop hover state.
 // SelectionRingOverlay renders an overlay ring over an item card when selected or drop-targeted.

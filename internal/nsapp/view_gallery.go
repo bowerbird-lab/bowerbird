@@ -11,6 +11,7 @@ import (
 	"bowerbird/internal/i18n"
 	"bowerbird/pkg/gallery"
 	"bowerbird/pkg/ingest"
+	"bowerbird/pkg/thumb"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
@@ -182,7 +183,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		ItemAt: func(idx int, expectedID string) gallery.Item {
 			return toGalleryItem(ws, ws.ItemByIndexOrID(idx, expectedID))
 		},
-		ResolveFileIcon: func(ext, mediaKind string) appui.FileIconStyle {
+		ResolveFileIcon: func(ext, mediaKind string) thumb.FileIconStyle {
 			return host.ResolveFileIcon(ext, mediaKind)
 		},
 		ImagePathAt: func(idx int) string {
@@ -344,16 +345,14 @@ func subfolderCardBox(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core
 	})
 }
 
-func renderFolderPreviewTile(cx *nsgocore.Scope, ws *Workspace, item core.Item, fallbackIconSize nsgocore.Points) nsgocore.Node {
-	if p := ws.ItemImagePathCached(item); p != "" {
-		return nsgocore.Image{
-			Source:     nsgocore.Src(p),
-			ResizeMode: nsgocore.Cover,
-			Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
-		}
-	}
-	ext := strings.ToUpper(strings.TrimPrefix(item.Extension, "."))
-	return appui.MediaPlaceholder(cx, MediaKind(item), ext, fallbackIconSize, 0, 0, ws.host.ResolveFileIcon(item.Extension, MediaKind(item)))
+func renderFolderPreviewTile(cx *nsgocore.Scope, ws *Workspace, item core.Item, fallbackDocSize nsgocore.Points) nsgocore.Node {
+	return thumb.Render(cx, thumb.Spec{
+		ImagePath:       ws.ItemImagePathCached(item),
+		Ext:             item.Extension,
+		MediaKind:       MediaKind(item),
+		DocSize:         fallbackDocSize,
+		ResolveFileIcon: ws.host.ResolveFileIcon,
+	})
 }
 
 func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
@@ -565,7 +564,7 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 			Children: []nsgocore.Node{ui.Icon(icons.Folder, 28, colors.Accent)},
 		}
 	case 1:
-		thumbContent = renderFolderPreviewTile(cx, ws, pv.Items[0], 22)
+		thumbContent = renderFolderPreviewTile(cx, ws, pv.Items[0], 46)
 	default:
 		rows := make([]nsgocore.Node, 0, 2)
 		for r := range 2 {
@@ -574,7 +573,7 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 				idx := r*2 + col
 				var cellChild nsgocore.Node
 				if idx < len(pv.Items) {
-					cellChild = renderFolderPreviewTile(cx, ws, pv.Items[idx], 13)
+					cellChild = renderFolderPreviewTile(cx, ws, pv.Items[idx], 24)
 				} else {
 					cellChild = nsgocore.View{
 						Style: nsgocore.Style{
@@ -735,7 +734,7 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 	previewSheet := func(idx int, restRot, hoverRot, restX, hoverX, restY, hoverY float32) nsgocore.Node {
 		var inner nsgocore.Node
 		if idx < len(pv.Items) {
-			inner = renderFolderPreviewTile(cx, ws, pv.Items[idx], 15)
+			inner = renderFolderPreviewTile(cx, ws, pv.Items[idx], 24)
 		} else {
 			// Subtle blank sheet placeholder when folder has fewer than 2 items.
 			inner = nsgocore.View{

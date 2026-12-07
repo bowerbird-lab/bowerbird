@@ -16,6 +16,7 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	"bowerbird/pkg/ingest"
+	"bowerbird/pkg/thumb"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/drag"
@@ -544,18 +545,17 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	addFolderOpen := nsgocore.NewSignal(cx, false)
 
 	imgPath := ItemImagePath(*item)
-	var thumb nsgocore.Node
-	if imgPath != "" {
-		thumb = nsgocore.Image{
-			Source:     nsgocore.Src(imgPath),
-			ResizeMode: nsgocore.Contain,
-			Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pt(180)},
-		}
-	} else {
-		ext := strings.ToUpper(strings.TrimPrefix(item.Extension, "."))
-		mk := MediaKind(*item)
-		thumb = appui.MediaPlaceholder(cx, mk, ext, 28, 120, 8, host.ResolveFileIcon(item.Extension, mk))
-	}
+	thumbNode := thumb.Render(cx, thumb.Spec{
+		ImagePath:       imgPath,
+		Ext:             item.Extension,
+		MediaKind:       MediaKind(*item),
+		ResizeMode:      nsgocore.Contain,
+		Height:          120,
+		ImageHeight:     180,
+		CornerRadius:    8,
+		DocSize:         59,
+		ResolveFileIcon: host.ResolveFileIcon,
+	})
 
 	tagNodes := make([]nsgocore.Node, 0, len(item.Tags))
 	for _, tag := range item.Tags {
@@ -705,7 +705,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				}
 				ws.OpenPreview(item.ID)
 			},
-			Children: []nsgocore.Node{thumb},
+			Children: []nsgocore.Node{thumbNode},
 		},
 		appui.Input(appui.InputSpec{
 			TestID:      "inspector-rename",
