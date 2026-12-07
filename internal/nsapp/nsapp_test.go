@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/pkg/applogic"
@@ -22,6 +23,7 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/nsgotest"
+	"github.com/nsgo-dev/nsgo/ui"
 )
 
 func setupIsolatedService(t *testing.T) (*core.LibraryManager, *core.Service, string) {
@@ -1781,5 +1783,106 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 	mainApp.Press("id:subfolder-card-" + childRich.ID)
 	if got := ws.folderID.Get(); got != childRich.ID {
 		t.Fatalf("after clicking canvas folder card, folderID = %q, want %q", got, childRich.ID)
+	}
+}
+
+func TestSidebarHeaderOmittedOnLinuxAndWindows(t *testing.T) {
+	origGOOS := currentGOOS
+	t.Cleanup(func() { currentGOOS = origGOOS })
+
+	for _, tc := range []struct {
+		goos       string
+		wantHeader bool
+	}{
+		{goos: "linux", wantHeader: false},
+		{goos: "windows", wantHeader: false},
+		{goos: "darwin", wantHeader: true},
+	} {
+		t.Run(tc.goos, func(t *testing.T) {
+			currentGOOS = tc.goos
+			app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+				return compactSidebarShell{
+					shell: ui.SidebarShell{
+						TestID: "test-shell",
+						Sidebar: []nsgocore.Node{
+							nsgocore.View{
+								TestID: "sidebar-top-marker",
+								Style:  nsgocore.Style{Height: nsgocore.Pt(20)},
+							},
+						},
+					},
+				}
+			}, nsgotest.Size(800, 600))
+
+			marker := app.Find("id:sidebar-top-marker")
+			if tc.wantHeader {
+				app.Find("id:sidebar-header")
+				if marker.Bounds().Origin.Y < ui.HeaderHeight {
+					t.Fatalf("darwin sidebar-top-marker Y = %v, want >= %v", marker.Bounds().Origin.Y, ui.HeaderHeight)
+				}
+			} else {
+				if matches := app.Query("id:sidebar-header"); len(matches) != 0 {
+					t.Fatalf("%s should omit sidebar-header, got %d matches", tc.goos, len(matches))
+				}
+				if marker.Bounds().Origin.Y != 0 {
+					t.Fatalf("%s sidebar-top-marker Y = %v, want 0", tc.goos, marker.Bounds().Origin.Y)
+				}
+			}
+		})
+	}
+}
+
+func TestInspectorPanelSlideAnimation(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	host.UpdatePrefs(func(p *Prefs) {
+		p.InspectorOpen = false
+		p.InspectorWidth = 280
+	})
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		bindHostTheme(cx, host)
+		ws.Bind(cx)
+		return workspaceFrame(cx, ws, workspaceFrameSpec{
+			TestID:      "test-workspace-frame",
+			Content:     []nsgocore.Node{nsgocore.View{Style: ui.FillRest}},
+			Right:       []nsgocore.Node{nsgocore.View{TestID: "inspector-body", Style: ui.FillRest}},
+			ToggleLabel: "Toggle Sidebar",
+			RightLabel:  "Toggle Inspector",
+		})
+	}, nsgotest.Size(1000, 700), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop}))
+
+	if matches := app.Query("id:right-panel"); len(matches) != 0 {
+		t.Fatalf("initial right-panel should be hidden, got %d matches", len(matches))
+	}
+
+	// Open inspector: should animate from 0 to 280 over panelSlideDuration.
+	app.Press("id:inspector-toggle")
+	app.Advance(panelSlideDuration / 2)
+	midOpen := app.Find("id:right-slot").Bounds().Size.Width
+	if midOpen <= 0 || midOpen >= 280 {
+		t.Fatalf("mid-open right-slot width = %v, want between 0 and 280", midOpen)
+	}
+	app.Find("id:right-panel")
+
+	app.Advance(panelSlideDuration / 2 + 20*time.Millisecond)
+	if w := app.Find("id:right-slot").Bounds().Size.Width; w != 280 {
+		t.Fatalf("opened right-slot width = %v, want 280", w)
+	}
+
+	// Close inspector: should animate back from 280 to 0 and hide at end.
+	app.Press("id:inspector-toggle")
+	app.Advance(panelSlideDuration / 2)
+	midClose := app.Find("id:right-slot").Bounds().Size.Width
+	if midClose <= 0 || midClose >= 280 {
+		t.Fatalf("mid-close right-slot width = %v, want between 0 and 280", midClose)
+	}
+	app.Find("id:right-panel")
+
+	app.Advance(panelSlideDuration / 2 + 20*time.Millisecond)
+	if matches := app.Query("id:right-panel"); len(matches) != 0 {
+		t.Fatalf("closed right-panel should be hidden, got %d matches", len(matches))
 	}
 }
