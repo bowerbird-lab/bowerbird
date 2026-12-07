@@ -15,60 +15,65 @@
 
 <p align="center">
   <a href="https://awesomensgo.dev/apps/bowerbird"><img src="https://awesomensgo.dev/badge.svg" alt="Listed on Awesome NSGo" height="22"></a>
-  <a href="https://awesomemygo.dev/apps/bowerbird"><img src="https://awesomemygo.dev/badge.svg" alt="Listed on Awesome MyGo" height="22"></a>
 </p>
 
 ---
 
 Point BowerBird at a folder of images and video and it becomes a portable `.library` package: every file is SHA-256 hashed, thumbnailed, palette-extracted, and indexed locally with SQLite. No upload, no account, no cloud.
 
-BowerBird is a cross-platform desktop app built with **mygo's GPU-native UI (`mygo/ui`)** in Go, alongside a browser extension, plugin marketplace, Android app, and docs site in the same workspace.
+BowerBird is built on a unified **Go + [NSGo](https://github.com/nsgo-dev/nsgo)** native UI architecture at the repository root (`main.go`, `internal/nsapp`, `android/`), sharing themes and UI primitives via `shared/` and peer-to-peer connectivity via `pkg/connect` and `pkg/peerserver`. The repository also houses the browser clipper extension (`extension/`) and plugin SDK (`packages/plugin-sdk`).
 
 ## Features
 
-- **Deduplicated, portable libraries** — Each item is stored in its own directory (`items/<id>/<filename>`) using a unique random ID, with `index.db` (SQLite, including SHA-256 `hex` for deduplication) and per-item `metadata.json`. Application settings and installed plugins stay separate in your OS user data directory.
-- **Visual search & filtering** — Automatic dominant color & 6-color palette extraction, perceptual ΔE color matching, EXIF metadata, virtual folders, tags, and orientation/type filters.
-- **Native preview & gallery** — Justified gallery layout, full-canvas marquee selection, inline double-click preview, Spacebar QuickLook, and native OS drag-out to external apps.
-- **Extensible plugin system** — Zero-build native plugins (`markdown`, `audio`, `psd`, `prompt`, `video`, URL resolvers) plus a dual-channel plugin marketplace.
+- **Deduplicated, portable libraries** — Each item lives in its own directory (`items/<id>/<filename>`) with a unique random ID, paired with `index.db` (pure-Go SQLite via `modernc.org/sqlite`, with SHA-256 `hex` deduplication) and per-item `metadata.json`. App preferences and installed plugins stay separate in your OS user data directory.
+- **Visual search & filtering** — Automatic dominant color & 6-color palette extraction, perceptual ΔE color matching, EXIF metadata, virtual folders, tags, multi-page collections, and orientation/type filters.
+- **Native desktop experience** — Justified & grid virtualized gallery, multi-window mode, inset sidebar & macOS 26+ Liquid Glass appearance, inline preview (image, native video/audio, Spacebar QuickLook), and native OS drag-out to external apps (pure-Go `purego` on macOS, OLE `CF_HDROP` on Windows).
+- **Extensible plugin system** — Built-in core media playback (`audio`, `video`) plus external zero-build plugins combining isolated `bowerplugin://` WebView pages (`preview.entry`, `ui.windows`, `ui.panels`) and in-process `moejs` sandbox hooks (`resolveUrl`, `inspect`, `actions`, `runAction`, `thumbnail`).
+- **Companion ecosystem** — NSGo Android app syncing over LAN (`/api/v1` HTTP + WebSocket + mDNS), WXT/React multi-browser web clipper (`extension/`), standalone [plugin marketplace](https://github.com/bowerbird-lab/marketplace), and [developer docs site](https://github.com/bowerbird-lab/docs).
 
 ## Development & Build
 
-All dev and build commands are defined in `package.json`. Scripts routed through `scripts/mygo.mjs` automatically set `CGO_ENABLED=1` (required for native macOS cgo bindings).
+All root scripts are defined in `package.json` (requires Go `1.27+` and `pnpm`).
 
 ### Run in Development
 
 ```bash
-pnpm dev                 # Native mygo desktop app
-pnpm dev:marketplace     # Marketplace (apps/marketplace)
-pnpm dev:docs            # Docs site (apps/docs)
+pnpm dev                 # NSGo native app (root)
+pnpm check:nsgo          # Validate NSGo desktop app configuration & build
+
 pnpm dev:extension       # Browser extension (Chrome; :firefox also available)
 ```
 
 ### Build
 
 ```bash
-pnpm build               # Native mygo app (current platform)
-pnpm build:app:macos     # macOS universal (arm64 + amd64)
-pnpm build:app:windows   # Windows amd64 (portable exe + NSIS installer)
-pnpm build:app:linux     # Linux amd64
+# Desktop (NSGo)
+pnpm build               # Current platform (output: dist/nsgo)
+pnpm build:app:macos     # macOS (macos_arm64 + macos_x64)
+pnpm build:app:windows   # Windows (windows_x64)
+pnpm build:app:linux     # Linux (linux_x64)
 
-pnpm build:packages      # Shared TypeScript packages
+# Mobile (NSGo Android — unified root app)
+# go tool nsgo build -embed -target android_arm64 . && cd android && ./gradlew assembleDebug
+
+# JS/TS Workspace Targets
+pnpm build:packages      # Shared TypeScript packages (@bowerbird/plugin-sdk, @workspace/ui)
 pnpm build:extension     # Browser extension (Chrome; :firefox / :edge / :safari)
-pnpm build:marketplace   # Marketplace app
-pnpm build:docs          # Docs site
-pnpm build:all           # All JS/TS workspace targets
 ```
 
 ### Test & Clean
 
 ```bash
 pnpm test                # go test ./...
+pnpm test:nsgo           # go test -v ./internal/nsapp/... ./shared/...
 pnpm test:watch          # go test -count=1 -v ./...
 pnpm typecheck           # Typecheck all JS/TS packages
-pnpm clean               # Remove build outputs (dist, build/mygo, ...)
+pnpm clean               # Remove build outputs
 ```
 
 ## Documentation
 
-- [Technical Architecture](docs/ARCHITECTURE.md) — Project structure, native plugin architecture, native drag & drop, storage specification, workspace package resolution, and NSIS packaging internals.
+- [Plugin SDK](packages/plugin-sdk/README.md) — TypeScript types, manifest validator (`core/plugin_manifest.go` / `packages/plugin-sdk/src/manifest.ts`), and plugin authoring guide.
+- [Android Host](android/) — Android NSGo + Kotlin host for QR scanning, mDNS discovery, and share intake.
+- [Browser Extension](extension/README.md) — WXT web clipper features and local desktop REST API.
 - [Changelog](CHANGELOG.md) — Release history.

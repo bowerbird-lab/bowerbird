@@ -9,6 +9,7 @@
     "./lib/*": "./src/lib/*.ts"
   },
   "scripts": {
+    "typecheck": "tsc --noEmit",
     "check": "tsc --noEmit"
   },
   "dependencies": {

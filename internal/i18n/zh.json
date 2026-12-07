@@ -92,6 +92,7 @@
     "newSubfolder": "新建子文件夹…",
     "noResults": "未找到匹配项",
     "openWithDefaultApp": "在默认程序中打开",
+    "refresh": "刷新",
     "removeFromCurrentFolder": "从当前文件夹移除",
     "removeFromFavorites": "从收藏中移除",
     "restore": "恢复",
@@ -368,7 +369,16 @@
       "variantDisplay": "页面组显示方式",
       "variantDisplayDescription": "选择在画廊中将页面收纳到封面下，还是平铺显示全部页面。",
       "variantStacked": "收纳显示（折叠到封面）",
-      "variantFlat": "平铺显示（显示全部页面）"
+      "variantFlat": "平铺显示（显示全部页面）",
+      "folderDisplay": "文件夹显示方式",
+      "folderDisplayDescription": "选择在文件夹视图中以顶部单行滚动，还是直接作为文件夹卡片渲染到画布中。",
+      "folderStrip": "单行滚动（顶部横向滚动条）",
+      "folderCanvas": "画布渲染（直接显示在画布中）",
+      "folderHidden": "不显示（仅在侧边栏显示）",
+      "folderStyle": "文件夹样式",
+      "folderStyleDescription": "在简约卡片与精致立体文件夹样式之间切换（画布渲染时支持双文件预览与悬浮动画）。",
+      "folderStyleSimple": "简约",
+      "folderStyleRefined": "精致（立体双文件预览）"
     },
     "vibrancy": {
       "title": "材质设置",
@@ -379,6 +389,11 @@
       "sidebarDescription": "让侧边栏透出系统模糊材质；关闭后侧边栏使用不透明底色。",
       "titlebar": "标题栏使用材质",
       "titlebarDescription": "内容滚动到标题栏下方时使用系统模糊材质；未滚动时标题栏使用与主界面一致的底色。"
+    },
+    "liquidGlass": {
+      "title": "液态玻璃",
+      "enable": "启用液态玻璃（macOS 26+）",
+      "description": "在 macOS 26 及以上版本的工具栏控件、筛选栏、弹出菜单与预览条上启用系统液态玻璃（Liquid Glass）效果；旧版 macOS 自动回退为毛玻璃模糊。"
     },
     "experimental": {
       "title": "实验性界面",
@@ -737,6 +752,10 @@
       "highPerformance": "高性能",
       "custom": "自定义"
     },
+    "perfTransitions": {
+      "title": "画廊布局过渡动画",
+      "description": "在收起侧边栏、调整窗口或切换缩放比例后，为画廊条目重排启用平滑过渡动画。"
+    },
     "perfAdvanced": "高级选项",
     "perfReleasePixels": {
       "title": "释放缩略图 CPU 像素副本",
@@ -866,7 +885,8 @@
     "libraryName": "素材库名称",
     "libraryNameRequired": "请输入素材库名称",
     "openHint": "打开已有的 .library 文件夹。",
-    "openTitle": "打开已有素材库"
+    "openTitle": "打开已有素材库",
+    "pairComputer": "配对电脑"
   },
   "sidebar": {
     "all": "全部素材",

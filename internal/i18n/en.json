@@ -92,6 +92,7 @@
     "newSubfolder": "New subfolder…",
     "noResults": "No matching items",
     "openWithDefaultApp": "Open with default app",
+    "refresh": "Refresh",
     "removeFromCurrentFolder": "Remove from current folder",
     "removeFromFavorites": "Remove from favorites",
     "restore": "Restore",
@@ -368,7 +369,16 @@
       "variantDisplay": "Page group display",
       "variantDisplayDescription": "Choose whether grouped pages are stacked under the cover or shown flat.",
       "variantStacked": "Stacked (collapse under cover)",
-      "variantFlat": "Flat (show all pages)"
+      "variantFlat": "Flat (show all pages)",
+      "folderDisplay": "Folder display",
+      "folderDisplayDescription": "Choose whether subfolders appear as a pinned horizontal scroll row or directly as cards inside the gallery canvas.",
+      "folderStrip": "Single-row scroll (pinned top strip)",
+      "folderCanvas": "Canvas cards (render in gallery canvas)",
+      "folderHidden": "Hidden (sidebar only)",
+      "folderStyle": "Folder style",
+      "folderStyleDescription": "Switch between minimal cards and refined layered folders with two-file previews and hover animation in canvas mode.",
+      "folderStyleSimple": "Simple",
+      "folderStyleRefined": "Refined (layered 2-file preview)"
     },
     "vibrancy": {
       "title": "Material settings",
@@ -379,6 +389,11 @@
       "sidebarDescription": "Show the system blur material behind the sidebar; when off, the sidebar uses an opaque fill.",
       "titlebar": "Use the material in the title bar",
       "titlebarDescription": "Use the system blur material once content scrolls under the title bar; at rest it keeps the same background as the workspace."
+    },
+    "liquidGlass": {
+      "title": "Liquid Glass",
+      "enable": "Enable Liquid Glass (macOS 26+)",
+      "description": "Use Apple's macOS 26+ Liquid Glass on floating toolbars, filter bars, popovers, and preview chrome; falls back to frosted blur on earlier macOS versions."
     },
     "experimental": {
       "title": "Experimental UI",
@@ -737,6 +752,10 @@
       "highPerformance": "High performance",
       "custom": "Custom"
     },
+    "perfTransitions": {
+      "title": "Gallery layout transitions",
+      "description": "Animate gallery rows and thumbnails smoothly after toggling the sidebar, resizing, or zooming."
+    },
     "perfAdvanced": "Advanced options",
     "perfReleasePixels": {
       "title": "Release thumbnail CPU pixels",
@@ -866,7 +885,8 @@
     "libraryName": "Library name",
     "libraryNameRequired": "Enter a library name",
     "openHint": "Open an existing .library folder.",
-    "openTitle": "Open an existing library"
+    "openTitle": "Open an existing library",
+    "pairComputer": "Pair with computer"
   },
   "sidebar": {
     "all": "All",

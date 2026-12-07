@@ -1,0 +1,297 @@
+// Package nsapp implements Bowerbird's desktop UI and host shell powered by NSGo.
+package nsapp
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+
+	"bowerbird/pkg/applogic"
+
+	"github.com/nsgo-dev/nsgo/core"
+	sharedtheme "github.com/owocc/bowerbird/shared/theme"
+)
+
+const (
+	nativePrefsFileName  = "native-ui.json"
+	defaultSidebarW      = 224.0
+	defaultInspectorW    = 304.0
+	defaultRowHeight     = 190.0
+	minSidebarW          = 180.0
+	maxSidebarW          = 380.0
+	minInspectorW        = 240.0
+	maxInspectorW        = 460.0
+	minGalleryRowHeight  = 90.0
+	maxGalleryRowHeight  = 420.0
+
+	FolderDisplayStrip  = "strip"
+	FolderDisplayCanvas = "canvas"
+	FolderDisplayHidden = "hidden"
+
+	FolderStyleSimple  = "simple"
+	FolderStyleRefined = "refined"
+)
+
+// Prefs mirrors the <UserDataDir>/native-ui.json appearance and workspace
+// layout preferences so existing desktop installations keep their configuration.
+type Prefs struct {
+	VibrancySidebar      bool     `json:"vibrancySidebar"`
+	VibrancyHeader       bool     `json:"vibrancyHeader"`
+	LiquidGlass          bool     `json:"liquidGlass"`
+	ExperimentalInsetUI  bool     `json:"experimentalInsetUi"`
+	ExperimentalInsetGap bool     `json:"experimentalInsetGap"`
+	LightTheme           string   `json:"lightTheme"`
+	DarkTheme            string   `json:"darkTheme"`
+	SystemAccent         bool     `json:"systemAccent"`
+	InspectorOpen        bool     `json:"inspectorOpen"`
+	SidebarOpen          bool     `json:"sidebarOpen"`
+	SidebarWidth         float64  `json:"sidebarWidth"`
+	InspectorWidth       float64  `json:"inspectorWidth"`
+	ShowNames            bool     `json:"showNames"`
+	ShowExt              bool     `json:"showExt"`
+	LayoutMode           string   `json:"layoutMode"`
+	VariantDisplayMode   string   `json:"variantDisplayMode"`
+	FolderDisplayMode    string   `json:"folderDisplayMode"`
+	FolderStyleMode      string   `json:"folderStyleMode"`
+	SortOrder            string   `json:"sortOrder"`
+	RowHeight            float64  `json:"rowHeight"`
+	IncludeSubs          bool     `json:"includeSubfolders"`
+	PinnedFilters        []string `json:"pinnedFilters"`
+	LibraryOrder         []string `json:"libraryOrder,omitempty"`
+	RecordImportURL      bool     `json:"recordImportUrl"`
+	PerfProfile          string   `json:"perfProfile"`
+	PerfReleasePixels    bool     `json:"perfReleasePixels"`
+	PerfIdleCacheTrim    bool     `json:"perfIdleCacheTrim"`
+	PerfIdleThumbKeep    int      `json:"perfIdleThumbKeep"`
+	PerfThumbCacheMB     int      `json:"perfThumbCacheMB"`
+	PerfMemoryReclaim    bool     `json:"perfMemoryReclaim"`
+	PerfMemoryLimitMB    int      `json:"perfMemoryLimitMB"`
+	EnableTransitions    bool     `json:"enableTransitions"`
+}
+
+// DefaultPrefs returns defaults matching the legacy native-ui.json contract.
+func DefaultPrefs() Prefs {
+	return Prefs{
+		VibrancySidebar:      true,
+		VibrancyHeader:       true,
+		ExperimentalInsetGap: true,
+		LightTheme:           sharedtheme.DefaultLight,
+		DarkTheme:            sharedtheme.DefaultDark,
+		SystemAccent:         true,
+		InspectorOpen:        true,
+		SidebarOpen:          true,
+		SidebarWidth:         defaultSidebarW,
+		InspectorWidth:       defaultInspectorW,
+		ShowNames:            true,
+		ShowExt:              true,
+		LayoutMode:           "justified",
+		VariantDisplayMode:   "stacked",
+		FolderDisplayMode:    FolderDisplayStrip,
+		FolderStyleMode:      FolderStyleSimple,
+		SortOrder:            "desc",
+		RowHeight:            defaultRowHeight,
+		PinnedFilters:        slices.Clone(applogic.DefaultPinnedFilterCriteria),
+		RecordImportURL:      true,
+		PerfProfile:          "balanced",
+		PerfReleasePixels:    true,
+		PerfIdleCacheTrim:    true,
+		PerfIdleThumbKeep:    64,
+		PerfThumbCacheMB:     128,
+		PerfMemoryReclaim:    true,
+		PerfMemoryLimitMB:    160,
+		EnableTransitions:    true,
+	}
+}
+
+// NormalizePrefs fills empty or out-of-range fields with safe defaults.
+func NormalizePrefs(p Prefs) Prefs {
+	if p.LightTheme == "" {
+		p.LightTheme = sharedtheme.DefaultLight
+	}
+	if p.DarkTheme == "" {
+		p.DarkTheme = sharedtheme.DefaultDark
+	}
+	p.SidebarWidth = clampFloat(p.SidebarWidth, minSidebarW, maxSidebarW, defaultSidebarW)
+	p.InspectorWidth = clampFloat(p.InspectorWidth, minInspectorW, maxInspectorW, defaultInspectorW)
+	p.RowHeight = clampFloat(p.RowHeight, minGalleryRowHeight, maxGalleryRowHeight, defaultRowHeight)
+	if p.LayoutMode != "justified" && p.LayoutMode != "grid" && p.LayoutMode != "list" {
+		p.LayoutMode = "justified"
+	}
+	if p.VariantDisplayMode != "stacked" && p.VariantDisplayMode != "flat" {
+		p.VariantDisplayMode = "stacked"
+	}
+	if p.FolderDisplayMode != FolderDisplayStrip && p.FolderDisplayMode != FolderDisplayCanvas && p.FolderDisplayMode != FolderDisplayHidden {
+		p.FolderDisplayMode = FolderDisplayStrip
+	}
+	if p.FolderStyleMode != FolderStyleSimple && p.FolderStyleMode != FolderStyleRefined {
+		p.FolderStyleMode = FolderStyleSimple
+	}
+	if p.SortOrder == "" {
+		p.SortOrder = "desc"
+	}
+	if p.PerfProfile == "" {
+		p.PerfProfile = "balanced"
+	}
+	if p.PinnedFilters == nil {
+		p.PinnedFilters = slices.Clone(applogic.DefaultPinnedFilterCriteria)
+	}
+	return p
+}
+
+func applyPerfPreset(p *Prefs, preset string) {
+	if p == nil {
+		return
+	}
+	switch preset {
+	case "low-memory":
+		p.PerfProfile = "low-memory"
+		p.PerfReleasePixels = true
+		p.PerfIdleCacheTrim = true
+		p.PerfIdleThumbKeep = 32
+		p.PerfThumbCacheMB = 64
+		p.PerfMemoryReclaim = true
+		p.PerfMemoryLimitMB = 96
+		p.EnableTransitions = false
+	case "high-performance":
+		p.PerfProfile = "high-performance"
+		p.PerfReleasePixels = false
+		p.PerfIdleCacheTrim = false
+		p.PerfIdleThumbKeep = 128
+		p.PerfThumbCacheMB = 256
+		p.PerfMemoryReclaim = false
+		p.PerfMemoryLimitMB = 384
+		p.EnableTransitions = true
+	default:
+		p.PerfProfile = "balanced"
+		p.PerfReleasePixels = true
+		p.PerfIdleCacheTrim = true
+		p.PerfIdleThumbKeep = 64
+		p.PerfThumbCacheMB = 128
+		p.PerfMemoryReclaim = true
+		p.PerfMemoryLimitMB = 160
+		p.EnableTransitions = true
+	}
+}
+
+func detectPerfProfile(p Prefs) string {
+	switch {
+	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 32 && p.PerfThumbCacheMB == 64 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 96 && !p.EnableTransitions:
+		return "low-memory"
+	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 64 && p.PerfThumbCacheMB == 128 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 160 && p.EnableTransitions:
+		return "balanced"
+	case !p.PerfReleasePixels && !p.PerfIdleCacheTrim && p.PerfThumbCacheMB == 256 && !p.PerfMemoryReclaim && p.EnableTransitions:
+		return "high-performance"
+	default:
+		return "custom"
+	}
+}
+
+// LoadPrefs reads native-ui.json from userDataDir, falling back to DefaultPrefs.
+func LoadPrefs(userDataDir string) Prefs {
+	p := DefaultPrefs()
+	if userDataDir == "" {
+		return p
+	}
+	raw, err := os.ReadFile(filepath.Join(userDataDir, nativePrefsFileName))
+	if err != nil {
+		return NormalizePrefs(p)
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return DefaultPrefs()
+	}
+	return NormalizePrefs(p)
+}
+
+// SavePrefs writes native-ui.json atomically into userDataDir.
+func SavePrefs(userDataDir string, p Prefs) error {
+	if userDataDir == "" {
+		return nil
+	}
+	p = NormalizePrefs(p)
+	if err := os.MkdirAll(userDataDir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	target := filepath.Join(userDataDir, nativePrefsFileName)
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, target)
+}
+
+// ThemeCatalog holds built-in and user themes indexed by ID.
+type ThemeCatalog struct {
+	Themes []*sharedtheme.Theme
+	ByID   map[string]*sharedtheme.Theme
+}
+
+// LoadThemeCatalog loads built-in themes merged with <userDataDir>/themes.
+func LoadThemeCatalog(userDataDir string) *ThemeCatalog {
+	themesDir := ""
+	if userDataDir != "" {
+		themesDir = filepath.Join(userDataDir, "themes")
+	}
+	list := sharedtheme.Load(themesDir)
+	if len(list) == 0 {
+		list, _ = sharedtheme.Builtins()
+	}
+	byID := make(map[string]*sharedtheme.Theme, len(list))
+	for _, t := range list {
+		byID[t.ID] = t
+	}
+	return &ThemeCatalog{Themes: list, ByID: byID}
+}
+
+// Resolve picks light and dark variants by ID and builds a *core.Theme.
+func (c *ThemeCatalog) Resolve(lightID, darkID string, accent core.Color) *core.Theme {
+	var light, dark *sharedtheme.Theme
+	if c != nil {
+		if t := c.ByID[lightID]; t != nil && t.Appearance == sharedtheme.Light {
+			light = t
+		}
+		if t := c.ByID[darkID]; t != nil && t.Appearance == sharedtheme.Dark {
+			dark = t
+		}
+	}
+	return sharedtheme.BuildCoreTheme(light, dark, accent)
+}
+
+// OptionsFor returns sorted theme entries matching appearance.
+func (c *ThemeCatalog) OptionsFor(appearance sharedtheme.Appearance) []*sharedtheme.Theme {
+	if c == nil {
+		return nil
+	}
+	var out []*sharedtheme.Theme
+	for _, t := range c.Themes {
+		if t.Appearance == appearance {
+			out = append(out, t)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Builtin != out[j].Builtin {
+			return out[i].Builtin
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func clampFloat(v, lo, hi, fallback float64) float64 {
+	if v == 0 {
+		return fallback
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}

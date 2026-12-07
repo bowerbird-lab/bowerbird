@@ -43,6 +43,14 @@ export interface PluginPermissions {
   openExternal?: boolean;
 }
 
+/** Visual style override for a file format icon when no preview thumbnail exists. */
+export interface FormatIconConfig {
+  /** Hex color for the document icon body (e.g. `"#00A86B"`). */
+  color?: string;
+  /** Host icon name (e.g. `"layout-grid"`) or plugin-relative `.svg` path. */
+  icon?: string;
+}
+
 /** One selectable option for a `"select"` plugin setting. */
 export interface PluginSettingOption {
   value: string;
@@ -139,6 +147,11 @@ export interface PluginManifest {
   /** Optional icon name from the host icon set. */
   icon?: string;
   iconName?: string;
+  /**
+   * Optional per-format fallback file icon overrides keyed by lowercase
+   * extension (without leading dot) or `"*"` for all formats the plugin matches.
+   */
+  formatIcons?: Record<string, FormatIconConfig>;
   /** Optional i18n keys. */
   nameKey?: string;
   descriptionKey?: string;

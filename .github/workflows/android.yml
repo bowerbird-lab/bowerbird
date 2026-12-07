@@ -1,13 +1,7 @@
 name: Build Android APK
 
+# Mobile builds are deferred to the next alpha release; keep manual dispatch only.
 on:
-  push:
-    tags:
-      - "v*"
-  pull_request:
-    paths:
-      - "mobile-nsgo/**"
-      - ".github/workflows/android.yml"
   workflow_dispatch:
 
 permissions:

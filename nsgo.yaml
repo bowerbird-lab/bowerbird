@@ -1,0 +1,23 @@
+name: Bowerbird
+id: io.github.owocc.bowerbird
+version: 1.0.0-alpha.1
+build_number: 4
+copyright: "© 2026 Bowerbird"
+icon:
+  apple: assets/app-icon.icns
+  png: assets/app-icon-rounded.png
+url_schemes:
+  - bowerbird
+dev:
+  target: native
+  hot_reload: true
+build:
+  output: dist/nsgo
+android:
+  permissions: [INTERNET, ACCESS_NETWORK_STATE, CAMERA, POST_NOTIFICATIONS]
+licenses:
+  allow:
+    - github.com/owocc/bowerbird/drag
+    - github.com/owocc/bowerbird/shared
+    - modernc.org/memory
+    - modernc.org/sqlite

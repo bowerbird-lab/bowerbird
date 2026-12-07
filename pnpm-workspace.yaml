@@ -1,7 +1,6 @@
 packages:
   - "packages/*"
   - "extension"
-  - "apps/*"
 allowBuilds:
   esbuild: true
   workerd: true

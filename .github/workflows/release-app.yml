@@ -15,9 +15,7 @@ permissions:
   contents: write
 
 jobs:
-  # mygo build reads the version from mygo.json / mygo.config.ts; the CLI has
-  # no -version flag or version environment variable. Resolve the tag once and
-  # stamp it into the checked-out mygo.json in every build job.
+  # Resolve the tag once and pass -version to `nsgo build` in every build job.
   prepare:
     runs-on: ubuntu-latest
     outputs:
@@ -69,8 +67,7 @@ jobs:
     runs-on: macos-latest
     env:
       CGO_ENABLED: "1"
-      # Keep the cgo frameworks in line with mygo.json's default
-      # macos.minimumSystemVersion (12.0).
+      # Keep the cgo frameworks in line with macOS minimum deployment target.
       MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - name: Checkout Source
@@ -84,45 +81,35 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Stamp version from tag
-        env:
-          MYGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          node -e "const fs=require('node:fs');const v=process.env.MYGO_BUILD_VERSION;if(!v)throw new Error('MYGO_BUILD_VERSION is not set');const p='mygo.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.version=v;fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n');const w=JSON.parse(fs.readFileSync(p,'utf8'));if(w.version!==v)throw new Error('version stamp failed: '+w.version);console.log('mygo.json version -> '+w.version);"
-
       - name: Build and Package macOS (arm64 + x64)
+        env:
+          NSGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          go tool mygo build -platform "darwin/arm64,darwin/amd64"
+          go tool nsgo build -target "macos_arm64,macos_x64" -version "$NSGO_BUILD_VERSION" -output dist/nsgo .
 
       - name: Collect macOS Artifacts
+        env:
+          NSGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
+          releases="dist/nsgo/releases"
+          test -d "$releases" || {
+            echo "::error::Missing macOS releases directory: $releases"
+            exit 1
+          }
           mkdir -p dist-macos
-          for arch in arm64 amd64; do
-            dir="build/mygo/darwin-${arch}"
-            test -d "$dir/Bowerbird.app" || {
-              echo "::error::missing macOS app bundle in $dir"
-              exit 1
-            }
-            dmg="$(ls -1 "$dir"/*.dmg 2>/dev/null | head -n 1 || true)"
-            if [ -z "$dmg" ]; then
-              echo "::error::missing macOS disk image in $dir"
-              exit 1
-            fi
-            if [ "$arch" = "arm64" ]; then
-              suffix="arm64"
-            else
-              suffix="x64"
-            fi
-            cp "$dmg" "dist-macos/bowerbird-macos-${suffix}.dmg"
-            tar -czf "dist-macos/bowerbird-macos-${suffix}.app.tar.gz" \
-              -C "$dir" "Bowerbird.app"
-          done
+          ls -la dist/nsgo "$releases"
+          find "$releases" -maxdepth 1 -type f ! -name '.*' -exec cp {} dist-macos/ \;
+          if [ -d "dist/nsgo/Bowerbird-${NSGO_BUILD_VERSION}-macos_arm64/Bowerbird.app" ]; then
+            tar -czf "dist-macos/bowerbird-${NSGO_BUILD_VERSION}-macos-arm64.app.tar.gz" -C "dist/nsgo/Bowerbird-${NSGO_BUILD_VERSION}-macos_arm64" Bowerbird.app
+          fi
+          if [ -d "dist/nsgo/Bowerbird-${NSGO_BUILD_VERSION}-macos_x64/Bowerbird.app" ]; then
+            tar -czf "dist-macos/bowerbird-${NSGO_BUILD_VERSION}-macos-x64.app.tar.gz" -C "dist/nsgo/Bowerbird-${NSGO_BUILD_VERSION}-macos_x64" Bowerbird.app
+          fi
+          test -n "$(find dist-macos -maxdepth 1 -name '*.dmg' -print -quit)" || {
+            echo "::error::Missing macOS .dmg package in dist-macos"
+            exit 1
+          }
           ls -lh dist-macos
 
       - name: Upload macOS Artifacts
@@ -149,59 +136,33 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install NSIS
-        shell: pwsh
-        run: |
-          choco install nsis -y --no-progress
-          $env:PATH = "C:\Program Files (x86)\NSIS;C:\Program Files\NSIS;$env:PATH"
-          foreach ($dir in @("C:\Program Files (x86)\NSIS", "C:\Program Files\NSIS")) {
-            if (Test-Path $dir) {
-              $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            }
-          }
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-            throw "NSIS (makensis) not found after install"
-          }
-          makensis -VERSION
-
-      - name: Stamp version from tag
-        env:
-          MYGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          node -e "const fs=require('node:fs');const v=process.env.MYGO_BUILD_VERSION;if(!v)throw new Error('MYGO_BUILD_VERSION is not set');const p='mygo.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.version=v;fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n');const w=JSON.parse(fs.readFileSync(p,'utf8'));if(w.version!==v)throw new Error('version stamp failed: '+w.version);console.log('mygo.json version -> '+w.version);"
-
       - name: Build and Package Windows
         shell: pwsh
+        env:
+          NSGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          go tool mygo build -platform windows/amd64
+          go tool nsgo build -target windows_x64 -version "$env:NSGO_BUILD_VERSION" -output dist/nsgo .
 
       - name: Collect Windows Artifacts
         shell: pwsh
+        env:
+          NSGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          $dir = "build/mygo/windows-amd64"
-          if (-not (Test-Path $dir)) {
-            throw "Missing Windows build directory: $dir"
-          }
-          $portable = Get-ChildItem -LiteralPath $dir -Filter "Bowerbird.exe" -File |
-            Select-Object -First 1
-          $installer = Get-ChildItem -LiteralPath $dir -Filter "bowerbird-setup-*-amd64.exe" -File |
-            Select-Object -First 1
-          if (-not $portable) {
-            throw "Missing portable executable in $dir"
-          }
-          if (-not $installer) {
-            throw "Missing NSIS installer in $dir"
+          $releases = "dist/nsgo/releases"
+          if (-not (Test-Path $releases)) {
+            throw "Missing Windows releases directory: $releases"
           }
           New-Item -ItemType Directory -Force -Path dist-win | Out-Null
-          Copy-Item -LiteralPath $installer.FullName `
-            -Destination "dist-win/bowerbird-windows-x64-installer.exe"
-          Copy-Item -LiteralPath $portable.FullName `
-            -Destination "dist-win/bowerbird-windows-x64-portable.exe"
+          Get-ChildItem -LiteralPath $releases -File | Where-Object { -not $_.Name.StartsWith('.') } | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination "dist-win/$($_.Name)"
+          }
+          $portable = "dist/nsgo/Bowerbird-$($env:NSGO_BUILD_VERSION)-windows_x64/Bowerbird.exe"
+          if (Test-Path $portable) {
+            Copy-Item -LiteralPath $portable -Destination "dist-win/bowerbird-$($env:NSGO_BUILD_VERSION)-windows-x64-portable.exe"
+          }
+          if (-not (Get-ChildItem -LiteralPath dist-win -Filter "*-setup.exe" -File)) {
+            throw "Missing Windows setup executable in dist-win"
+          }
           Get-ChildItem dist-win | Select-Object Name, Length
 
       - name: Upload Windows Artifacts
@@ -228,11 +189,6 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
       - name: Install Linux Build Dependencies
         run: |
           sudo apt-get update
@@ -241,39 +197,26 @@ jobs:
             pkg-config \
             libgtk-3-dev
 
-      - name: Stamp version from tag
-        env:
-          MYGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          node -e "const fs=require('node:fs');const v=process.env.MYGO_BUILD_VERSION;if(!v)throw new Error('MYGO_BUILD_VERSION is not set');const p='mygo.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.version=v;fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n');const w=JSON.parse(fs.readFileSync(p,'utf8'));if(w.version!==v)throw new Error('version stamp failed: '+w.version);console.log('mygo.json version -> '+w.version);"
-
       - name: Build and Package Linux
+        env:
+          NSGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          go tool mygo build -platform linux/amd64
+          go tool nsgo build -target linux_x64 -version "$NSGO_BUILD_VERSION" -output dist/nsgo .
 
       - name: Collect Linux Artifacts
         run: |
           set -euo pipefail
-          dir="build/mygo/linux-amd64"
+          releases="dist/nsgo/releases"
+          test -d "$releases" || {
+            echo "::error::Missing Linux releases directory: $releases"
+            exit 1
+          }
           mkdir -p dist-linux
-          shopt -s nullglob
-          debs=( "$dir"/*.deb )
-          archives=( "$dir"/*.tar.gz )
-          if [ ${#debs[@]} -eq 0 ]; then
-            echo "::error::missing Debian package in $dir"
+          find "$releases" -maxdepth 1 -type f ! -name '.*' -exec cp {} dist-linux/ \;
+          test -n "$(find dist-linux -maxdepth 1 -name '*.deb' -print -quit)" || {
+            echo "::error::Missing Linux .deb package in dist-linux"
             exit 1
-          fi
-          if [ ${#archives[@]} -eq 0 ]; then
-            echo "::error::missing Linux archive in $dir"
-            exit 1
-          fi
-          # Keep the asset name of the previous releases (alpha-3.1 shipped
-          # bowerbird.deb) while the archive and install.sh keep the names
-          # mygo's install script expects next to them.
-          cp "${debs[0]}" dist-linux/bowerbird.deb
-          cp "${archives[@]}" dist-linux/
-          cp "$dir/install.sh" dist-linux/install.sh
-          chmod +x dist-linux/install.sh
+          }
           ls -lh dist-linux
 
       - name: Upload Linux Artifacts

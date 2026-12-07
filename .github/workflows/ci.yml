@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feat/nsgo-migration]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Architecture & module boundary tests
+        run: go test -v -run TestArch .
+      - name: Core, plugin, pkg, and NSGo desktop tests
+        run: go test ./core ./internal/i18n ./internal/nsapp ./internal/plugin ./pkg/...
+      - name: Shared module tests
+        working-directory: shared
+        run: go test ./...
+      - name: Drag module tests
+        working-directory: pkg/drag
+        run: go test ./...
+      - name: NSGo check & desktop build
+        run: |
+          go tool nsgo check .
+          go build -o /dev/null .
+
+  js:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - name: Plugin SDK typecheck & manifest parity tests
+        run: pnpm --filter @bowerbird/plugin-sdk check
+      - name: Workspace typecheck
+        run: pnpm typecheck

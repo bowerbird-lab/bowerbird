@@ -10,7 +10,7 @@ import (
 //
 // The menu is declared exactly once, here, and then consumed by three callers:
 //
-//  1. the native macOS menu bar          -> the mygo entry builds it from AppMenuModel
+//  1. the native macOS menu bar          -> the NSGo entry builds it from AppMenuModel
 //  2. the self-drawn ≡ button on Windows -> Service.GetAppMenu, rendered by
 //     and Linux                              frontend/src/components/AppMenuButton.tsx
 //  3. the in-app shortcut layer on       -> frontend/src/hooks/useAppShortcuts.ts

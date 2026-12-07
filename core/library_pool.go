@@ -39,6 +39,11 @@ func (p *LibraryPool) RegisterInitial(mgr *LibraryManager) {
 	clean := filepath.Clean(path)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	for key, entry := range p.entries {
+		if key != clean && entry.mgr == mgr {
+			delete(p.entries, key)
+		}
+	}
 	if existing, ok := p.entries[clean]; ok {
 		if existing.mgr == mgr {
 			return
@@ -53,11 +58,14 @@ func (p *LibraryPool) RegisterInitial(mgr *LibraryManager) {
 func (p *LibraryPool) Acquire(libraryPath string) (*LibraryManager, error) {
 	clean := filepath.Clean(libraryPath)
 	p.mu.Lock()
-	if entry, ok := p.entries[clean]; ok && entry.mgr != nil && entry.mgr.GetActiveLibrary() != nil {
-		entry.refs++
-		mgr := entry.mgr
-		p.mu.Unlock()
-		return mgr, nil
+	if entry, ok := p.entries[clean]; ok && entry.mgr != nil {
+		if active := entry.mgr.GetActiveLibrary(); active != nil && filepath.Clean(active.Path) == clean {
+			entry.refs++
+			mgr := entry.mgr
+			p.mu.Unlock()
+			return mgr, nil
+		}
+		delete(p.entries, clean)
 	}
 	p.mu.Unlock()
 
@@ -67,13 +75,16 @@ func (p *LibraryPool) Acquire(libraryPath string) (*LibraryManager, error) {
 	}
 
 	p.mu.Lock()
-	if entry, ok := p.entries[clean]; ok && entry.mgr != nil && entry.mgr.GetActiveLibrary() != nil {
-		// Another goroutine opened it while we were opening; reuse the winner.
-		entry.refs++
-		winner := entry.mgr
-		p.mu.Unlock()
-		sub.closeDBOnly()
-		return winner, nil
+	if entry, ok := p.entries[clean]; ok && entry.mgr != nil {
+		if active := entry.mgr.GetActiveLibrary(); active != nil && filepath.Clean(active.Path) == clean {
+			// Another goroutine opened it while we were opening; reuse the winner.
+			entry.refs++
+			winner := entry.mgr
+			p.mu.Unlock()
+			sub.closeDBOnly()
+			return winner, nil
+		}
+		delete(p.entries, clean)
 	}
 	p.entries[clean] = &libraryPoolEntry{mgr: sub, refs: 1}
 	p.mu.Unlock()

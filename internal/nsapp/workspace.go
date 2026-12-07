@@ -1,0 +1,1975 @@
+package nsapp
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"bowerbird/core"
+	"bowerbird/internal/i18n"
+	"bowerbird/internal/plugin"
+	"bowerbird/pkg/applogic"
+	"bowerbird/pkg/connect"
+	"bowerbird/pkg/ingest"
+	"bowerbird/pkg/preview"
+	appui "bowerbird/pkg/ui"
+
+	"github.com/owocc/bowerbird/drag"
+
+	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/ui"
+)
+
+// Nav scopes understood by Workspace.nav.
+const (
+	NavAll           = "all"
+	NavRecent        = "recent"
+	NavUntagged      = "untagged"
+	NavUncategorized = "uncategorized"
+	NavTags          = "tags"
+	NavTrash         = "trash"
+	NavFolder        = "folder"
+)
+
+// PreviewExtension is the native component extension seam reserved for future
+// nsgo/tsx plugin UI rendering inside Bowerbird's preview modal.
+type PreviewExtension interface {
+	ID() string
+	CanRender(item core.Item) bool
+	Render(cx *nsgocore.Scope, item core.Item) nsgocore.Node
+}
+
+// PreviewOverlayContext exposes the active preview item, controller, and
+// translator to registered preview header buttons and stage overlay layers.
+type PreviewOverlayContext struct {
+	Host       *Host
+	Workspace  *Workspace
+	Controller *preview.Controller
+	Translator *i18n.Bundle
+	Item       core.Item
+	MediaKind  string
+}
+
+// PreviewOverlay registers an action/toggle button in the preview header
+// toolbar paired with a sibling overlay layer inside preview.Spec.OverlayLayers.
+type PreviewOverlay interface {
+	ID() string
+	Visible(ctx PreviewOverlayContext) bool
+	HeaderButton(cx *nsgocore.Scope, ctx PreviewOverlayContext) nsgocore.Node
+	OverlayLayer(cx *nsgocore.Scope, ctx PreviewOverlayContext, vp func() preview.ViewportState) nsgocore.Node
+}
+
+// Workspace holds the reactive UI state, lazy page cache, history stack,
+// thumbnail backfill scheduler, and core.Service coordinator for one window.
+type Workspace struct {
+	host *Host
+	svc  *core.Service
+
+	mu         sync.Mutex
+	bound      bool
+	syncLoad   bool
+	extensions []PreviewExtension
+	overlays   []PreviewOverlay
+	ingestMW   []ingest.Middleware
+
+	scope      *nsgocore.Scope
+	searchRef  *nsgocore.Ref
+	toaster    *ui.Toaster
+	pageCache  *applogic.PageCache
+	history    *applogic.HistoryStack
+	folderIdx  *applogic.FolderIndex
+	thumbQueue *applogic.ThumbBackfillQueue
+
+	loadCancel context.CancelFunc
+	loadSeq    int64
+	restoring  bool
+
+	prefs              *nsgocore.Signal[Prefs]
+	rowHeight          *nsgocore.Signal[float64]
+	rowHeightSaveTimer *time.Timer
+	zoomAnimate        bool
+	nav                *nsgocore.Signal[string]
+	folderID           *nsgocore.Signal[string]
+	searchQuery        *nsgocore.Signal[string]
+	sortOrder          *nsgocore.Signal[string]
+	filters            *nsgocore.Signal[applogic.Filters]
+	expandedVariants   *nsgocore.Signal[map[string]bool]
+
+	library        *nsgocore.Signal[*core.LibraryInfo]
+	remoteClient   *connect.Client
+	remotePeer     *connect.PeerRecord
+	recentLibs     *nsgocore.Signal[[]core.LibraryRef]
+	stats          *nsgocore.Signal[*core.WorkspaceStats]
+	folders        *nsgocore.Signal[[]core.Folder]
+	folderPreviews *nsgocore.Signal[map[string]core.FolderPreview]
+	tags           *nsgocore.Signal[[]core.Tag]
+	trashCount     *nsgocore.Signal[int]
+	recentCount    *nsgocore.Signal[int]
+
+	items          *nsgocore.Signal[[]core.Item]
+	totalCount     *nsgocore.Signal[int]
+	totalSize      *nsgocore.Signal[int64]
+	loading        *nsgocore.Signal[bool]
+	pageTick       *nsgocore.Signal[int]
+	historyVer     *nsgocore.Signal[int]
+	itemIndexMu    sync.RWMutex
+	itemIndexByID  map[string]int
+	thumbPathMu    sync.RWMutex
+	thumbPathCache map[string]string
+
+	selectedIDs      *nsgocore.Signal[[]string]
+	selectedLookup   map[string]bool
+	selectedAnchor   *nsgocore.Signal[int]
+	activeItem       *nsgocore.Signal[*core.Item]
+	variantPrimary   *nsgocore.Signal[*core.Item]
+	variantItems     *nsgocore.Signal[[]core.Item]
+	variantGroupID   string
+	variantGroupSort map[string]variantGroupSortState
+
+	previewOpen      *nsgocore.Signal[bool]
+	previewIndex     *nsgocore.Signal[int]
+	previewZoom      *nsgocore.Signal[float64]
+	previewVariantID *nsgocore.Signal[string]
+	previewPagesOpen *nsgocore.Signal[bool]
+	previewCtrl      *preview.Controller
+
+	createFolderOpen    *nsgocore.Signal[bool]
+	createFolderParent  *nsgocore.Signal[string]
+	folderNameDraft     *nsgocore.Signal[string]
+	renameFolderOpen    *nsgocore.Signal[bool]
+	renameFolderID      *nsgocore.Signal[string]
+	createTagOpen       *nsgocore.Signal[bool]
+	tagNameDraft        *nsgocore.Signal[string]
+	createLibOpen       *nsgocore.Signal[bool]
+	newLibName          *nsgocore.Signal[string]
+	newLibParentDir     *nsgocore.Signal[string]
+	emptyTrashAlertOpen *nsgocore.Signal[bool]
+	peersOpen           *nsgocore.Signal[bool]
+	folderDeletePending *nsgocore.Signal[*applogic.PendingFolderDelete]
+	expandedFolders     *nsgocore.Signal[map[string]bool]
+	subfoldersCollapsed *nsgocore.Signal[bool]
+
+	draggingItemIDs  []string
+	dragPreviewCache *drag.PreviewCache
+}
+
+// NewWorkspace constructs a Workspace bound to host and svc. Signals are
+// lazily created when Bind(cx) runs during the first render pass.
+func NewWorkspace(host *Host, svc *core.Service) *Workspace {
+	syncMode := host == nil || host.syncLoad
+	return &Workspace{
+		host:      host,
+		svc:       svc,
+		syncLoad:  syncMode,
+		searchRef: &nsgocore.Ref{},
+		pageCache: applogic.NewPageCache(),
+		history:   applogic.NewHistoryStack(),
+		folderIdx: applogic.NewFolderIndex(nil),
+		overlays:  []PreviewOverlay{pagesPreviewOverlay{}},
+	}
+}
+
+// RegisterPreviewOverlay registers a preview header button and stage overlay layer.
+func (w *Workspace) RegisterPreviewOverlay(ov PreviewOverlay) {
+	if w == nil || ov == nil {
+		return
+	}
+	w.mu.Lock()
+	for i, existing := range w.overlays {
+		if existing.ID() == ov.ID() && ov.ID() != "" {
+			w.overlays[i] = ov
+			w.mu.Unlock()
+			return
+		}
+	}
+	w.overlays = append(w.overlays, ov)
+	w.mu.Unlock()
+}
+
+// PreviewOverlays returns a snapshot of registered preview overlays.
+func (w *Workspace) PreviewOverlays() []PreviewOverlay {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.overlays)
+}
+
+// RegisterPreviewExtension registers a native preview renderer extension.
+func (w *Workspace) RegisterPreviewExtension(ext PreviewExtension) {
+	if ext == nil {
+		return
+	}
+	w.mu.Lock()
+	w.extensions = append(w.extensions, ext)
+	w.mu.Unlock()
+}
+
+// PreviewExtensions returns a snapshot of registered preview extensions.
+func (w *Workspace) PreviewExtensions() []PreviewExtension {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.extensions)
+}
+
+// FolderIndex returns the cached hierarchical folder lookup index.
+func (w *Workspace) FolderIndex() *applogic.FolderIndex {
+	if w.folderIdx == nil {
+		return applogic.NewFolderIndex(nil)
+	}
+	return w.folderIdx
+}
+
+// Bind initializes workspace signals on cx and performs the initial load.
+func (w *Workspace) Bind(cx *nsgocore.Scope) {
+	w.mu.Lock()
+	if w.bound {
+		w.mu.Unlock()
+		return
+	}
+	w.bound = true
+	w.scope = cx
+	w.mu.Unlock()
+
+	if w.host != nil {
+		w.host.BindScope(cx)
+	}
+	p := DefaultPrefs()
+	if w.host != nil {
+		p = w.host.PrefsSnapshot()
+		if w.host.IsMobile() {
+			p.InspectorOpen = false
+			p.SidebarOpen = false
+		}
+	}
+
+	w.toaster = ui.NewToaster(cx)
+	w.prefs = nsgocore.NewSignalFunc(cx, p, nil)
+	w.rowHeight = nsgocore.NewSignal(cx, p.RowHeight)
+	w.nav = nsgocore.NewSignal(cx, NavAll)
+	w.folderID = nsgocore.NewSignal(cx, "")
+	w.searchQuery = nsgocore.NewSignal(cx, "")
+	w.sortOrder = nsgocore.NewSignal(cx, p.SortOrder)
+	w.filters = nsgocore.NewSignalFunc(cx, applogic.Filters{}, nil)
+	w.expandedVariants = nsgocore.NewSignalFunc(cx, map[string]bool{}, nil)
+
+	w.library = nsgocore.NewSignal[*core.LibraryInfo](cx, nil)
+	w.recentLibs = nsgocore.NewSignalFunc[[]core.LibraryRef](cx, nil, nil)
+	w.stats = nsgocore.NewSignal[*core.WorkspaceStats](cx, &core.WorkspaceStats{})
+	w.folders = nsgocore.NewSignalFunc[[]core.Folder](cx, nil, nil)
+	w.folderPreviews = nsgocore.NewSignalFunc[map[string]core.FolderPreview](cx, nil, nil)
+	w.tags = nsgocore.NewSignalFunc[[]core.Tag](cx, nil, nil)
+	w.trashCount = nsgocore.NewSignal(cx, 0)
+	w.recentCount = nsgocore.NewSignal(cx, 0)
+
+	w.items = nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil)
+	w.totalCount = nsgocore.NewSignal(cx, 0)
+	w.totalSize = nsgocore.NewSignal(cx, int64(0))
+	w.loading = nsgocore.NewSignal(cx, false)
+	w.pageTick = nsgocore.NewSignal(cx, 0)
+	w.historyVer = nsgocore.NewSignal(cx, 0)
+
+	w.selectedIDs = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
+	w.selectedAnchor = nsgocore.NewSignal(cx, -1)
+	w.activeItem = nsgocore.NewSignal[*core.Item](cx, nil)
+	w.variantPrimary = nsgocore.NewSignal[*core.Item](cx, nil)
+	w.variantItems = nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil)
+
+	w.previewOpen = nsgocore.NewSignal(cx, false)
+	w.previewIndex = nsgocore.NewSignal(cx, 0)
+	w.previewZoom = nsgocore.NewSignal(cx, 1.0)
+	w.previewVariantID = nsgocore.NewSignal(cx, "")
+	w.previewPagesOpen = nsgocore.NewSignal(cx, true)
+
+	w.createFolderOpen = nsgocore.NewSignal(cx, false)
+	w.createFolderParent = nsgocore.NewSignal(cx, "")
+	w.folderNameDraft = nsgocore.NewSignal(cx, "")
+	w.renameFolderOpen = nsgocore.NewSignal(cx, false)
+	w.renameFolderID = nsgocore.NewSignal(cx, "")
+	w.createTagOpen = nsgocore.NewSignal(cx, false)
+	w.tagNameDraft = nsgocore.NewSignal(cx, "")
+	w.createLibOpen = nsgocore.NewSignal(cx, false)
+	w.newLibName = nsgocore.NewSignal(cx, "My Library")
+	w.newLibParentDir = nsgocore.NewSignal(cx, "")
+	w.emptyTrashAlertOpen = nsgocore.NewSignal(cx, false)
+	w.peersOpen = nsgocore.NewSignal(cx, false)
+	w.folderDeletePending = nsgocore.NewSignal[*applogic.PendingFolderDelete](cx, nil)
+	w.expandedFolders = nsgocore.NewSignalFunc(cx, map[string]bool{}, nil)
+	w.subfoldersCollapsed = nsgocore.NewSignal(cx, false)
+
+	var pluginHost *plugin.Host
+	if w.host != nil {
+		pluginHost = w.host.pluginHost
+	}
+	w.thumbQueue = applogic.NewThumbBackfillQueue(applogic.ThumbBackfillConfig{
+		Service:    w.svc,
+		PluginHost: pluginHost,
+		Post:       w.postUI,
+		OnUpdated:  w.applyThumbnailUpdate,
+	})
+
+	if w.host != nil {
+		unsub := w.host.Subscribe(func(name string, _ any) {
+			switch name {
+			case core.LibraryOpenedEvent, core.LibraryClosedEvent, "library-updated", "items-updated", "folders-updated", "tags-updated":
+				w.RefreshAll()
+			}
+		})
+		cx.Cleanup(unsub)
+	}
+
+	cx.Cleanup(func() {
+		if w.rowHeightSaveTimer != nil {
+			w.rowHeightSaveTimer.Stop()
+			w.rowHeightSaveTimer = nil
+		}
+		if w.loadCancel != nil {
+			w.loadCancel()
+		}
+		if w.thumbQueue != nil {
+			w.thumbQueue.Reset()
+		}
+	})
+
+	w.history.Record(applogic.HistoryEntry{
+		Nav:       NavAll,
+		SortOrder: p.SortOrder,
+	})
+	w.RegisterMobileURLImporter()
+	w.RefreshAll()
+}
+
+func (w *Workspace) postUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if w.syncLoad || w.host == nil {
+		fn()
+		return
+	}
+	w.host.Post(fn)
+}
+
+// PopupMenu presents a native context menu owned by Workspace's persistent scope
+// so menu callbacks stay alive across reactive Dynamic rebuilds.
+func (w *Workspace) PopupMenu(items []desktop.MenuItem, at nsgocore.Point) {
+	if w == nil || w.scope == nil || len(items) == 0 {
+		return
+	}
+	desktop.PopupMenu(w.scope, items, at, nil)
+}
+
+// Toast displays an in-window toast notification.
+func (w *Workspace) Toast(kind ui.ToastType, title string) {
+	if w.toaster == nil || title == "" {
+		return
+	}
+	content := ui.ToastContent{Type: kind, Title: title}
+	if liquidGlassEnabled(w.scope, w.host, w) {
+		content.StyleFunc = func() nsgocore.Style { return appui.GlassPopoverStyle(w.scope, 14) }
+	}
+	w.toaster.Show(content)
+}
+
+// Navigate switches the workspace scope, records history, clears stale
+// selection, and refreshes the gallery without re-querying folder trees.
+func (w *Workspace) Navigate(nav, folderID string) {
+	if nav == "" {
+		nav = NavAll
+	}
+	if nav == NavFolder && folderID == "" {
+		return
+	}
+	w.nav.Set(nav)
+	w.folderID.Set(folderID)
+	w.setSelectedIDs(nil)
+	w.selectedAnchor.Set(-1)
+	w.activeItem.Set(nil)
+	w.variantPrimary.Set(nil)
+	w.variantItems.Set(nil)
+	w.variantGroupID = ""
+	w.variantGroupSort = nil
+	w.previewOpen.Set(false)
+	if w.previewVariantID != nil {
+		w.previewVariantID.Set("")
+	}
+	if !w.restoring {
+		w.recordHistory()
+	}
+	if nav == NavTags {
+		w.folderPreviews.Set(nil)
+		w.RefreshTags()
+		return
+	}
+	w.RefreshWorkspace()
+}
+
+// OpenTagFilter navigates to All filtered by tag name.
+func (w *Workspace) OpenTagFilter(tagName string) {
+	w.restoring = true
+	w.nav.Set(NavAll)
+	w.folderID.Set("")
+	w.searchQuery.Set(quoteFilterToken("tag", tagName))
+	w.setSelectedIDs(nil)
+	w.selectedAnchor.Set(-1)
+	w.activeItem.Set(nil)
+	w.previewOpen.Set(false)
+	w.restoring = false
+	w.recordHistory()
+	w.RefreshWorkspace()
+}
+
+// SetNav switches top-level sidebar destinations cleanly (backwards-compatible helper).
+func (w *Workspace) SetNav(target string) {
+	switch {
+	case strings.HasPrefix(target, "folder:"):
+		w.Navigate(NavFolder, strings.TrimPrefix(target, "folder:"))
+	case strings.HasPrefix(target, "tag:"):
+		w.OpenTagFilter(strings.TrimPrefix(target, "tag:"))
+	default:
+		w.Navigate(target, "")
+	}
+}
+
+// SetSearch updates free-text search and triggers a workspace query.
+func (w *Workspace) SetSearch(q string) {
+	w.searchQuery.Set(q)
+	w.RefreshWorkspace()
+}
+
+// SetFilters mutates the multi-facet filters signal, records history, and queries.
+func (w *Workspace) SetFilters(fn func(*applogic.Filters)) {
+	cur := applogic.CloneFilters(w.filters.Get())
+	fn(&cur)
+	w.filters.Set(cur)
+	if !w.restoring {
+		w.recordHistory()
+	}
+	w.RefreshWorkspace()
+}
+
+// ClearFilters resets search query and all facet filters.
+func (w *Workspace) ClearFilters() {
+	w.searchQuery.Set("")
+	w.filters.Set(applogic.Filters{})
+	w.recordHistory()
+	w.RefreshWorkspace()
+}
+
+// ToggleColorFilter toggles a color swatch filter inside Filters.Colors.
+func (w *Workspace) ToggleColorFilter(hex string) {
+	hex = strings.TrimSpace(hex)
+	w.SetFilters(func(f *applogic.Filters) {
+		if len(f.Colors) > 0 && strings.EqualFold(f.Colors[0], hex) {
+			f.SetSingleValue(applogic.FilterColor, "")
+		} else {
+			f.SetSingleValue(applogic.FilterColor, hex)
+		}
+	})
+}
+
+// CanGoBack reports whether the history stack has a previous entry.
+func (w *Workspace) CanGoBack() bool {
+	if w.historyVer != nil {
+		_ = w.historyVer.Get()
+	}
+	return w.history != nil && w.history.CanBack()
+}
+
+// CanGoForward reports whether the history stack has a forward entry.
+func (w *Workspace) CanGoForward() bool {
+	if w.historyVer != nil {
+		_ = w.historyVer.Get()
+	}
+	return w.history != nil && w.history.CanForward()
+}
+
+// GoHistory moves backward (-1) or forward (+1) in navigation history.
+func (w *Workspace) GoHistory(delta int) {
+	if w.history == nil {
+		return
+	}
+	entry, ok := w.history.Step(delta)
+	if !ok {
+		return
+	}
+	w.restoring = true
+	w.nav.Set(entry.Nav)
+	w.folderID.Set(entry.FolderID)
+	w.searchQuery.Set(entry.Query)
+	w.filters.Set(applogic.CloneFilters(entry.Filters))
+	if entry.SortOrder != "" && entry.SortOrder != w.sortOrder.Get() {
+		w.sortOrder.Set(entry.SortOrder)
+	}
+	w.setSelectedIDs(nil)
+	w.activeItem.Set(nil)
+	w.previewOpen.Set(false)
+	w.restoring = false
+	if w.historyVer != nil {
+		w.historyVer.Set(w.historyVer.Get() + 1)
+	}
+	if entry.Nav == NavTags {
+		w.RefreshTags()
+	} else {
+		w.RefreshWorkspace()
+	}
+}
+
+func (w *Workspace) recordHistory() {
+	if w.history == nil {
+		return
+	}
+	activeID := ""
+	if active := w.activeItem.Get(); active != nil {
+		activeID = active.ID
+	}
+	w.history.Record(applogic.HistoryEntry{
+		Nav:        w.nav.Get(),
+		FolderID:   w.folderID.Get(),
+		Query:      w.searchQuery.Get(),
+		Filters:    w.filters.Get(),
+		SortOrder:  w.sortOrder.Get(),
+		SelectedID: activeID,
+	})
+	if w.historyVer != nil {
+		w.historyVer.Set(w.historyVer.Get() + 1)
+	}
+}
+
+// BuildQuery compiles nav, search query, and multi-facet Filters into core.ParseQuery syntax.
+func (w *Workspace) BuildQuery() string {
+	return applogic.BuildQueryString(w.nav.Get(), w.searchQuery.Get(), w.filters.Get())
+}
+
+// FolderScopeIDs returns recursive folder IDs when viewing NavFolder.
+func (w *Workspace) FolderScopeIDs() []string {
+	if w.nav.Get() != NavFolder || w.folderID.Get() == "" {
+		return nil
+	}
+	return w.FolderIndex().ScopeIDs(w.folderID.Get(), w.prefs.Get().IncludeSubs)
+}
+
+func (w *Workspace) buildRequest(ctx context.Context) applogic.WorkspaceRequest {
+	activeID := ""
+	if active := w.activeItem.Get(); active != nil {
+		activeID = active.ID
+	}
+	return applogic.WorkspaceRequest{
+		Context:     ctx,
+		Query:       w.BuildQuery(),
+		Sort:        w.sortOrder.Get(),
+		Scope:       w.FolderScopeIDs(),
+		Unrated:     w.filters.Get().Unrated,
+		Trash:       w.nav.Get() == NavTrash,
+		Recent:      w.nav.Get() == NavRecent,
+		ActiveID:    activeID,
+		Expanded:    w.snapshotExpandedVariants(),
+		VariantMode: w.prefs.Get().VariantDisplayMode,
+	}
+}
+
+func (w *Workspace) snapshotExpandedVariants() map[string]bool {
+	cur := w.expandedVariants.Get()
+	if len(cur) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(cur))
+	for k, v := range cur {
+		if v {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+// Refresh is kept as an alias for RefreshAll for compatibility.
+func (w *Workspace) Refresh() {
+	w.RefreshAll()
+}
+
+// RefreshTags reloads only tags metadata from core.Service.
+func (w *Workspace) RefreshTags() {
+	if w.svc == nil || !w.bound {
+		return
+	}
+	if w.syncLoad {
+		if tags, err := w.svc.GetTags(); err == nil {
+			w.tags.Set(tags)
+		}
+		return
+	}
+	go func() {
+		tags, err := w.svc.GetTags()
+		if err == nil {
+			w.postUI(func() { w.tags.Set(tags) })
+		}
+	}()
+}
+
+// RefreshAll reloads library metadata, folders (rebuilding FolderIndex), tags,
+// workspace stats, counts, and the filtered workspace items.
+func (w *Workspace) RefreshAll() {
+	if w.svc == nil || !w.bound {
+		return
+	}
+	if w.loadCancel != nil {
+		w.loadCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	w.loadCancel = cancel
+	w.loadSeq++
+	seq := w.loadSeq
+	w.loading.Set(true)
+
+	req := w.buildRequest(ctx)
+	curNav := w.nav.Get()
+	curFolder := w.folderID.Get()
+	prevLib := w.library.Get()
+	if w.remoteClient != nil {
+		w.refreshRemote(ctx, seq, req, curNav, curFolder, prevLib)
+		return
+	}
+
+	run := func() {
+		lib, _ := w.svc.GetActiveLibrary()
+		recentLibs := w.svc.GetRecentLibraryRefs()
+		var (
+			folders     []core.Folder
+			folderIdx   = applogic.NewFolderIndex(nil)
+			tags        []core.Tag
+			stats       = core.WorkspaceStats{TopColors: []string{}}
+			trashCnt    int
+			recentCnt   int
+			previews    map[string]core.FolderPreview
+			items       []core.Item
+			total       int
+			totalSize   int64
+			active      *core.Item
+			fetchErr    error
+		)
+		if lib != nil {
+			folders, _ = w.svc.GetFolders()
+			folderIdx = applogic.NewFolderIndex(folders)
+			tags, _ = w.svc.GetTags()
+			if st, err := w.svc.GetWorkspaceStats(req.Sort); err == nil && st != nil {
+				stats = *st
+			}
+			trashCnt, _ = w.svc.GetTrashCount()
+			if rids, err := w.svc.GetRecentlyUsedIDs(); err == nil {
+				recentCnt = len(rids)
+			}
+			previews = fetchFolderPreviews(w.svc, folderIdx, curNav, curFolder, req.Sort)
+			items, total, totalSize, active, fetchErr = applogic.FetchWorkspace(w.svc, req)
+		}
+
+		apply := func() {
+			if seq != w.loadSeq {
+				return
+			}
+			libChanged := (prevLib == nil) != (lib == nil) || (prevLib != nil && lib != nil && prevLib.ID != lib.ID)
+			if libChanged {
+				w.clearLibraryState()
+			}
+			w.library.Set(lib)
+			w.recentLibs.Set(recentLibs)
+			w.syncLibraryOrder(recentLibs, lib)
+			w.folders.Set(folders)
+			w.folderIdx = folderIdx
+			w.tags.Set(tags)
+			stCopy := stats
+			w.stats.Set(&stCopy)
+			w.trashCount.Set(trashCnt)
+			w.recentCount.Set(recentCnt)
+			w.folderPreviews.Set(previews)
+			w.setItemsResult(items, total, totalSize)
+			w.loading.Set(false)
+			if !libChanged && active != nil {
+				w.activeItem.Set(active)
+				w.LoadVariantGroup(active.ID)
+				w.syncPreviewIndexForItem(active, items)
+			}
+			if fetchErr != nil {
+				w.Toast(ui.ToastError, fetchErr.Error())
+			}
+		}
+		w.postUI(apply)
+	}
+
+	if w.syncLoad {
+		run()
+		return
+	}
+	go run()
+}
+
+// RefreshWorkspace reloads ONLY workspace items and subfolder previews while
+// reusing cached FolderIndex and sidebar aggregates for snappy 47k-item filtering.
+func (w *Workspace) RefreshWorkspace() {
+	if w.svc == nil || !w.bound {
+		return
+	}
+	if w.library.Get() == nil {
+		w.RefreshAll()
+		return
+	}
+	if w.loadCancel != nil {
+		w.loadCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	w.loadCancel = cancel
+	w.loadSeq++
+	seq := w.loadSeq
+	w.loading.Set(true)
+
+	req := w.buildRequest(ctx)
+	curNav := w.nav.Get()
+	curFolder := w.folderID.Get()
+	if w.remoteClient != nil {
+		w.refreshRemote(ctx, seq, req, curNav, curFolder, w.library.Get())
+		return
+	}
+	idx := w.FolderIndex()
+
+	run := func() {
+		previews := fetchFolderPreviews(w.svc, idx, curNav, curFolder, req.Sort)
+		items, total, totalSize, active, fetchErr := applogic.FetchWorkspace(w.svc, req)
+		apply := func() {
+			if seq != w.loadSeq {
+				return
+			}
+			w.folderPreviews.Set(previews)
+			w.setItemsResult(items, total, totalSize)
+			w.loading.Set(false)
+			if active != nil {
+				w.activeItem.Set(active)
+				w.LoadVariantGroup(active.ID)
+				w.syncPreviewIndexForItem(active, items)
+			}
+			if fetchErr != nil {
+				w.Toast(ui.ToastError, fetchErr.Error())
+			}
+		}
+		w.postUI(apply)
+	}
+
+	if w.syncLoad {
+		run()
+		return
+	}
+	go run()
+}
+
+func (w *Workspace) clearLibraryState() {
+	w.setSelectedIDs(nil)
+	w.selectedAnchor.Set(-1)
+	w.activeItem.Set(nil)
+	w.variantPrimary.Set(nil)
+	w.variantItems.Set(nil)
+	w.variantGroupID = ""
+	w.variantGroupSort = nil
+	w.previewOpen.Set(false)
+	if w.previewVariantID != nil {
+		w.previewVariantID.Set("")
+	}
+	w.filters.Set(applogic.Filters{})
+	w.searchQuery.Set("")
+	w.nav.Set(NavAll)
+	w.folderID.Set("")
+	w.history.Clear()
+	w.history.Record(applogic.HistoryEntry{Nav: NavAll, SortOrder: w.sortOrder.Get()})
+	if w.historyVer != nil {
+		w.historyVer.Set(w.historyVer.Get() + 1)
+	}
+	if w.thumbQueue != nil {
+		w.thumbQueue.Reset()
+	}
+	w.thumbPathMu.Lock()
+	w.thumbPathCache = nil
+	w.thumbPathMu.Unlock()
+	w.itemIndexMu.Lock()
+	w.itemIndexByID = nil
+	w.itemIndexMu.Unlock()
+}
+
+func (w *Workspace) setItemsResult(items []core.Item, total int, totalSize int64) {
+	firstHydrated := len(items) > 0 && items[0].FilePath != ""
+	w.pageCache.Reset(firstHydrated)
+	w.itemIndexMu.Lock()
+	w.itemIndexByID = nil
+	w.itemIndexMu.Unlock()
+	w.items.Set(items)
+	w.totalCount.Set(total)
+	w.totalSize.Set(totalSize)
+	if w.pageTick != nil {
+		w.pageTick.Set(w.pageTick.Get() + 1)
+	}
+	if !w.syncLoad && w.thumbQueue != nil && len(items) > 0 {
+		end := min(len(items), applogic.WorkspacePageSize)
+		w.thumbQueue.Backfill(items[:end])
+	}
+}
+
+// ItemAt returns items[index] and triggers lazy page hydration when scrolled past
+// the currently hydrated WorkspacePageSize pages.
+func (w *Workspace) ItemAt(index int) core.Item {
+	items := w.items.Get()
+	if index < 0 || index >= len(items) {
+		return core.Item{}
+	}
+	item := items[index]
+	if w.svc != nil && w.pageCache != nil {
+		page := index / applogic.WorkspacePageSize
+		if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
+			w.requestItemPage(page, items)
+		}
+	}
+	return item
+}
+
+// ItemByIndexOrID returns the current item matching index/id and triggers lazy page hydration.
+func (w *Workspace) ItemByIndexOrID(index int, id string) core.Item {
+	items := w.items.Get()
+	if index >= 0 && index < len(items) && items[index].ID == id {
+		return w.ItemAt(index)
+	}
+	if id == "" || len(items) == 0 {
+		return core.Item{}
+	}
+	w.itemIndexMu.RLock()
+	idxMap := w.itemIndexByID
+	w.itemIndexMu.RUnlock()
+	if idxMap == nil {
+		idxMap = make(map[string]int, len(items))
+		for i, it := range items {
+			idxMap[it.ID] = i
+		}
+		w.itemIndexMu.Lock()
+		w.itemIndexByID = idxMap
+		w.itemIndexMu.Unlock()
+	}
+	if found, ok := idxMap[id]; ok {
+		return w.ItemAt(found)
+	}
+	return core.Item{}
+}
+
+// PrefetchPage proactively hydrates the page containing index if not yet loaded.
+func (w *Workspace) PrefetchPage(index int) {
+	if w.remoteClient != nil || w.svc == nil || w.pageCache == nil {
+		return
+	}
+	items := w.items.Get()
+	if index < 0 || index >= len(items) {
+		return
+	}
+	page := index / applogic.WorkspacePageSize
+	if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
+		w.requestItemPage(page, items)
+	}
+}
+
+func (w *Workspace) requestItemPage(page int, items []core.Item) {
+	start := page * applogic.WorkspacePageSize
+	if start >= len(items) {
+		return
+	}
+	end := min(start+applogic.WorkspacePageSize, len(items))
+	ids := make([]string, end-start)
+	for i := range ids {
+		ids[i] = items[start+i].ID
+	}
+	w.pageCache.MarkPending(page)
+	seq := w.loadSeq
+
+	run := func() {
+		cards, err := w.svc.GetWorkspaceCards(ids)
+		apply := func() {
+			stillCurrent := seq == w.loadSeq
+			w.pageCache.CompletePending(page, stillCurrent)
+			if !stillCurrent || err != nil {
+				return
+			}
+			curItems := w.items.Get()
+			w.pageCache.StorePage(page, curItems, cards)
+			if w.pageTick != nil {
+				w.pageTick.Set(w.pageTick.Get() + 1)
+			}
+			if !w.syncLoad && w.thumbQueue != nil {
+				w.thumbQueue.Backfill(cards)
+			}
+		}
+		w.postUI(apply)
+	}
+
+	if w.syncLoad {
+		run()
+		return
+	}
+	go run()
+}
+
+func (w *Workspace) applyThumbnailUpdate(updated *core.Item) {
+	if updated == nil {
+		return
+	}
+	if updated.ItemPath != "" {
+		w.thumbPathMu.Lock()
+		delete(w.thumbPathCache, updated.ItemPath)
+		w.thumbPathMu.Unlock()
+	}
+	items := w.items.Get()
+	idx := -1
+	w.itemIndexMu.RLock()
+	if i, ok := w.itemIndexByID[updated.ID]; ok && i >= 0 && i < len(items) && items[i].ID == updated.ID {
+		idx = i
+	}
+	w.itemIndexMu.RUnlock()
+	if idx < 0 {
+		for i := range items {
+			if items[i].ID == updated.ID {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	items[idx] = *updated
+	if active := w.activeItem.Get(); active != nil && active.ID == updated.ID {
+		cp := *updated
+		w.activeItem.Set(&cp)
+	}
+	if w.pageTick != nil {
+		w.pageTick.Set(w.pageTick.Get() + 1)
+	}
+}
+
+func fetchFolderPreviews(svc *core.Service, idx *applogic.FolderIndex, nav, folderID, sortOrder string) map[string]core.FolderPreview {
+	if svc == nil || nav != NavFolder || folderID == "" || idx == nil {
+		return nil
+	}
+	children := idx.Children[folderID]
+	if len(children) == 0 {
+		return nil
+	}
+	previews, err := svc.GetFolderPreviews(idx.PreviewGroups(folderID), sortOrder)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]core.FolderPreview, len(children))
+	for i, child := range children {
+		if i < len(previews) {
+			out[child.ID] = previews[i]
+		}
+	}
+	return out
+}
+
+// setSelectedIDs updates both the reactive selectedIDs signal and the O(1)
+// selectedLookup table so gallery tiles never linearly scan selections.
+func (w *Workspace) setSelectedIDs(ids []string) {
+	if len(ids) == 0 {
+		w.selectedLookup = nil
+		if w.selectedIDs != nil {
+			w.selectedIDs.Set(nil)
+		}
+		return
+	}
+	lookup := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		lookup[id] = true
+	}
+	w.selectedLookup = lookup
+	if w.selectedIDs != nil {
+		w.selectedIDs.Set(ids)
+	}
+}
+
+func (w *Workspace) indexOfItem(id string, items []core.Item) int {
+	w.itemIndexMu.RLock()
+	if i, ok := w.itemIndexByID[id]; ok && i >= 0 && i < len(items) && items[i].ID == id {
+		w.itemIndexMu.RUnlock()
+		return i
+	}
+	w.itemIndexMu.RUnlock()
+	for i := range items {
+		if items[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// SelectItem updates selection state with single, additive (Cmd/Ctrl), or range
+// (Shift) semantics and hydrates single selection into activeItem.
+func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
+	if id == "" {
+		w.ClearSelection()
+		return
+	}
+	isRange := len(rangeSelect) > 0 && rangeSelect[0]
+	items := w.items.Get()
+	clickedIdx := w.indexOfItem(id, items)
+
+	var next []string
+	switch {
+	case isRange && clickedIdx >= 0 && w.selectedAnchor.Get() >= 0 && w.selectedAnchor.Get() < len(items):
+		lo, hi := w.selectedAnchor.Get(), clickedIdx
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		next = make([]string, 0, hi-lo+1)
+		for i := lo; i <= hi; i++ {
+			next = append(next, items[i].ID)
+		}
+	case additive:
+		cur := slices.Clone(w.selectedIDs.Get())
+		if idx := slices.Index(cur, id); idx >= 0 {
+			next = slices.Delete(cur, idx, idx+1)
+		} else {
+			next = append(cur, id)
+		}
+		if clickedIdx >= 0 {
+			w.selectedAnchor.Set(clickedIdx)
+		}
+	default:
+		next = []string{id}
+		if clickedIdx >= 0 {
+			w.selectedAnchor.Set(clickedIdx)
+		}
+	}
+
+	w.setSelectedIDs(next)
+	if len(next) == 1 && w.svc != nil {
+		if item, err := w.svc.GetItem(next[0]); err == nil && item != nil {
+			w.activeItem.Set(item)
+			w.LoadVariantGroup(item.ID)
+			return
+		}
+		if idx := w.indexOfItem(next[0], items); idx >= 0 {
+			cp := items[idx]
+			w.activeItem.Set(&cp)
+			w.LoadVariantGroup(cp.ID)
+			return
+		}
+	} else {
+		w.activeItem.Set(nil)
+		w.variantPrimary.Set(nil)
+		w.variantItems.Set(nil)
+		w.variantGroupID = ""
+	}
+}
+
+// SelectAll selects all currently loaded workspace items.
+func (w *Workspace) SelectAll() {
+	items := w.items.Get()
+	if len(items) == 0 {
+		return
+	}
+	ids := make([]string, len(items))
+	for i, it := range items {
+		ids[i] = it.ID
+	}
+	w.setSelectedIDs(ids)
+	if len(ids) == 1 {
+		w.SelectItem(ids[0], false)
+	} else {
+		w.activeItem.Set(nil)
+	}
+}
+
+// ClearSelection deselects all items.
+func (w *Workspace) ClearSelection() {
+	w.setSelectedIDs(nil)
+	w.selectedAnchor.Set(-1)
+	w.activeItem.Set(nil)
+	w.variantPrimary.Set(nil)
+	w.variantItems.Set(nil)
+	w.variantGroupID = ""
+}
+
+// IsSelected reports whether id is currently selected in O(1) time while
+// keeping reactive subscription on selectedIDs.
+func (w *Workspace) IsSelected(id string) bool {
+	if w == nil || id == "" {
+		return false
+	}
+	if w.selectedIDs != nil {
+		_ = w.selectedIDs.Get()
+	}
+	return w.selectedLookup[id]
+}
+
+// SetSelection replaces the current selection with ids (in order) and updates
+// activeItem when exactly one item is selected.
+func (w *Workspace) SetSelection(ids []string) {
+	if len(ids) == 0 {
+		w.ClearSelection()
+		return
+	}
+	w.setSelectedIDs(ids)
+	if len(ids) == 1 && w.svc != nil {
+		if item, err := w.svc.GetItem(ids[0]); err == nil && item != nil {
+			w.activeItem.Set(item)
+			w.LoadVariantGroup(item.ID)
+			return
+		}
+		items := w.items.Get()
+		if idx := w.indexOfItem(ids[0], items); idx >= 0 {
+			cp := items[idx]
+			w.activeItem.Set(&cp)
+			w.LoadVariantGroup(cp.ID)
+			return
+		}
+	} else {
+		w.activeItem.Set(nil)
+		w.variantPrimary.Set(nil)
+		w.variantItems.Set(nil)
+		w.variantGroupID = ""
+	}
+}
+
+// DragItemIDs returns the item IDs a drag anchored at anchorID carries: the
+// whole selection in gallery order when anchorID is part of a multi-selection,
+// otherwise just anchorID.
+func (w *Workspace) DragItemIDs(anchorID string) []string {
+	return applogic.DragItemIDs(anchorID, w.selectedIDs.Get(), w.items.Get())
+}
+
+// StartItemDrag starts a native OS file drag session for the item(s) anchored
+// at anchorID, carrying all selected files when anchorID is in a multi-selection.
+func (w *Workspace) StartItemDrag(anchorID string) bool {
+	if w == nil || w.svc == nil || anchorID == "" {
+		return false
+	}
+	ids := w.DragItemIDs(anchorID)
+	if len(ids) == 0 {
+		return false
+	}
+	var dragItems []core.Item
+	if loaded, err := w.svc.GetWorkspaceItems(ids); err == nil && len(loaded) > 0 {
+		byID := make(map[string]core.Item, len(loaded))
+		for _, it := range loaded {
+			byID[it.ID] = it
+		}
+		for _, id := range ids {
+			if it, ok := byID[id]; ok {
+				dragItems = append(dragItems, it)
+			}
+		}
+	}
+	if len(dragItems) == 0 {
+		for _, id := range ids {
+			if it, err := w.svc.GetItem(id); err == nil && it != nil {
+				dragItems = append(dragItems, *it)
+			}
+		}
+	}
+	paths := make([]string, 0, len(dragItems))
+	for _, it := range dragItems {
+		if it.FilePath != "" {
+			paths = append(paths, it.FilePath)
+		}
+	}
+	if len(paths) == 0 {
+		return false
+	}
+
+	copied := slices.Clone(ids)
+	go func() {
+		if err := w.svc.RecordRecentlyUsed(copied); err == nil {
+			if recentIDs, err := w.svc.GetRecentlyUsedIDs(); err == nil {
+				w.postUI(func() { w.recentCount.Set(len(recentIDs)) })
+			}
+		}
+	}()
+
+	var previewPNG []byte
+	var hx, hy float64
+	if p := w.dragPreviewFor(dragItems); p != nil {
+		previewPNG = p.PNG
+		hx = float64(p.Hotspot.X)
+		hy = float64(p.Hotspot.Y)
+	}
+
+	w.draggingItemIDs = copied
+	core.LogDragTrace("nsapp-start-drag", fmt.Sprintf("ids=%v paths=%v previewBytes=%d", copied, paths, len(previewPNG)))
+	err := core.StartNativeFilesDrag(paths, previewPNG, hx, hy, func() {
+		w.postUI(func() {
+			w.draggingItemIDs = nil
+		})
+	})
+	if err != nil {
+		core.LogDragTrace("nsapp-start-drag-err", err.Error())
+		w.draggingItemIDs = nil
+		return false
+	}
+	return true
+}
+
+// CopySelected copies the selected items' files to the system clipboard.
+func (w *Workspace) CopySelected() {
+	if w == nil || w.svc == nil {
+		return
+	}
+	sel := w.selectedIDs.Get()
+	if len(sel) == 0 {
+		if active := w.activeItem.Get(); active != nil {
+			sel = []string{active.ID}
+		}
+	}
+	if len(sel) == 0 {
+		return
+	}
+	if err := w.svc.CopyItemsToClipboard(sel); err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	if w.host != nil {
+		w.Toast(ui.ToastInfo, w.host.Translator().T("common.copied"))
+	}
+}
+
+// TakeInternalItemDrag returns and clears the active in-app dragged item IDs
+// if a drag started from inside Bowerbird.
+func (w *Workspace) TakeInternalItemDrag() []string {
+	if len(w.draggingItemIDs) == 0 {
+		return nil
+	}
+	ids := slices.Clone(w.draggingItemIDs)
+	w.draggingItemIDs = nil
+	return ids
+}
+
+// MoveItemsToFolder moves items into targetFolderID, removing them from the
+// currently viewed folder when dragging out of a folder view.
+func (w *Workspace) MoveItemsToFolder(ids []string, targetFolderID string) {
+	if w.svc == nil || targetFolderID == "" || len(ids) == 0 {
+		return
+	}
+	fromFolderID := ""
+	if w.nav.Get() == NavFolder {
+		fromFolderID = w.folderID.Get()
+	}
+	for _, id := range ids {
+		_ = w.svc.MoveItemToFolder(id, fromFolderID, targetFolderID)
+	}
+	w.RefreshAll()
+}
+
+// LinkItemsAsVariants links draggedIDs as variants of targetID.
+func (w *Workspace) LinkItemsAsVariants(targetID string, draggedIDs []string) {
+	if w.svc == nil || targetID == "" || len(draggedIDs) == 0 {
+		return
+	}
+	variants := make([]string, 0, len(draggedIDs))
+	for _, id := range draggedIDs {
+		if id != "" && id != targetID {
+			variants = append(variants, id)
+		}
+	}
+	if len(variants) == 0 {
+		return
+	}
+	updated, err := w.svc.LinkVariants(targetID, variants)
+	if err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	if updated != nil {
+		w.SelectItem(updated.ID, false)
+	}
+	if w.host != nil {
+		w.Toast(ui.ToastSuccess, w.host.Translator().T("variants.grouped"))
+	}
+	w.RefreshAll()
+}
+
+// AddVariantFiles attaches dropped local files or URLs as pages/variants of parentID.
+func (w *Workspace) AddVariantFiles(parentID string, paths []string) {
+	if w == nil || w.svc == nil || parentID == "" || len(paths) == 0 {
+		return
+	}
+	w.HandleDrop(paths, nil, ingest.PagesDestination(parentID), func(core.CommitIngestResult) {
+		w.LoadVariantGroup(parentID)
+	})
+}
+
+// ImportPathsToFolder imports external files/folders/URLs and assigns them to folderID.
+func (w *Workspace) ImportPathsToFolder(paths []string, folderID string) {
+	if w == nil || w.svc == nil || len(paths) == 0 {
+		return
+	}
+	w.HandleDrop(paths, nil, ingest.FolderDestination(folderID))
+}
+
+// FolderCanNest reports whether parentID is outside folderID's subtree.
+func (w *Workspace) FolderCanNest(folderID, parentID string) bool {
+	return w.FolderIndex().CanNest(folderID, parentID)
+}
+
+// ReorderFolder moves draggedID before or after targetID among their shared siblings.
+func (w *Workspace) ReorderFolder(draggedID, targetID string, after bool) {
+	if w.svc == nil || draggedID == "" || targetID == "" || draggedID == targetID {
+		return
+	}
+	idx := w.FolderIndex()
+	dragged, ok := idx.ByID[draggedID]
+	if !ok {
+		return
+	}
+	siblings := idx.Children[dragged.ParentID]
+	next := make([]string, 0, len(siblings))
+	found := false
+	for _, s := range siblings {
+		if s.ID == draggedID {
+			found = true
+			continue
+		}
+		next = append(next, s.ID)
+	}
+	if !found {
+		return
+	}
+	at := -1
+	for i, id := range next {
+		if id == targetID {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return
+	}
+	if after {
+		at++
+	}
+	next = append(next, "")
+	copy(next[at+1:], next[at:])
+	next[at] = draggedID
+	if err := w.svc.SetFolderOrder(dragged.ParentID, next); err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	w.RefreshAll()
+}
+
+// MoveFolderToParent reparents folderID under parentID (or root when parentID == "").
+func (w *Workspace) MoveFolderToParent(folderID, parentID string) {
+	if w.svc == nil || folderID == "" || folderID == parentID || !w.FolderCanNest(folderID, parentID) {
+		return
+	}
+	if err := w.svc.MoveFolder(folderID, parentID); err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	if parentID != "" {
+		cur := w.expandedFolders.Get()
+		next := make(map[string]bool, len(cur)+1)
+		for k, v := range cur {
+			next[k] = v
+		}
+		next[parentID] = true
+		w.expandedFolders.Set(next)
+	}
+	w.RefreshAll()
+}
+
+// ToggleVariantExpanded expands/collapses stacked variants under cover itemID.
+func (w *Workspace) ToggleVariantExpanded(itemID string) {
+	cur := w.expandedVariants.Get()
+	next := make(map[string]bool, len(cur)+1)
+	for k, v := range cur {
+		next[k] = v
+	}
+	if next[itemID] {
+		delete(next, itemID)
+	} else {
+		next[itemID] = true
+	}
+	w.expandedVariants.Set(next)
+	w.RefreshWorkspace()
+}
+
+// LoadVariantGroup fetches primary + variant items for itemID.
+func (w *Workspace) LoadVariantGroup(itemID string) {
+	if w.svc == nil || itemID == "" {
+		w.variantPrimary.Set(nil)
+		w.variantItems.Set(nil)
+		w.variantGroupID = ""
+		return
+	}
+	primary, variants, err := w.svc.GetVariantGroup(itemID)
+	if err != nil || primary == nil {
+		w.variantPrimary.Set(nil)
+		w.variantItems.Set(nil)
+		w.variantGroupID = ""
+		return
+	}
+	w.variantGroupID = itemID
+	w.variantPrimary.Set(primary)
+	w.variantItems.Set(variants)
+}
+
+// GroupSelectedAsVariants merges currently selected items into a stacked variant group.
+func (w *Workspace) GroupSelectedAsVariants(primaryID string) {
+	if w.svc == nil || primaryID == "" {
+		return
+	}
+	var variants []string
+	for _, id := range w.selectedIDs.Get() {
+		if id != "" && id != primaryID {
+			variants = append(variants, id)
+		}
+	}
+	if len(variants) == 0 {
+		return
+	}
+	if _, err := w.svc.LinkVariants(primaryID, variants); err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	w.SelectItem(primaryID, false)
+	w.RefreshAll()
+}
+
+// RequestDeleteSelected executes folder-aware deletion or moves selection to trash.
+func (w *Workspace) RequestDeleteSelected() {
+	if w.svc == nil {
+		return
+	}
+	sel := w.selectedIDs.Get()
+	if len(sel) == 0 {
+		return
+	}
+	if w.nav.Get() == NavTrash {
+		for _, id := range sel {
+			_ = w.svc.DeleteItem(id)
+		}
+		w.ClearSelection()
+		w.RefreshAll()
+		return
+	}
+	if w.nav.Get() == NavFolder && w.folderID.Get() != "" {
+		scope := w.FolderScopeIDs()
+		// Fetch full item folder links so multi-folder planning is exact even on unhydrated pages.
+		selectedItems, err := w.svc.GetWorkspaceItems(sel)
+		if err != nil {
+			w.Toast(ui.ToastError, err.Error())
+			return
+		}
+		plan := applogic.PlanFolderDelete(selectedItems, scope)
+		if len(plan.TrashIDs) > 0 {
+			w.folderDeletePending.Set(&applogic.PendingFolderDelete{Plan: plan, Scope: scope})
+			return
+		}
+		if len(plan.UnlinkIDs) > 0 {
+			w.ExecuteFolderDelete(&applogic.PendingFolderDelete{Plan: plan, Scope: scope}, false)
+			return
+		}
+	}
+	if err := w.svc.BatchMoveToTrash(sel); err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	w.ClearSelection()
+	w.RefreshAll()
+}
+
+// ExecuteFolderDelete unlinks multi-folder items and optionally moves last-folder
+// items to the trash.
+func (w *Workspace) ExecuteFolderDelete(pending *applogic.PendingFolderDelete, includeTrash bool) {
+	if w.svc == nil || pending == nil {
+		return
+	}
+	for _, id := range pending.Plan.UnlinkIDs {
+		for _, fid := range pending.Scope {
+			_ = w.svc.RemoveItemFromFolder(id, fid)
+		}
+	}
+	if includeTrash && len(pending.Plan.TrashIDs) > 0 {
+		_ = w.svc.BatchMoveToTrash(pending.Plan.TrashIDs)
+	}
+	w.folderDeletePending.Set(nil)
+	w.ClearSelection()
+	w.RefreshAll()
+}
+
+// RegenerateThumbnails queues explicit cover regeneration for ids.
+func (w *Workspace) RegenerateThumbnails(ids []string) {
+	if w.thumbQueue == nil || len(ids) == 0 {
+		return
+	}
+	queued := w.thumbQueue.Regenerate(w.items.Get(), ids)
+	if queued > 0 && w.host != nil {
+		w.Toast(ui.ToastInfo, w.host.Translator().T("contextMenu.generateThumbnails"))
+	}
+}
+
+// RecordUsed records recent interaction asynchronously without blocking UI.
+func (w *Workspace) RecordUsed(id string) {
+	if w.svc == nil || id == "" {
+		return
+	}
+	if w.syncLoad {
+		_ = w.svc.RecordRecentlyUsed([]string{id})
+		return
+	}
+	go func() { _ = w.svc.RecordRecentlyUsed([]string{id}) }()
+}
+
+// OpenPreview opens the in-app media preview overlay on item id.
+func (w *Workspace) OpenPreview(id string) {
+	items := w.items.Get()
+	if len(items) == 0 {
+		return
+	}
+	idx := -1
+	for i, it := range items {
+		if it.ID == id {
+			idx = i
+			break
+		}
+	}
+	variantID := ""
+	if idx < 0 && w.svc != nil && id != "" {
+		if loaded, err := w.svc.GetItem(id); err == nil && loaded != nil && loaded.VariantOf != "" {
+			for i, it := range items {
+				if it.ID == loaded.VariantOf {
+					idx = i
+					variantID = id
+					cp := *loaded
+					w.activeItem.Set(&cp)
+					break
+				}
+			}
+		}
+	}
+	if idx < 0 {
+		idx = 0
+	}
+	if variantID == "" {
+		w.SelectItem(items[idx].ID, false)
+	} else {
+		w.LoadVariantGroup(variantID)
+	}
+	if w.previewVariantID != nil {
+		w.previewVariantID.Set(variantID)
+	}
+	w.previewIndex.Set(idx)
+	w.previewZoom.Set(1.0)
+	if ctrl := w.previewController(); ctrl != nil {
+		ctrl.Reset()
+	}
+	w.previewOpen.Set(true)
+	if variantID != "" {
+		w.RecordUsed(variantID)
+	} else {
+		w.RecordUsed(items[idx].ID)
+	}
+}
+
+// ClosePreview closes the in-app media preview overlay and clears any active
+// page-group selection inside the preview.
+func (w *Workspace) ClosePreview() {
+	if w == nil {
+		return
+	}
+	if w.previewOpen != nil {
+		w.previewOpen.Set(false)
+	}
+	if w.previewVariantID != nil {
+		w.previewVariantID.Set("")
+	}
+}
+
+// StepPreview moves the preview overlay by delta items (+1 next, -1 prev).
+func (w *Workspace) StepPreview(delta int) {
+	items := w.items.Get()
+	if len(items) == 0 {
+		return
+	}
+	next := w.previewIndex.Get() + delta
+	if next < 0 {
+		next = len(items) - 1
+	} else if next >= len(items) {
+		next = 0
+	}
+	w.JumpPreview(next)
+}
+
+// JumpPreview opens preview on index.
+func (w *Workspace) JumpPreview(index int) {
+	items := w.items.Get()
+	if index < 0 || index >= len(items) {
+		return
+	}
+	it := w.ItemAt(index)
+	if w.previewVariantID != nil {
+		w.previewVariantID.Set("")
+	}
+	w.previewIndex.Set(index)
+	w.previewZoom.Set(1.0)
+	if ctrl := w.previewController(); ctrl != nil {
+		ctrl.Reset()
+	}
+	w.SelectItem(it.ID, false)
+	w.RecordUsed(it.ID)
+}
+
+func (w *Workspace) setPreviewController(ctrl *preview.Controller) {
+	w.mu.Lock()
+	w.previewCtrl = ctrl
+	w.mu.Unlock()
+}
+
+func (w *Workspace) clearPreviewController(ctrl *preview.Controller) {
+	w.mu.Lock()
+	if w.previewCtrl == ctrl {
+		w.previewCtrl = nil
+	}
+	w.mu.Unlock()
+}
+
+func (w *Workspace) previewController() *preview.Controller {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.previewCtrl
+}
+
+// PreviewZoomIn zooms in on the active preview stage if a controller is mounted.
+func (w *Workspace) PreviewZoomIn() {
+	if ctrl := w.previewController(); ctrl != nil {
+		ctrl.ZoomIn()
+	}
+}
+
+// PreviewZoomOut zooms out on the active preview stage if a controller is mounted.
+func (w *Workspace) PreviewZoomOut() {
+	if ctrl := w.previewController(); ctrl != nil {
+		ctrl.ZoomOut()
+	}
+}
+
+// PreviewResetZoom resets the active preview stage zoom/pan to fit-to-window.
+func (w *Workspace) PreviewResetZoom() {
+	if ctrl := w.previewController(); ctrl != nil {
+		ctrl.Reset()
+	}
+}
+
+// MoveSelection moves selection horizontally/vertically across current items.
+func (w *Workspace) MoveSelection(delta int) {
+	items := w.items.Get()
+	if len(items) == 0 {
+		return
+	}
+	sel := w.selectedIDs.Get()
+	if len(sel) == 0 {
+		w.SelectItem(items[0].ID, false)
+		return
+	}
+	curIdx := 0
+	for i, it := range items {
+		if it.ID == sel[0] {
+			curIdx = i
+			break
+		}
+	}
+	next := max(0, min(len(items)-1, curIdx+delta))
+	w.SelectItem(items[next].ID, false)
+	if w.previewOpen.Get() {
+		w.JumpPreview(next)
+	}
+}
+
+// ImportPaths imports local files/folders/URLs into the library root and refreshes.
+func (w *Workspace) ImportPaths(paths []string) {
+	if w == nil || w.svc == nil || len(paths) == 0 {
+		return
+	}
+	w.HandleDrop(paths, nil, ingest.RootDestination())
+}
+
+// PickAndImportFiles opens the native file picker and imports selected assets
+// into the active workspace destination (current folder when viewing a folder).
+func (w *Workspace) PickAndImportFiles() {
+	if w == nil || w.scope == nil {
+		return
+	}
+	dest := w.CurrentDropDestination()
+	if dest.Kind == ingest.DestReject {
+		return
+	}
+	title := "Choose files to import"
+	if w.host != nil {
+		title = w.host.Translator().T("workspace.chooseFiles")
+	}
+	w.scope.PickFiles(nsgocore.PickFilesOptions{Title: title, Multiple: true}, func(files []nsgocore.File, err error) {
+		if err != nil || len(files) == 0 {
+			return
+		}
+		paths := make([]string, 0, len(files))
+		for _, f := range files {
+			if f.Path != "" {
+				paths = append(paths, f.Path)
+			}
+		}
+		w.HandleDrop(paths, nil, dest)
+	})
+}
+
+// PickAndAddVariantFile picks file(s) and attaches them to primaryID as variant pages.
+func (w *Workspace) PickAndAddVariantFile(primaryID string) {
+	if w == nil || w.scope == nil || w.svc == nil || primaryID == "" {
+		return
+	}
+	title := "Add Page File..."
+	if w.host != nil {
+		title = w.host.Translator().T("variants.addFile")
+	}
+	w.scope.PickFiles(nsgocore.PickFilesOptions{Title: title, Multiple: true}, func(files []nsgocore.File, err error) {
+		if err != nil || len(files) == 0 {
+			return
+		}
+		paths := make([]string, 0, len(files))
+		for _, f := range files {
+			if f.Path != "" {
+				paths = append(paths, f.Path)
+			}
+		}
+		if len(paths) == 0 {
+			return
+		}
+		w.HandleDrop(paths, nil, ingest.PagesDestination(primaryID), func(core.CommitIngestResult) {
+			w.LoadVariantGroup(primaryID)
+		})
+	})
+}
+
+// RowHeight returns the live gallery row height signal value without
+// triggering full prefs subscribers during rapid zoom slider drags.
+func (w *Workspace) RowHeight() float64 {
+	if w == nil {
+		return defaultRowHeight
+	}
+	if w.rowHeight != nil {
+		return w.rowHeight.Get()
+	}
+	if w.prefs != nil {
+		return w.prefs.Get().RowHeight
+	}
+	return defaultRowHeight
+}
+
+// SetRowHeight updates the live gallery row height and schedules a debounced
+// preference save in live mode (or commits synchronously in test mode).
+func (w *Workspace) SetRowHeight(v float64, animate bool) {
+	if w == nil {
+		return
+	}
+	clamped := clampFloat(v, minGalleryRowHeight, maxGalleryRowHeight, defaultRowHeight)
+	w.mu.Lock()
+	if animate {
+		w.zoomAnimate = true
+	}
+	w.mu.Unlock()
+
+	if w.rowHeight != nil {
+		w.rowHeight.Set(clamped)
+	}
+	if w.syncLoad || w.host == nil || w.prefs == nil {
+		w.SavePrefs(func(p *Prefs) { p.RowHeight = clamped })
+		return
+	}
+	w.mu.Lock()
+	if w.rowHeightSaveTimer != nil {
+		w.rowHeightSaveTimer.Stop()
+	}
+	w.rowHeightSaveTimer = time.AfterFunc(180*time.Millisecond, func() {
+		w.postUI(func() {
+			w.FlushRowHeightPrefs()
+		})
+	})
+	w.mu.Unlock()
+}
+
+// ConsumeZoomAnimate reports and clears whether the pending RowHeight change
+// came from a discrete action (shortcut/preset) rather than continuous drag.
+func (w *Workspace) ConsumeZoomAnimate() bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	v := w.zoomAnimate
+	w.zoomAnimate = false
+	w.mu.Unlock()
+	return v
+}
+
+// FlushRowHeightPrefs commits any pending live RowHeight change to Prefs.
+func (w *Workspace) FlushRowHeightPrefs() {
+	if w == nil || !w.bound || w.rowHeight == nil || w.prefs == nil {
+		return
+	}
+	target := clampFloat(w.rowHeight.Get(), minGalleryRowHeight, maxGalleryRowHeight, defaultRowHeight)
+	if w.prefs.Get().RowHeight != target {
+		w.SavePrefs(func(p *Prefs) { p.RowHeight = target })
+	}
+}
+
+// SavePrefs updates host preferences and keeps local workspace signal synced.
+func (w *Workspace) SavePrefs(fn func(*Prefs)) {
+	if w == nil || !w.bound || w.prefs == nil {
+		if w != nil && w.host != nil {
+			w.host.UpdatePrefs(fn)
+		}
+		return
+	}
+	cur := w.prefs.Get()
+	prevVariantMode := cur.VariantDisplayMode
+	prevSubs := cur.IncludeSubs
+	fn(&cur)
+	cur = NormalizePrefs(cur)
+	w.prefs.Set(cur)
+	if w.rowHeight != nil && w.rowHeight.Get() != cur.RowHeight {
+		w.rowHeight.Set(cur.RowHeight)
+	}
+	sortChanged := cur.SortOrder != w.sortOrder.Get()
+	if sortChanged {
+		w.sortOrder.Set(cur.SortOrder)
+	}
+	if w.host != nil {
+		w.host.UpdatePrefs(func(hp *Prefs) { *hp = cur })
+	}
+	if sortChanged || cur.VariantDisplayMode != prevVariantMode || cur.IncludeSubs != prevSubs {
+		w.RefreshWorkspace()
+	}
+}
+
+// OrderedLibraryRefs returns recent and active libraries arranged in the user's
+// persisted order so switching libraries never reshuffles the switcher list.
+func (w *Workspace) OrderedLibraryRefs() []core.LibraryRef {
+	if w == nil {
+		return nil
+	}
+	refs, _ := applogic.OrderLibraryRefs(w.recentLibs.Get(), w.library.Get(), w.prefs.Get().LibraryOrder)
+	return refs
+}
+
+func (w *Workspace) syncLibraryOrder(recent []core.LibraryRef, active *core.LibraryInfo) {
+	if w == nil {
+		return
+	}
+	curOrder := w.prefs.Get().LibraryOrder
+	_, nextOrder := applogic.OrderLibraryRefs(recent, active, curOrder)
+	if !slices.Equal(curOrder, nextOrder) {
+		w.SavePrefs(func(p *Prefs) { p.LibraryOrder = nextOrder })
+	}
+}
+
+// ReorderLibrary moves the library at fromIdx to insertion slot to and persists
+// the updated LibraryOrder preference.
+func (w *Workspace) ReorderLibrary(fromIdx, to int) {
+	if w == nil {
+		return
+	}
+	all := w.OrderedLibraryRefs()
+	if len(all) <= 1 || fromIdx < 0 || fromIdx >= len(all) {
+		return
+	}
+	ids := make([]string, len(all))
+	for i, ref := range all {
+		ids[i] = ref.ID
+	}
+	next := applogic.ReorderLibraryIDs(ids, []int{fromIdx}, to)
+	if !slices.Equal(ids, next) {
+		w.SavePrefs(func(p *Prefs) { p.LibraryOrder = next })
+	}
+}
+
+// SwitchLibrary opens the library at path (if not already active), resets view
+// scope/history, and reloads workspace state.
+func (w *Workspace) SwitchLibrary(path string) {
+	if w == nil || w.svc == nil || path == "" {
+		return
+	}
+	if cur := w.library.Get(); cur != nil && cur.Path == path {
+		return
+	}
+	w.remoteClient = nil
+	w.remotePeer = nil
+	if _, err := w.svc.OpenLibrary(path); err != nil {
+		w.Toast(ui.ToastError, err.Error())
+		return
+	}
+	w.clearLibraryState()
+	w.RefreshAll()
+}
+
+// ItemImagePathCached resolves the local thumbnail or image path for item and
+// caches thumbnail disk probes keyed by ItemPath so gallery rendering avoids
+// repeated os.Stat calls across scroll and zoom passes.
+func (w *Workspace) ItemImagePathCached(item core.Item) string {
+	if w != nil && w.remoteClient != nil && item.ID != "" {
+		return w.remoteClient.ThumbURL(item.ID)
+	}
+	if item.HasThumbnail && item.ItemPath != "" {
+		if w != nil {
+			w.thumbPathMu.RLock()
+			if cached, ok := w.thumbPathCache[item.ItemPath]; ok {
+				w.thumbPathMu.RUnlock()
+				return cached
+			}
+			w.thumbPathMu.RUnlock()
+		}
+		resolved := core.ResolveThumbnailPath(item.ItemPath)
+		if w != nil && resolved != "" {
+			w.thumbPathMu.Lock()
+			if w.thumbPathCache == nil {
+				w.thumbPathCache = make(map[string]string, 256)
+			}
+			// Keep cache bounded without needing an LRU structure on huge libraries.
+			if len(w.thumbPathCache) > 32768 {
+				clear(w.thumbPathCache)
+			}
+			w.thumbPathCache[item.ItemPath] = resolved
+			w.thumbPathMu.Unlock()
+		}
+		return resolved
+	}
+	if MediaKind(item) == "image" && item.FilePath != "" {
+		return item.FilePath
+	}
+	return ""
+}
+
+// ItemImagePath returns the best local filesystem path to render for an item card.
+func ItemImagePath(item core.Item) string {
+	if item.HasThumbnail && item.ItemPath != "" {
+		return core.ResolveThumbnailPath(item.ItemPath)
+	}
+	if MediaKind(item) == "image" && item.FilePath != "" {
+		return item.FilePath
+	}
+	return ""
+}
+
+// MediaKind classifies an item into "image", "video", "audio", or "other".
+func MediaKind(item core.Item) string {
+	return applogic.MediaCategory(item)
+}
+
+func quoteFilterToken(key, val string) string {
+	if strings.ContainsAny(val, " \t\"") {
+		escaped := strings.ReplaceAll(val, `"`, `\"`)
+		return fmt.Sprintf(`%s:"%s"`, key, escaped)
+	}
+	return key + ":" + val
+}

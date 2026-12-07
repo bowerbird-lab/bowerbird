@@ -1,0 +1,150 @@
+package nsapp
+
+import (
+	"bowerbird/internal/i18n"
+	"bowerbird/internal/nsapp/layout"
+	appui "bowerbird/pkg/ui"
+
+	"github.com/nsgo-dev/nsgo/base"
+	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
+)
+
+// bindHostTheme registers cx with host and keeps its NSGo theme synchronized
+// whenever theme preferences change.
+func bindHostTheme(cx *nsgocore.Scope, host *Host) {
+	if host == nil {
+		return
+	}
+	host.BindScope(cx)
+	host.ApplyThemeToScope(cx)
+	cx.Effect(func() { host.ApplyThemeToScope(cx) })
+}
+
+// langDynamic wraps nsgocore.Dynamic so the subtree automatically subscribes
+// to host.langVer and receives the active i18n translator bundle.
+func langDynamic(host *Host, render func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		if host != nil && host.langVer != nil {
+			_ = host.langVer.Get()
+		}
+		var tr *i18n.Bundle
+		if host != nil {
+			tr = host.Translator()
+		}
+		return render(cx, tr)
+	})
+}
+
+func liquidGlassEnabled(cx *nsgocore.Scope, host *Host, ws *Workspace) bool {
+	if !appui.IsMacOS(cx) {
+		return false
+	}
+	if host != nil && host.prefs != nil {
+		return host.prefs.Get().LiquidGlass
+	}
+	if ws != nil && ws.prefs != nil {
+		return ws.prefs.Get().LiquidGlass
+	}
+	if host != nil {
+		return host.PrefsSnapshot().LiquidGlass
+	}
+	return false
+}
+
+func glassFlag(cx *nsgocore.Scope, host *Host, ws *Workspace) func() bool {
+	return func() bool { return liquidGlassEnabled(cx, host, ws) }
+}
+
+func glassCapsuleGroup(cx *nsgocore.Scope, host *Host, ws *Workspace, testID string, gap nsgocore.Points, glassPadding nsgocore.Edges, children ...nsgocore.Node) nsgocore.Node {
+	return appui.GlassCapsuleGroup(cx, glassFlag(cx, host, ws), testID, gap, glassPadding, children...)
+}
+
+func chromeBar(cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.ChromeBarSpec) nsgocore.Node {
+	return appui.ChromeBar(cx, glassFlag(cx, host, ws), spec)
+}
+
+func segmentedControl(cx *nsgocore.Scope, host *Host, ws *Workspace, testID string, options []appui.SegmentedOption, activeValue func() string, onChange func(string)) nsgocore.Node {
+	return appui.SegmentedControl(cx, glassFlag(cx, host, ws), testID, options, activeValue, onChange)
+}
+
+func glassSearchInput(cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.InputSpec) ui.Input {
+	return appui.GlassSearchInput(cx, glassFlag(cx, host, ws), spec)
+}
+
+func appDialog(cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.DialogSpec) ui.Dialog {
+	return appui.Dialog(cx, glassFlag(cx, host, ws), spec)
+}
+
+func promptDialog(cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.PromptDialogSpec) ui.Dialog {
+	return appui.PromptDialog(cx, glassFlag(cx, host, ws), spec)
+}
+
+func appPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.PopoverSpec) ui.Popover {
+	return appui.Popover(cx, glassFlag(cx, host, ws), spec)
+}
+
+func folderPickerPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.FolderPickerSpec) nsgocore.Node {
+	return appui.FolderPickerPopover(cx, glassFlag(cx, host, ws), spec)
+}
+
+// workspaceFrameSpec configures the main three-pane desktop workspace shell.
+type workspaceFrameSpec struct {
+	TestID        string
+	InsetUI       bool
+	Sidebar       []nsgocore.Node
+	SidebarFooter []nsgocore.Node
+	Header        []nsgocore.Node
+	Actions       []nsgocore.Node
+	Content       []nsgocore.Node
+	Right         []nsgocore.Node
+	ToggleLabel   string
+	RightLabel    string
+}
+
+// workspaceFrame builds the main three-pane desktop workspace shell.
+func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) nsgocore.Node {
+	var dragStartW float64
+	return layout.WorkspaceFrame(cx, layout.FrameSpec{
+		TestID:        spec.TestID,
+		InsetUI:       spec.InsetUI,
+		Sidebar:       spec.Sidebar,
+		SidebarFooter: spec.SidebarFooter,
+		Header: layout.HeaderSlot{
+			Content: spec.Header,
+			Actions: spec.Actions,
+		},
+		Content:             spec.Content,
+		Right:               spec.Right,
+		IsMobile:            ws != nil && ws.host != nil && ws.host.IsMobile(),
+		SidebarOpen:         func() bool { return ws.prefs.Get().SidebarOpen },
+		OnToggleSidebar:     func() { ws.SavePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen }) },
+		SidebarWidth:        func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
+		OnSidebarWidthChange: func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.SidebarWidth = float64(w) }) },
+		DefaultSidebarWidth: defaultSidebarW,
+		MinSidebarWidth:     minSidebarW,
+		MaxSidebarWidth:     maxSidebarW,
+		InspectorOpen:       func() bool { return ws.prefs.Get().InspectorOpen },
+		OnToggleInspector:   func() { ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = !p.InspectorOpen }) },
+		InspectorWidth: func() nsgocore.Points {
+			return nsgocore.Points(clampFloat(ws.prefs.Get().InspectorWidth, minInspectorW, maxInspectorW, defaultInspectorW))
+		},
+		OnInspectorWidthDrag: func(deltaX float64, phase nsgocore.GesturePhase) {
+			switch phase {
+			case nsgocore.GestureBegan:
+				dragStartW = ws.prefs.Get().InspectorWidth
+			case nsgocore.GestureChanged, nsgocore.GestureEnded:
+				next := clampFloat(dragStartW-deltaX, minInspectorW, maxInspectorW, defaultInspectorW)
+				ws.SavePrefs(func(p *Prefs) { p.InspectorWidth = next })
+			}
+		},
+		ToggleLabel: spec.ToggleLabel,
+		RightLabel:  spec.RightLabel,
+	})
+}
+
+// panelSlideDuration matches layout.PanelSlideDuration.
+const panelSlideDuration = layout.PanelSlideDuration
+
+// Keep base.Reason referenced for callers passing OnOpenChange.
+var _ = base.Reason(0)

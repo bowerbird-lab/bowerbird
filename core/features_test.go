@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"net/http"
 
@@ -427,6 +428,9 @@ func TestVideoMimeTypesAndAssetStreamingCORS(t *testing.T) {
 }
 
 func TestCopyItemsToClipboard(t *testing.T) {
+	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		t.Skip("skipping clipboard test on headless Linux without DISPLAY or WAYLAND_DISPLAY")
+	}
 	tempDir := t.TempDir()
 	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
 	mgr := core.NewLibraryManager()
@@ -456,6 +460,9 @@ func TestCopyItemsToClipboard(t *testing.T) {
 	}
 
 	if err := mgr.CopyItemsToClipboard([]string{items[0].ID}); err != nil {
+		if runtime.GOOS == "linux" && strings.Contains(err.Error(), "no GTK display available") {
+			t.Skipf("skipping clipboard test: %v", err)
+		}
 		t.Fatalf("CopyItemsToClipboard failed: %v", err)
 	}
 }

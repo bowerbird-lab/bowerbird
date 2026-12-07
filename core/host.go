@@ -18,10 +18,9 @@ type WindowSpec struct {
 	TitleBarHeight  int
 }
 
-// Host is everything core needs from the desktop shell. The mygo entry point
-// implements it with mygo windows, events, dialogs and clipboard; the legacy
-// Wails entry point can implement it with Wails types. Keeping this interface
-// framework free is what lets core compile and be tested without either.
+// Host is everything core needs from the desktop shell. The NSGo entry point
+// implements it with NSGo windows, events, dialogs and clipboard. Keeping this
+// interface framework-free is what lets core compile and be tested standalone.
 type Host interface {
 	// Emit broadcasts an event to every open window.
 	Emit(name string, payload any)
@@ -93,7 +92,7 @@ func AttachHost(s *Service, h Host) {
 }
 
 // AttachManager wires a library manager into a service created before the
-// manager exists (the mygo generate path binds the service first).
+// manager exists.
 func AttachManager(s *Service, m *LibraryManager) {
 	if s != nil {
 		s.mgr = m

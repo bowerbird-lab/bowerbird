@@ -32,6 +32,7 @@ import (
 // Manifest and its sub-structs are type-aliased to core's canonical schema so
 // core.PluginManager and plugin.Host share one single source of truth.
 type Manifest = core.PluginManifest
+type FormatIconConfig = core.FormatIconConfig
 type PreviewContribution = core.PreviewContribution
 type PluginUI = core.PluginUI
 type PluginInspectorAction = core.PluginInspectorAction
@@ -431,6 +432,40 @@ func (h *Host) MatchPreviewWebView(extension, mimeType string) *Plugin {
 	}
 	cp := *best
 	return &cp
+}
+
+// MatchFormatIcon returns the highest-priority enabled plugin's FormatIconConfig
+// and plugin directory for the given extension or MIME type.
+func (h *Host) MatchFormatIcon(extension, mimeType string) (FormatIconConfig, string, bool) {
+	ext := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(extension), "."))
+	var (
+		best    *Plugin
+		bestCfg FormatIconConfig
+	)
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, p := range h.plugins {
+		if !p.Enabled || len(p.Manifest.FormatIcons) == 0 {
+			continue
+		}
+		cfg, ok := p.Manifest.FormatIcons[ext]
+		if !ok || (cfg.Color == "" && cfg.Icon == "") {
+			wildcardCfg, hasWildcard := p.Manifest.FormatIcons["*"]
+			if !hasWildcard || (wildcardCfg.Color == "" && wildcardCfg.Icon == "") || !manifestMatchesItem(p.Manifest, ext, mimeType) {
+				continue
+			}
+			cfg = wildcardCfg
+		}
+		if best == nil || p.Manifest.Priority > best.Manifest.Priority ||
+			(p.Manifest.Priority == best.Manifest.Priority && p.Manifest.ID < best.Manifest.ID) {
+			best = p
+			bestCfg = cfg
+		}
+	}
+	if best == nil {
+		return FormatIconConfig{}, "", false
+	}
+	return bestCfg, best.Dir, true
 }
 
 func (h *Host) Plugins() []*Plugin {
