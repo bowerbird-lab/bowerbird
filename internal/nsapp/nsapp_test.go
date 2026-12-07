@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"bowerbird/core"
+	"bowerbird/internal/nsapp/layout"
 	"bowerbird/pkg/applogic"
 	"bowerbird/pkg/preview"
 	appui "bowerbird/pkg/ui"
@@ -376,10 +377,15 @@ func TestWorkspace_FiltersTagsHistoryFilmstripAndI18n(t *testing.T) {
 	}
 	app.Press("id:header-back")
 	app.Find("id:tags-view")
+	if app.Exists("id:header-forward") || app.Exists("id:header-search") || app.Exists("id:header-zoom") {
+		t.Fatal("expected minimal header without gallery controls on tags-view")
+	}
 	if !ws.CanGoForward() {
 		t.Fatal("expected history stack CanGoForward() == true after navigating back")
 	}
-	app.Press("id:header-forward")
+	ws.GoHistory(1)
+	app.Settle()
+	app.Find("id:header-forward")
 	app.Find("id:gallery-item-" + wideID)
 
 	// Reset filters, open preview, and verify filmstrip & fit control.
@@ -1795,8 +1801,8 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 }
 
 func TestSidebarHeaderOmittedOnLinuxAndWindows(t *testing.T) {
-	origGOOS := currentGOOS
-	t.Cleanup(func() { currentGOOS = origGOOS })
+	origGOOS := layout.CurrentGOOS
+	t.Cleanup(func() { layout.CurrentGOOS = origGOOS })
 
 	for _, tc := range []struct {
 		goos       string
@@ -1807,10 +1813,10 @@ func TestSidebarHeaderOmittedOnLinuxAndWindows(t *testing.T) {
 		{goos: "darwin", wantHeader: true},
 	} {
 		t.Run(tc.goos, func(t *testing.T) {
-			currentGOOS = tc.goos
+			layout.CurrentGOOS = tc.goos
 			app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
-				return compactSidebarShell{
-					shell: ui.SidebarShell{
+				return layout.CompactSidebarShell{
+					Shell: ui.SidebarShell{
 						TestID: "test-shell",
 						Sidebar: []nsgocore.Node{
 							nsgocore.View{

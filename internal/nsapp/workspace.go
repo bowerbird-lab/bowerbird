@@ -1643,6 +1643,27 @@ func (w *Workspace) previewController() *preview.Controller {
 	return w.previewCtrl
 }
 
+// PreviewZoomIn zooms in on the active preview stage if a controller is mounted.
+func (w *Workspace) PreviewZoomIn() {
+	if ctrl := w.previewController(); ctrl != nil {
+		ctrl.ZoomIn()
+	}
+}
+
+// PreviewZoomOut zooms out on the active preview stage if a controller is mounted.
+func (w *Workspace) PreviewZoomOut() {
+	if ctrl := w.previewController(); ctrl != nil {
+		ctrl.ZoomOut()
+	}
+}
+
+// PreviewResetZoom resets the active preview stage zoom/pan to fit-to-window.
+func (w *Workspace) PreviewResetZoom() {
+	if ctrl := w.previewController(); ctrl != nil {
+		ctrl.Reset()
+	}
+}
+
 // MoveSelection moves selection horizontally/vertically across current items.
 func (w *Workspace) MoveSelection(delta int) {
 	items := w.items.Get()
