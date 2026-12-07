@@ -1,6 +1,9 @@
 package nsapp
 
 import (
+	"runtime"
+	"time"
+
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
 
@@ -130,20 +133,22 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 			OnPress:  func() { ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = !p.InspectorOpen }) },
 		})
 	}
-	shell := ui.SidebarShell{
-		TestID:        spec.TestID,
-		Variant:       variant,
-		Sidebar:       spec.Sidebar,
-		SidebarFooter: spec.SidebarFooter,
-		Header:        header,
-		Actions:       actions,
-		Content:       spec.Content,
-		Open:          func() bool { return ws.prefs.Get().SidebarOpen },
-		Width:         func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
-		OnWidthChange: func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.SidebarWidth = float64(w) }) },
-		DefaultWidth:  defaultSidebarW,
-		MinWidth:      minSidebarW,
-		MaxWidth:      maxSidebarW,
+	var shell nsgocore.Node = compactSidebarShell{
+		shell: ui.SidebarShell{
+			TestID:        spec.TestID,
+			Variant:       variant,
+			Sidebar:       spec.Sidebar,
+			SidebarFooter: spec.SidebarFooter,
+			Header:        header,
+			Actions:       actions,
+			Content:       spec.Content,
+			Open:          func() bool { return ws.prefs.Get().SidebarOpen },
+			Width:         func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
+			OnWidthChange: func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.SidebarWidth = float64(w) }) },
+			DefaultWidth:  defaultSidebarW,
+			MinWidth:      minSidebarW,
+			MaxWidth:      maxSidebarW,
+		},
 	}
 	if len(spec.Right) == 0 {
 		return shell
@@ -200,80 +205,205 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 		},
 		Children: []nsgocore.Node{
 			nsgocore.View{Style: ui.FillRest, Children: []nsgocore.Node{shell}},
-			nsgocore.Show{
-				When: func() bool { return ws.prefs.Get().InspectorOpen },
-				Then: func(cx *nsgocore.Scope) nsgocore.Node {
-					colors := ui.ColorsOf(cx)
-					var dragStartW float64
-					resizeHandle := nsgocore.View{
-						TestID: "right-resize",
-						Style: nsgocore.Style{
-							Position: nsgocore.Absolute,
-							Top:      nsgocore.Pt(0),
-							Bottom:   nsgocore.Pt(0),
-							Left:     nsgocore.Pt(0),
-							Width:    nsgocore.Pt(4),
-							ZIndex:   2,
-						},
-						Children: []nsgocore.Node{
-							nsgocore.Show{
-								When: func() bool { return !spec.InsetUI },
-								Then: func(cx *nsgocore.Scope) nsgocore.Node {
-									return nsgocore.View{
-										Style: nsgocore.Style{
-											Width:  nsgocore.Pt(1),
-											Height: nsgocore.Pct(100),
-										},
-										StyleFunc: func() nsgocore.Style {
-											return nsgocore.Style{Background: colors.Border()}
-										},
-									}
-								},
+			nsgocore.Func(func(cx *nsgocore.Scope) nsgocore.Node {
+				colors := ui.ColorsOf(cx)
+				open := func() bool { return ws.prefs.Get().InspectorOpen }
+				closed := func() bool { return !open() }
+				shown, reveal := slideReveal(cx, open)
+				panelWidth := func() nsgocore.Points {
+					return nsgocore.Points(clampFloat(ws.prefs.Get().InspectorWidth, minInspectorW, maxInspectorW, defaultInspectorW))
+				}
+				var dragStartW float64
+				resizeHandle := nsgocore.View{
+					TestID: "right-resize",
+					Style: nsgocore.Style{
+						Position: nsgocore.Absolute,
+						Top:      nsgocore.Pt(0),
+						Bottom:   nsgocore.Pt(0),
+						Left:     nsgocore.Pt(0),
+						Width:    nsgocore.Pt(4),
+						ZIndex:   2,
+					},
+					Children: []nsgocore.Node{
+						nsgocore.Show{
+							When: func() bool { return !spec.InsetUI },
+							Then: func(cx *nsgocore.Scope) nsgocore.Node {
+								return nsgocore.View{
+									Style: nsgocore.Style{
+										Width:  nsgocore.Pt(1),
+										Height: nsgocore.Pct(100),
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{Background: colors.Border()}
+									},
+								}
 							},
 						},
-						OnPan: func(ev nsgocore.PanEvent) {
-							switch ev.Phase {
-							case nsgocore.GestureBegan:
-								dragStartW = ws.prefs.Get().InspectorWidth
-							case nsgocore.GestureChanged, nsgocore.GestureEnded:
-								next := clampFloat(dragStartW-float64(ev.Translation.X), minInspectorW, maxInspectorW, defaultInspectorW)
-								ws.SavePrefs(func(p *Prefs) { p.InspectorWidth = next })
-							}
-						},
-					}
-					headerSpacer := nsgocore.View{
-						TestID:  "right-header",
-						Desktop: nsgocore.DesktopViewProps{WindowDrag: nsgocore.WindowDragOn},
-						StyleFunc: func() nsgocore.Style {
-							safe := nsgocore.Insets(cx)
-							return nsgocore.Style{
-								FlexShrink: nsgocore.NoShrink,
-								Height:     nsgocore.Pt(ui.ShellHeaderHeight(cx) + safe.Top),
-							}
-						},
-					}
-					return nsgocore.View{
-						TestID: "right-panel",
-						StyleFunc: func() nsgocore.Style {
-							w := clampFloat(ws.prefs.Get().InspectorWidth, minInspectorW, maxInspectorW, defaultInspectorW)
-							return nsgocore.Style{
-								Width:      nsgocore.Pt(nsgocore.Points(w)),
-								FlexShrink: nsgocore.NoShrink,
-								Height:     nsgocore.Pct(100),
-								MinHeight:  nsgocore.Pt(0),
-								Color:      colors.Text(),
-							}
-						},
-						Children: []nsgocore.Node{
-							resizeHandle,
-							headerSpacer,
-							nsgocore.View{Style: ui.FillRest, Children: spec.Right},
-						},
-					}
-				},
-			},
+					},
+					OnPan: func(ev nsgocore.PanEvent) {
+						switch ev.Phase {
+						case nsgocore.GestureBegan:
+							dragStartW = ws.prefs.Get().InspectorWidth
+						case nsgocore.GestureChanged, nsgocore.GestureEnded:
+							next := clampFloat(dragStartW-float64(ev.Translation.X), minInspectorW, maxInspectorW, defaultInspectorW)
+							ws.SavePrefs(func(p *Prefs) { p.InspectorWidth = next })
+						}
+					},
+				}
+				headerSpacer := nsgocore.View{
+					TestID:  "right-header",
+					Desktop: nsgocore.DesktopViewProps{WindowDrag: nsgocore.WindowDragOn},
+					StyleFunc: func() nsgocore.Style {
+						safe := nsgocore.Insets(cx)
+						return nsgocore.Style{
+							FlexShrink: nsgocore.NoShrink,
+							Height:     nsgocore.Pt(ui.ShellHeaderHeight(cx) + safe.Top),
+						}
+					},
+				}
+				panel := nsgocore.View{
+					TestID:   "right-panel",
+					Disabled: closed,
+					StyleFunc: func() nsgocore.Style {
+						st := nsgocore.Style{
+							Width:      nsgocore.Pt(panelWidth()),
+							FlexShrink: nsgocore.NoShrink,
+							Height:     nsgocore.Pct(100),
+							MinHeight:  nsgocore.Pt(0),
+							Color:      colors.Text(),
+						}
+						if !shown.Get() {
+							st.Visibility = nsgocore.VisibilityHidden
+						}
+						return st
+					},
+					Children: []nsgocore.Node{
+						resizeHandle,
+						headerSpacer,
+						nsgocore.View{Style: ui.FillRest, Children: spec.Right},
+					},
+				}
+				return nsgocore.View{
+					TestID: "right-slot",
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Width:      nsgocore.Pt(panelWidth() * reveal()),
+							FlexShrink: nsgocore.NoShrink,
+							Height:     nsgocore.Pct(100),
+							Overflow:   nsgocore.Hidden,
+						}
+					},
+					Children: []nsgocore.Node{panel},
+				}
+			}),
 		},
 	}
+}
+
+// panelSlideDuration matches ui.SidebarShell's sidebarSlide transition duration.
+const panelSlideDuration = 220 * time.Millisecond
+
+// slideReveal animates a 0..1 reveal factor and visibility signal for sliding
+// panels, matching ui.SidebarShell's slideFrames behavior.
+func slideReveal(cx *nsgocore.Scope, open func() bool) (*nsgocore.Signal[bool], func() nsgocore.Points) {
+	env := cx.Env()
+	was := nsgocore.Untracked(cx, open)
+	shown := nsgocore.NewSignal(cx, was)
+	var at nsgocore.Points
+	if was {
+		at = 1
+	}
+	reveal := nsgocore.NewSignal(cx, at)
+	var stop func()
+	cx.Effect(func() {
+		o := open()
+		if o == was {
+			return
+		}
+		was = o
+		cx.Untrack(func() {
+			if stop != nil {
+				stop()
+				stop = nil
+			}
+			var to nsgocore.Points
+			if o {
+				to = 1
+				shown.Set(true)
+			}
+			from := reveal.Get()
+			if env.ReduceMotion() {
+				reveal.Set(to)
+				shown.Set(o)
+				return
+			}
+			stop = cx.Animate(panelSlideDuration, nsgocore.EaseInOut, func(p float64) {
+				reveal.Set(from + (to-from)*nsgocore.Points(p))
+				if p == 1 && !o {
+					shown.Set(false)
+				}
+			})
+		})
+	})
+	return shown, reveal.Get
+}
+
+var currentGOOS = runtime.GOOS
+
+func shouldOmitSidebarHeader() bool {
+	return currentGOOS == "linux" || currentGOOS == "windows"
+}
+
+// compactSidebarShell wraps ui.SidebarShell and omits the empty top
+// sidebar-header spacer on Linux and Windows where no traffic lights occupy
+// the top-left corner of the sidebar.
+type compactSidebarShell struct {
+	shell ui.SidebarShell
+}
+
+func (s compactSidebarShell) Render(cx *nsgocore.Scope) nsgocore.Node {
+	node := s.shell.Render(cx)
+	if !shouldOmitSidebarHeader() {
+		return node
+	}
+	stripped, _ := stripSidebarHeader(node)
+	return stripped
+}
+
+func stripSidebarHeader(node nsgocore.Node) (nsgocore.Node, bool) {
+	v, ok := node.(nsgocore.View)
+	if !ok {
+		return node, false
+	}
+	if v.TestID == "sidebar-panel" {
+		filtered := make([]nsgocore.Node, 0, len(v.Children))
+		removed := false
+		for _, ch := range v.Children {
+			if cv, ok := ch.(nsgocore.View); ok && cv.TestID == "sidebar-header" {
+				removed = true
+				continue
+			}
+			filtered = append(filtered, ch)
+		}
+		if removed {
+			v.Children = filtered
+		}
+		return v, removed
+	}
+	for i, ch := range v.Children {
+		cv, ok := ch.(nsgocore.View)
+		if !ok || cv.TestID == "content" || cv.TestID == "right-panel" || cv.TestID == "backdrop" || cv.TestID == "sidebar-resize" {
+			continue
+		}
+		if updated, removed := stripSidebarHeader(ch); removed {
+			children := make([]nsgocore.Node, len(v.Children))
+			copy(children, v.Children)
+			children[i] = updated
+			v.Children = children
+			return v, true
+		}
+	}
+	return v, false
 }
 
 // Keep base.Reason referenced for callers passing OnOpenChange.
