@@ -122,6 +122,7 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 	actions := append([]nsgocore.Node(nil), spec.Actions...)
 	if len(spec.Right) > 0 {
 		actions = append(actions, ui.IconButton{
+			TestID:   "inspector-toggle",
 			Icon:     icons.PanelRight,
 			Label:    spec.RightLabel,
 			Size:     32,
@@ -156,18 +157,36 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 					When: func() bool { return ws.prefs.Get().InspectorOpen },
 					Then: func(cx *nsgocore.Scope) nsgocore.Node {
 						colors := ui.ColorsOf(cx)
+						safe := nsgocore.Insets(cx)
 						return nsgocore.View{
-							TestID: "mobile-inspector-overlay",
 							Style: nsgocore.Style{
-								Position:   nsgocore.Absolute,
-								Top:        nsgocore.Pt(0),
-								Right:      nsgocore.Pt(0),
-								Bottom:     nsgocore.Pt(0),
-								Width:      nsgocore.Pct(85),
-								ZIndex:     30,
-								Background: colors.Surface(),
+								Position: nsgocore.Absolute,
+								Top:      nsgocore.Pt(0),
+								Left:     nsgocore.Pt(0),
+								Right:    nsgocore.Pt(0),
+								Bottom:   nsgocore.Pt(0),
+								ZIndex:   30,
 							},
-							Children: spec.Right,
+							Children: []nsgocore.Node{
+								nsgocore.View{
+									TestID:  "mobile-inspector-backdrop",
+									Style:   ui.FillRest.Merge(nsgocore.Style{Background: nsgocore.RGBA(0x000000, 0.35)}),
+									OnPress: func(nsgocore.PressEvent) { ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = false }) },
+								},
+								nsgocore.View{
+									TestID: "mobile-inspector-overlay",
+									Style: nsgocore.Style{
+										Position:   nsgocore.Absolute,
+										Top:        nsgocore.Pt(0),
+										Right:      nsgocore.Pt(0),
+										Bottom:     nsgocore.Pt(0),
+										Width:      nsgocore.Pct(85),
+										Padding:    nsgocore.Edges{Top: safe.Top, Bottom: safe.Bottom},
+										Background: colors.Surface(),
+									},
+									Children: spec.Right,
+								},
+							},
 						}
 					},
 				},

@@ -73,24 +73,26 @@ func TestPeersModalDesktopAndMobileUI(t *testing.T) {
 	ws := NewWorkspace(host, svc)
 
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(420, 800))
-	app.Press("id:header-peers-btn")
-
-	if app.Find("id:peers-modal") == nil {
-		t.Fatal("expected peers-modal to open")
-	}
-	if app.Find("id:peers-qr-matrix") == nil {
-		t.Fatal("expected peers-qr-matrix to render when local PeerServer is running")
-	}
-	if app.Find("id:peers-scan-btn") == nil {
-		t.Fatal("expected peers-scan-btn when host Scanner is available")
+	if app.Exists("id:header-peers-btn") {
+		t.Fatal("expected no header-peers-btn in main workspace header")
 	}
 
-	app.Press("id:peers-scan-btn")
+	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 680))
+	settingsApp.Press("text:Mobile Connection")
+
+	if settingsApp.Find("id:peers-qr-matrix") == nil {
+		t.Fatal("expected peers-qr-matrix to render in Mobile Connection settings when local PeerServer is running")
+	}
+	if settingsApp.Find("id:peers-scan-btn") == nil {
+		t.Fatal("expected peers-scan-btn in Mobile Connection settings when host Scanner is available")
+	}
+
+	settingsApp.Press("id:peers-scan-btn")
 	if !scanner.called {
 		t.Fatal("expected Scanner.Scan to be invoked")
 	}
 
-	app.WaitUntil(3*time.Second, func() bool {
+	settingsApp.WaitUntil(3*time.Second, func() bool {
 		return len(host.PeerStore().List()) > 0
 	})
 	peers := host.PeerStore().List()
@@ -98,9 +100,68 @@ func TestPeersModalDesktopAndMobileUI(t *testing.T) {
 		t.Fatalf("expected paired peer %q in PeerStore, got %+v", remoteURL, peers)
 	}
 
-	// Verify mobile inspector overlay renders cleanly on mobile runtime.
-	ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = true })
+	// Verify mobile inspector overlay is collapsed by default and toggles cleanly.
+	if app.Exists("id:mobile-inspector-overlay") {
+		t.Fatal("expected mobile-inspector-overlay to be collapsed by default on mobile")
+	}
+	app.Press("id:inspector-toggle")
 	if app.WaitFor("id:mobile-inspector-overlay", time.Second) == nil {
-		t.Fatal("expected mobile-inspector-overlay when InspectorOpen=true on mobile host")
+		t.Fatal("expected mobile-inspector-overlay after pressing inspector-toggle")
+	}
+	app.Press("id:mobile-inspector-backdrop")
+	app.WaitUntil(time.Second, func() bool {
+		return !app.Exists("id:mobile-inspector-overlay")
+	})
+}
+
+func TestMobileSetupPairComputerButton(t *testing.T) {
+	remoteDir := t.TempDir()
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", remoteDir)
+	remoteMgr := core.NewLibraryManager()
+	t.Cleanup(func() {
+		if srv := remoteMgr.GetMobileServer(); srv != nil {
+			_ = srv.Stop()
+		}
+		_ = remoteMgr.CloseLibrary()
+	})
+	remoteSvc := core.NewService(remoteMgr)
+	core.AttachManager(remoteSvc, remoteMgr)
+	if _, err := remoteMgr.CreateLibrary(remoteDir, "RemoteLib"); err != nil {
+		t.Fatalf("CreateLibrary remote: %v", err)
+	}
+	if err := remoteSvc.SetMobileServerEnabled(true); err != nil {
+		t.Fatalf("SetMobileServerEnabled remote: %v", err)
+	}
+	remoteSrv := remoteMgr.GetMobileServer()
+	remoteURL := fmt.Sprintf("http://127.0.0.1:%d", remoteSrv.GetPort())
+	qrPayload := fmt.Sprintf(`{"v":1,"name":"RemoteLib","hosts":[%q],"code":%q}`, remoteURL, remoteSrv.GetPairingCode())
+
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	scanner := &mockScanner{payload: qrPayload}
+	host.peerEnv = connect.Env{
+		HasHost: true,
+		Scanner: scanner,
+		Device:  connect.Device{Name: "TestPhone"},
+	}
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(420, 800))
+	if app.Find("id:setup-view") == nil {
+		t.Fatal("expected setup-view when no library is open")
+	}
+	if app.Find("id:setup-pair-btn") == nil {
+		t.Fatal("expected setup-pair-btn on mobile setup view")
+	}
+	app.Press("id:setup-pair-btn")
+	if app.Find("id:peers-modal") == nil {
+		t.Fatal("expected peers-modal to open from setup-pair-btn")
+	}
+	app.Press("id:peers-scan-btn")
+	if app.WaitFor("id:workspace-shell", 3*time.Second) == nil {
+		t.Fatal("expected workspace-shell after scanning remote QR code")
+	}
+	if !ws.IsRemote() {
+		t.Fatal("expected workspace to be in remote peer mode")
 	}
 }

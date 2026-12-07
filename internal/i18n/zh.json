@@ -884,7 +884,8 @@
     "libraryName": "素材库名称",
     "libraryNameRequired": "请输入素材库名称",
     "openHint": "打开已有的 .library 文件夹。",
-    "openTitle": "打开已有素材库"
+    "openTitle": "打开已有素材库",
+    "pairComputer": "配对电脑"
   },
   "sidebar": {
     "all": "全部素材",

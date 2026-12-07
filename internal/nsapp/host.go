@@ -20,6 +20,7 @@ import (
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/connect"
 	"bowerbird/pkg/ingest"
+	"bowerbird/pkg/mobile"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -86,7 +87,7 @@ func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, a
 	h.pluginHost = ph
 	if app != nil {
 		h.engineGID.Store(currentGID())
-		h.peerEnv = connect.HostEnv(app)
+		h.peerEnv = mobile.ConfigureHostEnv(app, connect.HostEnv(app))
 		h.BindScope(app)
 	}
 	return h

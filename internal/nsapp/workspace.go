@@ -12,6 +12,7 @@ import (
 	"bowerbird/internal/i18n"
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/applogic"
+	"bowerbird/pkg/connect"
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/preview"
 	appui "bowerbird/pkg/ui"
@@ -99,6 +100,8 @@ type Workspace struct {
 	expandedVariants   *nsgocore.Signal[map[string]bool]
 
 	library        *nsgocore.Signal[*core.LibraryInfo]
+	remoteClient   *connect.Client
+	remotePeer     *connect.PeerRecord
 	recentLibs     *nsgocore.Signal[[]core.LibraryRef]
 	stats          *nsgocore.Signal[*core.WorkspaceStats]
 	folders        *nsgocore.Signal[[]core.Folder]
@@ -239,6 +242,10 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	p := DefaultPrefs()
 	if w.host != nil {
 		p = w.host.PrefsSnapshot()
+		if w.host.IsMobile() {
+			p.InspectorOpen = false
+			p.SidebarOpen = false
+		}
 	}
 
 	w.toaster = ui.NewToaster(cx)
@@ -623,6 +630,10 @@ func (w *Workspace) RefreshAll() {
 	curNav := w.nav.Get()
 	curFolder := w.folderID.Get()
 	prevLib := w.library.Get()
+	if w.remoteClient != nil {
+		w.refreshRemote(ctx, seq, req, curNav, curFolder, prevLib)
+		return
+	}
 
 	run := func() {
 		lib, _ := w.svc.GetActiveLibrary()
@@ -718,6 +729,10 @@ func (w *Workspace) RefreshWorkspace() {
 	req := w.buildRequest(ctx)
 	curNav := w.nav.Get()
 	curFolder := w.folderID.Get()
+	if w.remoteClient != nil {
+		w.refreshRemote(ctx, seq, req, curNav, curFolder, w.library.Get())
+		return
+	}
 	idx := w.FolderIndex()
 
 	run := func() {
@@ -845,7 +860,7 @@ func (w *Workspace) ItemByIndexOrID(index int, id string) core.Item {
 
 // PrefetchPage proactively hydrates the page containing index if not yet loaded.
 func (w *Workspace) PrefetchPage(index int) {
-	if w.svc == nil || w.pageCache == nil {
+	if w.remoteClient != nil || w.svc == nil || w.pageCache == nil {
 		return
 	}
 	items := w.items.Get()
@@ -1867,6 +1882,8 @@ func (w *Workspace) SwitchLibrary(path string) {
 	if cur := w.library.Get(); cur != nil && cur.Path == path {
 		return
 	}
+	w.remoteClient = nil
+	w.remotePeer = nil
 	if _, err := w.svc.OpenLibrary(path); err != nil {
 		w.Toast(ui.ToastError, err.Error())
 		return
@@ -1879,6 +1896,9 @@ func (w *Workspace) SwitchLibrary(path string) {
 // caches thumbnail disk probes keyed by ItemPath so gallery rendering avoids
 // repeated os.Stat calls across scroll and zoom passes.
 func (w *Workspace) ItemImagePathCached(item core.Item) string {
+	if w != nil && w.remoteClient != nil && item.ID != "" {
+		return w.remoteClient.ThumbURL(item.ID)
+	}
 	if item.HasThumbnail && item.ItemPath != "" {
 		if w != nil {
 			w.thumbPathMu.RLock()
