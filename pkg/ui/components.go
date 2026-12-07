@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 
+	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
@@ -199,42 +200,75 @@ func MenuActionRow(cx *nsgocore.Scope, testID, label string, icon func() *nsgoco
 	}
 }
 
-// sidebarItemButton wraps nsui.SidebarButton in a flex-growing container for use
-// inside sidebar rows (both smart navigation and folder tree nodes).
-func SidebarItemButton(testID, label string, icon func() *nsgocore.SVG, selected func() bool, onPress func()) nsgocore.Node {
-	return nsgocore.View{
-		Style: nsgocore.Style{FlexGrow: 1},
-		Children: []nsgocore.Node{
-			nsui.SidebarButton{
-				TestID:   testID,
-				Text:     label,
-				Icon:     icon,
-				Selected: selected,
-				OnPress:  onPress,
-			},
-		},
-	}
-}
-
-// SidebarNavButton wraps SidebarItemButton inside a row container with an
-// optional trailing item count badge.
-func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, selected func() bool, countFn func() int, onPress func(), drop ...DropBinding) nsgocore.Node {
+// SidebarItemButton renders a flex-growing sidebar row button (icon, label,
+// and optional trailing count) so the hover and selected background encompasses
+// the entire item including its count badge.
+func SidebarItemButton(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, selected func() bool, countFn func() int, onPress func()) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
-	children := []nsgocore.Node{
-		SidebarItemButton(testID, label, icon, selected, onPress),
+	lbl := nsui.Text(label, 13, nsui.Regular, colors.Text)
+	lbl.MaxLines = 1
+	lbl.Style.FlexGrow = 1
+	lbl.Style.FlexShrink = nsgocore.Shrink(1)
+
+	var children []nsgocore.Node
+	if icon != nil {
+		children = append(children, nsui.Icon(icon, 16, colors.Muted))
 	}
+	children = append(children, lbl)
 	if countFn != nil {
-		children = append(children, nsui.Textf(func() string {
+		countText := nsui.Textf(func() string {
 			c := countFn()
 			if c <= 0 {
 				return ""
 			}
 			return fmt.Sprintf("%d", c)
-		}, 11, nsui.Regular, colors.Muted))
+		}, 11, nsui.Regular, colors.Muted)
+		countText.MaxLines = 1
+		countText.Style.FlexShrink = nsgocore.NoShrink
+		children = append(children, countText)
 	}
-	row := nsgocore.View{
-		Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4, CornerRadius: 7},
+
+	return base.Button{
+		TestID:   testID,
+		Label:    label,
+		Selected: selected,
+		OnPress: func(nsgocore.PressEvent) {
+			if onPress != nil {
+				onPress()
+			}
+		},
+		Style: nsgocore.Style{
+			Direction:    nsgocore.Row,
+			AlignItems:   nsgocore.AlignCenter,
+			Gap:          8,
+			MinHeight:    nsgocore.Pt(32),
+			MinWidth:     nsgocore.Pt(0),
+			FlexGrow:     1,
+			FlexShrink:   nsgocore.NoShrink,
+			Padding:      nsgocore.Symmetric(0, 8),
+			CornerRadius: 8,
+			Cursor:       nsgocore.CursorDefault,
+		},
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{
+				Hover:        &nsgocore.Style{Background: colors.Hover()},
+				Selected:     &nsgocore.Style{Background: nsui.Alpha(colors.Text(), 0.1)},
+				FocusVisible: nsui.FocusRing(cx, -2),
+			}
+		},
 		Children: children,
+	}
+}
+
+// SidebarNavButton wraps SidebarItemButton inside a row container with optional
+// file drop bindings.
+func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, selected func() bool, countFn func() int, onPress func(), drop ...DropBinding) nsgocore.Node {
+	colors := nsui.ColorsOf(cx)
+	row := nsgocore.View{
+		Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, CornerRadius: 8},
+		Children: []nsgocore.Node{
+			SidebarItemButton(cx, testID, label, icon, selected, countFn, onPress),
+		},
 	}
 	if len(drop) > 0 {
 		d := drop[0]
