@@ -9,6 +9,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	"bowerbird/internal/nsapp/layout"
 	"bowerbird/pkg/applogic"
 	"bowerbird/pkg/ingest"
 	appui "bowerbird/pkg/ui"
@@ -33,7 +34,7 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 						TestID: "sidebar-scroll",
 						Style:  ui.FillRest,
 						EdgeColor: func() nsgocore.Color {
-							return ui.Chrome(cx)
+							return layout.SidebarChrome(cx)
 						},
 						ContentStyle: nsgocore.Style{Gap: 12, Padding: nsgocore.Symmetric(8, 8)},
 						Children: []nsgocore.Node{

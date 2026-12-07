@@ -5,8 +5,20 @@ import (
 	"time"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
+	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 )
+
+// SidebarChrome returns the sidebar/window chrome background colour: transparent
+// while a window material shows through it, or the theme's "sidebar" colour
+// when opaque.
+func SidebarChrome(cx *nsgocore.Scope) nsgocore.Color {
+	if desktop.ShowsMaterial(cx) {
+		return 0
+	}
+	return sharedtheme.RoleColor(cx, "sidebar")
+}
 
 // PanelSlideDuration matches ui.SidebarShell's sidebarSlide transition duration.
 const PanelSlideDuration = 220 * time.Millisecond
@@ -68,6 +80,9 @@ func WorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
 			DefaultWidth:  spec.DefaultSidebarWidth,
 			MinWidth:      spec.MinSidebarWidth,
 			MaxWidth:      spec.MaxSidebarWidth,
+			ChromeStyle: func() nsgocore.Style {
+				return nsgocore.Style{Background: SidebarChrome(cx)}
+			},
 		},
 	}
 
@@ -82,7 +97,7 @@ func WorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
 	return nsgocore.View{
 		Style: ui.FillRest.Merge(nsgocore.Style{Direction: nsgocore.Row}),
 		StyleFunc: func() nsgocore.Style {
-			return nsgocore.Style{Background: ui.Chrome(cx)}
+			return nsgocore.Style{Background: SidebarChrome(cx)}
 		},
 		Children: []nsgocore.Node{
 			nsgocore.View{Style: ui.FillRest, Children: []nsgocore.Node{shell}},
