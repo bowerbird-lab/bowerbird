@@ -954,7 +954,9 @@ func TestMobileServerPortSwitch(t *testing.T) {
 }
 
 func TestMobileShareTextURLAndFolder(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(homeDir, ".config"))
 
 	tempDir := t.TempDir()
 	mgr := NewLibraryManager()

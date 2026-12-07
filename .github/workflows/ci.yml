@@ -23,9 +23,13 @@ jobs:
       - name: Shared module tests
         working-directory: shared
         run: go test ./...
-      - name: Mobile module tests
-        working-directory: mobile-nsgo
+      - name: Drag module tests
+        working-directory: pkg/drag
         run: go test ./...
+      - name: NSGo check & desktop build
+        run: |
+          go tool nsgo check .
+          go build -o /dev/null .
 
   js:
     runs-on: ubuntu-latest

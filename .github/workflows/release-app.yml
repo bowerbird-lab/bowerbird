@@ -81,29 +81,35 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
       - name: Build and Package macOS (arm64 + x64)
         env:
           NSGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          go tool nsgo build -target "macos_arm64,macos_x64" -version "$NSGO_BUILD_VERSION" -output dist/nsgo cmd/bowerbird
+          go tool nsgo build -target "macos_arm64,macos_x64" -version "$NSGO_BUILD_VERSION" -output dist/nsgo .
 
       - name: Collect macOS Artifacts
+        env:
+          NSGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
+          releases="dist/nsgo/releases"
+          test -d "$releases" || {
+            echo "::error::Missing macOS releases directory: $releases"
+            exit 1
+          }
           mkdir -p dist-macos
-          ls -la dist/nsgo
-          find dist/nsgo -maxdepth 3 -type f -exec cp {} dist-macos/ \;
-          if [ -d dist/nsgo/macos_arm64/Bowerbird.app ]; then
-            tar -czf dist-macos/bowerbird-macos-arm64.app.tar.gz -C dist/nsgo/macos_arm64 Bowerbird.app
+          ls -la dist/nsgo "$releases"
+          find "$releases" -maxdepth 1 -type f ! -name '.*' -exec cp {} dist-macos/ \;
+          if [ -d "dist/nsgo/Bowerbird-${NSGO_BUILD_VERSION}-macos_arm64/Bowerbird.app" ]; then
+            tar -czf "dist-macos/bowerbird-${NSGO_BUILD_VERSION}-macos-arm64.app.tar.gz" -C "dist/nsgo/Bowerbird-${NSGO_BUILD_VERSION}-macos_arm64" Bowerbird.app
           fi
-          if [ -d dist/nsgo/macos_x64/Bowerbird.app ]; then
-            tar -czf dist-macos/bowerbird-macos-x64.app.tar.gz -C dist/nsgo/macos_x64 Bowerbird.app
+          if [ -d "dist/nsgo/Bowerbird-${NSGO_BUILD_VERSION}-macos_x64/Bowerbird.app" ]; then
+            tar -czf "dist-macos/bowerbird-${NSGO_BUILD_VERSION}-macos-x64.app.tar.gz" -C "dist/nsgo/Bowerbird-${NSGO_BUILD_VERSION}-macos_x64" Bowerbird.app
           fi
+          test -n "$(find dist-macos -maxdepth 1 -name '*.dmg' -print -quit)" || {
+            echo "::error::Missing macOS .dmg package in dist-macos"
+            exit 1
+          }
           ls -lh dist-macos
 
       - name: Upload macOS Artifacts
@@ -130,43 +136,32 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install NSIS
-        shell: pwsh
-        run: |
-          choco install nsis -y --no-progress
-          $env:PATH = "C:\Program Files (x86)\NSIS;C:\Program Files\NSIS;$env:PATH"
-          foreach ($dir in @("C:\Program Files (x86)\NSIS", "C:\Program Files\NSIS")) {
-            if (Test-Path $dir) {
-              $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            }
-          }
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-            throw "NSIS (makensis) not found after install"
-          }
-          makensis -VERSION
-
       - name: Build and Package Windows
         shell: pwsh
         env:
           NSGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          go tool nsgo build -target windows_x64 -version "$env:NSGO_BUILD_VERSION" -output dist/nsgo cmd/bowerbird
+          go tool nsgo build -target windows_x64 -version "$env:NSGO_BUILD_VERSION" -output dist/nsgo .
 
       - name: Collect Windows Artifacts
         shell: pwsh
+        env:
+          NSGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          $dir = "dist/nsgo"
-          if (-not (Test-Path $dir)) {
-            throw "Missing Windows build directory: $dir"
+          $releases = "dist/nsgo/releases"
+          if (-not (Test-Path $releases)) {
+            throw "Missing Windows releases directory: $releases"
           }
           New-Item -ItemType Directory -Force -Path dist-win | Out-Null
-          Get-ChildItem -LiteralPath $dir -Recurse -File | ForEach-Object {
+          Get-ChildItem -LiteralPath $releases -File | Where-Object { -not $_.Name.StartsWith('.') } | ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination "dist-win/$($_.Name)"
+          }
+          $portable = "dist/nsgo/Bowerbird-$($env:NSGO_BUILD_VERSION)-windows_x64/Bowerbird.exe"
+          if (Test-Path $portable) {
+            Copy-Item -LiteralPath $portable -Destination "dist-win/bowerbird-$($env:NSGO_BUILD_VERSION)-windows-x64-portable.exe"
+          }
+          if (-not (Get-ChildItem -LiteralPath dist-win -Filter "*-setup.exe" -File)) {
+            throw "Missing Windows setup executable in dist-win"
           }
           Get-ChildItem dist-win | Select-Object Name, Length
 
@@ -194,11 +189,6 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
       - name: Install Linux Build Dependencies
         run: |
           sudo apt-get update
@@ -211,14 +201,22 @@ jobs:
         env:
           NSGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          go tool nsgo build -target linux_x64 -version "$NSGO_BUILD_VERSION" -output dist/nsgo cmd/bowerbird
+          go tool nsgo build -target linux_x64 -version "$NSGO_BUILD_VERSION" -output dist/nsgo .
 
       - name: Collect Linux Artifacts
         run: |
           set -euo pipefail
-          dir="dist/nsgo"
+          releases="dist/nsgo/releases"
+          test -d "$releases" || {
+            echo "::error::Missing Linux releases directory: $releases"
+            exit 1
+          }
           mkdir -p dist-linux
-          find "$dir" -maxdepth 3 -type f -exec cp {} dist-linux/ \;
+          find "$releases" -maxdepth 1 -type f ! -name '.*' -exec cp {} dist-linux/ \;
+          test -n "$(find dist-linux -maxdepth 1 -name '*.deb' -print -quit)" || {
+            echo "::error::Missing Linux .deb package in dist-linux"
+            exit 1
+          }
           ls -lh dist-linux
 
       - name: Upload Linux Artifacts
