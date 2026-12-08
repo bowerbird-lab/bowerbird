@@ -13,6 +13,12 @@ build/ios/xcode/overlay.json
 build/ios/xcode/gen/
 build/android/overlay.json
 build/android/gen/
+# Android build outputs — regenerate with ./scripts/build-aar.sh android_arm64
+# (CI runs it in android.yml and release-app.yml; the AAR embeds a ~36MB libnsgo.so)
+android/libs/*.aar
+android/.gradle/
+android/app/build/
+android/local.properties
 .DS_Store
 extension/node_modules
 extension/.output
