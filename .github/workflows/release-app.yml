@@ -226,8 +226,69 @@ jobs:
           path: dist-linux/*
           if-no-files-found: error
 
+  build-android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Android SDK 36
+        run: |
+          SDK_BIN="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin"
+          if [ ! -x "$SDK_BIN/sdkmanager" ]; then
+            SDK_BIN="$(dirname "$(find /usr/local/lib/android/sdk/cmdline-tools -name sdkmanager | head -n 1)")"
+          fi
+          echo "$SDK_BIN" >> "$GITHUB_PATH"
+          echo "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platform-tools" >> "$GITHUB_PATH"
+          yes | "$SDK_BIN/sdkmanager" --licenses >/dev/null || true
+          "$SDK_BIN/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-root-directory: android
+
+      - name: Build NSGo AAR (android_arm64)
+        run: ./scripts/build-aar.sh android_arm64
+
+      - name: Build Android APKs
+        working-directory: android
+        run: ./gradlew assembleDebug assembleRelease
+
+      - name: Collect Android Artifacts
+        env:
+          NSGO_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-android
+          cp android/app/build/outputs/apk/release/app-release.apk "dist-android/bowerbird-${NSGO_BUILD_VERSION}-android-arm64.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist-android/bowerbird-${NSGO_BUILD_VERSION}-android-arm64-debug.apk"
+          ls -lh dist-android
+
+      - name: Upload Android Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: dist-android/*
+          if-no-files-found: error
+
   publish-release:
-    needs: [prepare, build-macos, build-windows, build-linux]
+    needs: [prepare, build-macos, build-windows, build-linux, build-android]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Source

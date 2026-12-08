@@ -149,6 +149,7 @@ type Workspace struct {
 	newLibParentDir     *nsgocore.Signal[string]
 	emptyTrashAlertOpen *nsgocore.Signal[bool]
 	peersOpen           *nsgocore.Signal[bool]
+	mobilePage          *nsgocore.Signal[string]
 	folderDeletePending *nsgocore.Signal[*applogic.PendingFolderDelete]
 	expandedFolders     *nsgocore.Signal[map[string]bool]
 	subfoldersCollapsed *nsgocore.Signal[bool]
@@ -238,6 +239,11 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 
 	if w.host != nil {
 		w.host.BindScope(cx)
+		w.host.mu.Lock()
+		if w.host.mainWS == nil {
+			w.host.mainWS = w
+		}
+		w.host.mu.Unlock()
 	}
 	p := DefaultPrefs()
 	if w.host != nil {
@@ -298,6 +304,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.newLibParentDir = nsgocore.NewSignal(cx, "")
 	w.emptyTrashAlertOpen = nsgocore.NewSignal(cx, false)
 	w.peersOpen = nsgocore.NewSignal(cx, false)
+	w.mobilePage = nsgocore.NewSignal(cx, "")
 	w.folderDeletePending = nsgocore.NewSignal[*applogic.PendingFolderDelete](cx, nil)
 	w.expandedFolders = nsgocore.NewSignalFunc(cx, map[string]bool{}, nil)
 	w.subfoldersCollapsed = nsgocore.NewSignal(cx, false)
@@ -401,6 +408,7 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	if !w.restoring {
 		w.recordHistory()
 	}
+	w.CloseMobileSidebar()
 	if nav == NavTags {
 		w.folderPreviews.Set(nil)
 		w.RefreshTags()
@@ -421,6 +429,7 @@ func (w *Workspace) OpenTagFilter(tagName string) {
 	w.previewOpen.Set(false)
 	w.restoring = false
 	w.recordHistory()
+	w.CloseMobileSidebar()
 	w.RefreshWorkspace()
 }
 
@@ -1910,7 +1919,19 @@ func (w *Workspace) SwitchLibrary(path string) {
 		return
 	}
 	w.clearLibraryState()
+	w.CloseMobileSidebar()
 	w.RefreshAll()
+}
+
+// CloseMobileSidebar collapses the sidebar drawer on mobile after a navigation
+// or library switch so the user returns directly to the content view.
+func (w *Workspace) CloseMobileSidebar() {
+	if w == nil || w.host == nil || !w.host.IsMobile() || w.prefs == nil {
+		return
+	}
+	if w.prefs.Get().SidebarOpen {
+		w.SavePrefs(func(p *Prefs) { p.SidebarOpen = false })
+	}
 }
 
 // ItemImagePathCached resolves the local thumbnail or image path for item and

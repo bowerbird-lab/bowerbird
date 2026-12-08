@@ -101,7 +101,8 @@ type Spec struct {
 	ClearSelect  func()
 
 	// Item interactions & drag/drop
-	OnActivate         func(id string)
+	SingleClickActivate bool
+	OnActivate          func(id string)
 	OnToggleVariants   func(id string)
 	VariantToggleLabel func(expanded bool) string
 	VariantPagesAt     func(id string) []Item

@@ -87,7 +87,9 @@ func renderPreviewHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 		appui.GhostIconButton("preview-next", icons.ChevronRight, tr.T("preview.next"), 0, func() { ws.StepPreview(1) }),
 	}
 
-	if previewSupportsZoom(host, cur, kind) {
+	isMobile := host != nil && host.IsMobile()
+
+	if !isMobile && previewSupportsZoom(host, cur, kind) {
 		actions = append(actions,
 			appui.GhostIconButton("preview-zoom-out", icons.ZoomOut, tr.T("workspace.zoomOut"), 0, ws.PreviewZoomOut),
 			appui.SmallButton(ui.ButtonGhost, "preview-fit", tr.T("zoom.fitToWindow"), nil, ws.PreviewResetZoom),
@@ -102,19 +104,21 @@ func renderPreviewHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 		)
 	}
 
-	if desktop.CanQuickLook(cx) && cur.FilePath != "" {
+	if !isMobile && desktop.CanQuickLook(cx) && cur.FilePath != "" {
 		actions = append(actions, appui.GhostIconButton("preview-quicklook", icons.Eye, "Quick Look", 0, func() {
 			desktop.QuickLook(cx, []string{cur.FilePath}, 0)
 		}))
 	}
 
-	actions = append(actions,
-		appui.GhostIconButton("preview-open-external", icons.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), 0, func() {
-			if ws.svc != nil && cur.ID != "" {
-				_ = ws.svc.OpenWithDefaultApp(cur.ID)
-			}
-		}),
-	)
+	if !isMobile {
+		actions = append(actions,
+			appui.GhostIconButton("preview-open-external", icons.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), 0, func() {
+				if ws.svc != nil && cur.ID != "" {
+					_ = ws.svc.OpenWithDefaultApp(cur.ID)
+				}
+			}),
+		)
+	}
 	for _, ov := range ws.PreviewOverlays() {
 		if ov.Visible(overlayCtx) {
 			if btn := ov.HeaderButton(cx, overlayCtx); btn != nil {

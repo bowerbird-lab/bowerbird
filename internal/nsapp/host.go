@@ -543,6 +543,19 @@ func (h *Host) Emit(name string, payload any) {
 
 // OpenWindow implements core.Host.
 func (h *Host) OpenWindow(spec core.WindowSpec) error {
+	if h.IsMobile() {
+		switch spec.Name {
+		case "settings", "logs", "about":
+			ws := h.ensureMainWorkspace()
+			h.RunOnMain(func() {
+				ws.CloseMobileSidebar()
+				if ws.mobilePage != nil {
+					ws.mobilePage.Set(spec.Name)
+				}
+			})
+			return nil
+		}
+	}
 	if h.app == nil {
 		return nil
 	}
@@ -637,6 +650,14 @@ func (h *Host) FocusWindow(name string) bool {
 
 // CloseWindow implements core.Host.
 func (h *Host) CloseWindow(name string) {
+	if h.IsMobile() {
+		h.RunOnMain(func() {
+			if h.mainWS != nil && h.mainWS.mobilePage != nil && (name == "" || h.mainWS.mobilePage.Get() == name) {
+				h.mainWS.mobilePage.Set("")
+			}
+		})
+		return
+	}
 	if h.app == nil {
 		return
 	}

@@ -84,6 +84,59 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) layout.Head
 
 func renderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, onZoomChange func(float64)) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
+	if host != nil && host.IsMobile() {
+		return nsgocore.View{
+			TestID: "gallery-header-content",
+			Style: nsgocore.Style{
+				Direction:  nsgocore.Row,
+				AlignItems: nsgocore.AlignCenter,
+				Gap:        6,
+				FlexGrow:   1,
+				MinWidth:   nsgocore.Pt(0),
+			},
+			Children: []nsgocore.Node{
+				nsgocore.Show{
+					When: func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() != "" },
+					Then: func(*nsgocore.Scope) nsgocore.Node {
+						return nsgocore.Text{
+							MaxLines: 1,
+							ContentFunc: func() string {
+								if f, ok := ws.FolderIndex().ByID[ws.folderID.Get()]; ok {
+									return f.Name
+								}
+								return ""
+							},
+							Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, MaxWidth: nsgocore.Pt(96), FlexShrink: nsgocore.Shrink(1)},
+							StyleFunc: ui.Colored(colors.Text),
+						}
+					},
+				},
+				nsgocore.View{
+					Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+					Children: []nsgocore.Node{
+						glassSearchInput(cx, host, ws, appui.InputSpec{
+							TestID:      "header-search",
+							Ref:         ws.searchRef,
+							Placeholder: tr.T("header.searchPlaceholder"),
+							Value:       ws.searchQuery.Get,
+							OnChange:    ws.SetSearch,
+							OnSubmit:    ws.SetSearch,
+							FlexShrink:  nsgocore.Shrink(1),
+						}),
+					},
+				},
+				nsgocore.Show{
+					When: func() bool { return strings.TrimSpace(ws.searchQuery.Get()) != "" },
+					Then: func(*nsgocore.Scope) nsgocore.Node {
+						return appui.GhostIconButton("header-clear-search", icons.X, tr.T("header.clearFilters"), 24, func() {
+							ws.SetSearch("")
+						})
+					},
+				},
+			},
+		}
+	}
+
 	return nsgocore.View{
 		TestID: "gallery-header-content",
 		Style: nsgocore.Style{

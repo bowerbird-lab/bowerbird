@@ -84,14 +84,15 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 							},
 						},
 						nsgocore.View{
-							Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+							Style: nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, AlignItems: nsgocore.AlignCenter, Gap: 6},
 							Children: []nsgocore.Node{
 								appui.Input(appui.InputSpec{
 									TestID:      "tags-search",
 									Placeholder: tr.T("tags.searchPlaceholder"),
 									Value:       searchSig.Get,
 									OnChange:    searchSig.Set,
-									Width:       200,
+									Width:       160,
+									FlexShrink:  nsgocore.Shrink(1),
 								}),
 								appui.SmallButton(alphaVariant, "tags-sort-alpha", tr.T("tags.alpha"), nil, func() { sortModeSig.Set("alpha") }),
 								appui.SmallButton(countVariant, "tags-sort-count", tr.T("tags.count"), nil, func() { sortModeSig.Set("count") }),

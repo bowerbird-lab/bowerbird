@@ -1,6 +1,5 @@
 name: Build Android APK
 
-# Mobile builds are deferred to the next alpha release; keep manual dispatch only.
 on:
   workflow_dispatch:
 
@@ -10,9 +9,6 @@ permissions:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: mobile-nsgo
     steps:
       - name: Checkout Source
         uses: actions/checkout@v4
@@ -20,8 +16,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: mobile-nsgo/go.mod
-          cache-dependency-path: mobile-nsgo/go.sum
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -43,18 +39,18 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-root-directory: mobile-nsgo/android
+          gradle-root-directory: android
 
       - name: Verify Go & NSGo Dependencies
         run: |
           go mod download
-          go tool nsgo check
+          go tool nsgo check .
 
       - name: Build NSGo AAR (android_arm64)
         run: ./scripts/build-aar.sh android_arm64
 
       - name: Build Android APKs
-        working-directory: mobile-nsgo/android
+        working-directory: android
         run: ./gradlew assembleDebug assembleRelease
 
       - name: Upload APK Artifacts
@@ -62,8 +58,8 @@ jobs:
         with:
           name: android-apk
           path: |
-            mobile-nsgo/android/app/build/outputs/apk/debug/app-debug.apk
-            mobile-nsgo/android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/release/app-release.apk
 
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -71,6 +67,6 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           files: |
-            mobile-nsgo/android/app/build/outputs/apk/debug/app-debug.apk
-            mobile-nsgo/android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/release/app-release.apk
           prerelease: ${{ contains(github.ref_name, 'alpha') || contains(github.ref_name, 'beta') || contains(github.ref_name, 'rc') }}

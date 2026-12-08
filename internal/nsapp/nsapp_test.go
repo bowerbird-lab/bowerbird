@@ -1946,3 +1946,73 @@ func TestGalleryContextMenuIncludesRefresh(t *testing.T) {
 		t.Fatalf("expected %q in gallery context menu", wantLabel)
 	}
 }
+
+func TestMobileDrawersAndNavigationUI(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	if _, err := mgr.CreateLibrary(dataDir, "MobileLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	host.peerEnv.HasHost = true
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(390, 844))
+
+	if ws.prefs.Get().SidebarOpen {
+		t.Fatal("expected mobile sidebar to be closed by default")
+	}
+	if ws.prefs.Get().InspectorOpen {
+		t.Fatal("expected mobile inspector to be closed by default")
+	}
+	if len(app.Query("id:mobile-sidebar-overlay")) != 0 {
+		t.Fatal("expected mobile-sidebar-overlay to be hidden initially")
+	}
+	if len(app.Query("id:mobile-inspector-overlay")) != 0 {
+		t.Fatal("expected mobile-inspector-overlay to be hidden initially")
+	}
+
+	contentBefore := app.Find("id:workspace-content").Bounds().Size.Width
+	if contentBefore < 360 {
+		t.Fatalf("expected mobile workspace-content width >= 360, got %v", contentBefore)
+	}
+
+	// Open sidebar drawer; content width should remain full-screen because it's an overlay drawer.
+	app.Press("id:sidebar-toggle")
+	app.Find("id:mobile-sidebar-overlay")
+	app.Find("id:mobile-sidebar-backdrop")
+	contentDuringDrawer := app.Find("id:workspace-content").Bounds().Size.Width
+	if contentDuringDrawer != contentBefore {
+		t.Fatalf("expected overlay sidebar not to shrink content width: got %v, want %v", contentDuringDrawer, contentBefore)
+	}
+
+	// Navigating in sidebar auto-closes the mobile sidebar drawer.
+	app.Press("id:nav-recent")
+	if ws.nav.Get() != NavRecent {
+		t.Fatalf("expected nav=recent, got %q", ws.nav.Get())
+	}
+	if ws.prefs.Get().SidebarOpen {
+		t.Fatal("expected mobile sidebar drawer to auto-close after navigation")
+	}
+
+	// Open and close inspector detail drawer.
+	app.Press("id:inspector-toggle")
+	app.Find("id:mobile-inspector-overlay")
+	app.Press("id:mobile-inspector-close")
+	if ws.prefs.Get().InspectorOpen {
+		t.Fatal("expected mobile inspector drawer to close on close button press")
+	}
+
+	// Open Settings on mobile -> routes to in-app mobile page overlay instead of desktop window.
+	app.Press("id:sidebar-toggle")
+	app.Press("id:sidebar-settings-btn")
+	app.Find("id:mobile-page-overlay")
+	app.Find("id:settings-surface")
+	if ws.prefs.Get().SidebarOpen {
+		t.Fatal("expected mobile sidebar drawer to close when opening settings page")
+	}
+	app.Press("id:mobile-page-back")
+	if len(app.Query("id:mobile-page-overlay")) != 0 {
+		t.Fatal("expected mobile-page-overlay to close after pressing back")
+	}
+}

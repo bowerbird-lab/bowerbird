@@ -726,6 +726,8 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						Categories:        categories,
 						Category:          categorySig,
 						Query:             querySig,
+						Narrow:            func() bool { return host != nil && host.IsMobile() },
+						HideHeading:       host != nil && host.IsMobile(),
 					},
 					recorderDialog,
 				},

@@ -278,7 +278,7 @@ func renderOverlayCoverCard(
 			if spec.SelectItem != nil {
 				spec.SelectItem(cover.ID, additive, isRange)
 			}
-			if ev.Clicks >= 2 && spec.OnActivate != nil {
+			if spec.OnActivate != nil && (ev.Clicks >= 2 || (spec.SingleClickActivate && !additive && !isRange)) {
 				spec.OnActivate(cover.ID)
 			}
 		},
@@ -384,7 +384,7 @@ func renderFanPageCard(
 			if spec.SelectItem != nil {
 				spec.SelectItem(pageID, additive, isRange)
 			}
-			if ev.Clicks >= 2 && spec.OnActivate != nil {
+			if spec.OnActivate != nil && (ev.Clicks >= 2 || (spec.SingleClickActivate && !additive && !isRange)) {
 				spec.OnActivate(pageID)
 			}
 		},

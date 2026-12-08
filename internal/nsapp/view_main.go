@@ -35,6 +35,7 @@ func MainView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node 
 						return renderWorkspaceShell(cx, host, ws)
 					},
 				},
+				renderMobilePageOverlay(cx, host, ws),
 				renderWorkspaceModals(cx, host, ws),
 				ui.Toasts{Toaster: ws.toaster, Placement: ui.ToastBottomEnd},
 			},
@@ -415,4 +416,77 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 		}
 	})
 	_ = host
+}
+
+func renderMobilePageOverlay(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
+	return nsgocore.Show{
+		When: func() bool {
+			return host != nil && host.IsMobile() && ws != nil && ws.mobilePage != nil && ws.mobilePage.Get() != ""
+		},
+		Then: func(cx *nsgocore.Scope) nsgocore.Node {
+			return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+				colors := ui.ColorsOf(cx)
+				page := ws.mobilePage.Get()
+				var title string
+				var body nsgocore.Node
+				switch page {
+				case "settings":
+					title = tr.T("settings.title")
+					body = SettingsView(host, ws)(cx)
+				case "logs":
+					title = tr.T("logs.title")
+					body = LogsView(host, ws.svc)(cx)
+				case "about":
+					title = "About Bowerbird"
+					body = AboutView(host)(cx)
+				default:
+					return nil
+				}
+
+				return nsgocore.View{
+					TestID: "mobile-page-overlay",
+					StyleFunc: func() nsgocore.Style {
+						safe := nsgocore.Insets(cx)
+						return nsgocore.Style{
+							Position:   nsgocore.Absolute,
+							Top:        nsgocore.Pt(0),
+							Left:       nsgocore.Pt(0),
+							Right:      nsgocore.Pt(0),
+							Bottom:     nsgocore.Pt(0),
+							ZIndex:     40,
+							Padding:    nsgocore.Edges{Top: safe.Top, Bottom: safe.Bottom, Left: safe.Left, Right: safe.Right},
+							Background: colors.Background(),
+						}
+					},
+					Children: []nsgocore.Node{
+						nsgocore.View{
+							TestID: "mobile-page-header",
+							Style: nsgocore.Style{
+								Direction:  nsgocore.Row,
+								AlignItems: nsgocore.AlignCenter,
+								Gap:        8,
+								MinHeight:  nsgocore.Pt(44),
+								Padding:    nsgocore.Symmetric(4, 10),
+								Borders:    nsgocore.Edges{Bottom: 1},
+								FlexShrink: nsgocore.NoShrink,
+							},
+							StyleFunc: func() nsgocore.Style {
+								return nsgocore.Style{BorderColor: colors.Border(), Background: colors.Background()}
+							},
+							Children: []nsgocore.Node{
+								appui.GhostIconButton("mobile-page-back", icons.ChevronLeft, tr.T("common.back"), 0, func() {
+									ws.mobilePage.Set("")
+								}),
+								ui.Text(title, 15, ui.Semibold, colors.Text),
+							},
+						},
+						nsgocore.View{
+							Style:    ui.FillRest,
+							Children: []nsgocore.Node{body},
+						},
+					},
+				}
+			})
+		},
+	}
 }

@@ -201,7 +201,8 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		SetSelection: ws.SetSelection,
 		ClearSelect:  ws.ClearSelection,
 
-		OnActivate:       ws.OpenPreview,
+		SingleClickActivate: host != nil && host.IsMobile(),
+		OnActivate:          ws.OpenPreview,
 		OnToggleVariants: ws.ToggleVariantExpanded,
 		VariantPagesAt: func(id string) []gallery.Item {
 			if ws.svc == nil || id == "" {

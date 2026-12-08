@@ -407,7 +407,7 @@ func renderVirtualSlot(
 			if spec.SelectItem != nil {
 				spec.SelectItem(itemID, additive, isRange)
 			}
-			if ev.Clicks >= 2 && spec.OnActivate != nil {
+			if spec.OnActivate != nil && (ev.Clicks >= 2 || (spec.SingleClickActivate && !additive && !isRange)) {
 				spec.OnActivate(itemID)
 			}
 		},
