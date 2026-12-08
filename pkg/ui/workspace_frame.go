@@ -31,6 +31,8 @@ type FrameSpec struct {
 	Header               HeaderSlot
 	Content              []nsgocore.Node
 	Right                []nsgocore.Node
+	BottomBar            []nsgocore.Node
+	ShowBottomBar        func() bool
 	SidebarOpen          func() bool
 	OnToggleSidebar      func()
 	SidebarWidth         func() nsgocore.Points

@@ -199,7 +199,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	pinchLiveScale := nsgocore.NewSignal(cx, 1.0)
 	pinchSnapBack := nsgocore.NewSignal(cx, false)
 	liveWidthScale := nsgocore.NewSignal(cx, 1.0)
-	settledWidthScale := 1.0
 
 	var scrollY float64
 	var maxScrollY float64
@@ -318,9 +317,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			_ = spec.ConsumeZoomAnimate()
 		}
 		modeOrNamesChanged := cur.lp.layoutMode != prevPlan.lp.layoutMode || cur.lp.showNames != prevPlan.lp.showNames
-		gridColsChanged := cur.lp.layoutMode == ModeGrid && prevPlan.lp.layoutMode == ModeGrid && cur.cols != prevPlan.cols
-		justifiedZoomChanged := cur.lp.layoutMode == ModeJustified && prevPlan.lp.layoutMode == ModeJustified && math.Abs(cur.lp.rowHeight-prevPlan.lp.rowHeight) >= 8
-		justifiedWidthChanged := cur.lp.layoutMode == ModeJustified && prevPlan.lp.layoutMode == ModeJustified && math.Abs(float64(cur.cw-prevPlan.cw)) >= 1
+		gridZoomChanged := cur.lp.layoutMode == ModeGrid && prevPlan.lp.layoutMode == ModeGrid &&
+			math.Abs(cur.lp.rowHeight-prevPlan.lp.rowHeight) >= 1 && cur.cols != prevPlan.cols
+		justifiedZoomChanged := cur.lp.layoutMode == ModeJustified && prevPlan.lp.layoutMode == ModeJustified &&
+			math.Abs(cur.lp.rowHeight-prevPlan.lp.rowHeight) >= 8
 		transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
 
 		vpH := currentViewportH()
@@ -338,22 +338,15 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		}
 
 		var crossZoomRatio float64
-		if gridColsChanged && prevPlan.cols > 0 && cur.cols > 0 {
+		if gridZoomChanged && prevPlan.cols > 0 && cur.cols > 0 {
 			crossZoomRatio = float64(prevPlan.cols) / float64(cur.cols)
 		} else if justifiedZoomChanged && prevPlan.lp.rowHeight > 0 && cur.lp.rowHeight > 0 {
 			crossZoomRatio = cur.lp.rowHeight / prevPlan.lp.rowHeight
-		} else if justifiedWidthChanged {
-			crossZoomRatio = 1.0
 		}
 
 		if crossZoomRatio > 0 && transitionsEnabled && !spec.SyncMode {
-			oldStart := 1.0
-			if justifiedWidthChanged && settledWidthScale != 1.0 {
-				oldStart = settledWidthScale
-			}
-			settledWidthScale = 1.0
 			cancelCrossZoom()
-			if ghost := buildCrossZoomGhost(prevPlan, prevScrollY, scrollY, vpH, focusY, canvasHeaderHSig.Get(), crossZoomRatio, oldStart, spec.ImagePathAt); ghost != nil {
+			if ghost := buildCrossZoomGhost(prevPlan, prevScrollY, scrollY, vpH, focusY, canvasHeaderHSig.Get(), crossZoomRatio, 1.0, spec.ImagePathAt); ghost != nil {
 				gen := crossZoomGen
 				crossZoomGhost.Set(ghost)
 				crossZoomPhase.Set(crossZoomStart)
@@ -853,7 +846,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			widthTimer = time.AfterFunc(widthDebounce, func() {
 				spec.PostUI(func() {
 					if !disposed && pendingWidth > 0 && math.Abs(float64(pendingWidth-containerWidth.Get())) >= 1 {
-						settledWidthScale = liveWidthScale.Get()
 						liveWidthScale.Set(1.0)
 						containerWidth.Set(pendingWidth)
 					}

@@ -91,6 +91,7 @@ type Workspace struct {
 	prefs               *nsgocore.Signal[Prefs]
 	mobileSidebarOpen   *nsgocore.Signal[bool]
 	mobileInspectorOpen *nsgocore.Signal[bool]
+	mobileFiltersOpen   *nsgocore.Signal[bool]
 	rowHeight          *nsgocore.Signal[float64]
 	rowHeightSaveTimer *time.Timer
 	zoomAnimate        bool
@@ -263,6 +264,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.prefs = nsgocore.NewSignalFunc(cx, p, nil)
 	w.mobileSidebarOpen = nsgocore.NewSignal(cx, false)
 	w.mobileInspectorOpen = nsgocore.NewSignal(cx, false)
+	w.mobileFiltersOpen = nsgocore.NewSignal(cx, false)
 	w.rowHeight = nsgocore.NewSignal(cx, p.RowHeight)
 	w.nav = nsgocore.NewSignal(cx, NavAll)
 	w.folderID = nsgocore.NewSignal(cx, "")
@@ -1996,6 +1998,19 @@ func (w *Workspace) CloseMobileSidebar() {
 	if w.mobileSidebarOpen != nil && w.mobileSidebarOpen.Get() {
 		w.mobileSidebarOpen.Set(false)
 	}
+}
+
+// IsMobileFiltersOpen reports whether the collapsible filter bar is expanded on mobile.
+func (w *Workspace) IsMobileFiltersOpen() bool {
+	return w != nil && w.mobileFiltersOpen != nil && w.mobileFiltersOpen.Get()
+}
+
+// ToggleMobileFilters toggles the collapsible filter bar on mobile.
+func (w *Workspace) ToggleMobileFilters() {
+	if w == nil || w.mobileFiltersOpen == nil {
+		return
+	}
+	w.mobileFiltersOpen.Set(!w.mobileFiltersOpen.Get())
 }
 
 // ItemImagePathCached resolves the local thumbnail or image path for item and

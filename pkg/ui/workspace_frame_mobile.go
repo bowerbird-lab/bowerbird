@@ -29,41 +29,107 @@ func mobileDrawerWidth(cx *nsgocore.Scope, ratio float64, minW, maxW nsgocore.Po
 	return dw
 }
 
+func gradientScrimStyle(angle float32, bg nsgocore.Color) nsgocore.Style {
+	return nsgocore.Style{
+		Position:      nsgocore.Absolute,
+		Top:           nsgocore.Pt(0),
+		Left:          nsgocore.Pt(0),
+		Right:         nsgocore.Pt(0),
+		Bottom:        nsgocore.Pt(0),
+		PointerEvents: nsgocore.PointerEventsNone,
+		Gradients: []nsgocore.Gradient{
+			nsgocore.LinearGradient(
+				angle,
+				ui.Alpha(bg, 0.94),
+				ui.Alpha(bg, 0.65),
+				ui.Alpha(bg, 0),
+			),
+		},
+	}
+}
+
+func mobileFloatingChromePill(colors ui.Colors, children ...nsgocore.Node) nsgocore.Node {
+	return nsgocore.View{
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{
+				Direction:     nsgocore.Row,
+				AlignItems:    nsgocore.AlignCenter,
+				Gap:           4,
+				Padding:       nsgocore.All(2),
+				CornerRadius:  999,
+				Background:    ui.Alpha(colors.Surface(), 0.88),
+				PointerEvents: nsgocore.PointerEventsAuto,
+				Shadows: []nsgocore.BoxShadow{
+					{Offset: nsgocore.Point{Y: 2}, Blur: 10, Color: nsgocore.RGBA(0x000000, 0.12)},
+				},
+			}
+		},
+		Children: children,
+	}
+}
+
 // renderMobileWorkspaceFrame renders the mobile full-screen layout with a
 // classic 2/3-width push-content left sidebar drawer and a right inspector
 // drawer, supporting both button toggles and horizontal swipe gestures.
 func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	header, actions := ComposeHeader(HeaderSpec{
-		ToggleLabel:       spec.ToggleLabel,
-		OnToggleSidebar:   spec.OnToggleSidebar,
-		RightLabel:        spec.RightLabel,
-		HasRightPanel:     len(spec.Right) > 0,
-		OnToggleInspector: spec.OnToggleInspector,
-		Slot:              spec.Header,
-	})
 
-	headerRowChildren := make([]nsgocore.Node, 0, len(header)+len(actions))
-	headerRowChildren = append(headerRowChildren, header...)
-	headerRowChildren = append(headerRowChildren, actions...)
+	// Mobile uses its own minimal floating top bar with a progressive blur
+	// backdrop rather than the desktop ComposeHeader layout.
+	headerRowChildren := make([]nsgocore.Node, 0, 3)
+	if spec.OnToggleSidebar != nil {
+		headerRowChildren = append(headerRowChildren, mobileFloatingChromePill(colors, SidebarToggle(spec.ToggleLabel, spec.OnToggleSidebar)))
+	}
+	if len(spec.Header.Content) > 0 {
+		headerRowChildren = append(headerRowChildren, nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:     nsgocore.Row,
+				AlignItems:    nsgocore.AlignCenter,
+				FlexGrow:      1,
+				MinWidth:      nsgocore.Pt(0),
+				PointerEvents: nsgocore.PointerEventsBoxNone,
+			},
+			Children: spec.Header.Content,
+		})
+	} else {
+		headerRowChildren = append(headerRowChildren, nsgocore.View{
+			Style: nsgocore.Style{FlexGrow: 1, PointerEvents: nsgocore.PointerEventsNone},
+		})
+	}
+	if len(spec.Header.Actions) > 0 {
+		headerRowChildren = append(headerRowChildren, mobileFloatingChromePill(colors, spec.Header.Actions...))
+	}
 
 	mobileHeader := nsgocore.View{
 		TestID: "mobile-header",
-		StyleFunc: func() nsgocore.Style {
-			safe := nsgocore.Insets(cx)
-			return nsgocore.Style{
-				Direction:   nsgocore.Row,
-				AlignItems:  nsgocore.AlignCenter,
-				Gap:         6,
-				FlexShrink:  nsgocore.NoShrink,
-				MinHeight:   nsgocore.Pt(46 + safe.Top),
-				Padding:     nsgocore.Edges{Top: safe.Top + 4, Bottom: 4, Left: safe.Left + 8, Right: safe.Right + 8},
-				Borders:     nsgocore.Edges{Bottom: 1},
-				BorderColor: colors.Border(),
-				Background:  colors.Background(),
-			}
+		Style: nsgocore.Style{
+			Position:      nsgocore.Absolute,
+			Top:           nsgocore.Pt(0),
+			Left:          nsgocore.Pt(0),
+			Right:         nsgocore.Pt(0),
+			ZIndex:        12,
+			PointerEvents: nsgocore.PointerEventsBoxNone,
 		},
-		Children: headerRowChildren,
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				TestID:    "mobile-header-blur",
+				StyleFunc: func() nsgocore.Style { return gradientScrimStyle(180, colors.Background()) },
+			},
+			nsgocore.View{
+				StyleFunc: func() nsgocore.Style {
+					safe := nsgocore.Insets(cx)
+					return nsgocore.Style{
+						Direction:     nsgocore.Row,
+						AlignItems:    nsgocore.AlignCenter,
+						Gap:           8,
+						MinHeight:     nsgocore.Pt(56 + safe.Top),
+						Padding:       nsgocore.Edges{Top: safe.Top + 6, Bottom: 18, Left: safe.Left + 10, Right: safe.Right + 10},
+						PointerEvents: nsgocore.PointerEventsBoxNone,
+					}
+				},
+				Children: headerRowChildren,
+			},
+		},
 	}
 
 	var sidebarShown *nsgocore.Signal[bool]
@@ -98,6 +164,71 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 		return p
 	}
 
+	mainChildren := []nsgocore.Node{
+		nsgocore.View{
+			StyleFunc: func() nsgocore.Style {
+				safe := nsgocore.Insets(cx)
+				return ui.FillRest.Merge(nsgocore.Style{
+					Padding: nsgocore.Edges{Left: safe.Left, Right: safe.Right},
+				})
+			},
+			Children: spec.Content,
+		},
+		mobileHeader,
+	}
+
+	if len(spec.BottomBar) > 0 {
+		showDock := spec.ShowBottomBar
+		if showDock == nil {
+			showDock = func() bool { return true }
+		}
+		mainChildren = append(mainChildren, nsgocore.Show{
+			When: showDock,
+			Then: func(cx *nsgocore.Scope) nsgocore.Node {
+				return nsgocore.View{
+					TestID: "mobile-bottom-dock",
+					StyleFunc: func() nsgocore.Style {
+						safe := nsgocore.Insets(cx)
+						return nsgocore.Style{
+							Position:      nsgocore.Absolute,
+							Left:          nsgocore.Pt(0),
+							Right:         nsgocore.Pt(0),
+							Bottom:        nsgocore.Pt(0),
+							Padding:       nsgocore.Edges{Top: 24, Bottom: safe.Bottom + 14},
+							AlignItems:    nsgocore.AlignCenter,
+							ZIndex:        12,
+							PointerEvents: nsgocore.PointerEventsBoxNone,
+						}
+					},
+					Children: []nsgocore.Node{
+						nsgocore.View{
+							TestID:    "mobile-bottom-blur",
+							StyleFunc: func() nsgocore.Style { return gradientScrimStyle(0, colors.Background()) },
+						},
+						nsgocore.View{
+							TestID: "mobile-bottom-pill",
+							StyleFunc: func() nsgocore.Style {
+								return nsgocore.Style{
+									Direction:     nsgocore.Row,
+									AlignItems:    nsgocore.AlignCenter,
+									Gap:           8,
+									Padding:       nsgocore.Symmetric(6, 10),
+									CornerRadius:  999,
+									Background:    ui.Alpha(colors.Surface(), 0.92),
+									PointerEvents: nsgocore.PointerEventsAuto,
+									Shadows: []nsgocore.BoxShadow{
+										{Offset: nsgocore.Point{Y: 4}, Blur: 16, Color: nsgocore.RGBA(0x000000, 0.14)},
+									},
+								}
+							},
+							Children: spec.BottomBar,
+						},
+					},
+				}
+			},
+		})
+	}
+
 	mainColumn := nsgocore.View{
 		TestID: spec.TestID,
 		Style:  ui.FillRest,
@@ -109,18 +240,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 			}
 			return st
 		},
-		Children: []nsgocore.Node{
-			mobileHeader,
-			nsgocore.View{
-				StyleFunc: func() nsgocore.Style {
-					safe := nsgocore.Insets(cx)
-					return ui.FillRest.Merge(nsgocore.Style{
-						Padding: nsgocore.Edges{Left: safe.Left, Right: safe.Right},
-					})
-				},
-				Children: spec.Content,
-			},
-		},
+		Children: mainChildren,
 	}
 
 	children := []nsgocore.Node{mainColumn}

@@ -1,0 +1,59 @@
+package nsapp
+
+import (
+	"fmt"
+
+	"bowerbird/core"
+	"bowerbird/internal/i18n"
+	appui "bowerbird/pkg/ui"
+
+	"github.com/owocc/bowerbird/shared/icons"
+
+	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
+)
+
+// uiLayout abstracts platform-specific UI layout decisions between Desktop and
+// Mobile shells while sharing workspace state, modals, and core content views.
+type uiLayout interface {
+	IsMobile() bool
+	RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
+	RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, onZoomChange func(float64)) nsgocore.Node
+	RenderGalleryHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node
+	ShowFilterBar(ws *Workspace) bool
+	RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
+	RenderSetupActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, openLib func()) nsgocore.Node
+	RenderPreviewHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, overlayCtx PreviewOverlayContext, cur core.Item, kind string, idx, total int) []nsgocore.Node
+	PreviewContainerStyle(cx *nsgocore.Scope, colors ui.Colors) nsgocore.Style
+	SettingsOptions(host *Host) (narrow func() bool, hideHeading bool)
+}
+
+// layoutFor returns the active UI layout implementation for host.
+func layoutFor(host *Host) uiLayout {
+	if host != nil && host.IsMobile() {
+		return mobileLayout{}
+	}
+	return desktopLayout{}
+}
+
+func previewBaseNavActions(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, idx, total int) []nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	return []nsgocore.Node{
+		appui.GhostIconButton("preview-prev", icons.ChevronLeft, tr.T("preview.previous"), 0, func() { ws.StepPreview(-1) }),
+		ui.Text(fmt.Sprintf("%d / %d", idx+1, total), 12, ui.Medium, colors.Muted),
+		appui.GhostIconButton("preview-next", icons.ChevronRight, tr.T("preview.next"), 0, func() { ws.StepPreview(1) }),
+	}
+}
+
+func appendPreviewOverlayAndCloseActions(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, overlayCtx PreviewOverlayContext, actions []nsgocore.Node) []nsgocore.Node {
+	for _, ov := range ws.PreviewOverlays() {
+		if ov.Visible(overlayCtx) {
+			if btn := ov.HeaderButton(cx, overlayCtx); btn != nil {
+				actions = append(actions, btn)
+			}
+		}
+	}
+	return append(actions,
+		appui.GhostIconButton("preview-close", icons.X, tr.T("common.close"), 0, ws.ClosePreview),
+	)
+}

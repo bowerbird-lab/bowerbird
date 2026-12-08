@@ -26,7 +26,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 	}, slices.Equal)
 
 	return nsgocore.Show{
-		When: func() bool { return ws.nav.Get() != NavTags },
+		When: func() bool { return ws.nav.Get() != NavTags && layoutFor(host).ShowFilterBar(ws) },
 		Then: func(cx *nsgocore.Scope) nsgocore.Node {
 			return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				colors := ui.ColorsOf(cx)
@@ -245,6 +245,12 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 					children = append(children, appui.SmallButton(ui.ButtonGhost, "filter-reset", tr.T("filters.clearAll"), icons.X, ws.ClearFilters))
 				}
 
+				filterPadding := nsgocore.Edges{Left: 12, Right: 12, Top: 6, Bottom: 6}
+				if host != nil && host.IsMobile() {
+					safe := nsgocore.Insets(cx)
+					filterPadding.Top = safe.Top + 56
+				}
+
 				return chromeBar(cx, host, ws, appui.ChromeBarSpec{
 					TestID: "filter-bar",
 					Style: nsgocore.Style{
@@ -252,7 +258,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 						Wrap:       nsgocore.Wrap,
 						AlignItems: nsgocore.AlignCenter,
 						Gap:        6,
-						Padding:    nsgocore.Edges{Left: 12, Right: 12, Top: 6, Bottom: 6},
+						Padding:    filterPadding,
 					},
 					GlassRadius:   12,
 					GlassMargin:   nsgocore.Edges{Left: 10, Right: 10, Top: 4, Bottom: 4},

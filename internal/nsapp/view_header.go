@@ -1,7 +1,6 @@
 package nsapp
 
 import (
-	"strings"
 	"time"
 
 	"bowerbird/internal/i18n"
@@ -55,6 +54,7 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 		})
 	}
 
+	layout := layoutFor(host)
 	return appui.HeaderSlot{
 		Content: []nsgocore.Node{
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
@@ -64,7 +64,7 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 				if !isGalleryBrowseNav(ws.nav.Get()) {
 					return nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}}
 				}
-				return renderGalleryHeaderContent(cx, host, ws, tr, onZoomChange)
+				return layout.RenderGalleryHeaderContent(cx, host, ws, tr, onZoomChange)
 			}),
 		},
 		Actions: []nsgocore.Node{
@@ -75,143 +75,8 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 				if !isGalleryBrowseNav(ws.nav.Get()) {
 					return nil
 				}
-				return renderGalleryHeaderActions(ws, tr)
+				return layout.RenderGalleryHeaderActions(cx, host, ws, tr)
 			}),
-		},
-	}
-}
-
-func renderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, onZoomChange func(float64)) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
-	if host != nil && host.IsMobile() {
-		return nsgocore.View{
-			TestID: "gallery-header-content",
-			Style: nsgocore.Style{
-				Direction:  nsgocore.Row,
-				AlignItems: nsgocore.AlignCenter,
-				Gap:        6,
-				FlexGrow:   1,
-				MinWidth:   nsgocore.Pt(0),
-			},
-			Children: []nsgocore.Node{
-				nsgocore.Show{
-					When: func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() != "" },
-					Then: func(*nsgocore.Scope) nsgocore.Node {
-						return nsgocore.Text{
-							MaxLines: 1,
-							ContentFunc: func() string {
-								if f, ok := ws.FolderIndex().ByID[ws.folderID.Get()]; ok {
-									return f.Name
-								}
-								return ""
-							},
-							Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, MaxWidth: nsgocore.Pt(96), FlexShrink: nsgocore.Shrink(1)},
-							StyleFunc: ui.Colored(colors.Text),
-						}
-					},
-				},
-				nsgocore.View{
-					Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
-					Children: []nsgocore.Node{
-						glassSearchInput(cx, host, ws, appui.InputSpec{
-							TestID:      "header-search",
-							Ref:         ws.searchRef,
-							Placeholder: tr.T("header.searchPlaceholder"),
-							Value:       ws.searchQuery.Get,
-							OnChange:    ws.SetSearch,
-							OnSubmit:    ws.SetSearch,
-							FlexShrink:  nsgocore.Shrink(1),
-						}),
-					},
-				},
-				nsgocore.Show{
-					When: func() bool { return strings.TrimSpace(ws.searchQuery.Get()) != "" },
-					Then: func(*nsgocore.Scope) nsgocore.Node {
-						return appui.GhostIconButton("header-clear-search", icons.X, tr.T("header.clearFilters"), 24, func() {
-							ws.SetSearch("")
-						})
-					},
-				},
-			},
-		}
-	}
-
-	return nsgocore.View{
-		TestID: "gallery-header-content",
-		Style: nsgocore.Style{
-			Direction:  nsgocore.Row,
-			AlignItems: nsgocore.AlignCenter,
-			Gap:        6,
-			FlexGrow:   1,
-		},
-		Children: []nsgocore.Node{
-			glassCapsuleGroup(cx, host, ws, "header-nav-group", 0, nsgocore.Symmetric(1, 2),
-				appui.IconButton(appui.IconButtonSpec{
-					TestID:   "header-back",
-					Icon:     icons.ChevronLeft,
-					Label:    tr.T("common.back"),
-					Variant:  ui.IconButtonGhost,
-					Disabled: func() bool { return !ws.CanGoBack() },
-					OnPress:  func() { ws.GoHistory(-1) },
-				}),
-				appui.IconButton(appui.IconButtonSpec{
-					TestID:   "header-forward",
-					Icon:     icons.ChevronRight,
-					Label:    tr.T("common.forward"),
-					Variant:  ui.IconButtonGhost,
-					Disabled: func() bool { return !ws.CanGoForward() },
-					OnPress:  func() { ws.GoHistory(1) },
-				}),
-			),
-			nsgocore.View{
-				Style: nsgocore.Style{Width: nsgocore.Pt(92)},
-				Children: []nsgocore.Node{
-					appui.Slider(appui.SliderSpec{
-						TestID: "header-zoom",
-						Label:  tr.T("header.zoomIn"),
-						Min:    minGalleryRowHeight,
-						Max:    maxGalleryRowHeight,
-						StepFunc: func() float64 {
-							if ws.prefs.Get().LayoutMode == "grid" {
-								return 66
-							}
-							return 0
-						},
-						Value:    ws.RowHeight,
-						OnChange: onZoomChange,
-					}),
-				},
-			},
-			nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}},
-			nsgocore.Show{
-				When: func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() != "" },
-				Then: func(*nsgocore.Scope) nsgocore.Node {
-					return ui.Textf(func() string {
-						if f, ok := ws.FolderIndex().ByID[ws.folderID.Get()]; ok {
-							return f.Name
-						}
-						return ""
-					}, 13, ui.Semibold, colors.Text)
-				},
-			},
-			glassSearchInput(cx, host, ws, appui.InputSpec{
-				TestID:      "header-search",
-				Ref:         ws.searchRef,
-				Placeholder: tr.T("header.searchPlaceholder"),
-				Value:       ws.searchQuery.Get,
-				OnChange:    ws.SetSearch,
-				OnSubmit:    ws.SetSearch,
-				Width:       210,
-				FlexShrink:  nsgocore.Shrink(1),
-			}),
-			nsgocore.Show{
-				When: func() bool { return strings.TrimSpace(ws.searchQuery.Get()) != "" },
-				Then: func(*nsgocore.Scope) nsgocore.Node {
-					return appui.GhostIconButton("header-clear-search", icons.X, tr.T("header.clearFilters"), 24, func() {
-						ws.SetSearch("")
-					})
-				},
-			},
 		},
 	}
 }

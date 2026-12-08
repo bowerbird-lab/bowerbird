@@ -49,7 +49,6 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 				}))
 			}
 
-			isMobile := host != nil && host.IsMobile()
 			openLib := func() {
 				cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.openTitle")}, func(dirs []nsgocore.Directory, err error) {
 					if err != nil || len(dirs) == 0 || dirs[0].Path == "" {
@@ -63,50 +62,7 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 				})
 			}
 
-			var actionsNode nsgocore.Node
-			if isMobile {
-				actionsNode = nsgocore.View{
-					Style: nsgocore.Style{Direction: nsgocore.Column, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
-					Children: []nsgocore.Node{
-						appui.Button(appui.ButtonSpec{
-							TestID:    "setup-create-btn",
-							Text:      tr.T("setup.createTitle"),
-							Icon:      icons.Plus,
-							Variant:   ui.ButtonPrimary,
-							FullWidth: true,
-							OnPress:   func() { ws.createLibOpen.Set(true) },
-						}),
-						appui.Button(appui.ButtonSpec{
-							TestID:    "setup-open-btn",
-							Text:      tr.T("setup.openTitle"),
-							Icon:      icons.FolderOpen,
-							Variant:   ui.ButtonOutline,
-							FullWidth: true,
-							OnPress:   openLib,
-						}),
-						appui.Button(appui.ButtonSpec{
-							TestID:    "setup-pair-btn",
-							Text:      tr.T("setup.pairComputer"),
-							Icon:      icons.Monitor,
-							Variant:   ui.ButtonSecondary,
-							FullWidth: true,
-							OnPress: func() {
-								if ws.peersOpen != nil {
-									ws.peersOpen.Set(true)
-								}
-							},
-						}),
-					},
-				}
-			} else {
-				actionsNode = nsgocore.View{
-					Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
-					Children: []nsgocore.Node{
-						appui.PrimaryButton("setup-create-btn", tr.T("setup.createTitle"), icons.Plus, func() { ws.createLibOpen.Set(true) }),
-						appui.OutlineButton("setup-open-btn", tr.T("setup.openTitle"), icons.FolderOpen, openLib),
-					},
-				}
-			}
+			actionsNode := layoutFor(host).RenderSetupActions(cx, host, ws, tr, openLib)
 
 			cardChildren := []nsgocore.Node{
 				ui.Text("Bowerbird", 22, ui.Bold, colors.Text),
@@ -709,6 +665,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			}
 
 			recorderDialog := renderShortcutRecorderDialog(cx, host, ws, tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID, captureRef)
+			narrowSettings, hideSettingsHeading := layoutFor(host).SettingsOptions(host)
 
 			return nsgocore.View{
 				TestID:    "settings-view",
@@ -725,8 +682,8 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						Categories:        categories,
 						Category:          categorySig,
 						Query:             querySig,
-						Narrow:            func() bool { return host != nil && host.IsMobile() },
-						HideHeading:       host != nil && host.IsMobile(),
+						Narrow:            narrowSettings,
+						HideHeading:       hideSettingsHeading,
 					},
 					recorderDialog,
 				},

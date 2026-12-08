@@ -67,12 +67,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			ZIndex:   20,
 		},
 		StyleFunc: func() nsgocore.Style {
-			st := nsgocore.Style{Background: colors.Background()}
-			if host != nil && host.IsMobile() {
-				safe := nsgocore.Insets(cx)
-				st.Padding = nsgocore.Edges{Top: safe.Top, Right: safe.Right, Bottom: safe.Bottom, Left: safe.Left}
-			}
-			return st
+			return layoutFor(host).PreviewContainerStyle(cx, colors)
 		},
 		Children: []nsgocore.Node{
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {

@@ -97,6 +97,8 @@ type workspaceFrameSpec struct {
 	Actions       []nsgocore.Node
 	Content       []nsgocore.Node
 	Right         []nsgocore.Node
+	BottomBar     []nsgocore.Node
+	ShowBottomBar func() bool
 	ToggleLabel   string
 	RightLabel    string
 }
@@ -115,7 +117,9 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 		},
 		Content:             spec.Content,
 		Right:               spec.Right,
-		IsMobile:            ws != nil && ws.host != nil && ws.host.IsMobile(),
+		BottomBar:           spec.BottomBar,
+		ShowBottomBar:       spec.ShowBottomBar,
+		IsMobile:            ws != nil && layoutFor(ws.host).IsMobile(),
 		SidebarOpen:          ws.IsSidebarOpen,
 		OnToggleSidebar:      ws.ToggleSidebar,
 		SidebarWidth:        func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
