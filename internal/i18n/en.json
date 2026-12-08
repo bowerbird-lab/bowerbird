@@ -494,7 +494,7 @@
       "network": "Network",
       "data": "Data & Storage",
       "extension": "Browser Extension",
-      "mobile": "Mobile Connection",
+      "mobile": "Connect Other Devices",
       "themes": "Themes"
     },
     "data": {
@@ -638,8 +638,14 @@
       "uninstalled": "Plugin uninstalled"
     },
     "mobile": {
-      "title": "Mobile Connection",
-      "description": "Connect mobile companion apps over LAN or Tailscale to browse and sync library assets in real time.",
+      "title": "Connect Other Devices",
+      "description": "Connect other computers or mobile devices over LAN or Tailscale to browse and sync library assets in real time.",
+      "connectOtherTitle": "Connect to Another Device",
+      "savedDevicesTitle": "Saved Devices",
+      "connect": "Connect",
+      "disconnect": "Disconnect",
+      "connectedBadge": "Active",
+      "remove": "Remove",
       "serverStatus": "LAN Service",
       "running": "Running (Port: {{port}})",
       "status": "Status",

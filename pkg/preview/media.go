@@ -13,7 +13,6 @@ import (
 	"bowerbird/pkg/thumb"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
-	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/audio"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -114,9 +113,9 @@ func renderFallbackState(cx *nsgocore.Scope, spec Spec, item Item, detail string
 	sub := detail
 	if sub == "" {
 		if ext != "" {
-			sub = fmt.Sprintf("%s · %s", ext, uikit.FormatBytes(item.Size))
+			sub = fmt.Sprintf("%s · %s", ext, appui.FormatBytes(item.Size))
 		} else {
-			sub = uikit.FormatBytes(item.Size)
+			sub = appui.FormatBytes(item.Size)
 		}
 	}
 	var onOpen func()

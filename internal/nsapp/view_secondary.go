@@ -9,7 +9,6 @@ import (
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
-	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -117,7 +116,7 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 			}
 			if len(recentNodes) > 0 {
 				cardChildren = append(cardChildren,
-					uikit.SectionHeader(cx, tr.T("setup.recent.title"), nil),
+					appui.SectionHeader(cx, tr.T("setup.recent.title"), nil),
 					nsgocore.View{Style: nsgocore.Style{Gap: 4}, Children: recentNodes},
 				)
 			}
@@ -1041,7 +1040,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 							}
 							return i
 						},
-						Empty: uikit.EmptyState(cx, icons.Terminal, tr.T("logs.empty"), "", "", nil, "logs-empty"),
+						Empty: appui.EmptyState(cx, icons.Terminal, tr.T("logs.empty"), "", "", nil, "logs-empty"),
 						Row: func(cx *nsgocore.Scope, row nsgocore.ListRow) nsgocore.Node {
 							return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 								rows := filteredMemo.Get()

@@ -10,7 +10,6 @@ import (
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
-	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -345,7 +344,7 @@ func renderVirtualSlot(
 				},
 			},
 			nsgocore.Text{
-				ContentFunc: func() string { return uikit.FormatBytes(itemMemo.Get().Size) },
+				ContentFunc: func() string { return appui.FormatBytes(itemMemo.Get().Size) },
 				MaxLines:    1,
 				Style:       nsgocore.Style{Width: nsgocore.Pt(72), FontSize: 11, TextAlign: nsgocore.TextAlignEnd},
 				StyleFunc:   ui.Colored(colors.Muted),

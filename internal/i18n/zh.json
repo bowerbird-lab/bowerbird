@@ -494,7 +494,7 @@
       "network": "网络设置",
       "data": "数据与存储",
       "extension": "浏览器插件",
-      "mobile": "移动端连接",
+      "mobile": "连接其他设备",
       "themes": "主题"
     },
     "data": {
@@ -638,8 +638,14 @@
       "uninstalled": "插件已卸载"
     },
     "mobile": {
-      "title": "移动端连接",
-      "description": "通过局域网或 Tailscale 虚拟网连接手机 App，实时浏览与同步资源库素材。",
+      "title": "连接其他设备",
+      "description": "通过局域网或 Tailscale 连接其他电脑或移动设备，实时浏览与同步资源库素材。",
+      "connectOtherTitle": "连接到其他设备",
+      "savedDevicesTitle": "已保存的设备",
+      "connect": "连接",
+      "disconnect": "断开",
+      "connectedBadge": "当前连接",
+      "remove": "移除",
       "serverStatus": "局域网服务",
       "running": "运行中 (端口: {{port}})",
       "status": "运行状态",

@@ -2,7 +2,6 @@ package nsapp
 
 import (
 	"bowerbird/internal/i18n"
-	"bowerbird/internal/nsapp/layout"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -105,27 +104,27 @@ type workspaceFrameSpec struct {
 // workspaceFrame builds the main three-pane desktop workspace shell.
 func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) nsgocore.Node {
 	var dragStartW float64
-	return layout.WorkspaceFrame(cx, layout.FrameSpec{
+	return appui.WorkspaceFrame(cx, appui.FrameSpec{
 		TestID:        spec.TestID,
 		InsetUI:       spec.InsetUI,
 		Sidebar:       spec.Sidebar,
 		SidebarFooter: spec.SidebarFooter,
-		Header: layout.HeaderSlot{
+		Header: appui.HeaderSlot{
 			Content: spec.Header,
 			Actions: spec.Actions,
 		},
 		Content:             spec.Content,
 		Right:               spec.Right,
 		IsMobile:            ws != nil && ws.host != nil && ws.host.IsMobile(),
-		SidebarOpen:         func() bool { return ws.prefs.Get().SidebarOpen },
-		OnToggleSidebar:     func() { ws.SavePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen }) },
+		SidebarOpen:          ws.IsSidebarOpen,
+		OnToggleSidebar:      ws.ToggleSidebar,
 		SidebarWidth:        func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
 		OnSidebarWidthChange: func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.SidebarWidth = float64(w) }) },
 		DefaultSidebarWidth: defaultSidebarW,
 		MinSidebarWidth:     minSidebarW,
 		MaxSidebarWidth:     maxSidebarW,
-		InspectorOpen:       func() bool { return ws.prefs.Get().InspectorOpen },
-		OnToggleInspector:   func() { ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = !p.InspectorOpen }) },
+		InspectorOpen:        ws.IsInspectorOpen,
+		OnToggleInspector:    ws.ToggleInspector,
 		InspectorWidth: func() nsgocore.Points {
 			return nsgocore.Points(clampFloat(ws.prefs.Get().InspectorWidth, minInspectorW, maxInspectorW, defaultInspectorW))
 		},
@@ -143,8 +142,8 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 	})
 }
 
-// panelSlideDuration matches layout.PanelSlideDuration.
-const panelSlideDuration = layout.PanelSlideDuration
+// panelSlideDuration matches appui.PanelSlideDuration.
+const panelSlideDuration = appui.PanelSlideDuration
 
 // Keep base.Reason referenced for callers passing OnOpenChange.
 var _ = base.Reason(0)

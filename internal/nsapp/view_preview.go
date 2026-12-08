@@ -15,7 +15,6 @@ import (
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
-	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -67,7 +66,14 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			Bottom:   nsgocore.Pt(0),
 			ZIndex:   20,
 		},
-		StyleFunc: ui.Filled(colors.Background),
+		StyleFunc: func() nsgocore.Style {
+			st := nsgocore.Style{Background: colors.Background()}
+			if host != nil && host.IsMobile() {
+				safe := nsgocore.Insets(cx)
+				st.Padding = nsgocore.Edges{Top: safe.Top, Right: safe.Right, Bottom: safe.Bottom, Left: safe.Left}
+			}
+			return st
+		},
 		Children: []nsgocore.Node{
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				_ = ws.pageTick.Get()
@@ -77,7 +83,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 				items := ws.items.Get()
 				idx := ws.previewIndex.Get()
 				if len(items) == 0 || idx < 0 || idx >= len(items) {
-					return uikit.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), ws.ClosePreview, "preview-empty")
+					return appui.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), ws.ClosePreview, "preview-empty")
 				}
 
 				cur := ws.CurrentPreviewItem()

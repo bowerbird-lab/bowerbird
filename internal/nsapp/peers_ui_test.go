@@ -81,7 +81,7 @@ func TestPeersModalDesktopAndMobileUI(t *testing.T) {
 	}
 
 	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 680))
-	settingsApp.Press("text:Mobile Connection")
+	settingsApp.Press("text:Connect Other Devices")
 
 	if settingsApp.Find("id:peers-qr-matrix") == nil {
 		t.Fatal("expected peers-qr-matrix to render in Mobile Connection settings when local PeerServer is running")
@@ -103,17 +103,17 @@ func TestPeersModalDesktopAndMobileUI(t *testing.T) {
 		t.Fatalf("expected paired peer %q in PeerStore, got %+v", remoteURL, peers)
 	}
 
-	// Verify mobile inspector overlay is collapsed by default and toggles cleanly.
-	if app.Exists("id:mobile-inspector-overlay") {
-		t.Fatal("expected mobile-inspector-overlay to be collapsed by default on mobile")
+	// Verify mobile inspector overlay is offscreen by default and toggles cleanly.
+	if tx := app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateX; tx <= 0 {
+		t.Fatalf("expected mobile-inspector-overlay to be offscreen by default, got TranslateX=%v", tx)
 	}
 	app.Press("id:inspector-toggle")
-	if app.WaitFor("id:mobile-inspector-overlay", time.Second) == nil {
-		t.Fatal("expected mobile-inspector-overlay after pressing inspector-toggle")
-	}
+	app.WaitUntil(time.Second, func() bool {
+		return app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateX == 0
+	})
 	app.Press("id:mobile-inspector-backdrop")
 	app.WaitUntil(time.Second, func() bool {
-		return !app.Exists("id:mobile-inspector-overlay")
+		return app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateX > 0
 	})
 }
 
@@ -163,4 +163,67 @@ func TestMobileSetupPairComputerButton(t *testing.T) {
 	if !ws.IsRemote() {
 		t.Fatal("expected workspace to be in remote peer mode")
 	}
+}
+
+func TestPeers_RemembersConnectedDevicesAcrossRestarts(t *testing.T) {
+	remoteDir := t.TempDir()
+	remoteMgr := core.NewLibraryManager()
+	t.Cleanup(func() { _ = remoteMgr.CloseLibrary() })
+	remoteSvc := core.NewService(remoteMgr)
+	core.AttachManager(remoteSvc, remoteMgr)
+	if _, err := remoteMgr.CreateLibrary(remoteDir, "StudioDesktop"); err != nil {
+		t.Fatalf("CreateLibrary remote: %v", err)
+	}
+	if err := remoteSvc.SetMobileServerEnabled(true); err != nil {
+		t.Fatalf("SetMobileServerEnabled remote: %v", err)
+	}
+	remoteSrv := remoteMgr.GetMobileServer()
+	remoteURL := fmt.Sprintf("http://127.0.0.1:%d", remoteSrv.GetPort())
+	qrPayload := fmt.Sprintf(`{"v":1,"name":"StudioDesktop","hosts":[%q],"code":%q}`, remoteURL, remoteSrv.GetPairingCode())
+
+	// First session: desktop host pairs and connects to another device.
+	_, svc1, dataDir := setupIsolatedService(t)
+	host1 := NewTestHost(svc1, dataDir)
+	ws1 := NewWorkspace(host1, svc1)
+	app1 := nsgotest.Start(t, MainView(host1, ws1), nsgotest.Size(1280, 800))
+
+	ws1.peersOpen.Set(true)
+	app1.WaitFor("id:peers-modal", 2*time.Second)
+	app1.Type("id:peers-address-input", qrPayload)
+	app1.Press("id:peers-connect-btn")
+	app1.WaitUntil(5*time.Second, func() bool { return ws1.IsRemote() && len(host1.PeerStore().List()) == 1 })
+
+	saved := host1.PeerStore().List()
+	if len(saved) != 1 || saved[0].BaseURL != remoteURL {
+		t.Fatalf("PeerStore after connect = %+v, want %q", saved, remoteURL)
+	}
+	if host1.PeerStore().ActiveID() == "" {
+		t.Fatal("expected ActiveID to be persisted after connecting")
+	}
+
+	// Second session: new Host + Workspace using the same dataDir restores the remembered device.
+	_, svc2, _ := setupIsolatedService(t)
+	host2 := NewTestHost(svc2, dataDir)
+	ws2 := NewWorkspace(host2, svc2)
+	app2 := nsgotest.Start(t, MainView(host2, ws2), nsgotest.Size(1280, 800))
+
+	if !ws2.IsRemote() {
+		t.Fatal("expected second session to restore active remote peer on startup")
+	}
+	if got := ws2.RemotePeer(); got == nil || got.BaseURL != remoteURL {
+		t.Fatalf("restored RemotePeer = %+v, want %q", got, remoteURL)
+	}
+
+	// Disconnecting clears ActiveID while keeping the device remembered in PeerStore.
+	ws2.DisconnectRemotePeer()
+	if ws2.IsRemote() {
+		t.Fatal("expected DisconnectRemotePeer to leave remote mode")
+	}
+	if host2.PeerStore().ActiveID() != "" {
+		t.Fatalf("expected ActiveID to be cleared on disconnect, got %q", host2.PeerStore().ActiveID())
+	}
+	if len(host2.PeerStore().List()) != 1 {
+		t.Fatalf("expected saved device to remain in PeerStore after disconnect, got %d", len(host2.PeerStore().List()))
+	}
+	_ = app2
 }

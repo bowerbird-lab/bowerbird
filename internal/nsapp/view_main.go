@@ -347,10 +347,10 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 	cx.OnKey("mod+[", func() { ws.GoHistory(-1) })
 	cx.OnKey("mod+]", func() { ws.GoHistory(1) })
 	on(settings.Accelerator(core.ShortcutToggleSidebar), func() {
-		ws.SavePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen })
+		ws.ToggleSidebar()
 	})
 	on(settings.Accelerator(core.ShortcutToggleInspector), func() {
-		ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = !p.InspectorOpen })
+		ws.ToggleInspector()
 	})
 	on(settings.Accelerator(core.ShortcutTogglePreview), func() {
 		if ws.previewOpen.Get() {

@@ -1,10 +1,7 @@
-package layout
+package ui
 
 import (
-	"github.com/owocc/bowerbird/shared/icons"
-
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/ui"
 )
 
 // HeaderSlot represents the replaceable content and trailing actions of the
@@ -24,32 +21,6 @@ type HeaderSpec struct {
 	HasRightPanel     bool
 	OnToggleInspector func()
 	Slot              HeaderSlot
-}
-
-// SidebarToggle returns the base left-side toggle button for collapsing or
-// expanding the navigation sidebar.
-func SidebarToggle(label string, onPress func()) nsgocore.Node {
-	return ui.IconButton{
-		TestID:   "sidebar-toggle",
-		Icon:     icons.SidebarOutline,
-		Label:    label,
-		Size:     32,
-		IconSize: 16.25,
-		OnPress:  onPress,
-	}
-}
-
-// InspectorToggle returns the base right-side toggle button for expanding or
-// collapsing the inspector/detail panel.
-func InspectorToggle(label string, onPress func()) nsgocore.Node {
-	return ui.IconButton{
-		TestID:   "inspector-toggle",
-		Icon:     icons.PanelRight,
-		Label:    label,
-		Size:     32,
-		IconSize: 16.25,
-		OnPress:  onPress,
-	}
 }
 
 // ComposeHeader combines the base sidebar/inspector toggles with the

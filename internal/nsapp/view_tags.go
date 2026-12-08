@@ -9,7 +9,6 @@ import (
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
-	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -119,7 +118,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 					return i
 				},
 				Empty: langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-					return uikit.EmptyState(
+					return appui.EmptyState(
 						cx,
 						icons.Tag,
 						tr.T("tags.empty"),

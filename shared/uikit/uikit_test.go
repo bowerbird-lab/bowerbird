@@ -1,13 +1,6 @@
 package uikit
 
-import (
-	"testing"
-
-	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/nsgotest"
-	"github.com/owocc/bowerbird/shared/icons"
-	sharedtheme "github.com/owocc/bowerbird/shared/theme"
-)
+import "testing"
 
 func TestComputeJustifiedRows(t *testing.T) {
 	if rows := ComputeJustifiedRows(nil, 800, 180, 12, false, 0); len(rows) != 0 {
@@ -65,90 +58,6 @@ func TestComputeGridRows(t *testing.T) {
 	}
 	if rows[0].Height != 220 {
 		t.Fatalf("row height = %v, want 220", rows[0].Height)
-	}
-}
-
-func TestFormatBytes(t *testing.T) {
-	cases := []struct {
-		in   int64
-		want string
-	}{
-		{0, "0 B"},
-		{512, "512 B"},
-		{1536, "1.5 KB"},
-		{2 * 1024 * 1024, "2.0 MB"},
-		{3 * 1024 * 1024 * 1024, "3.0 GB"},
-	}
-	for _, tc := range cases {
-		if got := FormatBytes(tc.in); got != tc.want {
-			t.Fatalf("FormatBytes(%d) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
-func TestWidgets_RenderAndInteract(t *testing.T) {
-	var (
-		rating       *core.Signal[int]
-		selectedHex  *core.Signal[string]
-		tagPressed   *core.Signal[bool]
-		removedTag   *core.Signal[bool]
-		folderHit    *core.Signal[bool]
-		emptyClicked *core.Signal[bool]
-	)
-	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		cx.SetTheme(theme)
-		rating = core.NewSignal(cx, 2)
-		selectedHex = core.NewSignal(cx, "")
-		tagPressed = core.NewSignal(cx, false)
-		removedTag = core.NewSignal(cx, false)
-		folderHit = core.NewSignal(cx, false)
-		emptyClicked = core.NewSignal(cx, false)
-
-		return core.View{
-			Style: core.Style{Gap: 12, Padding: core.All(16)},
-			Children: []core.Node{
-				SectionHeader(cx, "Metadata", nil),
-				RatingStars(cx, rating.Get, rating.Set, 5, "test-rating"),
-				ColorSwatchBar(cx, []string{"#ef4444", "#3b82f6"}, selectedHex.Get, selectedHex.Set, "test-swatches"),
-				TagChip(cx, "illustration", tagPressed.Get, func() { tagPressed.Set(!tagPressed.Get()) }, func() { removedTag.Set(true) }, "test-tag"),
-				FolderChip(cx, "Design", folderHit.Get, func() { folderHit.Set(true) }, nil, "test-folder"),
-				EmptyState(cx, icons.Inbox, "Nothing here", "Import files to start", "Import", func() { emptyClicked.Set(true) }, "test-empty"),
-			},
-		}
-	}, nsgotest.Size(800, 700))
-
-	app.Find("text:Metadata")
-	app.Find("text:Nothing here")
-
-	app.Press("test-rating-4")
-	if rating.Get() != 4 {
-		t.Fatalf("rating = %d, want 4", rating.Get())
-	}
-
-	app.Press("test-swatches-1")
-	if selectedHex.Get() != "#3b82f6" {
-		t.Fatalf("selectedHex = %q, want #3b82f6", selectedHex.Get())
-	}
-
-	app.Press("test-tag")
-	if !tagPressed.Get() {
-		t.Fatal("expected tag chip press to toggle state")
-	}
-
-	app.Press("test-tag-remove")
-	if !removedTag.Get() {
-		t.Fatal("expected tag chip remove callback to fire")
-	}
-
-	app.Press("test-folder")
-	if !folderHit.Get() {
-		t.Fatal("expected folder chip press to fire")
-	}
-
-	app.Press("test-empty-action")
-	if !emptyClicked.Get() {
-		t.Fatal("expected empty state CTA button press to fire")
 	}
 }
 

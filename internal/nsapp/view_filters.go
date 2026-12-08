@@ -10,7 +10,6 @@ import (
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
-	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -296,7 +295,7 @@ func renderColorFilterPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 
 	popChildren := []nsgocore.Node{
 		ui.Text(tr.T("filters.color"), 12, ui.Semibold, ui.ColorsOf(cx).Text),
-		uikit.ColorSwatchBar(cx, swatches, func() string {
+		appui.ColorSwatchBar(cx, swatches, func() string {
 			return firstOrEmpty(ws.filters.Get().Colors)
 		}, func(hex string) {
 			open.Set(false)

@@ -239,3 +239,161 @@ func TestSidebarItemButton_CountInsideBackgroundAndHoverSelected(t *testing.T) {
 		t.Fatalf("expected count 7 bounds %+v to be inside nav-recent bounds %+v", countRecentBounds, recentBounds)
 	}
 }
+
+func TestFormatBytes(t *testing.T) {
+	cases := []struct {
+		in   int64
+		want string
+	}{
+		{0, "0 B"},
+		{512, "512 B"},
+		{1536, "1.5 KB"},
+		{2 * 1024 * 1024, "2.0 MB"},
+		{3 * 1024 * 1024 * 1024, "3.0 GB"},
+	}
+	for _, tc := range cases {
+		if got := FormatBytes(tc.in); got != tc.want {
+			t.Fatalf("FormatBytes(%d) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestWidgets_RenderAndInteract(t *testing.T) {
+	var (
+		rating       *nsgocore.Signal[int]
+		selectedHex  *nsgocore.Signal[string]
+		tagPressed   *nsgocore.Signal[bool]
+		removedTag   *nsgocore.Signal[bool]
+		folderHit    *nsgocore.Signal[bool]
+		emptyClicked *nsgocore.Signal[bool]
+	)
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		rating = nsgocore.NewSignal(cx, 2)
+		selectedHex = nsgocore.NewSignal(cx, "")
+		tagPressed = nsgocore.NewSignal(cx, false)
+		removedTag = nsgocore.NewSignal(cx, false)
+		folderHit = nsgocore.NewSignal(cx, false)
+		emptyClicked = nsgocore.NewSignal(cx, false)
+
+		return nsgocore.View{
+			Style: nsgocore.Style{Gap: 12, Padding: nsgocore.All(16)},
+			Children: []nsgocore.Node{
+				SectionHeader(cx, "Metadata", nil),
+				RatingStars(cx, rating.Get, rating.Set, 5, "test-rating"),
+				ColorSwatchBar(cx, []string{"#ef4444", "#3b82f6"}, selectedHex.Get, selectedHex.Set, "test-swatches"),
+				TagChip(cx, "illustration", tagPressed.Get, func() { tagPressed.Set(!tagPressed.Get()) }, func() { removedTag.Set(true) }, "test-tag"),
+				FolderChip(cx, "Design", folderHit.Get, func() { folderHit.Set(true) }, nil, "test-folder"),
+				EmptyState(cx, icons.Inbox, "Nothing here", "Import files to start", "Import", func() { emptyClicked.Set(true) }, "test-empty"),
+			},
+		}
+	}, nsgotest.Size(800, 700))
+
+	app.Find("text:Metadata")
+	app.Find("text:Nothing here")
+
+	app.Press("test-rating-4")
+	if rating.Get() != 4 {
+		t.Fatalf("rating = %d, want 4", rating.Get())
+	}
+
+	app.Press("test-swatches-1")
+	if selectedHex.Get() != "#3b82f6" {
+		t.Fatalf("selectedHex = %q, want #3b82f6", selectedHex.Get())
+	}
+
+	app.Press("test-tag")
+	if !tagPressed.Get() {
+		t.Fatal("expected tag chip press to toggle state")
+	}
+
+	app.Press("test-tag-remove")
+	if !removedTag.Get() {
+		t.Fatal("expected tag chip remove callback to fire")
+	}
+
+	app.Press("test-folder")
+	if !folderHit.Get() {
+		t.Fatal("expected folder chip press to fire")
+	}
+
+	app.Press("test-empty-action")
+	if !emptyClicked.Get() {
+		t.Fatal("expected empty state CTA button press to fire")
+	}
+}
+
+func TestMobileAdaptation_TouchTargetsAndControls(t *testing.T) {
+	restore := SetMobileOverrideForTest(true)
+	defer restore()
+
+	btn := PrimaryButton("m-btn", "Continue", nil, func() {})
+	if btn.Style.MinHeight != nsgocore.Pt(MobileButtonMinHeight) {
+		t.Fatalf("mobile PrimaryButton MinHeight = %+v, want %+v", btn.Style.MinHeight, nsgocore.Pt(MobileButtonMinHeight))
+	}
+
+	sbtn := SmallButton(nsui.ButtonOutline, "m-sbtn", "Small", nil, func() {})
+	if sbtn.Style.MinHeight != nsgocore.Pt(MobileSmallButtonHeight) {
+		t.Fatalf("mobile SmallButton MinHeight = %+v, want %+v", sbtn.Style.MinHeight, nsgocore.Pt(MobileSmallButtonHeight))
+	}
+
+	ibtn := GhostIconButton("m-ibtn", icons.Plus, "Add", 24, func() {})
+	if ibtn.Size < MobileIconButtonMinSize {
+		t.Fatalf("mobile GhostIconButton Size = %v, want >= %v", ibtn.Size, MobileIconButtonMinSize)
+	}
+
+	inp := Input(InputSpec{TestID: "m-inp", Placeholder: "Address"})
+	if inp.Style.MinHeight != nsgocore.Pt(MobileInputMinHeight) {
+		t.Fatalf("mobile Input MinHeight = %+v, want %+v", inp.Style.MinHeight, nsgocore.Pt(MobileInputMinHeight))
+	}
+
+	sel := FilterSelect(SelectSpec[string]{TestID: "m-sel"})
+	if sel.Style.Height != nsgocore.Pt(36) {
+		t.Fatalf("mobile FilterSelect Height = %+v, want %+v", sel.Style.Height, nsgocore.Pt(36))
+	}
+
+	sw := Switch("m-sw", func() bool { return false }, func(bool) {})
+	if sw.Size != nsui.SizeLarge {
+		t.Fatalf("mobile Switch Size = %v, want SizeLarge", sw.Size)
+	}
+
+	cb := Checkbox("m-cb", "Accept", func() bool { return false }, func(bool) {})
+	if cb.Style.MinHeight != nsgocore.Pt(MobileTouchTarget) {
+		t.Fatalf("mobile Checkbox MinHeight = %+v, want %+v", cb.Style.MinHeight, nsgocore.Pt(MobileTouchTarget))
+	}
+
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		return nsgocore.View{
+			Style: nsgocore.Style{Gap: 8, Padding: nsgocore.All(12)},
+			Children: []nsgocore.Node{
+				MenuActionRow(cx, "m-menu-row", "Open", icons.Folder, func() {}),
+				SidebarItemButton(cx, "m-side-row", "Library", icons.Library, func() bool { return false }, nil, func() {}),
+				SegmentedControl(cx, nil, "m-seg", []SegmentedOption{
+					{Value: "a", TestID: "m-seg-a", Label: "A", Icon: icons.Columns3},
+					{Value: "b", TestID: "m-seg-b", Label: "B", Icon: icons.LayoutGrid},
+				}, func() string { return "a" }, func(string) {}),
+				ColorSwatchBar(cx, []string{"#ef4444"}, func() string { return "" }, func(string) {}, "m-swatch"),
+				TagChip(cx, "mobile-tag", func() bool { return false }, func() {}, nil, "m-tag"),
+			},
+		}
+	}, nsgotest.Size(390, 844))
+
+	if b := app.Find("id:m-menu-row").Bounds(); b.Size.Height < MobileRowMinHeight {
+		t.Fatalf("mobile MenuActionRow height = %v, want >= %v", b.Size.Height, MobileRowMinHeight)
+	}
+	if b := app.Find("id:m-side-row").Bounds(); b.Size.Height < MobileRowMinHeight {
+		t.Fatalf("mobile SidebarItemButton height = %v, want >= %v", b.Size.Height, MobileRowMinHeight)
+	}
+	if b := app.Find("id:m-seg-a").Bounds(); b.Size.Width < MobileSegmentedSize {
+		t.Fatalf("mobile SegmentedControl button width = %v, want >= %v", b.Size.Width, MobileSegmentedSize)
+	}
+	if b := app.Find("id:m-swatch-0").Bounds(); b.Size.Width < MobileSwatchSize {
+		t.Fatalf("mobile ColorSwatchBar swatch width = %v, want >= %v", b.Size.Width, MobileSwatchSize)
+	}
+	if b := app.Find("id:m-tag").Bounds(); b.Size.Height < MobileChipMinHeight {
+		t.Fatalf("mobile TagChip height = %v, want >= %v", b.Size.Height, MobileChipMinHeight)
+	}
+}

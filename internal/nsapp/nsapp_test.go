@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"bowerbird/core"
-	"bowerbird/internal/nsapp/layout"
 	"bowerbird/pkg/applogic"
 	"bowerbird/pkg/preview"
 	appui "bowerbird/pkg/ui"
@@ -1815,8 +1814,8 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 }
 
 func TestSidebarHeaderOmittedOnLinuxAndWindows(t *testing.T) {
-	origGOOS := layout.CurrentGOOS
-	t.Cleanup(func() { layout.CurrentGOOS = origGOOS })
+	origGOOS := appui.CurrentGOOS
+	t.Cleanup(func() { appui.CurrentGOOS = origGOOS })
 
 	for _, tc := range []struct {
 		goos       string
@@ -1827,9 +1826,9 @@ func TestSidebarHeaderOmittedOnLinuxAndWindows(t *testing.T) {
 		{goos: "darwin", wantHeader: true},
 	} {
 		t.Run(tc.goos, func(t *testing.T) {
-			layout.CurrentGOOS = tc.goos
+			appui.CurrentGOOS = tc.goos
 			app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
-				return layout.CompactSidebarShell{
+				return appui.CompactSidebarShell{
 					Shell: ui.SidebarShell{
 						TestID: "test-shell",
 						Sidebar: []nsgocore.Node{
@@ -1963,17 +1962,17 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(390, 844))
 
-	if ws.prefs.Get().SidebarOpen {
+	if ws.IsSidebarOpen() {
 		t.Fatal("expected mobile sidebar to be closed by default")
 	}
-	if ws.prefs.Get().InspectorOpen {
+	if ws.IsInspectorOpen() {
 		t.Fatal("expected mobile inspector to be closed by default")
 	}
-	if len(app.Query("id:mobile-sidebar-overlay")) != 0 {
-		t.Fatal("expected mobile-sidebar-overlay to be hidden initially")
+	if tx := app.Find("id:mobile-sidebar-overlay").Style.Transform.TranslateX; tx >= 0 {
+		t.Fatalf("expected mobile-sidebar-overlay to be translated offscreen initially, got TranslateX=%v", tx)
 	}
-	if len(app.Query("id:mobile-inspector-overlay")) != 0 {
-		t.Fatal("expected mobile-inspector-overlay to be hidden initially")
+	if tx := app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateX; tx <= 0 {
+		t.Fatalf("expected mobile-inspector-overlay to be translated offscreen initially, got TranslateX=%v", tx)
 	}
 
 	contentBefore := app.Find("id:workspace-content").Bounds().Size.Width
@@ -1995,7 +1994,7 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 	if ws.nav.Get() != NavRecent {
 		t.Fatalf("expected nav=recent, got %q", ws.nav.Get())
 	}
-	if ws.prefs.Get().SidebarOpen {
+	if ws.IsSidebarOpen() {
 		t.Fatal("expected mobile sidebar drawer to auto-close after navigation")
 	}
 
@@ -2003,7 +2002,7 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 	app.Press("id:inspector-toggle")
 	app.Find("id:mobile-inspector-overlay")
 	app.Press("id:mobile-inspector-close")
-	if ws.prefs.Get().InspectorOpen {
+	if ws.IsInspectorOpen() {
 		t.Fatal("expected mobile inspector drawer to close on close button press")
 	}
 
@@ -2012,7 +2011,7 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 	app.Press("id:sidebar-settings-btn")
 	app.Find("id:mobile-page-overlay")
 	app.Find("id:settings-surface")
-	if ws.prefs.Get().SidebarOpen {
+	if ws.IsSidebarOpen() {
 		t.Fatal("expected mobile sidebar drawer to close when opening settings page")
 	}
 	app.Press("id:mobile-page-back")

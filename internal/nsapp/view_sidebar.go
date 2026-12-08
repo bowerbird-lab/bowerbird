@@ -9,13 +9,11 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
-	"bowerbird/internal/nsapp/layout"
 	"bowerbird/pkg/applogic"
 	"bowerbird/pkg/ingest"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
-	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -34,7 +32,7 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 						TestID: "sidebar-scroll",
 						Style:  ui.FillRest,
 						EdgeColor: func() nsgocore.Color {
-							return layout.SidebarChrome(cx)
+							return appui.SidebarChrome(cx)
 						},
 						ContentStyle: nsgocore.Style{Gap: 12, Padding: nsgocore.Symmetric(8, 8)},
 						Children: []nsgocore.Node{
@@ -70,7 +68,7 @@ func renderSidebarFooter(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 						if st == nil {
 							return ""
 						}
-						return fmt.Sprintf("%d · %s", st.Total, uikit.FormatBytes(st.TotalSize))
+						return fmt.Sprintf("%d · %s", st.Total, appui.FormatBytes(st.TotalSize))
 					}, 11, ui.Regular, colors.Muted),
 				},
 			}
@@ -734,7 +732,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 					hoverRootHeader.Set(false)
 				},
 				Children: []nsgocore.Node{
-					uikit.SectionHeader(cx, tr.T("sidebar.folders"), addBtn),
+					appui.SectionHeader(cx, tr.T("sidebar.folders"), addBtn),
 				},
 			},
 			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {

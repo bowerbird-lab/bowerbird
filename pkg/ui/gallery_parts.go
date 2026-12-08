@@ -106,15 +106,18 @@ func PagesTogglePill(cx *nsgocore.Scope, spec PagesTogglePillSpec) nsgocore.Node
 	st := nsgocore.Style{
 		Direction:    nsgocore.Row,
 		AlignItems:   nsgocore.AlignCenter,
-		Gap:          3,
-		Padding:      nsgocore.Symmetric(2, 6),
+		Gap:          AdaptivePoints(cx, 3, 4),
+		Padding:      nsgocore.Symmetric(AdaptivePoints(cx, 2, 4), AdaptivePoints(cx, 6, 10)),
 		CornerRadius: 4,
+	}
+	if IsMobileScope(cx) {
+		st.MinHeight = nsgocore.Pt(26)
 	}
 	fg := colors.OnAccent
 	if spec.Overlay {
 		st.Position = nsgocore.Absolute
 		st.CornerRadius = 999
-		st.Padding = nsgocore.Symmetric(3, 7)
+		st.Padding = nsgocore.Symmetric(AdaptivePoints(cx, 3, 5), AdaptivePoints(cx, 7, 10))
 		if spec.TopLeft {
 			st.Top = nsgocore.Pt(6)
 			st.Left = nsgocore.Pt(6)

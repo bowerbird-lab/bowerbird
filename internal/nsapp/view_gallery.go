@@ -285,7 +285,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		},
 		Empty: func(*nsgocore.Scope) nsgocore.Node {
 			return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-				return uikit.EmptyState(
+				return appui.EmptyState(
 					cx,
 					icons.Image,
 					tr.T("gallery.empty"),
@@ -989,7 +989,7 @@ func viewContextMenu(ws *Workspace, tr *i18n.Bundle) []desktop.MenuItem {
 		Label: tr.T("contextMenu.refresh"),
 		OnSelect: func() {
 			ws.RefreshAll()
-			ws.Toast(ui.ToastInfo, uikit.FormatBytes(ws.totalSize.Get()))
+			ws.Toast(ui.ToastInfo, appui.FormatBytes(ws.totalSize.Get()))
 		},
 	})
 	if len(ws.items.Get()) > 0 {
@@ -1010,8 +1010,8 @@ func viewContextMenu(ws *Workspace, tr *i18n.Bundle) []desktop.MenuItem {
 		desktop.MenuItem{
 			Label:     tr.T("contextMenu.showSidebar"),
 			Checkable: true,
-			Checked:   p.SidebarOpen,
-			OnSelect:  func() { ws.SavePrefs(func(pf *Prefs) { pf.SidebarOpen = !pf.SidebarOpen }) },
+			Checked:   ws.IsSidebarOpen(),
+			OnSelect:  ws.ToggleSidebar,
 		},
 		desktop.MenuItem{
 			Label:     tr.T("workspace.includeSubfolders"),
@@ -1022,8 +1022,8 @@ func viewContextMenu(ws *Workspace, tr *i18n.Bundle) []desktop.MenuItem {
 		desktop.MenuItem{
 			Label:     tr.T("contextMenu.showInspector"),
 			Checkable: true,
-			Checked:   p.InspectorOpen,
-			OnSelect:  func() { ws.SavePrefs(func(pf *Prefs) { pf.InspectorOpen = !pf.InspectorOpen }) },
+			Checked:   ws.IsInspectorOpen(),
+			OnSelect:  ws.ToggleInspector,
 		},
 		desktop.MenuItem{
 			Label:     tr.T("contextMenu.showName"),

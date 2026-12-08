@@ -218,24 +218,34 @@ func renderPeerServerNodes(cx *nsgocore.Scope, s *peerViewState) []nsgocore.Node
 	return nodes
 }
 
-func renderPeerConnectNodes(cx *nsgocore.Scope, s *peerViewState) []nsgocore.Node {
+func renderPeerConnectNodes(cx *nsgocore.Scope, s *peerViewState, tr *i18n.Bundle) []nsgocore.Node {
 	_ = s.revSig.Get()
 	colors := ui.ColorsOf(cx)
+	t := func(key, fallback string) string {
+		if tr != nil {
+			if v := tr.T(key); v != "" && v != key {
+				return v
+			}
+		}
+		return fallback
+	}
 
 	nodes := []nsgocore.Node{
-		ui.Text("Connect to Remote Peer", 13, ui.Semibold, colors.Text),
-		ui.Input{
+		ui.Text(t("settings.mobile.connectOtherTitle", "Connect to Another Device"), 13, ui.Semibold, colors.Text),
+		appui.Input(appui.InputSpec{
 			TestID:      "peers-address-input",
 			Placeholder: "192.168.1.8:17878 or bowerbird://pair?data=...",
 			Value:       s.addressSig.Get,
 			OnChange:    s.addressSig.Set,
-		},
-		ui.Input{
+			FullWidth:   true,
+		}),
+		appui.Input(appui.InputSpec{
 			TestID:      "peers-code-input",
 			Placeholder: "6-digit pairing code (optional for QR link)",
 			Value:       s.codeSig.Get,
 			OnChange:    s.codeSig.Set,
-		},
+			FullWidth:   true,
+		}),
 		nsgocore.View{
 			Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 8},
 			Children: []nsgocore.Node{
@@ -307,31 +317,71 @@ func renderPeerConnectNodes(cx *nsgocore.Scope, s *peerViewState) []nsgocore.Nod
 	}
 
 	if s.host != nil && s.host.PeerStore() != nil {
-		for _, p := range s.host.PeerStore().List() {
+		saved := s.host.PeerStore().List()
+		if len(saved) > 0 {
+			nodes = append(nodes, appui.SectionHeader(cx, t("settings.mobile.savedDevicesTitle", "Saved Devices"), nil))
+		}
+		var activePeer *connect.PeerRecord
+		if s.ws != nil {
+			activePeer = s.ws.RemotePeer()
+		}
+		for _, p := range saved {
 			rec := p
-			nodes = append(nodes, nsgocore.View{
-				Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
-				Children: []nsgocore.Node{
-					nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}, Children: []nsgocore.Node{
-						ui.Text(fmt.Sprintf("%s · %s", rec.Name, rec.BaseURL), 12, ui.Regular, colors.Text),
-					}},
-					appui.SecondaryButton("peers-open-"+rec.ID, "Connect", nil, func() {
-						if s.host != nil && s.host.PeerStore() != nil && rec.ID != "" {
-							_ = s.host.PeerStore().SetActive(rec.ID)
+			isActive := activePeer != nil && ((rec.ID != "" && activePeer.ID == rec.ID) || (rec.BaseURL != "" && activePeer.BaseURL == rec.BaseURL))
+			label := rec.Name
+			if rec.Platform != "" {
+				label += " (" + rec.Platform + ")"
+			}
+			label += " · " + rec.BaseURL
+			rowChildren := []nsgocore.Node{
+				nsgocore.View{Style: nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1)}, Children: []nsgocore.Node{
+					ui.Text(label, 12, ui.Regular, colors.Text),
+				}},
+			}
+			if isActive {
+				rowChildren = append(rowChildren,
+					appui.Badge(t("settings.mobile.connectedBadge", "Active"), ui.BadgeSuccess),
+					appui.OutlineButton("peers-disconnect-"+rec.ID, t("settings.mobile.disconnect", "Disconnect"), nil, func() {
+						if s.ws != nil {
+							s.ws.DisconnectRemotePeer()
 						}
+						s.bump()
+					}),
+				)
+			} else {
+				rowChildren = append(rowChildren,
+					appui.SecondaryButton("peers-open-"+rec.ID, t("settings.mobile.connect", "Connect"), nil, func() {
 						if s.ws != nil {
 							s.ws.ConnectRemotePeer(rec)
 							if s.ws.peersOpen != nil {
 								s.ws.peersOpen.Set(false)
 							}
 						}
-					}),
-					appui.OutlineButton("", "Remove", nil, func() {
-						_ = s.host.PeerStore().Remove(rec.BaseURL)
 						s.bump()
 					}),
+				)
+			}
+			removeKey := rec.ID
+			if removeKey == "" {
+				removeKey = rec.BaseURL
+			}
+			rowChildren = append(rowChildren, appui.OutlineButton("", t("settings.mobile.remove", "Remove"), nil, func() {
+				_ = s.host.PeerStore().Remove(removeKey)
+				if isActive && s.ws != nil {
+					s.ws.DisconnectRemotePeer()
+				}
+				s.bump()
+			}))
+			nodes = append(nodes, appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
+				Style: nsgocore.Style{
+					Direction:    nsgocore.Row,
+					AlignItems:   nsgocore.AlignCenter,
+					Gap:          8,
+					Padding:      nsgocore.Symmetric(6, 10),
+					CornerRadius: 8,
 				},
-			})
+				Children: rowChildren,
+			}))
 		}
 	}
 
@@ -347,12 +397,12 @@ func renderPeersModal(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 	return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 		return appDialog(cx, host, ws, appui.DialogSpec{
 			TestID:       "peers-modal",
-			Title:        "Peers & LAN Connect",
+			Title:        tr.T("settings.mobile.title"),
 			Open:         ws.peersOpen.Get,
 			OnOpenChange: func(v bool, _ base.Reason) { ws.peersOpen.Set(v) },
 			Children: []nsgocore.Node{
 				nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-					children := append(renderPeerServerNodes(cx, state), renderPeerConnectNodes(cx, state)...)
+					children := append(renderPeerServerNodes(cx, state), renderPeerConnectNodes(cx, state, tr)...)
 					return nsgocore.Scroll{
 						Style: nsgocore.Style{MaxHeight: nsgocore.Pt(460)},
 						Children: []nsgocore.Node{
@@ -623,7 +673,7 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 						Content: nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 							return nsgocore.View{
 								Style:    nsgocore.Style{Gap: 10},
-								Children: renderPeerConnectNodes(cx, state),
+								Children: renderPeerConnectNodes(cx, state, tr),
 							}
 						}),
 					},

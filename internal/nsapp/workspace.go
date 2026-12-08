@@ -88,7 +88,9 @@ type Workspace struct {
 	loadSeq    int64
 	restoring  bool
 
-	prefs              *nsgocore.Signal[Prefs]
+	prefs               *nsgocore.Signal[Prefs]
+	mobileSidebarOpen   *nsgocore.Signal[bool]
+	mobileInspectorOpen *nsgocore.Signal[bool]
 	rowHeight          *nsgocore.Signal[float64]
 	rowHeightSaveTimer *time.Timer
 	zoomAnimate        bool
@@ -259,6 +261,8 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 
 	w.toaster = ui.NewToaster(cx)
 	w.prefs = nsgocore.NewSignalFunc(cx, p, nil)
+	w.mobileSidebarOpen = nsgocore.NewSignal(cx, false)
+	w.mobileInspectorOpen = nsgocore.NewSignal(cx, false)
 	w.rowHeight = nsgocore.NewSignal(cx, p.RowHeight)
 	w.nav = nsgocore.NewSignal(cx, NavAll)
 	w.folderID = nsgocore.NewSignal(cx, "")
@@ -353,6 +357,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 		SortOrder: p.SortOrder,
 	})
 	w.RegisterMobileURLImporter()
+	w.restoreActiveRemotePeer()
 	w.RefreshAll()
 }
 
@@ -1928,14 +1933,68 @@ func (w *Workspace) SwitchLibrary(path string) {
 	w.RefreshAll()
 }
 
+// IsSidebarOpen reports whether the navigation sidebar (desktop) or drawer
+// (mobile) is currently open.
+func (w *Workspace) IsSidebarOpen() bool {
+	if w == nil {
+		return false
+	}
+	if w.host != nil && w.host.IsMobile() {
+		return w.mobileSidebarOpen != nil && w.mobileSidebarOpen.Get()
+	}
+	return w.prefs != nil && w.prefs.Get().SidebarOpen
+}
+
+// ToggleSidebar toggles the sidebar on desktop (persisted in prefs) or the
+// overlay drawer on mobile (ephemeral signal, avoiding gallery/prefs refresh).
+func (w *Workspace) ToggleSidebar() {
+	if w == nil {
+		return
+	}
+	if w.host != nil && w.host.IsMobile() {
+		if w.mobileSidebarOpen != nil {
+			w.mobileSidebarOpen.Set(!w.mobileSidebarOpen.Get())
+		}
+		return
+	}
+	w.SavePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen })
+}
+
+// IsInspectorOpen reports whether the right-hand inspector (desktop) or drawer
+// (mobile) is currently open.
+func (w *Workspace) IsInspectorOpen() bool {
+	if w == nil {
+		return false
+	}
+	if w.host != nil && w.host.IsMobile() {
+		return w.mobileInspectorOpen != nil && w.mobileInspectorOpen.Get()
+	}
+	return w.prefs != nil && w.prefs.Get().InspectorOpen
+}
+
+// ToggleInspector toggles the inspector on desktop (persisted in prefs) or the
+// overlay drawer on mobile (ephemeral signal, avoiding gallery/prefs refresh).
+func (w *Workspace) ToggleInspector() {
+	if w == nil {
+		return
+	}
+	if w.host != nil && w.host.IsMobile() {
+		if w.mobileInspectorOpen != nil {
+			w.mobileInspectorOpen.Set(!w.mobileInspectorOpen.Get())
+		}
+		return
+	}
+	w.SavePrefs(func(p *Prefs) { p.InspectorOpen = !p.InspectorOpen })
+}
+
 // CloseMobileSidebar collapses the sidebar drawer on mobile after a navigation
 // or library switch so the user returns directly to the content view.
 func (w *Workspace) CloseMobileSidebar() {
-	if w == nil || w.host == nil || !w.host.IsMobile() || w.prefs == nil {
+	if w == nil || w.host == nil || !w.host.IsMobile() {
 		return
 	}
-	if w.prefs.Get().SidebarOpen {
-		w.SavePrefs(func(p *Prefs) { p.SidebarOpen = false })
+	if w.mobileSidebarOpen != nil && w.mobileSidebarOpen.Get() {
+		w.mobileSidebarOpen.Set(false)
 	}
 }
 

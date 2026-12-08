@@ -21,7 +21,6 @@ import (
 
 	"github.com/owocc/bowerbird/drag"
 	"github.com/owocc/bowerbird/shared/icons"
-	"github.com/owocc/bowerbird/shared/uikit"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -59,7 +58,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 	colors := ui.ColorsOf(cx)
 	lib := ws.library.Get()
 	if lib == nil {
-		return uikit.EmptyState(cx, icons.Library, tr.T("sidebar.noLibrary"), tr.T("inspector.noSelectionHint"), "", nil, "inspector-empty")
+		return appui.EmptyState(cx, icons.Library, tr.T("sidebar.noLibrary"), tr.T("inspector.noSelectionHint"), "", nil, "inspector-empty")
 	}
 
 	iconPickerOpen := nsgocore.NewSignal(cx, false)
@@ -337,7 +336,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			headerRow,
 			appui.HairlineDivider(cx, nsgocore.Edges{}),
 			libraryMetaRow(cx, tr.T("settings.storage.items"), fmt.Sprintf("%d", totalItems)),
-			libraryMetaRow(cx, tr.T("inspector.storageUsed"), uikit.FormatBytes(totalSize)),
+			libraryMetaRow(cx, tr.T("inspector.storageUsed"), appui.FormatBytes(totalSize)),
 			libraryMetaRow(cx, tr.T("sidebar.folders"), fmt.Sprintf("%d", len(ws.FolderIndex().Options))),
 			libraryMetaRow(cx, tr.T("sidebar.tags"), fmt.Sprintf("%d", len(ws.tags.Get()))),
 			libraryMetaRow(cx, tr.T("inspector.createdAt"), formatUnixDate(lib.CreatedAt)),
@@ -469,7 +468,7 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 
 	children := []nsgocore.Node{
 		ui.Text(countTitle, 15, ui.Semibold, colors.Text),
-		ui.Text(fmt.Sprintf("%s: %s", tr.T("multiInspector.totalSize"), uikit.FormatBytes(totalBytes)), 12, ui.Regular, colors.Muted),
+		ui.Text(fmt.Sprintf("%s: %s", tr.T("multiInspector.totalSize"), appui.FormatBytes(totalBytes)), 12, ui.Regular, colors.Muted),
 	}
 
 	if picker := folderPickerPopover(cx, host, ws, appui.FolderPickerSpec{
@@ -560,7 +559,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	tagNodes := make([]nsgocore.Node, 0, len(item.Tags))
 	for _, tag := range item.Tags {
 		tName := tag
-		tagNodes = append(tagNodes, uikit.TagChip(
+		tagNodes = append(tagNodes, appui.TagChip(
 			cx,
 			tName,
 			func() bool { return false },
@@ -593,7 +592,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				label = id
 			}
 		}
-		folderChips = append(folderChips, uikit.FolderChip(
+		folderChips = append(folderChips, appui.FolderChip(
 			cx,
 			label,
 			func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() == id },
@@ -640,9 +639,9 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		ws.Toast(ui.ToastSuccess, tr.T("common.save"))
 	}
 
-	dims := uikit.FormatBytes(item.Size)
+	dims := appui.FormatBytes(item.Size)
 	if item.Width > 0 && item.Height > 0 {
-		dims = fmt.Sprintf("%dx%d · %s", item.Width, item.Height, uikit.FormatBytes(item.Size))
+		dims = fmt.Sprintf("%dx%d · %s", item.Width, item.Height, appui.FormatBytes(item.Size))
 	}
 
 	compactRowStyle := nsgocore.Style{
@@ -729,8 +728,8 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			},
 		}),
 		ui.Text(dims, 12, ui.Regular, colors.Muted),
-		uikit.SectionHeader(cx, tr.T("inspector.rating"), nil),
-		uikit.RatingStars(cx, func() int {
+		appui.SectionHeader(cx, tr.T("inspector.rating"), nil),
+		appui.RatingStars(cx, func() int {
 			if cur := ws.activeItem.Get(); cur != nil && cur.ID == item.ID {
 				return cur.Rating
 			}
@@ -747,13 +746,13 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				return nsgocore.View{
 					Style: nsgocore.Style{Gap: 6},
 					Children: []nsgocore.Node{
-						uikit.SectionHeader(cx, tr.T("inspector.colorPalette"), nil),
-						uikit.ColorSwatchBar(cx, item.Palette, func() string { return firstOrEmpty(ws.filters.Get().Colors) }, ws.ToggleColorFilter, "inspector-palette"),
+						appui.SectionHeader(cx, tr.T("inspector.colorPalette"), nil),
+						appui.ColorSwatchBar(cx, item.Palette, func() string { return firstOrEmpty(ws.filters.Get().Colors) }, ws.ToggleColorFilter, "inspector-palette"),
 					},
 				}
 			},
 		},
-		uikit.SectionHeader(cx, tr.Tf("inspector.foldersCount", map[string]any{"count": len(item.Folders)}), nil),
+		appui.SectionHeader(cx, tr.Tf("inspector.foldersCount", map[string]any{"count": len(item.Folders)}), nil),
 		nsgocore.View{
 			Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 6},
 			Children: folderChips,
@@ -779,7 +778,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	}
 
 	children = append(children,
-		uikit.SectionHeader(cx, tr.T("inspector.tags"), nil),
+		appui.SectionHeader(cx, tr.T("inspector.tags"), nil),
 		nsgocore.View{
 			Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 6},
 			Children: tagNodes,
@@ -817,7 +816,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		allPages = append(allPages, vList...)
 
 		variantNodes := make([]nsgocore.Node, 0, len(vList)+2)
-		variantNodes = append(variantNodes, uikit.SectionHeader(
+		variantNodes = append(variantNodes, appui.SectionHeader(
 			cx,
 			tr.Tf("variants.titleCount", map[string]any{"count": len(allPages)}),
 			renderVariantSortControls(cx, host, ws, tr, "inspector-variant", vp.ID, allPages),
@@ -883,7 +882,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 
 	// Historical versions section
 	if len(item.Versions) > 0 {
-		children = append(children, uikit.SectionHeader(cx, tr.Tf("versions.titleCount", map[string]any{"count": len(item.Versions)}), nil))
+		children = append(children, appui.SectionHeader(cx, tr.Tf("versions.titleCount", map[string]any{"count": len(item.Versions)}), nil))
 		for _, ver := range item.Versions {
 			v := ver
 			children = append(children, appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
@@ -891,7 +890,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				Style:  compactRowStyle,
 				Children: []nsgocore.Node{
 					nsgocore.Text{
-						Content:   fmt.Sprintf("%s (%s)", v.Filename, uikit.FormatBytes(v.Size)),
+						Content:   fmt.Sprintf("%s (%s)", v.Filename, appui.FormatBytes(v.Size)),
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 11, FlexGrow: 1},
 						StyleFunc: ui.Colored(colors.Muted),
@@ -943,14 +942,14 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	}
 
 	children = append(children,
-		uikit.SectionHeader(cx, tr.T("inspector.url"), nil),
+		appui.SectionHeader(cx, tr.T("inspector.url"), nil),
 		appui.Input(appui.InputSpec{
 			TestID:      "inspector-url",
 			Placeholder: tr.T("inspector.urlPlaceholder"),
 			Value:       urlSignal.Get,
 			OnChange:    urlSignal.Set,
 		}),
-		uikit.SectionHeader(cx, tr.T("inspector.note"), nil),
+		appui.SectionHeader(cx, tr.T("inspector.note"), nil),
 		appui.Input(appui.InputSpec{
 			TestID:      "inspector-note",
 			Multiline:   true,
@@ -958,7 +957,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			Value:       noteSignal.Get,
 			OnChange:    noteSignal.Set,
 		}),
-		uikit.SectionHeader(cx, tr.T("inspector.prompt"), nil),
+		appui.SectionHeader(cx, tr.T("inspector.prompt"), nil),
 		appui.Input(appui.InputSpec{
 			TestID:      "inspector-prompt",
 			Multiline:   true,

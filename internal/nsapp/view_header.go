@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"bowerbird/internal/i18n"
-	"bowerbird/internal/nsapp/layout"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
 
@@ -24,7 +23,7 @@ func isGalleryBrowseNav(nav string) bool {
 //   - Preview open: preview-specific title and action controls
 //   - Gallery browsing: navigation, zoom slider, folder title, search, and trash actions
 //   - Minimal/base (non-gallery, e.g. tags): empty slot (only base toggles remain)
-func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) layout.HeaderSlot {
+func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.HeaderSlot {
 	syncMode := ws.syncLoad || host == nil || host.app == nil
 	var zoomDisposed bool
 	var zoomTimer *time.Timer
@@ -56,7 +55,7 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) layout.Head
 		})
 	}
 
-	return layout.HeaderSlot{
+	return appui.HeaderSlot{
 		Content: []nsgocore.Node{
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				if ws.previewOpen != nil && ws.previewOpen.Get() {
