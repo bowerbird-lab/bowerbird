@@ -27,12 +27,20 @@ func MainView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node 
 			Style: ui.FillRest,
 			Children: []nsgocore.Node{
 				nsgocore.Show{
-					When: func() bool { return ws.library.Get() == nil },
+					When: func() bool { return mobileWelcomeVisible(host, ws) },
 					Then: func(cx *nsgocore.Scope) nsgocore.Node {
-						return SetupView(host, ws)(cx)
+						return WelcomeView(host, ws)(cx)
 					},
 					Else: func(cx *nsgocore.Scope) nsgocore.Node {
-						return renderWorkspaceShell(cx, host, ws)
+						return nsgocore.Show{
+							When: func() bool { return ws.library.Get() == nil },
+							Then: func(cx *nsgocore.Scope) nsgocore.Node {
+								return SetupView(host, ws)(cx)
+							},
+							Else: func(cx *nsgocore.Scope) nsgocore.Node {
+								return renderWorkspaceShell(cx, host, ws)
+							},
+						}
 					},
 				},
 				renderMobilePageOverlay(cx, host, ws),

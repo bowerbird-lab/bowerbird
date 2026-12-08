@@ -71,6 +71,9 @@ func TestPeersModalDesktopAndMobileUI(t *testing.T) {
 		Device:    connect.Device{Name: "TestPhone"},
 	}
 	ws := NewWorkspace(host, svc)
+	// The peers modal lives in Settings; this test asserts on it directly, so
+	// leave the mobile welcome screen (which covers MainView with no paired peer).
+	ws.DismissWelcome()
 
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(420, 800))
 	if app.Exists("id:header-peers-btn") {
@@ -147,17 +150,13 @@ func TestMobileSetupPairComputerButton(t *testing.T) {
 	ws := NewWorkspace(host, svc)
 
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(420, 800))
-	if app.Find("id:setup-view") == nil {
-		t.Fatal("expected setup-view when no library is open")
+	// A mobile install with no library and no paired peer shows the connect
+	// onboarding screen, which now owns the pairing entry that setup-view used
+	// to provide here.
+	if app.Find("id:welcome-view") == nil {
+		t.Fatal("expected welcome-view on mobile with no library and no paired peer")
 	}
-	if app.Find("id:setup-pair-btn") == nil {
-		t.Fatal("expected setup-pair-btn on mobile setup view")
-	}
-	app.Press("id:setup-pair-btn")
-	if app.Find("id:peers-modal") == nil {
-		t.Fatal("expected peers-modal to open from setup-pair-btn")
-	}
-	app.Press("id:peers-scan-btn")
+	app.Press("id:welcome-scan-btn")
 	if app.WaitFor("id:workspace-shell", 3*time.Second) == nil {
 		t.Fatal("expected workspace-shell after scanning remote QR code")
 	}

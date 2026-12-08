@@ -1956,6 +1956,10 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 	host.peerEnv.HasHost = true
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
+	// This test covers the workspace drawers, not connect onboarding, so leave
+	// the mobile welcome screen first (a mobile install with no paired peer
+	// shows welcome instead of the workspace).
+	ws.DismissWelcome()
 
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(390, 844))
 

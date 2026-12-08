@@ -150,6 +150,9 @@ type Workspace struct {
 	emptyTrashAlertOpen *nsgocore.Signal[bool]
 	peersOpen           *nsgocore.Signal[bool]
 	mobilePage          *nsgocore.Signal[string]
+	welcomeDismissed    *nsgocore.Signal[bool]
+	welcomeDismissedPre bool
+	peerRev             *nsgocore.Signal[int]
 	folderDeletePending *nsgocore.Signal[*applogic.PendingFolderDelete]
 	expandedFolders     *nsgocore.Signal[map[string]bool]
 	subfoldersCollapsed *nsgocore.Signal[bool]
@@ -305,6 +308,8 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.emptyTrashAlertOpen = nsgocore.NewSignal(cx, false)
 	w.peersOpen = nsgocore.NewSignal(cx, false)
 	w.mobilePage = nsgocore.NewSignal(cx, "")
+	w.welcomeDismissed = nsgocore.NewSignal(cx, w.welcomeDismissedPre)
+	w.peerRev = nsgocore.NewSignal(cx, 1)
 	w.folderDeletePending = nsgocore.NewSignal[*applogic.PendingFolderDelete](cx, nil)
 	w.expandedFolders = nsgocore.NewSignalFunc(cx, map[string]bool{}, nil)
 	w.subfoldersCollapsed = nsgocore.NewSignal(cx, false)
@@ -648,18 +653,18 @@ func (w *Workspace) RefreshAll() {
 		lib, _ := w.svc.GetActiveLibrary()
 		recentLibs := w.svc.GetRecentLibraryRefs()
 		var (
-			folders     []core.Folder
-			folderIdx   = applogic.NewFolderIndex(nil)
-			tags        []core.Tag
-			stats       = core.WorkspaceStats{TopColors: []string{}}
-			trashCnt    int
-			recentCnt   int
-			previews    map[string]core.FolderPreview
-			items       []core.Item
-			total       int
-			totalSize   int64
-			active      *core.Item
-			fetchErr    error
+			folders   []core.Folder
+			folderIdx = applogic.NewFolderIndex(nil)
+			tags      []core.Tag
+			stats     = core.WorkspaceStats{TopColors: []string{}}
+			trashCnt  int
+			recentCnt int
+			previews  map[string]core.FolderPreview
+			items     []core.Item
+			total     int
+			totalSize int64
+			active    *core.Item
+			fetchErr  error
 		)
 		if lib != nil {
 			folders, _ = w.svc.GetFolders()

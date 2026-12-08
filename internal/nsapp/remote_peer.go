@@ -45,6 +45,30 @@ func (w *Workspace) ConnectRemotePeer(rec connect.PeerRecord) {
 	w.folderID.Set("")
 	w.clearLibraryState()
 	w.RefreshAll()
+	w.bumpPeerRev()
+}
+
+// bumpPeerRev notifies views that depend on paired-peer state (the mobile
+// welcome screen) that it may have changed.
+func (w *Workspace) bumpPeerRev() {
+	if w == nil || w.peerRev == nil {
+		return
+	}
+	w.peerRev.Set(w.peerRev.Get() + 1)
+}
+
+// DismissWelcome leaves the mobile connect onboarding screen without pairing a
+// peer, so the workspace falls back to the local library. Safe to call before
+// Bind: the request is remembered and applied once the signal exists.
+func (w *Workspace) DismissWelcome() {
+	if w == nil {
+		return
+	}
+	if w.welcomeDismissed == nil {
+		w.welcomeDismissedPre = true
+		return
+	}
+	w.welcomeDismissed.Set(true)
 }
 
 // DisconnectRemotePeer clears any active remote peer session and reloads local state.
@@ -56,6 +80,7 @@ func (w *Workspace) DisconnectRemotePeer() {
 	w.remotePeer = nil
 	w.clearLibraryState()
 	w.RefreshAll()
+	w.bumpPeerRev()
 }
 
 func (w *Workspace) refreshRemote(ctx context.Context, seq int64, req applogic.WorkspaceRequest, curNav, curFolder string, prevLib *core.LibraryInfo) {
