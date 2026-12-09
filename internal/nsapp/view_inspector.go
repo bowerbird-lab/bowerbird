@@ -920,26 +920,37 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		}
 	}
 
-	if pluginActions := host.InspectorPluginActions(*item); len(pluginActions) > 0 {
+	selectedItem := *item
+	children = append(children, nsgocore.Dynamic(func(_ *nsgocore.Scope) nsgocore.Node {
+		_ = host.PluginVersion()
+		pluginActions := host.InspectorPluginActions(selectedItem)
+		if len(pluginActions) == 0 {
+			return nil
+		}
+		btns := make([]nsgocore.Node, 0, len(pluginActions))
 		for _, act := range pluginActions {
 			a := act
 			label := a.Title
 			if label == "" {
 				label = tr.T("common.openPluginWindow")
 			}
-			children = append(children, appui.FullWidthButton(
+			btns = append(btns, appui.FullWidthButton(
 				ui.ButtonOutline,
 				"inspector-plugin-"+a.PluginID+"-"+a.ActionID,
 				label,
 				icons.ExternalLink,
 				func() {
-					if err := host.OpenPluginWindow(a.PluginID, a.WindowID, item); err != nil {
+					if err := host.OpenPluginWindow(a.PluginID, a.WindowID, &selectedItem); err != nil {
 						ws.Toast(ui.ToastError, err.Error())
 					}
 				},
 			))
 		}
-	}
+		return nsgocore.View{
+			Style:    nsgocore.Style{Gap: 6},
+			Children: btns,
+		}
+	}))
 
 	children = append(children,
 		appui.SectionHeader(cx, tr.T("inspector.url"), nil),

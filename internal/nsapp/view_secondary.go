@@ -6,6 +6,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	"bowerbird/internal/plugin"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
@@ -132,6 +133,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		if list, err := svc.ListInstalledPlugins(); err == nil {
 			pluginsSig.Set(list)
 		}
+		pluginStateTick := nsgocore.NewSignal(cx, 0)
 
 		initialShortcuts := core.DefaultShortcutSettings()
 		if svc != nil {
@@ -152,6 +154,14 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		unsub := host.Subscribe(func(name string, _ any) {
 			if name == core.ShortcutsChangedEvent && svc != nil {
 				shortcutsSig.Set(svc.GetShortcutSettings())
+			}
+			if name == "plugin:changed" && svc != nil {
+				host.Post(func() {
+					if list, err := svc.ListInstalledPlugins(); err == nil {
+						pluginsSig.Set(list)
+					}
+					pluginStateTick.Set(pluginStateTick.Get() + 1)
+				})
 			}
 		})
 		cx.Cleanup(unsub)
@@ -549,12 +559,13 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 							Actions: []nsgocore.Node{
 								appui.SmallButton(ui.ButtonOutline, "settings-open-plugins", tr.T("settings.plugins.openFolder"), icons.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
 								appui.SmallButton(ui.ButtonGhost, "settings-rescan-plugins", tr.T("settings.plugins.refresh"), icons.RefreshCw, func() {
-									if host != nil && host.pluginHost != nil {
-										host.pluginHost.Scan()
-									}
 									if list, err := svc.ScanLocalPlugins(); err == nil {
 										pluginsSig.Set(list)
 									}
+									if host != nil {
+										host.SyncPlugins()
+									}
+									pluginStateTick.Set(pluginStateTick.Get() + 1)
 								}),
 							},
 							Items: []ui.SettingsItem{
@@ -580,7 +591,13 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 												badgeText = tr.T("settings.plugins.enabled")
 												badgeVariant = ui.BadgeAccent
 											}
-											rows = append(rows, nsgocore.View{
+											var runtimePl *plugin.Plugin
+											if p.Enabled && host != nil && host.pluginHost != nil {
+												if found, ok := host.pluginHost.Get(p.ID); ok {
+													runtimePl = found
+												}
+											}
+											headerRow := nsgocore.View{
 												Style: nsgocore.Style{
 													Direction:      nsgocore.Row,
 													AlignItems:     nsgocore.AlignCenter,
@@ -598,14 +615,10 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 													},
 													appui.Badge(badgeText, badgeVariant),
 													func() nsgocore.Node {
-														if !p.Enabled || host == nil || host.pluginHost == nil {
+														if runtimePl == nil || len(runtimePl.Manifest.UI.Windows) == 0 {
 															return nil
 														}
-														pl, ok := host.pluginHost.Get(p.ID)
-														if !ok || len(pl.Manifest.UI.Windows) == 0 {
-															return nil
-														}
-														win := pl.Manifest.UI.Windows[0]
+														win := runtimePl.Manifest.UI.Windows[0]
 														btnLabel := win.Title
 														if btnLabel == "" {
 															btnLabel = tr.T("common.openPluginWindow")
@@ -616,14 +629,23 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 													}(),
 													appui.Switch("", func() bool { return p.Enabled }, func(v bool) {
 														_ = svc.SetPluginEnabled(p.ID, v)
-														if host != nil && host.pluginHost != nil {
-															host.pluginHost.SetEnabled(p.ID, v)
+														if host != nil {
+															host.SyncPlugins()
 														}
 														if next, err := svc.ListInstalledPlugins(); err == nil {
 															pluginsSig.Set(next)
 														}
+														pluginStateTick.Set(pluginStateTick.Get() + 1)
 													}),
 												},
+											}
+											cardChildren := []nsgocore.Node{headerRow}
+											if cfgPanel := renderPluginConfigPanel(cx, host, tr, runtimePl, pluginStateTick); cfgPanel != nil {
+												cardChildren = append(cardChildren, cfgPanel)
+											}
+											rows = append(rows, nsgocore.View{
+												Style:    nsgocore.Style{Gap: 2},
+												Children: cardChildren,
 											})
 										}
 										return nsgocore.View{Style: nsgocore.Style{Gap: 4}, Children: rows}

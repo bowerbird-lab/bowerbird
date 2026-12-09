@@ -449,6 +449,7 @@ export interface PluginUISaveAssetRequest {
   filename: string;
   bodyBase64: string;
   prompt?: string;
+  note?: string;
 }
 
 /** Semantic theme palette returned by `GET /_api/theme`. */
@@ -487,7 +488,9 @@ export interface PluginUIThemeResponse {
 
 /** Response from `POST /_api/asset/save`. */
 export interface PluginUISaveAssetResponse {
+  ok: boolean;
   id: string;
+  item?: PluginItem;
 }
 
 /** Request body for `POST /_api/network`. */

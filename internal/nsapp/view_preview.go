@@ -287,18 +287,23 @@ func itemExtension(item core.Item) string {
 }
 
 func nativeRasterDecoder(host *Host, ext string) (string, bool) {
+	var renderer string
 	switch ext {
 	case "psd", "psb":
-		return "psd", host.NativeFeature("official.psd-preview")
+		renderer = "psd"
 	case "hsj":
-		return "hsj", host.NativeFeature("official.hsj-preview")
+		renderer = "hsj"
 	case "ipv":
-		return "ipv", host.NativeFeature("official.ipv-preview")
+		renderer = "ipv"
 	case "pntr":
-		return "pntr", host.NativeFeature("official.pntr-preview")
+		renderer = "pntr"
 	default:
 		return "", false
 	}
+	if host == nil || host.pluginHost == nil {
+		return renderer, true
+	}
+	return renderer, host.pluginHost.HasNativePreview(renderer, ext, "")
 }
 
 func isDocumentPreviewExt(ext string) bool {

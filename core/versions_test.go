@@ -52,7 +52,7 @@ func TestItemReplaceBackupRestoreAndDeleteVersion(t *testing.T) {
 	updated, err := mgr.ReplaceItemWithBackup(item.ID, newPNG, ReplaceItemOptions{
 		Extension: "png",
 		Prompt:    "turn it blue",
-		Source:    "official.mage-ai-image",
+		Source:    "test.image-editor",
 	})
 	if err != nil {
 		t.Fatalf("ReplaceItemWithBackup: %v", err)

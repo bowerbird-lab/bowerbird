@@ -367,3 +367,152 @@ func TestResolverPluginResolvesMatchingURL(t *testing.T) {
 		t.Fatalf("id=%s res=%+v", id, res)
 	}
 }
+
+func TestCallActionAndSettings(t *testing.T) {
+	dir := t.TempDir()
+	pluginDir := filepath.Join(dir, "test.action-plugin")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	manifest := `{
+  "id": "test.action-plugin",
+  "name": "Action Plugin",
+  "version": "1.0.0",
+  "kind": "action",
+  "main": "index.js",
+  "hooks": ["actions", "runAction"],
+  "settings": [{ "key": "apiKey", "label": "API Key", "secret": true }]
+}`
+	script := `
+export function actions() {
+  return [{ id: "run", title: "Run Action", icon: "sparkles" }];
+}
+export async function runAction(input) {
+  if (input.id === "status") {
+    return { hasApiKey: Boolean(host.settings.get("apiKey")) };
+  }
+  return { echoed: input.prompt || "" };
+}
+`
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write plugin.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "index.js"), []byte(script), 0o644); err != nil {
+		t.Fatalf("write index.js: %v", err)
+	}
+
+	host := NewHost(dir)
+	var statusResp struct {
+		HasAPIKey bool `json:"hasApiKey"`
+	}
+	if err := host.CallAction("test.action-plugin", "status", nil, &statusResp); err != nil {
+		t.Fatalf("CallAction(status): %v", err)
+	}
+	if statusResp.HasAPIKey {
+		t.Fatalf("expected hasApiKey=false before setting apiKey")
+	}
+
+	host.SetSetting("test.action-plugin", "apiKey", "sk_test_123")
+	if err := host.CallAction("test.action-plugin", "status", nil, &statusResp); err != nil {
+		t.Fatalf("CallAction(status with key): %v", err)
+	}
+	if !statusResp.HasAPIKey {
+		t.Fatalf("expected hasApiKey=true after SetSetting")
+	}
+
+	var echoResp struct {
+		Echoed string `json:"echoed"`
+	}
+	if err := host.CallAction("test.action-plugin", "echo", map[string]any{"prompt": "hello"}, &echoResp); err != nil {
+		t.Fatalf("CallAction(echo): %v", err)
+	}
+	if echoResp.Echoed != "hello" {
+		t.Fatalf("echoed = %q, want hello", echoResp.Echoed)
+	}
+}
+
+func TestHasNativePreview(t *testing.T) {
+	var nilHost *Host
+	if !nilHost.HasNativePreview("psd", "psd", "") {
+		t.Fatalf("nil host should default HasNativePreview to true")
+	}
+
+	dir := t.TempDir()
+	pluginDir := filepath.Join(dir, "custom.psd")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	manifest := `{
+  "id": "custom.psd",
+  "name": "Custom PSD",
+  "version": "1.0.0",
+  "kind": "preview",
+  "native": "psd",
+  "extensions": ["psd", "psb"]
+}`
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write plugin.json: %v", err)
+	}
+
+	h := NewHost(dir)
+	if !h.HasNativePreview("psd", "psd", "") {
+		t.Fatalf("expected HasNativePreview(psd) to match custom plugin by renderer")
+	}
+	if h.HasNativePreview("hsj", "hsj", "") {
+		t.Fatalf("expected HasNativePreview(hsj) to be false without matching plugin")
+	}
+	h.SetEnabled("custom.psd", false)
+	if h.HasNativePreview("psd", "psd", "") {
+		t.Fatalf("expected HasNativePreview(psd) to be false when plugin disabled")
+	}
+}
+
+func TestInstalledJSONIsAuthoritativeForEnabledState(t *testing.T) {
+	dir := t.TempDir()
+	for _, id := range []string{"test.disabled-editor", "test.unregistered"} {
+		pDir := filepath.Join(dir, id)
+		if err := os.MkdirAll(filepath.Join(pDir, "ui"), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", id, err)
+		}
+		manifest := `{
+  "id": "` + id + `",
+  "name": "` + id + `",
+  "version": "1.0.0",
+  "kind": "action",
+  "ui": {
+    "windows": [{ "id": "main", "title": "Main", "entry": "ui/index.html" }],
+    "inspector": [{ "id": "edit", "type": "window", "title": "Edit", "window": "main" }]
+  }
+}`
+		if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatalf("write manifest: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(pDir, "ui", "index.html"), []byte("<h1>ok</h1>"), 0o644); err != nil {
+			t.Fatalf("write html: %v", err)
+		}
+	}
+
+	// Simulate stale native-plugins.json claiming enabled=true while installed.json has enabled=false.
+	if err := os.WriteFile(filepath.Join(dir, "native-plugins.json"), []byte(`{"test.disabled-editor":{"enabled":true}}`), 0o644); err != nil {
+		t.Fatalf("write native-plugins.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "installed.json"), []byte(`[{"id":"test.disabled-editor","name":"test.disabled-editor","version":"1.0.0","enabled":false}]`), 0o644); err != nil {
+		t.Fatalf("write installed.json: %v", err)
+	}
+
+	h := NewHost(dir)
+	if h.IsEnabled("test.disabled-editor") {
+		t.Fatalf("expected test.disabled-editor to be disabled per installed.json")
+	}
+	if h.IsEnabled("test.unregistered") {
+		t.Fatalf("expected unregistered external plugin to default to disabled when installed.json exists")
+	}
+
+	h.SyncEnabledStates(map[string]bool{"test.disabled-editor": true})
+	if !h.IsEnabled("test.disabled-editor") {
+		t.Fatalf("expected test.disabled-editor to be enabled after SyncEnabledStates")
+	}
+	if h.IsEnabled("test.unregistered") {
+		t.Fatalf("expected unregistered external plugin to remain disabled after SyncEnabledStates")
+	}
+}

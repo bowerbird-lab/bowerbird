@@ -473,12 +473,12 @@ func summarizePluginStates(plugins map[string]*InstalledPlugin) string {
 // ScanLocalPlugins scans the plugin directory for manually dropped plugins and updates the index.
 func (pm *PluginManager) ScanLocalPlugins() ([]InstalledPlugin, error) {
 	pm.mu.Lock()
-	defer pm.mu.Unlock()
-
 	RecordLog("info", "plugin", "Manual local plugin scan requested", fmt.Sprintf("dir=%s", pm.baseDir), 0)
 	changed := pm.scanLocalPluginsLocked()
 	list := pm.listInstalledPluginsLocked()
 	RecordLog("info", "plugin", fmt.Sprintf("Manual local plugin scan completed: %d plugin(s), changed=%t", len(list), changed), summarizePluginStates(pm.plugins), 0)
+	pm.mu.Unlock()
+
 	if changed {
 		pm.emit("plugin:changed", map[string]any{
 			"action": "scanned",
@@ -603,9 +603,12 @@ func (pm *PluginManager) InstallPluginFromURL(pluginURL string) (*InstalledPlugi
 	destDir := filepath.Join(pm.baseDir, manifest.ID)
 
 	pm.mu.Lock()
-	defer pm.mu.Unlock()
-
-	// Phase 4: Atomic directory swap
+	locked := true
+	defer func() {
+		if locked {
+			pm.mu.Unlock()
+		}
+	}()
 	RecordLog("info", "plugin", fmt.Sprintf("[Phase 4/5] Deploying plugin files to destination: %s", destDir), "", 0)
 	if _, err := os.Stat(destDir); err == nil {
 		_ = os.RemoveAll(destDir)
@@ -641,6 +644,9 @@ func (pm *PluginManager) InstallPluginFromURL(pluginURL string) (*InstalledPlugi
 		RecordLog("error", "plugin", fmt.Sprintf("[Phase 5/5] Failed to save installed.json: %v", err), "", 0)
 		return nil, fmt.Errorf("failed to save installed.json: %w", err)
 	}
+	copyP := *installed
+	pm.mu.Unlock()
+	locked = false
 
 	pm.emit("plugin:changed", map[string]any{
 		"action": "installed",
@@ -651,7 +657,6 @@ func (pm *PluginManager) InstallPluginFromURL(pluginURL string) (*InstalledPlugi
 	RecordLog("info", "plugin", fmt.Sprintf("Plugin %q (v%s, id: %s) installed successfully in %dms", manifest.Name, manifest.Version, manifest.ID, totalDuration),
 		fmt.Sprintf("dir=%s, proxy=%s, source=%s", destDir, proxyDesc, pluginURL), totalDuration)
 
-	copyP := *installed
 	return &copyP, nil
 }
 
@@ -1010,7 +1015,12 @@ func flattenIfSingleFolder(dir string) error {
 // UninstallPlugin removes the plugin folder and updates installed.json.
 func (pm *PluginManager) UninstallPlugin(id string) error {
 	pm.mu.Lock()
-	defer pm.mu.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			pm.mu.Unlock()
+		}
+	}()
 
 	RecordLog("info", "plugin", fmt.Sprintf("Initiating uninstallation for plugin %s", id), "", 0)
 
@@ -1028,6 +1038,8 @@ func (pm *PluginManager) UninstallPlugin(id string) error {
 		RecordLog("error", "plugin", fmt.Sprintf("Failed to update installed.json during uninstallation of %s: %v", id, err), "", 0)
 		return fmt.Errorf("failed to update installed.json: %w", err)
 	}
+	pm.mu.Unlock()
+	locked = false
 
 	pm.emit("plugin:changed", map[string]any{
 		"action": "uninstalled",
@@ -1040,7 +1052,12 @@ func (pm *PluginManager) UninstallPlugin(id string) error {
 // SetPluginEnabled toggles whether a plugin is enabled.
 func (pm *PluginManager) SetPluginEnabled(id string, enabled bool) error {
 	pm.mu.Lock()
-	defer pm.mu.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			pm.mu.Unlock()
+		}
+	}()
 
 	p, exists := pm.plugins[id]
 	if !exists {
@@ -1061,6 +1078,9 @@ func (pm *PluginManager) SetPluginEnabled(id string, enabled bool) error {
 		action = "disabled"
 	}
 	RecordLog("info", "plugin", fmt.Sprintf("Plugin %q %s (previous=%t)", id, action, previous), fmt.Sprintf("id=%s enabled=%t index=%s", id, enabled, pm.indexPath), 0)
+	pm.mu.Unlock()
+	locked = false
+
 	pm.emit("plugin:changed", map[string]any{
 		"action": action,
 		"id":     id,

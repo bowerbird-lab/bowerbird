@@ -55,6 +55,7 @@ type Host struct {
 	vibrancy   *nsgocore.Signal[bool]
 	appearance *nsgocore.Signal[nsgocore.Appearance]
 	langVer    *nsgocore.Signal[int]
+	pluginVer  *nsgocore.Signal[int]
 
 	engineGID    atomic.Uint64
 	quitting     atomic.Bool
@@ -91,6 +92,12 @@ func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, a
 	}
 	ph.RegisterBuiltin(plugin.OfficialManifests()...)
 	h.pluginHost = ph
+	h.SyncPlugins()
+	h.Subscribe(func(name string, _ any) {
+		if name == "plugin:changed" {
+			h.SyncPlugins()
+		}
+	})
 	if app != nil {
 		h.engineGID.Store(currentGID())
 		h.peerEnv = mobile.ConfigureHostEnv(app, connect.HostEnv(app))
@@ -141,7 +148,91 @@ func NewTestHost(svc *core.Service, userDataDir string) *Host {
 	ph := plugin.NewHost(filepath.Join(userDataDir, "plugins"))
 	ph.RegisterBuiltin(plugin.OfficialManifests()...)
 	h.pluginHost = ph
+	h.SyncPlugins()
+	h.Subscribe(func(name string, _ any) {
+		if name == "plugin:changed" {
+			h.SyncPlugins()
+		}
+	})
 	return h
+}
+
+// PluginVersion returns the reactive plugin state version so views (Inspector,
+// Preview, Settings) re-render immediately when plugins are enabled or disabled.
+func (h *Host) PluginVersion() int {
+	if h == nil || h.pluginVer == nil {
+		return 0
+	}
+	return h.pluginVer.Get()
+}
+
+// BumpPluginVersion invalidates reactive plugin views on the engine goroutine.
+func (h *Host) BumpPluginVersion() {
+	if h == nil {
+		return
+	}
+	h.Post(func() {
+		if h.pluginVer != nil {
+			h.pluginVer.Set(h.pluginVer.Get() + 1)
+		}
+	})
+}
+
+// SyncPlugins reconciles pluginHost with core.PluginManager's installed.json,
+// closes open windows for any newly disabled plugins, and bumps pluginVer.
+func (h *Host) SyncPlugins() {
+	if h == nil || h.pluginHost == nil {
+		return
+	}
+	h.pluginHost.Scan()
+	if h.svc != nil {
+		if installed, err := h.svc.ListInstalledPlugins(); err == nil {
+			states := make(map[string]bool, len(installed))
+			for _, p := range installed {
+				states[p.ID] = p.Enabled
+			}
+			h.pluginHost.SyncEnabledStates(states)
+		}
+	}
+	h.closeDisabledPluginWindows()
+	h.BumpPluginVersion()
+}
+
+func (h *Host) closeDisabledPluginWindows() {
+	if h == nil || h.pluginHost == nil {
+		return
+	}
+	h.mu.Lock()
+	var toClose []*desktop.Window
+	for k, w := range h.keyedWins {
+		rest, ok := strings.CutPrefix(k, "plugin:")
+		if !ok {
+			continue
+		}
+		pluginID, _, hasSep := strings.Cut(rest, ":")
+		if !hasSep || pluginID == "" {
+			continue
+		}
+		if h.pluginHost.IsEnabled(pluginID) {
+			continue
+		}
+		if w != nil && !w.Closed() {
+			toClose = append(toClose, w)
+		}
+		delete(h.keyedWins, k)
+		delete(h.winScopes, k)
+	}
+	h.mu.Unlock()
+	if len(toClose) == 0 {
+		return
+	}
+	h.RunOnMain(func() {
+		for _, w := range toClose {
+			if w != nil && !w.Closed() {
+				w.Close()
+			}
+		}
+	})
 }
 
 // NativeFeature reports whether the native preview or feature plugin with id
@@ -283,6 +374,7 @@ func (h *Host) BindScope(cx *nsgocore.Scope) {
 	h.vibrancy = nsgocore.NewSignal(cx, vibrancyOn)
 	h.appearance = nsgocore.NewSignal(cx, h.resolveInitialAppearance())
 	h.langVer = nsgocore.NewSignal(cx, 1)
+	h.pluginVer = nsgocore.NewSignal(cx, 1)
 }
 
 func (h *Host) resolveInitialAppearance() nsgocore.Appearance {

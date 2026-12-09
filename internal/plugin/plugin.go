@@ -12,6 +12,7 @@ package plugin
 
 import (
 	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -153,6 +154,7 @@ func (h *Host) Scan() {
 			found[id] = p
 		}
 	}
+	installedEnabled, hasInstalledIndex := loadInstalledEnabled(base)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, p := range h.plugins {
@@ -178,11 +180,79 @@ func (h *Host) Scan() {
 			p.Settings = state.Settings
 			p.Grants = state.Grants
 		}
+		// When installed.json (core.PluginManager's canonical index) exists, it
+		// is the single source of truth for enabled/disabled state. Any external
+		// plugin not explicitly enabled there stays disabled.
+		if hasInstalledIndex {
+			if enabled, ok := installedEnabled[id]; ok {
+				p.Enabled = enabled
+			} else if !p.Manifest.Builtin {
+				p.Enabled = false
+			}
+		}
 		h.plugins[id] = p
-		h.logPlugin("info", p, "manifest.loaded", fmt.Sprintf("version=%s hooks=%v network=%v process=%v openExternal=%t", p.Manifest.Version, p.Manifest.Hooks, p.Manifest.Permissions.Network, p.Manifest.Permissions.Process, p.Manifest.Permissions.OpenExternal), 0)
+		h.logPlugin("info", p, "manifest.loaded", fmt.Sprintf("version=%s enabled=%t hooks=%v network=%v process=%v openExternal=%t", p.Manifest.Version, p.Enabled, p.Manifest.Hooks, p.Manifest.Permissions.Network, p.Manifest.Permissions.Process, p.Manifest.Permissions.OpenExternal), 0)
 	}
 	h.rebuildURLIndexLocked()
 	h.saveIndexLocked()
+}
+
+// SyncEnabledStates reconciles every loaded plugin's enabled flag against an
+// authoritative map (typically core.PluginManager's installed.json). External
+// plugins absent from states are disabled by default.
+func (h *Host) SyncEnabledStates(states map[string]bool) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, p := range h.plugins {
+		if enabled, ok := states[id]; ok {
+			p.Enabled = enabled
+		} else if !p.Manifest.Builtin {
+			p.Enabled = false
+		}
+	}
+	h.rebuildURLIndexLocked()
+	h.saveIndexLocked()
+}
+
+func loadInstalledEnabled(baseDir string) (map[string]bool, bool) {
+	if strings.TrimSpace(baseDir) == "" {
+		return nil, false
+	}
+	data, err := os.ReadFile(filepath.Join(baseDir, "installed.json"))
+	if err != nil {
+		return nil, false
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return nil, false
+	}
+	var list []core.InstalledPlugin
+	switch trimmed[0] {
+	case '[':
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return nil, false
+		}
+	case '{':
+		var wrapper struct {
+			Plugins []core.InstalledPlugin `json:"plugins"`
+		}
+		if err := json.Unmarshal(trimmed, &wrapper); err != nil {
+			return nil, false
+		}
+		list = wrapper.Plugins
+	default:
+		return nil, false
+	}
+	out := make(map[string]bool, len(list))
+	for _, item := range list {
+		if item.ID != "" {
+			out[item.ID] = item.Enabled
+		}
+	}
+	return out, true
 }
 
 func (h *Host) rebuildURLIndexLocked() {
@@ -409,6 +479,17 @@ func (h *Host) MatchPreview(extension, mimeType string) *Plugin {
 	cp := *best
 	return &cp
 }
+
+// HasNativePreview reports whether an enabled preview plugin declares the given
+// native renderer for the extension or MIME type. When h is nil it defaults to true.
+func (h *Host) HasNativePreview(renderer, extension, mimeType string) bool {
+	if h == nil {
+		return true
+	}
+	pl := h.MatchPreview(extension, mimeType)
+	return pl != nil && strings.EqualFold(strings.TrimSpace(pl.Manifest.Native), strings.TrimSpace(renderer))
+}
+
 // MatchPreviewWebView returns the highest-priority enabled plugin that
 // contributes a self-maintained WebView preview (`preview.entry`) for the
 // given extension or MIME type.
@@ -512,6 +593,27 @@ func (h *Host) CanUninstall(id string) bool {
 	base := filepath.Clean(h.baseDir)
 	dir := filepath.Clean(p.Dir)
 	return strings.HasPrefix(dir, base+string(os.PathSeparator))
+}
+
+// GetSetting reads one stored setting value, falling back to the manifest default.
+func (h *Host) GetSetting(id, key string) string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	p, ok := h.plugins[id]
+	if !ok {
+		return ""
+	}
+	if p.Settings != nil {
+		if v, exists := p.Settings[key]; exists {
+			return v
+		}
+	}
+	for _, setting := range p.Manifest.Settings {
+		if setting.Key == key {
+			return setting.Default
+		}
+	}
+	return ""
 }
 
 // SetSetting stores one setting value.
@@ -967,42 +1069,6 @@ func (h *Host) Actions(ctx ItemContext) []Action {
 		}
 	}
 	return out
-}
-
-// FindByCapability returns the first enabled plugin that advertises the given
-// capability string in its manifest (e.g. "ai-image-edit").
-func (h *Host) FindByCapability(capability string) *Plugin {
-	capability = strings.TrimSpace(capability)
-	if capability == "" {
-		return nil
-	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	var best *Plugin
-	for _, p := range h.plugins {
-		if !p.Enabled {
-			continue
-		}
-		matched := false
-		for _, capName := range p.Manifest.Capabilities {
-			if strings.EqualFold(strings.TrimSpace(capName), capability) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			continue
-		}
-		if best == nil || p.Manifest.Priority > best.Manifest.Priority ||
-			(p.Manifest.Priority == best.Manifest.Priority && p.Manifest.ID < best.Manifest.ID) {
-			best = p
-		}
-	}
-	if best == nil {
-		return nil
-	}
-	cp := *best
-	return &cp
 }
 
 // RunAction executes a previously advertised action.

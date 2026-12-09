@@ -439,10 +439,15 @@ func pluginPreviewAPI(host *Host, pl *plugin.Plugin, selected core.Item) http.Ha
 				ws.RefreshAll()
 			}
 		})
+		savedID := ""
+		if saved != nil {
+			savedID = saved.ID
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":   true,
+			"id":   savedID,
 			"item": saved,
 		})
 	})

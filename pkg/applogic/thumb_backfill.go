@@ -134,14 +134,17 @@ func (q *ThumbBackfillQueue) CanGenerate(item core.Item) bool {
 	featureOn := func(id string) bool {
 		return q.cfg.PluginHost == nil || q.cfg.PluginHost.IsEnabled(id)
 	}
+	nativePreviewOn := func(renderer string) bool {
+		return q.cfg.PluginHost == nil || q.cfg.PluginHost.HasNativePreview(renderer, ext, item.MimeType)
+	}
 	switch {
-	case (ext == "psd" || ext == "psb") && featureOn("official.psd-preview"):
+	case (ext == "psd" || ext == "psb") && nativePreviewOn("psd"):
 		return true
-	case ext == "hsj" && featureOn("official.hsj-preview"):
+	case ext == "hsj" && nativePreviewOn("hsj"):
 		return true
-	case ext == "ipv" && featureOn("official.ipv-preview"):
+	case ext == "ipv" && nativePreviewOn("ipv"):
 		return true
-	case ext == "pntr" && featureOn("official.pntr-preview"):
+	case ext == "pntr" && nativePreviewOn("pntr"):
 		return true
 	case MediaCategory(item) == "video" && featureOn("builtin.video"):
 		return true
@@ -315,7 +318,11 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 		return updated, err
 	}
 
-	if (ext == "psd" || ext == "psb") && featureOn("official.psd-preview") {
+	nativePreviewOn := func(renderer string) bool {
+		return q.cfg.PluginHost == nil || q.cfg.PluginHost.HasNativePreview(renderer, ext, item.MimeType)
+	}
+
+	if (ext == "psd" || ext == "psb") && nativePreviewOn("psd") {
 		if info, img, err := core.ReadPSD(item.FilePath); err == nil && img != nil {
 			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, info.Width, info.Height); err == nil {
 				logThumbSuccess(item, "psd", start)
@@ -325,7 +332,7 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 			return nil, err
 		}
 	}
-	if ext == "hsj" && featureOn("official.hsj-preview") {
+	if ext == "hsj" && nativePreviewOn("hsj") {
 		if img, w, h, err := core.ReadHSJ(item.FilePath); err == nil && img != nil {
 			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h); err == nil {
 				logThumbSuccess(item, "hsj", start)
@@ -335,7 +342,7 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 			return nil, err
 		}
 	}
-	if ext == "ipv" && featureOn("official.ipv-preview") {
+	if ext == "ipv" && nativePreviewOn("ipv") {
 		if img, w, h, err := core.ReadIPV(item.FilePath); err == nil && img != nil {
 			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h); err == nil {
 				logThumbSuccess(item, "ipv", start)
@@ -345,7 +352,7 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 			return nil, err
 		}
 	}
-	if ext == "pntr" && featureOn("official.pntr-preview") {
+	if ext == "pntr" && nativePreviewOn("pntr") {
 		if img, w, h, err := core.ReadPNTR(item.FilePath); err == nil && img != nil {
 			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h); err == nil {
 				logThumbSuccess(item, "pntr", start)

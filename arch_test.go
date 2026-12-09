@@ -220,20 +220,38 @@ func TestArchNSAppNoLegacyMyGo(t *testing.T) {
 	}
 }
 
-// TestArchNoHardcodedExternalPlugins enforces that host code does not embed
-// external plugin business logic (e.g., Mage-specific endpoints or IDs).
+// TestArchNoHardcodedExternalPlugins enforces that host code and i18n bundles
+// do not embed external plugin business logic (e.g., Mage-specific endpoints,
+// IDs, or UI strings).
 func TestArchNoHardcodedExternalPlugins(t *testing.T) {
 	forbiddenTokens := []string{
 		"mage.space",
 		"official.mage",
+		"mage ai",
+		"ai-image-edit",
+		"official.psd-preview",
+		"official.hsj-preview",
+		"official.ipv-preview",
+		"official.pntr-preview",
 	}
-	dirs := []string{"core", filepath.Join("internal", "nsapp")}
+	dirs := []string{
+		"core",
+		filepath.Join("internal", "nsapp"),
+		filepath.Join("internal", "plugin"),
+		"pkg",
+		filepath.Join("internal", "i18n"),
+	}
 	for _, dir := range dirs {
 		err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if d.IsDir() {
+				return nil
+			}
+			isGoSource := strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go")
+			isI18nJSON := filepath.Dir(path) == filepath.Join("internal", "i18n") && strings.HasSuffix(path, ".json")
+			if !isGoSource && !isI18nJSON {
 				return nil
 			}
 			data, err := os.ReadFile(path)
