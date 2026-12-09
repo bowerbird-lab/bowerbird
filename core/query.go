@@ -3,7 +3,6 @@ package core
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -275,11 +274,58 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 	if db == nil || active == nil {
 		return page, nil
 	}
-	m.cacheMu.RLock()
-	loaded := m.cacheLoaded
-	m.cacheMu.RUnlock()
-	if !loaded {
+	idx, ok := m.acquireDerivedRLock()
+	if !ok {
+		m.cacheMu.RUnlock()
 		return m.diskQueryPage(spec, sortOrder, offset, limit, folderScope, onlyUnrated)
+	}
+	defer m.cacheMu.RUnlock()
+
+	text := strings.ToLower(strings.TrimSpace(spec.Text))
+	order := normalizeSortOrder(sortOrder)
+	isAsc := order == "asc"
+	nameSort := isNameSortOrder(order)
+	n := len(m.itemsDesc)
+
+	// Fast path 1: unfiltered desc/asc pagination is O(limit) with zero scanning.
+	if !nameSort && !onlyUnrated && len(folderScope) == 0 && simpleWorkspaceQuery(spec) {
+		page.Total = n
+		page.TotalSize = idx.totalSize
+		if offset < n {
+			count := min(limit, n-offset)
+			page.Items = make([]Item, count)
+			if !isAsc {
+				copy(page.Items, m.itemsDesc[offset:offset+count])
+			} else {
+				for i := 0; i < count; i++ {
+					page.Items[i] = m.itemsDesc[n-1-offset-i]
+				}
+			}
+		}
+		return page, nil
+	}
+
+	candList, hasCand, exactCand, exactTotalSize := selectCandidateList(idx, spec, text, folderScope, onlyUnrated)
+
+	// Fast path 2: exact single-predicate posting list in desc/asc order is O(limit).
+	if !nameSort && exactCand {
+		mLen := len(candList)
+		page.Total = mLen
+		page.TotalSize = exactTotalSize
+		if offset < mLen {
+			count := min(limit, mLen-offset)
+			page.Items = make([]Item, count)
+			if !isAsc {
+				for i := 0; i < count; i++ {
+					page.Items[i] = m.itemsDesc[candList[offset+i]]
+				}
+			} else {
+				for i := 0; i < count; i++ {
+					page.Items[i] = m.itemsDesc[candList[mLen-1-offset-i]]
+				}
+			}
+		}
+		return page, nil
 	}
 
 	var scope map[string]struct{}
@@ -292,23 +338,79 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 		}
 	}
 
-	text := strings.ToLower(strings.TrimSpace(spec.Text))
-	order := normalizeSortOrder(sortOrder)
-	isAsc := order == "asc"
-	nameSort := isNameSortOrder(order)
+	cq := compileQuery(spec)
+	if !cq.colorValid {
+		return page, nil
+	}
 
-	m.cacheMu.RLock()
-	defer m.cacheMu.RUnlock()
-
-	n := len(m.itemsDesc)
 	if nameSort {
 		var matchedItems []Item
-		for step := 0; step < n; step++ {
-			it := &m.itemsDesc[step]
+		if hasCand {
+			matchedItems = make([]Item, 0, len(candList))
+			for _, itemPos := range candList {
+				it := &m.itemsDesc[itemPos]
+				if !exactCand {
+					if text != "" && !strings.Contains(m.searchIndex[it.ID], text) {
+						continue
+					}
+					if !cq.matchesIndexed(it, idx, itemPos) {
+						continue
+					}
+					if onlyUnrated && it.Rating != 0 {
+						continue
+					}
+					if scope != nil && !itemInFolderScope(it, scope) {
+						continue
+					}
+				}
+				page.Total++
+				page.TotalSize += it.Size
+				matchedItems = append(matchedItems, *it)
+			}
+		} else {
+			for step := 0; step < n; step++ {
+				it := &m.itemsDesc[step]
+				if text != "" && !strings.Contains(m.searchIndex[it.ID], text) {
+					continue
+				}
+				if !cq.matchesIndexed(it, idx, step) {
+					continue
+				}
+				if onlyUnrated && it.Rating != 0 {
+					continue
+				}
+				if scope != nil && !itemInFolderScope(it, scope) {
+					continue
+				}
+				page.Total++
+				page.TotalSize += it.Size
+				matchedItems = append(matchedItems, *it)
+			}
+		}
+		sortItemsByName(matchedItems, order == "name_desc")
+		if offset < len(matchedItems) {
+			end := min(offset+limit, len(matchedItems))
+			page.Items = make([]Item, end-offset)
+			copy(page.Items, matchedItems[offset:end])
+		}
+		return page, nil
+	}
+
+	matched := 0
+	if hasCand {
+		mLen := len(candList)
+		page.Items = make([]Item, 0, min(limit, mLen))
+		for step := 0; step < mLen; step++ {
+			posIdx := step
+			if isAsc {
+				posIdx = mLen - 1 - step
+			}
+			itemPos := candList[posIdx]
+			it := &m.itemsDesc[itemPos]
 			if text != "" && !strings.Contains(m.searchIndex[it.ID], text) {
 				continue
 			}
-			if !spec.matches(it) {
+			if !cq.matchesIndexed(it, idx, itemPos) {
 				continue
 			}
 			if onlyUnrated && it.Rating != 0 {
@@ -319,27 +421,25 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 			}
 			page.Total++
 			page.TotalSize += it.Size
-			matchedItems = append(matchedItems, *it)
-		}
-		sortItemsByName(matchedItems, order == "name_desc")
-		if offset < len(matchedItems) {
-			end := min(offset+limit, len(matchedItems))
-			page.Items = append(page.Items, matchedItems[offset:end]...)
+			if matched >= offset && len(page.Items) < limit {
+				page.Items = append(page.Items, *it)
+			}
+			matched++
 		}
 		return page, nil
 	}
 
-	matched := 0
+	page.Items = make([]Item, 0, min(limit, n))
 	for step := 0; step < n; step++ {
-		idx := step
+		itemPos := step
 		if isAsc {
-			idx = n - 1 - step
+			itemPos = n - 1 - step
 		}
-		it := &m.itemsDesc[idx]
+		it := &m.itemsDesc[itemPos]
 		if text != "" && !strings.Contains(m.searchIndex[it.ID], text) {
 			continue
 		}
-		if !spec.matches(it) {
+		if !cq.matchesIndexed(it, idx, itemPos) {
 			continue
 		}
 		if onlyUnrated && it.Rating != 0 {
@@ -378,55 +478,25 @@ func (m *LibraryManager) WorkspaceStats(sortOrder string) (WorkspaceStats, error
 	if db == nil || active == nil {
 		return stats, nil
 	}
-	m.cacheMu.RLock()
-	loaded := m.cacheLoaded
-	m.cacheMu.RUnlock()
-	if !loaded {
+	idx, ok := m.acquireDerivedRLock()
+	if !ok {
+		m.cacheMu.RUnlock()
 		return m.diskWorkspaceStats(sortOrder)
 	}
-
-	isAsc := strings.ToLower(sortOrder) == "asc"
-	m.cacheMu.RLock()
 	defer m.cacheMu.RUnlock()
 
-	n := len(m.itemsDesc)
-	stats.Total = n
-	colorCounts := make(map[string]int)
-	colorOrder := make([]string, 0, 8)
-	sampled := 0
-	for step := 0; step < n; step++ {
-		idx := step
-		if isAsc {
-			idx = n - 1 - step
-		}
-		it := &m.itemsDesc[idx]
-		stats.TotalSize += it.Size
-		if len(it.Tags) == 0 {
-			stats.UntaggedCount++
-		}
-		if len(it.Folders) == 0 {
-			stats.UncategorizedCount++
-		}
-		if sampled < 1000 {
-			sampled++
-			if it.DominantColor != "" {
-				hex := strings.ToUpper(it.DominantColor)
-				if _, seen := colorCounts[hex]; !seen {
-					colorOrder = append(colorOrder, hex)
-				}
-				colorCounts[hex]++
-			}
-		}
+	cached := idx.statsDesc
+	if strings.ToLower(sortOrder) == "asc" {
+		cached = idx.statsAsc
 	}
-
-	sort.SliceStable(colorOrder, func(i, j int) bool {
-		return colorCounts[colorOrder[i]] > colorCounts[colorOrder[j]]
-	})
-	if len(colorOrder) > 8 {
-		colorOrder = colorOrder[:8]
+	if len(cached.TopColors) > 0 {
+		colors := make([]string, len(cached.TopColors))
+		copy(colors, cached.TopColors)
+		cached.TopColors = colors
+	} else {
+		cached.TopColors = []string{}
 	}
-	stats.TopColors = colorOrder
-	return stats, nil
+	return cached, nil
 }
 
 // FolderPreviews returns, for each folder-ID group, the full distinct count and
@@ -436,15 +506,7 @@ func (m *LibraryManager) WorkspaceStats(sortOrder string) (WorkspaceStats, error
 // items in the current sort order.
 func (m *LibraryManager) FolderPreviews(folderGroups [][]string, sortOrder string) ([]FolderPreview, error) {
 	previews := make([]FolderPreview, len(folderGroups))
-	sets := make([]map[string]struct{}, len(folderGroups))
-	for i, group := range folderGroups {
-		set := make(map[string]struct{}, len(group))
-		for _, id := range group {
-			if id != "" {
-				set[id] = struct{}{}
-			}
-		}
-		sets[i] = set
+	for i := range folderGroups {
 		previews[i] = FolderPreview{Items: []Item{}}
 	}
 
@@ -455,79 +517,122 @@ func (m *LibraryManager) FolderPreviews(folderGroups [][]string, sortOrder strin
 	if db == nil || active == nil {
 		return previews, nil
 	}
-	m.cacheMu.RLock()
-	loaded := m.cacheLoaded
-	m.cacheMu.RUnlock()
-	if !loaded {
+
+	idx, ok := m.acquireDerivedRLock()
+	if !ok {
+		m.cacheMu.RUnlock()
 		return m.diskFolderPreviews(folderGroups, sortOrder)
 	}
+	defer m.cacheMu.RUnlock()
 
 	order := normalizeSortOrder(sortOrder)
 	isAsc := order == "asc"
 	nameSort := isNameSortOrder(order)
-	m.cacheMu.RLock()
-	defer m.cacheMu.RUnlock()
 
-	// First four items per folder in sort order; enough to build any cover.
-	folderFirst := make(map[string][]Item, len(folderGroups)*2)
-	var nameCandidates []Item
-	allFolderIDs := make(map[string]struct{})
-	if nameSort {
-		for _, set := range sets {
-			for fid := range set {
-				allFolderIDs[fid] = struct{}{}
-			}
-		}
-	}
-	n := len(m.itemsDesc)
-	for step := 0; step < n; step++ {
-		idx := step
-		if isAsc {
-			idx = n - 1 - step
-		}
-		it := &m.itemsDesc[idx]
-		if nameSort {
-			if len(allFolderIDs) > 0 && itemInFolderScope(it, allFolderIDs) {
-				nameCandidates = append(nameCandidates, *it)
-			}
-		} else {
-			for _, fid := range it.Folders {
-				if len(folderFirst[fid]) < 4 {
-					folderFirst[fid] = append(folderFirst[fid], *it)
-				}
-			}
-		}
-		for gi, set := range sets {
-			if len(set) == 0 || !itemInFolderScope(it, set) {
+	if !nameSort {
+		for gi, group := range folderGroups {
+			if len(group) == 0 {
 				continue
 			}
-			previews[gi].Total++
-			previews[gi].TotalSize += it.Size
-		}
-	}
-	if nameSort && len(nameCandidates) > 0 {
-		sortItemsByName(nameCandidates, order == "name_desc")
-		for i := range nameCandidates {
-			it := nameCandidates[i]
-			for _, fid := range it.Folders {
-				if len(folderFirst[fid]) < 4 {
-					folderFirst[fid] = append(folderFirst[fid], it)
+			// Fast path: single folder group is O(1) via precomputed folder index & total size.
+			if len(group) == 1 {
+				fid := group[0]
+				if fid == "" {
+					continue
+				}
+				list := idx.folderIdx[fid]
+				previews[gi].Total = len(list)
+				previews[gi].TotalSize = idx.folderTotalSize[fid]
+				take := min(4, len(list))
+				if take > 0 {
+					previews[gi].Items = make([]Item, take)
+					if !isAsc {
+						for k := 0; k < take; k++ {
+							previews[gi].Items[k] = m.itemsDesc[list[k]]
+						}
+					} else {
+						for k := 0; k < take; k++ {
+							previews[gi].Items[k] = m.itemsDesc[list[len(list)-1-k]]
+						}
+					}
+				}
+				continue
+			}
+
+			// Multi-folder group: deduplicate only over items belonging to folders in this group.
+			seenPos := make(map[int]struct{})
+			seenCover := make(map[int]struct{}, 4)
+			for _, fid := range group {
+				if fid == "" {
+					continue
+				}
+				list := idx.folderIdx[fid]
+				for _, pos := range list {
+					if _, dup := seenPos[pos]; !dup {
+						seenPos[pos] = struct{}{}
+						previews[gi].Total++
+						previews[gi].TotalSize += m.itemsDesc[pos].Size
+					}
+				}
+				if len(previews[gi].Items) < 4 {
+					for step := 0; step < len(list) && len(previews[gi].Items) < 4; step++ {
+						pos := list[step]
+						if isAsc {
+							pos = list[len(list)-1-step]
+						}
+						if _, dup := seenCover[pos]; dup {
+							continue
+						}
+						seenCover[pos] = struct{}{}
+						previews[gi].Items = append(previews[gi].Items, m.itemsDesc[pos])
+					}
 				}
 			}
 		}
+		return previews, nil
 	}
 
+	// Name-sorted folder previews: only touch items in requested folders.
+	folderFirst := make(map[string][]Item, len(folderGroups)*2)
 	for gi, group := range folderGroups {
-		seen := make(map[string]struct{}, 4)
+		if len(group) == 0 {
+			continue
+		}
+		seenPos := make(map[int]struct{})
+		for _, fid := range group {
+			if fid == "" {
+				continue
+			}
+			list := idx.folderIdx[fid]
+			for _, pos := range list {
+				if _, dup := seenPos[pos]; !dup {
+					seenPos[pos] = struct{}{}
+					previews[gi].Total++
+					previews[gi].TotalSize += m.itemsDesc[pos].Size
+				}
+			}
+			if _, built := folderFirst[fid]; !built && len(list) > 0 {
+				cands := make([]Item, len(list))
+				for k, pos := range list {
+					cands[k] = m.itemsDesc[pos]
+				}
+				sortItemsByName(cands, order == "name_desc")
+				if len(cands) > 4 {
+					cands = cands[:4]
+				}
+				folderFirst[fid] = cands
+			}
+		}
+		seenID := make(map[string]struct{}, 4)
 		for _, fid := range group {
 			for _, it := range folderFirst[fid] {
 				if len(previews[gi].Items) >= 4 {
 					break
 				}
-				if _, ok := seen[it.ID]; ok {
+				if _, dup := seenID[it.ID]; dup {
 					continue
 				}
-				seen[it.ID] = struct{}{}
+				seenID[it.ID] = struct{}{}
 				previews[gi].Items = append(previews[gi].Items, it)
 			}
 			if len(previews[gi].Items) >= 4 {

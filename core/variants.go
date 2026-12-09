@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 func (m *LibraryManager) updateItemMetadataVariants(libPath, itemID string, variants []string, now int64) error {
@@ -410,53 +411,108 @@ func (m *LibraryManager) SetPrimaryVariant(parentID string, newPrimaryID string)
 
 // NaturalLess implements natural alphanumeric comparison for strings (case-insensitive,
 // handling embedded integers of arbitrary length without integer overflow).
+// Operates directly on UTF-8 strings with an ASCII fast path and zero allocations.
 func NaturalLess(s1, s2 string) bool {
-	r1 := []rune(s1)
-	r2 := []rune(s2)
-	n1, n2 := len(r1), len(r2)
+	n1, n2 := len(s1), len(s2)
 	i, j := 0, 0
 	for i < n1 && j < n2 {
-		c1 := r1[i]
-		c2 := r2[j]
+		b1, b2 := s1[i], s2[j]
+		if b1 < utf8.RuneSelf && b2 < utf8.RuneSelf {
+			d1 := b1 >= '0' && b1 <= '9'
+			d2 := b2 >= '0' && b2 <= '9'
+			if d1 && d2 {
+				start1 := i
+				for i < n1 && s1[i] >= '0' && s1[i] <= '9' {
+					i++
+				}
+				start2 := j
+				for j < n2 && s2[j] >= '0' && s2[j] <= '9' {
+					j++
+				}
+				// Trim leading ASCII '0'
+				t1 := start1
+				for t1 < i && s1[t1] == '0' {
+					t1++
+				}
+				t2 := start2
+				for t2 < j && s2[t2] == '0' {
+					t2++
+				}
+				len1, len2 := i-t1, j-t2
+				if len1 != len2 {
+					return len1 < len2
+				}
+				if s1[t1:i] != s2[t2:j] {
+					return s1[t1:i] < s2[t2:j]
+				}
+				// Equal numeric value: fewer leading zeros comes first.
+				if (i - start1) != (j - start2) {
+					return (i - start1) < (j - start2)
+				}
+				continue
+			}
+			// ASCII lowercase fold
+			l1 := b1
+			if l1 >= 'A' && l1 <= 'Z' {
+				l1 += 'a' - 'A'
+			}
+			l2 := b2
+			if l2 >= 'A' && l2 <= 'Z' {
+				l2 += 'a' - 'A'
+			}
+			if l1 != l2 {
+				return l1 < l2
+			}
+			i++
+			j++
+			continue
+		}
+
+		c1, w1 := utf8.DecodeRuneInString(s1[i:])
+		c2, w2 := utf8.DecodeRuneInString(s2[j:])
 		if unicode.IsDigit(c1) && unicode.IsDigit(c2) {
-			// Extract digit runs
 			start1 := i
-			for i < n1 && unicode.IsDigit(r1[i]) {
-				i++
+			i += w1
+			for i < n1 {
+				r, w := utf8.DecodeRuneInString(s1[i:])
+				if !unicode.IsDigit(r) {
+					break
+				}
+				i += w
 			}
 			start2 := j
-			for j < n2 && unicode.IsDigit(r2[j]) {
-				j++
+			j += w2
+			for j < n2 {
+				r, w := utf8.DecodeRuneInString(s2[j:])
+				if !unicode.IsDigit(r) {
+					break
+				}
+				j += w
 			}
-			digits1 := string(r1[start1:i])
-			digits2 := string(r2[start2:j])
-
-			// Trim leading zeros
+			digits1 := s1[start1:i]
+			digits2 := s2[start2:j]
 			trim1 := strings.TrimLeft(digits1, "0")
 			trim2 := strings.TrimLeft(digits2, "0")
-
 			if len(trim1) != len(trim2) {
 				return len(trim1) < len(trim2)
 			}
 			if trim1 != trim2 {
 				return trim1 < trim2
 			}
-			// If numerical values are equal, fewer leading zeros comes first (e.g. 1 before 01)
 			if len(digits1) != len(digits2) {
 				return len(digits1) < len(digits2)
 			}
-		} else {
-			low1 := unicode.ToLower(c1)
-			low2 := unicode.ToLower(c2)
-			if low1 != low2 {
-				return low1 < low2
-			}
-			i++
-			j++
+			continue
 		}
+		low1 := unicode.ToLower(c1)
+		low2 := unicode.ToLower(c2)
+		if low1 != low2 {
+			return low1 < low2
+		}
+		i += w1
+		j += w2
 	}
 	if i >= n1 && j >= n2 {
-		// Tie break with raw rune comparison if case-insensitively equal
 		return s1 < s2
 	}
 	return i >= n1 && j < n2

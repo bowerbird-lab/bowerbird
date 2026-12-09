@@ -3,7 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -44,7 +44,9 @@ func scanStoredItem(row interface{ Scan(...any) error }) (Item, error) {
 	if metadata != "" {
 		_ = json.Unmarshal([]byte(metadata), &item.Meta)
 	}
-	_ = json.Unmarshal([]byte(folders), &item.Folders)
+	if folders != "" && folders != "[]" {
+		_ = json.Unmarshal([]byte(folders), &item.Folders)
+	}
 	if variantsJSON != "" {
 		_ = json.Unmarshal([]byte(variantsJSON), &item.Variants)
 	}
@@ -68,6 +70,114 @@ func diskItemScope(trash bool, folders []string) (string, []any) {
 	return where, args
 }
 
+func isASCIIString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func escapeSQLLike(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
+}
+
+// appendSpecSQLFilters pushes exact or sound superset predicates from spec into SQL
+// so SQLite eliminates non-matching rows before Go ever scans them.
+func appendSpecSQLFilters(spec QuerySpec, where string, args []any, trash bool) (string, []any) {
+	var b strings.Builder
+	b.WriteString(where)
+
+	for _, r := range spec.Ratings {
+		b.WriteString(" AND COALESCE(i.rating,0)=?")
+		args = append(args, r)
+	}
+	for _, sz := range spec.Sizes {
+		const oneMB = int64(1024 * 1024)
+		const tenMB = 10 * oneMB
+		switch sz {
+		case "small":
+			b.WriteString(" AND i.size < ?")
+			args = append(args, oneMB)
+		case "medium":
+			b.WriteString(" AND i.size >= ? AND i.size <= ?")
+			args = append(args, oneMB, tenMB)
+		case "large":
+			b.WriteString(" AND i.size > ?")
+			args = append(args, tenMB)
+		}
+	}
+	if spec.Untagged {
+		b.WriteString(" AND COALESCE(i.tags,'')=''")
+	}
+	if spec.Uncategorized && !trash {
+		b.WriteString(" AND NOT EXISTS (SELECT 1 FROM item_folders f WHERE f.item_id=i.id)")
+	}
+	if !trash {
+		for _, folder := range spec.Folders {
+			if strings.EqualFold(folder, "none") {
+				b.WriteString(" AND NOT EXISTS (SELECT 1 FROM item_folders f WHERE f.item_id=i.id)")
+			} else {
+				b.WriteString(" AND i.id IN (SELECT f.item_id FROM item_folders f WHERE f.folder_id=?)")
+				args = append(args, folder)
+			}
+		}
+	}
+	for _, field := range spec.Has {
+		switch field {
+		case "url":
+			b.WriteString(" AND TRIM(COALESCE(i.url,''))<>''")
+		case "note":
+			b.WriteString(" AND TRIM(COALESCE(i.note,''))<>''")
+		case "prompt":
+			b.WriteString(" AND TRIM(COALESCE(i.prompt,''))<>''")
+		case "tag":
+			b.WriteString(" AND COALESCE(i.tags,'')<>''")
+		case "folder":
+			if !trash {
+				b.WriteString(" AND EXISTS (SELECT 1 FROM item_folders f WHERE f.item_id=i.id)")
+			}
+		}
+	}
+	for _, field := range spec.No {
+		switch field {
+		case "url":
+			b.WriteString(" AND TRIM(COALESCE(i.url,''))=''")
+		case "note":
+			b.WriteString(" AND TRIM(COALESCE(i.note,''))=''")
+		case "prompt":
+			b.WriteString(" AND TRIM(COALESCE(i.prompt,''))=''")
+		case "tag":
+			b.WriteString(" AND COALESCE(i.tags,'')=''")
+		case "folder":
+			if !trash {
+				b.WriteString(" AND NOT EXISTS (SELECT 1 FROM item_folders f WHERE f.item_id=i.id)")
+			}
+		}
+	}
+	for _, tag := range spec.Tags {
+		if isASCIIString(tag) {
+			b.WriteString(` AND LOWER(',' || COALESCE(i.tags,'') || ',') LIKE ? ESCAPE '\'`)
+			args = append(args, "%,"+escapeSQLLike(strings.ToLower(tag))+",%")
+		} else {
+			b.WriteString(" AND COALESCE(i.tags,'')<>''")
+		}
+	}
+	if len(spec.Colors) > 0 {
+		b.WriteString(" AND (COALESCE(i.dominant_color,'')<>'' OR COALESCE(i.palette,'')<>'')")
+	}
+	text := strings.ToLower(strings.TrimSpace(spec.Text))
+	if text != "" && isASCIIString(text) {
+		b.WriteString(" AND (INSTR(LOWER(i.name),?)>0 OR INSTR(LOWER(COALESCE(i.tags,'')),?)>0 OR INSTR(LOWER(i.extension),?)>0 OR INSTR(LOWER(COALESCE(i.hex,'')),?)>0 OR INSTR(LOWER(COALESCE(i.note,'')),?)>0 OR INSTR(LOWER(COALESCE(i.prompt,'')),?)>0)")
+		args = append(args, text, text, text, text, text, text)
+	}
+	return b.String(), args
+}
+
 func normalizeSortOrder(sortOrder string) string {
 	switch strings.ToLower(strings.TrimSpace(sortOrder)) {
 	case "asc":
@@ -87,18 +197,49 @@ func isNameSortOrder(sortOrder string) bool {
 }
 
 func sortItemsByName(items []Item, desc bool) {
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].Name != items[j].Name {
+	n := len(items)
+	if n <= 1 {
+		return
+	}
+	// Sort an index permutation instead of swapping large Item structs O(N log N) times.
+	order := make([]int, n)
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		na, nb := items[a].Name, items[b].Name
+		if na != nb {
 			if desc {
-				return NaturalLess(items[j].Name, items[i].Name)
+				if NaturalLess(nb, na) {
+					return -1
+				}
+				return 1
 			}
-			return NaturalLess(items[i].Name, items[j].Name)
+			if NaturalLess(na, nb) {
+				return -1
+			}
+			return 1
+		}
+		ia, ib := items[a].ID, items[b].ID
+		if ia == ib {
+			return 0
 		}
 		if desc {
-			return items[i].ID > items[j].ID
+			if ia > ib {
+				return -1
+			}
+			return 1
 		}
-		return items[i].ID < items[j].ID
+		if ia < ib {
+			return -1
+		}
+		return 1
 	})
+	sorted := make([]Item, n)
+	for i, src := range order {
+		sorted[i] = items[src]
+	}
+	copy(items, sorted)
 }
 
 func diskItemOrder(sortOrder string, trash bool) string {
@@ -142,29 +283,183 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 	}
 	text := strings.ToLower(strings.TrimSpace(spec.Text))
 	simple := simpleWorkspaceQuery(spec)
-	columns := storedItemColumns
-	if compact && simple {
-		columns = "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
+	if !simple {
+		where, args = appendSpecSQLFilters(spec, where, args, trash)
 	}
-	rows, err := m.db.QueryContext(ctx, "SELECT "+columns+" FROM items i WHERE "+where+" ORDER BY "+diskItemOrder(sortOrder, trash), args...)
+
+	// Pre-parse query colors once instead of per row.
+	cq := compileQuery(spec)
+	if !cq.colorValid {
+		return nil
+	}
+
+	// Compact mode never needs the correlated item_folders subquery because all
+	// folder filters are enforced in SQL (for active items). Trash queries with
+	// folder filters still scan trashed_folders if needed.
+	needTrashFolders := trash && (len(spec.Folders) > 0 || spec.Uncategorized || slices.Contains(spec.Has, "folder") || slices.Contains(spec.No, "folder"))
+
+	if compact && !needTrashFolders {
+		if simple {
+			columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
+			rows, err := m.db.QueryContext(ctx, "SELECT "+columns+" FROM items i WHERE "+where+" ORDER BY "+diskItemOrder(sortOrder, trash), args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var item Item
+				var thumbnail int
+				var variantsJSON string
+				if err := rows.Scan(&item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &item.Rating, &variantsJSON, &item.VariantOf); err != nil {
+					return err
+				}
+				item.HasThumbnail = thumbnail != 0
+				item.InTrash = trash
+				if variantsJSON != "" {
+					_ = json.Unmarshal([]byte(variantsJSON), &item.Variants)
+				}
+				visit(item)
+			}
+			return rows.Err()
+		}
+
+		// Filtered compact path: avoid correlated item_folders subquery and
+		// skip JSON unmarshaling of meta_json unless orientation filter is active.
+		needColors := len(spec.Colors) > 0
+		needOrient := len(spec.Orientations) > 0
+		needTags := len(spec.Tags) > 0 || text != ""
+		needTextFields := text != ""
+
+		// Select only lightweight columns needed by active Go-side predicates.
+		columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
+		if needColors {
+			columns += ", COALESCE(i.dominant_color,''), COALESCE(i.palette,'')"
+		}
+		if needOrient {
+			columns += ", COALESCE(i.meta_json,'')"
+		}
+		if needTags {
+			columns += ", COALESCE(i.tags,'')"
+		}
+		if needTextFields {
+			columns += ", COALESCE(i.hex,''), COALESCE(i.note,''), COALESCE(i.prompt,'')"
+		}
+
+		rows, err := m.db.QueryContext(ctx, "SELECT "+columns+" FROM items i WHERE "+where+" ORDER BY "+diskItemOrder(sortOrder, trash), args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		var item Item
+		var thumbnail int
+		var variantsJSON, domColor, paletteStr, metaJSON, tagsStr, hexStr, noteStr, promptStr string
+		scanDest := make([]any, 0, 18)
+		scanDest = append(scanDest, &item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &item.Rating, &variantsJSON, &item.VariantOf)
+		if needColors {
+			scanDest = append(scanDest, &domColor, &paletteStr)
+		}
+		if needOrient {
+			scanDest = append(scanDest, &metaJSON)
+		}
+		if needTags {
+			scanDest = append(scanDest, &tagsStr)
+		}
+		if needTextFields {
+			scanDest = append(scanDest, &hexStr, &noteStr, &promptStr)
+		}
+
+		for rows.Next() {
+			item = Item{InTrash: trash}
+			variantsJSON, domColor, paletteStr, metaJSON, tagsStr, hexStr, noteStr, promptStr = "", "", "", "", "", "", "", ""
+			if err := rows.Scan(scanDest...); err != nil {
+				return err
+			}
+			item.HasThumbnail = thumbnail != 0
+
+			// Check remaining Go-side predicates (rating/size/has/no/folder/untagged/uncategorized already pushed to SQL).
+			if len(spec.Types) > 0 {
+				ok := true
+				for _, want := range spec.Types {
+					if !itemMatchesType(&item, want) {
+						ok = false
+						break
+					}
+				}
+				if !ok {
+					continue
+				}
+			}
+			if needTags && len(spec.Tags) > 0 {
+				var tags []string
+				if tagsStr != "" {
+					tags = strings.Split(tagsStr, ",")
+				}
+				ok := true
+				for _, tag := range spec.Tags {
+					if !containsFold(tags, tag) {
+						ok = false
+						break
+					}
+				}
+				if !ok {
+					continue
+				}
+				item.Tags = tags
+			}
+			if needColors {
+				if !diskRowMatchesColors(domColor, paletteStr, cq.colors) {
+					continue
+				}
+			}
+			if needOrient {
+				if metaJSON != "" {
+					_ = json.Unmarshal([]byte(metaJSON), &item.Meta)
+				}
+				ok := true
+				for _, orient := range spec.Orientations {
+					if itemOrientation(item) != orient {
+						ok = false
+						break
+					}
+				}
+				if !ok {
+					continue
+				}
+				item.Meta = nil
+			}
+			if needTextFields {
+				if item.Tags == nil && tagsStr != "" {
+					item.Tags = strings.Split(tagsStr, ",")
+				}
+				item.Hex = hexStr
+				item.Note = noteStr
+				item.Prompt = promptStr
+				if !strings.Contains(buildItemSearchKey(&item), text) {
+					continue
+				}
+				item.Tags = nil
+				item.Hex = ""
+				item.Note = ""
+				item.Prompt = ""
+			} else {
+				item.Tags = nil
+			}
+			if variantsJSON != "" {
+				_ = json.Unmarshal([]byte(variantsJSON), &item.Variants)
+			}
+			visit(item)
+		}
+		return rows.Err()
+	}
+
+	rows, err := m.db.QueryContext(ctx, "SELECT "+storedItemColumns+" FROM items i WHERE "+where+" ORDER BY "+diskItemOrder(sortOrder, trash), args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var item Item
-		if compact && simple {
-			var thumbnail int
-			var variantsJSON string
-			err = rows.Scan(&item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &item.Rating, &variantsJSON, &item.VariantOf)
-			item.HasThumbnail = thumbnail != 0
-			item.InTrash = trash
-			if variantsJSON != "" {
-				_ = json.Unmarshal([]byte(variantsJSON), &item.Variants)
-			}
-		} else {
-			item, err = scanStoredItem(rows)
-		}
+		item, err := scanStoredItem(rows)
 		if err != nil {
 			return err
 		}
@@ -179,6 +474,53 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 		visit(item)
 	}
 	return rows.Err()
+}
+
+// diskRowMatchesColors checks whether a raw (dominantColor, paletteCSV) pair
+// matches every target RGB color without allocating a []string slice.
+func diskRowMatchesColors(domColor, paletteCSV string, targets []rgbColor) bool {
+	var rowRGBs [8]rgbColor
+	n := 0
+	if domColor != "" {
+		if r, g, b, ok := parseHexRGB(domColor); ok {
+			rowRGBs[n] = rgbColor{r: r, g: g, b: b}
+			n++
+		}
+	}
+	rest := paletteCSV
+	for rest != "" {
+		var part string
+		if comma := strings.IndexByte(rest, ','); comma >= 0 {
+			part = rest[:comma]
+			rest = rest[comma+1:]
+		} else {
+			part = rest
+			rest = ""
+		}
+		if r, g, b, ok := parseHexRGB(part); ok {
+			if n < len(rowRGBs) {
+				rowRGBs[n] = rgbColor{r: r, g: g, b: b}
+				n++
+			}
+		}
+	}
+	if n == 0 {
+		return false
+	}
+	for _, t := range targets {
+		matched := false
+		for i := 0; i < n; i++ {
+			c := rowRGBs[i]
+			if perceptualColorDistanceSq(c.r, c.g, c.b, t.r, t.g, t.b) <= colorMatchToleranceSq {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }
 
 func compactWorkspaceItem(item Item) Item {
@@ -254,12 +596,14 @@ func (m *LibraryManager) workspaceItems(ids []string, cards bool) ([]Item, error
 	}
 	defer rows.Close()
 	items := make([]Item, 0, len(ids))
+	activePath := m.activeLib.Path
+	port := m.GetAssetServerPort()
 	for rows.Next() {
 		item, err := scanStoredItem(rows)
 		if err != nil {
 			return nil, err
 		}
-		m.populateItemPaths(&item, m.activeLib.Path, m.GetAssetServerPort())
+		m.populateItemPaths(&item, activePath, port)
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -288,6 +632,7 @@ func (m *LibraryManager) diskQueryPage(spec QuerySpec, sortOrder string, offset,
 			}
 		}
 	} else {
+		ids = make([]string, 0, limit)
 		err = m.diskQuery(spec, sortOrder, scope, unrated, false, true, func(item Item) {
 			if page.Total >= offset && len(ids) < limit {
 				ids = append(ids, item.ID)
@@ -322,10 +667,13 @@ func (m *LibraryManager) diskWorkspaceStats(sortOrder string) (WorkspaceStats, e
 	err := m.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0),
 		COALESCE(SUM(CASE WHEN COALESCE(tags,'')='' THEN 1 ELSE 0 END),0),
 		COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM item_folders f WHERE f.item_id=i.id) THEN 1 ELSE 0 END),0)
-		FROM items i WHERE COALESCE(in_trash,0)=0`).Scan(&stats.Total, &stats.TotalSize, &stats.UntaggedCount, &stats.UncategorizedCount)
+		FROM items i WHERE COALESCE(i.in_trash,0)=0`).Scan(&stats.Total, &stats.TotalSize, &stats.UntaggedCount, &stats.UncategorizedCount)
 	if err != nil {
 		return stats, err
 	}
+
+	// Use the covering (COALESCE(in_trash,0), imported_at DESC, id DESC, dominant_color) index
+	// and aggregate in SQLite so Go only scans at most 8 rows.
 	rows, err := m.db.Query(`SELECT UPPER(dominant_color) FROM
 		(SELECT i.dominant_color, ROW_NUMBER() OVER (ORDER BY ` + diskItemOrder(sortOrder, false) + `) AS sample_order
 		FROM items i WHERE COALESCE(i.in_trash,0)=0 ORDER BY ` + diskItemOrder(sortOrder, false) + ` LIMIT 1000)
@@ -346,70 +694,174 @@ func (m *LibraryManager) diskWorkspaceStats(sortOrder string) (WorkspaceStats, e
 
 func (m *LibraryManager) diskFolderPreviews(groups [][]string, sortOrder string) ([]FolderPreview, error) {
 	previews := make([]FolderPreview, len(groups))
-	for index, group := range groups {
-		previews[index].Items = []Item{}
+	for i := range previews {
+		previews[i].Items = []Item{}
+	}
+	if len(groups) == 0 {
+		return previews, nil
+	}
+
+	m.mu.RLock()
+	db := m.db
+	if db == nil {
+		m.mu.RUnlock()
+		return previews, nil
+	}
+
+	// Collect all distinct non-empty folder IDs across all groups for a single batched count/size query.
+	allFolderSet := make(map[string]struct{}, len(groups)*2)
+	allFolders := make([]string, 0, len(groups)*2)
+	for _, group := range groups {
+		for _, fid := range group {
+			if fid == "" {
+				continue
+			}
+			if _, seen := allFolderSet[fid]; !seen {
+				allFolderSet[fid] = struct{}{}
+				allFolders = append(allFolders, fid)
+			}
+		}
+	}
+	if len(allFolders) == 0 {
+		m.mu.RUnlock()
+		return previews, nil
+	}
+
+	type folderAgg struct {
+		count int
+		size  int64
+	}
+	singleStats := make(map[string]folderAgg, len(allFolders))
+	placeholders := make([]string, len(allFolders))
+	args := make([]any, len(allFolders))
+	for i, fid := range allFolders {
+		placeholders[i], args[i] = "?", fid
+	}
+	aggRows, err := db.Query(
+		"SELECT f.folder_id, COUNT(*), COALESCE(SUM(i.size),0) FROM item_folders f CROSS JOIN items i ON i.id=f.item_id WHERE f.folder_id IN ("+strings.Join(placeholders, ",")+") AND COALESCE(i.in_trash,0)=0 GROUP BY f.folder_id",
+		args...,
+	)
+	if err != nil {
+		m.mu.RUnlock()
+		return nil, err
+	}
+	for aggRows.Next() {
+		var fid string
+		var cnt int
+		var sz int64
+		if err := aggRows.Scan(&fid, &cnt, &sz); err != nil {
+			aggRows.Close()
+			m.mu.RUnlock()
+			return nil, err
+		}
+		singleStats[fid] = folderAgg{count: cnt, size: sz}
+	}
+	aggErr := aggRows.Err()
+	aggRows.Close()
+	if aggErr != nil {
+		m.mu.RUnlock()
+		return nil, aggErr
+	}
+
+	// Populate counts/sizes: O(1) for single-folder groups or groups with <=1 non-empty folder.
+	orderSQL := diskItemOrder(sortOrder, false)
+	folderTopIDs := make(map[string][]string, len(allFolders))
+	neededCoverIDs := make([]string, 0, len(groups)*4)
+	neededCoverSet := make(map[string]struct{}, len(groups)*4)
+	groupCoverIDs := make([][]string, len(groups))
+
+	for gi, group := range groups {
 		if len(group) == 0 {
 			continue
 		}
-		m.mu.RLock()
-		db := m.db
-		if db == nil {
-			m.mu.RUnlock()
-			return previews, nil
-		}
-		where, args := diskItemScope(false, group)
-		err := db.QueryRow("SELECT COUNT(*), COALESCE(SUM(i.size),0) FROM items i WHERE "+where, args...).Scan(&previews[index].Total, &previews[index].TotalSize)
-		m.mu.RUnlock()
-		if err != nil {
-			return nil, err
-		}
-		seen := map[string]bool{}
-		for _, folder := range group {
-			m.mu.RLock()
-			db = m.db
-			if db == nil {
-				m.mu.RUnlock()
-				return previews, nil
+		// Count non-empty folders that actually have items.
+		nonEmpty := make([]string, 0, len(group))
+		for _, fid := range group {
+			if fid != "" && singleStats[fid].count > 0 {
+				nonEmpty = append(nonEmpty, fid)
 			}
-			where, args = diskItemScope(false, []string{folder})
-			rows, err := db.Query("SELECT i.id FROM items i WHERE "+where+" ORDER BY "+diskItemOrder(sortOrder, false)+" LIMIT 4", args...)
-			var ids []string
-			if err == nil {
+		}
+		if len(nonEmpty) == 0 {
+			continue
+		}
+		if len(nonEmpty) == 1 {
+			agg := singleStats[nonEmpty[0]]
+			previews[gi].Total = agg.count
+			previews[gi].TotalSize = agg.size
+		} else {
+			where, gArgs := diskItemScope(false, nonEmpty)
+			if err := db.QueryRow("SELECT COUNT(*), COALESCE(SUM(i.size),0) FROM items i WHERE "+where, gArgs...).Scan(&previews[gi].Total, &previews[gi].TotalSize); err != nil {
+				m.mu.RUnlock()
+				return nil, err
+			}
+		}
+
+		// Collect up to 4 distinct cover IDs walking group folders in order,
+		// querying each non-empty folder at most once.
+		seenInGroup := make(map[string]struct{}, 4)
+		for _, fid := range nonEmpty {
+			ids, cached := folderTopIDs[fid]
+			if !cached {
+				rows, qErr := db.Query("SELECT i.id FROM item_folders f CROSS JOIN items i ON i.id=f.item_id WHERE f.folder_id=? AND COALESCE(i.in_trash,0)=0 ORDER BY "+orderSQL+" LIMIT 4", fid)
+				if qErr != nil {
+					m.mu.RUnlock()
+					return nil, qErr
+				}
 				for rows.Next() {
 					var id string
-					err = rows.Scan(&id)
-					if err != nil {
-						break
+					if sErr := rows.Scan(&id); sErr != nil {
+						rows.Close()
+						m.mu.RUnlock()
+						return nil, sErr
 					}
 					ids = append(ids, id)
 				}
-				if err == nil {
-					err = rows.Err()
-				}
+				rErr := rows.Err()
 				rows.Close()
-			}
-			m.mu.RUnlock()
-			if err != nil {
-				return nil, err
-			}
-			items, err := m.WorkspaceItems(ids)
-			if err != nil {
-				return nil, err
-			}
-			byID := map[string]Item{}
-			for _, item := range items {
-				byID[item.ID] = item
+				if rErr != nil {
+					m.mu.RUnlock()
+					return nil, rErr
+				}
+				folderTopIDs[fid] = ids
 			}
 			for _, id := range ids {
-				if !seen[id] && len(previews[index].Items) < 4 {
-					if item, ok := byID[id]; ok {
-						seen[id] = true
-						previews[index].Items = append(previews[index].Items, item)
-					}
+				if len(groupCoverIDs[gi]) >= 4 {
+					break
+				}
+				if _, dup := seenInGroup[id]; dup {
+					continue
+				}
+				seenInGroup[id] = struct{}{}
+				groupCoverIDs[gi] = append(groupCoverIDs[gi], id)
+				if _, queued := neededCoverSet[id]; !queued {
+					neededCoverSet[id] = struct{}{}
+					neededCoverIDs = append(neededCoverIDs, id)
 				}
 			}
-			if len(previews[index].Items) == 4 {
+			if len(groupCoverIDs[gi]) >= 4 {
 				break
+			}
+		}
+	}
+	m.mu.RUnlock()
+
+	if len(neededCoverIDs) == 0 {
+		return previews, nil
+	}
+
+	// Fetch ALL cover items across ALL groups in a single batched query!
+	items, err := m.WorkspaceItems(neededCoverIDs)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]Item, len(items))
+	for _, item := range items {
+		byID[item.ID] = item
+	}
+	for gi, ids := range groupCoverIDs {
+		for _, id := range ids {
+			if item, ok := byID[id]; ok {
+				previews[gi].Items = append(previews[gi].Items, item)
 			}
 		}
 	}

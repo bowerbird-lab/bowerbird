@@ -145,29 +145,48 @@ func ApplyVariantGrouping(items []core.Item, expanded map[string]bool, variantMo
 	}
 	if variantMode == "flat" {
 		var totalSize int64
-		for _, it := range items {
-			totalSize += it.Size
+		for i := range items {
+			totalSize += items[i].Size
 		}
 		return items, totalSize
 	}
-	present := make(map[string]core.Item, len(items))
-	for _, it := range items {
-		present[it.ID] = it
+
+	// Fast path: when no item in the view participates in a variant group,
+	// return items directly with zero allocations.
+	var totalSize int64
+	hasVariants := false
+	for i := range items {
+		it := &items[i]
+		totalSize += it.Size
+		if it.VariantOf != "" || len(it.Variants) > 0 {
+			hasVariants = true
+		}
+	}
+	if !hasVariants {
+		return items, totalSize
+	}
+
+	// Index-based presence map avoids copying full core.Item structs into the map.
+	present := make(map[string]int, len(items))
+	for i := range items {
+		present[items[i].ID] = i
 	}
 	out := make([]core.Item, 0, len(items))
-	var totalSize int64
-	for _, it := range items {
+	totalSize = 0
+	for i := range items {
+		it := &items[i]
 		if it.VariantOf != "" {
 			if _, hasParent := present[it.VariantOf]; hasParent {
 				continue
 			}
 		}
-		out = append(out, it)
+		out = append(out, *it)
 		totalSize += it.Size
 		if expanded[it.ID] && len(it.Variants) > 0 {
 			for _, vid := range it.Variants {
-				if vIt, ok := present[vid]; ok {
-					out = append(out, vIt)
+				if vIdx, ok := present[vid]; ok {
+					vIt := &items[vIdx]
+					out = append(out, *vIt)
 					totalSize += vIt.Size
 				}
 			}

@@ -8,9 +8,44 @@ import (
 	"image/color"
 	"math"
 	"os"
-	"sort"
+	"slices"
 	"strings"
+	"sync"
 )
+
+var (
+	gifReadBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, 32768)
+			return &b
+		},
+	}
+	jpegExifBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, 65536)
+			return &b
+		},
+	}
+	colorBucketPool = sync.Pool{
+		New: func() any {
+			return new([4096]colorBucket)
+		},
+	}
+)
+
+const hexDigitsUpper = "0123456789ABCDEF"
+
+func formatHexRGB(r, g, b uint8) string {
+	var buf [7]byte
+	buf[0] = '#'
+	buf[1] = hexDigitsUpper[r>>4]
+	buf[2] = hexDigitsUpper[r&0x0F]
+	buf[3] = hexDigitsUpper[g>>4]
+	buf[4] = hexDigitsUpper[g&0x0F]
+	buf[5] = hexDigitsUpper[b>>4]
+	buf[6] = hexDigitsUpper[b&0x0F]
+	return string(buf[:])
+}
 
 type colorBucket struct {
 	rSum  uint64
@@ -49,8 +84,17 @@ func ExtractPaletteAndMeta(origImg image.Image, sampleImg *image.RGBA, origW, or
 		meta.ExifDate = dateStr
 	}
 
-	// Quantize colors from sampleImg (4-bit per channel = 4096 buckets)
-	buckets := make(map[uint16]*colorBucket, 256)
+	// Quantize colors from sampleImg (4-bit per channel = 4096 buckets).
+	// Using a pooled fixed array + active key list eliminates map hashing and per-bucket heap allocations.
+	buckets := colorBucketPool.Get().(*[4096]colorBucket)
+	var activeKeyBuf [256]uint16
+	activeKeys := activeKeyBuf[:0]
+	defer func() {
+		for _, k := range activeKeys {
+			buckets[k] = colorBucket{}
+		}
+		colorBucketPool.Put(buckets)
+	}()
 	hasAlpha := false
 
 	bounds := sampleImg.Bounds()
@@ -65,13 +109,20 @@ func ExtractPaletteAndMeta(origImg image.Image, sampleImg *image.RGBA, origW, or
 		stepY = h / 96
 	}
 
-	for y := bounds.Min.Y; y < bounds.Max.Y; y += stepY {
-		for x := bounds.Min.X; x < bounds.Max.X; x += stepX {
-			offset := sampleImg.PixOffset(x, y)
-			r := sampleImg.Pix[offset+0]
-			g := sampleImg.Pix[offset+1]
-			b := sampleImg.Pix[offset+2]
-			a := sampleImg.Pix[offset+3]
+	pix := sampleImg.Pix
+	stride := sampleImg.Stride
+	minX, maxX := bounds.Min.X, bounds.Max.X
+	minY, maxY := bounds.Min.Y, bounds.Max.Y
+	stepXBytes := stepX * 4
+
+	for y := minY; y < maxY; y += stepY {
+		rowOff := (y - minY) * stride
+		for x := minX; x < maxX; x += stepX {
+			r := pix[rowOff+0]
+			g := pix[rowOff+1]
+			b := pix[rowOff+2]
+			a := pix[rowOff+3]
+			rowOff += stepXBytes
 
 			if a < 250 {
 				hasAlpha = true
@@ -82,17 +133,17 @@ func ExtractPaletteAndMeta(origImg image.Image, sampleImg *image.RGBA, origW, or
 			}
 
 			// Un-premultiply if needed
-			if a < 255 && a > 0 {
-				r = uint8(min(255, int(r)*255/int(a)))
-				g = uint8(min(255, int(g)*255/int(a)))
-				b = uint8(min(255, int(b)*255/int(a)))
+			if a < 255 {
+				ai := int(a)
+				r = uint8(min(255, int(r)*255/ai))
+				g = uint8(min(255, int(g)*255/ai))
+				b = uint8(min(255, int(b)*255/ai))
 			}
 
 			key := (uint16(r>>4) << 8) | (uint16(g>>4) << 4) | uint16(b>>4)
-			bkt, ok := buckets[key]
-			if !ok {
-				bkt = &colorBucket{}
-				buckets[key] = bkt
+			bkt := &buckets[key]
+			if bkt.count == 0 {
+				activeKeys = append(activeKeys, key)
 			}
 			bkt.rSum += uint64(r)
 			bkt.gSum += uint64(g)
@@ -103,11 +154,9 @@ func ExtractPaletteAndMeta(origImg image.Image, sampleImg *image.RGBA, origW, or
 
 	meta.HasAlpha = hasAlpha
 
-	var candidates []quantColor
-	for _, bkt := range buckets {
-		if bkt.count == 0 {
-			continue
-		}
+	candidates := make([]quantColor, 0, len(activeKeys))
+	for _, key := range activeKeys {
+		bkt := &buckets[key]
 		r := uint8(bkt.rSum / bkt.count)
 		g := uint8(bkt.gSum / bkt.count)
 		b := uint8(bkt.bSum / bkt.count)
@@ -115,58 +164,69 @@ func ExtractPaletteAndMeta(origImg image.Image, sampleImg *image.RGBA, origW, or
 			r:     r,
 			g:     g,
 			b:     b,
-			hex:   fmt.Sprintf("#%02X%02X%02X", r, g, b),
 			count: bkt.count,
 		})
 	}
 
-	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].count > candidates[j].count
+	slices.SortFunc(candidates, func(a, b quantColor) int {
+		if a.count > b.count {
+			return -1
+		}
+		if a.count < b.count {
+			return 1
+		}
+		return 0
 	})
 
 	// Merge perceptually close colors so the 6 palette swatches are distinct
 	const maxPalette = 6
-	const minColorDistance = 38.0
-	var selected []quantColor
+	const minColorDistanceSq = 38.0 * 38.0
+	var selected [maxPalette]quantColor
+	selLen := 0
 
 	for _, c := range candidates {
 		tooClose := false
-		for _, sel := range selected {
-			if perceptualColorDistance(c.r, c.g, c.b, sel.r, sel.g, sel.b) < minColorDistance {
+		for i := 0; i < selLen; i++ {
+			sel := selected[i]
+			if perceptualColorDistanceSq(c.r, c.g, c.b, sel.r, sel.g, sel.b) < minColorDistanceSq {
 				tooClose = true
 				break
 			}
 		}
 		if !tooClose {
-			selected = append(selected, c)
-			if len(selected) >= maxPalette {
+			selected[selLen] = c
+			selLen++
+			if selLen >= maxPalette {
 				break
 			}
 		}
 	}
 
 	// If strict distance filtered too many on a monochrome image, fill remaining slots
-	if len(selected) < maxPalette {
+	if selLen < maxPalette {
 		for _, c := range candidates {
 			exists := false
-			for _, sel := range selected {
-				if sel.hex == c.hex {
+			for i := 0; i < selLen; i++ {
+				sel := selected[i]
+				if sel.r == c.r && sel.g == c.g && sel.b == c.b {
 					exists = true
 					break
 				}
 			}
 			if !exists {
-				selected = append(selected, c)
-				if len(selected) >= maxPalette {
+				selected[selLen] = c
+				selLen++
+				if selLen >= maxPalette {
 					break
 				}
 			}
 		}
 	}
 
-	palette := make([]string, 0, len(selected))
-	for _, s := range selected {
-		palette = append(palette, s.hex)
+	palette := make([]string, selLen)
+	for i := 0; i < selLen; i++ {
+		s := selected[i]
+		palette[i] = formatHexRGB(s.r, s.g, s.b)
 	}
 	dominant := ""
 	if len(palette) > 0 {
@@ -176,15 +236,19 @@ func ExtractPaletteAndMeta(origImg image.Image, sampleImg *image.RGBA, origW, or
 	return dominant, palette, meta
 }
 
-func perceptualColorDistance(r1, g1, b1, r2, g2, b2 uint8) float64 {
-	rmean := (float64(r1) + float64(r2)) / 2.0
+func perceptualColorDistanceSq(r1, g1, b1, r2, g2, b2 uint8) float64 {
+	rmean := (float64(r1) + float64(r2)) * 0.5
 	dr := float64(r1) - float64(r2)
 	dg := float64(g1) - float64(g2)
 	db := float64(b1) - float64(b2)
-	weightR := 2.0 + rmean/256.0
+	weightR := 2.0 + rmean*(1.0/256.0)
 	weightG := 4.0
-	weightB := 2.0 + (255.0-rmean)/256.0
-	return math.Sqrt(weightR*dr*dr + weightG*dg*dg + weightB*db*db)
+	weightB := 2.0 + (255.0-rmean)*(1.0/256.0)
+	return weightR*dr*dr + weightG*dg*dg + weightB*db*db
+}
+
+func perceptualColorDistance(r1, g1, b1, r2, g2, b2 uint8) float64 {
+	return math.Sqrt(perceptualColorDistanceSq(r1, g1, b1, r2, g2, b2))
 }
 
 func detectColorModelName(cm color.Model) string {
@@ -277,7 +341,9 @@ func checkGIFAnimated(filePath string) bool {
 		return false
 	}
 	defer f.Close()
-	buf := make([]byte, 32768)
+	bufPtr := gifReadBufPool.Get().(*[]byte)
+	buf := *bufPtr
+	defer gifReadBufPool.Put(bufPtr)
 	n, _ := f.Read(buf)
 	if n <= 0 {
 		return false
@@ -295,7 +361,9 @@ func parseBasicJPEGExif(filePath string) (makeStr, modelStr, dateStr string) {
 	}
 	defer f.Close()
 
-	buf := make([]byte, 65536)
+	bufPtr := jpegExifBufPool.Get().(*[]byte)
+	buf := *bufPtr
+	defer jpegExifBufPool.Put(bufPtr)
 	n, err := f.Read(buf)
 	if err != nil || n < 12 {
 		return "", "", ""

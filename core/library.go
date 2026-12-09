@@ -56,6 +56,8 @@ type LibraryManager struct {
 	// High-speed in-memory index for sub-millisecond queries and searches
 	cacheMu     sync.RWMutex
 	cacheLoaded bool
+	cacheGen    uint64
+	derived     *memDerivedIndex
 	itemsDesc   []Item          // non-trashed items sorted by ImportedAt DESC
 	trashDesc   []Item          // trashed items sorted by TrashedAt DESC, ImportedAt DESC
 	itemsByID   map[string]Item // O(1) lookup by ID or Hex (includes trashed & active)
@@ -602,6 +604,11 @@ func (m *LibraryManager) GetActiveLibrary() *LibraryInfo {
 	return &copyInfo
 }
 
+func (m *LibraryManager) markCacheMutatedLocked() {
+	m.cacheGen++
+	m.derived = nil
+}
+
 func (m *LibraryManager) invalidateCache() {
 	m.cacheMu.Lock()
 	m.cacheLoaded = false
@@ -609,6 +616,7 @@ func (m *LibraryManager) invalidateCache() {
 	m.trashDesc = nil
 	m.itemsByID = nil
 	m.searchIndex = nil
+	m.markCacheMutatedLocked()
 	m.cacheMu.Unlock()
 }
 
@@ -783,6 +791,7 @@ func (m *LibraryManager) ensureCacheLoaded() error {
 	m.itemsByID = itemsByID
 	m.searchIndex = searchIndex
 	m.cacheLoaded = true
+	m.markCacheMutatedLocked()
 	m.cacheMu.Unlock()
 
 	dur := time.Since(start).Milliseconds()
@@ -804,6 +813,7 @@ func (m *LibraryManager) mutateCachedItem(itemID string, mutator func(it *Item))
 	mutator(&it)
 	m.itemsByID[it.ID] = it
 	m.searchIndex[it.ID] = buildItemSearchKey(&it)
+	m.markCacheMutatedLocked()
 
 	if wasInTrash == it.InTrash {
 		if !it.InTrash {
@@ -857,6 +867,7 @@ func (m *LibraryManager) removeCachedItem(id string) {
 	if !m.cacheLoaded {
 		return
 	}
+	m.markCacheMutatedLocked()
 	it, ok := m.itemsByID[id]
 	if ok {
 		delete(m.itemsByID, it.ID)
@@ -888,6 +899,7 @@ func (m *LibraryManager) upsertItemsInCache(items []Item, folderID string) {
 	if !m.cacheLoaded {
 		return
 	}
+	m.markCacheMutatedLocked()
 	updatedSet := make(map[string]Item, len(items))
 	for _, it := range items {
 		if folderID != "" {
@@ -1001,6 +1013,11 @@ func (m *LibraryManager) initSchema(db *sql.DB) error {
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_in_trash ON items(in_trash)")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_dominant_color ON items(dominant_color)")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_variant_of ON items(variant_of)")
+	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_active_order ON items(COALESCE(in_trash, 0), imported_at DESC, id DESC, dominant_color)")
+	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_trash_order ON items(in_trash, trashed_at DESC, imported_at DESC, id DESC) WHERE in_trash = 1")
+	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_rating ON items(COALESCE(in_trash, 0), COALESCE(rating, 0))")
+	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_item_folders_folder_item ON item_folders(folder_id, item_id)")
+	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_item_folders_item_folder ON item_folders(item_id, folder_id)")
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS tags (
 		name TEXT PRIMARY KEY,
 		created_at INTEGER NOT NULL,
@@ -1951,7 +1968,7 @@ func (m *LibraryManager) findDuplicateByHex(db *sql.DB, contentHex string) (*Ite
 // imported through two drop paths at once (the webview drop handler and the native
 // drop handler), and a library can live on a synced or virtual drive where writes
 // take longer, so "database is locked" is a routine event rather than a bug.
-const sqliteDSNOptions = "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-16000)&_pragma=temp_store(FILE)"
+const sqliteDSNOptions = "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-64000)&_pragma=temp_store(MEMORY)"
 
 // Library bookkeeping file names. These live inside a .library container and
 // describe its own contents; importing them as assets would recursively fill the
@@ -3750,6 +3767,7 @@ func (m *LibraryManager) DeleteFolder(id string) error {
 				if m.itemsDesc[i].Hex != "" {
 					m.itemsByID[m.itemsDesc[i].Hex] = m.itemsDesc[i]
 				}
+				m.markCacheMutatedLocked()
 			}
 		}
 	}
@@ -4176,6 +4194,7 @@ func (m *LibraryManager) BatchMoveToTrash(ids []string) error {
 			}
 			m.itemsDesc = filtered
 			m.trashDesc = append(newlyTrashed, m.trashDesc...)
+			m.markCacheMutatedLocked()
 		}
 	}
 	m.cacheMu.Unlock()

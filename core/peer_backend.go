@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -744,24 +743,36 @@ func peerItemSummaries(items []Item) []peerserver.ItemSummary {
 	return summaries
 }
 
+const colorMatchToleranceSq = 115.0 * 115.0
+
+type rgbColor struct {
+	r, g, b uint8
+}
+
 func itemMatchesColor(it Item, targetHex string) bool {
-	candidates := make([]string, 0, 1+len(it.Palette))
-	if it.DominantColor != "" {
-		candidates = append(candidates, it.DominantColor)
-	}
-	for _, p := range it.Palette {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			candidates = append(candidates, p)
-		}
-	}
-	if len(candidates) == 0 {
+	tr, tg, tb, ok := parseHexRGB(targetHex)
+	if !ok {
 		return false
 	}
-	const tolerance = 115.0
-	for _, c := range candidates {
-		if colorDistanceHex(c, targetHex) <= tolerance {
-			return true
+	return itemMatchesColorRGB(&it, tr, tg, tb)
+}
+
+func itemMatchesColorRGB(it *Item, tr, tg, tb uint8) bool {
+	if it.DominantColor != "" {
+		if r, g, b, ok := parseHexRGB(it.DominantColor); ok {
+			if perceptualColorDistanceSq(r, g, b, tr, tg, tb) <= colorMatchToleranceSq {
+				return true
+			}
+		}
+	}
+	for _, p := range it.Palette {
+		if p == "" {
+			continue
+		}
+		if r, g, b, ok := parseHexRGB(p); ok {
+			if perceptualColorDistanceSq(r, g, b, tr, tg, tb) <= colorMatchToleranceSq {
+				return true
+			}
 		}
 	}
 	return false
@@ -773,21 +784,44 @@ func colorDistanceHex(hexA, hexB string) float64 {
 	if !ok1 || !ok2 {
 		return 999.0
 	}
-	rmean := (float64(r1) + float64(r2)) / 2.0
-	dr := float64(r1) - float64(r2)
-	dg := float64(g1) - float64(g2)
-	db := float64(b1) - float64(b2)
-	return math.Sqrt((2.0+rmean/256.0)*dr*dr + 4.0*dg*dg + (2.0+(255.0-rmean)/256.0)*db*db)
+	return math.Sqrt(perceptualColorDistanceSq(r1, g1, b1, r2, g2, b2))
+}
+
+func parseHexNibble(c byte) (uint8, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
 }
 
 func parseHexRGB(h string) (uint8, uint8, uint8, bool) {
-	h = strings.TrimPrefix(strings.TrimSpace(h), "#")
-	if len(h) != 6 {
+	start, end := 0, len(h)
+	for start < end && (h[start] == ' ' || h[start] == '\t' || h[start] == '\n' || h[start] == '\r') {
+		start++
+	}
+	for end > start && (h[end-1] == ' ' || h[end-1] == '\t' || h[end-1] == '\n' || h[end-1] == '\r') {
+		end--
+	}
+	if start < end && h[start] == '#' {
+		start++
+	}
+	if end-start != 6 {
 		return 0, 0, 0, false
 	}
-	val, err := strconv.ParseUint(h, 16, 32)
-	if err != nil {
+	h0, ok0 := parseHexNibble(h[start])
+	h1, ok1 := parseHexNibble(h[start+1])
+	h2, ok2 := parseHexNibble(h[start+2])
+	h3, ok3 := parseHexNibble(h[start+3])
+	h4, ok4 := parseHexNibble(h[start+4])
+	h5, ok5 := parseHexNibble(h[start+5])
+	if !(ok0 && ok1 && ok2 && ok3 && ok4 && ok5) {
 		return 0, 0, 0, false
 	}
-	return uint8((val >> 16) & 0xFF), uint8((val >> 8) & 0xFF), uint8(val & 0xFF), true
+	return (h0 << 4) | h1, (h2 << 4) | h3, (h4 << 4) | h5, true
 }
