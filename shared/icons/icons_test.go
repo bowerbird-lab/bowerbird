@@ -14,9 +14,9 @@ func TestAllEmbeddedSVGsParse(t *testing.T) {
 		t.Fatal("Names() returned no embedded SVG icons")
 	}
 
-	entries, err := fs.ReadDir(FS, "svg")
+	entries, err := fs.ReadDir(FS, "svg/outline")
 	if err != nil {
-		t.Fatalf("ReadDir(svg): %v", err)
+		t.Fatalf("ReadDir(svg/outline): %v", err)
 	}
 	var svgCount int
 	for _, entry := range entries {
@@ -94,13 +94,16 @@ func TestTypedAccessorsAndCaching(t *testing.T) {
 		{"panel-right", PanelRight},
 		{"pencil", Pencil},
 		{"plus", Plus},
+		{"puzzle-piece", PuzzlePiece},
 		{"refresh-cw", RefreshCw},
 		{"rotate-ccw", RotateCcw},
 		{"scan-qr-code", ScanQrCode},
 		{"search", Search},
 		{"settings", Settings},
 		{"share-2", Share2},
+		{"sidebar-left", SidebarLeft},
 		{"sidebar-outline", SidebarOutline},
+		{"sidebar-right", SidebarRight},
 		{"sliders-horizontal", SlidersHorizontal},
 		{"sparkles", Sparkles},
 		{"star", Star},

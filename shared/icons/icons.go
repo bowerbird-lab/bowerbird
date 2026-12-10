@@ -1,9 +1,9 @@
 // Package icons provides Bowerbird's unified SVG icon set for both desktop
 // and mobile NSGo clients.
 //
-// All icon sources live as standalone .svg files under svg/ and are embedded
-// at compile time. Replacing or customizing any file under svg/ updates both
-// desktop and mobile UI from a single source of truth.
+// All icon sources live as standalone .svg files under svg/outline/ and are
+// embedded at compile time. Replacing or customizing any file under
+// svg/outline/ updates both desktop and mobile UI from a single source of truth.
 package icons
 
 import (
@@ -17,11 +17,11 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-//go:embed svg/*.svg
+//go:embed svg/outline/*.svg
 var svgFS embed.FS
 
-// FS exposes the embedded svg/ directory so callers or tests can inspect the
-// raw icon files directly.
+// FS exposes the embedded svg/outline/ directory so callers or tests can inspect
+// the raw icon files directly.
 var FS fs.FS = svgFS
 
 type lazyIcon struct {
@@ -33,7 +33,7 @@ func (i *lazyIcon) get(name string) *core.SVG {
 	i.once.Do(func() {
 		data, ok := Raw(name)
 		if !ok {
-			panic("icons: missing embedded svg/" + normalizeName(name) + ".svg")
+			panic("icons: missing embedded svg/outline/" + normalizeName(name) + ".svg")
 		}
 		i.svg = core.MustParseSVG(data)
 	})
@@ -47,6 +47,7 @@ var (
 
 func normalizeName(name string) string {
 	n := strings.TrimSpace(name)
+	n = strings.TrimPrefix(n, "svg/outline/")
 	n = strings.TrimPrefix(n, "svg/")
 	n = strings.TrimSuffix(n, ".svg")
 	return strings.ToLower(n)
@@ -58,7 +59,7 @@ func Raw(name string) ([]byte, bool) {
 	if norm == "" || strings.Contains(norm, "/") || strings.Contains(norm, "\\") || strings.Contains(norm, "..") {
 		return nil, false
 	}
-	data, err := svgFS.ReadFile(path.Join("svg", norm+".svg"))
+	data, err := svgFS.ReadFile(path.Join("svg", "outline", norm+".svg"))
 	if err != nil {
 		return nil, false
 	}
@@ -96,10 +97,10 @@ func Load(name string) *core.SVG {
 	return parsed
 }
 
-// Names returns the sorted list of all icon names available under svg/
+// Names returns the sorted list of all icon names available under svg/outline/
 // (without the .svg extension).
 func Names() []string {
-	entries, err := fs.ReadDir(svgFS, "svg")
+	entries, err := fs.ReadDir(svgFS, "svg/outline")
 	if err != nil {
 		return nil
 	}
@@ -201,15 +202,18 @@ var (
 	cacheMusic             lazyIcon
 	cachePalette           lazyIcon
 	cachePanelRight        lazyIcon
-	cachePencil            lazyIcon
-	cachePlus              lazyIcon
-	cacheRefreshCw         lazyIcon
-	cacheRotateCcw         lazyIcon
-	cacheScanQrCode        lazyIcon
-	cacheSearch            lazyIcon
-	cacheSettings          lazyIcon
-	cacheShare2            lazyIcon
-	cacheSidebarOutline    lazyIcon
+	cachePencil             lazyIcon
+	cachePlus               lazyIcon
+	cachePuzzlePiece        lazyIcon
+	cacheRefreshCw          lazyIcon
+	cacheRotateCcw          lazyIcon
+	cacheScanQrCode         lazyIcon
+	cacheSearch             lazyIcon
+	cacheSettings           lazyIcon
+	cacheShare2             lazyIcon
+	cacheSidebarLeft        lazyIcon
+	cacheSidebarOutline     lazyIcon
+	cacheSidebarRight       lazyIcon
 	cacheSlidersHorizontal lazyIcon
 	cacheSparkles          lazyIcon
 	cacheStar              lazyIcon
@@ -264,15 +268,18 @@ func Monitor() *core.SVG           { return cacheMonitor.get("monitor") }
 func Music() *core.SVG             { return cacheMusic.get("music") }
 func Palette() *core.SVG           { return cachePalette.get("palette") }
 func PanelRight() *core.SVG        { return cachePanelRight.get("panel-right") }
-func Pencil() *core.SVG            { return cachePencil.get("pencil") }
-func Plus() *core.SVG              { return cachePlus.get("plus") }
-func RefreshCw() *core.SVG         { return cacheRefreshCw.get("refresh-cw") }
-func RotateCcw() *core.SVG         { return cacheRotateCcw.get("rotate-ccw") }
-func ScanQrCode() *core.SVG        { return cacheScanQrCode.get("scan-qr-code") }
-func Search() *core.SVG            { return cacheSearch.get("search") }
-func Settings() *core.SVG          { return cacheSettings.get("settings") }
-func Share2() *core.SVG            { return cacheShare2.get("share-2") }
-func SidebarOutline() *core.SVG    { return cacheSidebarOutline.get("sidebar-outline") }
+func Pencil() *core.SVG             { return cachePencil.get("pencil") }
+func Plus() *core.SVG               { return cachePlus.get("plus") }
+func PuzzlePiece() *core.SVG        { return cachePuzzlePiece.get("puzzle-piece") }
+func RefreshCw() *core.SVG          { return cacheRefreshCw.get("refresh-cw") }
+func RotateCcw() *core.SVG          { return cacheRotateCcw.get("rotate-ccw") }
+func ScanQrCode() *core.SVG         { return cacheScanQrCode.get("scan-qr-code") }
+func Search() *core.SVG             { return cacheSearch.get("search") }
+func Settings() *core.SVG           { return cacheSettings.get("settings") }
+func Share2() *core.SVG             { return cacheShare2.get("share-2") }
+func SidebarLeft() *core.SVG        { return cacheSidebarLeft.get("sidebar-left") }
+func SidebarOutline() *core.SVG     { return cacheSidebarOutline.get("sidebar-outline") }
+func SidebarRight() *core.SVG       { return cacheSidebarRight.get("sidebar-right") }
 func SlidersHorizontal() *core.SVG { return cacheSlidersHorizontal.get("sliders-horizontal") }
 func Sparkles() *core.SVG          { return cacheSparkles.get("sparkles") }
 func Star() *core.SVG              { return cacheStar.get("star") }

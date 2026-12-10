@@ -146,14 +146,14 @@ func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsg
 // expanding the navigation sidebar (or opening the mobile drawer).
 func SidebarToggle(label string, onPress func()) nsgocore.Node {
 	size := nsgocore.Points(32)
-	iconSize := nsgocore.Points(16.25)
+	iconSize := nsgocore.Points(18)
 	if IsMobile() {
 		size = MobileIconButtonMinSize
 		iconSize = 18
 	}
 	return nsui.IconButton{
 		TestID:   "sidebar-toggle",
-		Icon:     icons.SidebarOutline,
+		Icon:     icons.SidebarLeft,
 		Label:    label,
 		Size:     size,
 		IconSize: iconSize,
@@ -165,14 +165,14 @@ func SidebarToggle(label string, onPress func()) nsgocore.Node {
 // collapsing the inspector/detail panel.
 func InspectorToggle(label string, onPress func()) nsgocore.Node {
 	size := nsgocore.Points(32)
-	iconSize := nsgocore.Points(16.25)
+	iconSize := nsgocore.Points(18)
 	if IsMobile() {
 		size = MobileIconButtonMinSize
 		iconSize = 18
 	}
 	return nsui.IconButton{
 		TestID:   "inspector-toggle",
-		Icon:     icons.PanelRight,
+		Icon:     icons.SidebarRight,
 		Label:    label,
 		Size:     size,
 		IconSize: iconSize,
