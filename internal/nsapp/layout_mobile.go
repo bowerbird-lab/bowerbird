@@ -242,6 +242,33 @@ func (mobileLayout) SettingsOptions(_ *Host) (func() bool, bool) {
 	return func() bool { return true }, true
 }
 
+func (mobileLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Workspace, tr *i18n.Bundle, params settingsShellParams) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	narrowSettings, hideSettingsHeading := (mobileLayout{}).SettingsOptions(host)
+	children := []nsgocore.Node{
+		ui.Settings{
+			TestID:            "settings-surface",
+			Title:             tr.T("settings.title"),
+			SearchLabel:       tr.T("common.search"),
+			SearchPlaceholder: tr.T("settings.search"),
+			ResultsTitle:      tr.T("common.search"),
+			EmptyText:         tr.T("contextMenu.noResults"),
+			Categories:        params.Categories,
+			Category:          params.Category,
+			Query:             params.Query,
+			Narrow:            narrowSettings,
+			HideHeading:       hideSettingsHeading,
+		},
+	}
+	children = append(children, params.Dialogs...)
+	return nsgocore.View{
+		TestID:    "settings-view",
+		Style:     ui.FillRest,
+		StyleFunc: ui.Filled(colors.Background),
+		Children:  children,
+	}
+}
+
 func renderMobilePageOverlay(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	return nsgocore.Show{
 		When: func() bool {

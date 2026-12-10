@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 
 	"bowerbird/core"
@@ -195,4 +196,223 @@ func (desktopLayout) PreviewContainerStyle(_ *nsgocore.Scope, colors ui.Colors) 
 
 func (desktopLayout) SettingsOptions(_ *Host) (func() bool, bool) {
 	return func() bool { return false }, false
+}
+
+func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Workspace, tr *i18n.Bundle, params settingsShellParams) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	insetUI := false
+	if host != nil && host.prefs != nil {
+		insetUI = host.prefs.Get().ExperimentalInsetUI
+	}
+
+	searchPadTop := nsgocore.Points(4)
+	if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
+		searchPadTop = 8
+	}
+	searchBox := nsgocore.View{
+		Style: nsgocore.Style{Padding: nsgocore.Edges{Top: searchPadTop, Right: 10, Bottom: 8, Left: 10}},
+		Children: []nsgocore.Node{
+			appui.Input(appui.InputSpec{
+				TestID:      "settings-search",
+				Placeholder: tr.T("settings.search"),
+				Value:       params.Query.Get,
+				OnChange:    params.Query.Set,
+				FullWidth:   true,
+			}),
+		},
+	}
+
+	settingsSidebar := buildSettingsSidebar(params.Categories, params.Category, params.Query)
+	headerTitle := ui.Textf(func() string {
+		if strings.TrimSpace(params.Query.Get()) != "" {
+			return tr.T("common.search")
+		}
+		if idx := selectedSettingsCategoryIndex(params.Categories, params.Category.Get()); idx >= 0 {
+			return params.Categories[idx].Title
+		}
+		return tr.T("settings.title")
+	}, 13, ui.Semibold, colors.Text)
+
+	contentNode := renderDesktopSettingsContent(cx, params.Categories, params.Category, params.Query, tr.T("contextMenu.noResults"))
+
+	shell := appui.DesktopWindowLayout(cx, appui.DesktopShellSpec{
+		TestID:              "settings-surface",
+		InsetUI:             insetUI,
+		Sidebar:             []nsgocore.Node{searchBox, settingsSidebar},
+		Header:              appui.HeaderSlot{Content: []nsgocore.Node{headerTitle}},
+		Content:             []nsgocore.Node{contentNode},
+		SidebarOpen:         params.SidebarOpen.Get,
+		OnToggleSidebar:     func() { params.SidebarOpen.Set(!params.SidebarOpen.Get()) },
+		DefaultSidebarWidth: defaultSidebarW,
+		MinSidebarWidth:     minSidebarW,
+		MaxSidebarWidth:     maxSidebarW,
+		ToggleLabel:         tr.T("common.toggleSidebar"),
+	})
+
+	children := make([]nsgocore.Node, 0, 1+len(params.Dialogs))
+	children = append(children, shell)
+	children = append(children, params.Dialogs...)
+	return nsgocore.View{
+		TestID:   "settings-view",
+		Style:    ui.FillRest,
+		Children: children,
+	}
+}
+
+func selectedSettingsCategoryIndex(categories []ui.SettingsCategory, id string) int {
+	for i, c := range categories {
+		if c.ID == id {
+			return i
+		}
+	}
+	if len(categories) == 0 {
+		return -1
+	}
+	return 0
+}
+
+func buildSettingsSidebar(categories []ui.SettingsCategory, categorySig, querySig *nsgocore.Signal[string]) nsgocore.Node {
+	var sections []ui.SidebarSection
+	for i, c := range categories {
+		if i == 0 || c.Section != categories[i-1].Section {
+			sections = append(sections, ui.SidebarSection{Title: c.Section})
+		}
+		last := &sections[len(sections)-1]
+		if c.Placeholder != nil {
+			last.Note = c.Placeholder
+			continue
+		}
+		last.Items = append(last.Items, ui.SidebarItem{
+			ID:     c.ID,
+			Text:   c.Title,
+			Icon:   c.Icon,
+			TestID: "settings-nav-" + c.ID,
+		})
+	}
+	return ui.Sidebar{
+		Sections: sections,
+		OnSelect: func(id string) {
+			categorySig.Set(id)
+			querySig.Set("")
+		},
+		Selected: func() string {
+			if idx := selectedSettingsCategoryIndex(categories, categorySig.Get()); idx >= 0 {
+				return categories[idx].ID
+			}
+			return ""
+		},
+	}
+}
+
+func renderDesktopSettingsContent(
+	cx *nsgocore.Scope,
+	categories []ui.SettingsCategory,
+	categorySig, querySig *nsgocore.Signal[string],
+	emptyText string,
+) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	return nsgocore.Scroll{
+		Style: ui.FillRest,
+		Children: []nsgocore.Node{
+			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				query := strings.TrimSpace(querySig.Get())
+				searching := query != ""
+				results := ui.SearchSettings(categories, query)
+				selected := selectedSettingsCategoryIndex(categories, categorySig.Get())
+
+				var nodes []nsgocore.Node
+				lastCategory, lastGroup := -1, -1
+				for _, r := range results {
+					if !searching && r.Category != selected {
+						continue
+					}
+					category := categories[r.Category]
+					group := category.Groups[r.Group]
+					item := group.Items[r.Item]
+					newGroup := r.Category != lastCategory || r.Group != lastGroup
+
+					if r.Category != lastCategory {
+						if searching && len(categories) > 1 {
+							title := ui.Text(category.Title, 13, ui.Bold, colors.Text)
+							title.Role = nsgocore.RoleHeader
+							nodes = append(nodes, title)
+						}
+						if category.Description != "" {
+							nodes = append(nodes, ui.Text(category.Description, 13, ui.Regular, colors.Muted))
+						}
+					}
+					if newGroup && (group.Title != "" || group.Actions != nil) {
+						title := ui.Text(group.Title, 13, ui.Regular, colors.Text)
+						title.Style.FlexGrow = 1
+						title.Style.FlexShrink = nsgocore.Shrink(1)
+						heading := nsgocore.View{
+							Style: nsgocore.Style{
+								Direction:  nsgocore.Row,
+								AlignItems: nsgocore.AlignCenter,
+								Gap:        12,
+								Padding:    nsgocore.Edges{Bottom: 12},
+								Borders:    nsgocore.Edges{Bottom: 1},
+							},
+							StyleFunc: func() nsgocore.Style {
+								return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Bottom: colors.Border()}}
+							},
+							Children: append([]nsgocore.Node{title}, group.Actions...),
+						}
+						nodes = append(nodes, heading)
+					}
+					lastCategory, lastGroup = r.Category, r.Group
+
+					testID := "settings-" + category.ID + "-" + item.ID
+					if item.Content != nil {
+						nodes = append(nodes, nsgocore.View{TestID: testID, Children: []nsgocore.Node{item.Content}})
+					} else {
+						nodes = append(nodes, renderDesktopSettingsRow(cx, item, testID))
+					}
+				}
+				if len(nodes) == 0 {
+					nodes = append(nodes, ui.Text(emptyText, 13, ui.Regular, colors.Muted))
+				}
+				return nsgocore.View{
+					Style:    nsgocore.Style{Padding: nsgocore.All(20), Gap: 20},
+					Children: nodes,
+				}
+			}),
+		},
+	}
+}
+
+func renderDesktopSettingsRow(cx *nsgocore.Scope, item ui.SettingsItem, testID string) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	var texts []nsgocore.Node
+	if item.Title != "" {
+		texts = append(texts, ui.Text(item.Title, 13, ui.Regular, colors.Text))
+	}
+	if item.Description != "" {
+		desc := ui.Text(item.Description, 11.375, ui.Regular, colors.Muted)
+		desc.Style.LineHeight = 16
+		texts = append(texts, desc)
+	}
+	var textNode nsgocore.Node = nsgocore.View{
+		Style:    nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0), Gap: 4},
+		Children: texts,
+	}
+	if item.Leading != nil {
+		textNode = nsgocore.View{
+			Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 12, FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
+			Children: []nsgocore.Node{
+				nsgocore.View{Style: nsgocore.Style{FlexShrink: nsgocore.NoShrink}, Children: []nsgocore.Node{item.Leading}},
+				textNode,
+			},
+		}
+	}
+	children := []nsgocore.Node{textNode}
+	if item.Control != nil {
+		children = append(children, nsgocore.View{Style: nsgocore.Style{FlexShrink: nsgocore.NoShrink}, Children: []nsgocore.Node{item.Control}})
+	}
+	style := nsgocore.Style{Gap: 12}
+	if !item.Stacked {
+		style.Direction = nsgocore.Row
+		style.AlignItems = nsgocore.AlignCenter
+	}
+	return nsgocore.View{TestID: testID, Style: style, Children: children}
 }

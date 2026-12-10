@@ -1022,16 +1022,16 @@ func TestHostWindowMaterialScopeAndLiquidGlassIsolation(t *testing.T) {
 		}
 	}
 
-	// Enable vibrancy: only main windows use WindowMaterialSidebar; secondary windows stay opaque.
+	// Enable vibrancy: main and settings windows use WindowMaterialSidebar; other secondary windows stay opaque.
 	host.ApplyVibrancy(true)
-	for _, key := range []string{"settings", "logs", "setup", "about"} {
+	for _, key := range []string{"logs", "setup", "about"} {
 		if got := host.windowMaterialFor(key); got != desktop.WindowMaterialNone {
 			t.Fatalf("vibrancy=on: secondary windowMaterialFor(%q) = %v, want WindowMaterialNone", key, got)
 		}
 	}
-	for _, key := range []string{"main", "main-1", "main-2"} {
+	for _, key := range []string{"main", "main-1", "main-2", "settings"} {
 		if got := host.windowMaterialFor(key); got != desktop.WindowMaterialSidebar {
-			t.Fatalf("vibrancy=on: main windowMaterialFor(%q) = %v, want WindowMaterialSidebar", key, got)
+			t.Fatalf("vibrancy=on: windowMaterialFor(%q) = %v, want WindowMaterialSidebar", key, got)
 		}
 	}
 }
@@ -1479,6 +1479,54 @@ func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 	if got := app.Find("id:workspace-shell").Style.Background; uint32(got) != uint32(nsgocore.RGB(0x252526)) {
 		t.Fatalf("default-dark opaque sidebar chrome = %#08x, want %#08x", uint32(got), uint32(nsgocore.RGB(0x252526)))
 	}
+}
+
+func TestSettingsWindow_UnifiedInsetLayout(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	host.UpdatePrefs(func(p *Prefs) {
+		p.LightTheme = "sand-light"
+		p.ExperimentalInsetUI = false
+	})
+
+	app := nsgotest.Start(
+		t,
+		SettingsView(host, ws),
+		nsgotest.Size(960, 680),
+		nsgotest.Environment(nsgocore.Environment{
+			OS:    nsgocore.OSMacOS,
+			Idiom: nsgocore.IdiomDesktop,
+		}),
+	)
+
+	app.Find("id:settings-view")
+	app.Find("id:settings-surface")
+	app.Find("id:sidebar-toggle")
+
+	if radius := app.Find("id:content").Style.CornerRadius; radius != 0 {
+		t.Fatalf("plain settings content CornerRadius = %v, want 0", radius)
+	}
+
+	// Toggle ExperimentalInsetUI via the Settings switch and verify live inset card transition.
+	app.Press("id:settings-inset-ui")
+	app.Settle()
+	if !host.prefs.Get().ExperimentalInsetUI {
+		t.Fatal("expected ExperimentalInsetUI to become true after pressing settings-inset-ui")
+	}
+	if radius := app.Find("id:content").Style.CornerRadius; radius <= 0 {
+		t.Fatalf("inset settings content CornerRadius = %v, want > 0", radius)
+	}
+	if bg := app.Find("id:settings-surface").Style.Background; bg == 0 {
+		t.Fatalf("expected non-zero opaque sidebar chrome background on settings-surface, got %v", bg)
+	}
+
+	// Verify sidebar search filters across categories.
+	app.Type("id:settings-search", "Shortcuts")
+	app.Settle()
+	app.Find("id:settings-shortcuts-reset")
 }
 
 type testPreviewOverlay struct {

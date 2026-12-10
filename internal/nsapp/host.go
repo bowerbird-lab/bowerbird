@@ -553,7 +553,7 @@ func (h *Host) UpdatePrefs(fn func(*Prefs)) {
 }
 
 func windowSupportsMaterial(key string) bool {
-	return key == "main" || strings.HasPrefix(key, "main-")
+	return key == "main" || strings.HasPrefix(key, "main-") || key == "settings"
 }
 
 func (h *Host) windowMaterialFor(key string) desktop.WindowMaterial {

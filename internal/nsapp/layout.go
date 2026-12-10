@@ -13,11 +13,20 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
+type settingsShellParams struct {
+	Categories  []ui.SettingsCategory
+	Category    *nsgocore.Signal[string]
+	Query       *nsgocore.Signal[string]
+	SidebarOpen *nsgocore.Signal[bool]
+	Dialogs     []nsgocore.Node
+}
+
 // uiLayout abstracts platform-specific UI layout decisions between Desktop and
 // Mobile shells while sharing workspace state, modals, and core content views.
 type uiLayout interface {
 	IsMobile() bool
 	RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
+	RenderSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, params settingsShellParams) nsgocore.Node
 	RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, onZoomChange func(float64)) nsgocore.Node
 	RenderGalleryHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node
 	ShowFilterBar(ws *Workspace) bool

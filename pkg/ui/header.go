@@ -28,7 +28,9 @@ type HeaderSpec struct {
 // ui.SidebarShell.
 func ComposeHeader(spec HeaderSpec) (header []nsgocore.Node, actions []nsgocore.Node) {
 	header = make([]nsgocore.Node, 0, 1+len(spec.Slot.Content))
-	header = append(header, SidebarToggle(spec.ToggleLabel, spec.OnToggleSidebar))
+	if spec.OnToggleSidebar != nil {
+		header = append(header, SidebarToggle(spec.ToggleLabel, spec.OnToggleSidebar))
+	}
 	header = append(header, spec.Slot.Content...)
 
 	actions = make([]nsgocore.Node, 0, len(spec.Slot.Actions)+1)

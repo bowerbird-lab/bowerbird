@@ -397,3 +397,119 @@ func TestMobileAdaptation_TouchTargetsAndControls(t *testing.T) {
 		t.Fatalf("mobile TagChip height = %v, want >= %v", b.Size.Height, MobileChipMinHeight)
 	}
 }
+
+func TestDesktopWindowLayout_InsetAndPlain(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+
+	insetApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		open := nsgocore.NewSignal(cx, true)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-desktop-shell",
+			InsetUI:             true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			SidebarOpen:         open.Get,
+			OnToggleSidebar:     func() { open.Set(!open.Get()) },
+			DefaultSidebarWidth: 220,
+			ToggleLabel:         "Toggle",
+		})
+	}, nsgotest.Size(960, 640), nsgotest.Environment(nsgocore.Environment{
+		OS:    nsgocore.OSMacOS,
+		Idiom: nsgocore.IdiomDesktop,
+	}))
+
+	insetApp.Find("id:test-desktop-shell")
+	insetApp.Find("id:sidebar-toggle")
+	if radius := insetApp.Find("id:content").Style.CornerRadius; radius <= 0 {
+		t.Fatalf("expected inset content card CornerRadius > 0, got %v", radius)
+	}
+
+	plainApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-plain-shell",
+			InsetUI:             false,
+			FixedSidebar:        true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			DefaultSidebarWidth: 220,
+		})
+	}, nsgotest.Size(960, 640), nsgotest.Environment(nsgocore.Environment{
+		OS:    nsgocore.OSMacOS,
+		Idiom: nsgocore.IdiomDesktop,
+	}))
+
+	plainApp.Find("id:test-plain-shell")
+	if plainApp.Exists("id:sidebar-toggle") {
+		t.Fatal("expected no sidebar-toggle when OnToggleSidebar is nil")
+	}
+	if radius := plainApp.Find("id:content").Style.CornerRadius; radius != 0 {
+		t.Fatalf("expected plain content CornerRadius == 0, got %v", radius)
+	}
+}
+
+func TestDesktopWindowLayout_RightInspectorInsetPadding(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var sidebarOpen *nsgocore.Signal[bool]
+	var inspectorOpen *nsgocore.Signal[bool]
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		sidebarOpen = nsgocore.NewSignal(cx, false)
+		inspectorOpen = nsgocore.NewSignal(cx, false)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-inspector-inset",
+			InsetUI:             true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			SidebarOpen:         sidebarOpen.Get,
+			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
+			DefaultSidebarWidth: 220,
+			ToggleLabel:         "Toggle",
+			RightLabel:          "Inspector",
+			InspectorOpen:       inspectorOpen.Get,
+			OnToggleInspector:   func() { inspectorOpen.Set(!inspectorOpen.Get()) },
+			InspectorWidth:      func() nsgocore.Points { return 280 },
+		})
+	}, nsgotest.Size(1100, 700), nsgotest.Environment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: true,
+	}))
+
+	// Both closed: no inset padding on shell or right-slot.
+	if b := app.Find("id:test-inspector-inset").Bounds(); b.Origin.X != 0 || b.Origin.Y != 0 || b.Size.Width != 1100 || b.Size.Height != 700 {
+		t.Fatalf("both closed shell Bounds = %+v, want 0,0 1100x700", b)
+	}
+	if app.Exists("id:right-slot") {
+		t.Fatal("expected right-slot not to be visible when closed")
+	}
+
+	// Open right inspector while left sidebar stays closed: layout padding expands to 5pt.
+	app.Press("id:inspector-toggle")
+	app.Settle()
+	if b := app.Find("id:test-inspector-inset").Bounds(); b.Origin.X != 5 || b.Origin.Y != 5 || b.Size.Width != 805 || b.Size.Height != 690 {
+		t.Fatalf("inspector open shell Bounds = %+v, want 5,5 805x690", b)
+	}
+	if b := app.Find("id:right-slot").Bounds(); b.Size.Width != 285 || b.Size.Height != 700 {
+		t.Fatalf("inspector open right-slot Bounds = %+v, want width 285 height 700", b)
+	}
+	if b := app.Find("id:right-panel").Bounds(); b.Origin.Y != 5 || b.Size.Width != 280 || b.Size.Height != 690 {
+		t.Fatalf("inspector open right-panel Bounds = %+v, want Y=5 280x690", b)
+	}
+
+	// Open left sidebar too: extra wrap padding returns to 0 (no double padding), right-panel keeps 5pt inset.
+	app.Press("id:sidebar-toggle")
+	app.Settle()
+	if b := app.Find("id:test-inspector-inset").Bounds(); b.Origin.X != 0 || b.Origin.Y != 0 || b.Size.Width != 815 || b.Size.Height != 700 {
+		t.Fatalf("both open shell Bounds = %+v, want 0,0 815x700", b)
+	}
+	if b := app.Find("id:right-panel").Bounds(); b.Origin.Y != 5 || b.Size.Width != 280 || b.Size.Height != 690 {
+		t.Fatalf("both open right-panel Bounds = %+v, want Y=5 280x690", b)
+	}
+}

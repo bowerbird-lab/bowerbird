@@ -7,7 +7,38 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-func renderDesktopWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
+// DesktopShellSpec configures a unified desktop window shell with a sidebar,
+// header bar, and content area, matching the main window's chrome and inset
+// card styling.
+type DesktopShellSpec struct {
+	TestID               string
+	InsetUI              bool
+	Sidebar              []nsgocore.Node
+	SidebarActions       []nsgocore.Node
+	SidebarFooter        []nsgocore.Node
+	Header               HeaderSlot
+	Content              []nsgocore.Node
+	Right                []nsgocore.Node
+	SidebarOpen          func() bool
+	OnToggleSidebar      func()
+	SidebarWidth         func() nsgocore.Points
+	OnSidebarWidthChange func(nsgocore.Points)
+	DefaultSidebarWidth  nsgocore.Points
+	MinSidebarWidth      nsgocore.Points
+	MaxSidebarWidth      nsgocore.Points
+	FixedSidebar         bool
+	ToggleLabel          string
+	RightLabel           string
+	InspectorOpen        func() bool
+	OnToggleInspector    func()
+	InspectorWidth       func() nsgocore.Points
+	OnInspectorWidthDrag func(deltaX float64, phase nsgocore.GesturePhase)
+}
+
+// DesktopWindowLayout renders a unified desktop window shell using
+// CompactSidebarShell, supporting both plain and inset-card variants and
+// shared sidebar chrome/vibrancy styling.
+func DesktopWindowLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgocore.Node {
 	variant := ui.SidebarShellPlain
 	if spec.InsetUI {
 		variant = ui.SidebarShellInset
@@ -24,19 +55,21 @@ func renderDesktopWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.No
 
 	var shell nsgocore.Node = CompactSidebarShell{
 		Shell: ui.SidebarShell{
-			TestID:        spec.TestID,
-			Variant:       variant,
-			Sidebar:       spec.Sidebar,
-			SidebarFooter: spec.SidebarFooter,
-			Header:        header,
-			Actions:       actions,
-			Content:       spec.Content,
-			Open:          spec.SidebarOpen,
-			Width:         spec.SidebarWidth,
-			OnWidthChange: spec.OnSidebarWidthChange,
-			DefaultWidth:  spec.DefaultSidebarWidth,
-			MinWidth:      spec.MinSidebarWidth,
-			MaxWidth:      spec.MaxSidebarWidth,
+			TestID:         spec.TestID,
+			Variant:        variant,
+			Sidebar:        spec.Sidebar,
+			SidebarActions: spec.SidebarActions,
+			SidebarFooter:  spec.SidebarFooter,
+			Header:         header,
+			Actions:        actions,
+			Content:        spec.Content,
+			Open:           spec.SidebarOpen,
+			Width:          spec.SidebarWidth,
+			OnWidthChange:  spec.OnSidebarWidthChange,
+			DefaultWidth:   spec.DefaultSidebarWidth,
+			MinWidth:       spec.MinSidebarWidth,
+			MaxWidth:       spec.MaxSidebarWidth,
+			Fixed:          spec.FixedSidebar,
 			ChromeStyle: func() nsgocore.Style {
 				return nsgocore.Style{Background: SidebarChrome(cx)}
 			},
@@ -47,25 +80,90 @@ func renderDesktopWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.No
 		return shell
 	}
 
+	const shellInset nsgocore.Points = 5
+	sidebarOpen := spec.SidebarOpen
+	if sidebarOpen == nil {
+		sidebarOpen = func() bool { return true }
+	}
+	inspectorOpen := spec.InspectorOpen
+	if inspectorOpen == nil {
+		inspectorOpen = func() bool { return false }
+	}
+	_, leftReveal := slideReveal(cx, sidebarOpen)
+	rightShown, rightReveal := slideReveal(cx, inspectorOpen)
+
+	rightMargin := func() nsgocore.Points {
+		if !spec.InsetUI {
+			return 0
+		}
+		return shellInset * rightReveal()
+	}
+
+	shellWrap := nsgocore.View{
+		TestID: "desktop-shell-wrap",
+		Style:  ui.FillRest,
+		StyleFunc: func() nsgocore.Style {
+			if !spec.InsetUI {
+				return nsgocore.Style{}
+			}
+			extra := max(rightMargin()-shellInset*leftReveal(), 0)
+			return nsgocore.Style{Padding: nsgocore.All(extra)}
+		},
+		Children: []nsgocore.Node{shell},
+	}
+
 	return nsgocore.View{
 		Style: ui.FillRest.Merge(nsgocore.Style{Direction: nsgocore.Row}),
 		StyleFunc: func() nsgocore.Style {
 			return nsgocore.Style{Background: SidebarChrome(cx)}
 		},
 		Children: []nsgocore.Node{
-			nsgocore.View{Style: ui.FillRest, Children: []nsgocore.Node{shell}},
+			shellWrap,
 			nsgocore.Func(func(cx *nsgocore.Scope) nsgocore.Node {
-				return renderDesktopInspectorSlot(cx, spec)
+				return renderDesktopInspectorSlot(cx, spec, rightShown, rightReveal, rightMargin)
 			}),
 		},
 	}
 }
 
-func renderDesktopInspectorSlot(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
+func renderDesktopWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
+	return DesktopWindowLayout(cx, DesktopShellSpec{
+		TestID:               spec.TestID,
+		InsetUI:              spec.InsetUI,
+		Sidebar:              spec.Sidebar,
+		SidebarFooter:        spec.SidebarFooter,
+		Header:               spec.Header,
+		Content:              spec.Content,
+		Right:                spec.Right,
+		SidebarOpen:          spec.SidebarOpen,
+		OnToggleSidebar:      spec.OnToggleSidebar,
+		SidebarWidth:         spec.SidebarWidth,
+		OnSidebarWidthChange: spec.OnSidebarWidthChange,
+		DefaultSidebarWidth:  spec.DefaultSidebarWidth,
+		MinSidebarWidth:      spec.MinSidebarWidth,
+		MaxSidebarWidth:      spec.MaxSidebarWidth,
+		ToggleLabel:          spec.ToggleLabel,
+		RightLabel:           spec.RightLabel,
+		InspectorOpen:        spec.InspectorOpen,
+		OnToggleInspector:    spec.OnToggleInspector,
+		InspectorWidth:       spec.InspectorWidth,
+		OnInspectorWidthDrag: spec.OnInspectorWidthDrag,
+	})
+}
+
+func renderDesktopInspectorSlot(
+	cx *nsgocore.Scope,
+	spec DesktopShellSpec,
+	shown *nsgocore.Signal[bool],
+	reveal func() nsgocore.Points,
+	rightMargin func() nsgocore.Points,
+) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	open := spec.InspectorOpen
+	if open == nil {
+		open = func() bool { return false }
+	}
 	closed := func() bool { return !open() }
-	shown, reveal := slideReveal(cx, open)
 
 	resizeHandle := nsgocore.View{
 		TestID: "right-resize",
@@ -138,8 +236,10 @@ func renderDesktopInspectorSlot(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 	return nsgocore.View{
 		TestID: "right-slot",
 		StyleFunc: func() nsgocore.Style {
+			m := rightMargin()
 			return nsgocore.Style{
-				Width:      nsgocore.Pt(spec.InspectorWidth() * reveal()),
+				Width:      nsgocore.Pt(spec.InspectorWidth()*reveal() + m),
+				Padding:    nsgocore.Edges{Top: m, Right: m, Bottom: m},
 				FlexShrink: nsgocore.NoShrink,
 				Height:     nsgocore.Pct(100),
 				Overflow:   nsgocore.Hidden,

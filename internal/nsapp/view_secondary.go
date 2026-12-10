@@ -122,6 +122,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		svc := host.svc
 		categorySig := nsgocore.NewSignal(cx, "appearance")
 		querySig := nsgocore.NewSignal(cx, "")
+		sidebarOpenSig := nsgocore.NewSignal(cx, true)
 
 		themeModeSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetTheme(), core.ThemeSystem))
 		langSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetLanguage(), "system"))
@@ -172,8 +173,6 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		darkOpts := themeOptions(host.themes.OptionsFor(sharedtheme.Dark))
 
 		return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-			colors := ui.ColorsOf(cx)
-
 			shortcutGroups := buildShortcutSettingsGroups(tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID)
 
 			appearanceItems := []ui.SettingsItem{
@@ -617,30 +616,14 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 
 			recorderDialog := renderShortcutRecorderDialog(cx, host, ws, tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID, captureRef)
 			uninstallDialog := renderPluginUninstallDialog(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, pluginStateTick)
-			narrowSettings, hideSettingsHeading := layoutFor(host).SettingsOptions(host)
 
-			return nsgocore.View{
-				TestID:    "settings-view",
-				Style:     ui.FillRest,
-				StyleFunc: ui.Filled(colors.Background),
-				Children: []nsgocore.Node{
-					ui.Settings{
-						TestID:            "settings-surface",
-						Title:             tr.T("settings.title"),
-						SearchLabel:       tr.T("common.search"),
-						SearchPlaceholder: tr.T("settings.search"),
-						ResultsTitle:      tr.T("common.search"),
-						EmptyText:         tr.T("contextMenu.noResults"),
-						Categories:        categories,
-						Category:          categorySig,
-						Query:             querySig,
-						Narrow:            narrowSettings,
-						HideHeading:       hideSettingsHeading,
-					},
-					recorderDialog,
-					uninstallDialog,
-				},
-			}
+			return layoutFor(host).RenderSettingsView(cx, host, ws, tr, settingsShellParams{
+				Categories:  categories,
+				Category:    categorySig,
+				Query:       querySig,
+				SidebarOpen: sidebarOpenSig,
+				Dialogs:     []nsgocore.Node{recorderDialog, uninstallDialog},
+			})
 		})
 	}
 }
