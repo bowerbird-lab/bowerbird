@@ -131,3 +131,50 @@ func TestBuildCoreThemeMapsRolesAndAccent(t *testing.T) {
 		t.Fatal("missing ui role 'inset'")
 	}
 }
+
+func TestSaveCloneAndNextCopyID(t *testing.T) {
+	dir := t.TempDir()
+	def := Default(Light)
+	cp := def.Clone()
+	if cp == def {
+		t.Fatal("Clone returned same pointer")
+	}
+	cp.Colors.Accent = "#123456"
+	if def.Colors.Accent == "#123456" {
+		t.Fatal("mutating clone affected source")
+	}
+
+	// Builtin ID must be rejected.
+	if err := Save(dir, cp); err == nil {
+		t.Fatal("Save accepted builtin ID")
+	}
+
+	existing := map[string]*Theme{
+		"default-light":      def,
+		"default-copy-light": {},
+	}
+	nextID := NextCopyID("default-light", existing)
+	if nextID != "default-copy-2-light" {
+		t.Fatalf("NextCopyID = %q, want default-copy-2-light", nextID)
+	}
+
+	cp.ID = nextID
+	cp.Builtin = false
+	if err := Save(dir, cp); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	loaded := Load(dir)
+	var found *Theme
+	for _, th := range loaded {
+		if th.ID == nextID {
+			found = th
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("saved theme %q not loaded", nextID)
+	}
+	if found.Colors.Accent != "#123456" {
+		t.Fatalf("saved accent = %q, want #123456", found.Colors.Accent)
+	}
+}

@@ -837,6 +837,7 @@
       "save": "保存",
       "saved": "主题已保存",
       "unsaved": "有未保存的修改。",
+      "preview": "实时预览",
       "colors": {
         "window": "窗口底色",
         "background": "背景色",
@@ -860,7 +861,8 @@
         "overlay": "遮罩色",
         "preview": "预览背景",
         "badge": "角标底色",
-        "onBadge": "角标文字"
+        "onBadge": "角标文字",
+        "success": "成功色"
       },
       "material": {
         "sidebarOpacity": "侧边栏材质透明度",

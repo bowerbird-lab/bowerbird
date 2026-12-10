@@ -227,10 +227,13 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 		},
 	}
 
-	settingsSidebar := buildSettingsSidebar(params.Categories, params.Category, params.Query)
+	settingsSidebar := buildSettingsSidebar(cx, params.Categories, params.Category, params.Query)
 	headerTitle := ui.Textf(func() string {
 		if strings.TrimSpace(params.Query.Get()) != "" {
 			return tr.T("common.search")
+		}
+		if params.Subpage != nil {
+			return params.Subpage.Title
 		}
 		if idx := selectedSettingsCategoryIndex(params.Categories, params.Category.Get()); idx >= 0 {
 			return params.Categories[idx].Title
@@ -238,13 +241,25 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 		return tr.T("settings.title")
 	}, 13, ui.Semibold, colors.Text)
 
+	headerContent := make([]nsgocore.Node, 0, 2)
+	if params.Subpage != nil {
+		headerContent = append(headerContent, appui.GhostIconButton(
+			params.Subpage.BackTestID,
+			icons.ChevronLeft,
+			params.Subpage.BackLabel,
+			0,
+			params.Subpage.OnBack,
+		))
+	}
+	headerContent = append(headerContent, headerTitle)
+
 	contentNode := renderDesktopSettingsContent(cx, params.Categories, params.Category, params.Query, tr.T("contextMenu.noResults"))
 
 	shell := appui.DesktopWindowLayout(cx, appui.DesktopShellSpec{
 		TestID:              "settings-surface",
 		InsetUI:             insetUI,
 		Sidebar:             []nsgocore.Node{searchBox, settingsSidebar},
-		Header:              appui.HeaderSlot{Content: []nsgocore.Node{headerTitle}},
+		Header:              appui.HeaderSlot{Content: headerContent},
 		Content:             []nsgocore.Node{contentNode},
 		SidebarOpen:         params.SidebarOpen.Get,
 		OnToggleSidebar:     func() { params.SidebarOpen.Set(!params.SidebarOpen.Get()) },
@@ -282,7 +297,8 @@ func selectedSettingsCategoryIndex(categories []ui.SettingsCategory, id string) 
 	return 0
 }
 
-func buildSettingsSidebar(categories []ui.SettingsCategory, categorySig, querySig *nsgocore.Signal[string]) nsgocore.Node {
+func buildSettingsSidebar(cx *nsgocore.Scope, categories []ui.SettingsCategory, categorySig, querySig *nsgocore.Signal[string]) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
 	var sections []ui.SidebarSection
 	for i, c := range categories {
 		if i == 0 || c.Section != categories[i-1].Section {
@@ -293,11 +309,32 @@ func buildSettingsSidebar(categories []ui.SettingsCategory, categorySig, querySi
 			last.Note = c.Placeholder
 			continue
 		}
+		label := ui.Text(c.Title, 13, ui.Regular, colors.Text)
+		label.MaxLines = 1
+		label.Style.FlexGrow = 1
+		label.Style.FlexShrink = nsgocore.Shrink(1)
+		var content nsgocore.Node = label
+		if c.Icon != nil {
+			content = nsgocore.View{
+				Style: nsgocore.Style{
+					Direction:  nsgocore.Row,
+					AlignItems: nsgocore.AlignCenter,
+					Gap:        8,
+					FlexGrow:   1,
+					FlexShrink: nsgocore.Shrink(1),
+					MinWidth:   nsgocore.Pt(0),
+				},
+				Children: []nsgocore.Node{
+					ui.Icon(c.Icon, 16, colors.Text),
+					label,
+				},
+			}
+		}
 		last.Items = append(last.Items, ui.SidebarItem{
-			ID:     c.ID,
-			Text:   c.Title,
-			Icon:   c.Icon,
-			TestID: "settings-nav-" + c.ID,
+			ID:      c.ID,
+			Text:    c.Title,
+			Content: content,
+			TestID:  "settings-nav-" + c.ID,
 		})
 	}
 	return ui.Sidebar{

@@ -300,6 +300,24 @@ func (c *ThemeCatalog) OptionsFor(appearance sharedtheme.Appearance) []*sharedth
 	return out
 }
 
+// AllSorted returns all themes sorted with built-ins first, then light before dark, then by ID.
+func (c *ThemeCatalog) AllSorted() []*sharedtheme.Theme {
+	if c == nil {
+		return nil
+	}
+	out := append([]*sharedtheme.Theme(nil), c.Themes...)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Builtin != out[j].Builtin {
+			return out[i].Builtin
+		}
+		if out[i].Appearance != out[j].Appearance {
+			return out[i].Appearance == sharedtheme.Light
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
 func clampFloat(v, lo, hi, fallback float64) float64 {
 	if v == 0 {
 		return fallback

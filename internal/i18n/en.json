@@ -837,6 +837,7 @@
       "save": "Save",
       "saved": "Theme saved",
       "unsaved": "There are unsaved changes.",
+      "preview": "Live preview",
       "colors": {
         "window": "Window background",
         "background": "Background",
@@ -860,7 +861,8 @@
         "overlay": "Overlay",
         "preview": "Preview background",
         "badge": "Badge fill",
-        "onBadge": "Badge text"
+        "onBadge": "Badge text",
+        "success": "Success"
       },
       "material": {
         "sidebarOpacity": "Sidebar material opacity",

@@ -147,6 +147,14 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		draftAccel := nsgocore.NewSignal(cx, "")
 		conflictID := nsgocore.NewSignal(cx, "")
 		captureRef := &nsgocore.Ref{}
+		themeState := newThemeSettingsState(cx, host)
+
+		cx.Effect(func() {
+			if categorySig.Get() != "themes" && themeState.editingPage.Get() {
+				themeState.activePicker.Set("")
+				themeState.editingPage.Set(false)
+			}
+		})
 
 		cx.Effect(func() {
 			if editShortcutID.Get() != "" {
@@ -169,9 +177,6 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		})
 		cx.Cleanup(unsub)
 
-		lightOpts := themeOptions(host.themes.OptionsFor(sharedtheme.Light))
-		darkOpts := themeOptions(host.themes.OptionsFor(sharedtheme.Dark))
-
 		return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 			shortcutGroups := buildShortcutSettingsGroups(tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID)
 
@@ -191,37 +196,6 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 							themeModeSig.Set(v)
 							_ = svc.SetTheme(v)
 						},
-					}),
-				},
-				{
-					ID:    "light-theme",
-					Title: tr.T("settings.themes.light"),
-					Control: appui.Select(appui.SelectSpec[string]{
-						TestID:  "settings-light-theme",
-						Options: lightOpts,
-						Value:   func() string { return host.prefs.Get().LightTheme },
-						OnChange: func(v string) {
-							updateSettingsPrefs(host, ws, func(p *Prefs) { p.LightTheme = v })
-						},
-					}),
-				},
-				{
-					ID:    "dark-theme",
-					Title: tr.T("settings.themes.dark"),
-					Control: appui.Select(appui.SelectSpec[string]{
-						TestID:  "settings-dark-theme",
-						Options: darkOpts,
-						Value:   func() string { return host.prefs.Get().DarkTheme },
-						OnChange: func(v string) {
-							updateSettingsPrefs(host, ws, func(p *Prefs) { p.DarkTheme = v })
-						},
-					}),
-				},
-				{
-					ID:    "system-accent",
-					Title: tr.T("settings.themes.systemAccent"),
-					Control: appui.Switch("settings-system-accent", func() bool { return host.prefs.Get().SystemAccent }, func(v bool) {
-						updateSettingsPrefs(host, ws, func(p *Prefs) { p.SystemAccent = v })
 					}),
 				},
 				{
@@ -361,7 +335,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "appearance",
 					Title: tr.T("settings.nav.appearance"),
-					Icon:  icons.Palette,
+					Icon:  icons.SlidersHorizontal,
 					Groups: []ui.SettingsGroup{
 						{
 							ID:    "theme",
@@ -370,6 +344,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						},
 					},
 				},
+				buildThemesSettingsCategory(cx, host, ws, tr, themeState),
 				{
 					ID:    "general",
 					Title: tr.T("settings.nav.general"),
@@ -652,11 +627,25 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			recorderDialog := renderShortcutRecorderDialog(cx, host, ws, tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID, captureRef)
 			uninstallDialog := renderPluginUninstallDialog(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, pluginStateTick)
 
+			var subpage *settingsSubpage
+			if categorySig.Get() == "themes" && themeState.editingPage.Get() {
+				subpage = &settingsSubpage{
+					Title:      tr.T("settings.themes.editTheme"),
+					BackTestID: "settings-theme-editor-back",
+					BackLabel:  tr.T("common.back"),
+					OnBack: func() {
+						themeState.activePicker.Set("")
+						themeState.editingPage.Set(false)
+					},
+				}
+			}
+
 			return layoutFor(host).RenderSettingsView(cx, host, ws, tr, settingsShellParams{
 				Categories:  categories,
 				Category:    categorySig,
 				Query:       querySig,
 				SidebarOpen: sidebarOpenSig,
+				Subpage:     subpage,
 				Dialogs:     []nsgocore.Node{recorderDialog, uninstallDialog},
 			})
 		})

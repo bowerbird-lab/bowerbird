@@ -13,11 +13,19 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
+type settingsSubpage struct {
+	Title      string
+	BackTestID string
+	BackLabel  string
+	OnBack     func()
+}
+
 type settingsShellParams struct {
 	Categories  []ui.SettingsCategory
 	Category    *nsgocore.Signal[string]
 	Query       *nsgocore.Signal[string]
 	SidebarOpen *nsgocore.Signal[bool]
+	Subpage     *settingsSubpage
 	Dialogs     []nsgocore.Node
 }
 

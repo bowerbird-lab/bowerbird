@@ -25,6 +25,7 @@ import (
 	"bowerbird/pkg/thumb"
 
 	"github.com/owocc/bowerbird/shared/icons"
+	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -597,6 +598,82 @@ func (h *Host) ApplyThemeToScope(cx *nsgocore.Scope) {
 	coreTheme := h.themes.Resolve(p.LightTheme, p.DarkTheme, accent)
 	cx.SetTheme(coreTheme)
 	cx.SetAppearance(h.appearance.Get())
+}
+
+// ThemesDir returns the user themes directory (<userDataDir>/themes).
+func (h *Host) ThemesDir() string {
+	if h == nil || h.svc == nil {
+		return ""
+	}
+	dir := strings.TrimSpace(h.svc.GetUserDataDir())
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "themes")
+}
+
+// ReloadThemes reloads built-in and user themes from disk and refreshes all scopes.
+func (h *Host) ReloadThemes() {
+	if h == nil {
+		return
+	}
+	userDataDir := ""
+	if h.svc != nil {
+		userDataDir = h.svc.GetUserDataDir()
+	}
+	h.themes = LoadThemeCatalog(userDataDir)
+	if h.themeVer != nil {
+		h.themeVer.Set(h.themeVer.Get() + 1)
+	}
+}
+
+// OpenThemesFolder ensures the user themes directory exists and opens it in the file manager.
+func (h *Host) OpenThemesFolder() error {
+	if h == nil || h.svc == nil {
+		return fmt.Errorf("service unavailable")
+	}
+	dir := h.ThemesDir()
+	if dir == "" {
+		return fmt.Errorf("themes directory unavailable")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return h.svc.OpenFolder(dir)
+}
+
+// SaveTheme persists a user theme JSON file to disk and reloads the theme catalog.
+func (h *Host) SaveTheme(t *sharedtheme.Theme) error {
+	if h == nil {
+		return fmt.Errorf("host unavailable")
+	}
+	if err := sharedtheme.Save(h.ThemesDir(), t); err != nil {
+		return err
+	}
+	h.ReloadThemes()
+	return nil
+}
+
+// DuplicateTheme creates an editable copy of source in the user themes folder and reloads the catalog.
+func (h *Host) DuplicateTheme(source *sharedtheme.Theme) (*sharedtheme.Theme, error) {
+	if h == nil {
+		return nil, fmt.Errorf("host unavailable")
+	}
+	if source == nil {
+		return nil, fmt.Errorf("source theme is nil")
+	}
+	var existing map[string]*sharedtheme.Theme
+	if h.themes != nil {
+		existing = h.themes.ByID
+	}
+	cp := source.Clone()
+	cp.ID = sharedtheme.NextCopyID(source.ID, existing)
+	cp.Builtin = false
+	if err := sharedtheme.Save(h.ThemesDir(), cp); err != nil {
+		return nil, err
+	}
+	h.ReloadThemes()
+	return cp, nil
 }
 
 // Subscribe registers an event listener invoked on the NSGo engine goroutine.

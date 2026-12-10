@@ -367,6 +367,85 @@ func (t *Theme) Validate() error {
 	return nil
 }
 
+// Clone returns a deep copy of t so callers can edit a draft safely.
+func (t *Theme) Clone() *Theme {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	if t.Material.ButtonRadius != nil {
+		r := *t.Material.ButtonRadius
+		cp.Material.ButtonRadius = &r
+	}
+	return &cp
+}
+
+// NextCopyID returns a unique user theme ID derived from baseID, preserving its
+// -light or -dark suffix and avoiding built-in or existing IDs.
+func NextCopyID(baseID string, existing map[string]*Theme) string {
+	appearance, err := AppearanceFor(baseID)
+	if err != nil {
+		appearance = Light
+	}
+	suffix := "-" + string(appearance)
+	stem := strings.TrimSuffix(baseID, suffix)
+	if stem == "" {
+		stem = "theme"
+	}
+	for i := 1; ; i++ {
+		candidate := stem + "-copy" + suffix
+		if i > 1 {
+			candidate = fmt.Sprintf("%s-copy-%d%s", stem, i, suffix)
+		}
+		if BuiltinIDs[candidate] {
+			continue
+		}
+		if existing == nil || existing[candidate] == nil {
+			return candidate
+		}
+	}
+}
+
+// Save validates t and writes it as <dir>/<id>.json. Built-in IDs are rejected.
+func Save(dir string, t *Theme) error {
+	if t == nil {
+		return fmt.Errorf("theme is nil")
+	}
+	id := strings.TrimSpace(t.ID)
+	if id == "" {
+		return fmt.Errorf("theme ID is empty")
+	}
+	if BuiltinIDs[id] {
+		return fmt.Errorf("theme %q is built-in and read-only", id)
+	}
+	appearance, err := AppearanceFor(id)
+	if err != nil {
+		return err
+	}
+	t.ID = id
+	t.Appearance = appearance
+	if err := t.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(dir) == "" {
+		return fmt.Errorf("themes directory is empty")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(t, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	path := filepath.Join(dir, id+".json")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 // AccentText returns black or white, whichever reads best on accent.
 func AccentText(accent core.Color) core.Color {
 	channel := func(v float64) float64 {

@@ -250,21 +250,41 @@ func (mobileLayout) SettingsOptions(_ *Host) (func() bool, bool) {
 func (mobileLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Workspace, tr *i18n.Bundle, params settingsShellParams) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	narrowSettings, hideSettingsHeading := (mobileLayout{}).SettingsOptions(host)
-	children := []nsgocore.Node{
-		ui.Settings{
-			TestID:            "settings-surface",
-			Title:             tr.T("settings.title"),
-			SearchLabel:       tr.T("common.search"),
-			SearchPlaceholder: tr.T("settings.search"),
-			ResultsTitle:      tr.T("common.search"),
-			EmptyText:         tr.T("contextMenu.noResults"),
-			Categories:        params.Categories,
-			Category:          params.Category,
-			Query:             params.Query,
-			Narrow:            narrowSettings,
-			HideHeading:       hideSettingsHeading,
-		},
+	children := make([]nsgocore.Node, 0, 2+len(params.Dialogs))
+	if params.Subpage != nil {
+		children = append(children, nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:   nsgocore.Row,
+				AlignItems:  nsgocore.AlignCenter,
+				Gap:         8,
+				Padding:     nsgocore.Edges{Top: 6, Right: 12, Bottom: 6, Left: 8},
+				BorderWidth: 0,
+			},
+			Children: []nsgocore.Node{
+				appui.GhostIconButton(
+					params.Subpage.BackTestID,
+					icons.ChevronLeft,
+					params.Subpage.BackLabel,
+					0,
+					params.Subpage.OnBack,
+				),
+				ui.Text(params.Subpage.Title, 14, ui.Semibold, colors.Text),
+			},
+		})
 	}
+	children = append(children, ui.Settings{
+		TestID:            "settings-surface",
+		Title:             tr.T("settings.title"),
+		SearchLabel:       tr.T("common.search"),
+		SearchPlaceholder: tr.T("settings.search"),
+		ResultsTitle:      tr.T("common.search"),
+		EmptyText:         tr.T("contextMenu.noResults"),
+		Categories:        params.Categories,
+		Category:          params.Category,
+		Query:             params.Query,
+		Narrow:            narrowSettings,
+		HideHeading:       hideSettingsHeading,
+	})
 	children = append(children, params.Dialogs...)
 	return nsgocore.View{
 		TestID:    "settings-view",

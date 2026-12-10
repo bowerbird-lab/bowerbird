@@ -2084,3 +2084,75 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 		t.Fatal("expected mobile-page-overlay to close after pressing back")
 	}
 }
+
+func TestSettingsThemesMenuAndEditor(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 720))
+	settingsApp.Find("id:settings-surface")
+
+	// Navigate to the new Themes menu (concise main page).
+	settingsApp.Press("text:Themes")
+	settingsApp.Find("id:settings-light-theme")
+	settingsApp.Find("id:settings-dark-theme")
+	settingsApp.Find("id:settings-system-accent")
+	settingsApp.Find("id:settings-themes-open-folder")
+	settingsApp.Find("id:settings-themes-reload")
+	settingsApp.Find("id:settings-theme-open-editor")
+	if settingsApp.Exists("id:settings-theme-preview") {
+		t.Fatal("expected live preview to live in the secondary editor page")
+	}
+	assertNoRawI18nKeys(t, "SettingsView-Themes", settingsApp.Texts())
+
+	// Toggle system accent switch.
+	initialAccent := host.prefs.Get().SystemAccent
+	settingsApp.Press("id:settings-system-accent")
+	if host.prefs.Get().SystemAccent == initialAccent {
+		t.Fatalf("expected system accent toggle to change from %v", initialAccent)
+	}
+
+	// Open the secondary Theme Editor page.
+	settingsApp.Press("id:settings-theme-open-editor")
+	settingsApp.Find("id:settings-theme-editor-back")
+	settingsApp.Find("id:settings-theme-edit-select")
+	settingsApp.Find("id:settings-theme-preview")
+	settingsApp.Find("id:settings-theme-swatch-grid")
+	assertNoRawI18nKeys(t, "SettingsView-ThemesEditor", settingsApp.Texts())
+
+	// Built-in theme shows duplicate button; duplicating creates a user copy.
+	settingsApp.Find("id:settings-theme-duplicate")
+	settingsApp.Press("id:settings-theme-duplicate")
+	settingsApp.Find("id:settings-theme-save")
+	settingsApp.Find("id:settings-theme-revert")
+
+	copyPath := filepath.Join(host.ThemesDir(), "default-copy-light.json")
+	if _, err := os.Stat(copyPath); err != nil {
+		t.Fatalf("expected duplicated theme file at %s: %v", copyPath, err)
+	}
+
+	// Open the accent color swatch popover, edit its hex value, and save.
+	settingsApp.Press("id:theme-color-popover-accent")
+	settingsApp.Clear("id:theme-color-input-accent")
+	settingsApp.Type("id:theme-color-input-accent", "#ff5500")
+	settingsApp.Key("Escape")
+	settingsApp.Press("id:settings-theme-save")
+
+	host.ReloadThemes()
+	saved := host.themes.ByID["default-copy-light"]
+	if saved == nil {
+		t.Fatal("expected default-copy-light in reloaded catalog")
+	}
+	if saved.Colors.Accent != "#ff5500" {
+		t.Fatalf("saved accent = %q, want #ff5500", saved.Colors.Accent)
+	}
+
+	// Navigate back to the main Themes page.
+	settingsApp.Press("id:settings-theme-editor-back")
+	settingsApp.Find("id:settings-theme-open-editor")
+	if settingsApp.Exists("id:settings-theme-preview") {
+		t.Fatal("expected secondary editor page to close after pressing back")
+	}
+}
