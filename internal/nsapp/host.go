@@ -23,6 +23,7 @@ import (
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/mobile"
 	"bowerbird/pkg/thumb"
+	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
@@ -469,6 +470,22 @@ func (h *Host) PrefsSnapshot() Prefs {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.prefsCache
+}
+
+// UIStyle returns the unified component UI style configured in host preferences.
+func (h *Host) UIStyle() appui.UIStyle {
+	if h != nil && h.PrefsSnapshot().UIStyleMode == UIStyleNative {
+		return appui.UIStyleNative
+	}
+	return appui.UIStyleDefault
+}
+
+// MotionMode returns the appearance motion preference configured in host preferences.
+func (h *Host) MotionMode() appui.MotionMode {
+	if h == nil {
+		return appui.MotionDefault
+	}
+	return appui.MotionMode(h.PrefsSnapshot().MotionMode)
 }
 
 const prefsSaveDebounce = 250 * time.Millisecond

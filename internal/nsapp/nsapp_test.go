@@ -247,6 +247,16 @@ func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
 		t.Fatal("expected standalone header-import-btn to be removed")
 	}
 
+	// The default UI style renders header-zoom as the custom drag bar.
+	zoomBar := app.Find("id:header-zoom")
+	if zoomBar.Component != "" {
+		t.Fatalf("header-zoom Component = %q, want the custom drag bar", zoomBar.Component)
+	}
+	app.Find("id:header-zoom-indicator")
+
+	// Switching to the native UI style renders the native NSSlider on macOS.
+	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleNative }) })
+	app.Settle()
 	zoomSlider := app.FindMounted("id:header-zoom")
 	if zoomSlider.Component != appui.NativeSliderComponent {
 		t.Fatalf("header-zoom Component = %q, want %q", zoomSlider.Component, appui.NativeSliderComponent)
@@ -262,6 +272,11 @@ func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
 		t.Fatalf("RowHeight after native slider change = %v, want 260", got)
 	}
 	app.Emit("id:header-zoom", "change", defaultRowHeight)
+	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleDefault }) })
+	app.Settle()
+	if bar := app.Find("id:header-zoom"); bar.Component != "" {
+		t.Fatalf("header-zoom Component after switching back = %q, want the custom drag bar", bar.Component)
+	}
 
 	// Header actions no longer show layout switcher or refresh button.
 	if matches := app.Query("id:header-layout-switcher"); len(matches) != 0 {

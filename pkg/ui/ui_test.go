@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/owocc/bowerbird/shared/icons"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
@@ -121,46 +123,75 @@ func TestUIComponents_ButtonsSegmentedAndDialogs(t *testing.T) {
 	}
 }
 
-func TestSlider_MacOSNativeAndFallback(t *testing.T) {
+func TestSlider_DefaultDragBarAndNativeStyle(t *testing.T) {
 	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
 
-	var macVal *nsgocore.Signal[float64]
+	var (
+		style *nsgocore.Signal[UIStyle]
+		val   *nsgocore.Signal[float64]
+	)
 	macApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		cx.SetTheme(theme)
-		macVal = nsgocore.NewSignal(cx, 190.0)
+		style = nsgocore.NewSignal(cx, UIStyleDefault)
+		val = nsgocore.NewSignal(cx, 190.0)
 		return nsgocore.View{
-			Style: nsgocore.Style{Width: nsgocore.Pt(92)},
+			Style: nsgocore.Style{Width: nsgocore.Pt(200)},
 			Children: []nsgocore.Node{
 				Slider(SliderSpec{
-					TestID:   "zoom",
-					Label:    "Zoom",
-					Min:      90,
-					Max:      420,
-					Value:    macVal.Get,
-					OnChange: macVal.Set,
+					TestID:    "zoom",
+					Label:     "Zoom",
+					Min:       90,
+					Max:       420,
+					Value:     val.Get,
+					OnChange:  val.Set,
+					UIStyle:   style.Get,
+					ShowValue: true,
 				}),
 			},
 		}
-	}, nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
+	}, nsgotest.Size(400, 200), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
 
+	// Default style: the custom drag bar, with its indicator and value.
+	bar := macApp.Find("id:zoom")
+	if bar.Component != "" {
+		t.Fatalf("default slider Component = %q, want custom drag bar", bar.Component)
+	}
+	macApp.Find("id:zoom-indicator")
+	macApp.Find("text:Zoom")
+	macApp.Find("text:190")
+	if h := bar.Bounds().Size.Height; h != dragBarHeight {
+		t.Fatalf("drag bar height = %v, want %v", h, dragBarHeight)
+	}
+	if wd := macApp.FindMounted("id:zoom").Parent.Props.WindowDrag; wd != nsgocore.WindowDragOff {
+		t.Fatalf("slider wrapper WindowDrag = %v, want WindowDragOff", wd)
+	}
+
+	// Native style on macOS: the native NSSlider.
+	style.Set(UIStyleNative)
+	macApp.Settle()
 	nativeView := macApp.FindMounted("id:zoom")
 	if nativeView.Component != NativeSliderComponent {
-		t.Fatalf("macOS slider Component = %q, want %q", nativeView.Component, NativeSliderComponent)
+		t.Fatalf("native slider Component = %q, want %q", nativeView.Component, NativeSliderComponent)
 	}
 	if nativeView.NativeProps["min"] != 90.0 || nativeView.NativeProps["max"] != 420.0 || nativeView.NativeProps["value"] != 190.0 {
-		t.Fatalf("macOS slider NativeProps = %+v", nativeView.NativeProps)
+		t.Fatalf("native slider NativeProps = %+v", nativeView.NativeProps)
 	}
 	macApp.Emit("id:zoom", "change", 280.0)
-	if got := macVal.Get(); got != 280.0 {
-		t.Fatalf("macOS slider value after Emit = %v, want 280", got)
+	if got := val.Get(); got != 280.0 {
+		t.Fatalf("native slider value after Emit = %v, want 280", got)
 	}
 
-	var linuxVal *nsgocore.Signal[float64]
+	// Native style off macOS switches from the custom drag bar to nsui.Slider.
+	var (
+		linuxVal   *nsgocore.Signal[float64]
+		linuxStyle *nsgocore.Signal[UIStyle]
+	)
 	linuxApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		cx.SetTheme(theme)
 		linuxVal = nsgocore.NewSignal(cx, 190.0)
+		linuxStyle = nsgocore.NewSignal(cx, UIStyleDefault)
 		return nsgocore.View{
-			Style: nsgocore.Style{Width: nsgocore.Pt(92)},
+			Style: nsgocore.Style{Width: nsgocore.Pt(200)},
 			Children: []nsgocore.Node{
 				Slider(SliderSpec{
 					TestID:   "zoom",
@@ -169,20 +200,282 @@ func TestSlider_MacOSNativeAndFallback(t *testing.T) {
 					Max:      420,
 					Value:    linuxVal.Get,
 					OnChange: linuxVal.Set,
+					UIStyle:  linuxStyle.Get,
 				}),
 			},
 		}
-	}, nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop}))
+	}, nsgotest.Size(400, 200), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop}))
 
-	fallbackView := linuxApp.Find("id:zoom")
-	if fallbackView.Component != "" {
-		t.Fatalf("non-macOS slider Component = %q, want empty fallback", fallbackView.Component)
+	linuxApp.Find("id:zoom-indicator")
+	linuxStyle.Set(UIStyleNative)
+	linuxApp.Settle()
+	if linuxApp.Exists("id:zoom-indicator") {
+		t.Fatal("expected custom drag bar indicator to disappear when UIStyle switches to UIStyleNative on Linux")
 	}
-	if fallbackView.Bounds().Size.Height != 20 {
-		t.Fatalf("fallback slider height = %v, want 20 (no bottom marks)", fallbackView.Bounds().Size.Height)
+	if linuxBar := linuxApp.Find("id:zoom"); linuxBar.Component != "" {
+		t.Fatalf("non-macOS native slider Component = %q, want empty (nsui.Slider)", linuxBar.Component)
 	}
-	if len(fallbackView.Children) == 0 || len(fallbackView.Children[0].Children) == 0 || len(fallbackView.Children[0].Children[0].Children) != 2 {
-		t.Fatalf("unexpected fallback slider hierarchy (expected no step marks): %+v", fallbackView.Children)
+}
+
+func TestSlider_DragBarDragStepAndDisabled(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+
+	var (
+		val      *nsgocore.Signal[float64]
+		disabled *nsgocore.Signal[bool]
+		changes  int
+	)
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		val = nsgocore.NewSignal(cx, 0.0)
+		disabled = nsgocore.NewSignal(cx, false)
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(200)},
+			Children: []nsgocore.Node{
+				Slider(SliderSpec{
+					TestID:    "drag",
+					Label:     "Label",
+					Min:       0,
+					Max:       100,
+					Step:      10,
+					Value:     val.Get,
+					Disabled:  disabled.Get,
+					ShowValue: true,
+					OnChange: func(v float64) {
+						changes++
+						val.Set(v)
+					},
+				}),
+			},
+		}
+	}, nsgotest.Size(400, 200), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop}))
+
+	if w := app.Find("id:drag").Bounds().Size.Width; w != 200 {
+		t.Fatalf("drag bar width = %v, want 200", w)
+	}
+
+	// Pressing halfway jumps to the middle, snapped to the step, and shows the indicator.
+	trackSel := "view:" + strconv.Itoa(int(app.Find("id:drag").Children[0].ID))
+	if op := app.FindMounted("id:drag-indicator").Style.Opacity; op != 0 {
+		t.Fatalf("indicator opacity before drag = %v, want 0", op)
+	}
+	finger := app.Touch(trackSel, nsgocore.Point{X: 100, Y: 12})
+	if op := app.Find("id:drag-indicator").Style.Opacity; op != 1 {
+		t.Fatalf("indicator opacity while dragging = %v, want 1", op)
+	}
+	if got := val.Get(); got != 50 {
+		t.Fatalf("value after press at half = %v, want 50", got)
+	}
+
+	// Dragging right follows the pointer, still snapped.
+	finger.Move(nsgocore.Point{X: 150, Y: 12})
+	if got := val.Get(); got != 80 {
+		t.Fatalf("value after drag to 75%% = %v, want 80 (stepped)", got)
+	}
+	finger.Move(nsgocore.Point{X: 190, Y: 12})
+	if got := val.Get(); got != 100 {
+		t.Fatalf("value after drag to the end = %v, want 100 (clamped)", got)
+	}
+	finger.Lift()
+	app.Settle()
+	if op := app.FindMounted("id:drag-indicator").Style.Opacity; op != 0 {
+		t.Fatalf("indicator opacity after release = %v, want 0", op)
+	}
+
+	// Once released, moving the mouse over the bar changes nothing.
+	before := changes
+	app.HoverAt(trackSel, nsgocore.Point{X: 20, Y: 12})
+	if got := val.Get(); got != 100 {
+		t.Fatalf("value after release = %v, want 100", got)
+	}
+	if changes != before {
+		t.Fatalf("OnChange fired %d times after release, want 0", changes-before)
+	}
+
+	// Disabled bars ignore presses.
+	disabled.Set(true)
+	app.Settle()
+	app.Touch(trackSel, nsgocore.Point{X: 20, Y: 12}).Lift()
+	if got := val.Get(); got != 100 {
+		t.Fatalf("value after pressing a disabled bar = %v, want 100", got)
+	}
+}
+
+func TestSlider_DragBarThemeRadiusAndMotion(t *testing.T) {
+	light := sharedtheme.Default(sharedtheme.Light)
+	small := float32(4)
+	light.Material.ButtonRadius = &small
+	dark := sharedtheme.Default(sharedtheme.Dark)
+	pill := float32(999)
+	dark.Material.ButtonRadius = &pill
+	theme := sharedtheme.BuildCoreTheme(light, dark, 0)
+
+	start := func(t *testing.T, env nsgocore.Environment) (*nsgotest.App, *nsgocore.Signal[MotionMode]) {
+		t.Helper()
+		var motion *nsgocore.Signal[MotionMode]
+		app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+			cx.SetTheme(theme)
+			motion = nsgocore.NewSignal(cx, MotionDefault)
+			val := nsgocore.NewSignal(cx, 25.0)
+			return nsgocore.View{
+				Style: nsgocore.Style{Width: nsgocore.Pt(200)},
+				Children: []nsgocore.Node{
+					Slider(SliderSpec{
+						TestID:     "m",
+						Label:      "Label",
+						Min:        0,
+						Max:        100,
+						Value:      val.Get,
+						OnChange:   val.Set,
+						MotionMode: motion.Get,
+					}),
+				},
+			}
+		}, nsgotest.Size(400, 200), nsgotest.Environment(env))
+		return app, motion
+	}
+
+	// Desktop drag bars follow the button corner radius (nsui.RadiusControl) on the bar's indicator surface.
+	barIndicator := func(app *nsgotest.App, id string) *nsgotest.View {
+		// base.Slider structure: root -> track -> indicator
+		return app.Find("id:" + id).Children[0].Children[0]
+	}
+	lightApp, lightMotion := start(t, nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop})
+	if r := barIndicator(lightApp, "m").Style.CornerRadius; r != nsui.RadiusControl {
+		t.Fatalf("desktop drag bar CornerRadius = %v, want %v (nsui.RadiusControl)", r, nsui.RadiusControl)
+	}
+
+	// Mobile drag bars follow the theme's buttonRadius token (capped at half height).
+	mobileLight, _ := start(t, nsgocore.Environment{OS: nsgocore.OSAndroid, Idiom: nsgocore.IdiomPhone})
+	if r := barIndicator(mobileLight, "m").Style.CornerRadius; r != 4 {
+		t.Fatalf("mobile light drag bar CornerRadius = %v, want 4", r)
+	}
+	mobileDark, _ := start(t, nsgocore.Environment{OS: nsgocore.OSAndroid, Idiom: nsgocore.IdiomPhone, Dark: true})
+	if r := barIndicator(mobileDark, "m").Style.CornerRadius; r != MobileSliderMinHeight/2 {
+		t.Fatalf("mobile dark drag bar CornerRadius = %v, want %v (capsule)", r, MobileSliderMinHeight/2)
+	}
+
+	// Motion: background & indicator opacity transitions on by default, off under reduced motion.
+	animated := barIndicator(lightApp, "m").Style.Transition.Duration
+	if animated <= 0 {
+		t.Fatalf("expected a transition by default, got %v", animated)
+	}
+	if d := lightApp.Find("id:m-indicator").Style.Transition.Duration; d != animated {
+		t.Fatalf("indicator transition = %v, want %v", d, animated)
+	}
+
+	lightMotion.Set(MotionReduced)
+	lightApp.Settle()
+	if d := barIndicator(lightApp, "m").Style.Transition.Duration; d != 0 {
+		t.Fatalf("MotionReduced transition = %v, want 0", d)
+	}
+	if d := lightApp.Find("id:m-indicator").Style.Transition.Duration; d != 0 {
+		t.Fatalf("MotionReduced indicator transition = %v, want 0", d)
+	}
+
+	lightMotion.Set(MotionEnabled)
+	lightApp.Settle()
+	if d := barIndicator(lightApp, "m").Style.Transition.Duration; d <= 0 {
+		t.Fatalf("MotionEnabled transition = %v, want > 0", d)
+	}
+
+	// Dragging keeps the bar under the pointer: no background transition while held.
+	mTrack := "view:" + strconv.Itoa(int(lightApp.Find("id:m").Children[0].ID))
+	dragFinger := lightApp.Touch(mTrack, nsgocore.Point{X: 100, Y: 12})
+	if d := barIndicator(lightApp, "m").Style.Transition.Duration; d != 0 {
+		t.Fatalf("bar transition while dragging = %v, want 0", d)
+	}
+	dragFinger.Lift()
+	lightApp.Settle()
+	if d := barIndicator(lightApp, "m").Style.Transition.Duration; d <= 0 {
+		t.Fatalf("bar transition after release = %v, want > 0", d)
+	}
+
+	// The system ReduceMotion setting is followed in MotionDefault.
+	reducedApp, _ := start(t, nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop, ReduceMotion: true})
+	if d := barIndicator(reducedApp, "m").Style.Transition.Duration; d != 0 {
+		t.Fatalf("system ReduceMotion transition = %v, want 0", d)
+	}
+}
+
+func TestSlider_SnapOnReleaseDebounce(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+
+	// Custom drag bar: continuous during drag, debounced snap to nearest Step after release.
+	var customVal *nsgocore.Signal[float64]
+	customApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		customVal = nsgocore.NewSignal(cx, 0.0)
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(200)},
+			Children: []nsgocore.Node{
+				Slider(SliderSpec{
+					TestID:        "snap-drag",
+					Label:         "Snap",
+					Min:           0,
+					Max:           100,
+					Step:          10,
+					SnapOnRelease: true,
+					StepDebounce:  100 * time.Millisecond,
+					Value:         customVal.Get,
+					OnChange:      customVal.Set,
+				}),
+			},
+		}
+	}, nsgotest.Size(400, 200), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop}))
+
+	snapTrack := "view:" + strconv.Itoa(int(customApp.Find("id:snap-drag").Children[0].ID))
+	snapFinger := customApp.Touch(snapTrack, nsgocore.Point{X: 68, Y: 12})
+	if got := customVal.Get(); got != 34 {
+		t.Fatalf("value during drag = %v, want continuous 34", got)
+	}
+	snapFinger.Lift()
+	customApp.Advance(50 * time.Millisecond)
+	if got := customVal.Get(); got != 34 {
+		t.Fatalf("value before debounce = %v, want 34", got)
+	}
+	customApp.Advance(60 * time.Millisecond)
+	customApp.Settle()
+	if got := customVal.Get(); got != 30 {
+		t.Fatalf("value after debounce = %v, want snapped 30", got)
+	}
+
+	// Native macOS slider: continuous (step=0) while dragging, debounced snap after changes stop.
+	var nativeVal *nsgocore.Signal[float64]
+	macApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		nativeVal = nsgocore.NewSignal(cx, 0.0)
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(200)},
+			Children: []nsgocore.Node{
+				Slider(SliderSpec{
+					TestID:        "snap-native",
+					Label:         "Snap",
+					Min:           0,
+					Max:           100,
+					Step:          10,
+					SnapOnRelease: true,
+					StepDebounce:  100 * time.Millisecond,
+					Value:         nativeVal.Get,
+					OnChange:      nativeVal.Set,
+					UIStyle:       func() UIStyle { return UIStyleNative },
+				}),
+			},
+		}
+	}, nsgotest.Size(400, 200), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
+
+	mounted := macApp.FindMounted("id:snap-native")
+	if mounted.NativeProps["step"] != 0.0 {
+		t.Fatalf("native slider step prop with SnapOnRelease = %v, want 0", mounted.NativeProps["step"])
+	}
+	macApp.Emit("id:snap-native", "change", 37.0)
+	if got := nativeVal.Get(); got != 37 {
+		t.Fatalf("native value during drag = %v, want continuous 37", got)
+	}
+	macApp.Advance(110 * time.Millisecond)
+	macApp.Settle()
+	if got := nativeVal.Get(); got != 40 {
+		t.Fatalf("native value after debounce = %v, want snapped 40", got)
 	}
 }
 

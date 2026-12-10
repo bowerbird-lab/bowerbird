@@ -90,8 +90,13 @@ func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, 
 							}
 							return 0
 						},
-						Value:    ws.RowHeight,
-						OnChange: onZoomChange,
+						Value:         ws.RowHeight,
+						OnChange:      onZoomChange,
+						SnapOnRelease: true,
+						UIStyle:       ws.UIStyle,
+						MotionMode: ws.MotionMode,
+						// The header slot is compact: the drag bar stays a bare capsule.
+						ShowLabel: func() *bool { hide := false; return &hide }(),
 					}),
 				},
 			},

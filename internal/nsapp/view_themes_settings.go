@@ -388,10 +388,10 @@ func renderThemeEditor(
 				},
 			}),
 			appui.Button(appui.ButtonSpec{
-				TestID:   "settings-theme-save",
-				Text:     tr.T("settings.themes.save"),
-				Variant:  ui.ButtonPrimary,
-				Size:     ui.SizeSmall,
+				TestID:  "settings-theme-save",
+				Text:    tr.T("settings.themes.save"),
+				Variant: ui.ButtonPrimary,
+				Size:    ui.SizeSmall,
 				Disabled: func() bool {
 					_ = state.tokenVer.Get()
 					return !state.dirty.Get() || draft.Validate() != nil
@@ -473,7 +473,7 @@ func renderThemeEditor(
 	// Material numeric sliders
 	materialRows := []nsgocore.Node{
 		renderThemeFloatRow(
-			cx, tr.T("settings.themes.material.sidebarOpacity"),
+			cx, host, ws, tr.T("settings.themes.material.sidebarOpacity"),
 			"sidebarOpacity",
 			func() float64 {
 				_ = state.tokenVer.Get()
@@ -488,7 +488,7 @@ func renderThemeEditor(
 			},
 		),
 		renderThemeFloatRow(
-			cx, tr.T("settings.themes.material.headerBlur"),
+			cx, host, ws, tr.T("settings.themes.material.headerBlur"),
 			"headerBlur",
 			func() float64 {
 				_ = state.tokenVer.Get()
@@ -1010,6 +1010,8 @@ func renderThemeColorSwatch(
 
 func renderThemeFloatRow(
 	cx *nsgocore.Scope,
+	host *Host,
+	ws *Workspace,
 	label string,
 	key string,
 	getValue func() float64,
@@ -1027,8 +1029,30 @@ func renderThemeFloatRow(
 		return strconv.FormatFloat(v, 'f', 2, 64)
 	}
 
+	uiStyle := func() appui.UIStyle {
+		if host != nil {
+			return host.UIStyle()
+		}
+		if ws != nil {
+			return ws.UIStyle()
+		}
+		return appui.UIStyleDefault
+	}
+	motionMode := func() appui.MotionMode {
+		if host != nil {
+			return host.MotionMode()
+		}
+		if ws != nil {
+			return ws.MotionMode()
+		}
+		return appui.MotionDefault
+	}
+
 	var rightNode nsgocore.Node
 	if editable {
+		// The custom drag bar shows the value itself, so the standalone
+		// value text only stays for the native slider.
+		hideLabel := false
 		rightNode = nsgocore.View{
 			Style: nsgocore.Style{
 				Direction:  nsgocore.Row,
@@ -1037,22 +1061,33 @@ func renderThemeFloatRow(
 			},
 			Children: []nsgocore.Node{
 				nsgocore.View{
-					Style: nsgocore.Style{Width: nsgocore.Pt(120)},
+					Style: nsgocore.Style{Width: nsgocore.Pt(160)},
 					Children: []nsgocore.Node{
 						appui.Slider(appui.SliderSpec{
-							TestID:   "theme-material-slider-" + key,
-							Label:    label,
-							Min:      minVal,
-							Max:      maxVal,
-							Step:     step,
-							Value:    getValue,
-							OnChange: onUpdate,
+							TestID:      "theme-material-slider-" + key,
+							Label:       label,
+							ShowLabel:   &hideLabel,
+							Min:         minVal,
+							Max:         maxVal,
+							Step:        step,
+							Value:         getValue,
+							OnChange:      onUpdate,
+							SnapOnRelease: true,
+							UIStyle:       uiStyle,
+							MotionMode:  motionMode,
+							ShowValue:   true,
+							FormatValue: formatFloat,
 						}),
 					},
 				},
-				nsgocore.Dynamic(func(_ *nsgocore.Scope) nsgocore.Node {
-					return ui.Text(formatFloat(getValue()), 12, ui.Regular, colors.Muted)
-				}),
+				nsgocore.Show{
+					When: func() bool { return uiStyle() == appui.UIStyleNative },
+					Then: func(_ *nsgocore.Scope) nsgocore.Node {
+						return nsgocore.Dynamic(func(_ *nsgocore.Scope) nsgocore.Node {
+							return ui.Text(formatFloat(getValue()), 12, ui.Regular, colors.Muted)
+						})
+					},
+				},
 			},
 		}
 	} else {
