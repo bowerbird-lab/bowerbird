@@ -385,6 +385,7 @@
       "uiStyleNative": "Native",
       "motion": "Motion effects",
       "motionDescription": "Control popup and interface transition animations.",
+      "motionDefault": "Default",
       "motionEnabled": "Enabled",
       "motionReduced": "Reduced"
     },

@@ -36,6 +36,7 @@ const (
 	UIStyleDefault = "default"
 	UIStyleNative  = "native"
 
+	MotionDefault = "default"
 	MotionEnabled = "enabled"
 	MotionReduced = "reduced"
 )
@@ -99,7 +100,7 @@ func DefaultPrefs() Prefs {
 		FolderDisplayMode:  FolderDisplayStrip,
 		FolderStyleMode:    FolderStyleSimple,
 		UIStyleMode:        UIStyleDefault,
-		MotionMode:         MotionEnabled,
+		MotionMode:         MotionDefault,
 		SortOrder:            "desc",
 		RowHeight:            defaultRowHeight,
 		PinnedFilters:        slices.Clone(applogic.DefaultPinnedFilterCriteria),
@@ -141,8 +142,8 @@ func NormalizePrefs(p Prefs) Prefs {
 	if p.UIStyleMode != UIStyleDefault && p.UIStyleMode != UIStyleNative {
 		p.UIStyleMode = UIStyleDefault
 	}
-	if p.MotionMode != MotionEnabled && p.MotionMode != MotionReduced {
-		p.MotionMode = MotionEnabled
+	if p.MotionMode != MotionDefault && p.MotionMode != MotionEnabled && p.MotionMode != MotionReduced {
+		p.MotionMode = MotionDefault
 	}
 	if p.SortOrder == "" {
 		p.SortOrder = "desc"

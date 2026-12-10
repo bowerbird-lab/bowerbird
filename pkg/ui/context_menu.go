@@ -34,14 +34,6 @@ var (
 	}
 )
 
-// IsReducedMotion reports whether reduced motion is active via app settings or OS accessibility.
-func IsReducedMotion(cx *nsgocore.Scope, reduced func() bool) bool {
-	if reduced != nil && reduced() {
-		return true
-	}
-	return cx != nil && cx.Env().ReduceMotion()
-}
-
 // ContextMenuController manages a workspace-wide context menu that follows the
 // app's unified UIStyle (custom NSGo menu or platform native popup menu).
 type ContextMenuController struct {
@@ -97,6 +89,7 @@ func (c *ContextMenuController) Show(cx *nsgocore.Scope, items []desktop.MenuIte
 // ContextMenuHostOptions configures the root-mounted custom context menu host.
 type ContextMenuHostOptions struct {
 	Glass         func() bool
+	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 	BackLabel     func() string
 }
@@ -124,7 +117,7 @@ func ContextMenuHost(cx *nsgocore.Scope, ctrl *ContextMenuController, opts Conte
 			presentation = base.PresentSheet
 		}
 		sheet := presentation == base.PresentSheet
-		reduced := IsReducedMotion(cx, opts.ReducedMotion)
+		reduced := ResolveReducedMotion(cx, opts.MotionMode, opts.ReducedMotion)
 		var starting, ending nsgocore.Style
 		if !sheet && !reduced {
 			starting = contextMenuStartingStyle
@@ -147,7 +140,7 @@ func ContextMenuHost(cx *nsgocore.Scope, ctrl *ContextMenuController, opts Conte
 					Height:   nsgocore.Pt(0),
 				}
 			},
-			PopupStyleFunc: contextMenuSurfaceStyle(cx, sheet, opts.Glass, opts.ReducedMotion),
+			PopupStyleFunc: contextMenuSurfaceStyleWithMotion(cx, sheet, opts.Glass, opts.MotionMode, opts.ReducedMotion),
 			StartingStyle:  starting,
 			EndingStyle:    ending,
 			BackdropStyle:  contextMenuBackdropStyle(cx, sheet),
@@ -168,6 +161,7 @@ type ContextMenuSpec struct {
 	TestID        string
 	Style         func() UIStyle
 	Glass         func() bool
+	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 	Presentation  base.Presentation
 	BackLabel     string
@@ -205,6 +199,7 @@ func ContextMenu(cx *nsgocore.Scope, spec ContextMenuSpec) nsgocore.Node {
 		},
 		ContextMenuHost(cx, ctrl, ContextMenuHostOptions{
 			Glass:         spec.Glass,
+			MotionMode:    spec.MotionMode,
 			ReducedMotion: spec.ReducedMotion,
 			BackLabel:     func() string { return spec.BackLabel },
 		}),
@@ -212,6 +207,10 @@ func ContextMenu(cx *nsgocore.Scope, spec ContextMenuSpec) nsgocore.Node {
 }
 
 func contextMenuSurfaceStyle(cx *nsgocore.Scope, sheet bool, glass func() bool, reducedMotion func() bool) func() nsgocore.Style {
+	return contextMenuSurfaceStyleWithMotion(cx, sheet, glass, nil, reducedMotion)
+}
+
+func contextMenuSurfaceStyleWithMotion(cx *nsgocore.Scope, sheet bool, glass func() bool, motion func() MotionMode, reducedMotion func() bool) func() nsgocore.Style {
 	if sheet {
 		safe := nsgocore.Untracked(cx, cx.Env().SafeArea)
 		return func() nsgocore.Style {
@@ -240,7 +239,7 @@ func contextMenuSurfaceStyle(cx *nsgocore.Scope, sheet bool, glass func() bool, 
 		if glass != nil && glass() {
 			baseStyle = baseStyle.Merge(GlassPopoverStyle(cx, nsui.RadiusControl+2))
 		}
-		if !IsReducedMotion(cx, reducedMotion) {
+		if !ResolveReducedMotion(cx, motion, reducedMotion) {
 			baseStyle.Transition = contextMenuPopTransition
 		}
 		return baseStyle

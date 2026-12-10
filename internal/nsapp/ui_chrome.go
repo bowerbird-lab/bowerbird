@@ -143,6 +143,7 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 		},
 		ToggleLabel: spec.ToggleLabel,
 		RightLabel:  spec.RightLabel,
+		MotionMode:  ws.MotionMode,
 	})
 }
 

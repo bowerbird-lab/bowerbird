@@ -384,9 +384,17 @@ func (w *Workspace) UIStyle() appui.UIStyle {
 	return appui.UIStyleDefault
 }
 
-// ReducedMotion reports whether appearance preferences request reduced motion.
+// MotionMode returns the appearance motion preference (default/enabled/reduced).
+func (w *Workspace) MotionMode() appui.MotionMode {
+	if w == nil || w.prefs == nil {
+		return appui.MotionDefault
+	}
+	return appui.MotionMode(w.prefs.Get().MotionMode)
+}
+
+// ReducedMotion reports whether appearance preferences explicitly request reduced motion.
 func (w *Workspace) ReducedMotion() bool {
-	return w != nil && w.prefs != nil && w.prefs.Get().MotionMode == MotionReduced
+	return w.MotionMode() == appui.MotionReduced
 }
 
 // PopupMenu presents a context menu owned by Workspace's persistent scope

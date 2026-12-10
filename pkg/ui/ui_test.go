@@ -515,6 +515,245 @@ func TestDesktopWindowLayout_RightInspectorInsetPadding(t *testing.T) {
 	}
 }
 
+func TestDesktopWindowLayout_InsetBorderAndShadow(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var sidebarOpen *nsgocore.Signal[bool]
+	var inspectorOpen *nsgocore.Signal[bool]
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		sidebarOpen = nsgocore.NewSignal(cx, true)
+		inspectorOpen = nsgocore.NewSignal(cx, true)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-inset-chrome",
+			InsetUI:             true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			SidebarOpen:         sidebarOpen.Get,
+			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
+			DefaultSidebarWidth: 220,
+			ToggleLabel:         "Toggle",
+			RightLabel:          "Inspector",
+			InspectorOpen:       inspectorOpen.Get,
+			OnToggleInspector:   func() { inspectorOpen.Set(!inspectorOpen.Get()) },
+			InspectorWidth:      func() nsgocore.Points { return 280 },
+		})
+	}, nsgotest.Size(1100, 700), nsgotest.Environment(nsgocore.Environment{
+		OS:    nsgocore.OSMacOS,
+		Idiom: nsgocore.IdiomDesktop,
+	}))
+
+	hasChrome := func(label string) bool {
+		card := app.Find("id:content")
+		hasOutline := card.Style.Outline.Width == 1 && card.Style.Outline.Color != 0
+		hasShadows := card.Style.Effects != nil && len(card.Style.Effects.Shadows) > 0
+		if hasOutline != hasShadows {
+			t.Fatalf("%s: mismatched outline (%v) and shadows (%v)", label, hasOutline, hasShadows)
+		}
+		return hasOutline
+	}
+
+	// Both open: border and shadow visible.
+	if !hasChrome("both open") {
+		t.Fatal("expected content border and shadow when both panels are open")
+	}
+
+	// Collapse left sidebar while right inspector stays open: border and shadow must stay visible.
+	app.Press("id:sidebar-toggle")
+	app.Advance(PanelSlideDuration / 2)
+	if !hasChrome("left collapsing, right open") {
+		t.Fatal("expected content border and shadow to stay visible while left collapses with right open")
+	}
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+	if !hasChrome("left closed, right open") {
+		t.Fatal("expected content border and shadow to stay visible when left is closed and right is open")
+	}
+
+	// Collapse right inspector as well: border and shadow hide once both sides are closed.
+	app.Press("id:inspector-toggle")
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+	if hasChrome("both closed") {
+		t.Fatal("expected content border and shadow to hide when both left and right are closed")
+	}
+
+	// Re-open right inspector while left stays closed: border and shadow return.
+	app.Press("id:inspector-toggle")
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+	if !hasChrome("left closed, right reopened") {
+		t.Fatal("expected content border and shadow to appear when right inspector reopens")
+	}
+}
+
+func TestDesktopWindowLayout_ReducedMotionSetting(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var inspectorOpen *nsgocore.Signal[bool]
+	var reducedMotion *nsgocore.Signal[bool]
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		sidebarOpen := nsgocore.NewSignal(cx, false)
+		inspectorOpen = nsgocore.NewSignal(cx, false)
+		reducedMotion = nsgocore.NewSignal(cx, true)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-motion-setting",
+			InsetUI:             true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			SidebarOpen:         sidebarOpen.Get,
+			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
+			DefaultSidebarWidth: 220,
+			ToggleLabel:         "Toggle",
+			RightLabel:          "Inspector",
+			InspectorOpen:       inspectorOpen.Get,
+			OnToggleInspector:   func() { inspectorOpen.Set(!inspectorOpen.Get()) },
+			InspectorWidth:      func() nsgocore.Points { return 280 },
+			ReducedMotion:       reducedMotion.Get,
+		})
+	}, nsgotest.Size(1100, 700), nsgotest.Environment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: false,
+	}))
+
+	// With app ReducedMotion=true (even when OS ReduceMotion=false), opening snaps immediately
+	// for both the left sidebar and the right inspector.
+	app.Press("id:sidebar-toggle")
+	app.Settle()
+	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w != 220 {
+		t.Fatalf("reduced motion open sidebar-slot width = %v, want 220 immediately", w)
+	}
+	if card := app.Find("id:content"); card.Style.Outline.Width != 1 {
+		t.Fatalf("reduced motion sidebar open content outline width = %v, want 1 immediately", card.Style.Outline.Width)
+	}
+	app.Press("id:sidebar-toggle")
+	app.Settle()
+	if app.Exists("id:sidebar-slot") {
+		t.Fatal("expected sidebar-slot to snap closed immediately when ReducedMotion=true")
+	}
+
+	app.Press("id:inspector-toggle")
+	app.Settle()
+	if b := app.Find("id:right-slot").Bounds(); b.Size.Width != 285 {
+		t.Fatalf("reduced motion open right-slot width = %v, want 285 immediately", b.Size.Width)
+	}
+	if card := app.Find("id:content"); card.Style.Outline.Width != 1 {
+		t.Fatalf("reduced motion open content outline width = %v, want 1 immediately", card.Style.Outline.Width)
+	}
+
+	// Closing also snaps immediately when ReducedMotion=true.
+	app.Press("id:inspector-toggle")
+	app.Settle()
+	if app.Exists("id:right-slot") {
+		t.Fatal("expected right-slot to snap closed immediately when ReducedMotion=true")
+	}
+
+	// With ReducedMotion=false, opening animates progressively over PanelSlideDuration.
+	reducedMotion.Set(false)
+	app.Press("id:sidebar-toggle")
+	app.Advance(PanelSlideDuration / 2)
+	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w <= 0 || w >= 220 {
+		t.Fatalf("expected animated sidebar-slot width between 0 and 220 mid-slide, got %v", w)
+	}
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w != 220 {
+		t.Fatalf("expected sidebar-slot width 220 after animation completes, got %v", w)
+	}
+
+	app.Press("id:inspector-toggle")
+	app.Advance(PanelSlideDuration / 2)
+	if w := app.Find("id:right-slot").Bounds().Size.Width; w <= 0 || w >= 285 {
+		t.Fatalf("expected animated right-slot width between 0 and 285 mid-slide, got %v", w)
+	}
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+	if w := app.Find("id:right-slot").Bounds().Size.Width; w != 285 {
+		t.Fatalf("expected right-slot width 285 after animation completes, got %v", w)
+	}
+}
+
+func TestDesktopWindowLayout_MotionModeFollowsSystemAndOverrides(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var motionMode *nsgocore.Signal[MotionMode]
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		sidebarOpen := nsgocore.NewSignal(cx, false)
+		inspectorOpen := nsgocore.NewSignal(cx, false)
+		motionMode = nsgocore.NewSignal(cx, MotionDefault)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-motion-mode",
+			InsetUI:             true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			SidebarOpen:         sidebarOpen.Get,
+			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
+			DefaultSidebarWidth: 220,
+			ToggleLabel:         "Toggle",
+			RightLabel:          "Inspector",
+			InspectorOpen:       inspectorOpen.Get,
+			OnToggleInspector:   func() { inspectorOpen.Set(!inspectorOpen.Get()) },
+			InspectorWidth:      func() nsgocore.Points { return 280 },
+			MotionMode:          motionMode.Get,
+		})
+	}, nsgotest.Size(1100, 700), nsgotest.Environment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: true,
+	}))
+
+	// MotionDefault with OS ReduceMotion=true: snaps immediately.
+	app.Press("id:sidebar-toggle")
+	app.Settle()
+	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w != 220 {
+		t.Fatalf("MotionDefault + OS ReduceMotion=true sidebar width = %v, want 220 immediately", w)
+	}
+	app.Press("id:sidebar-toggle")
+	app.Settle()
+
+	// MotionEnabled overrides OS ReduceMotion=true and animates progressively.
+	motionMode.Set(MotionEnabled)
+	app.Press("id:sidebar-toggle")
+	app.Advance(PanelSlideDuration / 2)
+	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w <= 0 || w >= 220 {
+		t.Fatalf("MotionEnabled + OS ReduceMotion=true mid-slide width = %v, want between 0 and 220", w)
+	}
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+
+	// MotionDefault with OS ReduceMotion=false: animates progressively.
+	app.SetEnvironment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: false,
+	})
+	motionMode.Set(MotionDefault)
+	app.Press("id:inspector-toggle")
+	app.Advance(PanelSlideDuration / 2)
+	if w := app.Find("id:right-slot").Bounds().Size.Width; w <= 0 || w >= 285 {
+		t.Fatalf("MotionDefault + OS ReduceMotion=false mid-slide width = %v, want between 0 and 285", w)
+	}
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+
+	// MotionReduced overrides OS ReduceMotion=false and snaps immediately.
+	motionMode.Set(MotionReduced)
+	app.Press("id:inspector-toggle")
+	app.Settle()
+	if app.Exists("id:right-slot") {
+		t.Fatal("MotionReduced + OS ReduceMotion=false expected right-slot to snap closed immediately")
+	}
+}
+
 func TestContextMenu_DefaultAndNative(t *testing.T) {
 	var (
 		style         *nsgocore.Signal[UIStyle]

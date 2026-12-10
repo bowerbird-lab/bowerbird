@@ -46,6 +46,8 @@ type FrameSpec struct {
 	OnInspectorWidthDrag func(deltaX float64, phase nsgocore.GesturePhase)
 	ToggleLabel          string
 	RightLabel           string
+	MotionMode           func() MotionMode
+	ReducedMotion        func() bool
 }
 
 // WorkspaceFrame builds the main workspace shell, loading the dedicated mobile
@@ -58,9 +60,9 @@ func WorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
 }
 
 // slideReveal animates a 0..1 reveal factor and visibility signal for sliding
-// panels, matching ui.SidebarShell's slideFrames behavior.
-func slideReveal(cx *nsgocore.Scope, open func() bool) (*nsgocore.Signal[bool], func() nsgocore.Points) {
-	env := cx.Env()
+// panels, matching ui.SidebarShell's slideFrames behavior while respecting app
+// and system motion preferences.
+func slideReveal(cx *nsgocore.Scope, open func() bool, motion func() MotionMode, reducedMotion func() bool) (*nsgocore.Signal[bool], func() nsgocore.Points) {
 	was := nsgocore.Untracked(cx, open)
 	shown := nsgocore.NewSignal(cx, was)
 	var at nsgocore.Points
@@ -86,7 +88,7 @@ func slideReveal(cx *nsgocore.Scope, open func() bool) (*nsgocore.Signal[bool], 
 				shown.Set(true)
 			}
 			from := reveal.Get()
-			if env.ReduceMotion() {
+			if ResolveReducedMotion(cx, motion, reducedMotion) {
 				reveal.Set(to)
 				shown.Set(o)
 				return

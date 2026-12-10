@@ -324,11 +324,12 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					ID:          "motion-mode",
 					Title:       tr.T("settings.appearance.motion"),
 					Description: tr.T("settings.appearance.motionDescription"),
-					Keywords:    []string{"motion", "animation", "reduce", "effect", "动态", "动画", "减弱", "开启"},
+					Keywords:    []string{"motion", "animation", "reduce", "effect", "default", "system", "动态", "动画", "减弱", "开启", "默认", "系统"},
 					Control: appui.Select(appui.SelectSpec[string]{
 						TestID: "settings-motion-mode",
 						Value:  func() string { return host.prefs.Get().MotionMode },
 						Options: []ui.Option[string]{
+							{Value: MotionDefault, Label: tr.T("settings.appearance.motionDefault")},
 							{Value: MotionEnabled, Label: tr.T("settings.appearance.motionEnabled")},
 							{Value: MotionReduced, Label: tr.T("settings.appearance.motionReduced")},
 						},

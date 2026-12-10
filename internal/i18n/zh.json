@@ -385,6 +385,7 @@
       "uiStyleNative": "原生（Native）",
       "motion": "动态效果",
       "motionDescription": "控制弹窗与界面过渡动画的显示强度。",
+      "motionDefault": "默认",
       "motionEnabled": "开启",
       "motionReduced": "减弱"
     },

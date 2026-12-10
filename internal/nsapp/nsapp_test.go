@@ -535,8 +535,8 @@ func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
 	if got := ws.prefs.Get().UIStyleMode; got != UIStyleDefault {
 		t.Fatalf("default UIStyleMode = %q, want %q", got, UIStyleDefault)
 	}
-	if got := ws.prefs.Get().MotionMode; got != MotionEnabled {
-		t.Fatalf("default MotionMode = %q, want %q", got, MotionEnabled)
+	if got := ws.prefs.Get().MotionMode; got != MotionDefault {
+		t.Fatalf("default MotionMode = %q, want %q", got, MotionDefault)
 	}
 	app.RightClick("id:gallery-container")
 	app.Settle()

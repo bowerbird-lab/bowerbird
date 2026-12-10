@@ -33,6 +33,8 @@ type DesktopShellSpec struct {
 	OnToggleInspector    func()
 	InspectorWidth       func() nsgocore.Points
 	OnInspectorWidthDrag func(deltaX float64, phase nsgocore.GesturePhase)
+	MotionMode           func() MotionMode
+	ReducedMotion        func() bool
 }
 
 // DesktopWindowLayout renders a unified desktop window shell using
@@ -52,6 +54,31 @@ func DesktopWindowLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgocore.Nod
 		OnToggleInspector: spec.OnToggleInspector,
 		Slot:              spec.Header,
 	})
+
+	const shellInset nsgocore.Points = 5
+	var leftReveal, rightReveal func() nsgocore.Points
+	var leftShown, rightShown *nsgocore.Signal[bool]
+	var insetReveal func() nsgocore.Points
+	sidebarOpen := spec.SidebarOpen
+	if sidebarOpen == nil {
+		sidebarOpen = func() bool { return true }
+	}
+	if len(spec.Right) > 0 {
+		inspectorOpen := spec.InspectorOpen
+		if inspectorOpen == nil {
+			inspectorOpen = func() bool { return false }
+		}
+		leftShown, leftReveal = slideReveal(cx, sidebarOpen, spec.MotionMode, spec.ReducedMotion)
+		rightShown, rightReveal = slideReveal(cx, inspectorOpen, spec.MotionMode, spec.ReducedMotion)
+		insetReveal = func() nsgocore.Points {
+			return max(leftReveal(), rightReveal())
+		}
+	} else if spec.MotionMode != nil || spec.ReducedMotion != nil {
+		leftShown, leftReveal = slideReveal(cx, sidebarOpen, spec.MotionMode, spec.ReducedMotion)
+		if spec.InsetUI {
+			insetReveal = leftReveal
+		}
+	}
 
 	var shell nsgocore.Node = CompactSidebarShell{
 		Shell: ui.SidebarShell{
@@ -74,23 +101,16 @@ func DesktopWindowLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgocore.Nod
 				return nsgocore.Style{Background: SidebarChrome(cx)}
 			},
 		},
+		InsetReveal:   insetReveal,
+		LeftReveal:    leftReveal,
+		LeftShown:     leftShown,
+		MotionMode:    spec.MotionMode,
+		ReducedMotion: spec.ReducedMotion,
 	}
 
 	if len(spec.Right) == 0 {
 		return shell
 	}
-
-	const shellInset nsgocore.Points = 5
-	sidebarOpen := spec.SidebarOpen
-	if sidebarOpen == nil {
-		sidebarOpen = func() bool { return true }
-	}
-	inspectorOpen := spec.InspectorOpen
-	if inspectorOpen == nil {
-		inspectorOpen = func() bool { return false }
-	}
-	_, leftReveal := slideReveal(cx, sidebarOpen)
-	rightShown, rightReveal := slideReveal(cx, inspectorOpen)
 
 	rightMargin := func() nsgocore.Points {
 		if !spec.InsetUI {
@@ -148,6 +168,8 @@ func renderDesktopWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.No
 		OnToggleInspector:    spec.OnToggleInspector,
 		InspectorWidth:       spec.InspectorWidth,
 		OnInspectorWidthDrag: spec.OnInspectorWidthDrag,
+		MotionMode:           spec.MotionMode,
+		ReducedMotion:        spec.ReducedMotion,
 	})
 }
 
@@ -260,16 +282,203 @@ func shouldOmitSidebarHeader() bool {
 // sidebar-header spacer on Linux and Windows where no traffic lights occupy
 // the top-left corner of the sidebar.
 type CompactSidebarShell struct {
-	Shell ui.SidebarShell
+	Shell         ui.SidebarShell
+	InsetReveal   func() nsgocore.Points
+	LeftReveal    func() nsgocore.Points
+	LeftShown     *nsgocore.Signal[bool]
+	MotionMode    func() MotionMode
+	ReducedMotion func() bool
 }
 
 func (s CompactSidebarShell) Render(cx *nsgocore.Scope) nsgocore.Node {
 	node := s.Shell.Render(cx)
+	if s.MotionMode != nil || s.ReducedMotion != nil || (s.Shell.Variant == ui.SidebarShellInset && s.InsetReveal != nil) {
+		node = patchSidebarShellMotion(cx, node, s.Shell, s.InsetReveal, s.LeftReveal, s.LeftShown, s.MotionMode, s.ReducedMotion)
+	}
 	if !shouldOmitSidebarHeader() {
 		return node
 	}
 	stripped, _ := stripSidebarHeader(node)
 	return stripped
+}
+
+func patchSidebarShellMotion(
+	cx *nsgocore.Scope,
+	node nsgocore.Node,
+	shell ui.SidebarShell,
+	insetReveal func() nsgocore.Points,
+	leftReveal func() nsgocore.Points,
+	leftShown *nsgocore.Signal[bool],
+	motionMode func() MotionMode,
+	reducedMotion func() bool,
+) nsgocore.Node {
+	const shellInset nsgocore.Points = 5
+	const insetFade nsgocore.Points = 0.25
+
+	inset := shell.Variant == ui.SidebarShellInset
+	hasMotionOverride := motionMode != nil || reducedMotion != nil
+	sidebarWidth := func() nsgocore.Points {
+		if shell.Width != nil {
+			return shell.Width()
+		}
+		if shell.DefaultWidth > 0 {
+			return shell.DefaultWidth
+		}
+		return 240
+	}
+	colors := ui.ColorsOf(cx)
+
+	var walk func(nsgocore.Node) (nsgocore.Node, bool)
+	walk = func(n nsgocore.Node) (nsgocore.Node, bool) {
+		v, ok := n.(nsgocore.View)
+		if !ok {
+			return n, false
+		}
+
+		switch v.TestID {
+		case "sidebar-panel":
+			if !hasMotionOverride || leftShown == nil {
+				return n, false
+			}
+			orig := v.StyleFunc
+			v.StyleFunc = func() nsgocore.Style {
+				var st nsgocore.Style
+				if orig != nil {
+					st = orig()
+				}
+				if leftShown.Get() {
+					st.Visibility = nsgocore.VisibilityVisible
+				} else {
+					st.Visibility = nsgocore.VisibilityHidden
+				}
+				return st
+			}
+			return v, true
+
+		case "sidebar-slot":
+			if !hasMotionOverride || leftReveal == nil {
+				return n, false
+			}
+			if len(v.Children) > 0 {
+				children := make([]nsgocore.Node, len(v.Children))
+				copy(children, v.Children)
+				for i, ch := range children {
+					if updated, changed := walk(ch); changed {
+						children[i] = updated
+					}
+				}
+				v.Children = children
+			}
+			orig := v.StyleFunc
+			v.StyleFunc = func() nsgocore.Style {
+				var st nsgocore.Style
+				if orig != nil {
+					st = orig()
+				}
+				st.Width = nsgocore.Pt(sidebarWidth() * leftReveal())
+				return st
+			}
+			return v, true
+
+		case "sidebar-resize":
+			if !hasMotionOverride || leftReveal == nil || leftShown == nil {
+				return n, false
+			}
+			orig := v.StyleFunc
+			v.StyleFunc = func() nsgocore.Style {
+				var st nsgocore.Style
+				if orig != nil {
+					st = orig()
+				}
+				if !leftShown.Get() {
+					st.Visibility = nsgocore.VisibilityHidden
+				} else {
+					st.Visibility = nsgocore.VisibilityVisible
+					rev := leftReveal()
+					w := sidebarWidth()
+					if inset {
+						st.Left = nsgocore.Pt(shellInset*rev + w*rev)
+					} else {
+						st.Left = nsgocore.Pt(w*rev - 2)
+					}
+				}
+				return st
+			}
+			return v, true
+
+		case "content":
+			if !inset {
+				return n, false
+			}
+			orig := v.StyleFunc
+			v.StyleFunc = func() nsgocore.Style {
+				var st nsgocore.Style
+				if orig != nil {
+					st = orig()
+				}
+				if hasMotionOverride && leftReveal != nil {
+					st.Margin = nsgocore.Edges{Left: shellInset * leftReveal()}
+				}
+				if insetReveal != nil {
+					if k := float32(min(insetReveal()/insetFade, 1)); k > 0 {
+						line := colors.Line()
+						st.OutlineWidth = 1
+						st.OutlineColor = ui.Mix(ui.Alpha(line, 0), line, k)
+						st.Shadows = []nsgocore.BoxShadow{
+							{Offset: nsgocore.Point{Y: 1}, Blur: 2, Color: ui.Black(0.05 * k)},
+							{Offset: nsgocore.Point{Y: 4}, Blur: 16, Color: ui.Black(0.07 * k)},
+						}
+					} else {
+						st.OutlineWidth = 0
+						st.OutlineColor = 0
+						st.Shadows = nil
+					}
+				}
+				return st
+			}
+			return v, true
+		}
+
+		hasSidebarSlot := false
+		changed := false
+		children := make([]nsgocore.Node, len(v.Children))
+		copy(children, v.Children)
+		for i, ch := range children {
+			cv, ok := ch.(nsgocore.View)
+			if !ok {
+				continue
+			}
+			if cv.TestID == "sidebar-slot" {
+				hasSidebarSlot = true
+			}
+			if cv.TestID == "right-panel" || cv.TestID == "backdrop" {
+				continue
+			}
+			if updated, chChanged := walk(ch); chChanged {
+				children[i] = updated
+				changed = true
+			}
+		}
+		if changed {
+			v.Children = children
+		}
+		if hasSidebarSlot && inset && hasMotionOverride && leftReveal != nil {
+			orig := v.StyleFunc
+			v.StyleFunc = func() nsgocore.Style {
+				var st nsgocore.Style
+				if orig != nil {
+					st = orig()
+				}
+				st.Margin = nsgocore.All(shellInset * leftReveal())
+				return st
+			}
+			changed = true
+		}
+		return v, changed
+	}
+
+	patched, _ := walk(node)
+	return patched
 }
 
 func stripSidebarHeader(node nsgocore.Node) (nsgocore.Node, bool) {

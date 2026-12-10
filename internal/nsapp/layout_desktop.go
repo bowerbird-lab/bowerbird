@@ -38,9 +38,9 @@ func (desktopLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspac
 			},
 			renderWorkspaceModals(cx, host, ws),
 			appui.ContextMenuHost(cx, ws.contextMenu, appui.ContextMenuHostOptions{
-				Glass:         func() bool { return liquidGlassEnabled(cx, host, ws) },
-				ReducedMotion: ws.ReducedMotion,
-				BackLabel:     func() string { return host.Translator().T("common.back") },
+				Glass:      func() bool { return liquidGlassEnabled(cx, host, ws) },
+				MotionMode: ws.MotionMode,
+				BackLabel:  func() string { return host.Translator().T("common.back") },
 			}),
 			ui.Toasts{Toaster: ws.toaster, Placement: ui.ToastBottomEnd},
 		},
@@ -252,6 +252,12 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 		MinSidebarWidth:     minSidebarW,
 		MaxSidebarWidth:     maxSidebarW,
 		ToggleLabel:         tr.T("common.toggleSidebar"),
+		MotionMode: func() appui.MotionMode {
+			if host == nil || host.prefs == nil {
+				return appui.MotionDefault
+			}
+			return appui.MotionMode(host.prefs.Get().MotionMode)
+		},
 	})
 
 	children := make([]nsgocore.Node, 0, 1+len(params.Dialogs))

@@ -144,7 +144,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 		return nsgocore.Points(float64(w) * (2.0 / 3.0))
 	}
 	if spec.SidebarOpen != nil {
-		sidebarShown, sidebarReveal = slideReveal(cx, spec.SidebarOpen)
+		sidebarShown, sidebarReveal = slideReveal(cx, spec.SidebarOpen, spec.MotionMode, spec.ReducedMotion)
 		sidebarDragX = nsgocore.NewSignal[nsgocore.Points](cx, 0)
 	}
 	sidebarProgress := func() nsgocore.Points {
@@ -381,7 +381,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 	}
 
 	if len(spec.Right) > 0 && spec.InspectorOpen != nil {
-		inspShown, inspReveal := slideReveal(cx, spec.InspectorOpen)
+		inspShown, inspReveal := slideReveal(cx, spec.InspectorOpen, spec.MotionMode, spec.ReducedMotion)
 		inspDragX := nsgocore.NewSignal[nsgocore.Points](cx, 0)
 		title := spec.RightLabel
 		if title == "" {
