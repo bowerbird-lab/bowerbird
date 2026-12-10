@@ -934,6 +934,14 @@ func (s *Service) InstallPlugin(manifestURL string) (*InstalledPlugin, error) {
 	return s.InstallPluginFromURL(manifestURL)
 }
 
+// InstallPluginFromDir validates and installs a plugin from a local directory.
+func (s *Service) InstallPluginFromDir(dir string) (*InstalledPlugin, error) {
+	if s.mgr == nil || s.mgr.GetPluginManager() == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.GetPluginManager().InstallPluginFromDir(dir)
+}
+
 // UninstallPlugin removes the specified plugin directory and unregisters it.
 func (s *Service) UninstallPlugin(id string) error {
 	if s.mgr == nil || s.mgr.GetPluginManager() == nil {

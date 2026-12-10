@@ -561,6 +561,94 @@ func (pm *PluginManager) InstallPluginFromURL(pluginURL string) (*InstalledPlugi
 		return nil, fmt.Errorf("failed to download plugin: %w", err)
 	}
 
+	installed, err := pm.installFromStagingDir(stagingDir, manifest, pluginURL, extractMarketplaceURL(pluginURL), pluginURL)
+	if err != nil {
+		return nil, err
+	}
+
+	totalDuration := time.Since(startTotal).Milliseconds()
+	destDir := filepath.Join(pm.baseDir, installed.ID)
+	RecordLog("info", "plugin", fmt.Sprintf("Plugin %q (v%s, id: %s) installed successfully in %dms", manifest.Name, manifest.Version, manifest.ID, totalDuration),
+		fmt.Sprintf("dir=%s, proxy=%s, source=%s", destDir, proxyDesc, pluginURL), totalDuration)
+
+	return installed, nil
+}
+
+// InstallPluginFromDir validates and installs a plugin from a local directory
+// into the managed plugins directory. Useful for local development and debugging.
+func (pm *PluginManager) InstallPluginFromDir(srcDir string) (*InstalledPlugin, error) {
+	cleaned := filepath.Clean(strings.TrimSpace(srcDir))
+	if cleaned == "" || cleaned == "." {
+		return nil, errors.New("plugin directory is required")
+	}
+	info, err := os.Stat(cleaned)
+	if err != nil {
+		return nil, fmt.Errorf("cannot access plugin directory: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, errors.New("dropped path is not a directory")
+	}
+
+	// Ensure manifest exists before copying the directory tree.
+	manifestBytes, err := readPluginManifestFile(cleaned)
+	if err != nil {
+		return nil, fmt.Errorf("plugin.json or manifest.json not found in %s: %w", cleaned, err)
+	}
+	var manifest PluginManifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		return nil, fmt.Errorf("invalid plugin manifest JSON: %w", err)
+	}
+
+	stagingName := fmt.Sprintf(".staging-%d-%d", time.Now().UnixNano(), os.Getpid())
+	stagingDir := filepath.Join(pm.baseDir, stagingName)
+	if err := os.MkdirAll(stagingDir, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create staging directory: %w", err)
+	}
+	defer func() {
+		_ = os.RemoveAll(stagingDir)
+	}()
+
+	if err := copyPluginDir(cleaned, stagingDir); err != nil {
+		return nil, fmt.Errorf("failed to copy plugin directory: %w", err)
+	}
+
+	return pm.installFromStagingDir(stagingDir, &manifest, "local", "", "")
+}
+
+func copyPluginDir(srcDir, dstDir string) error {
+	return filepath.WalkDir(srcDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(srcDir, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if d.Name() == ".git" || d.Name() == ".DS_Store" {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		target := filepath.Join(dstDir, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0644)
+	})
+}
+
+func (pm *PluginManager) installFromStagingDir(stagingDir string, manifest *PluginManifest, sourceURL, marketplaceURL, updateURL string) (*InstalledPlugin, error) {
 	// Phase 3: Manifest & Files Validation
 	RecordLog("info", "plugin", fmt.Sprintf("[Phase 3/5] Validating plugin manifest: id=%s, name=%q, version=%s", manifest.ID, manifest.Name, manifest.Version), "", 0)
 	if err := ValidateManifest(manifest); err != nil {
@@ -634,9 +722,9 @@ func (pm *PluginManager) InstallPluginFromURL(pluginURL string) (*InstalledPlugi
 		Main:           manifest.Main,
 		Enabled:        true,
 		InstalledAt:    time.Now().UTC().Format(time.RFC3339),
-		SourceURL:      pluginURL,
-		MarketplaceURL: extractMarketplaceURL(pluginURL),
-		UpdateURL:      pluginURL,
+		SourceURL:      sourceURL,
+		MarketplaceURL: marketplaceURL,
+		UpdateURL:      updateURL,
 	}
 
 	pm.plugins[manifest.ID] = installed
@@ -652,10 +740,6 @@ func (pm *PluginManager) InstallPluginFromURL(pluginURL string) (*InstalledPlugi
 		"action": "installed",
 		"id":     manifest.ID,
 	})
-
-	totalDuration := time.Since(startTotal).Milliseconds()
-	RecordLog("info", "plugin", fmt.Sprintf("Plugin %q (v%s, id: %s) installed successfully in %dms", manifest.Name, manifest.Version, manifest.ID, totalDuration),
-		fmt.Sprintf("dir=%s, proxy=%s, source=%s", destDir, proxyDesc, pluginURL), totalDuration)
 
 	return &copyP, nil
 }

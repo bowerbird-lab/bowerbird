@@ -6,7 +6,6 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
-	"bowerbird/internal/plugin"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
@@ -134,6 +133,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			pluginsSig.Set(list)
 		}
 		pluginStateTick := nsgocore.NewSignal(cx, 0)
+		selectedPluginID := nsgocore.NewSignal(cx, "")
+		uninstallTarget := nsgocore.NewSignalFunc[*core.InstalledPlugin](cx, nil, nil)
+		dropStatus := nsgocore.NewSignal(cx, pluginDropStatus{})
 
 		initialShortcuts := core.DefaultShortcutSettings()
 		if svc != nil {
@@ -575,80 +577,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Description: tr.T("settings.plugins.description"),
 									Stacked:     true,
 									Content: nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-										list := pluginsSig.Get()
-										if len(list) == 0 {
-											return ui.Text(tr.T("contextMenu.noResults"), 12, ui.Regular, colors.Muted)
-										}
-										rows := make([]nsgocore.Node, 0, len(list))
-										for _, pl := range list {
-											p := pl
-											badgeText := tr.T("settings.plugins.disabled")
-											badgeVariant := ui.BadgeNeutral
-											if strings.HasPrefix(p.ID, "builtin.") {
-												badgeText = tr.T("settings.plugins.builtin")
-												badgeVariant = ui.BadgeAccent
-											} else if p.Enabled {
-												badgeText = tr.T("settings.plugins.enabled")
-												badgeVariant = ui.BadgeAccent
-											}
-											var runtimePl *plugin.Plugin
-											if p.Enabled && host != nil && host.pluginHost != nil {
-												if found, ok := host.pluginHost.Get(p.ID); ok {
-													runtimePl = found
-												}
-											}
-											headerRow := nsgocore.View{
-												Style: nsgocore.Style{
-													Direction:      nsgocore.Row,
-													AlignItems:     nsgocore.AlignCenter,
-													JustifyContent: nsgocore.JustifySpaceBetween,
-													Padding:        nsgocore.Symmetric(6, 0),
-													Gap:            8,
-												},
-												Children: []nsgocore.Node{
-													nsgocore.View{
-														Style: nsgocore.Style{FlexGrow: 1},
-														Children: []nsgocore.Node{
-															ui.Text(fmt.Sprintf("%s (%s)", p.Name, p.Version), 13, ui.Medium, colors.Text),
-															ui.Text(p.Description, 11, ui.Regular, colors.Muted),
-														},
-													},
-													appui.Badge(badgeText, badgeVariant),
-													func() nsgocore.Node {
-														if runtimePl == nil || len(runtimePl.Manifest.UI.Windows) == 0 {
-															return nil
-														}
-														win := runtimePl.Manifest.UI.Windows[0]
-														btnLabel := win.Title
-														if btnLabel == "" {
-															btnLabel = tr.T("common.openPluginWindow")
-														}
-														return appui.SmallButton(ui.ButtonOutline, "settings-plugin-open-"+p.ID, btnLabel, icons.ExternalLink, func() {
-															_ = host.OpenPluginWindow(p.ID, win.ID, nil)
-														})
-													}(),
-													appui.Switch("", func() bool { return p.Enabled }, func(v bool) {
-														_ = svc.SetPluginEnabled(p.ID, v)
-														if host != nil {
-															host.SyncPlugins()
-														}
-														if next, err := svc.ListInstalledPlugins(); err == nil {
-															pluginsSig.Set(next)
-														}
-														pluginStateTick.Set(pluginStateTick.Get() + 1)
-													}),
-												},
-											}
-											cardChildren := []nsgocore.Node{headerRow}
-											if cfgPanel := renderPluginConfigPanel(cx, host, tr, runtimePl, pluginStateTick); cfgPanel != nil {
-												cardChildren = append(cardChildren, cfgPanel)
-											}
-											rows = append(rows, nsgocore.View{
-												Style:    nsgocore.Style{Gap: 2},
-												Children: cardChildren,
-											})
-										}
-										return nsgocore.View{Style: nsgocore.Style{Gap: 4}, Children: rows}
+										return renderPluginsSection(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, dropStatus, pluginStateTick)
 									}),
 								},
 							},
@@ -687,6 +616,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			}
 
 			recorderDialog := renderShortcutRecorderDialog(cx, host, ws, tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID, captureRef)
+			uninstallDialog := renderPluginUninstallDialog(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, pluginStateTick)
 			narrowSettings, hideSettingsHeading := layoutFor(host).SettingsOptions(host)
 
 			return nsgocore.View{
@@ -708,6 +638,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						HideHeading:       hideSettingsHeading,
 					},
 					recorderDialog,
+					uninstallDialog,
 				},
 			}
 		})

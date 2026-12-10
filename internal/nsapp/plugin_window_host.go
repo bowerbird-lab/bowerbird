@@ -173,6 +173,7 @@ func (h *Host) OpenPluginWindow(pluginID, windowID string, item *core.Item) erro
 				}
 			}
 
+			colors := ui.ColorsOf(cx)
 			return nsgocore.WebView{
 				TestID:                        "plugin-window-webview",
 				Ref:                           webRef,
@@ -182,6 +183,9 @@ func (h *Host) OpenPluginWindow(pluginID, windowID string, item *core.Item) erro
 				OnMessage:                     onMsg,
 				OnDownload:                    onDownload,
 				Style:                         ui.FillRest,
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{Background: colors.Background()}
+				},
 			}
 		})
 		w := desktop.OpenWindow(h.app, opts, content)

@@ -77,6 +77,7 @@ func (p webViewPreview) Render(cx *nsgocore.Scope) nsgocore.Node {
 	if p.cfg.Scheme != "" && p.cfg.SchemeHandler != nil {
 		_ = cx.ServeSchemeRequest(p.cfg.Scheme, p.cfg.SchemeHandler)
 	}
+	colors := ui.ColorsOf(cx)
 	return nsgocore.WebView{
 		TestID:    "preview-plugin-webview",
 		Incognito: p.cfg.Incognito,
@@ -85,8 +86,9 @@ func (p webViewPreview) Render(cx *nsgocore.Scope) nsgocore.Node {
 		StyleFunc: func() nsgocore.Style {
 			st := p.vp()
 			return nsgocore.Style{
-				Width:  nsgocore.Pt(nsgocore.Points(st.StageWidth)),
-				Height: nsgocore.Pt(nsgocore.Points(st.StageHeight)),
+				Width:      nsgocore.Pt(nsgocore.Points(st.StageWidth)),
+				Height:     nsgocore.Pt(nsgocore.Points(st.StageHeight)),
+				Background: colors.Background(),
 			}
 		},
 	}

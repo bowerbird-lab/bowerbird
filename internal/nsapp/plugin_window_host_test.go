@@ -271,3 +271,229 @@ func TestDisabledPluginHidesInspectorButtonAndReactsToToggle(t *testing.T) {
 		t.Fatalf("disabled plugin button must disappear immediately after disabling")
 	}
 }
+
+func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", dataDir)
+
+	pDir := filepath.Join(dataDir, "plugins", "test.config-plugin")
+	if err := os.MkdirAll(filepath.Join(pDir, "ui"), 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifestJSON := `{
+		"id": "test.config-plugin",
+		"name": "Config Plugin",
+		"version": "1.2.3",
+		"author": "Bowerbird",
+		"description": "Configurable plugin with permissions.",
+		"kind": "action",
+		"permissions": {
+			"network": ["api.example.com"],
+			"assets": ["read", "write"]
+		},
+		"settings": [
+			{ "key": "apiKey", "label": "API Key", "placeholder": "sk-..." }
+		],
+		"ui": {
+			"windows": [{ "id": "main", "title": "Open", "entry": "ui/index.html" }]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatalf("WriteFile plugin.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(pDir, "ui", "index.html"), []byte("<h1>ok</h1>"), 0o644); err != nil {
+		t.Fatalf("WriteFile index.html: %v", err)
+	}
+
+	mgr := core.NewLibraryManager()
+	t.Cleanup(func() { _ = mgr.CloseLibrary() })
+	svc := core.NewService(mgr)
+	core.AttachManager(svc, mgr)
+	if _, err := svc.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	tr := i18n.New("en")
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		pluginsSig := nsgocore.NewSignalFunc(cx, []core.InstalledPlugin{
+			{
+				ID:          "builtin.video",
+				Name:        "Video Player",
+				Version:     "2.0.0",
+				Description: "Built-in video player",
+				Enabled:     true,
+			},
+		}, nil)
+		if list, err := svc.ListInstalledPlugins(); err == nil {
+			pluginsSig.Set(append(pluginsSig.Get(), list...))
+		}
+		stateTick := nsgocore.NewSignal(cx, 0)
+		selectedPluginID := nsgocore.NewSignal(cx, "")
+		uninstallTarget := nsgocore.NewSignalFunc[*core.InstalledPlugin](cx, nil, nil)
+		dropStatus := nsgocore.NewSignal(cx, pluginDropStatus{})
+
+		return nsgocore.View{
+			Style: nsgocore.Style{Padding: nsgocore.All(16), Gap: 12},
+			Children: []nsgocore.Node{
+				nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+					return renderPluginsSection(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, dropStatus, stateTick)
+				}),
+				renderPluginUninstallDialog(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, stateTick),
+			},
+		}
+	}, nsgotest.Size(800, 1200))
+
+	// 1. Grid view shows plugin cards, hides inline permissions/settings, and only shows uninstall for non-builtin plugins.
+	app.Find("id:plugins-grid")
+	app.Find("id:plugin-card-builtin.video")
+	app.Find("id:plugin-card-test.config-plugin")
+	app.Find("id:plugin-card-uninstall-test.config-plugin")
+	if app.Exists("id:plugin-card-uninstall-builtin.video") {
+		t.Fatalf("builtin plugin must not expose uninstall button")
+	}
+	if app.Exists("id:plugin-grant-test.config-plugin-network") {
+		t.Fatalf("permissions must not be rendered inline in plugin grid")
+	}
+	if app.Exists("id:plugin-setting-test.config-plugin-apiKey") {
+		t.Fatalf("settings must not be rendered inline in plugin grid")
+	}
+
+	// 2. Clicking plugin card opens detail view where permissions and settings are managed.
+	app.Press("id:plugin-card-test.config-plugin")
+	app.Find("id:plugin-detail-view")
+	app.Find("id:plugin-detail-test.config-plugin")
+	app.Find("id:plugin-detail-permissions-test.config-plugin")
+	app.Find("id:plugin-detail-settings-test.config-plugin")
+
+	for _, capName := range []string{"network", "assets.read", "assets.write"} {
+		if host.pluginHost.HasUIGrant("test.config-plugin", capName) {
+			t.Fatalf("expected %s to start ungranted", capName)
+		}
+		app.Press("id:plugin-grant-test.config-plugin-" + capName)
+		if !host.pluginHost.HasUIGrant("test.config-plugin", capName) {
+			t.Fatalf("expected %s to be granted after pressing checkbox in detail view", capName)
+		}
+	}
+
+	// Enabling the plugin makes UIGranted true at runtime.
+	app.Press("id:plugin-detail-toggle-test.config-plugin")
+	for _, capName := range []string{"network", "assets.read", "assets.write"} {
+		if !host.pluginHost.UIGranted("test.config-plugin", capName) {
+			t.Fatalf("expected %s UIGranted to be true once enabled", capName)
+		}
+	}
+
+	app.Type("id:plugin-setting-test.config-plugin-apiKey", "sk-detail-secret")
+	if got := host.pluginHost.GetSetting("test.config-plugin", "apiKey"); got != "sk-detail-secret" {
+		t.Fatalf("GetSetting(apiKey) = %q, want sk-detail-secret", got)
+	}
+
+	// 3. Back button returns to plugin grid.
+	app.Press("id:plugin-detail-back")
+	app.Find("id:plugins-grid")
+
+	// 4. Uninstall from detail view opens confirmation dialog, confirms, removes plugin, and returns to grid.
+	app.Press("id:plugin-card-test.config-plugin")
+	app.Find("id:plugin-detail-view")
+	app.Press("id:plugin-detail-uninstall-test.config-plugin")
+	app.Find("id:plugin-uninstall-dialog")
+	app.Press("id:plugin-uninstall-confirm")
+
+	app.Find("id:plugins-empty")
+	if app.Exists("id:plugin-detail-view") {
+		t.Fatalf("expected detail view to close after uninstalling active plugin")
+	}
+	if app.Exists("id:plugin-card-test.config-plugin") {
+		t.Fatalf("uninstalled plugin card should be removed from grid")
+	}
+	if _, ok := host.pluginHost.Get("test.config-plugin"); ok {
+		t.Fatalf("uninstalled plugin should be removed from pluginHost")
+	}
+	if _, err := os.Stat(pDir); !os.IsNotExist(err) {
+		t.Fatalf("expected plugin directory %s to be deleted, stat err=%v", pDir, err)
+	}
+}
+
+func TestDropFolderInstallsPlugin(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", dataDir)
+
+	mgr := core.NewLibraryManager()
+	t.Cleanup(func() { _ = mgr.CloseLibrary() })
+	svc := core.NewService(mgr)
+	core.AttachManager(svc, mgr)
+	if _, err := svc.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	tr := i18n.New("en")
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		pluginsSig := nsgocore.NewSignalFunc[[]core.InstalledPlugin](cx, nil, nil)
+		if list, err := svc.ListInstalledPlugins(); err == nil {
+			pluginsSig.Set(list)
+		}
+		stateTick := nsgocore.NewSignal(cx, 0)
+		selectedPluginID := nsgocore.NewSignal(cx, "")
+		uninstallTarget := nsgocore.NewSignalFunc[*core.InstalledPlugin](cx, nil, nil)
+		dropStatus := nsgocore.NewSignal(cx, pluginDropStatus{})
+
+		return nsgocore.View{
+			Style: nsgocore.Style{Padding: nsgocore.All(16), Gap: 12},
+			Children: []nsgocore.Node{
+				nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+					return renderPluginsSection(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, dropStatus, stateTick)
+				}),
+			},
+		}
+	}, nsgotest.Size(800, 800))
+
+	// Create a local dev plugin folder outside UserDataDir.
+	devDir := filepath.Join(t.TempDir(), "my-dev-plugin")
+	if err := os.MkdirAll(filepath.Join(devDir, "ui"), 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifestJSON := `{
+		"id": "dev.local-plugin",
+		"name": "Dev Local Plugin",
+		"version": "0.1.0",
+		"author": "Dev",
+		"kind": "action",
+		"ui": {
+			"windows": [{ "id": "main", "title": "Dev Tool", "entry": "ui/index.html" }]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(devDir, "plugin.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatalf("WriteFile plugin.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(devDir, "ui", "index.html"), []byte("<h1>dev</h1>"), 0o644); err != nil {
+		t.Fatalf("WriteFile index.html: %v", err)
+	}
+
+	// Drop the folder via file:// URI onto the plugins drop zone.
+	app.DropFiles("id:plugins-drop-zone", "file://"+devDir)
+
+	app.Find("id:plugins-drop-status")
+	app.Find("id:plugin-card-dev.local-plugin")
+
+	pl, ok := host.pluginHost.Get("dev.local-plugin")
+	if !ok {
+		t.Fatalf("expected dropped plugin to be loaded in pluginHost")
+	}
+	if !pl.Enabled {
+		t.Fatalf("expected dropped dev plugin to be enabled by default")
+	}
+
+	// Dropping an invalid folder (no manifest) shows an error status.
+	badDir := filepath.Join(t.TempDir(), "not-a-plugin")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll badDir: %v", err)
+	}
+	app.DropFiles("id:plugins-drop-zone", badDir)
+	app.Find("id:plugins-drop-status")
+}

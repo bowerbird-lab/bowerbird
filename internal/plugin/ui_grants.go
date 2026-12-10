@@ -32,6 +32,19 @@ func grantFingerprint(m Manifest, capability string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// HasUIGrant reports whether the user has granted capability to the plugin,
+// regardless of whether the plugin is currently enabled.
+func (h *Host) HasUIGrant(id, capability string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	p, ok := h.plugins[id]
+	if !ok {
+		return false
+	}
+	fingerprint := grantFingerprint(p.Manifest, capability)
+	return fingerprint != "" && p.Grants[capability] == fingerprint
+}
+
 func (h *Host) UIGranted(id, capability string) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
