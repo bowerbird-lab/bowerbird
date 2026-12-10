@@ -531,6 +531,23 @@ func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
 	)
 	app.Find("id:gallery-container")
 
+	// Default style opens the custom NSGo context menu overlay.
+	if got := ws.prefs.Get().UIStyleMode; got != UIStyleDefault {
+		t.Fatalf("default UIStyleMode = %q, want %q", got, UIStyleDefault)
+	}
+	if got := ws.prefs.Get().MotionMode; got != MotionEnabled {
+		t.Fatalf("default MotionMode = %q, want %q", got, MotionEnabled)
+	}
+	app.RightClick("id:gallery-container")
+	app.Settle()
+	app.Find("role:menu")
+	app.Press("Refresh")
+	app.Settle()
+
+	// Switch to native UI style and verify desktop.PopupMenu actions.
+	ws.SavePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleNative })
+	app.Settle()
+
 	// Empty gallery right-click switches layout to List.
 	app.RightClick("id:gallery-container")
 	app.ChoosePopup("Layout", "List")

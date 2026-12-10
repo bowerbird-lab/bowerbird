@@ -77,8 +77,9 @@ type Workspace struct {
 	ingestMW   []ingest.Middleware
 
 	scope      *nsgocore.Scope
-	searchRef  *nsgocore.Ref
-	toaster    *ui.Toaster
+	searchRef   *nsgocore.Ref
+	toaster     *ui.Toaster
+	contextMenu *appui.ContextMenuController
 	pageCache  *applogic.PageCache
 	history    *applogic.HistoryStack
 	folderIdx  *applogic.FolderIndex
@@ -261,6 +262,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	}
 
 	w.toaster = ui.NewToaster(cx)
+	w.contextMenu = appui.NewContextMenuController(cx)
 	w.prefs = nsgocore.NewSignalFunc(cx, p, nil)
 	w.mobileSidebarOpen = nsgocore.NewSignal(cx, false)
 	w.mobileInspectorOpen = nsgocore.NewSignal(cx, false)
@@ -374,13 +376,33 @@ func (w *Workspace) postUI(fn func()) {
 	w.host.Post(fn)
 }
 
-// PopupMenu presents a native context menu owned by Workspace's persistent scope
-// so menu callbacks stay alive across reactive Dynamic rebuilds.
+// UIStyle returns the unified component UI style configured in appearance preferences.
+func (w *Workspace) UIStyle() appui.UIStyle {
+	if w != nil && w.prefs != nil && w.prefs.Get().UIStyleMode == UIStyleNative {
+		return appui.UIStyleNative
+	}
+	return appui.UIStyleDefault
+}
+
+// ReducedMotion reports whether appearance preferences request reduced motion.
+func (w *Workspace) ReducedMotion() bool {
+	return w != nil && w.prefs != nil && w.prefs.Get().MotionMode == MotionReduced
+}
+
+// PopupMenu presents a context menu owned by Workspace's persistent scope
+// using the configured unified UIStyle (default custom NSGo menu or platform native menu).
 func (w *Workspace) PopupMenu(items []desktop.MenuItem, at nsgocore.Point) {
 	if w == nil || w.scope == nil || len(items) == 0 {
 		return
 	}
-	desktop.PopupMenu(w.scope, items, at, nil)
+	style := w.UIStyle()
+	if w.contextMenu != nil {
+		w.contextMenu.Show(w.scope, items, at, style)
+		return
+	}
+	if style == appui.UIStyleNative && w.scope.Env().Desktop() {
+		desktop.PopupMenu(w.scope, items, at, nil)
+	}
 }
 
 // Toast displays an in-window toast notification.

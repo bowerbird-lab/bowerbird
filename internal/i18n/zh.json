@@ -378,7 +378,15 @@
       "folderStyle": "文件夹样式",
       "folderStyleDescription": "在简约卡片与精致立体文件夹样式之间切换（画布渲染时支持双文件预览与悬浮动画）。",
       "folderStyleSimple": "简约",
-      "folderStyleRefined": "精致（立体双文件预览）"
+      "folderStyleRefined": "精致（立体双文件预览）",
+      "uiStyle": "UI 风格",
+      "uiStyleDescription": "在默认自定义风格组件与支持平台上的系统原生控件之间切换。",
+      "uiStyleDefault": "默认",
+      "uiStyleNative": "原生（Native）",
+      "motion": "动态效果",
+      "motionDescription": "控制弹窗与界面过渡动画的显示强度。",
+      "motionEnabled": "开启",
+      "motionReduced": "减弱"
     },
     "vibrancy": {
       "title": "材质设置",

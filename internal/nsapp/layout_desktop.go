@@ -37,6 +37,11 @@ func (desktopLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspac
 				},
 			},
 			renderWorkspaceModals(cx, host, ws),
+			appui.ContextMenuHost(cx, ws.contextMenu, appui.ContextMenuHostOptions{
+				Glass:         func() bool { return liquidGlassEnabled(cx, host, ws) },
+				ReducedMotion: ws.ReducedMotion,
+				BackLabel:     func() string { return host.Translator().T("common.back") },
+			}),
 			ui.Toasts{Toaster: ws.toaster, Placement: ui.ToastBottomEnd},
 		},
 	}

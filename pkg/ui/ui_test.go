@@ -7,6 +7,7 @@ import (
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
@@ -511,5 +512,89 @@ func TestDesktopWindowLayout_RightInspectorInsetPadding(t *testing.T) {
 	}
 	if b := app.Find("id:right-panel").Bounds(); b.Origin.Y != 5 || b.Size.Width != 280 || b.Size.Height != 690 {
 		t.Fatalf("both open right-panel Bounds = %+v, want Y=5 280x690", b)
+	}
+}
+
+func TestContextMenu_DefaultAndNative(t *testing.T) {
+	var (
+		style         *nsgocore.Signal[UIStyle]
+		reducedMotion *nsgocore.Signal[bool]
+		picked        string
+		nativeHit     string
+		animatedDur   int64
+		reducedDur    int64
+	)
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		style = nsgocore.NewSignal(cx, UIStyleDefault)
+		reducedMotion = nsgocore.NewSignal(cx, false)
+		animatedDur = contextMenuSurfaceStyle(cx, false, nil, func() bool { return false })().Transition.Duration.Milliseconds()
+		reducedDur = contextMenuSurfaceStyle(cx, false, nil, func() bool { return true })().Transition.Duration.Milliseconds()
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(400), Height: nsgocore.Pt(300)},
+			Children: []nsgocore.Node{
+				ContextMenu(cx, ContextMenuSpec{
+					TestID:        "ctx-target",
+					Style:         style.Get,
+					ReducedMotion: reducedMotion.Get,
+					ViewStyle: nsgocore.Style{
+						Width:  nsgocore.Pt(200),
+						Height: nsgocore.Pt(100),
+					},
+					Trigger: nsgocore.Text{Content: "Right click me"},
+					Items: func() []desktop.MenuItem {
+						return []desktop.MenuItem{
+							{Label: "Custom Action", OnSelect: func() { picked = "custom" }},
+							{Separator: true},
+							{Label: "Native Action", OnSelect: func() { nativeHit = "native" }},
+						}
+					},
+				}),
+			},
+		}
+	}, nsgotest.Size(400, 300), nsgotest.Environment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: false,
+	}))
+
+	// Default mode with motion enabled opens the animated custom NSGo menu overlay.
+	app.RightClick("id:ctx-target")
+	app.Settle()
+	app.Find("role:menu")
+	app.Press("Custom Action")
+	app.Settle()
+	if picked != "custom" {
+		t.Fatalf("picked = %q, want custom", picked)
+	}
+
+	// Reduced motion still opens and closes cleanly without transition.
+	picked = ""
+	reducedMotion.Set(true)
+	app.Settle()
+	app.RightClick("id:ctx-target")
+	app.Settle()
+	app.Find("role:menu")
+	app.Press("Custom Action")
+	app.Settle()
+	if picked != "custom" {
+		t.Fatalf("picked under reduced motion = %q, want custom", picked)
+	}
+
+	if animatedDur <= 0 {
+		t.Fatalf("expected non-zero Transition duration when motion is enabled, got %d ms", animatedDur)
+	}
+	if reducedDur != 0 {
+		t.Fatalf("expected zero Transition duration under reduced motion, got %d ms", reducedDur)
+	}
+
+	// Native mode delegates to desktop.PopupMenu.
+	style.Set(UIStyleNative)
+	app.Settle()
+	app.RightClick("id:ctx-target")
+	app.ChoosePopup("Native Action")
+	if nativeHit != "native" {
+		t.Fatalf("nativeHit = %q, want native", nativeHit)
 	}
 }

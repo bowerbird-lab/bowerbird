@@ -378,7 +378,15 @@
       "folderStyle": "Folder style",
       "folderStyleDescription": "Switch between minimal cards and refined layered folders with two-file previews and hover animation in canvas mode.",
       "folderStyleSimple": "Simple",
-      "folderStyleRefined": "Refined (layered 2-file preview)"
+      "folderStyleRefined": "Refined (layered 2-file preview)",
+      "uiStyle": "UI style",
+      "uiStyleDescription": "Choose between the default custom-styled components and platform native controls where supported.",
+      "uiStyleDefault": "Default",
+      "uiStyleNative": "Native",
+      "motion": "Motion effects",
+      "motionDescription": "Control popup and interface transition animations.",
+      "motionEnabled": "Enabled",
+      "motionReduced": "Reduced"
     },
     "vibrancy": {
       "title": "Material settings",

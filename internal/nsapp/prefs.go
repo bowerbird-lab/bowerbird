@@ -32,6 +32,12 @@ const (
 
 	FolderStyleSimple  = "simple"
 	FolderStyleRefined = "refined"
+
+	UIStyleDefault = "default"
+	UIStyleNative  = "native"
+
+	MotionEnabled = "enabled"
+	MotionReduced = "reduced"
 )
 
 // Prefs mirrors the <UserDataDir>/native-ui.json appearance and workspace
@@ -53,8 +59,10 @@ type Prefs struct {
 	ShowExt              bool     `json:"showExt"`
 	LayoutMode           string   `json:"layoutMode"`
 	VariantDisplayMode   string   `json:"variantDisplayMode"`
-	FolderDisplayMode    string   `json:"folderDisplayMode"`
-	FolderStyleMode      string   `json:"folderStyleMode"`
+	FolderDisplayMode  string   `json:"folderDisplayMode"`
+	FolderStyleMode    string   `json:"folderStyleMode"`
+	UIStyleMode        string   `json:"uiStyleMode"`
+	MotionMode         string   `json:"motionMode"`
 	SortOrder            string   `json:"sortOrder"`
 	RowHeight            float64  `json:"rowHeight"`
 	IncludeSubs          bool     `json:"includeSubfolders"`
@@ -88,8 +96,10 @@ func DefaultPrefs() Prefs {
 		ShowExt:              true,
 		LayoutMode:           "justified",
 		VariantDisplayMode:   "stacked",
-		FolderDisplayMode:    FolderDisplayStrip,
-		FolderStyleMode:      FolderStyleSimple,
+		FolderDisplayMode:  FolderDisplayStrip,
+		FolderStyleMode:    FolderStyleSimple,
+		UIStyleMode:        UIStyleDefault,
+		MotionMode:         MotionEnabled,
 		SortOrder:            "desc",
 		RowHeight:            defaultRowHeight,
 		PinnedFilters:        slices.Clone(applogic.DefaultPinnedFilterCriteria),
@@ -127,6 +137,12 @@ func NormalizePrefs(p Prefs) Prefs {
 	}
 	if p.FolderStyleMode != FolderStyleSimple && p.FolderStyleMode != FolderStyleRefined {
 		p.FolderStyleMode = FolderStyleSimple
+	}
+	if p.UIStyleMode != UIStyleDefault && p.UIStyleMode != UIStyleNative {
+		p.UIStyleMode = UIStyleDefault
+	}
+	if p.MotionMode != MotionEnabled && p.MotionMode != MotionReduced {
+		p.MotionMode = MotionEnabled
 	}
 	if p.SortOrder == "" {
 		p.SortOrder = "desc"

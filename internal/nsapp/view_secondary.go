@@ -304,6 +304,40 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					}),
 				},
 				ui.SettingsItem{
+					ID:          "ui-style",
+					Title:       tr.T("settings.appearance.uiStyle"),
+					Description: tr.T("settings.appearance.uiStyleDescription"),
+					Keywords:    []string{"ui", "style", "native", "default", "context", "menu", "风格", "样式", "原生", "默认", "控件"},
+					Control: appui.Select(appui.SelectSpec[string]{
+						TestID: "settings-ui-style",
+						Value:  func() string { return host.prefs.Get().UIStyleMode },
+						Options: []ui.Option[string]{
+							{Value: UIStyleDefault, Label: tr.T("settings.appearance.uiStyleDefault")},
+							{Value: UIStyleNative, Label: tr.T("settings.appearance.uiStyleNative")},
+						},
+						OnChange: func(v string) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.UIStyleMode = v })
+						},
+					}),
+				},
+				ui.SettingsItem{
+					ID:          "motion-mode",
+					Title:       tr.T("settings.appearance.motion"),
+					Description: tr.T("settings.appearance.motionDescription"),
+					Keywords:    []string{"motion", "animation", "reduce", "effect", "动态", "动画", "减弱", "开启"},
+					Control: appui.Select(appui.SelectSpec[string]{
+						TestID: "settings-motion-mode",
+						Value:  func() string { return host.prefs.Get().MotionMode },
+						Options: []ui.Option[string]{
+							{Value: MotionEnabled, Label: tr.T("settings.appearance.motionEnabled")},
+							{Value: MotionReduced, Label: tr.T("settings.appearance.motionReduced")},
+						},
+						OnChange: func(v string) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.MotionMode = v })
+						},
+					}),
+				},
+				ui.SettingsItem{
 					ID:    "language",
 					Title: tr.T("settings.language.title"),
 					Control: appui.Select(appui.SelectSpec[string]{
