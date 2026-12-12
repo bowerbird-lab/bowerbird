@@ -6,6 +6,46 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
+// BadgeSpec configures a compact status badge.
+type BadgeSpec struct {
+	TestID  string
+	Text    string
+	Variant nsui.BadgeVariant
+	Style   nsgocore.Style
+
+	// UIStyle selects the unified styled badge or the platform-native one.
+	UIStyle       func() UIStyle
+	MotionMode    func() MotionMode
+	ReducedMotion func() bool
+}
+
+// BadgeNode renders a badge with the app's UIStyle.
+func BadgeNode(cx *nsgocore.Scope, spec BadgeSpec) nsgocore.Node {
+	if IsNativeUIStyle(spec.UIStyle) {
+		return nsui.Badge{
+			TestID:  spec.TestID,
+			Text:    spec.Text,
+			Variant: spec.Variant,
+			Style:   spec.Style,
+		}
+	}
+	st := nsgocore.Style{
+		CornerRadius: 999,
+		FontSize:     AdaptivePoints(cx, 11, 12),
+		FontWeight:   nsui.Medium,
+		Padding:      nsgocore.Symmetric(AdaptivePoints(cx, 2, 3), AdaptivePoints(cx, 7, 8)),
+	}.Merge(spec.Style)
+	if spec.MotionMode != nil || spec.ReducedMotion != nil {
+		st.Transition = MotionTransition(cx, spec.MotionMode, spec.ReducedMotion, UnifiedHoverTransition)
+	}
+	return nsui.Badge{
+		TestID:  spec.TestID,
+		Text:    spec.Text,
+		Variant: spec.Variant,
+		Style:   st,
+	}
+}
+
 // Badge renders a compact status badge.
 func Badge(text string, variant nsui.BadgeVariant) nsui.Badge {
 	var st nsgocore.Style

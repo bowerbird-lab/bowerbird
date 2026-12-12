@@ -484,7 +484,7 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 						ID:          "mobile-server-enabled",
 						Title:       tr.T("settings.mobile.enabled"),
 						Description: tr.T("settings.mobile.enabledHelp"),
-						Control: appui.Switch("settings-mobile-enabled", func() bool {
+						Control: appSwitch(cx, host, ws, "settings-mobile-enabled", func() bool {
 							_ = state.revSig.Get()
 							if svc == nil {
 								return false
@@ -508,7 +508,7 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 						ID:          "mobile-share-notify",
 						Title:       tr.T("settings.mobile.shareNotify"),
 						Description: tr.T("settings.mobile.shareNotifyHelp"),
-						Control: appui.Switch("settings-mobile-share-notify", func() bool {
+						Control: appSwitch(cx, host, ws, "settings-mobile-share-notify", func() bool {
 							_ = state.revSig.Get()
 							return svc != nil && svc.IsMobileShareNotifyEnabled()
 						}, func(v bool) {
@@ -635,7 +635,7 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 											},
 										},
 										appui.Badge(typeLabel, badgeVariant),
-										appui.Switch("settings-mobile-net-"+n.ID, func() bool { return n.Selected }, func(checked bool) {
+										appSwitch(cx, host, ws, "settings-mobile-net-"+n.ID, func() bool { return n.Selected }, func(checked bool) {
 											next := make([]string, 0, len(st.AvailableNetworks))
 											for _, cand := range st.AvailableNetworks {
 												keep := cand.Selected

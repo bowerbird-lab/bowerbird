@@ -494,7 +494,7 @@ func themePrefsChanged(a, b Prefs) bool {
 	return a.LightTheme != b.LightTheme ||
 		a.DarkTheme != b.DarkTheme ||
 		a.SystemAccent != b.SystemAccent ||
-		a.LiquidGlass != b.LiquidGlass ||
+		a.UIStyleMode != b.UIStyleMode ||
 		a.ExperimentalInsetUI != b.ExperimentalInsetUI
 }
 

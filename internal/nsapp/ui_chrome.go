@@ -40,19 +40,63 @@ func liquidGlassEnabled(cx *nsgocore.Scope, host *Host, ws *Workspace) bool {
 		return false
 	}
 	if host != nil && host.prefs != nil {
-		return host.prefs.Get().LiquidGlass
+		return host.prefs.Get().UIStyleMode == UIStyleNative
 	}
 	if ws != nil && ws.prefs != nil {
-		return ws.prefs.Get().LiquidGlass
+		return ws.prefs.Get().UIStyleMode == UIStyleNative
 	}
 	if host != nil {
-		return host.PrefsSnapshot().LiquidGlass
+		return host.PrefsSnapshot().UIStyleMode == UIStyleNative
 	}
 	return false
 }
 
 func glassFlag(cx *nsgocore.Scope, host *Host, ws *Workspace) func() bool {
 	return func() bool { return liquidGlassEnabled(cx, host, ws) }
+}
+
+func uiStyleFunc(host *Host, ws *Workspace) func() appui.UIStyle {
+	return func() appui.UIStyle {
+		if host != nil {
+			return host.UIStyle()
+		}
+		if ws != nil {
+			return ws.UIStyle()
+		}
+		return appui.UIStyleDefault
+	}
+}
+
+func motionModeFunc(host *Host, ws *Workspace) func() appui.MotionMode {
+	return func() appui.MotionMode {
+		if host != nil {
+			return host.MotionMode()
+		}
+		if ws != nil {
+			return ws.MotionMode()
+		}
+		return appui.MotionDefault
+	}
+}
+
+func appSwitch(cx *nsgocore.Scope, host *Host, ws *Workspace, testID string, checked func() bool, onChange func(bool)) nsgocore.Node {
+	return appui.SwitchNode(cx, appui.SwitchSpec{
+		TestID:     testID,
+		Checked:    checked,
+		OnChange:   onChange,
+		UIStyle:    uiStyleFunc(host, ws),
+		MotionMode: motionModeFunc(host, ws),
+	})
+}
+
+func appSelect[T comparable](cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.SelectSpec[T]) nsgocore.Node {
+	if spec.UIStyle == nil {
+		spec.UIStyle = uiStyleFunc(host, ws)
+	}
+	if spec.MotionMode == nil {
+		spec.MotionMode = motionModeFunc(host, ws)
+	}
+	return appui.SelectNode(cx, spec)
 }
 
 func glassCapsuleGroup(cx *nsgocore.Scope, host *Host, ws *Workspace, testID string, gap nsgocore.Points, glassPadding nsgocore.Edges, children ...nsgocore.Node) nsgocore.Node {

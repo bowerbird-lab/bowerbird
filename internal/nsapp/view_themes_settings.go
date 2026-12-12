@@ -246,7 +246,7 @@ func buildThemesSettingsCategory(
 							cx,
 							tr.T("settings.themes.systemAccent"),
 							themeInfoTooltip(cx, "settings-system-accent-info", tr.T("settings.themes.systemAccentDescription")),
-							appui.Switch("settings-system-accent", func() bool { return host.prefs.Get().SystemAccent }, func(v bool) {
+							appSwitch(cx, host, ws, "settings-system-accent", func() bool { return host.prefs.Get().SystemAccent }, func(v bool) {
 								updateSettingsPrefs(host, ws, func(p *Prefs) { p.SystemAccent = v })
 							}),
 						),

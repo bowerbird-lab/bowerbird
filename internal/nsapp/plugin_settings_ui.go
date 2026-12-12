@@ -571,7 +571,7 @@ func renderPluginGridCard(
 					},
 				},
 			},
-			appui.Switch("plugin-toggle-"+p.ID, func() bool { return p.Enabled }, func(v bool) {
+			appSwitch(cx, host, nil, "plugin-toggle-"+p.ID, func() bool { return p.Enabled }, func(v bool) {
 				togglePluginEnabled(host, svc, p.ID, v, pluginsSig, stateTick)
 			}),
 		},
@@ -647,7 +647,7 @@ func renderPluginDetail(
 	})
 
 	actionNodes := []nsgocore.Node{
-		appui.Switch("plugin-detail-toggle-"+p.ID, func() bool { return p.Enabled }, func(v bool) {
+		appSwitch(cx, host, nil, "plugin-detail-toggle-"+p.ID, func() bool { return p.Enabled }, func(v bool) {
 			togglePluginEnabled(host, svc, p.ID, v, pluginsSig, stateTick)
 		}),
 	}

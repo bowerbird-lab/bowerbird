@@ -201,28 +201,17 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "vibrancy",
 					Title: tr.T("settings.vibrancy.enable"),
-					Control: appui.Switch("settings-vibrancy", vibrancySig.Get, func(v bool) {
+					Control: appSwitch(cx, host, ws, "settings-vibrancy", vibrancySig.Get, func(v bool) {
 						vibrancySig.Set(v)
 						_ = svc.SetVibrancyEnabled(v)
 					}),
 				},
 			}
-			if appui.IsMacOS(cx) {
-				appearanceItems = append(appearanceItems, ui.SettingsItem{
-					ID:          "liquid-glass",
-					Title:       tr.T("settings.liquidGlass.enable"),
-					Description: tr.T("settings.liquidGlass.description"),
-					Keywords:    []string{"liquid", "glass", "macos", "tahoe", "26", "液态玻璃"},
-					Control: appui.Switch("settings-liquid-glass", func() bool { return host.prefs.Get().LiquidGlass }, func(v bool) {
-						updateSettingsPrefs(host, ws, func(p *Prefs) { p.LiquidGlass = v })
-					}),
-				})
-			}
 			appearanceItems = append(appearanceItems,
 				ui.SettingsItem{
 					ID:    "inset-ui",
 					Title: tr.T("settings.experimental.insetUI"),
-					Control: appui.Switch("settings-inset-ui", func() bool { return host.prefs.Get().ExperimentalInsetUI }, func(v bool) {
+					Control: appSwitch(cx, host, ws, "settings-inset-ui", func() bool { return host.prefs.Get().ExperimentalInsetUI }, func(v bool) {
 						updateSettingsPrefs(host, ws, func(p *Prefs) { p.ExperimentalInsetUI = v })
 					}),
 				},
@@ -373,28 +362,28 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 								{
 									ID:    "show-names",
 									Title: tr.T("contextMenu.showName"),
-									Control: appui.Switch("settings-show-names", func() bool { return host.prefs.Get().ShowNames }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-show-names", func() bool { return host.prefs.Get().ShowNames }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.ShowNames = v })
 									}),
 								},
 								{
 									ID:    "include-subfolders",
 									Title: tr.T("workspace.includeSubfolders"),
-									Control: appui.Switch("settings-include-subfolders", func() bool { return host.prefs.Get().IncludeSubs }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-include-subfolders", func() bool { return host.prefs.Get().IncludeSubs }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.IncludeSubs = v })
 									}),
 								},
 								{
 									ID:    "record-import-url",
 									Title: tr.T("settings.recordURL.title"),
-									Control: appui.Switch("settings-record-url", func() bool { return host.prefs.Get().RecordImportURL }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-record-url", func() bool { return host.prefs.Get().RecordImportURL }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.RecordImportURL = v })
 									}),
 								},
 								{
 									ID:    "lightweight-mode",
 									Title: tr.T("settings.lightweight.enable"),
-									Control: appui.Switch("settings-lightweight-mode", lightweightSig.Get, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-lightweight-mode", lightweightSig.Get, func(v bool) {
 										lightweightSig.Set(v)
 										_ = svc.SetLightweightModeEnabled(v)
 									}),
@@ -439,7 +428,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Title:       tr.T("settings.perfTransitions.title"),
 									Description: tr.T("settings.perfTransitions.description"),
 									Keywords:    []string{"animation", "transition", "smooth", "动画", "过渡"},
-									Control: appui.Switch("settings-perf-transitions", func() bool { return host.prefs.Get().EnableTransitions }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-perf-transitions", func() bool { return host.prefs.Get().EnableTransitions }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.EnableTransitions = v
 											p.PerfProfile = detectPerfProfile(*p)
@@ -456,7 +445,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-release-pixels",
 									Title:       tr.T("settings.perfReleasePixels.title"),
 									Description: tr.T("settings.perfReleasePixels.description"),
-									Control: appui.Switch("settings-perf-release-pixels", func() bool { return host.prefs.Get().PerfReleasePixels }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-perf-release-pixels", func() bool { return host.prefs.Get().PerfReleasePixels }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.PerfReleasePixels = v
 											p.PerfProfile = detectPerfProfile(*p)
@@ -467,7 +456,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-idle-cache-trim",
 									Title:       tr.T("settings.perfIdleCacheTrim.title"),
 									Description: tr.T("settings.perfIdleCacheTrim.description"),
-									Control: appui.Switch("settings-perf-idle-cache-trim", func() bool { return host.prefs.Get().PerfIdleCacheTrim }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-perf-idle-cache-trim", func() bool { return host.prefs.Get().PerfIdleCacheTrim }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.PerfIdleCacheTrim = v
 											p.PerfProfile = detectPerfProfile(*p)
@@ -520,7 +509,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-memory-reclaim",
 									Title:       tr.T("settings.perfMemoryReclaim.title"),
 									Description: tr.T("settings.perfMemoryReclaim.description"),
-									Control: appui.Switch("settings-perf-memory-reclaim", func() bool { return host.prefs.Get().PerfMemoryReclaim }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-perf-memory-reclaim", func() bool { return host.prefs.Get().PerfMemoryReclaim }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.PerfMemoryReclaim = v
 											p.PerfProfile = detectPerfProfile(*p)

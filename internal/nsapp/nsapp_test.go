@@ -144,7 +144,7 @@ func TestKeyEventToAccelerator(t *testing.T) {
 func TestPrefsRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	want := DefaultPrefs()
-	want.LiquidGlass = true
+	want.UIStyleMode = UIStyleNative
 	want.LayoutMode = "grid"
 	want.FolderDisplayMode = FolderDisplayCanvas
 	want.FolderStyleMode = FolderStyleRefined
@@ -158,7 +158,7 @@ func TestPrefsRoundTrip(t *testing.T) {
 		t.Fatalf("SavePrefs: %v", err)
 	}
 	got := LoadPrefs(dir)
-	if got.LiquidGlass != want.LiquidGlass || got.LayoutMode != want.LayoutMode ||
+	if got.UIStyleMode != want.UIStyleMode || got.LayoutMode != want.LayoutMode ||
 		got.FolderDisplayMode != want.FolderDisplayMode ||
 		got.FolderStyleMode != want.FolderStyleMode ||
 		got.SidebarWidth != want.SidebarWidth || got.InspectorWidth != want.InspectorWidth ||
@@ -908,8 +908,8 @@ func TestLibrarySwitcher_StableOrderAndDragReorder(t *testing.T) {
 	}
 }
 
-func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
-	// 1. macOS 26+ displays the Liquid Glass toggle in Settings and persists changes.
+func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
+	// 1. Settings omits the standalone Liquid Glass toggle and switches UIStyleMode instead.
 	{
 		_, svc, dataDir := setupIsolatedService(t)
 		host := NewTestHost(svc, dataDir)
@@ -926,20 +926,14 @@ func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
 				OSVersion: nsgocore.OSVersion{Major: 26, Minor: 0},
 			}),
 		)
-		app.Find("id:settings-liquid-glass")
+		if app.Exists("id:settings-liquid-glass") {
+			t.Fatal("did not expect standalone settings-liquid-glass toggle")
+		}
+		app.Find("id:settings-ui-style")
 		assertNoRawI18nKeys(t, "SettingsView-MacOSGlass", app.Texts())
-
-		app.Press("id:settings-liquid-glass")
-		if !LoadPrefs(dataDir).LiquidGlass {
-			t.Fatal("expected LiquidGlass pref persisted true after enabling switch")
-		}
-		app.Press("id:settings-liquid-glass")
-		if LoadPrefs(dataDir).LiquidGlass {
-			t.Fatal("expected LiquidGlass pref persisted false after disabling switch")
-		}
 	}
 
-	// 2. Non-macOS targets omit the macOS-only Liquid Glass setting.
+	// 2. Non-macOS targets do not enable GlassEffect even when UIStyleMode is UIStyleNative.
 	for _, tc := range []struct {
 		name string
 		os   nsgocore.OS
@@ -949,26 +943,31 @@ func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, svc, dataDir := setupIsolatedService(t)
+			libParent := t.TempDir()
+			if _, err := svc.CreateLibrary(libParent, "NonMacGlassLab"); err != nil {
+				t.Fatalf("CreateLibrary: %v", err)
+			}
 			host := NewTestHost(svc, dataDir)
+			host.UpdatePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleNative })
 			core.AttachHost(svc, host)
 			ws := NewWorkspace(host, svc)
 
 			app := nsgotest.Start(
 				t,
-				SettingsView(host, ws),
-				nsgotest.Size(960, 680),
+				MainView(host, ws),
+				nsgotest.Size(1280, 800),
 				nsgotest.Environment(nsgocore.Environment{
 					OS:    tc.os,
 					Idiom: nsgocore.IdiomDesktop,
 				}),
 			)
-			if app.Exists("id:settings-liquid-glass") {
-				t.Fatalf("did not expect macOS-only settings-liquid-glass on %s", tc.name)
+			if v := app.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
+				t.Fatalf("non-macOS (%s) header-search Glass = %v, want GlassNone", tc.name, v.Style.Glass)
 			}
 		})
 	}
 
-	// 3. Enabling/disabling LiquidGlass live-toggles GlassEffect across MainView chrome on macOS.
+	// 3. Switching UIStyleMode between UIStyleDefault and UIStyleNative live-toggles GlassEffect across MainView chrome on macOS.
 	_, svc, dataDir := setupIsolatedService(t)
 	libParent := t.TempDir()
 	if _, err := svc.CreateLibrary(libParent, "GlassLab"); err != nil {
@@ -997,31 +996,31 @@ func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
 	}
 
 	mainApp.Post(func() {
-		ws.SavePrefs(func(p *Prefs) { p.LiquidGlass = true })
+		ws.SavePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleNative })
 	})
 	mainApp.Settle()
 
 	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("enabled header-search Glass = %v, want GlassRegular", v.Style.Glass)
+		t.Fatalf("native UIStyleMode header-search Glass = %v, want GlassRegular", v.Style.Glass)
 	}
 	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("enabled filter-bar Glass = %v, want GlassRegular", v.Style.Glass)
+		t.Fatalf("native UIStyleMode filter-bar Glass = %v, want GlassRegular", v.Style.Glass)
 	}
 	mainApp.Press("id:sidebar-library-switcher")
 	if v := mainApp.Find("id:sidebar-library-switcher"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("enabled sidebar-library-switcher Glass = %v, want GlassRegular", v.Style.Glass)
+		t.Fatalf("native UIStyleMode sidebar-library-switcher Glass = %v, want GlassRegular", v.Style.Glass)
 	}
 
 	mainApp.Post(func() {
-		ws.SavePrefs(func(p *Prefs) { p.LiquidGlass = false })
+		ws.SavePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleDefault })
 	})
 	mainApp.Settle()
 
 	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
-		t.Fatalf("disabled header-search Glass = %v, want GlassNone", v.Style.Glass)
+		t.Fatalf("default UIStyleMode header-search Glass = %v, want GlassNone", v.Style.Glass)
 	}
 	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassNone {
-		t.Fatalf("disabled filter-bar Glass = %v, want GlassNone", v.Style.Glass)
+		t.Fatalf("default UIStyleMode filter-bar Glass = %v, want GlassNone", v.Style.Glass)
 	}
 }
 
@@ -1044,13 +1043,13 @@ func TestHostWindowMaterialScopeAndLiquidGlassIsolation(t *testing.T) {
 		}),
 	)
 
-	// Enable LiquidGlass while vibrancy stays off: no window may receive WindowMaterialSidebar.
+	// Enable UIStyleNative while vibrancy stays off: no window may receive WindowMaterialSidebar.
 	_ = svc.SetVibrancyEnabled(false)
 	host.ApplyVibrancy(false)
-	host.UpdatePrefs(func(p *Prefs) { p.LiquidGlass = true })
+	host.UpdatePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleNative })
 	for _, key := range []string{"main", "main-1", "settings", "logs", "setup", "about"} {
 		if got := host.windowMaterialFor(key); got != desktop.WindowMaterialNone {
-			t.Fatalf("vibrancy=off, liquidGlass=true: windowMaterialFor(%q) = %v, want WindowMaterialNone", key, got)
+			t.Fatalf("vibrancy=off, uiStyle=native: windowMaterialFor(%q) = %v, want WindowMaterialNone", key, got)
 		}
 	}
 
@@ -1095,10 +1094,10 @@ func TestUpdatePrefsSkipsThemeBumpForLayoutPrefs(t *testing.T) {
 	}
 
 	host.UpdatePrefs(func(p *Prefs) {
-		p.LiquidGlass = true
+		p.UIStyleMode = UIStyleNative
 	})
 	if got := host.themeVer.Get(); got != initialVer+1 {
-		t.Fatalf("themeVer did not bump on LiquidGlass change: got %d, want %d", got, initialVer+1)
+		t.Fatalf("themeVer did not bump on UIStyleMode change: got %d, want %d", got, initialVer+1)
 	}
 }
 
