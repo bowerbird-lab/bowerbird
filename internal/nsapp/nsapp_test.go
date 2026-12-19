@@ -483,11 +483,26 @@ func TestWorkspace_FolderDeletePlanAndVariants(t *testing.T) {
 	ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = false })
 	app.Settle()
 	app.Press("id:gallery-variant-toggle-" + cID)
-	if !ws.IsInspectorOpen() {
-		t.Fatal("expected inspector to open when pressing variant toggle")
+	if ws.IsInspectorOpen() {
+		t.Fatal("expected inspector to stay closed when opening floating gallery pages overlay")
 	}
+	app.Find("id:gallery-pages-overlay-" + cID)
+	app.Find("id:gallery-item-" + dID)
+	if !app.Find("id:gallery-list").Scroll.Behavior.NoScroll {
+		t.Fatal("expected gallery scroll to be locked while pages overlay is open")
+	}
+	app.Press("id:gallery-pages-backdrop")
 	if app.Exists("id:gallery-pages-overlay-" + cID) {
-		t.Fatal("expected no floating pages overlay when pressing variant toggle")
+		t.Fatal("expected floating gallery pages overlay to close on backdrop click")
+	}
+	if app.Find("id:gallery-list").Scroll.Behavior.NoScroll {
+		t.Fatal("expected gallery scroll to unlock after closing pages overlay")
+	}
+
+	ws.OpenInspectorPages(cID)
+	app.Settle()
+	if !ws.IsInspectorOpen() {
+		t.Fatal("expected inspector to open when calling OpenInspectorPages")
 	}
 	app.Find("id:inspector-pages-tab")
 	app.Find("id:inspector-variant-" + dID)

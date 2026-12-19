@@ -142,8 +142,16 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	scrollRef := &nsgocore.Ref{}
 	activePagesID := nsgocore.NewSignal(cx, "")
 	pagesExpanded := nsgocore.NewSignal(cx, false)
+	activePagesOrigin := nsgocore.NewSignal(cx, pagesOverlayOrigin{})
+	var captureCoverOrigin func(string) pagesOverlayOrigin
 	openPagesOverlay := func(id string) {
 		cancelPagesTimers()
+		focusGallery()
+		if captureCoverOrigin != nil {
+			activePagesOrigin.Set(captureCoverOrigin(id))
+		} else {
+			activePagesOrigin.Set(pagesOverlayOrigin{})
+		}
 		transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
 		if spec.SyncMode || !transitionsEnabled {
 			activePagesID.Set(id)
@@ -174,7 +182,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			return
 		}
 		pagesExpanded.Set(false)
-		pagesCloseTimer = time.AfterFunc(280*time.Millisecond, func() {
+		pagesCloseTimer = time.AfterFunc(260*time.Millisecond, func() {
 			spec.PostUI(func() {
 				pagesCloseTimer = nil
 				if !disposed && activePagesID.Get() == closingID && !pagesExpanded.Get() {
@@ -192,6 +200,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	}
 	marqueeActive := nsgocore.NewSignal(cx, false)
 	marqueeRect := nsgocore.NewSignal(cx, marqueeBoxRect{})
+	containerHSig := nsgocore.NewSignal(cx, defaultViewportH)
 	viewportHSig := nsgocore.NewSignal(cx, defaultViewportH)
 	canvasHeaderHSig := nsgocore.NewSignal(cx, 0.0)
 	scrollWindowSig := nsgocore.NewSignal(cx, scrollBand{startY: 0, endY: 1600})
@@ -421,6 +430,21 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		return out
 	}, slices.Equal)
 
+	captureCoverOrigin = func(id string) pagesOverlayOrigin {
+		for _, s := range visibleSlotsMemo.Get() {
+			if s.id == id {
+				return pagesOverlayOrigin{
+					valid: true,
+					x:     float64(s.x),
+					y:     headerH + canvasHeaderHSig.Get() + float64(s.y) - scrollY,
+					w:     float64(s.w),
+					h:     float64(s.h),
+				}
+			}
+		}
+		return pagesOverlayOrigin{}
+	}
+
 	cx.Effect(func() {
 		ps := planMemo.Get()
 		if ps.itemCount == 0 || len(ps.plan.Slots) == 0 {
@@ -602,11 +626,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 						StyleFunc: func() nsgocore.Style {
 							ps := planMemo.Get()
 							totalH := float64(ps.padY*2 + ps.plan.TotalHeight)
-							if activePagesID.Get() != "" {
-								if minH := viewportHSig.Get() - canvasHeaderHSig.Get(); minH > totalH {
-									totalH = minH
-								}
-							}
 							st := nsgocore.Style{
 								Width:  nsgocore.Pct(100),
 								Height: nsgocore.Pt(nsgocore.Points(totalH)),
@@ -663,15 +682,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 									return renderVirtualSlot(cx, &spec, slotFn, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery)
 								},
 							),
-							nsgocore.Show{
-								When: func() bool { return activePagesID.Get() != "" },
-								Then: func(cx *nsgocore.Scope) nsgocore.Node {
-									return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-										ps := planMemo.Get()
-										return renderPagesOverlay(cx, &spec, activePagesID, pagesExpanded, closePagesOverlay, focusGallery, visibleSlotsMemo.Get, float64(ps.cw), ps.padX)
-									})
-								},
-							},
 						},
 					},
 					nsgocore.Show{
@@ -747,9 +757,12 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	})
 
 	scrollNode := nsgocore.Scroll{
-		TestID:   "gallery-list",
-		Ref:      scrollRef,
-		Style:    ui.FillRest,
+		TestID: "gallery-list",
+		Ref:    scrollRef,
+		Style:  ui.FillRest,
+		BehaviorFunc: func() nsgocore.ScrollBehavior {
+			return nsgocore.ScrollBehavior{NoScroll: activePagesID.Get() != ""}
+		},
 		OnScroll: onScroll,
 		Children: scrollChildren,
 	}
@@ -796,6 +809,26 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				}
 			},
 		},
+		nsgocore.Show{
+			When: func() bool { return activePagesID.Get() != "" },
+			Then: func(cx *nsgocore.Scope) nsgocore.Node {
+				return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+					ps := planMemo.Get()
+					return renderPagesOverlay(
+						cx,
+						&spec,
+						activePagesID,
+						pagesExpanded,
+						activePagesOrigin.Get(),
+						closePagesOverlay,
+						focusGallery,
+						float64(ps.cw),
+						containerHSig.Get(),
+						ps.padX,
+					)
+				})
+			},
+		},
 	)
 
 	return nsgocore.View{
@@ -803,8 +836,18 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		Ref:       containerRef,
 		Focusable: func() bool { return true },
 		Style:     ui.FillRest,
+		OnKeyDown: func(ev nsgocore.KeyEvent) bool {
+			if (ev.Key == "escape" || ev.Key == "Escape") && activePagesID.Get() != "" && (spec.CanDismissOverlay == nil || spec.CanDismissOverlay()) {
+				closePagesOverlay()
+				return true
+			}
+			return false
+		},
 		OnLayout: func(b nsgocore.Bounds) {
 			containerH = float64(b.Size.Height)
+			if containerH > 0 && math.Abs(containerHSig.Get()-containerH) >= 1 {
+				containerHSig.Set(containerH)
+			}
 			if vpH := currentViewportH(); math.Abs(viewportHSig.Get()-vpH) >= 1 {
 				viewportHSig.Set(vpH)
 				syncBandNow(scrollY)
@@ -856,7 +899,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			})
 		},
 		OnPinch: func(ev nsgocore.GestureEvent) {
-			if !hasItems() || spec.RowHeight == nil || spec.SetRowHeight == nil {
+			if !hasItems() || activePagesID.Get() != "" || spec.RowHeight == nil || spec.SetRowHeight == nil {
 				return
 			}
 			isGrid := layoutPrefsMemo.Get().layoutMode == ModeGrid
@@ -924,7 +967,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			}
 		},
 		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
-			if spec.OnBackgroundContextMenu != nil {
+			if activePagesID.Get() == "" && spec.OnBackgroundContextMenu != nil {
 				spec.OnBackgroundContextMenu(ev.PagePosition)
 			}
 		},

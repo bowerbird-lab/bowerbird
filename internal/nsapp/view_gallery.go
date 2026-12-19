@@ -203,7 +203,22 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 
 		SingleClickActivate: host != nil && host.IsMobile(),
 		OnActivate:          ws.OpenPreview,
-		OnToggleVariants:    ws.OpenInspectorPages,
+		OnToggleVariants:    ws.ToggleVariantExpanded,
+		VariantPagesAt: func(id string) []gallery.Item {
+			if ws.svc == nil || id == "" {
+				return nil
+			}
+			primary, variants, err := ws.svc.GetVariantGroup(id)
+			if err != nil || primary == nil || len(variants) == 0 {
+				return nil
+			}
+			out := make([]gallery.Item, 0, 1+len(variants))
+			out = append(out, toGalleryItem(ws, *primary))
+			for _, p := range variants {
+				out = append(out, toGalleryItem(ws, p))
+			}
+			return out
+		},
 		VariantToggleLabel: func(expanded bool) string {
 			if host != nil && host.langVer != nil {
 				_ = host.langVer.Get()
@@ -214,6 +229,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			}
 			return tr.T("variants.expand")
 		},
+		CanDismissOverlay: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
 		OnDragStart:   func(id string) { ws.StartItemDrag(id) },
 		CanDropOnItem: func() bool { return ws.nav.Get() != NavTrash },
 		OnDropOnItem: func(targetID string, uris []string) {

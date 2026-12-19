@@ -146,9 +146,10 @@ func PagesTogglePill(cx *nsgocore.Scope, spec PagesTogglePillSpec) nsgocore.Node
 		testID = "gallery-variant-toggle-" + spec.ItemID
 	}
 	return nsgocore.View{
-		TestID: testID,
-		Label:  spec.Label,
-		Role:   nsgocore.RoleButton,
+		TestID:  testID,
+		Label:   spec.Label,
+		Role:    nsgocore.RoleButton,
+		NoFocus: true,
 		OnPress: func(nsgocore.PressEvent) {
 			if spec.OnToggle != nil {
 				spec.OnToggle()

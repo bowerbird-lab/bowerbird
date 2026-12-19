@@ -2,6 +2,7 @@ package gallery
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -470,34 +471,28 @@ func TestGalleryPagesOverlayWithTransitionsDoesNotLoop(t *testing.T) {
 	}
 }
 
-func TestLayoutFanPagesSpreadsAroundCover(t *testing.T) {
-	widths := []float64{100, 100, 100}
-
-	right := layoutFanPages(visibleSlotItem{x: 20, y: 40, w: 100, h: 120}, widths, 120, 800, 16, 10)
-	if right[0].x <= 120 || right[1].x <= right[0].x || right[2].x <= right[1].x {
-		t.Fatalf("expected pages to fan right from x=20, got %+v", right)
+func TestLayoutPagesCanvasWrapsFixedHeightRows(t *testing.T) {
+	widths := []float64{120, 120, 120, 120, 120, 120}
+	placements, totalH := layoutPagesCanvas(widths, pagesOverlayCardHeight, 440, 20, pagesOverlayTopPad, pagesOverlayBottomPad, pagesOverlayCardGap)
+	if len(placements) != len(widths) {
+		t.Fatalf("len(placements) = %d, want %d", len(placements), len(widths))
 	}
-
-	left := layoutFanPages(visibleSlotItem{x: 680, y: 40, w: 100, h: 120}, widths, 120, 800, 16, 10)
-	if left[0].x >= 680 || left[1].x >= left[0].x || left[2].x >= left[1].x {
-		t.Fatalf("expected pages to fan left from x=680, got %+v", left)
+	if placements[0].x != 20 || placements[0].y != pagesOverlayTopPad {
+		t.Fatalf("first placement = %+v, want x=20 y=%v", placements[0], pagesOverlayTopPad)
 	}
-
-	many := []float64{120, 120, 120, 120, 120}
-	rightStart := float64(20 + 100 + 10)
-	multiRow := layoutFanPages(visibleSlotItem{x: 20, y: 40, w: 100, h: 120}, many, 120, 800, 16, 10)
-	rowCounts := map[float64]int{}
-	for i, p := range multiRow {
-		if p.x < rightStart {
-			t.Fatalf("page %d wrapped under cover (x=%v < rightStart=%v)", i, p.x, rightStart)
+	if placements[3].y <= placements[0].y {
+		t.Fatalf("expected 4th card to wrap onto next row: p0=%+v p3=%+v", placements[0], placements[3])
+	}
+	for i, p := range placements {
+		if p.h != pagesOverlayCardHeight {
+			t.Fatalf("placement %d height = %v, want %v", i, p.h, pagesOverlayCardHeight)
 		}
-		rowCounts[p.y]++
-		if rowCounts[p.y] > 3 {
-			t.Fatalf("expected at most 3 pages per row, row y=%v got %d", p.y, rowCounts[p.y])
+		if p.x < 20 || p.x+p.w > 420 {
+			t.Fatalf("placement %d out of horizontal bounds [20,420]: %+v", i, p)
 		}
 	}
-	if multiRow[3].x != rightStart || multiRow[3].y <= 40 {
-		t.Fatalf("expected 4th page to start row 2 at x=%v, got %+v", rightStart, multiRow[3])
+	if totalH <= pagesOverlayTopPad+pagesOverlayCardHeight+pagesOverlayBottomPad {
+		t.Fatalf("expected multi-row totalH, got %v", totalH)
 	}
 }
 
@@ -642,5 +637,123 @@ func TestGalleryClickMovesFocusFromInputAndButtonForSpaceShortcut(t *testing.T) 
 	app.Key("space")
 	if spaceCalls != 6 {
 		t.Fatalf("after clicking empty gallery area from input: spaceCalls=%d, want 6", spaceCalls)
+	}
+}
+
+func TestGalleryPagesOverlayFixedSizeScrollableAndLocksBackground(t *testing.T) {
+	cover := Item{ID: "cover-1", Name: "Cover", Width: 600, Height: 800, VariantCount: 24}
+	pages := make([]Item, 0, 25)
+	pages = append(pages, cover)
+	for i := 2; i <= 25; i++ {
+		w, h := 600, 800
+		if i%2 == 1 {
+			w, h = 1200, 800
+		}
+		pages = append(pages, Item{
+			ID:        fmt.Sprintf("page-%d", i),
+			Name:      fmt.Sprintf("Page %d", i),
+			Width:     w,
+			Height:    h,
+			VariantOf: "cover-1",
+		})
+	}
+	items := make([]Item, 0, 24)
+	items = append(items, cover)
+	for i := 1; i < 24; i++ {
+		items = append(items, Item{
+			ID:     fmt.Sprintf("item-%d", i),
+			Name:   fmt.Sprintf("Item %d", i),
+			Width:  800,
+			Height: 600,
+		})
+	}
+
+	var rowHSig *nsgocore.Signal[float64]
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		rowHSig = nsgocore.NewSignal(cx, 100.0)
+		return Render(cx, Spec{
+			LayoutMode:        func() string { return ModeGrid },
+			RowHeight:         rowHSig.Get,
+			EnableTransitions: func() bool { return false },
+			Count:             func() int { return len(items) },
+			IDAt:              func(i int) string { return items[i].ID },
+			DimsAt:            func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:            func(i int, _ string) Item { return items[i] },
+			VariantPagesAt: func(id string) []Item {
+				if id == "cover-1" {
+					return pages
+				}
+				return nil
+			},
+			SyncMode: true,
+		})
+	}, nsgotest.Size(1000, 680), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
+
+	if app.Find("id:gallery-list").Scroll.Behavior.NoScroll {
+		t.Fatal("expected gallery scroll enabled before opening pages overlay")
+	}
+
+	app.Press("id:gallery-variant-toggle-cover-1")
+	if !app.Find("id:gallery-list").Scroll.Behavior.NoScroll {
+		t.Fatal("expected background gallery scroll locked while pages overlay is open")
+	}
+	overlayScroll := app.Find("id:gallery-pages-scroll")
+	if overlayScroll.Scroll.Behavior.NoScroll {
+		t.Fatal("expected pages overlay scroll view to be scrollable")
+	}
+	overlayCanvas := app.Find("id:gallery-pages-canvas")
+	if overlayCanvas.Bounds().Size.Height <= 680 {
+		t.Fatalf("expected 25-page overlay canvas height > 680 for scrolling, got %v", overlayCanvas.Bounds().Size.Height)
+	}
+	app.Find("id:gallery-pages-veil")
+	app.Find("id:gallery-pages-header")
+	app.Find("id:gallery-item-page-25")
+
+	coverSmall := app.Find("id:gallery-pages-cover-cover-1").Bounds().Size
+	p2Small := app.Find("id:gallery-item-page-2").Bounds().Size
+	p3Small := app.Find("id:gallery-item-page-3").Bounds().Size
+	if math.Abs(float64(coverSmall.Height)-pagesOverlayCardHeight) > 1 {
+		t.Fatalf("cover height at small rowHeight = %v, want %v", coverSmall.Height, pagesOverlayCardHeight)
+	}
+	if math.Abs(float64(p2Small.Height)-pagesOverlayCardHeight) > 1 {
+		t.Fatalf("page-2 height at small rowHeight = %v, want %v", p2Small.Height, pagesOverlayCardHeight)
+	}
+	if math.Abs(float64(p3Small.Height)-pagesOverlayCardHeight) > 1 {
+		t.Fatalf("page-3 height at small rowHeight = %v, want %v", p3Small.Height, pagesOverlayCardHeight)
+	}
+
+	app.Key("Escape")
+	if app.Exists("id:gallery-pages-overlay-cover-1") {
+		t.Fatal("expected Escape to close pages overlay")
+	}
+	if app.Find("id:gallery-list").Scroll.Behavior.NoScroll {
+		t.Fatal("expected background gallery scroll unlocked after Escape")
+	}
+
+	app.Post(func() { rowHSig.Set(360.0) })
+	app.Settle()
+	app.Press("id:gallery-variant-toggle-cover-1")
+	if !app.Find("id:gallery-list").Scroll.Behavior.NoScroll {
+		t.Fatal("expected background gallery scroll locked at large rowHeight")
+	}
+	coverLarge := app.Find("id:gallery-pages-cover-cover-1").Bounds().Size
+	p2Large := app.Find("id:gallery-item-page-2").Bounds().Size
+	p3Large := app.Find("id:gallery-item-page-3").Bounds().Size
+	if coverLarge != coverSmall {
+		t.Fatalf("cover size changed with gallery zoom: small=%+v large=%+v", coverSmall, coverLarge)
+	}
+	if p2Large != p2Small {
+		t.Fatalf("page-2 size changed with gallery zoom: small=%+v large=%+v", p2Small, p2Large)
+	}
+	if p3Large != p3Small {
+		t.Fatalf("page-3 size changed with gallery zoom: small=%+v large=%+v", p3Small, p3Large)
+	}
+
+	app.Press("id:gallery-pages-close")
+	if app.Exists("id:gallery-pages-overlay-cover-1") {
+		t.Fatal("expected close button to close pages overlay")
+	}
+	if app.Find("id:gallery-list").Scroll.Behavior.NoScroll {
+		t.Fatal("expected background gallery scroll unlocked after close button")
 	}
 }
