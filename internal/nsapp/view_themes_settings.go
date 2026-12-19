@@ -343,7 +343,6 @@ func renderThemeEditor(
 
 	isBuiltin := draft.Builtin || sharedtheme.BuiltinIDs[draft.ID]
 	editable := !isBuiltin
-	isDirty := state.dirty.Get()
 
 	// Header row: theme selector + action buttons
 	headerActions := []nsgocore.Node{
@@ -435,8 +434,13 @@ func renderThemeEditor(
 		},
 	}
 
-	if !isBuiltin && isDirty {
-		children = append(children, ui.Text(tr.T("settings.themes.unsaved"), 12, ui.Medium, colors.Accent))
+	if !isBuiltin {
+		children = append(children, nsgocore.Show{
+			When: state.dirty.Get,
+			Then: func(*nsgocore.Scope) nsgocore.Node {
+				return ui.Text(tr.T("settings.themes.unsaved"), 12, ui.Medium, colors.Accent)
+			},
+		})
 	}
 
 	// Live miniature window preview
@@ -935,7 +939,11 @@ func renderThemeColorSwatch(
 
 	var swatchControl nsgocore.Node
 	if editable {
-		swatchControl = appPopover(cx, host, ws, appui.PopoverSpec{
+		popStyle := appui.GlassPopoverStyle(cx, 14)
+		if host != nil && host.UIStyle() == appui.UIStyleNative {
+			popStyle = nsgocore.Style{}
+		}
+		swatchControl = base.Popover{
 			TestID: "theme-color-popover-" + key,
 			Open:   func() bool { return state.activePicker.Get() == key },
 			OnOpenChange: func(open bool, _ base.Reason) {
@@ -945,12 +953,10 @@ func renderThemeColorSwatch(
 					state.activePicker.Set("")
 				}
 			},
-			Trigger: ui.Button{
-				TestID:  "theme-color-swatch-" + key,
-				Label:   label,
-				Variant: ui.ButtonGhost,
-				Size:    ui.SizeSmall,
-				Color:   parseCurrent,
+			PopupStyle: popStyle,
+			Trigger: base.Button{
+				TestID: "theme-color-swatch-" + key,
+				Label:  label,
 				Style: nsgocore.Style{
 					Width:        nsgocore.Pt(28),
 					Height:       nsgocore.Pt(28),
@@ -960,30 +966,37 @@ func renderThemeColorSwatch(
 					BorderWidth:  1,
 					BorderColor:  colors.Border(),
 				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{Background: parseCurrent()}
+				},
 			},
-			Gap: 8,
 			Children: []nsgocore.Node{
-				ui.Text(label, 12, ui.Medium, colors.Text),
-				ui.ColorPicker{
-					TestID: "theme-color-picker-" + key,
-					Value:  parseCurrent,
-					OnChange: func(_ nsgocore.Color, formatted string) {
-						onUpdate(formatted)
+				nsgocore.View{
+					Style: nsgocore.Style{Gap: 8},
+					Children: []nsgocore.Node{
+						ui.Text(label, 12, ui.Medium, colors.Text),
+						ui.ColorPicker{
+							TestID: "theme-color-picker-" + key,
+							Value:  parseCurrent,
+							OnChange: func(_ nsgocore.Color, formatted string) {
+								onUpdate(formatted)
+							},
+						},
+						appui.Input(appui.InputSpec{
+							TestID:    "theme-color-input-" + key,
+							FullWidth: true,
+							Value: func() string {
+								_ = state.tokenVer.Get()
+								return getValue()
+							},
+							OnChange: func(next string) {
+								onUpdate(strings.TrimSpace(next))
+							},
+						}),
 					},
 				},
-				appui.Input(appui.InputSpec{
-					TestID:    "theme-color-input-" + key,
-					FullWidth: true,
-					Value: func() string {
-						_ = state.tokenVer.Get()
-						return getValue()
-					},
-					OnChange: func(next string) {
-						onUpdate(strings.TrimSpace(next))
-					},
-				}),
 			},
-		})
+		}
 	} else {
 		swatchControl = nsgocore.View{
 			TestID: "theme-color-swatch-" + key,

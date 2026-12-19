@@ -24,29 +24,53 @@ type SwitchSpec struct {
 }
 
 // SwitchNode renders a switch with the app's UIStyle.
-// When UIStyle returns UIStyleNative, it uses nsui.SwitchSystem (macOS NSSwitch
-// with native Liquid Glass on macOS 26+, UISwitch on iOS, Material 3 on Android).
+// When UIStyle returns UIStyleNative, it uses core.SystemSwitch when available
+// (macOS NSSwitch with native Liquid Glass on macOS 26+, UISwitch on iOS,
+// Material 3 on Android) and falls back to nsui.Switch otherwise.
 func SwitchNode(cx *nsgocore.Scope, spec SwitchSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
-		return renderNSUISwitch(cx, spec, nsui.SwitchSystem)
+		return renderNSUISwitch(cx, spec, true)
 	}, func(cx *nsgocore.Scope) nsgocore.Node {
-		return renderNSUISwitch(cx, spec, nsui.SwitchDefault)
+		return renderNSUISwitch(cx, spec, false)
 	})
 }
 
-func renderNSUISwitch(cx *nsgocore.Scope, spec SwitchSpec, variant nsui.SwitchVariant) nsgocore.Node {
+func renderNSUISwitch(cx *nsgocore.Scope, spec SwitchSpec, system bool) nsgocore.Node {
 	size := spec.Size
 	if size == 0 && IsMobileScope(cx) {
 		size = nsui.SizeLarge
 	}
-	return nsui.Switch{
+	sw := nsui.Switch{
 		TestID:   spec.TestID,
 		Label:    spec.Label,
 		Checked:  spec.Checked,
 		Disabled: spec.Disabled,
 		OnChange: spec.OnChange,
 		Size:     size,
-		Variant:  variant,
+	}
+	if !system {
+		return sw
+	}
+	var sysSize string
+	switch size {
+	case nsui.SizeSmall:
+		sysSize = "small"
+	case nsui.SizeLarge:
+		sysSize = "large"
+	}
+	return nsgocore.Show{
+		When: func() bool { return nsgocore.SystemSwitchAvailable(cx) },
+		Else: func(*nsgocore.Scope) nsgocore.Node { return sw },
+		Then: func(*nsgocore.Scope) nsgocore.Node {
+			return nsgocore.SystemSwitch{
+				Checked:  spec.Checked,
+				OnChange: spec.OnChange,
+				Label:    spec.Label,
+				TestID:   spec.TestID,
+				Disabled: spec.Disabled,
+				Size:     sysSize,
+			}
+		},
 	}
 }
 
