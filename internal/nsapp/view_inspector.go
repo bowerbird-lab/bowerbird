@@ -24,13 +24,196 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
 
 func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	tabSig := nsgocore.NewSignal(cx, "details")
+	moreOpen := nsgocore.NewSignal(cx, false)
+
+	headerRow := langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+		sel := ws.selectedIDs.Get()
+		item := ws.activeItem.Get()
+		single := len(sel) == 1 && item != nil
+
+		var left nsgocore.Node
+		var right nsgocore.Node
+
+		if single {
+			curItem := *item
+			left = segmentedControl(cx, host, ws, "inspector-tabs", []appui.SegmentedOption{
+				{Value: "details", TestID: "inspector-tab-details", Label: tr.T("inspector.tabDetails")},
+				{Value: "pages", TestID: "inspector-tab-pages", Label: tr.T("inspector.tabPages")},
+			}, tabSig.Get, tabSig.Set)
+
+			menuRow := func(testID, label string, icon func() *nsgocore.SVG, danger bool, onPress func()) nsgocore.Node {
+				fg := colors.Text
+				iconFg := colors.Muted
+				if danger {
+					fg = colors.Danger
+					iconFg = colors.Danger
+				}
+				return nsgocore.View{
+					TestID: testID,
+					Label:  label,
+					Role:   nsgocore.RoleButton,
+					Style: nsgocore.Style{
+						Direction:    nsgocore.Row,
+						AlignItems:   nsgocore.AlignCenter,
+						Height:       nsgocore.Pt(30),
+						Padding:      nsgocore.Symmetric(0, 8),
+						CornerRadius: 6,
+						Gap:          8,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Background: nsgocore.Transparent,
+							Hover:      &nsgocore.Style{Background: colors.Hover()},
+						}
+					},
+					OnPress: func(nsgocore.PressEvent) {
+						moreOpen.Set(false)
+						if onPress != nil {
+							onPress()
+						}
+					},
+					Children: []nsgocore.Node{
+						ui.Icon(icon, 14, iconFg),
+						nsgocore.Text{
+							Content:   label,
+							MaxLines:  1,
+							Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1},
+							StyleFunc: ui.Colored(fg),
+						},
+					},
+				}
+			}
+
+			moreItems := make([]nsgocore.Node, 0, 9)
+			moreItems = append(moreItems,
+				menuRow("inspector-more-open", tr.T("contextMenu.openWithDefaultApp"), icons.ExternalLink, false, func() {
+					_ = ws.svc.OpenWithDefaultApp(curItem.ID)
+				}),
+				menuRow("inspector-more-reveal", tr.T("inspector.revealInFinder"), icons.FolderOpen, false, func() {
+					_ = ws.svc.RevealInFinder(curItem.ID)
+				}),
+				menuRow("inspector-more-preview", tr.T("inspector.preview"), icons.Eye, false, func() {
+					ws.OpenPreview(curItem.ID)
+				}),
+			)
+			if desktop.CanQuickLook(cx) && curItem.FilePath != "" {
+				moreItems = append(moreItems, menuRow("inspector-more-quicklook", tr.T("inspector.quickPreview"), icons.Eye, false, func() {
+					desktop.QuickLook(cx, []string{curItem.FilePath}, 0)
+				}))
+			}
+			moreItems = append(moreItems,
+				appui.HairlineDivider(cx, nsgocore.Symmetric(3, 4)),
+				menuRow("inspector-more-copy-path", tr.T("inspector.copyFilePath"), icons.Copy, false, func() {
+					if curItem.FilePath != "" {
+						_ = ws.svc.WriteClipboardText(curItem.FilePath)
+						ws.Toast(ui.ToastInfo, tr.T("inspector.copied"))
+					}
+				}),
+			)
+			if strings.TrimSpace(curItem.URL) != "" {
+				u := strings.TrimSpace(curItem.URL)
+				moreItems = append(moreItems, menuRow("inspector-more-open-url", tr.T("inspector.openInBrowser"), icons.ExternalLink, false, func() {
+					if err := core.OpenExternalURL(u); err != nil {
+						ws.Toast(ui.ToastError, tr.T("inspector.openUrlFailed"))
+					}
+				}))
+			}
+			moreItems = append(moreItems,
+				appui.HairlineDivider(cx, nsgocore.Symmetric(3, 4)),
+				menuRow("inspector-more-trash", tr.T("inspector.moveToTrash"), icons.Trash, true, func() {
+					ws.RequestDeleteSelected()
+				}),
+			)
+
+			right = base.Popover{
+				TestID:       "inspector-more-menu",
+				Open:         moreOpen.Get,
+				Placement:    nsgocore.PlaceBottom,
+				Align:        nsgocore.AlignEnd,
+				Offset:       4,
+				Margin:       8,
+				OnOpenChange: func(v bool, _ base.Reason) { moreOpen.Set(v) },
+				Style: nsgocore.Style{
+					Width:          nsgocore.Pt(28),
+					Height:         nsgocore.Pt(28),
+					CornerRadius:   7,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifyCenter,
+				},
+				StyleFunc: func() nsgocore.Style {
+					if moreOpen.Get() {
+						return nsgocore.Style{Background: colors.Pressed()}
+					}
+					return nsgocore.Style{
+						Background: nsgocore.Transparent,
+						Hover:      &nsgocore.Style{Background: colors.Hover()},
+					}
+				},
+				PopupStyle: nsgocore.Style{
+					Width:        nsgocore.Pt(200),
+					Padding:      nsgocore.All(6),
+					CornerRadius: 10,
+					BorderWidth:  1,
+					Gap:          2,
+				},
+				PopupStyleFunc: func() nsgocore.Style {
+					if liquidGlassEnabled(cx, host, ws) {
+						return appui.GlassPopoverStyle(cx, 12)
+					}
+					return ui.FinOf(cx).Menu().Over(nsgocore.Style{
+						BorderColor: colors.Border(),
+						Color:       colors.Text(),
+					})
+				},
+				Trigger: nsgocore.View{
+					TestID:   "inspector-more-btn",
+					Label:    tr.T("inspector.title"),
+					Style:    nsgocore.Style{Width: nsgocore.Pt(28), Height: nsgocore.Pt(28), AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifyCenter},
+					Children: []nsgocore.Node{ui.Icon(icons.Ellipsis, 15, colors.Muted)},
+				},
+				Children: moreItems,
+			}
+		} else if len(sel) > 1 {
+			left = ui.Text(tr.Tf("inspector.selectedCount", map[string]any{"count": len(sel)}), 13, ui.Semibold, colors.Text)
+		} else {
+			left = ui.Text(tr.T("inspector.title"), 13, ui.Semibold, colors.Text)
+		}
+
+		rightNodes := make([]nsgocore.Node, 0, 1)
+		if right != nil {
+			rightNodes = append(rightNodes, right)
+		}
+
+		return nsgocore.View{
+			TestID: "inspector-header",
+			Style: nsgocore.Style{
+				Direction:      nsgocore.Row,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifySpaceBetween,
+				Height:         nsgocore.Pt(appui.PanelHeaderHeight),
+				Padding:        nsgocore.Symmetric(0, 12),
+				FlexShrink:     nsgocore.NoShrink,
+				Borders:        nsgocore.Edges{Bottom: 1},
+				Gap:            6,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Bottom: colors.Border()}}
+			},
+			Children: append([]nsgocore.Node{left}, rightNodes...),
+		}
+	})
+
 	return []nsgocore.Node{
+		headerRow,
 		ui.ScrollView{
 			Style:        ui.FillRest,
 			ContentStyle: nsgocore.Style{Padding: nsgocore.All(12), Gap: 12},
@@ -47,10 +230,292 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 					if item == nil {
 						return renderInspectorEmpty(cx, host, ws, tr)
 					}
+					if tabSig.Get() == "pages" {
+						return renderInspectorPagesTab(cx, host, ws, tr, item)
+					}
 					return renderInspectorSingle(cx, host, ws, tr, item)
 				}),
 			},
 		},
+	}
+}
+
+func inspectorSectionTitle(cx *nsgocore.Scope, title string, action nsgocore.Node) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	headerChildren := []nsgocore.Node{
+		ui.Text(title, 11.5, ui.Semibold, colors.Text),
+	}
+	if action != nil {
+		headerChildren = append(headerChildren, action)
+	}
+	return nsgocore.View{
+		Style: nsgocore.Style{
+			Direction:      nsgocore.Row,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifySpaceBetween,
+			MinHeight:      nsgocore.Pt(20),
+			Padding:        nsgocore.Symmetric(0, 2),
+		},
+		Children: headerChildren,
+	}
+}
+
+func inspectorCardSection(cx *nsgocore.Scope, title string, action nsgocore.Node, dashed bool, body []nsgocore.Node) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	borderStyle := nsgocore.BorderSolid
+	if dashed {
+		borderStyle = nsgocore.BorderDashed
+	}
+	return nsgocore.View{
+		Style: nsgocore.Style{Gap: 5},
+		Children: []nsgocore.Node{
+			inspectorSectionTitle(cx, title, action),
+			nsgocore.View{
+				Style: nsgocore.Style{
+					Width:        nsgocore.Pct(100),
+					Padding:      nsgocore.All(9),
+					CornerRadius: 8,
+					BorderWidth:  1,
+					BorderStyle:  borderStyle,
+					Background:   nsgocore.Transparent,
+					Gap:          6,
+				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{BorderColor: colors.Border()}
+				},
+				Children: body,
+			},
+		},
+	}
+}
+
+func inspectorKVRow(cx *nsgocore.Scope, label string, value nsgocore.Node) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	return nsgocore.View{
+		Style: nsgocore.Style{
+			Direction:      nsgocore.Row,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifySpaceBetween,
+			MinHeight:      nsgocore.Pt(20),
+			Gap:            8,
+		},
+		Children: []nsgocore.Node{
+			ui.Text(label, 11.5, ui.Regular, colors.Muted),
+			value,
+		},
+	}
+}
+
+func renderInspectorPagesTab(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, item *core.Item) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	pageTargetID := item.ID
+	if item.VariantOf != "" {
+		pageTargetID = item.VariantOf
+	}
+	pagesDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
+		CanDrop: func() bool { return !item.InTrash },
+		Destination: func() ingest.Destination {
+			if vp := ws.variantPrimary.Get(); vp != nil && vp.ID != "" {
+				return ingest.PagesDestination(vp.ID)
+			}
+			return ingest.PagesDestination(pageTargetID)
+		},
+		AfterCommit: func(core.CommitIngestResult) {
+			ws.LoadVariantGroup(pageTargetID)
+		},
+	})
+
+	vp := ws.variantPrimary.Get()
+	vList := ws.variantItems.Get()
+	allPages := make([]core.Item, 0, 1+len(vList))
+	if vp != nil {
+		allPages = append(allPages, *vp)
+		allPages = append(allPages, vList...)
+	} else {
+		allPages = append(allPages, *item)
+	}
+	primaryID := pageTargetID
+	if vp != nil && vp.ID != "" {
+		primaryID = vp.ID
+	}
+
+	pageRow := func(rowItem core.Item, pageIdx int, isPrimary bool) nsgocore.Node {
+		imgPath := ItemImagePath(rowItem)
+		isSelected := item.ID == rowItem.ID
+		ext := strings.ToUpper(strings.TrimPrefix(rowItem.Extension, "."))
+		meta := appui.FormatBytes(rowItem.Size)
+		if rowItem.Width > 0 && rowItem.Height > 0 {
+			meta = fmt.Sprintf("%s · %d×%d", ext, rowItem.Width, rowItem.Height)
+		} else if ext != "" {
+			meta = fmt.Sprintf("%s · %s", ext, meta)
+		}
+
+		thumbView := nsgocore.View{
+			Style: nsgocore.Style{
+				Width:        nsgocore.Pt(38),
+				Height:       nsgocore.Pt(38),
+				CornerRadius: 6,
+				Overflow:     nsgocore.Hidden,
+				FlexShrink:   nsgocore.NoShrink,
+				BorderWidth:  2,
+			},
+			StyleFunc: func() nsgocore.Style {
+				border := nsgocore.Transparent
+				if isSelected {
+					border = colors.Accent()
+				}
+				return nsgocore.Style{
+					Background:  colors.Inset(),
+					BorderColor: border,
+				}
+			},
+			Children: []nsgocore.Node{
+				thumb.Render(cx, thumb.Spec{
+					ImagePath:       imgPath,
+					Ext:             rowItem.Extension,
+					MediaKind:       MediaKind(rowItem),
+					DocSize:         20,
+					ResolveFileIcon: host.ResolveFileIcon,
+				}),
+			},
+		}
+
+		trailing := make([]nsgocore.Node, 0, 2)
+		if isPrimary {
+			trailing = append(trailing, appui.Badge(tr.T("variants.primaryBadge"), ui.BadgeNeutral))
+		} else if vp != nil {
+			vID := rowItem.ID
+			trailing = append(trailing,
+				appui.GhostIconButton("variant-set-primary-"+vID, icons.Crown, tr.T("variants.setPrimary"), 22, func() {
+					ws.SetPrimaryVariant(primaryID, vID)
+				}),
+				appui.GhostIconButton("variant-unlink-"+vID, icons.Unlink, tr.T("variants.unlink"), 22, func() {
+					ws.UnlinkVariant(primaryID, vID)
+				}),
+			)
+		}
+
+		testID := "inspector-variant-" + rowItem.ID
+		if isPrimary {
+			testID = "inspector-variant-primary"
+		}
+
+		return nsgocore.View{
+			TestID: testID,
+			Role:   nsgocore.RoleButton,
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Padding:      nsgocore.Symmetric(5, 6),
+				CornerRadius: 7,
+				Gap:          8,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if isSelected {
+					return nsgocore.Style{Background: colors.Hover()}
+				}
+				return nsgocore.Style{
+					Background: nsgocore.Transparent,
+					Hover:      &nsgocore.Style{Background: colors.Hover()},
+				}
+			},
+			OnPress: func(nsgocore.PressEvent) { ws.SelectOrPreviewVariant(rowItem) },
+			OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
+				if vp != nil {
+					ws.PopupMenu(pageItemContextMenu(ws, tr, primaryID, allPages, rowItem, pageIdx), ev.PagePosition)
+				}
+			},
+			Children: append([]nsgocore.Node{
+				ui.Icon(icons.GripVertical, 12, colors.Faint),
+				thumbView,
+				nsgocore.View{
+					Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0), Gap: 2},
+					Children: []nsgocore.Node{
+						nsgocore.Text{
+							Content:   rowItem.Name,
+							MaxLines:  1,
+							Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
+							StyleFunc: ui.Colored(colors.Text),
+						},
+						nsgocore.Text{
+							Content:   meta,
+							MaxLines:  1,
+							Style:     nsgocore.Style{FontSize: 10.5},
+							StyleFunc: ui.Colored(colors.Muted),
+						},
+					},
+				},
+			}, trailing...),
+		}
+	}
+
+	listRows := make([]nsgocore.Node, 0, len(allPages))
+	for i, p := range allPages {
+		listRows = append(listRows, pageRow(p, i, i == 0))
+	}
+
+	headerActions := []nsgocore.Node{}
+	if vp != nil && len(allPages) > 1 {
+		headerActions = append(headerActions, renderVariantSortControls(cx, host, ws, tr, "inspector-variant", primaryID, allPages))
+	}
+	headerActions = append(headerActions, appui.GhostIconButton("inspector-variant-add-btn", icons.Plus, tr.T("variants.addFile"), 22, func() {
+		ws.PickAndAddVariantFile(primaryID)
+	}))
+
+	listCard := inspectorCardSection(
+		cx,
+		tr.Tf("variants.titleCount", map[string]any{"count": len(allPages)}),
+		nsgocore.View{
+			Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 2},
+			Children: headerActions,
+		},
+		false,
+		listRows,
+	)
+
+	dropZone := nsgocore.View{
+		TestID: "inspector-pages-drop",
+		Role:   nsgocore.RoleButton,
+		Style: nsgocore.Style{
+			Width:          nsgocore.Pct(100),
+			MinHeight:      nsgocore.Pt(56),
+			Padding:        nsgocore.Symmetric(12, 10),
+			CornerRadius:   8,
+			BorderWidth:    1,
+			BorderStyle:    nsgocore.BorderDashed,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+			Gap:            4,
+		},
+		StyleFunc: func() nsgocore.Style {
+			if pagesDrop.Highlighted() {
+				return nsgocore.Style{
+					Background:  colors.Accent().Faded(0.08),
+					BorderColor: colors.Accent(),
+				}
+			}
+			return nsgocore.Style{
+				Background:  nsgocore.Transparent,
+				BorderColor: colors.Border(),
+				Hover:       &nsgocore.Style{Background: colors.Hover()},
+			}
+		},
+		OnPress: func(nsgocore.PressEvent) {
+			ws.PickAndAddVariantFile(primaryID)
+		},
+		OnFileDragEnter: pagesDrop.OnFileDragEnter,
+		OnFileDragLeave: pagesDrop.OnFileDragLeave,
+		OnFileDrop:      pagesDrop.OnFileDrop,
+		Children: []nsgocore.Node{
+			ui.Icon(icons.ImagePlus, 16, colors.Muted),
+			ui.Text(tr.T("variants.dropToAddPages"), 11.5, ui.Regular, colors.Muted),
+		},
+	}
+
+	return nsgocore.View{
+		TestID:   "inspector-pages-tab",
+		Style:    nsgocore.Style{Gap: 10},
+		Children: []nsgocore.Node{listCard, dropZone},
 	}
 }
 
@@ -637,9 +1102,13 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		ws.Toast(ui.ToastSuccess, tr.T("common.save"))
 	}
 
-	dims := appui.FormatBytes(item.Size)
+	extLabel := strings.ToUpper(strings.TrimPrefix(item.Extension, "."))
+	if extLabel == "" {
+		extLabel = "-"
+	}
+	dimLabel := "-"
 	if item.Width > 0 && item.Height > 0 {
-		dims = fmt.Sprintf("%dx%d · %s", item.Width, item.Height, appui.FormatBytes(item.Size))
+		dimLabel = fmt.Sprintf("%d × %d", item.Width, item.Height)
 	}
 
 	compactRowStyle := nsgocore.Style{
@@ -668,6 +1137,114 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			ws.LoadVariantGroup(pageTargetID)
 		},
 	})
+
+	var folderAddAction nsgocore.Node
+	if len(unassignedOpts) > 0 {
+		folderRows := make([]nsgocore.Node, 0, len(unassignedOpts))
+		for _, opt := range unassignedOpts {
+			o := opt
+			folderRows = append(folderRows, appui.MenuActionRow(cx, "inspector-add-folder-"+o.ID, o.Name, icons.Folder, func() {
+				addFolderOpen.Set(false)
+				if err := ws.svc.AddItemToFolder(item.ID, o.ID); err != nil {
+					ws.Toast(ui.ToastError, err.Error())
+					return
+				}
+				ws.RefreshAll()
+			}))
+		}
+		folderAddAction = base.Popover{
+			TestID:       "inspector-add-folder",
+			Open:         addFolderOpen.Get,
+			Placement:    nsgocore.PlaceBottom,
+			Align:        nsgocore.AlignEnd,
+			Offset:       4,
+			Margin:       8,
+			OnOpenChange: func(v bool, _ base.Reason) { addFolderOpen.Set(v) },
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pt(22),
+				Height:         nsgocore.Pt(22),
+				CornerRadius:   6,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if addFolderOpen.Get() {
+					return nsgocore.Style{Background: colors.Pressed()}
+				}
+				return nsgocore.Style{
+					Background: nsgocore.Transparent,
+					Hover:      &nsgocore.Style{Background: colors.Hover()},
+				}
+			},
+			PopupStyle: nsgocore.Style{
+				Width:        nsgocore.Pt(200),
+				Padding:      nsgocore.All(6),
+				CornerRadius: 10,
+				BorderWidth:  1,
+				Gap:          2,
+			},
+			PopupStyleFunc: func() nsgocore.Style {
+				if liquidGlassEnabled(cx, host, ws) {
+					return appui.GlassPopoverStyle(cx, 12)
+				}
+				return ui.FinOf(cx).Menu().Over(nsgocore.Style{
+					BorderColor: colors.Border(),
+					Color:       colors.Text(),
+				})
+			},
+			Trigger: nsgocore.View{
+				TestID:   "inspector-add-folder-btn",
+				Label:    tr.T("inspector.addToFolder"),
+				Style:    nsgocore.Style{Width: nsgocore.Pt(22), Height: nsgocore.Pt(22), AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifyCenter},
+				Children: []nsgocore.Node{ui.Icon(icons.Plus, 13, colors.Muted)},
+			},
+			Children: folderRows,
+		}
+	}
+
+	folderBody := []nsgocore.Node{
+		nsgocore.View{
+			Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 6},
+			Children: folderChips,
+		},
+	}
+	if len(folderChips) == 0 {
+		folderBody = []nsgocore.Node{
+			nsgocore.View{
+				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(4, 0), AlignItems: nsgocore.AlignCenter},
+				Children: []nsgocore.Node{ui.Text(tr.T("inspector.noFolder"), 11.5, ui.Regular, colors.Faint)},
+			},
+		}
+	}
+
+	tagBody := []nsgocore.Node{
+		nsgocore.View{
+			Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 6},
+			Children: tagNodes,
+		},
+	}
+	if len(tagNodes) == 0 {
+		tagBody = []nsgocore.Node{
+			nsgocore.View{
+				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(4, 0), AlignItems: nsgocore.AlignCenter},
+				Children: []nsgocore.Node{ui.Text(tr.T("inspector.noTags"), 11.5, ui.Regular, colors.Faint)},
+			},
+		}
+	}
+
+	transparentInputStyle := nsgocore.Style{
+		CornerRadius: 8,
+		BorderWidth:  1,
+		Background:   nsgocore.Transparent,
+	}
+	transparentInputStyleFunc := func() nsgocore.Style {
+		return nsgocore.Style{
+			Background:   nsgocore.Transparent,
+			BorderColor:  colors.Border(),
+			FocusVisible: ui.FocusRing(cx, -1),
+		}
+	}
+
 	children := []nsgocore.Node{
 		nsgocore.View{
 			TestID: "inspector-hero",
@@ -709,6 +1286,22 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			Placeholder: tr.T("inspector.filename"),
 			Value:       nameSignal.Get,
 			OnChange:    nameSignal.Set,
+			FullWidth:   true,
+			Style: nsgocore.Style{
+				TextAlign:    nsgocore.TextAlignCenter,
+				FontWeight:   ui.Medium,
+				CornerRadius: 6,
+				BorderWidth:  1,
+				Background:   nsgocore.Transparent,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Background:   nsgocore.Transparent,
+					BorderColor:  nsgocore.Transparent,
+					Hover:        &nsgocore.Style{BorderColor: colors.Border()},
+					FocusVisible: ui.FocusRing(cx, -1),
+				}
+			},
 			OnSubmit: func(v string) {
 				trimmed := strings.TrimSpace(v)
 				if trimmed == "" || trimmed == item.Name {
@@ -725,163 +1318,146 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				ws.RefreshWorkspace()
 			},
 		}),
-		ui.Text(dims, 12, ui.Regular, colors.Muted),
-		appui.SectionHeader(cx, tr.T("inspector.rating"), nil),
-		appui.RatingStars(cx, func() int {
-			if cur := ws.activeItem.Get(); cur != nil && cur.ID == item.ID {
-				return cur.Rating
-			}
-			return item.Rating
-		}, func(r int) {
-			if updated, err := ws.svc.UpdateItemDetails(item.ID, noteSignal.Get(), urlSignal.Get(), r, promptSignal.Get()); err == nil && updated != nil {
-				ws.activeItem.Set(updated)
-				ws.RefreshWorkspace()
-			}
-		}, 5, "inspector-rating"),
-		nsgocore.Show{
-			When: func() bool { return len(item.Palette) > 0 },
-			Then: func(cx *nsgocore.Scope) nsgocore.Node {
-				return nsgocore.View{
-					Style: nsgocore.Style{Gap: 6},
-					Children: []nsgocore.Node{
-						appui.SectionHeader(cx, tr.T("inspector.colorPalette"), nil),
-						appui.ColorSwatchBar(cx, item.Palette, func() string { return firstOrEmpty(ws.filters.Get().Colors) }, ws.ToggleColorFilter, "inspector-palette"),
-					},
-				}
+		nsgocore.View{
+			Style: nsgocore.Style{Gap: 5},
+			Children: []nsgocore.Node{
+				inspectorSectionTitle(cx, tr.T("inspector.note"), nil),
+				appui.Input(appui.InputSpec{
+					TestID:      "inspector-note",
+					Multiline:   true,
+					Placeholder: tr.T("inspector.notePlaceholder"),
+					Value:       noteSignal.Get,
+					OnChange:    noteSignal.Set,
+					FullWidth:   true,
+					Style:       transparentInputStyle,
+					StyleFunc:   transparentInputStyleFunc,
+				}),
 			},
 		},
-		appui.SectionHeader(cx, tr.Tf("inspector.foldersCount", map[string]any{"count": len(item.Folders)}), nil),
+		inspectorCardSection(
+			cx,
+			tr.Tf("inspector.foldersCount", map[string]any{"count": len(item.Folders)}),
+			folderAddAction,
+			len(folderChips) == 0,
+			folderBody,
+		),
 		nsgocore.View{
-			Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 6},
-			Children: folderChips,
+			Style: nsgocore.Style{Gap: 5},
+			Children: []nsgocore.Node{
+				inspectorCardSection(
+					cx,
+					tr.T("inspector.tags"),
+					nil,
+					len(tagNodes) == 0,
+					tagBody,
+				),
+				appui.Input(appui.InputSpec{
+					TestID:      "inspector-add-tag",
+					Placeholder: tr.T("inspector.addTag"),
+					Value:       newTagSignal.Get,
+					OnChange:    newTagSignal.Set,
+					FullWidth:   true,
+					Style:       transparentInputStyle,
+					StyleFunc:   transparentInputStyleFunc,
+					OnSubmit: func(v string) {
+						trimmed := strings.TrimSpace(v)
+						if trimmed == "" {
+							return
+						}
+						next := slices.Clone(item.Tags)
+						if !slices.Contains(next, trimmed) {
+							next = append(next, trimmed)
+						}
+						if err := ws.svc.SetItemTags(item.ID, next); err != nil {
+							ws.Toast(ui.ToastError, err.Error())
+							return
+						}
+						newTagSignal.Set("")
+						ws.RefreshAll()
+					},
+				}),
+			},
 		},
 	}
 
-	if picker := folderPickerPopover(cx, host, ws, appui.FolderPickerSpec{
-		TestID:        "inspector-add-folder",
-		TriggerTestID: "inspector-add-folder-btn",
-		TriggerText:   tr.T("inspector.addToFolder"),
-		TriggerSize:   ui.SizeSmall,
-		Open:          addFolderOpen,
-		Options:       unassignedOpts,
-		OnSelect: func(folderID string) {
-			if err := ws.svc.AddItemToFolder(item.ID, folderID); err != nil {
-				ws.Toast(ui.ToastError, err.Error())
-				return
-			}
-			ws.RefreshAll()
-		},
-	}); picker != nil {
-		children = append(children, picker)
+	if len(item.Palette) > 0 {
+		paletteHex := strings.Join(item.Palette, ", ")
+		children = append(children, inspectorCardSection(
+			cx,
+			tr.T("inspector.colorPalette"),
+			appui.GhostIconButton("inspector-palette-copy", icons.Copy, tr.T("inspector.copied"), 22, func() {
+				_ = ws.svc.WriteClipboardText(paletteHex)
+				ws.Toast(ui.ToastInfo, tr.T("inspector.copied"))
+			}),
+			false,
+			[]nsgocore.Node{
+				appui.ColorSwatchBar(cx, item.Palette, func() string { return firstOrEmpty(ws.filters.Get().Colors) }, ws.ToggleColorFilter, "inspector-palette"),
+			},
+		))
 	}
 
 	children = append(children,
-		appui.SectionHeader(cx, tr.T("inspector.tags"), nil),
-		nsgocore.View{
-			Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 6},
-			Children: tagNodes,
-		},
-		appui.Input(appui.InputSpec{
-			TestID:      "inspector-add-tag",
-			Placeholder: tr.T("inspector.addTag"),
-			Value:       newTagSignal.Get,
-			OnChange:    newTagSignal.Set,
-			OnSubmit: func(v string) {
-				trimmed := strings.TrimSpace(v)
-				if trimmed == "" {
-					return
-				}
-				next := slices.Clone(item.Tags)
-				if !slices.Contains(next, trimmed) {
-					next = append(next, trimmed)
-				}
-				if err := ws.svc.SetItemTags(item.ID, next); err != nil {
-					ws.Toast(ui.ToastError, err.Error())
-					return
-				}
-				newTagSignal.Set("")
-				ws.RefreshAll()
+		inspectorCardSection(
+			cx,
+			tr.T("inspector.metadata"),
+			nil,
+			false,
+			[]nsgocore.Node{
+				inspectorKVRow(cx, tr.T("inspector.rating"), appui.RatingStars(cx, func() int {
+					if cur := ws.activeItem.Get(); cur != nil && cur.ID == item.ID {
+						return cur.Rating
+					}
+					return item.Rating
+				}, func(r int) {
+					if updated, err := ws.svc.UpdateItemDetails(item.ID, noteSignal.Get(), urlSignal.Get(), r, promptSignal.Get()); err == nil && updated != nil {
+						ws.activeItem.Set(updated)
+						ws.RefreshWorkspace()
+					}
+				}, 5, "inspector-rating")),
+				inspectorKVRow(cx, tr.T("inspector.format"), ui.Text(extLabel, 11.5, ui.Medium, colors.Text)),
+				inspectorKVRow(cx, tr.T("inspector.dimensions"), ui.Text(dimLabel, 11.5, ui.Medium, colors.Text)),
+				inspectorKVRow(cx, tr.T("inspector.size"), ui.Text(appui.FormatBytes(item.Size), 11.5, ui.Medium, colors.Text)),
+				inspectorKVRow(cx, tr.T("inspector.importedAt"), ui.Text(formatUnixDate(item.CreatedAt), 11.5, ui.Medium, colors.Text)),
 			},
-		}),
+		),
+		nsgocore.View{
+			Style: nsgocore.Style{Gap: 5},
+			Children: []nsgocore.Node{
+				inspectorSectionTitle(cx, tr.T("inspector.sourceUrl"), nil),
+				appui.Input(appui.InputSpec{
+					TestID:      "inspector-url",
+					Placeholder: tr.T("inspector.urlPlaceholder"),
+					Value:       urlSignal.Get,
+					OnChange:    urlSignal.Set,
+					FullWidth:   true,
+					Style:       transparentInputStyle,
+					StyleFunc:   transparentInputStyleFunc,
+				}),
+			},
+		},
+		nsgocore.View{
+			Style: nsgocore.Style{Gap: 5},
+			Children: []nsgocore.Node{
+				inspectorSectionTitle(cx, tr.T("inspector.prompt"), nil),
+				appui.Input(appui.InputSpec{
+					TestID:      "inspector-prompt",
+					Multiline:   true,
+					Placeholder: tr.T("inspector.promptPlaceholder"),
+					Value:       promptSignal.Get,
+					OnChange:    promptSignal.Set,
+					FullWidth:   true,
+					Style:       transparentInputStyle,
+					StyleFunc:   transparentInputStyleFunc,
+				}),
+			},
+		},
 	)
 
-	vp := ws.variantPrimary.Get()
-	vList := ws.variantItems.Get()
-	if vp != nil && len(vList) > 0 {
-		allPages := make([]core.Item, 0, 1+len(vList))
-		allPages = append(allPages, *vp)
-		allPages = append(allPages, vList...)
-
-		variantNodes := make([]nsgocore.Node, 0, len(vList)+2)
-		variantNodes = append(variantNodes, appui.SectionHeader(
-			cx,
-			tr.Tf("variants.titleCount", map[string]any{"count": len(allPages)}),
-			renderVariantSortControls(cx, host, ws, tr, "inspector-variant", vp.ID, allPages),
-		))
-		variantNodes = append(variantNodes, appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-			TestID:      "inspector-variant-primary",
-			Style:       compactRowStyle,
-			Highlighted: func() bool { return item.ID == vp.ID },
-			OnPress:     func(nsgocore.PressEvent) { ws.SelectOrPreviewVariant(*vp) },
-			OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
-				ws.PopupMenu(pageItemContextMenu(ws, tr, vp.ID, allPages, *vp, 0), ev.PagePosition)
-			},
-			Children: []nsgocore.Node{
-				nsgocore.Text{Content: vp.Name, MaxLines: 1, Style: nsgocore.Style{FontSize: 12, FlexGrow: 1}, StyleFunc: ui.Colored(colors.Text)},
-				appui.Badge(tr.T("variants.primaryBadge"), ui.BadgeAccent),
-			},
-		}))
-		for idx, vr := range vList {
-			v := vr
-			pageIdx := idx + 1
-			variantNodes = append(variantNodes, appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-				TestID:      "inspector-variant-" + v.ID,
-				Style:       compactRowStyle,
-				Highlighted: func() bool { return item.ID == v.ID },
-				OnPress:     func(nsgocore.PressEvent) { ws.SelectOrPreviewVariant(v) },
-				OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
-					ws.PopupMenu(pageItemContextMenu(ws, tr, vp.ID, allPages, v, pageIdx), ev.PagePosition)
-				},
-				Children: []nsgocore.Node{
-					nsgocore.Text{Content: v.Name, MaxLines: 1, Style: nsgocore.Style{FontSize: 12, FlexGrow: 1}, StyleFunc: ui.Colored(colors.Text)},
-					appui.GhostIconButton("variant-set-primary-"+v.ID, icons.Crown, tr.T("variants.setPrimary"), 20, func() {
-						ws.SetPrimaryVariant(vp.ID, v.ID)
-					}),
-					appui.GhostIconButton("variant-unlink-"+v.ID, icons.Unlink, tr.T("variants.unlink"), 20, func() {
-						ws.UnlinkVariant(vp.ID, v.ID)
-					}),
-				},
-			}))
-		}
-		children = append(children, nsgocore.View{
-			TestID: "inspector-pages-drop",
-			Style: nsgocore.Style{
-				Gap:          6,
-				CornerRadius: 8,
-				BorderWidth:  1,
-				Padding:      nsgocore.All(4),
-			},
-			StyleFunc: func() nsgocore.Style {
-				if pagesDrop.Highlighted() {
-					return nsgocore.Style{
-						Background:  colors.Accent().Faded(0.08),
-						BorderColor: colors.Accent(),
-					}
-				}
-				return nsgocore.Style{BorderColor: nsgocore.Transparent}
-			},
-			OnFileDragEnter: pagesDrop.OnFileDragEnter,
-			OnFileDragLeave: pagesDrop.OnFileDragLeave,
-			OnFileDrop:      pagesDrop.OnFileDrop,
-			Children:        variantNodes,
-		})
-	}
-
 	if len(item.Versions) > 0 {
-		children = append(children, appui.SectionHeader(cx, tr.Tf("versions.titleCount", map[string]any{"count": len(item.Versions)}), nil))
+		verNodes := make([]nsgocore.Node, 0, len(item.Versions))
 		for _, ver := range item.Versions {
 			v := ver
-			children = append(children, appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
+			verNodes = append(verNodes, appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
 				TestID: "inspector-version-" + v.ID,
 				Style:  compactRowStyle,
 				Children: []nsgocore.Node{
@@ -914,6 +1490,13 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				},
 			}))
 		}
+		children = append(children, inspectorCardSection(
+			cx,
+			tr.Tf("versions.titleCount", map[string]any{"count": len(item.Versions)}),
+			nil,
+			false,
+			verNodes,
+		))
 	}
 
 	selectedItem := *item
@@ -948,41 +1531,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		}
 	}))
 
-	children = append(children,
-		appui.SectionHeader(cx, tr.T("inspector.url"), nil),
-		appui.Input(appui.InputSpec{
-			TestID:      "inspector-url",
-			Placeholder: tr.T("inspector.urlPlaceholder"),
-			Value:       urlSignal.Get,
-			OnChange:    urlSignal.Set,
-		}),
-		appui.SectionHeader(cx, tr.T("inspector.note"), nil),
-		appui.Input(appui.InputSpec{
-			TestID:      "inspector-note",
-			Multiline:   true,
-			Placeholder: tr.T("inspector.notePlaceholder"),
-			Value:       noteSignal.Get,
-			OnChange:    noteSignal.Set,
-		}),
-		appui.SectionHeader(cx, tr.T("inspector.prompt"), nil),
-		appui.Input(appui.InputSpec{
-			TestID:      "inspector-prompt",
-			Multiline:   true,
-			Placeholder: tr.T("inspector.promptPlaceholder"),
-			Value:       promptSignal.Get,
-			OnChange:    promptSignal.Set,
-		}),
-		appui.FullWidthButton(ui.ButtonPrimary, "inspector-save", tr.T("common.save"), icons.Check, saveDetails),
-		nsgocore.View{
-			Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
-			Children: []nsgocore.Node{
-				appui.FilledIconButton("inspector-preview-btn", icons.Eye, tr.T("inspector.preview"), func() { ws.OpenPreview(item.ID) }),
-				appui.FilledIconButton("inspector-reveal-btn", icons.FolderOpen, tr.T("inspector.revealInFinder"), func() { _ = ws.svc.RevealInFinder(item.ID) }),
-				appui.FilledIconButton("inspector-open-btn", icons.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), func() { _ = ws.svc.OpenWithDefaultApp(item.ID) }),
-				appui.FilledIconButton("inspector-trash-btn", icons.Trash, tr.T("inspector.moveToTrash"), func() { ws.RequestDeleteSelected() }),
-			},
-		},
-	)
+	children = append(children, appui.FullWidthButton(ui.ButtonPrimary, "inspector-save", tr.T("common.save"), icons.Check, saveDetails))
 
 	return nsgocore.View{
 		TestID:   "inspector-detail",

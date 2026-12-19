@@ -294,6 +294,8 @@
     "sourceUrl": "来源 URL",
     "tagName": "标签名称",
     "tags": "标签",
+    "tabDetails": "详情",
+    "tabPages": "集合",
     "title": "检查器"
   },
   "multiInspector": {
@@ -1272,7 +1274,8 @@
     "moveDown": "向后移动",
     "moveToTop": "移至最前 (设为封面)",
     "moveToBottom": "移至最后",
-    "orderUpdated": "已更新页面顺序"
+    "orderUpdated": "已更新页面顺序",
+    "dropToAddPages": "拖入图片或点击添加页面"
   },
   "dropZone": {
     "idle": "拖入当前库",

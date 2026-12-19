@@ -34,7 +34,7 @@ const (
 	DefaultDark  = "default-dark"
 )
 
-const DefaultButtonRadius float32 = 999
+const DefaultButtonRadius float32 = 8
 
 type Colors struct {
 	Window     string `json:"window"`

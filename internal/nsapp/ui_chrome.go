@@ -131,6 +131,7 @@ type workspaceFrameSpec struct {
 	TestID        string
 	InsetUI       bool
 	ShellLayout   appui.ShellLayout
+	Rail          []nsgocore.Node
 	Sidebar       []nsgocore.Node
 	SidebarFooter []nsgocore.Node
 	Header        []nsgocore.Node
@@ -149,6 +150,7 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 		TestID:        spec.TestID,
 		InsetUI:       spec.InsetUI,
 		ShellLayout:   spec.ShellLayout,
+		Rail:          spec.Rail,
 		Sidebar:       spec.Sidebar,
 		SidebarFooter: spec.SidebarFooter,
 		Header: appui.HeaderSlot{

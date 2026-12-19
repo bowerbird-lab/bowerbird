@@ -67,12 +67,17 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 		}
 
 		headerSlot := renderMainHeader(cx, host, ws)
+		var sidebarFooter []nsgocore.Node
+		if host != nil && host.IsMobile() {
+			sidebarFooter = renderSidebarFooter(cx, host, ws)
+		}
 		return workspaceFrame(cx, ws, workspaceFrameSpec{
 			TestID:        "workspace-shell",
 			InsetUI:       shellLayoutMemo.Get() == appui.ShellLayoutInset,
 			ShellLayout:   shellLayoutMemo.Get(),
+			Rail:          renderSideRail(cx, host, ws),
 			Sidebar:       renderSidebar(cx, host, ws),
-			SidebarFooter: renderSidebarFooter(cx, host, ws),
+			SidebarFooter: sidebarFooter,
 			Header:        headerSlot.Content,
 			Actions:       headerSlot.Actions,
 			Content:       []nsgocore.Node{contentPane},

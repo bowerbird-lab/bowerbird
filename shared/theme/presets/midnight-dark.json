@@ -29,6 +29,6 @@
     "sidebarOpacity": 0.6,
     "headerTint": "#0b1220cc",
     "headerBlurRadius": 14,
-    "buttonRadius": 999
+    "buttonRadius": 8
   }
 }

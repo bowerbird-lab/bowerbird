@@ -38,8 +38,8 @@ func ColorSwatchBar(cx *nsgocore.Scope, colorsHex []string, selectedHex func() s
 	if len(colorsHex) == 0 {
 		return nil
 	}
-	swatchSize := AdaptivePoints(cx, 20, MobileSwatchSize)
-	gap := AdaptivePoints(cx, 6, 10)
+	swatchSize := AdaptivePoints(cx, 22, MobileSwatchSize)
+	gap := AdaptivePoints(cx, 8, 10)
 	children := make([]nsgocore.Node, 0, len(colorsHex))
 	for i, raw := range colorsHex {
 		hex := strings.TrimSpace(raw)

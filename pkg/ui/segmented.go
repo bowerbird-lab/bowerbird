@@ -70,6 +70,62 @@ func segmentedControlStyled(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Nod
 	for _, opt := range options {
 		o := opt
 		isActive := func() bool { return activeValue != nil && activeValue() == o.Value }
+		var itemChildren []nsgocore.Node
+		btnStyle := nsgocore.Style{
+			Height:         nsgocore.Pt(btnH),
+			CornerRadius:   AdaptivePoints(cx, 6, 8),
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+			Direction:      nsgocore.Row,
+			Gap:            4,
+		}
+		if o.Icon != nil && o.Label != "" {
+			btnStyle.Padding = nsgocore.Symmetric(0, AdaptivePoints(cx, 10, 12))
+			itemChildren = []nsgocore.Node{
+				nsui.Icon(o.Icon, iconSize, func() nsgocore.Color {
+					if isActive() {
+						return colors.Text()
+					}
+					return colors.Muted()
+				}),
+				nsgocore.Text{
+					Content:  o.Label,
+					MaxLines: 1,
+					Style:    nsgocore.Style{FontSize: AdaptivePoints(cx, 12, 13)},
+					StyleFunc: func() nsgocore.Style {
+						if isActive() {
+							return nsgocore.Style{Color: colors.Text(), FontWeight: nsui.Medium}
+						}
+						return nsgocore.Style{Color: colors.Muted(), FontWeight: nsui.Regular}
+					},
+				},
+			}
+		} else if o.Icon != nil {
+			btnStyle.Width = nsgocore.Pt(btnW)
+			itemChildren = []nsgocore.Node{
+				nsui.Icon(o.Icon, iconSize, func() nsgocore.Color {
+					if isActive() {
+						return colors.Text()
+					}
+					return colors.Muted()
+				}),
+			}
+		} else {
+			btnStyle.Padding = nsgocore.Symmetric(0, AdaptivePoints(cx, 10, 12))
+			itemChildren = []nsgocore.Node{
+				nsgocore.Text{
+					Content:  o.Label,
+					MaxLines: 1,
+					Style:    nsgocore.Style{FontSize: AdaptivePoints(cx, 12, 13)},
+					StyleFunc: func() nsgocore.Style {
+						if isActive() {
+							return nsgocore.Style{Color: colors.Text(), FontWeight: nsui.Medium}
+						}
+						return nsgocore.Style{Color: colors.Muted(), FontWeight: nsui.Regular}
+					},
+				},
+			}
+		}
 		buttons = append(buttons, nsgocore.View{
 			TestID: o.TestID,
 			Label:  o.Label,
@@ -79,13 +135,7 @@ func segmentedControlStyled(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Nod
 					onChange(o.Value)
 				}
 			},
-			Style: nsgocore.Style{
-				Width:          nsgocore.Pt(btnW),
-				Height:         nsgocore.Pt(btnH),
-				CornerRadius:   AdaptivePoints(cx, 6, 8),
-				AlignItems:     nsgocore.AlignCenter,
-				JustifyContent: nsgocore.JustifyCenter,
-			},
+			Style: btnStyle,
 			StyleFunc: func() nsgocore.Style {
 				if isActive() {
 					if glass != nil && glass() {
@@ -106,14 +156,7 @@ func segmentedControlStyled(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Nod
 					Hover:       UnifiedHover(cx, spec.MotionMode, spec.ReducedMotion, colors.Hover()),
 				}
 			},
-			Children: []nsgocore.Node{
-				nsui.Icon(o.Icon, iconSize, func() nsgocore.Color {
-					if isActive() {
-						return colors.Accent()
-					}
-					return colors.Muted()
-				}),
-			},
+			Children: itemChildren,
 		})
 	}
 	return nsgocore.View{

@@ -34,12 +34,17 @@ func TestMainHeaderModes_MinimalGalleryAndPreview(t *testing.T) {
 		t.Fatalf("expected 1 imported item, got %d", len(items))
 	}
 
+	app.Find("id:desktop-rail")
 	app.Find("id:sidebar-toggle")
 	app.Find("id:inspector-toggle")
 	app.Find("id:header-back")
 	app.Find("id:header-forward")
-	app.Find("id:header-zoom")
+	app.Find("id:header-layout-btn")
 	app.Find("id:header-search")
+	app.Find("id:filter-manage-btn")
+	if app.Exists("id:header-zoom") {
+		t.Fatal("expected header-zoom slider to be removed from desktop topbar")
+	}
 	if app.Exists("id:preview-close") || app.Exists("id:preview-title") {
 		t.Fatal("expected no preview header controls in gallery mode")
 	}
@@ -49,7 +54,7 @@ func TestMainHeaderModes_MinimalGalleryAndPreview(t *testing.T) {
 	app.Find("id:tags-view")
 	app.Find("id:sidebar-toggle")
 	app.Find("id:inspector-toggle")
-	if app.Exists("id:header-back") || app.Exists("id:header-forward") || app.Exists("id:header-zoom") || app.Exists("id:header-search") {
+	if app.Exists("id:header-back") || app.Exists("id:header-forward") || app.Exists("id:header-layout-btn") || app.Exists("id:header-search") {
 		t.Fatal("expected minimal header without gallery controls in NavTags")
 	}
 
@@ -70,7 +75,7 @@ func TestMainHeaderModes_MinimalGalleryAndPreview(t *testing.T) {
 	if app.Exists("id:preview-toolbar") {
 		t.Fatal("expected no separate preview-toolbar inside preview-overlay")
 	}
-	if app.Exists("id:header-back") || app.Exists("id:header-zoom") || app.Exists("id:header-search") {
+	if app.Exists("id:header-back") || app.Exists("id:header-layout-btn") {
 		t.Fatal("expected gallery header controls to be replaced during preview mode")
 	}
 
@@ -80,6 +85,6 @@ func TestMainHeaderModes_MinimalGalleryAndPreview(t *testing.T) {
 		t.Fatal("expected preview-overlay and preview header controls to close")
 	}
 	app.Find("id:header-back")
-	app.Find("id:header-zoom")
+	app.Find("id:header-layout-btn")
 	app.Find("id:header-search")
 }

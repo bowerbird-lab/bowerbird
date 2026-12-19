@@ -116,24 +116,40 @@ func renderVirtualSlot(
 				}),
 				nsgocore.Show{
 					When: func() bool {
-						k := itemMemo.Get().MediaKind
-						return k == "video" || k == "audio"
+						if !hovered.Get() {
+							return false
+						}
+						it := itemMemo.Get()
+						return it.VariantCount <= 0 && (it.MediaKind == "video" || it.MediaKind == "audio" || strings.TrimSpace(it.Extension) != "")
 					},
 					Then: func(cx *nsgocore.Scope) nsgocore.Node {
-						k := itemMemo.Get().MediaKind
+						it := itemMemo.Get()
+						k := it.MediaKind
+						ext := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(it.Extension), "."))
+						badgeChildren := make([]nsgocore.Node, 0, 2)
+						if k == "video" || k == "audio" {
+							badgeChildren = append(badgeChildren, ui.Icon(thumb.MediaKindIcon(k), 10, func() nsgocore.Color { return nsgocore.RGB(0xFFFFFF) }))
+						}
+						if ext != "" {
+							badgeChildren = append(badgeChildren, nsgocore.Text{
+								Content: ext,
+								Style:   nsgocore.Style{FontSize: 9.5, FontWeight: ui.Semibold, Color: nsgocore.RGB(0xFFFFFF)},
+							})
+						}
 						return nsgocore.View{
+							TestID: "gallery-hover-badge-" + itemID,
 							Style: nsgocore.Style{
 								Position:     nsgocore.Absolute,
 								Top:          nsgocore.Pt(6),
 								Left:         nsgocore.Pt(6),
 								Padding:      nsgocore.Symmetric(2, 6),
-								CornerRadius: 999,
+								CornerRadius: 5,
 								Direction:    nsgocore.Row,
 								AlignItems:   nsgocore.AlignCenter,
 								Gap:          3,
+								Background:   nsgocore.RGBA(0, 0.56),
 							},
-							StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Text().Faded(0.65)} },
-							Children:  []nsgocore.Node{ui.Icon(thumb.MediaKindIcon(k), 11, colors.Background)},
+							Children: badgeChildren,
 						}
 					},
 				},

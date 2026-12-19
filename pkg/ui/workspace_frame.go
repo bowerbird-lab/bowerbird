@@ -17,6 +17,8 @@ func SidebarChrome(cx *nsgocore.Scope) nsgocore.Color {
 
 const PanelSlideDuration = 220 * time.Millisecond
 
+const PanelHeaderHeight nsgocore.Points = 44
+
 type ShellLayout string
 
 const (
@@ -42,6 +44,7 @@ type FrameSpec struct {
 	InsetUI              bool
 	ShellLayout          ShellLayout
 	IsMobile             bool
+	Rail                 []nsgocore.Node
 	Sidebar              []nsgocore.Node
 	SidebarFooter        []nsgocore.Node
 	Header               HeaderSlot

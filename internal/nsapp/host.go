@@ -30,6 +30,7 @@ import (
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/ui"
 )
 
 type HostAssets struct {
@@ -831,11 +832,13 @@ func (h *Host) OpenMainWindow() {
 		ws := h.ensureMainWorkspace()
 		mat := h.windowMaterialFor("main")
 		win := desktop.OpenWindow(h.app, desktop.WindowOptions{
-			Key:      "main",
-			Title:    "Bowerbird",
-			Width:    1280,
-			Height:   800,
-			Material: mat,
+			Key:            "main",
+			Title:          "Bowerbird",
+			Width:          1280,
+			Height:         800,
+			Material:       mat,
+			TitleBar:       desktop.TitleBarHidden,
+			TitleBarHeight: ui.HeaderHeight,
 			Constraints: desktop.WindowConstraints{
 				MinWidth:  900,
 				MinHeight: 600,
@@ -930,11 +933,13 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 	h.RunOnMain(func() {
 		mat := h.windowMaterialFor(winKey)
 		win := desktop.OpenWindow(h.app, desktop.WindowOptions{
-			Key:      winKey,
-			Title:    "Bowerbird",
-			Width:    1280,
-			Height:   800,
-			Material: mat,
+			Key:            winKey,
+			Title:          "Bowerbird",
+			Width:          1280,
+			Height:         800,
+			Material:       mat,
+			TitleBar:       desktop.TitleBarHidden,
+			TitleBarHeight: ui.HeaderHeight,
 			Constraints: desktop.WindowConstraints{
 				MinWidth:  900,
 				MinHeight: 600,

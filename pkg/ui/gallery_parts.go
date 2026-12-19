@@ -53,12 +53,10 @@ func itemNamePillNode(cx *nsgocore.Scope, itemID, name string, nameFn func() str
 		Style: nsgocore.Style{
 			MaxWidth:     maxWidth,
 			CornerRadius: 4,
-			Padding:      nsgocore.Symmetric(2, 6),
+			Padding:      nsgocore.Symmetric(2, 4),
+			AlignItems:   nsgocore.AlignCenter,
 		},
 		StyleFunc: func() nsgocore.Style {
-			if isSelected != nil && isSelected() {
-				return nsgocore.Style{Background: colors.Accent()}
-			}
 			return nsgocore.Style{Background: nsgocore.Transparent}
 		},
 		Children: []nsgocore.Node{
@@ -66,10 +64,10 @@ func itemNamePillNode(cx *nsgocore.Scope, itemID, name string, nameFn func() str
 				Content:     name,
 				ContentFunc: nameFn,
 				MaxLines:    1,
-				Style:       nsgocore.Style{FontSize: fontSize},
+				Style:       nsgocore.Style{FontSize: fontSize, TextAlign: nsgocore.TextAlignCenter},
 				StyleFunc: func() nsgocore.Style {
 					if isSelected != nil && isSelected() {
-						return nsgocore.Style{Color: colors.OnAccent(), FontWeight: nsui.Semibold}
+						return nsgocore.Style{Color: colors.Text(), FontWeight: nsui.Medium}
 					}
 					return nsgocore.Style{Color: colors.Text(), FontWeight: unselectedWeight}
 				},

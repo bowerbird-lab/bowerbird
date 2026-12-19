@@ -11,6 +11,7 @@ import (
 
 	"github.com/owocc/bowerbird/shared/icons"
 
+	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -46,7 +47,7 @@ func (desktopLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspac
 	}
 }
 
-func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, onZoomChange func(float64)) nsgocore.Node {
+func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, _ func(float64)) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	return nsgocore.View{
 		TestID: "gallery-header-content",
@@ -75,30 +76,6 @@ func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, 
 					OnPress:  func() { ws.GoHistory(1) },
 				}),
 			),
-			nsgocore.View{
-				Style: nsgocore.Style{Width: nsgocore.Pt(92)},
-				Children: []nsgocore.Node{
-					appui.Slider(appui.SliderSpec{
-						TestID: "header-zoom",
-						Label:  tr.T("header.zoomIn"),
-						Min:    minGalleryRowHeight,
-						Max:    maxGalleryRowHeight,
-						StepFunc: func() float64 {
-							if ws.prefs.Get().LayoutMode == "grid" {
-								return 66
-							}
-							return 0
-						},
-						Value:         ws.RowHeight,
-						OnChange:      onZoomChange,
-						SnapOnRelease: true,
-						UIStyle:       ws.UIStyle,
-						MotionMode:    ws.MotionMode,
-						ShowLabel:     func() *bool { hide := false; return &hide }(),
-					}),
-				},
-			},
-			nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}},
 			nsgocore.Show{
 				When: func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() != "" },
 				Then: func(*nsgocore.Scope) nsgocore.Node {
@@ -110,30 +87,210 @@ func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, 
 					}, 13, ui.Semibold, colors.Text)
 				},
 			},
-			glassSearchInput(cx, host, ws, appui.InputSpec{
-				TestID:      "header-search",
-				Ref:         ws.searchRef,
-				Placeholder: tr.T("header.searchPlaceholder"),
-				Value:       ws.searchQuery.Get,
-				OnChange:    ws.SetSearch,
-				OnSubmit:    ws.SetSearch,
-				Width:       210,
-				FlexShrink:  nsgocore.Shrink(1),
-			}),
-			nsgocore.Show{
-				When: func() bool { return strings.TrimSpace(ws.searchQuery.Get()) != "" },
-				Then: func(*nsgocore.Scope) nsgocore.Node {
-					return appui.GhostIconButton("header-clear-search", icons.X, tr.T("header.clearFilters"), 24, func() {
-						ws.SetSearch("")
-					})
-				},
-			},
+			nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}},
 		},
 	}
 }
 
-func (desktopLayout) RenderGalleryHeaderActions(_ *nsgocore.Scope, _ *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
-	return renderGalleryHeaderActions(ws, tr)
+func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	open := nsgocore.NewSignal(cx, false)
+
+	layoutIcon := func(mode string) func() *nsgocore.SVG {
+		switch mode {
+		case "grid":
+			return icons.LayoutGrid
+		case "list":
+			return icons.List
+		default:
+			return icons.Columns3
+		}
+	}
+
+	modeRow := func(mode, label string) nsgocore.Node {
+		isActive := func() bool { return ws.prefs.Get().LayoutMode == mode }
+		return nsgocore.View{
+			TestID: "layout-mode-" + mode,
+			Label:  label,
+			Role:   nsgocore.RoleButton,
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Height:       nsgocore.Pt(30),
+				Padding:      nsgocore.Symmetric(0, 8),
+				CornerRadius: 6,
+				Gap:          8,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if isActive() {
+					return nsgocore.Style{Background: colors.Pressed()}
+				}
+				return nsgocore.Style{
+					Background: nsgocore.Transparent,
+					Hover:      &nsgocore.Style{Background: colors.Hover()},
+				}
+			},
+			OnPress: func(nsgocore.PressEvent) {
+				open.Set(false)
+				ws.SavePrefs(func(p *Prefs) { p.LayoutMode = mode })
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{Width: nsgocore.Pt(14), AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifyCenter},
+					Children: []nsgocore.Node{
+						nsgocore.Show{
+							When: isActive,
+							Then: func(*nsgocore.Scope) nsgocore.Node {
+								return ui.Icon(icons.Check, 13, colors.Text)
+							},
+						},
+					},
+				},
+				ui.Icon(layoutIcon(mode), 14, func() nsgocore.Color {
+					if isActive() {
+						return colors.Text()
+					}
+					return colors.Muted()
+				}),
+				nsgocore.Text{
+					Content:  label,
+					MaxLines: 1,
+					Style:    nsgocore.Style{FontSize: 12, FlexGrow: 1},
+					StyleFunc: func() nsgocore.Style {
+						if isActive() {
+							return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Medium}
+						}
+						return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Regular}
+					},
+				},
+			},
+		}
+	}
+
+	showNamesActive := func() bool { return ws.prefs.Get().ShowNames }
+	toggleRow := nsgocore.View{
+		TestID: "layout-toggle-names",
+		Label:  tr.T("contextMenu.showName"),
+		Role:   nsgocore.RoleButton,
+		Style: nsgocore.Style{
+			Direction:    nsgocore.Row,
+			AlignItems:   nsgocore.AlignCenter,
+			Height:       nsgocore.Pt(30),
+			Padding:      nsgocore.Symmetric(0, 8),
+			CornerRadius: 6,
+			Gap:          8,
+		},
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{
+				Background: nsgocore.Transparent,
+				Hover:      &nsgocore.Style{Background: colors.Hover()},
+			}
+		},
+		OnPress: func(nsgocore.PressEvent) {
+			ws.SavePrefs(func(p *Prefs) { p.ShowNames = !p.ShowNames })
+		},
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style: nsgocore.Style{Width: nsgocore.Pt(14), AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifyCenter},
+				Children: []nsgocore.Node{
+					nsgocore.Show{
+						When: showNamesActive,
+						Then: func(*nsgocore.Scope) nsgocore.Node {
+							return ui.Icon(icons.Check, 13, colors.Text)
+						},
+					},
+				},
+			},
+			nsgocore.Text{
+				Content:   tr.T("contextMenu.showName"),
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1},
+				StyleFunc: ui.Colored(colors.Text),
+			},
+		},
+	}
+
+	trigger := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		mode := ws.prefs.Get().LayoutMode
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pt(32),
+				Height:         nsgocore.Pt(32),
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+			},
+			Children: []nsgocore.Node{
+				ui.Icon(layoutIcon(mode), 16, colors.Text),
+			},
+		}
+	})
+
+	return base.Popover{
+		TestID:       "header-layout-btn",
+		Open:         open.Get,
+		Placement:    nsgocore.PlaceBottom,
+		Align:        nsgocore.AlignEnd,
+		Offset:       4,
+		Margin:       8,
+		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
+		Style: nsgocore.Style{
+			Width:          nsgocore.Pt(32),
+			Height:         nsgocore.Pt(32),
+			CornerRadius:   8,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+		},
+		StyleFunc: func() nsgocore.Style {
+			if liquidGlassEnabled(cx, host, ws) {
+				return appui.GlassCapsuleStyle(cx, 8, true)
+			}
+			if open.Get() {
+				return nsgocore.Style{Background: colors.Pressed()}
+			}
+			return nsgocore.Style{
+				Background: nsgocore.Transparent,
+				Hover:      &nsgocore.Style{Background: colors.Hover()},
+			}
+		},
+		PopupStyle: nsgocore.Style{
+			Width:        nsgocore.Pt(180),
+			Padding:      nsgocore.All(6),
+			CornerRadius: 10,
+			BorderWidth:  1,
+			Gap:          2,
+		},
+		PopupStyleFunc: func() nsgocore.Style {
+			if liquidGlassEnabled(cx, host, ws) {
+				return appui.GlassPopoverStyle(cx, 12)
+			}
+			return ui.FinOf(cx).Menu().Over(nsgocore.Style{
+				BorderColor: colors.Border(),
+				Color:       colors.Text(),
+			})
+		},
+		Trigger: trigger,
+		Children: []nsgocore.Node{
+			modeRow("justified", tr.T("contextMenu.layoutJustified")),
+			modeRow("grid", tr.T("contextMenu.layoutGrid")),
+			modeRow("list", tr.T("contextMenu.layoutList")),
+			appui.HairlineDivider(cx, nsgocore.Symmetric(4, 4)),
+			toggleRow,
+		},
+	}
+}
+
+func (desktopLayout) RenderGalleryHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+	return nsgocore.View{
+		Style: nsgocore.Style{
+			Direction:  nsgocore.Row,
+			AlignItems: nsgocore.AlignCenter,
+			Gap:        6,
+		},
+		Children: []nsgocore.Node{
+			renderGalleryHeaderActions(ws, tr),
+			renderDesktopLayoutDropdown(cx, host, ws, tr),
+		},
+	}
 }
 
 func (desktopLayout) ShowFilterBar(_ *Workspace) bool {

@@ -294,6 +294,8 @@
     "sourceUrl": "Source URL",
     "tagName": "Tag name",
     "tags": "Tags",
+    "tabDetails": "Details",
+    "tabPages": "Pages",
     "title": "Inspector"
   },
   "multiInspector": {
@@ -1272,7 +1274,8 @@
     "moveDown": "Move Later",
     "moveToTop": "Move to First (Set as Cover)",
     "moveToBottom": "Move to Last",
-    "orderUpdated": "Page order updated"
+    "orderUpdated": "Page order updated",
+    "dropToAddPages": "Drop images or click to add pages"
   },
   "dropZone": {
     "idle": "Drop to Library",

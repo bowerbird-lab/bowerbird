@@ -246,58 +246,29 @@ func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
 		t.Fatal("expected standalone header-import-btn to be removed")
 	}
 
-	zoomBar := app.Find("id:header-zoom")
-	if zoomBar.Component != "" {
-		t.Fatalf("header-zoom Component = %q, want the custom drag bar", zoomBar.Component)
-	}
-	app.Find("id:header-zoom-indicator")
-
-	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleNative }) })
-	app.Settle()
-	zoomSlider := app.FindMounted("id:header-zoom")
-	if zoomSlider.Component != appui.NativeSliderComponent {
-		t.Fatalf("header-zoom Component = %q, want %q", zoomSlider.Component, appui.NativeSliderComponent)
-	}
-	if zoomSlider.NativeProps["min"] != minGalleryRowHeight || zoomSlider.NativeProps["max"] != maxGalleryRowHeight {
-		t.Fatalf("header-zoom bounds props = %+v, want min=%v max=%v", zoomSlider.NativeProps, minGalleryRowHeight, maxGalleryRowHeight)
-	}
-	if zoomSlider.NativeProps["value"] != defaultRowHeight {
-		t.Fatalf("header-zoom initial value = %v, want %v", zoomSlider.NativeProps["value"], defaultRowHeight)
-	}
-	app.Emit("id:header-zoom", "change", 260.0)
-	if got := ws.prefs.Get().RowHeight; got != 260.0 {
-		t.Fatalf("RowHeight after native slider change = %v, want 260", got)
-	}
-	app.Emit("id:header-zoom", "change", defaultRowHeight)
-	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleDefault }) })
-	app.Settle()
-	if bar := app.Find("id:header-zoom"); bar.Component != "" {
-		t.Fatalf("header-zoom Component after switching back = %q, want the custom drag bar", bar.Component)
-	}
-
-	if matches := app.Query("id:header-layout-switcher"); len(matches) != 0 {
-		t.Fatalf("expected header-layout-switcher to be removed, got %d", len(matches))
+	if app.Exists("id:header-zoom") {
+		t.Fatal("expected header-zoom slider to be removed from desktop topbar")
 	}
 	if matches := app.Query("id:header-refresh-btn"); len(matches) != 0 {
 		t.Fatalf("expected header-refresh-btn to be removed, got %d", len(matches))
 	}
 
-	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "grid" }) })
-	app.Settle()
+	app.Press("id:header-layout-btn")
+	app.Press("id:layout-mode-grid")
 	if got := ws.prefs.Get().LayoutMode; got != "grid" {
 		t.Fatalf("layout mode = %q, want grid", got)
 	}
 	if persisted := LoadPrefs(dataDir); persisted.LayoutMode != "grid" {
 		t.Fatalf("persisted layout mode = %q, want grid", persisted.LayoutMode)
 	}
-	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "list" }) })
-	app.Settle()
+	app.Press("id:header-layout-btn")
+	app.Press("id:layout-mode-list")
 	if got := ws.prefs.Get().LayoutMode; got != "list" {
 		t.Fatalf("layout mode = %q, want list", got)
 	}
 	app.Find("id:gallery-item-" + sunsetID)
-	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "justified" }) })
-	app.Settle()
+	app.Press("id:header-layout-btn")
+	app.Press("id:layout-mode-justified")
 	if got := ws.prefs.Get().LayoutMode; got != "justified" {
 		t.Fatalf("layout mode = %q, want justified", got)
 	}
@@ -310,7 +281,8 @@ func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
 	app.Press("id:header-clear-search")
 	app.Find("id:gallery-item-" + mountainID)
 
-	app.Press("id:inspector-preview-btn")
+	app.Press("id:inspector-more-btn")
+	app.Press("id:inspector-more-preview")
 	app.Find("id:preview-overlay")
 	app.Press("id:preview-close")
 	if app.Exists("id:preview-overlay") {
@@ -357,6 +329,7 @@ func TestWorkspace_FiltersTagsHistoryFilmstripAndI18n(t *testing.T) {
 	if app.Exists("id:gallery-item-" + tallID) {
 		t.Fatalf("expected tall item %s filtered out under landscape orientation", tallID)
 	}
+	app.Press("id:filter-manage-btn")
 	app.Press("id:filter-reset")
 	app.Find("id:gallery-item-" + tallID)
 
@@ -710,8 +683,8 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 		t.Fatalf("expected unselected thumbnail ring borderless & transparent, got width=%v color=%v", otherRing.Style.BorderWidth, otherRing.Style.BorderColor)
 	}
 	labelPill := app.Find("id:gallery-label-" + pngID)
-	if labelPill.Style.Background == 0 || labelPill.Style.Background == nsgocore.Transparent {
-		t.Fatal("expected selected filename pill to have accent background fill")
+	if labelPill.Style.Background != nsgocore.Transparent {
+		t.Fatalf("expected selected filename pill background Transparent, got %v", labelPill.Style.Background)
 	}
 	otherLabel := app.Find("id:gallery-label-" + mdID)
 	if otherLabel.Style.Background != nsgocore.Transparent {
@@ -733,8 +706,8 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 		t.Fatalf("expected unselected list thumbnail ring borderless & transparent, got width=%v color=%v", otherListRing.Style.BorderWidth, otherListRing.Style.BorderColor)
 	}
 	listLabel := app.Find("id:gallery-label-" + pngID)
-	if listLabel.Style.Background == 0 || listLabel.Style.Background == nsgocore.Transparent {
-		t.Fatal("expected selected list filename pill to have background fill")
+	if listLabel.Style.Background != nsgocore.Transparent {
+		t.Fatalf("expected selected list filename pill background Transparent, got %v", listLabel.Style.Background)
 	}
 
 	ws.OpenPreview(pngID)
@@ -1664,6 +1637,7 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 		t.Fatalf("after wrap Up: CurrentPreviewItem().ID = %q, want %q", got, threeID)
 	}
 
+	app.Press("id:inspector-tab-pages")
 	app.Press("id:inspector-variant-primary")
 	if got := ws.CurrentPreviewItem().ID; got != coverID {
 		t.Fatalf("after Inspector click: CurrentPreviewItem().ID = %q, want %q", got, coverID)

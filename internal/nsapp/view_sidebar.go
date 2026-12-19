@@ -21,13 +21,156 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
+func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
+	if host != nil && host.IsMobile() {
+		return nil
+	}
 	return []nsgocore.Node{
 		langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+			colors := ui.ColorsOf(cx)
+			railBtn := func(testID, label string, icon func() *nsgocore.SVG, active func() bool, onPress func()) nsgocore.Node {
+				return nsgocore.View{
+					TestID: testID,
+					Label:  label,
+					Role:   nsgocore.RoleButton,
+					OnPress: func(nsgocore.PressEvent) {
+						if onPress != nil {
+							onPress()
+						}
+					},
+					Style: nsgocore.Style{
+						Width:          nsgocore.Pt(32),
+						Height:         nsgocore.Pt(32),
+						CornerRadius:   8,
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifyCenter,
+						BorderWidth:    1,
+					},
+					StyleFunc: func() nsgocore.Style {
+						if active != nil && active() {
+							return nsgocore.Style{
+								Background:  colors.Surface(),
+								BorderColor: colors.Border(),
+							}
+						}
+						return nsgocore.Style{
+							Background:  nsgocore.Transparent,
+							BorderColor: nsgocore.Transparent,
+							Hover:       &nsgocore.Style{Background: colors.Hover()},
+						}
+					},
+					Children: []nsgocore.Node{
+						ui.Icon(icon, 16, func() nsgocore.Color {
+							if active != nil && active() {
+								return colors.Text()
+							}
+							return colors.Muted()
+						}),
+					},
+				}
+			}
+
+			return nsgocore.View{
+				Style: nsgocore.Style{
+					Width:      nsgocore.Pct(100),
+					Height:     nsgocore.Pct(100),
+					AlignItems: nsgocore.AlignCenter,
+				},
+				Children: []nsgocore.Node{
+					nsgocore.View{
+						Style: nsgocore.Style{
+							Width:          nsgocore.Pct(100),
+							Height:         nsgocore.Pt(appui.PanelHeaderHeight - 1),
+							FlexShrink:     nsgocore.NoShrink,
+							AlignItems:     nsgocore.AlignCenter,
+							JustifyContent: nsgocore.JustifyCenter,
+						},
+						Children: []nsgocore.Node{
+							renderLibrarySwitcher(cx, host, ws, tr, true),
+						},
+					},
+					nsgocore.View{
+						Style: nsgocore.Style{
+							Width:      nsgocore.Pt(24),
+							Height:     nsgocore.Pt(1),
+							FlexShrink: nsgocore.NoShrink,
+						},
+						StyleFunc: ui.Filled(colors.Border),
+					},
+					nsgocore.View{
+						Style: nsgocore.Style{
+							FlexGrow:   1,
+							Width:      nsgocore.Pct(100),
+							AlignItems: nsgocore.AlignCenter,
+							Padding:    nsgocore.Edges{Top: 8},
+							Gap:        6,
+						},
+						Children: []nsgocore.Node{
+							railBtn("rail-nav-library", tr.T("sidebar.allItems"), icons.LayoutGrid, func() bool {
+								return ws.nav.Get() != NavTags && ws.nav.Get() != NavRecent && ws.nav.Get() != NavTrash
+							}, func() { ws.Navigate(NavAll, "") }),
+							railBtn("rail-nav-tags", tr.T("sidebar.tags"), icons.Tag, func() bool {
+								return ws.nav.Get() == NavTags
+							}, func() { ws.Navigate(NavTags, "") }),
+							railBtn("rail-nav-recent", tr.T("sidebar.recent"), icons.Clock, func() bool {
+								return ws.nav.Get() == NavRecent
+							}, func() { ws.Navigate(NavRecent, "") }),
+							railBtn("rail-nav-trash", tr.T("sidebar.trash"), icons.Trash, func() bool {
+								return ws.nav.Get() == NavTrash
+							}, func() { ws.Navigate(NavTrash, "") }),
+							nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}},
+							appui.GhostIconButton("sidebar-logs-btn", icons.Terminal, tr.T("appMenu.logs"), 32, func() { _ = ws.svc.OpenLogsWindow() }),
+							appui.GhostIconButton("sidebar-settings-btn", icons.Settings, tr.T("appMenu.settings"), 32, func() { _ = ws.svc.OpenSettingsWindow() }),
+						},
+					},
+				},
+			}
+		}),
+	}
+}
+
+func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
+	isMobile := host != nil && host.IsMobile()
+	return []nsgocore.Node{
+		langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+			colors := ui.ColorsOf(cx)
+			var topNode nsgocore.Node
+			if isMobile {
+				topNode = renderLibrarySwitcher(cx, host, ws, tr, false)
+			} else {
+				topNode = nsgocore.View{
+					TestID: "sidebar-lib-header",
+					Style: nsgocore.Style{
+						Direction:      nsgocore.Row,
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifySpaceBetween,
+						Height:         nsgocore.Pt(appui.PanelHeaderHeight),
+						Padding:        nsgocore.Symmetric(0, 12),
+						FlexShrink:     nsgocore.NoShrink,
+						Borders:        nsgocore.Edges{Bottom: 1},
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Bottom: colors.Border()}}
+					},
+					Children: []nsgocore.Node{
+						nsgocore.Text{
+							ContentFunc: func() string {
+								if lib := ws.library.Get(); lib != nil && lib.Name != "" {
+									return lib.Name
+								}
+								return tr.T("sidebar.noLibrary")
+							},
+							MaxLines:  1,
+							Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+							StyleFunc: ui.Colored(colors.Text),
+						},
+					},
+				}
+			}
 			return nsgocore.View{
 				Style: ui.FillRest,
 				Children: []nsgocore.Node{
-					renderLibrarySwitcher(cx, host, ws, tr),
+					topNode,
 					ui.ScrollView{
 						TestID: "sidebar-scroll",
 						Style:  ui.FillRest,
@@ -117,12 +260,12 @@ func renderLibraryAvatar(cx *nsgocore.Scope, lib *core.LibraryInfo, size nsgocor
 		},
 		StyleFunc: ui.Filled(colors.Inset),
 		Children: []nsgocore.Node{
-			ui.Icon(libraryIconSVG(lib), size*0.54, colors.Accent),
+			ui.Icon(libraryIconSVG(lib), size*0.54, colors.Text),
 		},
 	}
 }
 
-func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, compact bool) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	open := nsgocore.NewSignal(cx, false)
 	searchSig := nsgocore.NewSignal(cx, "")
@@ -149,6 +292,9 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 
 	triggerFace := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		activeLib := ws.library.Get()
+		if compact {
+			return renderLibraryAvatar(cx, activeLib, 30)
+		}
 		name := tr.T("sidebar.noLibrary")
 		if activeLib != nil && activeLib.Name != "" {
 			name = activeLib.Name
@@ -189,15 +335,38 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		return applogic.FilterLibraryRefs(all, activeIDOf(), searchSig.Get())
 	}
 
+	wrapStyle := nsgocore.Style{Padding: nsgocore.Edges{Top: 6, Left: 8, Right: 8, Bottom: 4}}
+	popStyle := nsgocore.Style{
+		Width:          nsgocore.Pct(100),
+		Height:         nsgocore.Pt(38),
+		Padding:        nsgocore.Symmetric(0, 8),
+		CornerRadius:   8,
+		Direction:      nsgocore.Row,
+		AlignItems:     nsgocore.AlignCenter,
+		JustifyContent: nsgocore.JustifySpaceBetween,
+	}
+	placement := nsgocore.PlaceBottom
+	if compact {
+		wrapStyle = nsgocore.Style{AlignItems: nsgocore.AlignCenter}
+		popStyle = nsgocore.Style{
+			Width:          nsgocore.Pt(32),
+			Height:         nsgocore.Pt(32),
+			CornerRadius:   8,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+		}
+		placement = nsgocore.PlaceRight
+	}
+
 	return nsgocore.View{
-		Style: nsgocore.Style{Padding: nsgocore.Edges{Top: 6, Left: 8, Right: 8, Bottom: 4}},
+		Style: wrapStyle,
 		Children: []nsgocore.Node{
 			base.Popover{
 				TestID:    "sidebar-library-switcher",
 				Open:      open.Get,
-				Placement: nsgocore.PlaceBottom,
+				Placement: placement,
 				Align:     nsgocore.AlignStart,
-				Offset:    4,
+				Offset:    6,
 				Margin:    8,
 				OnOpenChange: func(v bool, _ base.Reason) {
 					open.Set(v)
@@ -206,15 +375,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 						resetDrag()
 					}
 				},
-				Style: nsgocore.Style{
-					Width:          nsgocore.Pct(100),
-					Height:         nsgocore.Pt(38),
-					Padding:        nsgocore.Symmetric(0, 8),
-					CornerRadius:   8,
-					Direction:      nsgocore.Row,
-					AlignItems:     nsgocore.AlignCenter,
-					JustifyContent: nsgocore.JustifySpaceBetween,
-				},
+				Style: popStyle,
 				StyleFunc: func() nsgocore.Style {
 					if liquidGlassEnabled(cx, host, ws) {
 						st := appui.GlassCapsuleStyle(cx, 10, true)
@@ -316,15 +477,9 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 										FlexGrow:   1,
 									},
 									StyleFunc: func() nsgocore.Style {
-										if isActive {
-											return nsgocore.Style{Color: colors.Accent()}
-										}
 										return nsgocore.Style{Color: colors.Text()}
 									},
 								},
-							}
-							if isActive {
-								rowChildren = append(rowChildren, ui.Icon(icons.Check, 13, colors.Accent))
 							}
 
 							rowNode := nsgocore.View{
@@ -476,11 +631,20 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 						if listH > 260 {
 							listH = 260
 						}
-						return ui.ScrollView{
-							Style:        nsgocore.Style{Height: nsgocore.Pt(nsgocore.Points(listH))},
-							ContentStyle: nsgocore.Style{Gap: libRowGap},
-							Children:     rows,
+						children := []nsgocore.Node{
+							ui.ScrollView{
+								Style:        nsgocore.Style{Height: nsgocore.Pt(nsgocore.Points(listH))},
+								ContentStyle: nsgocore.Style{Gap: libRowGap},
+								Children:     rows,
+							},
 						}
+						if canReorder {
+							children = append(children, nsgocore.View{
+								Style:    nsgocore.Style{Padding: nsgocore.Symmetric(2, 6)},
+								Children: []nsgocore.Node{ui.Text(tr.T("sidebar.dragToReorder"), 10.5, ui.Regular, colors.Faint)},
+							})
+						}
+						return nsgocore.View{Style: nsgocore.Style{Gap: 2}, Children: children}
 					}),
 					appui.HairlineDivider(cx, nsgocore.Symmetric(2, 4)),
 					actionRow("switcher-create-new", tr.T("sidebar.createLibrary.action"), icons.FolderPlus, func() {

@@ -420,7 +420,7 @@ func renderVariantSortControls(
 					Style: nsgocore.Style{Width: nsgocore.Pt(14), AlignItems: nsgocore.AlignCenter},
 					Children: func() []nsgocore.Node {
 						if active {
-							return []nsgocore.Node{ui.Icon(icons.Check, 12, colors.Accent)}
+							return []nsgocore.Node{ui.Icon(icons.Check, 12, colors.Text)}
 						}
 						return nil
 					}(),
