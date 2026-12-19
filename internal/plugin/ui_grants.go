@@ -7,7 +7,6 @@ import (
 	"sort"
 )
 
-// grantFingerprint binds user consent to the currently declared scope.
 func grantFingerprint(m Manifest, capability string) string {
 	var scope []string
 	switch capability {
@@ -32,8 +31,6 @@ func grantFingerprint(m Manifest, capability string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// HasUIGrant reports whether the user has granted capability to the plugin,
-// regardless of whether the plugin is currently enabled.
 func (h *Host) HasUIGrant(id, capability string) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

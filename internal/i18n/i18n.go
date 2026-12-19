@@ -1,6 +1,3 @@
-// Package i18n carries the native UI's translations. The dictionaries are the
-// same JSON files the former React frontend used, so keys and copy stay in
-// step while the web layer is removed.
 package i18n
 
 import (
@@ -18,22 +15,18 @@ var enJSON []byte
 //go:embed zh.json
 var zhJSON []byte
 
-// Bundle is a loaded set of translations.
 type Bundle struct {
 	mu   sync.RWMutex
 	lang string
 	data map[string]any
 }
 
-// New returns a bundle for the given language preference ("system", "en",
-// "zh", "zh-CN"). An unknown preference falls back to en.
 func New(language string) *Bundle {
 	b := &Bundle{}
 	b.SetLanguage(language)
 	return b
 }
 
-// SetLanguage replaces the active dictionary.
 func (b *Bundle) SetLanguage(language string) {
 	lang := Resolve(language)
 	var raw []byte
@@ -51,14 +44,12 @@ func (b *Bundle) SetLanguage(language string) {
 	b.mu.Unlock()
 }
 
-// Language returns the resolved language code.
 func (b *Bundle) Language() string {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.lang
 }
 
-// Resolve maps a stored preference to a concrete language.
 func Resolve(language string) string {
 	switch strings.ToLower(strings.TrimSpace(language)) {
 	case "zh", "zh-cn", "zh-hans", "zh-hant", "zh-tw":
@@ -72,9 +63,6 @@ func Resolve(language string) string {
 	}
 }
 
-// systemLanguage follows the desktop's UI language. Environment variables come
-// first (they are what a terminal launch sets and what tests can override),
-// then the platform lookup for apps started from the Finder or Explorer.
 func systemLanguage() string {
 	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		if lang := matchLanguage(os.Getenv(key)); lang != "" {
@@ -87,9 +75,6 @@ func systemLanguage() string {
 	return "en"
 }
 
-// matchLanguage maps a locale tag such as "zh_CN.UTF-8" or "en-US" to a
-// dictionary. Empty means "not a language we ship", which keeps the caller
-// falling through to the next source instead of always resolving to English.
 func matchLanguage(tag string) string {
 	tag = strings.ToLower(strings.TrimSpace(tag))
 	switch {
@@ -102,13 +87,10 @@ func matchLanguage(tag string) string {
 	}
 }
 
-// T translates key. A missing key is returned unchanged, which keeps layout
-// and diagnostics readable when a new string has not been translated yet.
 func (b *Bundle) T(key string) string {
 	return b.Tf(key, nil)
 }
 
-// Tf translates key and substitutes {{name}} placeholders.
 func (b *Bundle) Tf(key string, args map[string]any) string {
 	b.mu.RLock()
 	value := lookup(b.data, key)

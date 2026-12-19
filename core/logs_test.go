@@ -61,7 +61,6 @@ func TestComplexFolderHierarchyAndInPlaceCacheUpdates(t *testing.T) {
 		t.Fatalf("CreateLibrary failed: %v", err)
 	}
 
-	// Build a multi-level folder tree (50 folders)
 	var folderIDs []string
 	parentID := ""
 	for i := range 50 {
@@ -77,20 +76,17 @@ func TestComplexFolderHierarchyAndInPlaceCacheUpdates(t *testing.T) {
 		}
 	}
 
-	// Import test asset via base64 (1x1 transparent PNG)
 	b64PNG := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 	item, err := mgr.ImportFromBase64("sample.png", b64PNG)
 	if err != nil || item == nil {
 		t.Fatalf("ImportFromBase64 failed: %v", err)
 	}
 
-	// Ensure cache is loaded
 	items, err := mgr.GetItems("", "desc")
 	if err != nil || len(items) != 1 {
 		t.Fatalf("GetItems failed: len=%d err=%v", len(items), err)
 	}
 
-	// Mutate folders in-place without invalidating cache
 	targetFolder := folderIDs[len(folderIDs)-1]
 	if err := mgr.AddItemToFolder(item.ID, targetFolder); err != nil {
 		t.Fatalf("AddItemToFolder failed: %v", err)
@@ -104,13 +100,11 @@ func TestComplexFolderHierarchyAndInPlaceCacheUpdates(t *testing.T) {
 		t.Fatalf("expected item folders [%s], got %v", targetFolder, itemsAfterAdd[0].Folders)
 	}
 
-	// Verify GetFolders tree assembly and item counts
 	tree, err := mgr.GetFolders()
 	if err != nil || len(tree) == 0 {
 		t.Fatalf("GetFolders failed: len=%d err=%v", len(tree), err)
 	}
 
-	// Move item to another folder and verify in-place cache update
 	secondFolder := folderIDs[0]
 	if err := mgr.MoveItemToFolder(item.ID, targetFolder, secondFolder); err != nil {
 		t.Fatalf("MoveItemToFolder failed: %v", err)
@@ -120,7 +114,6 @@ func TestComplexFolderHierarchyAndInPlaceCacheUpdates(t *testing.T) {
 		t.Fatalf("expected item moved to %s, got %v", secondFolder, itemsAfterMove[0].Folders)
 	}
 
-	// Move to trash and restore, checking in-place cache transitions
 	if err := mgr.MoveToTrash(item.ID); err != nil {
 		t.Fatalf("MoveToTrash failed: %v", err)
 	}
@@ -187,13 +180,11 @@ func TestUpdateItemDetailsAndNoteSearch(t *testing.T) {
 		t.Fatalf("expected positive updatedAt timestamp, got %d", updated.UpdatedAt)
 	}
 
-	// Verify search by note keyword
 	matchedByNote, err := mgr.GetItems("cyberpunk neon", "desc")
 	if err != nil || len(matchedByNote) != 1 {
 		t.Fatalf("expected 1 match searching by note keyword, got %d (err=%v)", len(matchedByNote), err)
 	}
 
-	// Verify search by prompt keyword
 	matchedByPrompt, err := mgr.GetItems("rain reflections", "desc")
 	if err != nil || len(matchedByPrompt) != 1 {
 		t.Fatalf("expected 1 match searching by prompt keyword, got %d (err=%v)", len(matchedByPrompt), err)

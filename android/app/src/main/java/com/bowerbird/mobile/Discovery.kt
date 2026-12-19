@@ -17,10 +17,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/**
- * Combines mDNS (_bowerbird._tcp) with parallel /24 HTTP subnet probing across
- * all active IPv4 interfaces (including Wi-Fi and virtual LAN / VPN tunnels).
- */
 class Discovery(context: Context) {
     private val nsd = context.getSystemService(Context.CAMERA_SERVICE.let { Context.NSD_SERVICE }) as NsdManager
     private val main = Handler(Looper.getMainLooper())
@@ -35,7 +31,6 @@ class Discovery(context: Context) {
         val foundMdns = LinkedHashMap<String, NsdServiceInfo>()
         val merged = ConcurrentHashMap<String, Map<String, Any?>>()
 
-        // 1. Parallel subnet scan across all active IPv4 interfaces (Wi-Fi + VPN/TUN virtual LANs)
         val scanThread = Thread {
             val subnets = activeIPv4Subnets()
             if (subnets.isNotEmpty() && gen == generation) {
@@ -72,7 +67,6 @@ class Discovery(context: Context) {
                         merged["$h:$p"] = svc
                     }
                 }
-                // Wait briefly for subnet probe thread if still finishing
                 runCatching { scanThread.join(400) }
                 if (gen != generation) return@resolveAll
                 activeReply = null
@@ -97,14 +91,12 @@ class Discovery(context: Context) {
             }
             override fun onDiscoveryStopped(serviceType: String) {}
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                // Even if mDNS fails (e.g. on VPN-only networks), let subnet probing finish!
             }
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
         }
         try {
             nsd.discoverServices("_bowerbird._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
         } catch (_: Exception) {
-            // Fall through to subnet probing result
         }
         main.postDelayed(finish, 2600)
     }

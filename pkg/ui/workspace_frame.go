@@ -8,9 +8,6 @@ import (
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 )
 
-// SidebarChrome returns the sidebar/window chrome background colour: transparent
-// while a window material shows through it, or the theme's "sidebar" colour
-// when opaque.
 func SidebarChrome(cx *nsgocore.Scope) nsgocore.Color {
 	if desktop.ShowsMaterial(cx) {
 		return 0
@@ -18,24 +15,16 @@ func SidebarChrome(cx *nsgocore.Scope) nsgocore.Color {
 	return sharedtheme.RoleColor(cx, "sidebar")
 }
 
-// PanelSlideDuration matches ui.SidebarShell's sidebarSlide transition duration.
 const PanelSlideDuration = 220 * time.Millisecond
 
-// ShellLayout selects the desktop window chrome and container framing mode.
 type ShellLayout string
 
 const (
-	// ShellLayoutPlain renders flat edge-to-edge panes separated by hairlines.
-	ShellLayoutPlain ShellLayout = "plain"
-	// ShellLayoutInset embeds the main content in a rounded inset card on the chrome.
-	ShellLayoutInset ShellLayout = "inset"
-	// ShellLayoutFramed wraps all panes inside a single unified rounded sheet
-	// surrounded by an outer chrome bar and slim rail frame.
+	ShellLayoutPlain  ShellLayout = "plain"
+	ShellLayoutInset  ShellLayout = "inset"
 	ShellLayoutFramed ShellLayout = "framed"
 )
 
-// ResolveShellLayout returns specLayout if non-empty, otherwise falls back to
-// insetUI for backward compatibility.
 func ResolveShellLayout(layout ShellLayout, insetUI bool) ShellLayout {
 	switch layout {
 	case ShellLayoutPlain, ShellLayoutInset, ShellLayoutFramed:
@@ -48,7 +37,6 @@ func ResolveShellLayout(layout ShellLayout, insetUI bool) ShellLayout {
 	}
 }
 
-// FrameSpec configures the main three-pane desktop/mobile workspace shell.
 type FrameSpec struct {
 	TestID               string
 	InsetUI              bool
@@ -78,8 +66,6 @@ type FrameSpec struct {
 	ReducedMotion        func() bool
 }
 
-// WorkspaceFrame builds the main workspace shell, loading the dedicated mobile
-// swipe-drawer shell on mobile and the three-pane shell on desktop.
 func WorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
 	if spec.IsMobile {
 		return renderMobileWorkspaceFrame(cx, spec)
@@ -87,9 +73,6 @@ func WorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
 	return renderDesktopWorkspaceFrame(cx, spec)
 }
 
-// slideReveal animates a 0..1 reveal factor and visibility signal for sliding
-// panels, matching ui.SidebarShell's slideFrames behavior while respecting app
-// and system motion preferences.
 func slideReveal(cx *nsgocore.Scope, open func() bool, motion func() MotionMode, reducedMotion func() bool) (*nsgocore.Signal[bool], func() nsgocore.Points) {
 	was := nsgocore.Untracked(cx, open)
 	shown := nsgocore.NewSignal(cx, was)

@@ -15,8 +15,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// SetupView renders the first-run / no-library welcome screen allowing creation
-// or opening of a Bowerbird library.
 func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
@@ -113,8 +111,6 @@ func updateSettingsPrefs(host *Host, ws *Workspace, fn func(*Prefs)) {
 	}
 }
 
-// SettingsView builds the multi-category Settings window using ui.Settings and
-// includes an interactive keyboard shortcut recorder dialog.
 func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		bindHostTheme(cx, host)
@@ -839,7 +835,6 @@ func shortcutLabel(tr *i18n.Bundle, id string) string {
 	return id
 }
 
-// LogsView displays a live-updating, searchable, virtualized diagnostic log list.
 func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		bindHostTheme(cx, host)
@@ -1005,7 +1000,6 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 	}
 }
 
-// AboutView renders a concise About Bowerbird dialog window.
 func AboutView(host *Host) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		bindHostTheme(cx, host)

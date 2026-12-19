@@ -12,12 +12,10 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// IsRemote reports whether the workspace is currently browsing a paired remote peer.
 func (w *Workspace) IsRemote() bool {
 	return w != nil && w.remoteClient != nil
 }
 
-// RemotePeer returns the active remote peer record when connected to a peer, or nil.
 func (w *Workspace) RemotePeer() *connect.PeerRecord {
 	if w == nil || w.remotePeer == nil {
 		return nil
@@ -26,8 +24,6 @@ func (w *Workspace) RemotePeer() *connect.PeerRecord {
 	return &cp
 }
 
-// ConnectRemotePeer switches the workspace to browse the given paired peer's library
-// and persists it as the active remembered device in PeerStore.
 func (w *Workspace) ConnectRemotePeer(rec connect.PeerRecord) {
 	if w == nil {
 		return
@@ -64,8 +60,6 @@ func (w *Workspace) activateRemotePeer(rec connect.PeerRecord) {
 	w.remotePeer = &cp
 }
 
-// restoreActiveRemotePeer restores the last active remote peer from PeerStore on
-// startup before RefreshAll runs, so previously connected devices stay connected.
 func (w *Workspace) restoreActiveRemotePeer() {
 	if w == nil || w.remoteClient != nil || w.host == nil || w.host.PeerStore() == nil {
 		return
@@ -83,8 +77,6 @@ func (w *Workspace) restoreActiveRemotePeer() {
 	}
 }
 
-// bumpPeerRev notifies views that depend on paired-peer state (the mobile
-// welcome screen) that it may have changed.
 func (w *Workspace) bumpPeerRev() {
 	if w == nil || w.peerRev == nil {
 		return
@@ -92,9 +84,6 @@ func (w *Workspace) bumpPeerRev() {
 	w.peerRev.Set(w.peerRev.Get() + 1)
 }
 
-// DismissWelcome leaves the mobile connect onboarding screen without pairing a
-// peer, so the workspace falls back to the local library. Safe to call before
-// Bind: the request is remembered and applied once the signal exists.
 func (w *Workspace) DismissWelcome() {
 	if w == nil {
 		return
@@ -106,8 +95,6 @@ func (w *Workspace) DismissWelcome() {
 	w.welcomeDismissed.Set(true)
 }
 
-// DisconnectRemotePeer clears any active remote peer session, resets the
-// persisted active peer selection, and reloads local state.
 func (w *Workspace) DisconnectRemotePeer() {
 	if w == nil {
 		return

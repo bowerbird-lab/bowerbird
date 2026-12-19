@@ -10,7 +10,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// NativeSliderComponent is the registered native component name for AppKit NSSlider on macOS.
 const NativeSliderComponent = "bowerbird/slider"
 
 const (
@@ -51,30 +50,18 @@ type SliderSpec struct {
 	Size     string
 	Style    nsgocore.Style
 
-	// UIStyle selects the platform/native slider (NSSlider on macOS, nsui.Slider
-	// elsewhere) when UIStyleNative is returned, or the custom drag bar otherwise.
-	UIStyle func() UIStyle
-	// MotionMode and ReducedMotion follow the app's motion settings.
+	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
-	// ShowValue renders the current value at the bar's trailing edge;
-	// FormatValue, when set, also turns the value on and formats it.
-	ShowValue    bool
-	FormatValue  func(float64) string
-	ShowLabel    *bool
-	LabelFunc    func() string
-	CornerRadius *nsgocore.Points
-	// SnapOnRelease keeps dragging continuous even when Step > 0, and snaps to
-	// the nearest Step once dragging stops (debounced by StepDebounce).
+	ShowValue     bool
+	FormatValue   func(float64) string
+	ShowLabel     *bool
+	LabelFunc     func() string
+	CornerRadius  *nsgocore.Points
 	SnapOnRelease bool
-	// StepDebounce delays snapping to Step after drag/change stops when
-	// SnapOnRelease is true (defaults to 180ms when <= 0).
-	StepDebounce time.Duration
+	StepDebounce  time.Duration
 }
 
-// Slider renders the custom drag bar by default, and switches to the
-// platform/native slider (NSSlider on macOS, nsui.Slider elsewhere) when
-// UIStyle returns UIStyleNative.
 func Slider(spec SliderSpec) nsgocore.Node {
 	isNative := func() bool {
 		return spec.UIStyle != nil && spec.UIStyle() == UIStyleNative
@@ -95,8 +82,6 @@ func Slider(spec SliderSpec) nsgocore.Node {
 	}
 }
 
-// stepSnapper defers snapping to Step until dragging/changes settle for
-// StepDebounce, keeping continuous motion while dragging.
 type stepSnapper struct {
 	cx       *nsgocore.Scope
 	spec     SliderSpec
@@ -273,9 +258,6 @@ func sliderStep(spec SliderSpec) float64 {
 	return spec.Step
 }
 
-// sliderThemeRadius matches the app's button corner radius: nsui.RadiusControl
-// on desktop (matching nsui.Button), and the theme's buttonRadius token on
-// mobile where themed button radii apply.
 func sliderThemeRadius(cx *nsgocore.Scope) nsgocore.Points {
 	if cx == nil {
 		return dragBarDefaultRadius
@@ -323,9 +305,6 @@ func sliderValueText(v float64, step float64) string {
 	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
 }
 
-// dragBarNode builds the custom scrubby drag bar directly on base.Slider so
-// pointer capture, drag tracking, step math, keyboard nudges and accessibility
-// are handled natively by NSGo without competing local/external state.
 func dragBarNode(cx *nsgocore.Scope, spec SliderSpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	dragging := nsgocore.NewSignal(cx, false)

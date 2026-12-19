@@ -22,8 +22,6 @@ func isRescanBookkeepingFile(name string) bool {
 	}
 }
 
-// inspectExistingThumbnail reads dimensions and color palette from an existing
-// image/thumbnail without overwriting any thumbnail file on disk.
 func inspectExistingThumbnail(assetPath, thumbPath, ext string) (int, int, string, []string, *ImageMeta) {
 	candidates := []string{assetPath, thumbPath}
 	if IsVideoExtension(ext) {
@@ -54,9 +52,6 @@ func inspectExistingThumbnail(assetPath, thumbPath, ext string) (int, int, strin
 	return 0, 0, "", []string{}, nil
 }
 
-// RescanLibrary scans the active library's items/ directory for asset folders
-// that exist on disk but are missing from SQLite, and inserts them into "All"
-// without modifying existing database records, folders, tags, or original files.
 func (m *LibraryManager) RescanLibrary() (int, error) {
 	m.mu.RLock()
 	active := m.activeLib

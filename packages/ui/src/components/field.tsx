@@ -5,16 +5,11 @@ import { Label } from "@workspace/ui/components/label"
 type FieldOrientation = "vertical" | "horizontal" | "responsive"
 
 export interface FieldProps extends React.ComponentProps<"div"> {
-  /** `horizontal` is the switch-row shape; `vertical` is a stacked form row. */
   orientation?: FieldOrientation
   invalid?: boolean
   disabled?: boolean
 }
 
-/**
- * One settings row. Keep the control inside `FieldControl`; labels and help
- * text go in `FieldLabel` / `FieldDescription` so both layouts stay aligned.
- */
 function Field({
   className,
   orientation = "vertical",
@@ -116,7 +111,6 @@ function FieldControl({
 }
 
 export interface FieldErrorProps extends React.ComponentProps<"p"> {
-  /** Renders nothing when there is no message, so rows stay compact. */
   children?: React.ReactNode
 }
 

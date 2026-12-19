@@ -24,7 +24,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// Nav scopes understood by Workspace.nav.
 const (
 	NavAll           = "all"
 	NavRecent        = "recent"
@@ -35,16 +34,12 @@ const (
 	NavFolder        = "folder"
 )
 
-// PreviewExtension is the native component extension seam reserved for future
-// nsgo/tsx plugin UI rendering inside Bowerbird's preview modal.
 type PreviewExtension interface {
 	ID() string
 	CanRender(item core.Item) bool
 	Render(cx *nsgocore.Scope, item core.Item) nsgocore.Node
 }
 
-// PreviewOverlayContext exposes the active preview item, controller, and
-// translator to registered preview header buttons and stage overlay layers.
 type PreviewOverlayContext struct {
 	Host       *Host
 	Workspace  *Workspace
@@ -54,8 +49,6 @@ type PreviewOverlayContext struct {
 	MediaKind  string
 }
 
-// PreviewOverlay registers an action/toggle button in the preview header
-// toolbar paired with a sibling overlay layer inside preview.Spec.OverlayLayers.
 type PreviewOverlay interface {
 	ID() string
 	Visible(ctx PreviewOverlayContext) bool
@@ -63,8 +56,6 @@ type PreviewOverlay interface {
 	OverlayLayer(cx *nsgocore.Scope, ctx PreviewOverlayContext, vp func() preview.ViewportState) nsgocore.Node
 }
 
-// Workspace holds the reactive UI state, lazy page cache, history stack,
-// thumbnail backfill scheduler, and core.Service coordinator for one window.
 type Workspace struct {
 	host *Host
 	svc  *core.Service
@@ -76,14 +67,14 @@ type Workspace struct {
 	overlays   []PreviewOverlay
 	ingestMW   []ingest.Middleware
 
-	scope      *nsgocore.Scope
+	scope       *nsgocore.Scope
 	searchRef   *nsgocore.Ref
 	toaster     *ui.Toaster
 	contextMenu *appui.ContextMenuController
-	pageCache  *applogic.PageCache
-	history    *applogic.HistoryStack
-	folderIdx  *applogic.FolderIndex
-	thumbQueue *applogic.ThumbBackfillQueue
+	pageCache   *applogic.PageCache
+	history     *applogic.HistoryStack
+	folderIdx   *applogic.FolderIndex
+	thumbQueue  *applogic.ThumbBackfillQueue
 
 	loadCancel context.CancelFunc
 	loadSeq    int64
@@ -93,15 +84,15 @@ type Workspace struct {
 	mobileSidebarOpen   *nsgocore.Signal[bool]
 	mobileInspectorOpen *nsgocore.Signal[bool]
 	mobileFiltersOpen   *nsgocore.Signal[bool]
-	rowHeight          *nsgocore.Signal[float64]
-	rowHeightSaveTimer *time.Timer
-	zoomAnimate        bool
-	nav                *nsgocore.Signal[string]
-	folderID           *nsgocore.Signal[string]
-	searchQuery        *nsgocore.Signal[string]
-	sortOrder          *nsgocore.Signal[string]
-	filters            *nsgocore.Signal[applogic.Filters]
-	expandedVariants   *nsgocore.Signal[map[string]bool]
+	rowHeight           *nsgocore.Signal[float64]
+	rowHeightSaveTimer  *time.Timer
+	zoomAnimate         bool
+	nav                 *nsgocore.Signal[string]
+	folderID            *nsgocore.Signal[string]
+	searchQuery         *nsgocore.Signal[string]
+	sortOrder           *nsgocore.Signal[string]
+	filters             *nsgocore.Signal[applogic.Filters]
+	expandedVariants    *nsgocore.Signal[map[string]bool]
 
 	library        *nsgocore.Signal[*core.LibraryInfo]
 	remoteClient   *connect.Client
@@ -165,8 +156,6 @@ type Workspace struct {
 	dragPreviewCache *drag.PreviewCache
 }
 
-// NewWorkspace constructs a Workspace bound to host and svc. Signals are
-// lazily created when Bind(cx) runs during the first render pass.
 func NewWorkspace(host *Host, svc *core.Service) *Workspace {
 	syncMode := host == nil || host.syncLoad
 	return &Workspace{
@@ -181,7 +170,6 @@ func NewWorkspace(host *Host, svc *core.Service) *Workspace {
 	}
 }
 
-// RegisterPreviewOverlay registers a preview header button and stage overlay layer.
 func (w *Workspace) RegisterPreviewOverlay(ov PreviewOverlay) {
 	if w == nil || ov == nil {
 		return
@@ -198,7 +186,6 @@ func (w *Workspace) RegisterPreviewOverlay(ov PreviewOverlay) {
 	w.mu.Unlock()
 }
 
-// PreviewOverlays returns a snapshot of registered preview overlays.
 func (w *Workspace) PreviewOverlays() []PreviewOverlay {
 	if w == nil {
 		return nil
@@ -208,7 +195,6 @@ func (w *Workspace) PreviewOverlays() []PreviewOverlay {
 	return slices.Clone(w.overlays)
 }
 
-// RegisterPreviewExtension registers a native preview renderer extension.
 func (w *Workspace) RegisterPreviewExtension(ext PreviewExtension) {
 	if ext == nil {
 		return
@@ -218,14 +204,12 @@ func (w *Workspace) RegisterPreviewExtension(ext PreviewExtension) {
 	w.mu.Unlock()
 }
 
-// PreviewExtensions returns a snapshot of registered preview extensions.
 func (w *Workspace) PreviewExtensions() []PreviewExtension {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return slices.Clone(w.extensions)
 }
 
-// FolderIndex returns the cached hierarchical folder lookup index.
 func (w *Workspace) FolderIndex() *applogic.FolderIndex {
 	if w.folderIdx == nil {
 		return applogic.NewFolderIndex(nil)
@@ -233,7 +217,6 @@ func (w *Workspace) FolderIndex() *applogic.FolderIndex {
 	return w.folderIdx
 }
 
-// Bind initializes workspace signals on cx and performs the initial load.
 func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.mu.Lock()
 	if w.bound {
@@ -376,7 +359,6 @@ func (w *Workspace) postUI(fn func()) {
 	w.host.Post(fn)
 }
 
-// UIStyle returns the unified component UI style configured in appearance preferences.
 func (w *Workspace) UIStyle() appui.UIStyle {
 	if w != nil && w.prefs != nil && w.prefs.Get().UIStyleMode == UIStyleNative {
 		return appui.UIStyleNative
@@ -384,7 +366,6 @@ func (w *Workspace) UIStyle() appui.UIStyle {
 	return appui.UIStyleDefault
 }
 
-// MotionMode returns the appearance motion preference (default/enabled/reduced).
 func (w *Workspace) MotionMode() appui.MotionMode {
 	if w == nil || w.prefs == nil {
 		return appui.MotionDefault
@@ -392,13 +373,10 @@ func (w *Workspace) MotionMode() appui.MotionMode {
 	return appui.MotionMode(w.prefs.Get().MotionMode)
 }
 
-// ReducedMotion reports whether appearance preferences explicitly request reduced motion.
 func (w *Workspace) ReducedMotion() bool {
 	return w.MotionMode() == appui.MotionReduced
 }
 
-// PopupMenu presents a context menu owned by Workspace's persistent scope
-// using the configured unified UIStyle (default custom NSGo menu or platform native menu).
 func (w *Workspace) PopupMenu(items []desktop.MenuItem, at nsgocore.Point) {
 	if w == nil || w.scope == nil || len(items) == 0 {
 		return
@@ -413,7 +391,6 @@ func (w *Workspace) PopupMenu(items []desktop.MenuItem, at nsgocore.Point) {
 	}
 }
 
-// Toast displays an in-window toast notification.
 func (w *Workspace) Toast(kind ui.ToastType, title string) {
 	if w.toaster == nil || title == "" {
 		return
@@ -425,8 +402,6 @@ func (w *Workspace) Toast(kind ui.ToastType, title string) {
 	w.toaster.Show(content)
 }
 
-// Navigate switches the workspace scope, records history, clears stale
-// selection, and refreshes the gallery without re-querying folder trees.
 func (w *Workspace) Navigate(nav, folderID string) {
 	if nav == "" {
 		nav = NavAll
@@ -459,7 +434,6 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	w.RefreshWorkspace()
 }
 
-// OpenTagFilter navigates to All filtered by tag name.
 func (w *Workspace) OpenTagFilter(tagName string) {
 	w.restoring = true
 	w.nav.Set(NavAll)
@@ -475,7 +449,6 @@ func (w *Workspace) OpenTagFilter(tagName string) {
 	w.RefreshWorkspace()
 }
 
-// SetNav switches top-level sidebar destinations cleanly (backwards-compatible helper).
 func (w *Workspace) SetNav(target string) {
 	switch {
 	case strings.HasPrefix(target, "folder:"):
@@ -487,13 +460,11 @@ func (w *Workspace) SetNav(target string) {
 	}
 }
 
-// SetSearch updates free-text search and triggers a workspace query.
 func (w *Workspace) SetSearch(q string) {
 	w.searchQuery.Set(q)
 	w.RefreshWorkspace()
 }
 
-// SetFilters mutates the multi-facet filters signal, records history, and queries.
 func (w *Workspace) SetFilters(fn func(*applogic.Filters)) {
 	cur := applogic.CloneFilters(w.filters.Get())
 	fn(&cur)
@@ -504,7 +475,6 @@ func (w *Workspace) SetFilters(fn func(*applogic.Filters)) {
 	w.RefreshWorkspace()
 }
 
-// ClearFilters resets search query and all facet filters.
 func (w *Workspace) ClearFilters() {
 	w.searchQuery.Set("")
 	w.filters.Set(applogic.Filters{})
@@ -512,7 +482,6 @@ func (w *Workspace) ClearFilters() {
 	w.RefreshWorkspace()
 }
 
-// ToggleColorFilter toggles a color swatch filter inside Filters.Colors.
 func (w *Workspace) ToggleColorFilter(hex string) {
 	hex = strings.TrimSpace(hex)
 	w.SetFilters(func(f *applogic.Filters) {
@@ -524,7 +493,6 @@ func (w *Workspace) ToggleColorFilter(hex string) {
 	})
 }
 
-// CanGoBack reports whether the history stack has a previous entry.
 func (w *Workspace) CanGoBack() bool {
 	if w.historyVer != nil {
 		_ = w.historyVer.Get()
@@ -532,7 +500,6 @@ func (w *Workspace) CanGoBack() bool {
 	return w.history != nil && w.history.CanBack()
 }
 
-// CanGoForward reports whether the history stack has a forward entry.
 func (w *Workspace) CanGoForward() bool {
 	if w.historyVer != nil {
 		_ = w.historyVer.Get()
@@ -540,7 +507,6 @@ func (w *Workspace) CanGoForward() bool {
 	return w.history != nil && w.history.CanForward()
 }
 
-// GoHistory moves backward (-1) or forward (+1) in navigation history.
 func (w *Workspace) GoHistory(delta int) {
 	if w.history == nil {
 		return
@@ -592,12 +558,10 @@ func (w *Workspace) recordHistory() {
 	}
 }
 
-// BuildQuery compiles nav, search query, and multi-facet Filters into core.ParseQuery syntax.
 func (w *Workspace) BuildQuery() string {
 	return applogic.BuildQueryString(w.nav.Get(), w.searchQuery.Get(), w.filters.Get())
 }
 
-// FolderScopeIDs returns recursive folder IDs when viewing NavFolder.
 func (w *Workspace) FolderScopeIDs() []string {
 	if w.nav.Get() != NavFolder || w.folderID.Get() == "" {
 		return nil
@@ -638,12 +602,10 @@ func (w *Workspace) snapshotExpandedVariants() map[string]bool {
 	return out
 }
 
-// Refresh is kept as an alias for RefreshAll for compatibility.
 func (w *Workspace) Refresh() {
 	w.RefreshAll()
 }
 
-// RefreshTags reloads only tags metadata from core.Service.
 func (w *Workspace) RefreshTags() {
 	if w.svc == nil || !w.bound {
 		return
@@ -662,8 +624,6 @@ func (w *Workspace) RefreshTags() {
 	}()
 }
 
-// RefreshAll reloads library metadata, folders (rebuilding FolderIndex), tags,
-// workspace stats, counts, and the filtered workspace items.
 func (w *Workspace) RefreshAll() {
 	if w.svc == nil || !w.bound {
 		return
@@ -758,8 +718,6 @@ func (w *Workspace) RefreshAll() {
 	go run()
 }
 
-// RefreshWorkspace reloads ONLY workspace items and subfolder previews while
-// reusing cached FolderIndex and sidebar aggregates for snappy 47k-item filtering.
 func (w *Workspace) RefreshWorkspace() {
 	if w.svc == nil || !w.bound {
 		return
@@ -865,8 +823,6 @@ func (w *Workspace) setItemsResult(items []core.Item, total int, totalSize int64
 	}
 }
 
-// ItemAt returns items[index] and triggers lazy page hydration when scrolled past
-// the currently hydrated WorkspacePageSize pages.
 func (w *Workspace) ItemAt(index int) core.Item {
 	items := w.items.Get()
 	if index < 0 || index >= len(items) {
@@ -882,7 +838,6 @@ func (w *Workspace) ItemAt(index int) core.Item {
 	return item
 }
 
-// ItemByIndexOrID returns the current item matching index/id and triggers lazy page hydration.
 func (w *Workspace) ItemByIndexOrID(index int, id string) core.Item {
 	items := w.items.Get()
 	if index >= 0 && index < len(items) && items[index].ID == id {
@@ -909,7 +864,6 @@ func (w *Workspace) ItemByIndexOrID(index int, id string) core.Item {
 	return core.Item{}
 }
 
-// PrefetchPage proactively hydrates the page containing index if not yet loaded.
 func (w *Workspace) PrefetchPage(index int) {
 	if w.remoteClient != nil || w.svc == nil || w.pageCache == nil {
 		return
@@ -1022,8 +976,6 @@ func fetchFolderPreviews(svc *core.Service, idx *applogic.FolderIndex, nav, fold
 	return out
 }
 
-// setSelectedIDs updates both the reactive selectedIDs signal and the O(1)
-// selectedLookup table so gallery tiles never linearly scan selections.
 func (w *Workspace) setSelectedIDs(ids []string) {
 	if len(ids) == 0 {
 		w.selectedLookup = nil
@@ -1057,8 +1009,6 @@ func (w *Workspace) indexOfItem(id string, items []core.Item) int {
 	return -1
 }
 
-// SelectItem updates selection state with single, additive (Cmd/Ctrl), or range
-// (Shift) semantics and hydrates single selection into activeItem.
 func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 	if id == "" {
 		w.ClearSelection()
@@ -1117,7 +1067,6 @@ func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 	}
 }
 
-// SelectAll selects all currently loaded workspace items.
 func (w *Workspace) SelectAll() {
 	items := w.items.Get()
 	if len(items) == 0 {
@@ -1135,7 +1084,6 @@ func (w *Workspace) SelectAll() {
 	}
 }
 
-// ClearSelection deselects all items.
 func (w *Workspace) ClearSelection() {
 	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
@@ -1145,8 +1093,6 @@ func (w *Workspace) ClearSelection() {
 	w.variantGroupID = ""
 }
 
-// IsSelected reports whether id is currently selected in O(1) time while
-// keeping reactive subscription on selectedIDs.
 func (w *Workspace) IsSelected(id string) bool {
 	if w == nil || id == "" {
 		return false
@@ -1157,8 +1103,6 @@ func (w *Workspace) IsSelected(id string) bool {
 	return w.selectedLookup[id]
 }
 
-// SetSelection replaces the current selection with ids (in order) and updates
-// activeItem when exactly one item is selected.
 func (w *Workspace) SetSelection(ids []string) {
 	if len(ids) == 0 {
 		w.ClearSelection()
@@ -1186,15 +1130,10 @@ func (w *Workspace) SetSelection(ids []string) {
 	}
 }
 
-// DragItemIDs returns the item IDs a drag anchored at anchorID carries: the
-// whole selection in gallery order when anchorID is part of a multi-selection,
-// otherwise just anchorID.
 func (w *Workspace) DragItemIDs(anchorID string) []string {
 	return applogic.DragItemIDs(anchorID, w.selectedIDs.Get(), w.items.Get())
 }
 
-// StartItemDrag starts a native OS file drag session for the item(s) anchored
-// at anchorID, carrying all selected files when anchorID is in a multi-selection.
 func (w *Workspace) StartItemDrag(anchorID string) bool {
 	if w == nil || w.svc == nil || anchorID == "" {
 		return false
@@ -1264,7 +1203,6 @@ func (w *Workspace) StartItemDrag(anchorID string) bool {
 	return true
 }
 
-// CopySelected copies the selected items' files to the system clipboard.
 func (w *Workspace) CopySelected() {
 	if w == nil || w.svc == nil {
 		return
@@ -1287,8 +1225,6 @@ func (w *Workspace) CopySelected() {
 	}
 }
 
-// TakeInternalItemDrag returns and clears the active in-app dragged item IDs
-// if a drag started from inside Bowerbird.
 func (w *Workspace) TakeInternalItemDrag() []string {
 	if len(w.draggingItemIDs) == 0 {
 		return nil
@@ -1298,8 +1234,6 @@ func (w *Workspace) TakeInternalItemDrag() []string {
 	return ids
 }
 
-// MoveItemsToFolder moves items into targetFolderID, removing them from the
-// currently viewed folder when dragging out of a folder view.
 func (w *Workspace) MoveItemsToFolder(ids []string, targetFolderID string) {
 	if w.svc == nil || targetFolderID == "" || len(ids) == 0 {
 		return
@@ -1314,7 +1248,6 @@ func (w *Workspace) MoveItemsToFolder(ids []string, targetFolderID string) {
 	w.RefreshAll()
 }
 
-// LinkItemsAsVariants links draggedIDs as variants of targetID.
 func (w *Workspace) LinkItemsAsVariants(targetID string, draggedIDs []string) {
 	if w.svc == nil || targetID == "" || len(draggedIDs) == 0 {
 		return
@@ -1342,7 +1275,6 @@ func (w *Workspace) LinkItemsAsVariants(targetID string, draggedIDs []string) {
 	w.RefreshAll()
 }
 
-// AddVariantFiles attaches dropped local files or URLs as pages/variants of parentID.
 func (w *Workspace) AddVariantFiles(parentID string, paths []string) {
 	if w == nil || w.svc == nil || parentID == "" || len(paths) == 0 {
 		return
@@ -1352,7 +1284,6 @@ func (w *Workspace) AddVariantFiles(parentID string, paths []string) {
 	})
 }
 
-// ImportPathsToFolder imports external files/folders/URLs and assigns them to folderID.
 func (w *Workspace) ImportPathsToFolder(paths []string, folderID string) {
 	if w == nil || w.svc == nil || len(paths) == 0 {
 		return
@@ -1360,12 +1291,10 @@ func (w *Workspace) ImportPathsToFolder(paths []string, folderID string) {
 	w.HandleDrop(paths, nil, ingest.FolderDestination(folderID))
 }
 
-// FolderCanNest reports whether parentID is outside folderID's subtree.
 func (w *Workspace) FolderCanNest(folderID, parentID string) bool {
 	return w.FolderIndex().CanNest(folderID, parentID)
 }
 
-// ReorderFolder moves draggedID before or after targetID among their shared siblings.
 func (w *Workspace) ReorderFolder(draggedID, targetID string, after bool) {
 	if w.svc == nil || draggedID == "" || targetID == "" || draggedID == targetID {
 		return
@@ -1411,7 +1340,6 @@ func (w *Workspace) ReorderFolder(draggedID, targetID string, after bool) {
 	w.RefreshAll()
 }
 
-// MoveFolderToParent reparents folderID under parentID (or root when parentID == "").
 func (w *Workspace) MoveFolderToParent(folderID, parentID string) {
 	if w.svc == nil || folderID == "" || folderID == parentID || !w.FolderCanNest(folderID, parentID) {
 		return
@@ -1432,7 +1360,6 @@ func (w *Workspace) MoveFolderToParent(folderID, parentID string) {
 	w.RefreshAll()
 }
 
-// ToggleVariantExpanded expands/collapses stacked variants under cover itemID.
 func (w *Workspace) ToggleVariantExpanded(itemID string) {
 	cur := w.expandedVariants.Get()
 	next := make(map[string]bool, len(cur)+1)
@@ -1448,7 +1375,6 @@ func (w *Workspace) ToggleVariantExpanded(itemID string) {
 	w.RefreshWorkspace()
 }
 
-// LoadVariantGroup fetches primary + variant items for itemID.
 func (w *Workspace) LoadVariantGroup(itemID string) {
 	if w.svc == nil || itemID == "" {
 		w.variantPrimary.Set(nil)
@@ -1468,7 +1394,6 @@ func (w *Workspace) LoadVariantGroup(itemID string) {
 	w.variantItems.Set(variants)
 }
 
-// GroupSelectedAsVariants merges currently selected items into a stacked variant group.
 func (w *Workspace) GroupSelectedAsVariants(primaryID string) {
 	if w.svc == nil || primaryID == "" {
 		return
@@ -1490,7 +1415,6 @@ func (w *Workspace) GroupSelectedAsVariants(primaryID string) {
 	w.RefreshAll()
 }
 
-// RequestDeleteSelected executes folder-aware deletion or moves selection to trash.
 func (w *Workspace) RequestDeleteSelected() {
 	if w.svc == nil {
 		return
@@ -1509,7 +1433,6 @@ func (w *Workspace) RequestDeleteSelected() {
 	}
 	if w.nav.Get() == NavFolder && w.folderID.Get() != "" {
 		scope := w.FolderScopeIDs()
-		// Fetch full item folder links so multi-folder planning is exact even on unhydrated pages.
 		selectedItems, err := w.svc.GetWorkspaceItems(sel)
 		if err != nil {
 			w.Toast(ui.ToastError, err.Error())
@@ -1533,8 +1456,6 @@ func (w *Workspace) RequestDeleteSelected() {
 	w.RefreshAll()
 }
 
-// ExecuteFolderDelete unlinks multi-folder items and optionally moves last-folder
-// items to the trash.
 func (w *Workspace) ExecuteFolderDelete(pending *applogic.PendingFolderDelete, includeTrash bool) {
 	if w.svc == nil || pending == nil {
 		return
@@ -1552,7 +1473,6 @@ func (w *Workspace) ExecuteFolderDelete(pending *applogic.PendingFolderDelete, i
 	w.RefreshAll()
 }
 
-// RegenerateThumbnails queues explicit cover regeneration for ids.
 func (w *Workspace) RegenerateThumbnails(ids []string) {
 	if w.thumbQueue == nil || len(ids) == 0 {
 		return
@@ -1563,7 +1483,6 @@ func (w *Workspace) RegenerateThumbnails(ids []string) {
 	}
 }
 
-// RecordUsed records recent interaction asynchronously without blocking UI.
 func (w *Workspace) RecordUsed(id string) {
 	if w.svc == nil || id == "" {
 		return
@@ -1575,7 +1494,6 @@ func (w *Workspace) RecordUsed(id string) {
 	go func() { _ = w.svc.RecordRecentlyUsed([]string{id}) }()
 }
 
-// OpenPreview opens the in-app media preview overlay on item id.
 func (w *Workspace) OpenPreview(id string) {
 	items := w.items.Get()
 	if len(items) == 0 {
@@ -1626,8 +1544,6 @@ func (w *Workspace) OpenPreview(id string) {
 	}
 }
 
-// ClosePreview closes the in-app media preview overlay and clears any active
-// page-group selection inside the preview.
 func (w *Workspace) ClosePreview() {
 	if w == nil {
 		return
@@ -1640,7 +1556,6 @@ func (w *Workspace) ClosePreview() {
 	}
 }
 
-// StepPreview moves the preview overlay by delta items (+1 next, -1 prev).
 func (w *Workspace) StepPreview(delta int) {
 	items := w.items.Get()
 	if len(items) == 0 {
@@ -1655,7 +1570,6 @@ func (w *Workspace) StepPreview(delta int) {
 	w.JumpPreview(next)
 }
 
-// JumpPreview opens preview on index.
 func (w *Workspace) JumpPreview(index int) {
 	items := w.items.Get()
 	if index < 0 || index >= len(items) {
@@ -1694,28 +1608,24 @@ func (w *Workspace) previewController() *preview.Controller {
 	return w.previewCtrl
 }
 
-// PreviewZoomIn zooms in on the active preview stage if a controller is mounted.
 func (w *Workspace) PreviewZoomIn() {
 	if ctrl := w.previewController(); ctrl != nil {
 		ctrl.ZoomIn()
 	}
 }
 
-// PreviewZoomOut zooms out on the active preview stage if a controller is mounted.
 func (w *Workspace) PreviewZoomOut() {
 	if ctrl := w.previewController(); ctrl != nil {
 		ctrl.ZoomOut()
 	}
 }
 
-// PreviewResetZoom resets the active preview stage zoom/pan to fit-to-window.
 func (w *Workspace) PreviewResetZoom() {
 	if ctrl := w.previewController(); ctrl != nil {
 		ctrl.Reset()
 	}
 }
 
-// MoveSelection moves selection horizontally/vertically across current items.
 func (w *Workspace) MoveSelection(delta int) {
 	items := w.items.Get()
 	if len(items) == 0 {
@@ -1740,7 +1650,6 @@ func (w *Workspace) MoveSelection(delta int) {
 	}
 }
 
-// ImportPaths imports local files/folders/URLs into the library root and refreshes.
 func (w *Workspace) ImportPaths(paths []string) {
 	if w == nil || w.svc == nil || len(paths) == 0 {
 		return
@@ -1748,8 +1657,6 @@ func (w *Workspace) ImportPaths(paths []string) {
 	w.HandleDrop(paths, nil, ingest.RootDestination())
 }
 
-// PickAndImportFiles opens the native file picker and imports selected assets
-// into the active workspace destination (current folder when viewing a folder).
 func (w *Workspace) PickAndImportFiles() {
 	if w == nil || w.scope == nil {
 		return
@@ -1776,7 +1683,6 @@ func (w *Workspace) PickAndImportFiles() {
 	})
 }
 
-// PickAndAddVariantFile picks file(s) and attaches them to primaryID as variant pages.
 func (w *Workspace) PickAndAddVariantFile(primaryID string) {
 	if w == nil || w.scope == nil || w.svc == nil || primaryID == "" {
 		return
@@ -1804,8 +1710,6 @@ func (w *Workspace) PickAndAddVariantFile(primaryID string) {
 	})
 }
 
-// RowHeight returns the live gallery row height signal value without
-// triggering full prefs subscribers during rapid zoom slider drags.
 func (w *Workspace) RowHeight() float64 {
 	if w == nil {
 		return defaultRowHeight
@@ -1819,8 +1723,6 @@ func (w *Workspace) RowHeight() float64 {
 	return defaultRowHeight
 }
 
-// SetRowHeight updates the live gallery row height and schedules a debounced
-// preference save in live mode (or commits synchronously in test mode).
 func (w *Workspace) SetRowHeight(v float64, animate bool) {
 	if w == nil {
 		return
@@ -1851,8 +1753,6 @@ func (w *Workspace) SetRowHeight(v float64, animate bool) {
 	w.mu.Unlock()
 }
 
-// ConsumeZoomAnimate reports and clears whether the pending RowHeight change
-// came from a discrete action (shortcut/preset) rather than continuous drag.
 func (w *Workspace) ConsumeZoomAnimate() bool {
 	if w == nil {
 		return false
@@ -1864,7 +1764,6 @@ func (w *Workspace) ConsumeZoomAnimate() bool {
 	return v
 }
 
-// FlushRowHeightPrefs commits any pending live RowHeight change to Prefs.
 func (w *Workspace) FlushRowHeightPrefs() {
 	if w == nil || !w.bound || w.rowHeight == nil || w.prefs == nil {
 		return
@@ -1875,7 +1774,6 @@ func (w *Workspace) FlushRowHeightPrefs() {
 	}
 }
 
-// SavePrefs updates host preferences and keeps local workspace signal synced.
 func (w *Workspace) SavePrefs(fn func(*Prefs)) {
 	if w == nil || !w.bound || w.prefs == nil {
 		if w != nil && w.host != nil {
@@ -1904,8 +1802,6 @@ func (w *Workspace) SavePrefs(fn func(*Prefs)) {
 	}
 }
 
-// OrderedLibraryRefs returns recent and active libraries arranged in the user's
-// persisted order so switching libraries never reshuffles the switcher list.
 func (w *Workspace) OrderedLibraryRefs() []core.LibraryRef {
 	if w == nil {
 		return nil
@@ -1925,8 +1821,6 @@ func (w *Workspace) syncLibraryOrder(recent []core.LibraryRef, active *core.Libr
 	}
 }
 
-// ReorderLibrary moves the library at fromIdx to insertion slot to and persists
-// the updated LibraryOrder preference.
 func (w *Workspace) ReorderLibrary(fromIdx, to int) {
 	if w == nil {
 		return
@@ -1945,8 +1839,6 @@ func (w *Workspace) ReorderLibrary(fromIdx, to int) {
 	}
 }
 
-// SwitchLibrary opens the library at path (if not already active), resets view
-// scope/history, and reloads workspace state.
 func (w *Workspace) SwitchLibrary(path string) {
 	if w == nil || w.svc == nil || path == "" {
 		return
@@ -1965,8 +1857,6 @@ func (w *Workspace) SwitchLibrary(path string) {
 	w.RefreshAll()
 }
 
-// IsSidebarOpen reports whether the navigation sidebar (desktop) or drawer
-// (mobile) is currently open.
 func (w *Workspace) IsSidebarOpen() bool {
 	if w == nil {
 		return false
@@ -1977,8 +1867,6 @@ func (w *Workspace) IsSidebarOpen() bool {
 	return w.prefs != nil && w.prefs.Get().SidebarOpen
 }
 
-// ToggleSidebar toggles the sidebar on desktop (persisted in prefs) or the
-// overlay drawer on mobile (ephemeral signal, avoiding gallery/prefs refresh).
 func (w *Workspace) ToggleSidebar() {
 	if w == nil {
 		return
@@ -1992,8 +1880,6 @@ func (w *Workspace) ToggleSidebar() {
 	w.SavePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen })
 }
 
-// IsInspectorOpen reports whether the right-hand inspector (desktop) or drawer
-// (mobile) is currently open.
 func (w *Workspace) IsInspectorOpen() bool {
 	if w == nil {
 		return false
@@ -2004,8 +1890,6 @@ func (w *Workspace) IsInspectorOpen() bool {
 	return w.prefs != nil && w.prefs.Get().InspectorOpen
 }
 
-// ToggleInspector toggles the inspector on desktop (persisted in prefs) or the
-// overlay drawer on mobile (ephemeral signal, avoiding gallery/prefs refresh).
 func (w *Workspace) ToggleInspector() {
 	if w == nil {
 		return
@@ -2019,8 +1903,6 @@ func (w *Workspace) ToggleInspector() {
 	w.SavePrefs(func(p *Prefs) { p.InspectorOpen = !p.InspectorOpen })
 }
 
-// CloseMobileSidebar collapses the sidebar drawer on mobile after a navigation
-// or library switch so the user returns directly to the content view.
 func (w *Workspace) CloseMobileSidebar() {
 	if w == nil || w.host == nil || !w.host.IsMobile() {
 		return
@@ -2030,12 +1912,10 @@ func (w *Workspace) CloseMobileSidebar() {
 	}
 }
 
-// IsMobileFiltersOpen reports whether the collapsible filter bar is expanded on mobile.
 func (w *Workspace) IsMobileFiltersOpen() bool {
 	return w != nil && w.mobileFiltersOpen != nil && w.mobileFiltersOpen.Get()
 }
 
-// ToggleMobileFilters toggles the collapsible filter bar on mobile.
 func (w *Workspace) ToggleMobileFilters() {
 	if w == nil || w.mobileFiltersOpen == nil {
 		return
@@ -2043,9 +1923,6 @@ func (w *Workspace) ToggleMobileFilters() {
 	w.mobileFiltersOpen.Set(!w.mobileFiltersOpen.Get())
 }
 
-// ItemImagePathCached resolves the local thumbnail or image path for item and
-// caches thumbnail disk probes keyed by ItemPath so gallery rendering avoids
-// repeated os.Stat calls across scroll and zoom passes.
 func (w *Workspace) ItemImagePathCached(item core.Item) string {
 	if w != nil && w.remoteClient != nil && item.ID != "" {
 		return w.remoteClient.ThumbURL(item.ID)
@@ -2065,7 +1942,6 @@ func (w *Workspace) ItemImagePathCached(item core.Item) string {
 			if w.thumbPathCache == nil {
 				w.thumbPathCache = make(map[string]string, 256)
 			}
-			// Keep cache bounded without needing an LRU structure on huge libraries.
 			if len(w.thumbPathCache) > 32768 {
 				clear(w.thumbPathCache)
 			}
@@ -2080,7 +1956,6 @@ func (w *Workspace) ItemImagePathCached(item core.Item) string {
 	return ""
 }
 
-// ItemImagePath returns the best local filesystem path to render for an item card.
 func ItemImagePath(item core.Item) string {
 	if item.HasThumbnail && item.ItemPath != "" {
 		return core.ResolveThumbnailPath(item.ItemPath)
@@ -2091,7 +1966,6 @@ func ItemImagePath(item core.Item) string {
 	return ""
 }
 
-// MediaKind classifies an item into "image", "video", "audio", or "other".
 func MediaKind(item core.Item) string {
 	return applogic.MediaCategory(item)
 }

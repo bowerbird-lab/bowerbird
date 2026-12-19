@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// URLFetchRequest lets a plugin fetch a remote URL through the desktop HTTP
-// client. This keeps plugins independent from CORS and mixed-content rules while
-// leaving all site-specific parsing in the plugin itself.
 type URLFetchRequest struct {
 	URL       string            `json:"url"`
 	Headers   map[string]string `json:"headers,omitempty"`
@@ -20,7 +17,6 @@ type URLFetchRequest struct {
 	TimeoutMs int               `json:"timeoutMs,omitempty"`
 }
 
-// URLFetchResponse is the raw response returned to a plugin URL resolver.
 type URLFetchResponse struct {
 	URL         string `json:"url"`
 	StatusCode  int    `json:"statusCode"`
@@ -86,9 +82,6 @@ func (s *AssetServer) handleAPIURLFetch(w http.ResponseWriter, r *http.Request) 
 		if name == "" || value == "" {
 			continue
 		}
-		// Host is not a regular header in net/http: plugins use it to request a
-		// CDN/fronting domain with the canonical site host (e.g. Pinterest's
-		// Fastly frontends). All other headers are forwarded normally.
 		if strings.EqualFold(name, "Host") {
 			httpReq.Host = value
 			continue

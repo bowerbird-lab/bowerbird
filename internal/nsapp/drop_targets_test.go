@@ -46,7 +46,6 @@ func TestWorkspace_DropIntoOpenFolderAndSubfolders(t *testing.T) {
 	pInSubCard := writeTestPNG(t, imgDir, "in-subcard.png", 24, 24, color.RGBA{80, 120, 230, 255})
 	pInTrash := writeTestPNG(t, imgDir, "ignored-trash.png", 24, 24, color.RGBA{90, 90, 90, 255})
 
-	// 1. Enter Parent folder via sidebar and drop directly onto the main workspace content pane.
 	app.Press("id:nav-folder-" + parentFolder.ID)
 	app.DropFiles("id:workspace-content", "file://"+pInOpenFolder)
 
@@ -65,7 +64,6 @@ func TestWorkspace_DropIntoOpenFolderAndSubfolders(t *testing.T) {
 		t.Fatalf("dropped item tags = %v, want middleware tag auto-parsed", full.Tags)
 	}
 
-	// 2. Drop onto the subfolder card inside Parent's subfolder strip.
 	app.DropFiles("id:subfolder-card-"+subFolder.ID, pInSubCard)
 	app.Press("id:subfolder-card-" + subFolder.ID)
 	subItems := ws.items.Get()
@@ -73,7 +71,6 @@ func TestWorkspace_DropIntoOpenFolderAndSubfolders(t *testing.T) {
 		t.Fatalf("subfolder card drop items = %+v, want [in-subcard]", subItems)
 	}
 
-	// 3. Drop onto the Parent folder row in the sidebar.
 	app.DropFiles("id:folder-"+parentFolder.ID, pInSidebar)
 	app.Press("id:nav-folder-" + parentFolder.ID)
 	parentItems := ws.items.Get()
@@ -81,7 +78,6 @@ func TestWorkspace_DropIntoOpenFolderAndSubfolders(t *testing.T) {
 		t.Fatalf("parent folder items after sidebar drop = %d, want 2", len(parentItems))
 	}
 
-	// 4. Dropping external file while viewing Trash must be rejected cleanly.
 	app.Press("id:nav-trash")
 	app.DropFiles("id:workspace-content", pInTrash)
 	app.Press("id:nav-all")
@@ -90,7 +86,6 @@ func TestWorkspace_DropIntoOpenFolderAndSubfolders(t *testing.T) {
 		t.Fatalf("all items = %d, want 3 (trash drop must not import)", len(allItems))
 	}
 
-	// 5. Dropping an internal item onto sidebar Trash moves it to Trash.
 	ws.draggingItemIDs = []string{allItems[0].ID}
 	app.DropFiles("id:nav-trash")
 	if got := ws.trashCount.Get(); got != 1 {
@@ -128,14 +123,12 @@ func TestWorkspace_DropIntoPagesTargets(t *testing.T) {
 	app.Press("id:gallery-item-" + primaryID)
 	app.Find("id:inspector-detail")
 
-	// 1. Drop onto Inspector hero before any variants exist -> creates first variant page.
 	app.DropFiles("id:inspector-hero", p2)
 	_, variants, err := svc.GetVariantGroup(primaryID)
 	if err != nil || len(variants) != 1 {
 		t.Fatalf("after inspector-hero drop variants = %d, err=%v", len(variants), err)
 	}
 
-	// 2. Now inspector-pages-drop is visible -> drop onto it to add another page.
 	app.Find("id:inspector-pages-drop")
 	app.DropFiles("id:inspector-pages-drop", p3)
 	_, variants, err = svc.GetVariantGroup(primaryID)
@@ -143,7 +136,6 @@ func TestWorkspace_DropIntoPagesTargets(t *testing.T) {
 		t.Fatalf("after inspector-pages-drop variants = %d, err=%v", len(variants), err)
 	}
 
-	// 3. Open Preview (which opens preview-pages-panel) and drop a directory onto preview-pages-panel.
 	app.Press("id:inspector-preview-btn")
 	app.Find("id:preview-pages-panel")
 	app.DropFiles("id:preview-pages-panel", p4Dir)

@@ -10,7 +10,6 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
 
-// Service is one discovered Bowerbird peer on the local network.
 type Service struct {
 	Name            string   `json:"name"`
 	Hosts           []string `json:"hosts"`
@@ -21,22 +20,19 @@ type Service struct {
 	PairingRequired bool     `json:"pairingRequired"`
 }
 
-// Discovery finds Bowerbird peers on the local network.
 type Discovery interface {
 	Browse(ctx context.Context, done func([]Service, error))
 	Stop()
 }
 
-// SecureStore keeps pairing tokens encrypted by the host (e.g. Android Keystore).
 type SecureStore interface {
 	Get(key string, done func(value string, err error))
 	Set(key, value string, done func(err error))
 	Delete(key string, done func(err error))
 }
 
-// SharedItem is one content item received from another app via OS share sheet.
 type SharedItem struct {
-	Kind     string `json:"kind"` // "file" or "text"
+	Kind     string `json:"kind"`
 	Name     string `json:"name"`
 	Text     string `json:"text,omitempty"`
 	Path     string `json:"path,omitempty"`
@@ -44,41 +40,33 @@ type SharedItem struct {
 	Size     int64  `json:"size,omitempty"`
 }
 
-// ShareEvent is one delivery from the OS share sheet.
 type ShareEvent struct {
 	ID         string       `json:"id"`
 	Items      []SharedItem `json:"items"`
 	ReceivedAt int64        `json:"receivedAt"`
 }
 
-// ShareIntake implements peek -> persist -> ack for OS share deliveries.
 type ShareIntake interface {
 	TakePending(done func([]ShareEvent, error))
 	Ack(ids []string, done func(error))
 }
 
-// Scanner opens the host's QR scanner and returns the raw payload.
 type Scanner interface {
 	Scan(done func(payload string, cancelled bool, err error))
 }
 
-// ClipboardCopier puts a local file URI onto the system clipboard.
 type ClipboardCopier interface {
 	CopyFile(path, mimeType, displayName string, done func(error))
 }
 
-// MediaSaver saves a local file into the platform media library (e.g. MediaStore).
 type MediaSaver interface {
 	SaveToGallery(path, name, mimeType string, done func(uri string, err error))
 }
 
-// Device supplies the name shown on a peer's paired-device list.
 type Device struct {
 	Name string
 }
 
-// Env bundles the host capabilities. Nil fields degrade to explicit "not
-// available" behavior rather than panics.
 type Env struct {
 	Discovery Discovery
 	Secure    SecureStore
@@ -93,21 +81,17 @@ type Env struct {
 	CacheDir  string
 }
 
-// ErrUnavailable is returned when the host has no implementation.
 var ErrUnavailable = errors.New("platform capability unavailable")
 
-// NoopDiscovery is used when no native host discovery is attached.
 type NoopDiscovery struct{}
 
 func (NoopDiscovery) Browse(context.Context, func([]Service, error)) {}
 func (NoopDiscovery) Stop()                                          {}
 
-// MemorySecureStore is an in-memory SecureStore for tests and desktop fallback.
 type MemorySecureStore struct {
 	values map[string]string
 }
 
-// NewMemorySecureStore creates an initialized in-memory SecureStore.
 func NewMemorySecureStore() *MemorySecureStore {
 	return &MemorySecureStore{values: map[string]string{}}
 }
@@ -124,7 +108,6 @@ func (m *MemorySecureStore) Delete(key string, done func(error)) {
 	done(nil)
 }
 
-// HostEnv reads the NSGo host parameters and creates host-backed capabilities.
 func HostEnv(cx *nsgocore.Scope) Env {
 	env := Env{DataDir: cx.DataDir(), CacheDir: cx.CacheDir(), HasHost: cx.HasHost()}
 	if name := stringParam(cx.HostParams(), "deviceName"); name != "" {
@@ -156,7 +139,6 @@ func (h *hostDiscovery) Browse(ctx context.Context, done func([]Service, error))
 
 func (h *hostDiscovery) Stop() { h.cx.PostHost("discovery.stop", nil) }
 
-// DecodeServices decodes raw host-channel discovery results into sorted Services.
 func DecodeServices(result any) []Service {
 	list, _ := result.([]any)
 	out := make([]Service, 0, len(list))

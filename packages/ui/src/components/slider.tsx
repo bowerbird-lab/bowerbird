@@ -105,10 +105,6 @@ interface SliderFieldProps
   valueSuffix?: string
 }
 
-/**
- * A single-thumb slider laid out with its label and current value — the shape
- * most settings rows need (contrast, rounding, zoom, threshold).
- */
 function SliderField({
   className,
   label,

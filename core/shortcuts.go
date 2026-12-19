@@ -9,8 +9,6 @@ import (
 
 const ShortcutsChangedEvent = "shortcuts-changed"
 
-// ShortcutScope is whether a binding is registered as a global OS hotkey
-// or only while a Bowerbird window is focused.
 type ShortcutScope = string
 
 const (
@@ -18,7 +16,6 @@ const (
 	ShortcutScopeGlobal ShortcutScope = "global"
 )
 
-// Shortcut IDs for every customizable action.
 const (
 	ShortcutCaptureArea       = "capture-area"
 	ShortcutCaptureFullscreen = "capture-fullscreen"
@@ -36,15 +33,9 @@ const (
 	ShortcutZoomOut           = "zoom-out"
 	ShortcutZoomReset         = "zoom-reset"
 
-	// ShortcutDevTools is not part of the catalog: the windows render native
-	// content, so there is no web inspector to toggle. The app menu keeps the
-	// action for the platforms that draw the ≡ menu.
 	ShortcutDevTools = "devtools"
 )
 
-// Shortcut IDs for the fixed bindings. They are part of the keyboard map the
-// app ships and cannot be rebound, but Settings lists them so the whole map is
-// visible in one place.
 const (
 	ShortcutSearch          = "search"
 	ShortcutCopy            = "copy"
@@ -64,17 +55,12 @@ const (
 	ShortcutDeleteBackspace = "delete-backspace"
 )
 
-// ShortcutDef is the catalog entry for one action. Scope tells whether the
-// binding is registered as an OS hotkey or handled in-app. Fixed entries are
-// listed only: their accelerator is always the default and cannot be changed.
 type ShortcutDef struct {
 	ID    string
 	Scope ShortcutScope
 	Fixed bool
 }
 
-// ShortcutCatalog lists every binding the app knows about, in display order:
-// global hotkeys, rebindable in-app actions, then the fixed basic bindings.
 func ShortcutCatalog() []ShortcutDef {
 	return []ShortcutDef{
 		{ID: ShortcutCaptureArea, Scope: ShortcutScopeGlobal},
@@ -110,14 +96,11 @@ func ShortcutCatalog() []ShortcutDef {
 	}
 }
 
-// ShortcutSection groups the catalog the way Settings shows it.
 type ShortcutSection struct {
-	// Key is the i18n key suffix: "global", "app" or "fixed".
 	Key  string
 	Defs []ShortcutDef
 }
 
-// ShortcutSections splits the catalog into the groups Settings renders.
 func ShortcutSections() []ShortcutSection {
 	sections := []ShortcutSection{
 		{Key: "global"},
@@ -146,8 +129,6 @@ func shortcutDefFor(id string) (ShortcutDef, bool) {
 	return ShortcutDef{}, false
 }
 
-// IsFixedShortcut reports whether id is a basic binding that Settings only
-// lists.
 func IsFixedShortcut(id string) bool {
 	def, ok := shortcutDefFor(id)
 	return ok && def.Fixed
@@ -164,13 +145,10 @@ func IsGlobalShortcut(id string) bool {
 	return ShortcutScopeFor(id) == ShortcutScopeGlobal
 }
 
-// ShortcutSettings maps action id -> accelerator (e.g. "Alt+A", "CmdOrCtrl+,").
 type ShortcutSettings struct {
 	Bindings map[string]string `json:"bindings"`
 }
 
-// defaultShortcutBindings is the immutable table every settings value starts
-// from. DefaultShortcutSettings hands out a copy so callers can mutate it.
 var defaultShortcutBindings = func() map[string]string {
 	settingsAccel := "CmdOrCtrl+I"
 	if runtime.GOOS == "darwin" {
@@ -193,7 +171,6 @@ var defaultShortcutBindings = func() map[string]string {
 		ShortcutZoomOut:           "CmdOrCtrl+-",
 		ShortcutZoomReset:         "CmdOrCtrl+0",
 
-		// Fixed bindings: shown in Settings, never stored or changed.
 		ShortcutSearch:          "CmdOrCtrl+F",
 		ShortcutCopy:            "CmdOrCtrl+C",
 		ShortcutSelectAll:       "CmdOrCtrl+A",
@@ -224,21 +201,15 @@ func NormalizeShortcutSettings(in ShortcutSettings) ShortcutSettings {
 		return out
 	}
 	for id, accel := range in.Bindings {
-		// Unknown ids and fixed bindings are dropped: the former no longer
-		// exist, the latter always keep their default.
 		if _, ok := out.Bindings[id]; !ok || IsFixedShortcut(id) {
 			continue
 		}
 		norm := NormalizeAccelerator(accel)
-		// Empty is an explicit unset — keep it so the action has no shortcut.
 		out.Bindings[id] = norm
 	}
 	return out
 }
 
-// ShortcutConflict returns the id of the other action that already uses accel,
-// or "". It is the live check the recorder runs as keys come in, so a conflict
-// shows before the user saves.
 func ShortcutConflict(settings ShortcutSettings, id, accel string) string {
 	norm := NormalizeAccelerator(accel)
 	if id == "" || norm == "" {
@@ -273,8 +244,6 @@ func ValidateShortcutSettings(in ShortcutSettings) error {
 }
 
 func (s ShortcutSettings) Accelerator(id string) string {
-	// Fixed bindings ignore the stored map, so old user data cannot override
-	// a basic key and the Settings list cannot drift from the handlers.
 	if IsFixedShortcut(id) {
 		return defaultShortcutBindings[id]
 	}
@@ -286,7 +255,6 @@ func (s ShortcutSettings) Accelerator(id string) string {
 	return defaultShortcutBindings[id]
 }
 
-// NormalizeAccelerator canonicalizes an accelerator string.
 func NormalizeAccelerator(accel string) string {
 	accel = strings.TrimSpace(accel)
 	if accel == "" {
@@ -351,9 +319,6 @@ func NormalizeAccelerator(accel string) string {
 	return strings.Join(out, "+")
 }
 
-// AcceleratorKeys splits an accelerator into the labels of its key caps, one
-// per key: the modifiers first, then the key. The UI draws each as its own
-// square, joined by plus signs.
 func AcceleratorKeys(accel string) []string {
 	accel = NormalizeAccelerator(accel)
 	if accel == "" {
@@ -408,8 +373,6 @@ func AcceleratorDisplay(accel string) string {
 	return strings.Join(keys, "+")
 }
 
-// shortcutKeyDisplay shortens the key names whose full spelling would crowd a
-// menu row or a Settings badge.
 func shortcutKeyDisplay(key string) string {
 	switch strings.ToLower(key) {
 	case "escape", "esc":

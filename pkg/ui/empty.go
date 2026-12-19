@@ -5,7 +5,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// EmptySpec configures an empty-state placeholder.
 type EmptySpec struct {
 	TestID      string
 	Icon        func() *nsgocore.SVG
@@ -15,14 +14,11 @@ type EmptySpec struct {
 	OnAction    func()
 	Style       nsgocore.Style
 
-	// UIStyle selects the unified centered empty state or the compact
-	// platform-native one.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// Empty renders an empty state with the app's UIStyle.
 func Empty(cx *nsgocore.Scope, spec EmptySpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeEmpty(cx, spec)

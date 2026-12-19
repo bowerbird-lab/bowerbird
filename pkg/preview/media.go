@@ -19,8 +19,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// RenderContent renders the center preview content layer using the reactive
-// ViewportState provided by ctrl (or a default controller when nil).
 func RenderContent(cx *nsgocore.Scope, rawSpec Spec, ctrl *Controller) nsgocore.Node {
 	spec := rawSpec.withDefaults()
 	if ctrl == nil {

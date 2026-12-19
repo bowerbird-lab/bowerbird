@@ -100,7 +100,6 @@ export function App() {
     return tabs[0] || null;
   };
 
-  // 1. Capture Visible Screen
   const handleCaptureVisible = async () => {
     if (!status?.connected) {
       showToast(getErrorMessage(ErrorCodes.NO_ACTIVE_LIBRARY), true);
@@ -140,7 +139,6 @@ export function App() {
     }
   };
 
-  // 2. Interactive Area Selection
   const handleCaptureArea = async () => {
     const tab = await getActiveTab();
     if (!tab?.id) {
@@ -162,7 +160,6 @@ export function App() {
     }
   };
 
-  // 3. Save Bookmark
   const handleSaveBookmark = async () => {
     if (!status?.connected) {
       showToast(getErrorMessage(ErrorCodes.NO_ACTIVE_LIBRARY), true);
@@ -203,7 +200,6 @@ export function App() {
     }
   };
 
-  // 4. Batch Page Image Collector
   const handleOpenBatchCollector = async () => {
     const tab = await getActiveTab();
     if (!tab?.id) {
@@ -248,7 +244,6 @@ export function App() {
 
   return (
     <div className="p-4 flex flex-col gap-3.5 bg-background text-foreground select-none">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div className="size-6 rounded-lg bg-primary flex items-center justify-center font-bold text-xs text-primary-foreground shadow-2xs">
@@ -275,7 +270,6 @@ export function App() {
         </div>
       </div>
 
-      {/* Connection Status Card */}
       <div
         className={cn(
           "rounded-xl border p-2.5 flex items-center justify-between transition-colors",
@@ -315,7 +309,6 @@ export function App() {
         </Button>
       </div>
 
-      {/* Settings Panel */}
       {showSettings && (
         <Card className="bg-card/70 border-border/80">
           <CardHeader className="p-3 pb-2">
@@ -344,7 +337,6 @@ export function App() {
         </Card>
       )}
 
-      {/* 2x2 Quick Action Cards */}
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
@@ -409,7 +401,6 @@ export function App() {
 
       <Separator className="my-0.5" />
 
-      {/* Target Folder Selector */}
       <div className="space-y-1.5">
         <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
           <FolderIcon className="size-3 text-primary" />
@@ -429,7 +420,6 @@ export function App() {
         </select>
       </div>
 
-      {/* Tags Input */}
       <div className="space-y-1.5">
         <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
           <TagIcon className="size-3 text-primary" />
@@ -474,7 +464,6 @@ export function App() {
         </div>
       </div>
 
-      {/* Note Textarea */}
       <div className="space-y-1">
         <Textarea
           value={note}
@@ -485,7 +474,6 @@ export function App() {
         />
       </div>
 
-      {/* Feedback Toast */}
       {feedback && (
         <div
           className={cn(

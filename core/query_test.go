@@ -316,7 +316,6 @@ func equalStrings(a, b []string) bool {
 	return true
 }
 
-// recordingHost captures desktop events for notification assertions.
 type recordingHost struct {
 	mu     sync.Mutex
 	events []string
@@ -504,7 +503,6 @@ func TestMobileQueryEndpoint(t *testing.T) {
 		t.Fatalf("text query = %+v", got)
 	}
 
-	// Invalid query values are rejected.
 	badPayload, _ := json.Marshal(map[string]any{"query": "rating:9"})
 	badResp := s.authRequest(t, http.MethodPost, "/api/v1/query", bytes.NewReader(badPayload), "application/json")
 	badBody, _ := io.ReadAll(badResp.Body)
@@ -513,7 +511,6 @@ func TestMobileQueryEndpoint(t *testing.T) {
 		t.Fatalf("expected 400 INVALID_QUERY, got %d %s", badResp.StatusCode, badBody)
 	}
 
-	// Legacy endpoint still works and shares the engine.
 	legacyResp := s.authRequest(t, http.MethodGet, "/api/v1/items?tag=red&limit=10", nil, "")
 	defer legacyResp.Body.Close()
 	var legacy MobileItemsResponse
@@ -524,7 +521,6 @@ func TestMobileQueryEndpoint(t *testing.T) {
 		t.Fatalf("legacy = %+v", legacy)
 	}
 
-	// Status advertises the query capability.
 	statusResp, err := http.Get(s.baseURL + "/api/v1/status")
 	if err != nil {
 		t.Fatalf("status: %v", err)
@@ -565,7 +561,6 @@ func TestMobileMutationNotifications(t *testing.T) {
 		}
 	}
 
-	// Upload one PNG through the mobile multipart endpoint.
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	part, err := writer.CreateFormFile("file", "uploaded.png")
@@ -594,7 +589,6 @@ func TestMobileMutationNotifications(t *testing.T) {
 		t.Fatalf("decode upload: %v %s", err, uploadBody)
 	}
 
-	// Delete through the mobile endpoint.
 	delResp := s.authRequest(t, http.MethodDelete, "/api/v1/items/"+uploaded.Items[0].ID, nil, "")
 	delResp.Body.Close()
 	if delResp.StatusCode != http.StatusOK {
@@ -605,7 +599,6 @@ func TestMobileMutationNotifications(t *testing.T) {
 		t.Fatalf("expected one desktop trashed event, got %v", s.host.events)
 	}
 
-	// The mobile query endpoint reflects the trash move.
 	if got := s.query(t, "", "desc", 0, 10); got.Total != 0 {
 		t.Fatalf("expected empty library after trash, total=%d", got.Total)
 	}
@@ -636,8 +629,6 @@ func TestImportFromBase64NotifiesMobile(t *testing.T) {
 	}
 }
 
-// The mobile drawer renders its counts from /api/v1/stats and its trash list
-// from the collection endpoint, so both must agree with the query engine.
 func TestMobileStatsAndCollectionEndpoints(t *testing.T) {
 	s := setupMobileTestServer(t)
 
@@ -648,9 +639,7 @@ func TestMobileStatsAndCollectionEndpoints(t *testing.T) {
 	s.importPNG(t, "tagged", 10, 10, color.RGBA{R: 255, A: 255}, ImportItemOptions{
 		Tags: []string{"red"}, FolderIDs: []string{folder.ID},
 	})
-	// Untagged and uncategorized.
 	s.importPNG(t, "loose", 10, 10, color.RGBA{B: 255, A: 255}, ImportItemOptions{})
-	// Trashed item.
 	trashed := s.importPNG(t, "gone", 10, 10, color.RGBA{G: 255, A: 255}, ImportItemOptions{})
 
 	resp := s.authRequest(t, http.MethodGet, "/api/v1/stats", nil, "")
@@ -716,7 +705,6 @@ func TestMobileStatsAndCollectionEndpoints(t *testing.T) {
 		t.Fatalf("expected 400 for unknown collection, got %d", badResp.StatusCode)
 	}
 
-	// Restoring a single item brings it back out of the trash.
 	restoreResp := s.authRequest(t, http.MethodPost, "/api/v1/items/"+trashed.ID+"/restore", nil, "")
 	restoreResp.Body.Close()
 	if restoreResp.StatusCode != http.StatusOK {
@@ -732,7 +720,6 @@ func TestMobileStatsAndCollectionEndpoints(t *testing.T) {
 		t.Fatalf("unexpected stats after restore: %+v", stats)
 	}
 
-	// Emptying the trash clears every trashed item.
 	if err := s.mgr.MoveToTrash(trashed.ID); err != nil {
 		t.Fatalf("move to trash again: %v", err)
 	}
@@ -751,7 +738,6 @@ func TestMobileStatsAndCollectionEndpoints(t *testing.T) {
 		t.Fatalf("expected empty trash, got %d", stats.TrashCount)
 	}
 
-	// Non-trash collections cannot be emptied.
 	guardResp := s.authRequest(t, http.MethodDelete, "/api/v1/items/collection?name=untagged", nil, "")
 	defer guardResp.Body.Close()
 	if guardResp.StatusCode != http.StatusBadRequest {

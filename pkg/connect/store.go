@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// PeerRecord stores a paired remote Bowerbird peer.
 type PeerRecord struct {
 	ID          string `json:"id"`
 	BaseURL     string `json:"baseUrl"`
@@ -26,14 +25,12 @@ type peerStoreFile struct {
 	Peers      []PeerRecord `json:"peers"`
 }
 
-// PeerStore persists paired peer connections atomically in a JSON file.
 type PeerStore struct {
 	mu   sync.RWMutex
 	path string
 	data peerStoreFile
 }
 
-// NewPeerStore loads or initializes a PeerStore at path.
 func NewPeerStore(path string) (*PeerStore, error) {
 	s := &PeerStore{
 		path: path,
@@ -53,7 +50,6 @@ func NewPeerStore(path string) (*PeerStore, error) {
 	return s, nil
 }
 
-// List returns all saved peers sorted by LastUsedAt descending.
 func (s *PeerStore) List() []PeerRecord {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -65,14 +61,12 @@ func (s *PeerStore) List() []PeerRecord {
 	return out
 }
 
-// ActiveID returns the currently selected peer ID, or "" if local mode.
 func (s *PeerStore) ActiveID() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.data.ActivePeer
 }
 
-// SetActive sets the active peer ID ("" switches back to local library).
 func (s *PeerStore) SetActive(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -80,7 +74,6 @@ func (s *PeerStore) SetActive(id string) error {
 	return s.saveLocked()
 }
 
-// Upsert adds or updates a peer record and persists it.
 func (s *PeerStore) Upsert(rec PeerRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -100,7 +93,6 @@ func (s *PeerStore) Upsert(rec PeerRecord) error {
 	return s.saveLocked()
 }
 
-// Remove deletes a peer record by ID or BaseURL.
 func (s *PeerStore) Remove(idOrURL string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

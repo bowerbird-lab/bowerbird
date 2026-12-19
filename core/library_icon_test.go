@@ -100,7 +100,6 @@ func TestSaveLibraryIconWritesThePictureAndMarksCustom(t *testing.T) {
 		t.Fatalf("keeping the custom icon: %v", err)
 	}
 
-	// Resetting to the default removes the icon key instead of writing "".
 	if _, err := m.UpdateLibraryDetails("Lib", ""); err != nil {
 		t.Fatalf("reset icon: %v", err)
 	}

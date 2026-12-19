@@ -8,49 +8,44 @@ import (
 	"strings"
 )
 
-// PluginManifest is the single canonical schema for plugin.json across both
-// marketplace management (core.PluginManager) and runtime execution (plugin.Host).
 type PluginManifest struct {
-	ID            string              `json:"id"`
-	Name          string              `json:"name"`
-	Version       string              `json:"version"`
-	MinAppVersion string              `json:"minAppVersion,omitempty"`
-	Kind          string              `json:"kind,omitempty"`
-	Native        string              `json:"native,omitempty"` // Deprecated: use Preview.Entry for WebView previews
-	Preview       PreviewContribution `json:"preview,omitempty"`
-	Main          string              `json:"main,omitempty"`
-	Description   string              `json:"description,omitempty"`
-	Author        string              `json:"author,omitempty"`
-	Priority      int                 `json:"priority,omitempty"`
-	Extensions    []string            `json:"extensions,omitempty"`
-	MimePrefixes  []string            `json:"mimePrefixes,omitempty"`
-	SupportsZoom  bool                `json:"supportsZoom,omitempty"`
-	Capabilities  []string            `json:"capabilities,omitempty"`
-	URLPatterns   []string            `json:"urlPatterns,omitempty"`
-	URLHosts      []string            `json:"urlHosts,omitempty"`
-	Permissions   PluginPermissions   `json:"permissions,omitempty"`
-	UI            PluginUI            `json:"ui,omitempty"`
-	Settings      []PluginSetting     `json:"settings,omitempty"`
+	ID            string                      `json:"id"`
+	Name          string                      `json:"name"`
+	Version       string                      `json:"version"`
+	MinAppVersion string                      `json:"minAppVersion,omitempty"`
+	Kind          string                      `json:"kind,omitempty"`
+	Native        string                      `json:"native,omitempty"`
+	Preview       PreviewContribution         `json:"preview,omitempty"`
+	Main          string                      `json:"main,omitempty"`
+	Description   string                      `json:"description,omitempty"`
+	Author        string                      `json:"author,omitempty"`
+	Priority      int                         `json:"priority,omitempty"`
+	Extensions    []string                    `json:"extensions,omitempty"`
+	MimePrefixes  []string                    `json:"mimePrefixes,omitempty"`
+	SupportsZoom  bool                        `json:"supportsZoom,omitempty"`
+	Capabilities  []string                    `json:"capabilities,omitempty"`
+	URLPatterns   []string                    `json:"urlPatterns,omitempty"`
+	URLHosts      []string                    `json:"urlHosts,omitempty"`
+	Permissions   PluginPermissions           `json:"permissions,omitempty"`
+	UI            PluginUI                    `json:"ui,omitempty"`
+	Settings      []PluginSetting             `json:"settings,omitempty"`
 	Hooks         []string                    `json:"hooks,omitempty"`
 	Icon          string                      `json:"icon,omitempty"`
 	FormatIcons   map[string]FormatIconConfig `json:"formatIcons,omitempty"`
 	Homepage      string                      `json:"homepage,omitempty"`
-	Repository    string              `json:"repository,omitempty"`
-	License       string              `json:"license,omitempty"`
-	DownloadURL   string              `json:"downloadUrl,omitempty"`
-	Builtin       bool                `json:"builtin,omitempty"`
-	Platforms     []string            `json:"platforms,omitempty"`
-	Extra         map[string]any      `json:"-,"`
+	Repository    string                      `json:"repository,omitempty"`
+	License       string                      `json:"license,omitempty"`
+	DownloadURL   string                      `json:"downloadUrl,omitempty"`
+	Builtin       bool                        `json:"builtin,omitempty"`
+	Platforms     []string                    `json:"platforms,omitempty"`
+	Extra         map[string]any              `json:"-,"`
 }
 
-// FormatIconConfig configures the file-type fallback icon (color + inner icon)
-// for a format supported by the plugin.
 type FormatIconConfig struct {
 	Color string `json:"color,omitempty"`
 	Icon  string `json:"icon,omitempty"`
 }
 
-// PreviewContribution describes a plugin-provided preview view.
 type PreviewContribution struct {
 	Renderer     string   `json:"renderer,omitempty"`
 	Entry        string   `json:"entry,omitempty"`
@@ -61,14 +56,12 @@ type PreviewContribution struct {
 	Platforms    []string `json:"platforms,omitempty"`
 }
 
-// PluginUI describes WebView pages contributed by the plugin.
 type PluginUI struct {
 	Panels    []PluginUIEntry         `json:"panels,omitempty"`
 	Windows   []PluginUIEntry         `json:"windows,omitempty"`
 	Inspector []PluginInspectorAction `json:"inspector,omitempty"`
 }
 
-// PluginInspectorAction contributes a button for a selected asset that opens a plugin window.
 type PluginInspectorAction struct {
 	ID     string `json:"id"`
 	Type   string `json:"type"`
@@ -76,7 +69,6 @@ type PluginInspectorAction struct {
 	Window string `json:"window"`
 }
 
-// PluginUIEntry describes a local HTML entry or external HTTPS window URL.
 type PluginUIEntry struct {
 	ID                 string `json:"id"`
 	Title              string `json:"title,omitempty"`
@@ -86,7 +78,6 @@ type PluginUIEntry struct {
 	InterceptDownloads bool   `json:"interceptDownloads,omitempty"`
 }
 
-// PluginPermissions declares the capabilities a plugin may use.
 type PluginPermissions struct {
 	Network      []string `json:"network,omitempty"`
 	Assets       []string `json:"assets,omitempty"`
@@ -94,17 +85,15 @@ type PluginPermissions struct {
 	OpenExternal bool     `json:"openExternal,omitempty"`
 }
 
-// PluginSettingOption is one selectable option for a "select" setting.
 type PluginSettingOption struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
 }
 
-// PluginSetting is one row the settings window renders.
 type PluginSetting struct {
 	Key         string                `json:"key"`
 	Label       string                `json:"label"`
-	Type        string                `json:"type,omitempty"` // "text" (default) | "select"
+	Type        string                `json:"type,omitempty"`
 	Help        string                `json:"help,omitempty"`
 	Placeholder string                `json:"placeholder,omitempty"`
 	Default     string                `json:"default,omitempty"`
@@ -133,7 +122,6 @@ func isValidHexColor(s string) bool {
 	return true
 }
 
-// CleanRelativePluginPath validates that a plugin-relative file path stays inside the plugin directory.
 func CleanRelativePluginPath(raw string) (string, error) {
 	cleaned := filepath.Clean(raw)
 	if cleaned == "." || strings.HasPrefix(cleaned, "..") || filepath.IsAbs(cleaned) || strings.HasPrefix(cleaned, "/") || strings.HasPrefix(cleaned, "\\") || strings.Contains(raw, "\\") {
@@ -142,7 +130,6 @@ func CleanRelativePluginPath(raw string) (string, error) {
 	return filepath.ToSlash(cleaned), nil
 }
 
-// NormalizePluginExtensions normalizes extension lists to lowercase without leading dots.
 func NormalizePluginExtensions(list []string) []string {
 	out := make([]string, 0, len(list))
 	seen := map[string]bool{}
@@ -157,7 +144,6 @@ func NormalizePluginExtensions(list []string) []string {
 	return out
 }
 
-// ValidatePluginManifest validates and normalizes a PluginManifest against the canonical schema.
 func ValidatePluginManifest(m *PluginManifest) error {
 	if m == nil {
 		return errors.New("manifest is nil")

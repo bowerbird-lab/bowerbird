@@ -23,10 +23,8 @@ export default defineContentScript({
   matches: ["<all_urls>"],
   cssInjectionMode: "manifest",
   main() {
-    // 1. Initialize floating drag-and-drop drop zone on current page
     initMediaDragDropZone();
 
-    // 2. Listen for background or popup triggers
     browser.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
       if (!message || typeof message !== "object" || !("type" in message)) return;
       const msgType = message.type;
@@ -41,10 +39,6 @@ export default defineContentScript({
     });
   },
 });
-
-/* =========================================================================
-   Batch Image Collector (React + shadcn UI inside Shadow DOM)
-   ========================================================================= */
 
 let batchShadowHost: HTMLElement | null = null;
 let batchReactRoot: ReactDOM.Root | null = null;
@@ -124,10 +118,6 @@ function closeBatchCollector() {
   }
 }
 
-/* =========================================================================
-   Area Screenshot Overlay (React + shadcn UI inside Shadow DOM)
-   ========================================================================= */
-
 let areaShadowHost: HTMLElement | null = null;
 let areaReactRoot: ReactDOM.Root | null = null;
 
@@ -151,7 +141,6 @@ function startAreaSelection() {
   areaReactRoot.render(
     <AreaSelectionOverlay
       onConfirm={async (box) => {
-        // Temporarily hide shadow host during screen capture
         if (areaShadowHost) {
           areaShadowHost.style.display = "none";
         }
@@ -237,15 +226,10 @@ function closeAreaSelection() {
   }
 }
 
-/* =========================================================================
-   DOM Page Image Scanner
-   ========================================================================= */
-
 function scanPageImages(): ExtractedImageItem[] {
   const result: ExtractedImageItem[] = [];
   const seenUrls = new Set<string>();
 
-  // 1. Scan <img>
   document.querySelectorAll("img").forEach((img) => {
     const src = img.currentSrc || img.src;
     if (isValidImageUrl(src) && !seenUrls.has(src)) {
@@ -263,7 +247,6 @@ function scanPageImages(): ExtractedImageItem[] {
     }
   });
 
-  // 2. Scan background-image
   document.querySelectorAll("*").forEach((el) => {
     const bg = window.getComputedStyle(el).backgroundImage;
     if (bg && bg.startsWith("url(") && !bg.includes("data:image/svg+xml")) {

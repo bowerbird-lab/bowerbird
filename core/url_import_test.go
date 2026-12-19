@@ -40,8 +40,6 @@ func TestImportFromURLSkipURL(t *testing.T) {
 		t.Fatalf("URL = %q, want source URL", withURL.URL)
 	}
 
-	// Content-addressed dedupe means a second identical payload would return the
-	// existing item; use a different color so this is a fresh item.
 	img.Set(1, 0, color.RGBA{B: 255, A: 255})
 	buf.Reset()
 	if err := png.Encode(&buf, img); err != nil {

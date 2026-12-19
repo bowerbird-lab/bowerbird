@@ -14,8 +14,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// MainView returns the reactive NSGo root view bound to host and ws, delegating
-// to the active desktop or mobile layout.
 func MainView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)

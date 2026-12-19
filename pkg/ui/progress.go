@@ -6,7 +6,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// ProgressSpec configures a linear progress bar.
 type ProgressSpec struct {
 	TestID        string
 	Label         string
@@ -16,13 +15,11 @@ type ProgressSpec struct {
 	Inverted      bool
 	Style         nsgocore.Style
 
-	// UIStyle selects the unified styled bar or the platform-native one.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// Progress renders a progress bar with the app's UIStyle.
 func Progress(cx *nsgocore.Scope, spec ProgressSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeProgress(cx, spec)

@@ -11,12 +11,6 @@ import android.provider.MediaStore
 import java.io.File
 import java.io.FileInputStream
 
-/**
- * Native media & migration helpers:
- * - File URI clipboard via BowerbirdFileProvider (ClipData + FileProvider)
- * - Streaming MediaStore export to Pictures/Movies/Downloads/Bowerbird
- * - Discovery of legacy Flutter app data directories for one-time migration
- */
 object MediaBridge {
     private const val MAX_CLIPBOARD_BYTES = 500_000_000L
     private const val CLIPBOARD_TTL_MS = 24L * 60L * 60L * 1000L

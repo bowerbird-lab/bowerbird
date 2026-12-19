@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// ScreenshotMode denotes the capture style.
 type ScreenshotMode string
 
 const (
@@ -21,10 +20,8 @@ const (
 	ScreenshotWindow     ScreenshotMode = "window"
 )
 
-// ErrScreenshotCancelled is returned when the user cancels an interactive capture (e.g. presses Esc).
 var ErrScreenshotCancelled = errors.New("screenshot cancelled")
 
-// captureExecutor is swappable for unit tests.
 var captureExecutor = defaultCaptureExecutor
 
 func defaultCaptureExecutor(mode ScreenshotMode, targetPath string) error {
@@ -44,13 +41,10 @@ func captureDarwin(mode ScreenshotMode, targetPath string) error {
 	var args []string
 	switch mode {
 	case ScreenshotArea:
-		// -i: interactive, -s: selection only (mouse drag)
 		args = []string{"-i", "-s", targetPath}
 	case ScreenshotWindow:
-		// -i: interactive, -w: window selection mode
 		args = []string{"-i", "-w", targetPath}
 	case ScreenshotFullscreen:
-		// -x: muted sound, -m: main screen
 		args = []string{"-x", "-m", targetPath}
 	default:
 		return fmt.Errorf("unsupported screenshot mode: %s", mode)
@@ -163,8 +157,6 @@ func copyScreenshotFile(src, dst string) error {
 	return err
 }
 
-// CaptureScreen performs a screenshot of the specified mode ("area", "fullscreen", "window")
-// and directly imports the captured image into the active library.
 func (s *Service) CaptureScreen(mode string) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -225,7 +217,6 @@ func (s *Service) CaptureScreen(mode string) (*Item, error) {
 	}
 	RecordLog("perf", "core", "[Pipeline 2/6] Screenshot saved to temp disk by OS", fmt.Sprintf("mode=%s size=%dB path=%s", m, fi.Size(), rawTmpPath), osCaptureMs)
 
-	// Create an isolated staging folder for the display filename so ImportFiles assigns the nice name
 	tStageStart := time.Now()
 	importDir, err := os.MkdirTemp("", "bb_import_*")
 	if err != nil {
@@ -289,17 +280,14 @@ func (s *Service) CaptureScreen(mode string) (*Item, error) {
 	return item, nil
 }
 
-// CaptureArea triggers area/selection screenshot and imports it to active library.
 func (s *Service) CaptureArea() (*Item, error) {
 	return s.CaptureScreen(string(ScreenshotArea))
 }
 
-// CaptureFullscreen triggers full-screen screenshot and imports it to active library.
 func (s *Service) CaptureFullscreen() (*Item, error) {
 	return s.CaptureScreen(string(ScreenshotFullscreen))
 }
 
-// CaptureWindow triggers window screenshot and imports it to active library.
 func (s *Service) CaptureWindow() (*Item, error) {
 	return s.CaptureScreen(string(ScreenshotWindow))
 }

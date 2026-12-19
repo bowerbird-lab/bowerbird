@@ -86,7 +86,6 @@ func TestGalleryRenderVirtualizationZoomModesAndSelection(t *testing.T) {
 	}, nsgotest.Size(1000, 720))
 	_ = root
 
-	// Virtualized mounting: top items mounted, far bottom items omitted.
 	app.Find("id:gallery-canvas")
 	app.Find("id:gallery-item-item-000")
 	app.Find("id:gallery-label-item-000")
@@ -94,7 +93,6 @@ func TestGalleryRenderVirtualizationZoomModesAndSelection(t *testing.T) {
 		t.Fatal("expected out-of-viewport item-359 not to be mounted")
 	}
 
-	// Press selects item-000 and activates accent border on thumb-ring.
 	app.Press("id:gallery-item-item-000")
 	ring := app.Find("id:gallery-thumb-ring-item-000")
 	if ring.Style.BorderWidth != 2 {
@@ -128,12 +126,10 @@ func TestComputeFocalAnchorScrollY(t *testing.T) {
 	prev := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160}, ratios, 900, len(ratios), "0")
 	cur := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 280}, ratios, 900, len(ratios), "0")
 
-	// When pinned at top (scrollY <= 2), anchor should stay pinned at top.
 	if _, _, changed := computeFocalAnchorScrollY(prev, cur, 0, 700, 245, 0); changed {
 		t.Fatal("expected scrollY=0 to remain pinned without shifting")
 	}
 
-	// When scrolled down mid-library, zoom increase should shift scrollY downward to keep focal row visible.
 	nextY, _, changed := computeFocalAnchorScrollY(prev, cur, 600, 700, 245, 0)
 	if !changed || nextY <= 600 {
 		t.Fatalf("expected focal anchor scrollY to advance on zoom-in, got changed=%v nextY=%v", changed, nextY)
@@ -205,7 +201,6 @@ func TestGalleryCanvasHeaderLayoutAndSelection(t *testing.T) {
 		t.Fatalf("selected thumb ring BorderWidth = %v, want 2", ring.Style.BorderWidth)
 	}
 
-	// Collapsing canvas header shrinks gallery-canvas-header back to 0 height and pulls gallery-canvas to Y=0.
 	app.Press("id:test-canvas-folder-banner")
 	if app.Exists("id:test-canvas-folder-banner") {
 		t.Fatal("expected test-canvas-folder-banner to unmount")
@@ -273,7 +268,7 @@ func TestGalleryGridKeepsColumnCountOnResize(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		return Render(cx, Spec{
 			LayoutMode: func() string { return ModeGrid },
-			RowHeight:  func() float64 { return 190 }, // gridColsForZoom(190) == 4
+			RowHeight:  func() float64 { return 190 },
 			Count:      func() int { return len(items) },
 			IDAt:       func(i int) string { return items[i].ID },
 			DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
@@ -292,7 +287,6 @@ func TestGalleryGridKeepsColumnCountOnResize(t *testing.T) {
 		t.Fatalf("expected item-004 on row 1 (>%v), got Y=%v", row0YBefore, item4YBefore)
 	}
 
-	// Narrowing the window must scale tiles in place without changing column count.
 	app.Resize(600, 720)
 	row0YAfter := app.Find("id:gallery-item-item-000").Bounds().Origin.Y
 	item3YAfter := app.Find("id:gallery-item-item-003").Bounds().Origin.Y
@@ -315,7 +309,6 @@ func TestBuildCrossZoomGhostScalesAndSlots(t *testing.T) {
 		t.Fatalf("prev.cols = %d, want 3", prev.cols)
 	}
 
-	// Zoom out: 3 cols -> 5 cols (ratio 3/5)
 	ghostOut := buildCrossZoomGhost(prev, 0, 0, 700, 245, 0, 3.0/5.0, 1.0, func(i int) string {
 		return fmt.Sprintf("thumb-%d.jpg", i)
 	})
@@ -327,7 +320,6 @@ func TestBuildCrossZoomGhostScalesAndSlots(t *testing.T) {
 			ghostOut.oldEndScale, ghostOut.newStartScale)
 	}
 
-	// Zoom in: 5 cols -> 3 cols
 	prev5 := computePlanState(layoutPrefs{layoutMode: ModeGrid, rowHeight: float64(gridColsForZoom(155))}, ratios, 840, len(ratios), "item-000")
 	if prev5.cols != 5 {
 		t.Fatalf("prev5.cols = %d, want 5", prev5.cols)
@@ -394,7 +386,6 @@ func TestGalleryPagesOverlayExpandsInPlaceWithoutReflow(t *testing.T) {
 
 	neighborBoundsBefore := app.Find("id:gallery-item-other-1").Bounds()
 
-	// Single-clicking the cover card only selects it; overlay stays closed.
 	app.Press("id:gallery-item-cover-1")
 	if selectedID != "cover-1" {
 		t.Fatalf("selectedID = %q, want cover-1", selectedID)
@@ -403,7 +394,6 @@ func TestGalleryPagesOverlayExpandsInPlaceWithoutReflow(t *testing.T) {
 		t.Fatalf("expected pages overlay to stay closed on card click")
 	}
 
-	// Clicking the pages pill expands all child pages in an overlay without reflowing neighbor.
 	app.Press("id:gallery-variant-toggle-cover-1")
 	backdrop := app.Find("id:gallery-pages-backdrop")
 	if backdrop.Bounds().Size.Height < 700 {
@@ -418,7 +408,6 @@ func TestGalleryPagesOverlayExpandsInPlaceWithoutReflow(t *testing.T) {
 		t.Fatalf("neighbor reflowed on overlay expand: before=%+v after=%+v", neighborBoundsBefore, neighborBoundsAfter)
 	}
 
-	// Clicking a child page selects it; double-clicking activates it.
 	app.Press("id:gallery-item-page-2")
 	if selectedID != "page-2" {
 		t.Fatalf("selectedID after clicking overlay page = %q, want page-2", selectedID)
@@ -428,7 +417,6 @@ func TestGalleryPagesOverlayExpandsInPlaceWithoutReflow(t *testing.T) {
 		t.Fatalf("activatedID after double-clicking overlay page = %q, want page-3", activatedID)
 	}
 
-	// Clicking the backdrop collapses the overlay; re-opening and clicking the cover toggle also collapses.
 	app.Press("id:gallery-pages-backdrop")
 	if app.Exists("id:gallery-pages-overlay-cover-1") {
 		t.Fatalf("expected pages overlay to close on backdrop click")
@@ -485,19 +473,16 @@ func TestGalleryPagesOverlayWithTransitionsDoesNotLoop(t *testing.T) {
 func TestLayoutFanPagesSpreadsAroundCover(t *testing.T) {
 	widths := []float64{100, 100, 100}
 
-	// Cover on left -> fans to the right.
 	right := layoutFanPages(visibleSlotItem{x: 20, y: 40, w: 100, h: 120}, widths, 120, 800, 16, 10)
 	if right[0].x <= 120 || right[1].x <= right[0].x || right[2].x <= right[1].x {
 		t.Fatalf("expected pages to fan right from x=20, got %+v", right)
 	}
 
-	// Cover on right edge -> fans to the left.
 	left := layoutFanPages(visibleSlotItem{x: 680, y: 40, w: 100, h: 120}, widths, 120, 800, 16, 10)
 	if left[0].x >= 680 || left[1].x >= left[0].x || left[2].x >= left[1].x {
 		t.Fatalf("expected pages to fan left from x=680, got %+v", left)
 	}
 
-	// Many pages with cover on left -> all rows align to right edge of cover (never under cover), at most 3 per row.
 	many := []float64{120, 120, 120, 120, 120}
 	rightStart := float64(20 + 100 + 10)
 	multiRow := layoutFanPages(visibleSlotItem{x: 20, y: 40, w: 100, h: 120}, many, 120, 800, 16, 10)

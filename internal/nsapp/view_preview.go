@@ -23,8 +23,6 @@ import (
 func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 
-	// Keep the renderless preview controller outside Dynamic so stage layout
-	// measurements and zoom/pan responsiveness persist across re-renders.
 	ctrl := preview.NewController(cx, preview.Options{
 		MinZoom:        0.25,
 		MaxZoom:        8.0,

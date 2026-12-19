@@ -34,7 +34,6 @@ function SkeletonText({
   )
 }
 
-/** Loading placeholder for the library grid / gallery. */
 function SkeletonGrid({
   count = 6,
   className,

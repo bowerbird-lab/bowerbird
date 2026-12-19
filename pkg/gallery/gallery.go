@@ -11,7 +11,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// Render mounts a virtualized, zoomable gallery inside cx configured by spec.
 func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	spec := rawSpec.withDefaults()
 
@@ -149,8 +148,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		}
 		activePagesID.Set(id)
 		pagesExpanded.Set(false)
-		// Commit the initial stacked frame before flipping pagesExpanded so NSGo
-		// runs the transform/opacity transition from the cover card outward.
 		pagesOpenTimer = time.AfterFunc(16*time.Millisecond, func() {
 			spec.PostUI(func() {
 				pagesOpenTimer = nil

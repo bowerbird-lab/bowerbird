@@ -1,8 +1,3 @@
-// Package preview provides a decoupled, center-stage media preview module for
-// NSGo applications. It separates input handling and viewport mathematics into a
-// renderless interaction layer (Controller and Renderless) whose reactive
-// ViewportState drives the rendering layer (RenderContent / Render) as well as
-// optional sibling overlay layers.
 package preview
 
 import (
@@ -13,7 +8,6 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
 
-// Kind classifies the preview renderer strategy for an item.
 type Kind string
 
 const (
@@ -40,18 +34,13 @@ const (
 	DefaultMaxDocumentBytes = 16 << 20
 )
 
-// WheelMode controls how non-touchpad mouse wheel events behave on zoomable content.
 type WheelMode uint8
 
 const (
-	// WheelZoom zooms around the pointer cursor on mouse wheel turns, while
-	// touchpad scrolls pan (unless Ctrl/Cmd is held).
 	WheelZoom WheelMode = iota
-	// WheelPan pans on mouse wheel turns unless Ctrl/Cmd is held.
 	WheelPan
 )
 
-// WebViewConfig configures an embedded WebView preview plugin or page.
 type WebViewConfig struct {
 	URL           string
 	Scheme        string
@@ -60,7 +49,6 @@ type WebViewConfig struct {
 	Incognito     bool
 }
 
-// Item describes a single media item rendered in the center preview stage.
 type Item struct {
 	ID           string
 	Name         string
@@ -78,12 +66,10 @@ type Item struct {
 	CustomRender func(cx *nsgocore.Scope, vp func() ViewportState) nsgocore.Node
 }
 
-// SupportsZoom reports whether the item uses interactive zoom/pan viewport state.
 func (it Item) SupportsZoom() bool {
 	return it.Kind == KindImage || it.Kind == KindRaster || it.AllowZoom
 }
 
-// Labels holds UI copy for the preview rendering layer so callers can plug in i18n.
 type Labels struct {
 	AudioHint        string
 	Play             string
@@ -115,39 +101,28 @@ func (l Labels) withDefaults() Labels {
 	return l
 }
 
-// Options configures the renderless interaction controller.
 type Options struct {
 	MinZoom          float64
 	MaxZoom          float64
 	ZoomStep         float64
-	DoubleClickZoom  float64 // Set < 0 to disable double-click zoom toggle.
+	DoubleClickZoom  float64
 	StagePadding     float64
 	DefaultStageSize nsgocore.Size
 	WheelMode        WheelMode
 	WheelSensitivity float64
 	PanStep          float64
 
-	// EnableSpacePan lets holding Space activate hand/pan mode and consume Space.
-	// Leave false when the host app binds Space to close/toggle the preview modal.
 	EnableSpacePan bool
-	// PanWithoutZoom allows pointer dragging and touchpad panning even at 1.0x zoom.
 	PanWithoutZoom bool
-	// FreePan disables automatic edge clamping so content can be dragged freely.
-	FreePan bool
-	// AllowRotate tracks two-finger rotation gestures in ViewportState.Rotation.
-	AllowRotate bool
-	// AutoFocus focuses the renderless stage container on pointer press so
-	// subsequent keyboard events route directly to it.
-	AutoFocus bool
+	FreePan        bool
+	AllowRotate    bool
+	AutoFocus      bool
 
 	OnNavigate     func(delta int)
-	// OnPageNavigate is invoked on Up/Down arrow keys when the viewport is not
-	// zoomed or pannable (for switching pages inside a grouped item). Returning
-	// true consumes the key event.
 	OnPageNavigate func(delta int) bool
 	OnDismiss      func()
-	OnKeyDown  func(nsgocore.KeyEvent) bool
-	OnKeyUp    func(nsgocore.KeyEvent)
+	OnKeyDown      func(nsgocore.KeyEvent) bool
+	OnKeyUp        func(nsgocore.KeyEvent)
 }
 
 func (o Options) withDefaults() Options {
@@ -183,8 +158,6 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
-// ViewportState contains the reactive response values computed by the renderless
-// interaction layer and consumed by the rendering layer (and sibling overlay layers).
 type ViewportState struct {
 	StageWidth     float64
 	StageHeight    float64
@@ -200,7 +173,7 @@ type ViewportState struct {
 	Zoom     float64
 	OffsetX  float64
 	OffsetY  float64
-	Rotation float64 // Radians
+	Rotation float64
 
 	PointerX      float64
 	PointerY      float64
@@ -215,7 +188,6 @@ type ViewportState struct {
 	Cursor        nsgocore.Cursor
 }
 
-// ImageRect returns the rendered content bounds in stage coordinates.
 func (s ViewportState) ImageRect() nsgocore.Bounds {
 	return nsgocore.Bounds{
 		Origin: nsgocore.Point{
@@ -229,8 +201,6 @@ func (s ViewportState) ImageRect() nsgocore.Bounds {
 	}
 }
 
-// StageToContent maps a stage-local coordinate (sx, sy) to intrinsic content
-// coordinates (cx, cy).
 func (s ViewportState) StageToContent(sx, sy float64) (cx, cy float64) {
 	rect := s.ImageRect()
 	dx := sx - float64(rect.Origin.X)
@@ -248,8 +218,6 @@ func (s ViewportState) StageToContent(sx, sy float64) (cx, cy float64) {
 	return cx, cy
 }
 
-// ContentToStage maps an intrinsic content coordinate (cx, cy) to stage-local
-// coordinates (sx, sy).
 func (s ViewportState) ContentToStage(cx, cy float64) (sx, sy float64) {
 	rect := s.ImageRect()
 	sx = float64(rect.Origin.X)
@@ -267,11 +235,8 @@ func (s ViewportState) ContentToStage(cx, cy float64) (sx, sy float64) {
 	return sx, sy
 }
 
-// PixelDecoder decodes a native raster file path into an RGBA image and its
-// intrinsic dimensions.
 type PixelDecoder func(path string) (rgba *image.RGBA, natW, natH int, err error)
 
-// Spec configures the center-stage preview component.
 type Spec struct {
 	TestID          string
 	Controller      *Controller
@@ -285,8 +250,6 @@ type Spec struct {
 	PostUI          func(fn func())
 	SyncMode        bool
 
-	// OverlayLayers renders optional sibling layers (such as multi-layer canvases,
-	// annotations, or crop guides) above the preview content inside the same stage.
 	OverlayLayers func(cx *nsgocore.Scope, vp func() ViewportState) []nsgocore.Node
 }
 

@@ -15,7 +15,6 @@ permissions:
   contents: write
 
 jobs:
-  # Resolve the tag once and pass -version to `nsgo build` in every build job.
   prepare:
     runs-on: ubuntu-latest
     outputs:

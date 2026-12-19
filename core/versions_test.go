@@ -47,7 +47,6 @@ func TestItemReplaceBackupRestoreAndDeleteVersion(t *testing.T) {
 	item := items[0]
 	origHex := item.Hex
 
-	// 1. Replace with a new blue PNG (64x48) -> old red PNG should be backed up in same directory
 	newPNG := makeSolidPNG(t, 64, 48, color.RGBA{R: 30, G: 90, B: 220, A: 255})
 	updated, err := mgr.ReplaceItemWithBackup(item.ID, newPNG, ReplaceItemOptions{
 		Extension: "png",
@@ -79,7 +78,6 @@ func TestItemReplaceBackupRestoreAndDeleteVersion(t *testing.T) {
 		t.Fatalf("backup file missing in same dir %s: %v", backupFile, err)
 	}
 
-	// Verify metadata.json persisted versions
 	metaBytes, err := os.ReadFile(filepath.Join(updated.ItemPath, "metadata.json"))
 	if err != nil {
 		t.Fatalf("read metadata.json: %v", err)
@@ -92,7 +90,6 @@ func TestItemReplaceBackupRestoreAndDeleteVersion(t *testing.T) {
 		t.Fatalf("metadata.json versions = %+v, want 1 entry with id %s", meta.Versions, v0.ID)
 	}
 
-	// 2. Restore original version -> active becomes 32x24 red again, and blue 64x48 becomes a backup
 	restored, err := mgr.RestoreItemVersion(item.ID, v0.ID)
 	if err != nil {
 		t.Fatalf("RestoreItemVersion: %v", err)
@@ -107,7 +104,6 @@ func TestItemReplaceBackupRestoreAndDeleteVersion(t *testing.T) {
 		t.Fatalf("backup after restore = %dx%d, want 64x48", restored.Versions[0].Width, restored.Versions[0].Height)
 	}
 
-	// 3. Delete historical version -> backup file removed from disk and metadata.json updated
 	delID := restored.Versions[0].ID
 	delFile := filepath.Join(restored.ItemPath, restored.Versions[0].Filename)
 	afterDel, err := mgr.DeleteItemVersion(item.ID, delID)
@@ -121,7 +117,6 @@ func TestItemReplaceBackupRestoreAndDeleteVersion(t *testing.T) {
 		t.Fatalf("deleted backup file still exists: %s", delFile)
 	}
 
-	// 4. SaveNewItemFromBytes creates a distinct new item
 	saved, err := mgr.SaveNewItemFromBytes(newPNG, "blue-copy.png", ImportItemOptions{
 		Prompt: "make it blue",
 	})

@@ -5,7 +5,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// SettingsNavItem is one destination of a settings sidebar.
 type SettingsNavItem struct {
 	ID    string
 	Label string
@@ -13,14 +12,11 @@ type SettingsNavItem struct {
 	Badge string
 }
 
-// SettingsNavGroup is a titled group of settings destinations.
 type SettingsNavGroup struct {
 	Title string
 	Items []SettingsNavItem
 }
 
-// SettingsLayoutSpec configures the settings window's left navigation and the
-// page shown beside it, as Pond's settings sidebar and page.
 type SettingsLayoutSpec struct {
 	TestID        string
 	Groups        []SettingsNavGroup
@@ -31,14 +27,11 @@ type SettingsLayoutSpec struct {
 	NavWidth      nsgocore.Points
 	Style         nsgocore.Style
 
-	// UIStyle selects the unified two-pane settings layout or a compact
-	// platform-native single list.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// SettingsLayout renders the settings layout with the app's UIStyle.
 func SettingsLayout(cx *nsgocore.Scope, spec SettingsLayoutSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeSettingsLayout(cx, spec)
@@ -222,7 +215,6 @@ func nativeSettingsLayout(cx *nsgocore.Scope, spec SettingsLayoutSpec) nsgocore.
 	}
 }
 
-// SettingsSectionSpec configures a settings page section.
 type SettingsSectionSpec struct {
 	TestID      string
 	Title       string
@@ -236,7 +228,6 @@ type SettingsSectionSpec struct {
 	ReducedMotion func() bool
 }
 
-// SettingsSection renders a settings section with the app's UIStyle.
 func SettingsSection(cx *nsgocore.Scope, spec SettingsSectionSpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	header := make([]nsgocore.Node, 0, 2)
@@ -277,8 +268,6 @@ func SettingsSection(cx *nsgocore.Scope, spec SettingsSectionSpec) nsgocore.Node
 	}
 }
 
-// SettingsRowSpec configures one settings row: a title and description with a
-// control at the trailing edge, as Pond's field-control.
 type SettingsRowSpec struct {
 	TestID      string
 	Title       string
@@ -294,7 +283,6 @@ type SettingsRowSpec struct {
 	ReducedMotion func() bool
 }
 
-// SettingsRow renders one settings row with the app's UIStyle.
 func SettingsRow(cx *nsgocore.Scope, spec SettingsRowSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nsui.FormRow{
@@ -360,7 +348,6 @@ func styledSettingsRow(cx *nsgocore.Scope, spec SettingsRowSpec) nsgocore.Node {
 	}
 }
 
-// SettingsGroupSpec configures a titled group of settings rows.
 type SettingsGroupSpec struct {
 	TestID   string
 	Title    string
@@ -369,7 +356,6 @@ type SettingsGroupSpec struct {
 	UIStyle  func() UIStyle
 }
 
-// SettingsGroup renders a titled group of settings rows with the app's UIStyle.
 func SettingsGroup(cx *nsgocore.Scope, spec SettingsGroupSpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	children := make([]nsgocore.Node, 0, len(spec.Children)+1)

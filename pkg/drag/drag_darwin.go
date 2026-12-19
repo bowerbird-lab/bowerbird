@@ -580,14 +580,10 @@ import (
 	"unsafe"
 )
 
-// InstallHook installs the macOS WKWebView pasteboard drag hook.
 func InstallHook() {
 	C.installNativeDragHook()
 }
 
-// StartFiles starts a native macOS NSDraggingSession for one or more
-// file paths using the current AppKit mouse event and optional PNG preview.
-// Must be called on the main/UI thread during a mouse drag gesture.
 func StartFiles(paths []string, opts Options) error {
 	onEnd := opts.OnEnd
 	previewPNG := opts.PreviewPNG
@@ -623,8 +619,6 @@ func StartFiles(paths []string, opts Options) error {
 	return nil
 }
 
-// CopyFiles writes the given file paths directly to the macOS general
-// pasteboard as native file URLs (and NSImage when a single image is copied).
 func CopyFiles(paths []string) error {
 	if len(paths) == 0 {
 		return errors.New("no files to copy")
@@ -641,7 +635,6 @@ func CopyFiles(paths []string) error {
 	return nil
 }
 
-// AugmentPasteboardForTesting exercises the pasteboard file extraction and augmentation logic.
 func AugmentPasteboardForTesting(paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return nil, nil

@@ -1,10 +1,3 @@
-// Package ingest implements Bowerbird's decoupled post-drop parsing pipeline.
-//
-// It accepts raw dropped payloads (URIs, local paths, remote URLs, text, HTML
-// fragments, and internal item IDs), runs built-in classification and plugin
-// middlewares/URL resolvers, and produces a normalized Output stamped with a
-// storage Destination and extended ItemMeta. It does not touch SQLite or copy
-// files into a library; callers commit the resulting Output to storage.
 package ingest
 
 import (
@@ -13,8 +6,6 @@ import (
 	"strings"
 )
 
-// ItemKind identifies whether a parsed external entry originates from a local
-// filesystem path or a remote URL.
 type ItemKind string
 
 const (
@@ -22,41 +13,28 @@ const (
 	KindURL  ItemKind = "url"
 )
 
-// DestinationKind describes how a drop target stores or routes parsed entries.
 type DestinationKind string
 
 const (
-	// DestRoot stores external entries at the library root (not in a folder).
-	DestRoot DestinationKind = "root"
-	// DestFolder stores external entries and internal items into FolderID.
+	DestRoot   DestinationKind = "root"
 	DestFolder DestinationKind = "folder"
-	// DestPages links internal items or imports external entries as pages
-	// (variants) of ParentItemID.
-	DestPages DestinationKind = "pages"
-	// DestTrash moves internal items to the trash; external imports are skipped.
-	DestTrash DestinationKind = "trash"
-	// DestReject rejects all dropped entries (for example, while viewing Trash).
+	DestPages  DestinationKind = "pages"
+	DestTrash  DestinationKind = "trash"
 	DestReject DestinationKind = "reject"
 )
 
-// Destination declares where a drop landed and what extended metadata should
-// be attached to every parsed output item.
 type Destination struct {
 	Kind         DestinationKind `json:"kind"`
 	FolderID     string          `json:"folderId,omitempty"`
 	ParentItemID string          `json:"parentItemId,omitempty"`
-	// FlattenDirs instructs ApplyDestination to flatten parsed directory trees
-	// into Output.Items (always enabled for DestPages).
-	FlattenDirs bool     `json:"flattenDirs,omitempty"`
-	Meta        ItemMeta `json:"meta,omitempty"`
+	FlattenDirs  bool            `json:"flattenDirs,omitempty"`
+	Meta         ItemMeta        `json:"meta,omitempty"`
 }
 
-// RootDestination returns a Destination targeting the library root.
 func RootDestination() Destination {
 	return Destination{Kind: DestRoot}
 }
 
-// FolderDestination returns a Destination targeting folderID (or root if empty).
 func FolderDestination(folderID string) Destination {
 	folderID = strings.TrimSpace(folderID)
 	if folderID == "" {
@@ -65,7 +43,6 @@ func FolderDestination(folderID string) Destination {
 	return Destination{Kind: DestFolder, FolderID: folderID}
 }
 
-// PagesDestination returns a Destination targeting the page/variant group of parentItemID.
 func PagesDestination(parentItemID string) Destination {
 	parentItemID = strings.TrimSpace(parentItemID)
 	if parentItemID == "" {
@@ -74,36 +51,29 @@ func PagesDestination(parentItemID string) Destination {
 	return Destination{Kind: DestPages, ParentItemID: parentItemID, FlattenDirs: true}
 }
 
-// TrashDestination returns a Destination that moves dropped internal items to trash.
 func TrashDestination() Destination {
 	return Destination{Kind: DestTrash}
 }
 
-// RejectDestination returns a Destination that rejects dropped entries.
 func RejectDestination() Destination {
 	return Destination{Kind: DestReject}
 }
 
-// WithMeta returns a copy of d with extra metadata merged in.
 func (d Destination) WithMeta(meta ItemMeta) Destination {
 	d.Meta = d.Meta.MergedWith(meta)
 	return d
 }
 
-// WithTags returns a copy of d with additional tags appended.
 func (d Destination) WithTags(tags ...string) Destination {
 	d.Meta = d.Meta.MergedWith(ItemMeta{Tags: tags})
 	return d
 }
 
-// WithFolderIDs returns a copy of d with additional folder IDs appended.
 func (d Destination) WithFolderIDs(folderIDs ...string) Destination {
 	d.Meta = d.Meta.MergedWith(ItemMeta{FolderIDs: folderIDs})
 	return d
 }
 
-// ItemMeta carries extended metadata produced by plugins, auto-parsers, and
-// drop-target destination declarations.
 type ItemMeta struct {
 	Name            string            `json:"name,omitempty"`
 	SourceURL       string            `json:"sourceUrl,omitempty"`
@@ -119,7 +89,6 @@ type ItemMeta struct {
 	Extra           map[string]any    `json:"extra,omitempty"`
 }
 
-// Clone returns a deep copy of m.
 func (m ItemMeta) Clone() ItemMeta {
 	out := m
 	if len(m.Tags) > 0 {
@@ -137,9 +106,6 @@ func (m ItemMeta) Clone() ItemMeta {
 	return out
 }
 
-// MergedWith returns a copy of m extended with non-empty values from ext.
-// Existing scalar fields on m take precedence; Tags, FolderIDs, Headers, and
-// Extra are merged additively.
 func (m ItemMeta) MergedWith(ext ItemMeta) ItemMeta {
 	out := m.Clone()
 	if out.Name == "" {
@@ -193,28 +159,16 @@ func (m ItemMeta) MergedWith(ext ItemMeta) ItemMeta {
 	return out
 }
 
-// ParseOptions controls how Input is normalized and parsed.
 type ParseOptions struct {
-	// ExpandDirectories walks dropped local directories into ParsedFolder trees.
-	// Defaults to true.
 	ExpandDirectories *bool `json:"expandDirectories,omitempty"`
-	// IncludeHidden keeps dotfiles and dot-directories when walking folders.
-	IncludeHidden bool `json:"includeHidden,omitempty"`
-	// RecordSourceURL retains SourceURL metadata on URL-imported items.
-	// Defaults to true.
-	RecordSourceURL *bool `json:"recordSourceUrl,omitempty"`
-	// ResolveURLs runs registered URLResolver plugins and HTML fallback.
-	// Defaults to true.
-	ResolveURLs *bool `json:"resolveUrls,omitempty"`
-	// MaxHTMLCandidates limits the number of candidate media URLs extracted from
-	// an HTML fragment. Defaults to 16.
-	MaxHTMLCandidates int `json:"maxHtmlCandidates,omitempty"`
+	IncludeHidden     bool  `json:"includeHidden,omitempty"`
+	RecordSourceURL   *bool `json:"recordSourceUrl,omitempty"`
+	ResolveURLs       *bool `json:"resolveUrls,omitempty"`
+	MaxHTMLCandidates int   `json:"maxHtmlCandidates,omitempty"`
 }
 
-// BoolPtr returns a pointer to v for ParseOptions fields.
 func BoolPtr(v bool) *bool { return &v }
 
-// DefaultParseOptions returns the standard pipeline parsing options.
 func DefaultParseOptions() ParseOptions {
 	return ParseOptions{
 		ExpandDirectories: BoolPtr(true),
@@ -241,7 +195,6 @@ func (o ParseOptions) withDefaults() ParseOptions {
 	return out
 }
 
-// Input represents a raw drop or import payload entering the ingest pipeline.
 type Input struct {
 	URIs              []string     `json:"uris,omitempty"`
 	Text              string       `json:"text,omitempty"`
@@ -250,13 +203,9 @@ type Input struct {
 	InternalItemIDs   []string     `json:"internalItemIds,omitempty"`
 	ActiveLibraryPath string       `json:"activeLibraryPath,omitempty"`
 	Options           ParseOptions `json:"options,omitempty"`
-	// Destination is optional. When provided, Pipeline.Parse applies it to Output
-	// after all parsers and plugin middlewares complete.
-	Destination *Destination `json:"destination,omitempty"`
+	Destination       *Destination `json:"destination,omitempty"`
 }
 
-// ParsedItem represents one external file or resolved remote URL entry ready
-// to be committed into a library.
 type ParsedItem struct {
 	Kind       ItemKind `json:"kind"`
 	SourcePath string   `json:"sourcePath,omitempty"`
@@ -269,7 +218,6 @@ type ParsedItem struct {
 	Meta       ItemMeta `json:"meta,omitempty"`
 }
 
-// ParsedFolder represents a local directory tree discovered during parsing.
 type ParsedFolder struct {
 	Name           string         `json:"name"`
 	SourcePath     string         `json:"sourcePath,omitempty"`
@@ -279,7 +227,6 @@ type ParsedFolder struct {
 	Meta           ItemMeta       `json:"meta,omitempty"`
 }
 
-// SkippedReason explains why an input entry was excluded from Output.
 type SkippedReason string
 
 const (
@@ -290,14 +237,12 @@ const (
 	SkipPolicy      SkippedReason = "policy"
 )
 
-// SkippedEntry records an ignored input entry and why it was skipped.
 type SkippedEntry struct {
 	Raw    string        `json:"raw"`
 	Reason SkippedReason `json:"reason"`
 	Detail string        `json:"detail,omitempty"`
 }
 
-// EntryError records a non-fatal per-entry parsing or plugin failure.
 type EntryError struct {
 	Raw        string `json:"raw"`
 	ResolverID string `json:"resolverId,omitempty"`
@@ -305,7 +250,6 @@ type EntryError struct {
 	Message    string `json:"message"`
 }
 
-// Output is the structured result produced by Pipeline.Parse.
 type Output struct {
 	InternalIDs []string       `json:"internalIds,omitempty"`
 	Items       []ParsedItem   `json:"items,omitempty"`
@@ -315,14 +259,10 @@ type Output struct {
 	Destination Destination    `json:"destination"`
 }
 
-// HasWork reports whether Output contains any internal IDs, external items,
-// or external folder trees to commit.
 func (o Output) HasWork() bool {
 	return len(o.InternalIDs) > 0 || len(o.Items) > 0 || len(o.Folders) > 0
 }
 
-// ExternalItemCount returns the total number of external items across Items and
-// all nested Folders.
 func (o Output) ExternalItemCount() int {
 	total := len(o.Items)
 	var countFolder func(f ParsedFolder)
@@ -338,8 +278,6 @@ func (o Output) ExternalItemCount() int {
 	return total
 }
 
-// ApplyDestination stamps dest onto Output and merges its storage location and
-// extended metadata onto every parsed item and folder tree.
 func (o *Output) ApplyDestination(dest Destination) {
 	if o == nil {
 		return
@@ -363,7 +301,6 @@ func (o *Output) ApplyDestination(dest Destination) {
 		return
 
 	case DestTrash:
-		// Only internal items can be dropped onto Trash.
 		for _, it := range o.Items {
 			o.Skipped = append(o.Skipped, SkippedEntry{Raw: itemRawRef(it), Reason: SkipPolicy, Detail: "trash only accepts library items"})
 		}
@@ -386,8 +323,6 @@ func (o *Output) ApplyDestination(dest Destination) {
 		}
 		f.Meta = f.Meta.MergedWith(dest.Meta)
 		for i := range f.Items {
-			// Items inside a ParsedFolder belong to that created folder, so only
-			// merge non-folder extended meta (tags, note, prompt, rating, extra).
 			metaNoFolder := dest.Meta.Clone()
 			metaNoFolder.FolderIDs = nil
 			f.Items[i].Meta = f.Items[i].Meta.MergedWith(metaNoFolder)

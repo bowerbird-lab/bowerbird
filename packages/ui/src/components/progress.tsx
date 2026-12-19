@@ -26,10 +26,6 @@ export interface ProgressProps
   indicatorClassName?: string
 }
 
-/**
- * Storage meters and import progress. Colour shifts to `warning` /
- * `destructive` at the capacity guard thresholds.
- */
 function Progress({
   className,
   indicatorClassName,

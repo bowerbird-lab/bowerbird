@@ -1,4 +1,3 @@
-// Bowerbird Desktop API Client for Browser Extension
 import { browser } from "wxt/browser";
 
 export interface LibraryInfo {
@@ -110,10 +109,6 @@ export async function setStoredApiUrl(url: string): Promise<void> {
   } catch {}
 }
 
-/**
- * Universal interface to check whether Bowerbird desktop application is currently running.
- * Uses a fast 1500ms timeout to avoid UI blocking.
- */
 export async function checkAppRunning(targetUrl?: string): Promise<AppRunningStatus> {
   const base = targetUrl || (await getStoredApiUrl());
   try {

@@ -8,8 +8,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// windowShellInset matches ui.SidebarShellInset's margin and traffic-light
-// offset so Inset and Framed layouts share identical window control spacing.
 const windowShellInset nsgocore.Points = 5
 
 // windowControlsStart returns the leading X coordinate where header controls
@@ -27,9 +25,6 @@ func windowControlsStart(cx *nsgocore.Scope) nsgocore.Points {
 	return end + 12
 }
 
-// DesktopShellSpec configures a unified desktop window shell with a sidebar,
-// header bar, and content area, matching the main window's chrome and inset
-// card styling.
 type DesktopShellSpec struct {
 	TestID               string
 	InsetUI              bool
@@ -58,9 +53,6 @@ type DesktopShellSpec struct {
 	ReducedMotion        func() bool
 }
 
-// DesktopWindowLayout renders a unified desktop window shell using
-// CompactSidebarShell, supporting both plain and inset-card variants and
-// shared sidebar chrome/vibrancy styling.
 func DesktopWindowLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgocore.Node {
 	layout := ResolveShellLayout(spec.ShellLayout, spec.InsetUI)
 	spec.ShellLayout = layout
@@ -233,7 +225,6 @@ func renderFramedDesktopLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoco
 	const framePad = windowShellInset
 	const sheetRadius nsgocore.Points = 12
 
-	// Outer titlebar strip sitting on the window chrome.
 	headerChildren := make([]nsgocore.Node, 0, len(header)+1+len(actions))
 	headerChildren = append(headerChildren, header...)
 	headerChildren = append(headerChildren, nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}})
@@ -257,7 +248,6 @@ func renderFramedDesktopLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoco
 		Children: headerChildren,
 	}
 
-	// Sidebar inside the unified rounded sheet, separated by a right hairline.
 	sidebarChildren := make([]nsgocore.Node, 0, 2+len(spec.Sidebar)+len(spec.SidebarFooter))
 	if len(spec.SidebarActions) > 0 {
 		sidebarChildren = append(sidebarChildren, nsgocore.View{

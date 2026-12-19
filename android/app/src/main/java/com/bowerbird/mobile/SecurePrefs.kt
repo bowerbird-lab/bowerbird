@@ -10,10 +10,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/**
- * Encrypted key/value storage backed by the Android Keystore. The Go app calls
- * secure.get / secure.set / secure.delete through the NSGo host channel.
- */
 class SecurePrefs(context: Context) {
     private val prefs = context.getSharedPreferences("bowerbird_secure", Context.MODE_PRIVATE)
 

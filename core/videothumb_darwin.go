@@ -12,8 +12,6 @@ import (
 	"github.com/ebitengine/purego/objc"
 )
 
-// ExtractNativeVideoFrame attempts to extract the embedded cover artwork or first frame
-// of a video file using native OS media APIs (AVFoundation on macOS via purego).
 func ExtractNativeVideoFrame(filePath string) (image.Image, int, int) {
 	if filePath == "" {
 		return nil, 0, 0
@@ -47,7 +45,6 @@ func ExtractNativeVideoFrame(filePath string) (image.Image, int, int) {
 
 	var width, height int
 
-	// 1. Determine natural video track dimensions (accounting for preferredTransform).
 	if mediaTypeVideo := darwinDlsymID(darwinAVLib, "AVMediaTypeVideo"); mediaTypeVideo != 0 {
 		tracks := asset.Send(selTracksWithMediaType, mediaTypeVideo)
 		if tracks != 0 && objc.Send[uintptr](tracks, selCount) > 0 {
@@ -66,7 +63,6 @@ func ExtractNativeVideoFrame(filePath string) (image.Image, int, int) {
 		}
 	}
 
-	// 2. Priority 1: Check for embedded artwork / cover metadata in the video container.
 	artworkKey := darwinDlsymID(darwinAVLib, "AVMetadataCommonKeyArtwork")
 	keySpaceCommon := darwinDlsymID(darwinAVLib, "AVMetadataKeySpaceCommon")
 	if artworkKey != 0 && keySpaceCommon != 0 {
@@ -124,7 +120,6 @@ func ExtractNativeVideoFrame(filePath string) (image.Image, int, int) {
 		}
 	}
 
-	// 3. Priority 2: Extract first video frame via AVAssetImageGenerator.
 	gen := objc.ID(clsAVAssetImageGen).Send(selAlloc).Send(selInitWithAsset, asset)
 	if gen == 0 {
 		return nil, width, height
@@ -140,7 +135,7 @@ func ExtractNativeVideoFrame(filePath string) (image.Image, int, int) {
 
 	var actualTime cmTime
 	var nsErr objc.ID
-	reqTime := cmTime{Value: 0, Timescale: 600, Flags: 1} // kCMTimeFlags_Valid = 1
+	reqTime := cmTime{Value: 0, Timescale: 600, Flags: 1}
 	cgImg := objc.Send[uintptr](gen, selCopyCGImageAtTime, reqTime, &actualTime, &nsErr)
 	if cgImg == 0 {
 		return nil, width, height

@@ -2,34 +2,23 @@ package core
 
 import "errors"
 
-// Colour modes understood by the application. They mirror the values stored in
-// `UserData.Theme` and persisted by the frontend under the "bowerbird-ui-theme"
-// localStorage key, so a value written by either side is always valid.
 const (
 	ThemeDark   = "dark"
 	ThemeLight  = "light"
 	ThemeSystem = "system"
 )
 
-// settingsWindowName is the stable identifier of the single settings window.
-// It is used to reuse an already-open window instead of spawning duplicates.
 const settingsWindowName = "settings"
 
-// ThemeChangedEvent is broadcast whenever the colour mode changes so every
-// open window (main + settings) can restyle itself immediately.
 const ThemeChangedEvent = "theme-changed"
 
-// LanguageChangedEvent is broadcast whenever the language changes so every
-// open window (main + settings) can update its translations immediately.
 const LanguageChangedEvent = "language-changed"
 
-// Import modes control whether local files are copied or moved into the library.
 const (
 	ImportModeCopy = "copy"
 	ImportModeMove = "move"
 )
 
-// ImportModeChangedEvent is broadcast whenever the import mode changes.
 const ImportModeChangedEvent = "import-mode-changed"
 
 func isValidImportMode(mode string) bool {
@@ -58,8 +47,6 @@ func isValidTheme(theme string) bool {
 	}
 }
 
-// GetTheme returns the persisted colour mode, or an empty string when the user
-// has never picked one (letting the frontend fall back to its local default).
 func (s *Service) GetTheme() string {
 	if s.mgr == nil || s.mgr.userData == nil {
 		return ""
@@ -71,8 +58,6 @@ func (s *Service) GetTheme() string {
 	return theme
 }
 
-// SetTheme validates and persists the colour mode, then broadcasts the change
-// to every open window via the application event bus.
 func (s *Service) SetTheme(theme string) error {
 	if !isValidTheme(theme) {
 		return NewAppError(ErrCodeInvalidTheme, "invalid theme: "+theme)
@@ -92,8 +77,6 @@ func (s *Service) SetTheme(theme string) error {
 	return nil
 }
 
-// GetLanguage returns the persisted language code, or an empty string when the user
-// has never picked one (letting the frontend fall back to its system/local default).
 func (s *Service) GetLanguage() string {
 	if s.mgr == nil || s.mgr.userData == nil {
 		return ""
@@ -105,8 +88,6 @@ func (s *Service) GetLanguage() string {
 	return lang
 }
 
-// SetLanguage validates and persists the language preference, then broadcasts the change
-// to every open window via the application event bus.
 func (s *Service) SetLanguage(language string) error {
 	if !isValidLanguage(language) {
 		return NewAppError(ErrCodeInvalidLanguage, "invalid language: "+language)
@@ -122,8 +103,6 @@ func (s *Service) SetLanguage(language string) error {
 	return nil
 }
 
-// GetImportMode returns the persisted import mode ("copy" or "move"),
-// defaulting to "copy".
 func (s *Service) GetImportMode() string {
 	if s.mgr == nil || s.mgr.userData == nil {
 		return ImportModeCopy
@@ -135,8 +114,6 @@ func (s *Service) GetImportMode() string {
 	return mode
 }
 
-// SetImportMode validates and persists the import mode, then broadcasts the
-// change to every open window.
 func (s *Service) SetImportMode(mode string) error {
 	if !isValidImportMode(mode) {
 		return NewAppError(ErrCodeInvalidImportMode, "invalid import mode: "+mode)
@@ -150,15 +127,10 @@ func (s *Service) SetImportMode(mode string) error {
 	return nil
 }
 
-// LightweightModeChangedEvent is broadcast when the user toggles lightweight mode.
 const LightweightModeChangedEvent = "lightweight-mode-changed"
 
-// VibrancyChangedEvent is broadcast when the window blur is turned on or off,
-// so every open window can restyle itself immediately.
 const VibrancyChangedEvent = "vibrancy-changed"
 
-// GetVibrancyEnabled reports whether windows show a blurred material behind a
-// transparent page.
 func (s *Service) GetVibrancyEnabled() bool {
 	if s.mgr == nil || s.mgr.userData == nil {
 		return false
@@ -166,8 +138,6 @@ func (s *Service) GetVibrancyEnabled() bool {
 	return s.mgr.userData.GetVibrancyEnabled()
 }
 
-// SetVibrancyEnabled persists the preference, hands it to the native windows
-// and broadcasts the change to every open window.
 func (s *Service) SetVibrancyEnabled(enabled bool) error {
 	if s.mgr != nil && s.mgr.userData != nil {
 		if err := s.mgr.userData.SetVibrancyEnabled(enabled); err != nil {
@@ -181,7 +151,6 @@ func (s *Service) SetVibrancyEnabled(enabled bool) error {
 	return nil
 }
 
-// GetLightweightModeEnabled reports whether idle webviews should be torn down.
 func (s *Service) GetLightweightModeEnabled() bool {
 	if s.mgr == nil || s.mgr.userData == nil {
 		return false
@@ -189,8 +158,6 @@ func (s *Service) GetLightweightModeEnabled() bool {
 	return s.mgr.userData.GetLightweightModeEnabled()
 }
 
-// SetLightweightModeEnabled persists the preference. Disabling it cancels any
-// pending idle teardown.
 func (s *Service) SetLightweightModeEnabled(enabled bool) error {
 	if s.mgr != nil && s.mgr.userData != nil {
 		if err := s.mgr.userData.SetLightweightModeEnabled(enabled); err != nil {
@@ -206,15 +173,12 @@ func (s *Service) SetLightweightModeEnabled(enabled bool) error {
 	return nil
 }
 
-// EnterLightweightMode immediately destroys webview windows.
 func (s *Service) EnterLightweightMode() {
 	if h := s.getHost(); h != nil {
 		h.EnterLightweightMode()
 	}
 }
 
-// OpenSettingsWindow opens the settings UI in its own window. Only a single
-// instance is created; later calls simply reveal and focus the existing one.
 func (s *Service) OpenSettingsWindow() error {
 	host := s.getHost()
 	if host == nil {
@@ -236,7 +200,6 @@ func (s *Service) OpenSettingsWindow() error {
 	})
 }
 
-// OpenSettingsWindowWithHost opens or focuses the settings window through a host.
 func OpenSettingsWindowWithHost(host Host) error {
 	if host == nil {
 		return errors.New("application not initialized")

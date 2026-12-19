@@ -151,7 +151,6 @@ func initDarwinObjc() error {
 		purego.RegisterLibFunc(&cgImageGetHeight, cgLib, "CGImageGetHeight")
 		purego.RegisterLibFunc(&cgImageRelease, cgLib, "CGImageRelease")
 
-		// Optional frameworks (checked when used).
 		darwinUTLib, _ = purego.Dlopen("/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 		darwinAVLib, _ = purego.Dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 		darwinCMLib, _ = purego.Dlopen("/System/Library/Frameworks/CoreMedia.framework/CoreMedia", purego.RTLD_NOW|purego.RTLD_GLOBAL)

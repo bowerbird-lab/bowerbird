@@ -40,7 +40,6 @@ import (
 	"unsafe"
 )
 
-// HRESULT / DROPEFFECT / DRAGDROP_* values returned by or passed to OLE.
 const (
 	hresultOK                  = 0
 	hresultNoInterface         = 0x80004002
@@ -78,8 +77,6 @@ var (
 	iidIDropSource = syscall.GUID{Data1: 0x00000121, Data4: [8]byte{0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
 )
 
-// dropSourceVtbl is the IDropSource vtable. The field order is the COM contract
-// and must not be rearranged: OLE invokes these slots by index.
 type dropSourceVtbl struct {
 	queryInterface    ComProc
 	addRef            ComProc
@@ -88,10 +85,6 @@ type dropSourceVtbl struct {
 	giveFeedback      ComProc
 }
 
-// dropSource mirrors the memory layout of a COM object: the first word is the
-// vtable pointer, which makes *dropSource itself the interface pointer handed
-// to DoDragDrop. It lives for the lifetime of the process - OLE may call
-// Release at any point during the drag loop - so the ref count is nominal.
 type dropSource struct {
 	vtbl *dropSourceVtbl
 }
@@ -106,9 +99,6 @@ var theDropSource = &dropSource{
 	},
 }
 
-// The riid/ppv parameters arrive as uintptr because COM callbacks must take
-// uintptr-sized arguments; they are live pointers owned by the caller for the
-// duration of the call (the round-trip is what vet's unsafeptr check flags).
 func dropSourceQueryInterface(this, riid, ppv uintptr) uintptr {
 	if ppv == 0 {
 		return hresultPointer
@@ -130,8 +120,6 @@ func dropSourceAddRef(this uintptr) uintptr { return 1 }
 
 func dropSourceRelease(this uintptr) uintptr { return 1 }
 
-// OLE asks between input events whether the drag should continue: ESC cancels,
-// releasing the left button finishes the drag, anything else keeps it alive.
 func dropSourceQueryContinueDrag(this, escapePressed, keyState uintptr) uintptr {
 	if escapePressed != 0 {
 		return dragdropSCancel
@@ -142,12 +130,8 @@ func dropSourceQueryContinueDrag(this, escapePressed, keyState uintptr) uintptr 
 	return hresultOK
 }
 
-// Let OLE draw its own copy/link cursor rather than a custom one.
 func dropSourceGiveFeedback(this, effect uintptr) uintptr { return dragdropSUseDefaultCursors }
 
-// shellDropPayload owns the shell item IDs (PIDLs) of the dragged files. They
-// have to stay alive until the drag loop returns, because the data object the
-// shell creates from them reads through them.
 type shellDropPayload struct {
 	folder uintptr
 	items  []uintptr
@@ -164,10 +148,6 @@ func (p *shellDropPayload) free() {
 	p.folder = 0
 }
 
-// newShellDropPayload converts the paths into the (parent folder, child item)
-// form SHCreateDataObject expects. Library assets all live in
-// <library>/items/<hash>/<file>, so they share one parent folder; paths from
-// different parents are not draggable in one session.
 func newShellDropPayload(paths []string) (*shellDropPayload, error) {
 	payload := &shellDropPayload{}
 	for _, path := range paths {
@@ -197,8 +177,6 @@ func newShellDropPayload(paths []string) (*shellDropPayload, error) {
 	return payload, nil
 }
 
-// childArray returns the item IDs relative to the folder ID, which is the array
-// SHCreateDataObject takes.
 func (p *shellDropPayload) childArray() []uintptr {
 	children := make([]uintptr, 0, len(p.items))
 	for _, pidl := range p.items {
@@ -210,9 +188,6 @@ func (p *shellDropPayload) childArray() []uintptr {
 	return children
 }
 
-// windowsDrag is a prepared drag: the shell data object OLE publishes, plus the
-// shell item ids it reads through, which have to stay alive until the drag loop
-// returns.
 type windowsDrag struct {
 	payload *shellDropPayload
 	object  unsafe.Pointer
@@ -223,10 +198,6 @@ func (d *windowsDrag) release() {
 	d.payload.free()
 }
 
-// newWindowsDrag prepares the payload a real drag runs with. Everything a drop
-// target receives is decided here, and nothing is attached for OLE to draw as a
-// drag image - see the file header for why that is deliberate, so this is also
-// where a test checks that no image is on offer.
 func newWindowsDrag(paths []string) (*windowsDrag, error) {
 	payload, err := newShellDropPayload(paths)
 	if err != nil {
@@ -256,14 +227,7 @@ func newWindowsDrag(paths []string) (*windowsDrag, error) {
 	return &windowsDrag{payload: payload, object: dataObject}, nil
 }
 
-// runWindowsFileDrag publishes the paths as CF_HDROP and runs the OLE drag loop
-// until the user releases the button or cancels. It blocks, so it must run on
-// the thread that owns the window.
 func runWindowsFileDrag(paths []string) (uint32, error) {
-	// OLE has to be initialized on the thread running the drag loop. 0 = S_OK,
-	// 1 = S_FALSE (already initialized), anything else (notably 0x80010106
-	// RPC_E_CHANGED_MODE, i.e. the thread is MTA) is recorded and the drag is
-	// still attempted so the failure shows up in the trace.
 	if hr, _, _ := procOleInitialize.Call(0); hr != hresultOK && hr != 1 {
 		trace("start-drag", fmt.Sprintf("OleInitialize=0x%08x (thread is not an STA)", uint32(hr)))
 	}
@@ -291,7 +255,6 @@ func runWindowsFileDrag(paths []string) (uint32, error) {
 	return effect, nil
 }
 
-// StartFiles starts an OLE file drag session for the given file paths.
 func StartFiles(paths []string, opts Options) error {
 	defer callOnEnd(opts.OnEnd)
 	if len(paths) == 0 {
@@ -315,7 +278,6 @@ func StartFiles(paths []string, opts Options) error {
 	return nil
 }
 
-// CopyFiles writes file paths to the Windows clipboard via OLE.
 func CopyFiles(paths []string) error {
 	if len(paths) == 0 {
 		return errors.New("no files to copy")
@@ -334,10 +296,8 @@ func CopyFiles(paths []string) error {
 	return nil
 }
 
-// InstallHook is a no-op on Windows.
 func InstallHook() {}
 
-// AugmentPasteboardForTesting validates file paths on Windows.
 func AugmentPasteboardForTesting(paths []string) ([]string, error) {
 	out := make([]string, 0, len(paths))
 	for _, path := range paths {

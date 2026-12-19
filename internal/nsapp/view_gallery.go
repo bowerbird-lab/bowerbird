@@ -203,7 +203,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 
 		SingleClickActivate: host != nil && host.IsMobile(),
 		OnActivate:          ws.OpenPreview,
-		OnToggleVariants: ws.ToggleVariantExpanded,
+		OnToggleVariants:    ws.ToggleVariantExpanded,
 		VariantPagesAt: func(id string) []gallery.Item {
 			if ws.svc == nil || id == "" {
 				return nil
@@ -737,7 +737,6 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 		if idx < len(pv.Items) {
 			inner = renderFolderPreviewTile(cx, ws, pv.Items[idx], 24)
 		} else {
-			// Subtle blank sheet placeholder when folder has fewer than 2 items.
 			inner = nsgocore.View{
 				Style: nsgocore.Style{
 					Width:   nsgocore.Pct(100),

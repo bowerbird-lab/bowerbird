@@ -7,7 +7,6 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// PopoverSpec configures a popover with optional Liquid Glass chrome.
 type PopoverSpec struct {
 	TestID       string
 	Open         func() bool
@@ -19,14 +18,11 @@ type PopoverSpec struct {
 	Style        nsgocore.Style
 	StyleFunc    func() nsgocore.Style
 
-	// UIStyle selects the unified styled popover or the platform-native
-	// surface. Use PopoverNode to apply it.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// PopoverNode renders the popover with the app's UIStyle.
 func PopoverNode(cx *nsgocore.Scope, glass func() bool, spec PopoverSpec) nsgocore.Node {
 	if IsNativeUIStyle(spec.UIStyle) {
 		return nsui.Popover{
@@ -49,7 +45,6 @@ func PopoverNode(cx *nsgocore.Scope, glass func() bool, spec PopoverSpec) nsgoco
 	return p
 }
 
-// Popover builds an nsui.Popover with mobile viewport width capping.
 func Popover(cx *nsgocore.Scope, glass func() bool, spec PopoverSpec) nsui.Popover {
 	native := IsNativeUIStyle(spec.UIStyle)
 	var popStyle nsgocore.Style
@@ -82,13 +77,11 @@ func Popover(cx *nsgocore.Scope, glass func() bool, spec PopoverSpec) nsui.Popov
 	}
 }
 
-// FolderPickerOption represents one selectable folder entry inside FolderPickerPopover.
 type FolderPickerOption struct {
 	ID   string
 	Name string
 }
 
-// FolderPickerSpec configures a folder picker popover.
 type FolderPickerSpec struct {
 	TestID        string
 	TriggerTestID string
@@ -100,8 +93,6 @@ type FolderPickerSpec struct {
 	UIStyle       func() UIStyle
 }
 
-// FolderPickerPopover renders the reusable "Add to folder" dropdown popover,
-// scaling row touch targets up on mobile.
 func FolderPickerPopover(cx *nsgocore.Scope, glass func() bool, spec FolderPickerSpec) nsgocore.Node {
 	if len(spec.Options) == 0 {
 		return nil

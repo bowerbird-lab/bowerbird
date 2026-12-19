@@ -15,7 +15,6 @@ import (
 	"strings"
 )
 
-// AssetServer serves thumbnails, original files, and download streams over local HTTP.
 type AssetServer struct {
 	port     int
 	listener net.Listener
@@ -38,7 +37,6 @@ func (s *AssetServer) start() {
 
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", targetPort))
 	if err != nil {
-		// Target port busy or unavailable, fall back to ephemeral port
 		listener, err = net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			log.Printf("[AssetServer] failed to listen: %v", err)
@@ -53,7 +51,6 @@ func (s *AssetServer) start() {
 	mux.HandleFunc("/asset/download/", s.handleDownloadRequest)
 	mux.HandleFunc("/asset/icon/", s.handleSystemIconRequest)
 	mux.HandleFunc("/asset/plugins/", s.handlePluginAssetRequest)
-	// Register REST Open API routes for browser extensions and external tools
 	s.registerAPIRoutes(mux)
 
 	handler := s.corsMiddleware(mux)
@@ -231,7 +228,6 @@ func (s *AssetServer) handleSystemIconRequest(w http.ResponseWriter, r *http.Req
 	_, _ = w.Write(pngBytes)
 }
 
-// handlePluginAssetRequest serves files from <UserDataDir>/plugins/<pluginId>/<relative_file>.
 func (s *AssetServer) handlePluginAssetRequest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
@@ -258,7 +254,6 @@ func (s *AssetServer) handlePluginAssetRequest(w http.ResponseWriter, r *http.Re
 	pluginID := parts[0]
 	filePath := parts[1]
 
-	// Prevent path traversal
 	if strings.Contains(pluginID, "..") || strings.Contains(pluginID, "/") || strings.Contains(pluginID, "\\") {
 		http.Error(w, "invalid plugin id", http.StatusBadRequest)
 		return
@@ -298,7 +293,6 @@ func (s *AssetServer) handlePluginAssetRequest(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	// Determine proper Content-Type
 	ext := strings.ToLower(filepath.Ext(fullPath))
 	var contentType string
 	switch ext {

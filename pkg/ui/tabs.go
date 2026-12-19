@@ -6,7 +6,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// TabsSpec configures a single-select tab bar.
 type TabsSpec[T comparable] struct {
 	TestID    string
 	Label     string
@@ -19,13 +18,11 @@ type TabsSpec[T comparable] struct {
 	TabStyle  nsgocore.Style
 	Indicator nsgocore.Style
 
-	// UIStyle selects the unified styled tabs or the platform-native tabs.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// Tabs renders a tab bar with the app's UIStyle.
 func Tabs[T comparable](cx *nsgocore.Scope, spec TabsSpec[T]) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeTabs(cx, spec)

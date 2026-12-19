@@ -37,8 +37,6 @@ func listGoPackages(t *testing.T, dir string, pattern string) []goListPackage {
 	return pkgs
 }
 
-// TestArchSharedModuleIsolation enforces that shared/ depends only on nsgo
-// (no SQLite, no moejs, no mygo, no cgo) so mobile builds stay lean.
 func TestArchSharedModuleIsolation(t *testing.T) {
 	goModPath := filepath.Join("shared", "go.mod")
 	data, err := os.ReadFile(goModPath)
@@ -102,7 +100,6 @@ func TestArchSharedModuleIsolation(t *testing.T) {
 	}
 }
 
-// TestArchCoreUIAgnostic enforces that core/ stays decoupled from UI runtimes.
 func TestArchCoreUIAgnostic(t *testing.T) {
 	forbidden := []string{
 		"bowerbird/internal/nsapp",
@@ -122,8 +119,6 @@ func TestArchCoreUIAgnostic(t *testing.T) {
 	}
 }
 
-// TestArchThumbDecoupled enforces that pkg/thumb stays domain-agnostic and
-// does not depend on bowerbird/core or internal packages.
 func TestArchThumbDecoupled(t *testing.T) {
 	forbidden := []string{
 		"bowerbird/core",
@@ -142,8 +137,6 @@ func TestArchThumbDecoupled(t *testing.T) {
 	}
 }
 
-// TestArchGalleryDecoupled enforces that pkg/gallery stays domain-agnostic and
-// does not depend on bowerbird/core or internal packages.
 func TestArchGalleryDecoupled(t *testing.T) {
 	forbidden := []string{
 		"bowerbird/core",
@@ -162,8 +155,6 @@ func TestArchGalleryDecoupled(t *testing.T) {
 	}
 }
 
-// TestArchPreviewDecoupled enforces that pkg/preview stays domain-agnostic and
-// does not depend on bowerbird/core or internal packages.
 func TestArchPreviewDecoupled(t *testing.T) {
 	forbidden := []string{
 		"bowerbird/core",
@@ -182,8 +173,6 @@ func TestArchPreviewDecoupled(t *testing.T) {
 	}
 }
 
-// TestArchIngestDecoupled enforces that pkg/ingest stays domain-agnostic and
-// does not depend on bowerbird/core or internal packages.
 func TestArchIngestDecoupled(t *testing.T) {
 	forbidden := []string{
 		"bowerbird/core",
@@ -202,7 +191,6 @@ func TestArchIngestDecoupled(t *testing.T) {
 	}
 }
 
-// TestArchNSAppNoLegacyMyGo enforces that the NSGo desktop shell does not reintroduce legacy mygo/internal/app imports.
 func TestArchNSAppNoLegacyMyGo(t *testing.T) {
 	forbidden := []string{
 		"bowerbird/internal/app",
@@ -220,9 +208,6 @@ func TestArchNSAppNoLegacyMyGo(t *testing.T) {
 	}
 }
 
-// TestArchNoHardcodedExternalPlugins enforces that host code and i18n bundles
-// do not embed external plugin business logic (e.g., Mage-specific endpoints,
-// IDs, or UI strings).
 func TestArchNoHardcodedExternalPlugins(t *testing.T) {
 	forbiddenTokens := []string{
 		"mage.space",
@@ -272,7 +257,6 @@ func TestArchNoHardcodedExternalPlugins(t *testing.T) {
 	}
 }
 
-// TestArchMarkdownLinks verifies that relative local links in tracked top-level/package READMEs resolve to existing files.
 func TestArchMarkdownLinks(t *testing.T) {
 	mdFiles := []string{
 		"README.md",
@@ -301,9 +285,6 @@ func TestArchMarkdownLinks(t *testing.T) {
 	}
 }
 
-// TestArchUnifiedSVGIcons enforces that NSGo desktop, shared, and mobile UI
-// packages source their icons from shared/icons rather than importing upstream
-// icon packs directly.
 func TestArchUnifiedSVGIcons(t *testing.T) {
 	forbidden := "github.com/nsgo-dev/nsgo/icons/"
 	targets := []struct {
@@ -329,8 +310,6 @@ func TestArchUnifiedSVGIcons(t *testing.T) {
 	}
 }
 
-// TestArchConnectDecoupled enforces that pkg/connect stays domain-agnostic and
-// does not depend on bowerbird/core, internal packages, or sqlite.
 func TestArchConnectDecoupled(t *testing.T) {
 	forbidden := []string{
 		"bowerbird/core",
@@ -349,8 +328,6 @@ func TestArchConnectDecoupled(t *testing.T) {
 	}
 }
 
-// TestArchPeerServerDecoupled enforces that pkg/peerserver stays independent of
-// bowerbird/core, internal packages, nsgo, and sqlite.
 func TestArchPeerServerDecoupled(t *testing.T) {
 	forbidden := []string{
 		"bowerbird/core",

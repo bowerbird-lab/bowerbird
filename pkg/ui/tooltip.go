@@ -6,7 +6,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// TooltipSpec configures a tooltip around a trigger.
 type TooltipSpec struct {
 	TestID       string
 	Text         string
@@ -17,13 +16,11 @@ type TooltipSpec struct {
 	OnOpenChange func(open bool, reason base.Reason)
 	Style        nsgocore.Style
 
-	// UIStyle selects the unified styled tooltip or the platform-native one.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// Tooltip renders the trigger with a tooltip, following the app's UIStyle.
 func Tooltip(cx *nsgocore.Scope, spec TooltipSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nsui.Tooltip{

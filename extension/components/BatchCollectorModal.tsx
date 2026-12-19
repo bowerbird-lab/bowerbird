@@ -92,7 +92,6 @@ export function BatchCollectorModal({
 
   return (
     <div className="fixed inset-0 z-[2147483646] flex flex-col bg-slate-950/85 backdrop-blur-md text-foreground font-sans select-none animate-in fade-in duration-200">
-      {/* Top Header */}
       <div className="h-14 px-6 border-b border-border/70 bg-card/90 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
           <div className="size-7 rounded-lg bg-primary flex items-center justify-center font-bold text-sm text-primary-foreground shadow-2xs">
@@ -124,7 +123,6 @@ export function BatchCollectorModal({
         </div>
       </div>
 
-      {/* Filter & Action Controls Bar */}
       <div className="px-6 py-2.5 border-b border-border/60 bg-muted/20 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3">
           <Button
@@ -145,7 +143,6 @@ export function BatchCollectorModal({
 
           <Separator orientation="vertical" className="h-5" />
 
-          {/* Size Filter */}
           <div className="flex items-center gap-2 text-xs">
             <span className="text-muted-foreground">{t("batch.minWidth", { width: minWidth })}:</span>
             <select
@@ -161,7 +158,6 @@ export function BatchCollectorModal({
             </select>
           </div>
 
-          {/* Target Folder */}
           <div className="flex items-center gap-2 text-xs">
             <span className="text-muted-foreground">{t("batch.targetFolder")}:</span>
             <select
@@ -179,7 +175,6 @@ export function BatchCollectorModal({
           </div>
         </div>
 
-        {/* Import Action Button */}
         <div className="flex items-center gap-3">
           {feedback && (
             <div
@@ -210,7 +205,6 @@ export function BatchCollectorModal({
         </div>
       </div>
 
-      {/* Gallery Grid */}
       <div className="flex-1 overflow-y-auto p-6 grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-4 auto-rows-max">
         {filteredImages.map((img) => {
           const isSelected = selectedUrls.has(img.url);
@@ -237,7 +231,6 @@ export function BatchCollectorModal({
                   }}
                 />
 
-                {/* Selection Checkbox Pill */}
                 <div className="absolute top-2.5 left-2.5 flex items-center">
                   <div
                     className={cn(
@@ -251,7 +244,6 @@ export function BatchCollectorModal({
                   </div>
                 </div>
 
-                {/* Dimension & Format Badges */}
                 <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
                   <Badge
                     variant="secondary"

@@ -144,7 +144,6 @@ func TestSaveCloneAndNextCopyID(t *testing.T) {
 		t.Fatal("mutating clone affected source")
 	}
 
-	// Builtin ID must be rejected.
 	if err := Save(dir, cp); err == nil {
 		t.Fatal("Save accepted builtin ID")
 	}

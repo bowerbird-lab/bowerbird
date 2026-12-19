@@ -29,8 +29,6 @@ type settingsShellParams struct {
 	Dialogs     []nsgocore.Node
 }
 
-// uiLayout abstracts platform-specific UI layout decisions between Desktop and
-// Mobile shells while sharing workspace state, modals, and core content views.
 type uiLayout interface {
 	IsMobile() bool
 	RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
@@ -45,7 +43,6 @@ type uiLayout interface {
 	SettingsOptions(host *Host) (narrow func() bool, hideHeading bool)
 }
 
-// layoutFor returns the active UI layout implementation for host.
 func layoutFor(host *Host) uiLayout {
 	if host != nil && host.IsMobile() {
 		return mobileLayout{}

@@ -5,29 +5,24 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// FieldSpec configures a form field: a label and description above a control,
-// with an optional error below, as Pond's field-control.
 type FieldSpec struct {
-	TestID           string
-	Label            string
-	LabelFunc        func() string
-	Description      string
-	DescriptionFunc  func() string
-	Error            string
-	ErrorFunc        func() string
-	Required         bool
-	Control          nsgocore.Node
-	Horizontal       bool
-	Style            nsgocore.Style
+	TestID          string
+	Label           string
+	LabelFunc       func() string
+	Description     string
+	DescriptionFunc func() string
+	Error           string
+	ErrorFunc       func() string
+	Required        bool
+	Control         nsgocore.Node
+	Horizontal      bool
+	Style           nsgocore.Style
 
-	// UIStyle selects the unified styled field layout or a compact
-	// platform-native form row.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// Field renders a labeled form control with the app's UIStyle.
 func Field(cx *nsgocore.Scope, spec FieldSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeField(cx, spec)

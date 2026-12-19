@@ -23,8 +23,6 @@ func qrMatrixHash(matrix [][]bool) string {
 }
 
 func TestEncodeQRCodeKnownVectors(t *testing.T) {
-	// Expected hashes come from Kazuhiko Arase's reference QRCode generator
-	// (the implementation this encoder is ported from), error correction M.
 	tests := []struct {
 		data    string
 		modules int

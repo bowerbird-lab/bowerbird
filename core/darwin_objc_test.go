@@ -23,7 +23,6 @@ func TestGetSystemFileIconPNG_PureGo(t *testing.T) {
 		t.Fatalf("unexpected icon dimensions: %v", img.Bounds())
 	}
 
-	// Verify file-path lookup works as well.
 	tmp := filepath.Join(t.TempDir(), "sample.txt")
 	if err := os.WriteFile(tmp, []byte("hello"), 0o600); err != nil {
 		t.Fatal(err)

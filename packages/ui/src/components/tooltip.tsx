@@ -47,9 +47,6 @@ function TooltipContent({
   )
 }
 
-/**
- * Convenience pair for the common "icon button with a label" case.
- */
 function TooltipButton({
   label,
   children,

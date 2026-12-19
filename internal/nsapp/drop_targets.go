@@ -14,23 +14,13 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// DropTargetSpec declares a UI drop zone's destination and optional callbacks.
 type DropTargetSpec struct {
-	// Destination returns the storage destination & extended metadata for a drop
-	// landing on this zone.
-	Destination func() ingest.Destination
-	// IgnoreInternalSelf suppresses drops carrying in-app dragged items (used on
-	// the main gallery pane so dropping an item back onto the same background is
-	// a safe no-op).
+	Destination        func() ingest.Destination
 	IgnoreInternalSelf bool
-	// CanDrop optionally disables the drop target dynamically.
-	CanDrop func() bool
-	// AfterCommit runs on the UI thread after CommitIngest and RefreshAll finish.
-	AfterCommit func(core.CommitIngestResult)
+	CanDrop            func() bool
+	AfterCommit        func(core.CommitIngestResult)
 }
 
-// RegisterIngestMiddleware registers a plugin or auto-parsing middleware into
-// this workspace's post-drop ingest pipeline.
 func (w *Workspace) RegisterIngestMiddleware(mw ingest.Middleware) {
 	if w == nil || mw == nil {
 		return
@@ -49,8 +39,6 @@ func (w *Workspace) ingestMiddlewares() []ingest.Middleware {
 	return slices.Clone(w.ingestMW)
 }
 
-// IngestPipeline builds the post-drop parsing pipeline wired to this
-// workspace's plugin URL resolver, plugin headers, and registered middlewares.
 func (w *Workspace) IngestPipeline() *ingest.Pipeline {
 	var opts []ingest.Option
 	if w != nil && w.host != nil && w.host.pluginHost != nil {
@@ -66,9 +54,6 @@ func (w *Workspace) IngestPipeline() *ingest.Pipeline {
 	return ingest.NewPipeline(opts...)
 }
 
-// CurrentDropDestination returns the default drop destination for the active
-// workspace view (the open folder when inside NavFolder, Reject when in Trash,
-// otherwise Root).
 func (w *Workspace) CurrentDropDestination() ingest.Destination {
 	if w == nil {
 		return ingest.RootDestination()
@@ -92,8 +77,6 @@ func (w *Workspace) CurrentDropDestination() ingest.Destination {
 	}
 }
 
-// DeclareDropTarget creates a reusable UI DropBinding that routes dropped URIs
-// and in-app drags through pkg/ingest and commits them to spec.Destination.
 func (w *Workspace) DeclareDropTarget(cx *nsgocore.Scope, spec DropTargetSpec) appui.DropBinding {
 	canDrop := func() bool {
 		if spec.CanDrop != nil && !spec.CanDrop() {
@@ -127,8 +110,6 @@ func (w *Workspace) DeclareDropTarget(cx *nsgocore.Scope, spec DropTargetSpec) a
 	})
 }
 
-// HandleDrop parses dropped URIs and optional internal item IDs through
-// pkg/ingest and commits them to dest.
 func (w *Workspace) HandleDrop(uris []string, internalIDs []string, dest ingest.Destination, after ...func(core.CommitIngestResult)) {
 	fromFolderID := ""
 	if len(internalIDs) > 0 && w != nil && w.nav != nil && w.nav.Get() == NavFolder && w.folderID != nil {
@@ -137,8 +118,6 @@ func (w *Workspace) HandleDrop(uris []string, internalIDs []string, dest ingest.
 	w.HandleDropWithOrigin(uris, internalIDs, dest, fromFolderID, after...)
 }
 
-// HandleDropWithOrigin behaves like HandleDrop while explicitly recording
-// fromFolderID for moving internal items between folders.
 func (w *Workspace) HandleDropWithOrigin(uris []string, internalIDs []string, dest ingest.Destination, fromFolderID string, after ...func(core.CommitIngestResult)) {
 	if w == nil || w.svc == nil || dest.Kind == ingest.DestReject {
 		return
@@ -164,9 +143,6 @@ func (w *Workspace) HandleDropWithOrigin(uris []string, internalIDs []string, de
 	w.HandleDropInput(in, dest, fromFolderID, after...)
 }
 
-// HandleDropInput parses a structured ingest.Input through IngestPipeline and
-// commits the output to dest (synchronously in syncLoad test mode, or in the
-// background in live desktop mode).
 func (w *Workspace) HandleDropInput(in ingest.Input, dest ingest.Destination, fromFolderID string, after ...func(core.CommitIngestResult)) {
 	if w == nil || w.svc == nil || dest.Kind == ingest.DestReject {
 		return
@@ -244,8 +220,6 @@ func (w *Workspace) finishIngestUI(out ingest.Output, res core.CommitIngestResul
 	}
 }
 
-// RegisterMobileURLImporter wires mobile shared URLs through the same
-// ingest.Pipeline + CommitIngest path used by desktop drops.
 func (w *Workspace) RegisterMobileURLImporter() {
 	if w == nil || w.svc == nil {
 		return
@@ -284,8 +258,6 @@ func (w *Workspace) RegisterMobileURLImporter() {
 	})
 }
 
-// IngestPathsWithPluginHost runs the standalone ingest pipeline using pluginHost
-// when no Workspace is attached (such as desktop.OnOpenFiles).
 func IngestPathsWithPluginHost(svc *core.Service, pluginHost *plugin.Host, uris []string, dest ingest.Destination) (core.CommitIngestResult, error) {
 	if svc == nil {
 		return core.CommitIngestResult{}, core.ErrCoreNotInitialized

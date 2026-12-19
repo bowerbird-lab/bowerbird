@@ -10,8 +10,6 @@ import (
 	"io"
 )
 
-// ReadPNTR reads an Infinite Painter (.pntr) project archive and decodes its
-// embedded preview image along with pixel dimensions.
 func ReadPNTR(path string) (image.Image, int, int, error) {
 	zr, err := zip.OpenReader(path)
 	if err != nil {

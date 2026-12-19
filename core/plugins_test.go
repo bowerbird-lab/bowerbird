@@ -159,7 +159,6 @@ func TestPluginManager_InstallFromManifestURL(t *testing.T) {
 
 	mainJS := "console.log('markdown plugin loaded');"
 
-	// Start test HTTP server serving the manifest and assets
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/plugin/manifest.json":
@@ -186,13 +185,11 @@ func TestPluginManager_InstallFromManifestURL(t *testing.T) {
 		t.Fatalf("expected installed plugin to be enabled")
 	}
 
-	// Verify plugin files on disk
 	pluginDir := filepath.Join(tempDir, "test.markdown")
 	if data, err := os.ReadFile(filepath.Join(pluginDir, "index.js")); err != nil || string(data) != mainJS {
 		t.Fatalf("index.js mismatch or missing: %v", err)
 	}
 
-	// Verify installed.json persistence
 	list, err := pm.ListInstalledPlugins()
 	if err != nil || len(list) != 1 {
 		t.Fatalf("expected 1 installed plugin, got %d (err: %v)", len(list), err)
@@ -201,7 +198,6 @@ func TestPluginManager_InstallFromManifestURL(t *testing.T) {
 		t.Fatalf("installed plugin metadata mismatch: %+v", list[0])
 	}
 
-	// Toggle enabled
 	if err := pm.SetPluginEnabled("test.markdown", false); err != nil {
 		t.Fatalf("failed to disable plugin: %v", err)
 	}
@@ -210,7 +206,6 @@ func TestPluginManager_InstallFromManifestURL(t *testing.T) {
 		t.Fatalf("expected plugin to be disabled, got enabled=%v (err: %v)", p.Enabled, err)
 	}
 
-	// Uninstall
 	if err := pm.UninstallPlugin("test.markdown"); err != nil {
 		t.Fatalf("failed to uninstall plugin: %v", err)
 	}
@@ -222,7 +217,6 @@ func TestPluginManager_InstallFromManifestURL(t *testing.T) {
 		t.Fatalf("expected plugin dir to be deleted")
 	}
 
-	// Verify diagnostic lifecycle logs recorded
 	logs := GetLogsSnapshot()
 	var pluginLogs []LogEntry
 	for _, l := range logs {
@@ -265,7 +259,6 @@ func TestPluginManager_InstallFromZipBundle(t *testing.T) {
 		Hooks:       []string{"inspect"},
 	}
 
-	// Create test zip in memory
 	var zipBuf bytes.Buffer
 	zw := zip.NewWriter(&zipBuf)
 
@@ -292,7 +285,6 @@ func TestPluginManager_InstallFromZipBundle(t *testing.T) {
 		t.Fatalf("unexpected id: %s", installed.ID)
 	}
 
-	// Test Zip Slip Prevention
 	var evilBuf bytes.Buffer
 	ezw := zip.NewWriter(&evilBuf)
 	emw, _ := ezw.Create("manifest.json")
@@ -322,7 +314,6 @@ func TestAssetServer_PluginAssets(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(pluginDir, "index.js"), []byte(jsContent), 0644)
 	_ = os.WriteFile(filepath.Join(pluginDir, "style.css"), []byte(cssContent), 0644)
 
-	// Set BOWERBIRD_USER_DATA_DIR parent
 	pm := NewPluginManagerWithDir(tempPluginsDir)
 	mgr := &LibraryManager{
 		pluginMgr: pm,
@@ -331,7 +322,6 @@ func TestAssetServer_PluginAssets(t *testing.T) {
 		manager: mgr,
 	}
 
-	// Test JS content and headers
 	req := httptest.NewRequest(http.MethodGet, "/asset/plugins/demo.plugin/index.js", nil)
 	w := httptest.NewRecorder()
 	server.handlePluginAssetRequest(w, req)
@@ -349,7 +339,6 @@ func TestAssetServer_PluginAssets(t *testing.T) {
 		t.Fatalf("expected body %s, got %s", jsContent, w.Body.String())
 	}
 
-	// Test CSS
 	reqCSS := httptest.NewRequest(http.MethodGet, "/asset/plugins/demo.plugin/style.css", nil)
 	wCSS := httptest.NewRecorder()
 	server.handlePluginAssetRequest(wCSS, reqCSS)
@@ -357,7 +346,6 @@ func TestAssetServer_PluginAssets(t *testing.T) {
 		t.Fatalf("expected text/css; charset=utf-8, got %s", ct)
 	}
 
-	// Test Path Traversal Protection
 	reqTraversal := httptest.NewRequest(http.MethodGet, "/asset/plugins/demo.plugin/../evil.txt", nil)
 	wTraversal := httptest.NewRecorder()
 	server.handlePluginAssetRequest(wTraversal, reqTraversal)
@@ -365,7 +353,6 @@ func TestAssetServer_PluginAssets(t *testing.T) {
 		t.Fatalf("expected bad request or forbidden for traversal, got %d", wTraversal.Result().StatusCode)
 	}
 
-	// Test Nonexistent file
 	req404 := httptest.NewRequest(http.MethodGet, "/asset/plugins/demo.plugin/notfound.js", nil)
 	w404 := httptest.NewRecorder()
 	server.handlePluginAssetRequest(w404, req404)
@@ -392,7 +379,6 @@ func TestAPIServer_PluginEndpoints(t *testing.T) {
 		manager: mgr,
 	}
 
-	// GET /api/plugins
 	req := httptest.NewRequest(http.MethodGet, "/api/plugins", nil)
 	w := httptest.NewRecorder()
 	server.handleAPIPluginsList(w, req)
@@ -411,7 +397,6 @@ func TestAPIServer_PluginEndpoints(t *testing.T) {
 		t.Fatalf("unexpected API data: %+v", apiResp)
 	}
 
-	// POST /api/plugin/install - MUST NOT install automatically, only request confirmation
 	body := bytes.NewBufferString(`{"manifestUrl":"http://example.com/manifest.json","id":"demo.plugin2","version":"1.0.0"}`)
 	reqInstall := httptest.NewRequest(http.MethodPost, "/api/plugin/install", body)
 	reqInstall.Header.Set("Content-Type", "application/json")
@@ -421,7 +406,6 @@ func TestAPIServer_PluginEndpoints(t *testing.T) {
 		t.Fatalf("expected 200, got %d", wInstall.Result().StatusCode)
 	}
 
-	// Verify demo.plugin2 was NOT installed into manager!
 	if _, err := pm.GetInstalledPlugin("demo.plugin2"); err == nil {
 		t.Fatalf("expected demo.plugin2 to NOT be installed by handleAPIPluginInstall")
 	}
@@ -429,7 +413,6 @@ func TestAPIServer_PluginEndpoints(t *testing.T) {
 		t.Fatalf("expected installed plugin count to remain 1, got %d", len(list))
 	}
 
-	// POST /api/plugin/confirm-install - only manual confirmation triggers actual installation
 	confirmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/plugin/manifest.json":
@@ -460,7 +443,6 @@ func TestAPIServer_PluginEndpoints(t *testing.T) {
 		t.Fatalf("expected 200, got %d (%s)", wConfirm.Result().StatusCode, wConfirm.Body.String())
 	}
 
-	// Verify confirmed.plugin is now installed
 	if p, err := pm.GetInstalledPlugin("confirmed.plugin"); err != nil || p == nil {
 		t.Fatalf("expected confirmed.plugin to be installed after explicit confirmation: %v", err)
 	}
@@ -485,7 +467,6 @@ func TestCheckPluginUpdates_Batch(t *testing.T) {
 	tempPluginsDir := t.TempDir()
 	pm := NewPluginManagerWithDir(tempPluginsDir)
 
-	// Start mock marketplace server
 	marketSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/plugins/check-updates" && r.Method == http.MethodPost {
 			var req BatchCheckUpdateRequest
@@ -535,7 +516,6 @@ func TestCheckPluginUpdates_Batch(t *testing.T) {
 func TestPluginManager_ScanLocalPlugins(t *testing.T) {
 	tempDir := t.TempDir()
 
-	// 1. Manually create a plugin directory inside tempDir
 	manualPluginDir := filepath.Join(tempDir, "manual.custom-view")
 	if err := os.MkdirAll(manualPluginDir, 0755); err != nil {
 		t.Fatalf("failed to create manual plugin dir: %v", err)
@@ -560,10 +540,8 @@ func TestPluginManager_ScanLocalPlugins(t *testing.T) {
 		t.Fatalf("failed to write index.js: %v", err)
 	}
 
-	// 2. Initialize PluginManager (this triggers initial scan on startup)
 	pm := NewPluginManagerWithDir(tempDir)
 
-	// Verify it was detected and added
 	list, err := pm.ListInstalledPlugins()
 	if err != nil {
 		t.Fatalf("ListInstalledPlugins failed: %v", err)
@@ -583,12 +561,10 @@ func TestPluginManager_ScanLocalPlugins(t *testing.T) {
 		t.Errorf("expected sourceUrl to be 'manual', got %s", p.SourceURL)
 	}
 
-	// 3. User enables it
 	if err := pm.SetPluginEnabled("manual.custom-view", true); err != nil {
 		t.Fatalf("SetPluginEnabled failed: %v", err)
 	}
 
-	// 4. Trigger ScanLocalPlugins() again - existing enabled state must be preserved
 	scannedList, err := pm.ScanLocalPlugins()
 	if err != nil {
 		t.Fatalf("ScanLocalPlugins failed: %v", err)
@@ -597,7 +573,6 @@ func TestPluginManager_ScanLocalPlugins(t *testing.T) {
 		t.Errorf("expected plugin to remain enabled after re-scan, got enabled=%v", scannedList[0].Enabled)
 	}
 
-	// 5. Delete plugin folder from disk and scan again - must prune from index
 	if err := os.RemoveAll(manualPluginDir); err != nil {
 		t.Fatalf("failed to remove plugin dir: %v", err)
 	}

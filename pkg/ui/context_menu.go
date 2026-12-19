@@ -9,8 +9,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// UIStyle selects whether wrapped components render with NSGo's custom styled
-// controls or the host operating system's native controls where available.
 type UIStyle string
 
 const (
@@ -34,8 +32,6 @@ var (
 	}
 )
 
-// ContextMenuController manages a workspace-wide context menu that follows the
-// app's unified UIStyle (custom NSGo menu or platform native popup menu).
 type ContextMenuController struct {
 	open  *nsgocore.Signal[bool]
 	seq   *nsgocore.Signal[int]
@@ -43,7 +39,6 @@ type ContextMenuController struct {
 	items *nsgocore.Signal[[]desktop.MenuItem]
 }
 
-// NewContextMenuController creates a reactive ContextMenuController bound to cx.
 func NewContextMenuController(cx *nsgocore.Scope) *ContextMenuController {
 	return &ContextMenuController{
 		open:  nsgocore.NewSignal(cx, false),
@@ -53,12 +48,10 @@ func NewContextMenuController(cx *nsgocore.Scope) *ContextMenuController {
 	}
 }
 
-// IsOpen reports whether the custom context menu overlay is currently open.
 func (c *ContextMenuController) IsOpen() bool {
 	return c != nil && c.open.Get()
 }
 
-// Close dismisses the custom context menu if open.
 func (c *ContextMenuController) Close() {
 	if c == nil {
 		return
@@ -66,8 +59,6 @@ func (c *ContextMenuController) Close() {
 	c.open.Set(false)
 }
 
-// Show presents items at the given surface point using either the native
-// desktop popup menu or the custom NSGo menu overlay.
 func (c *ContextMenuController) Show(cx *nsgocore.Scope, items []desktop.MenuItem, at nsgocore.Point, style UIStyle) {
 	if len(items) == 0 || cx == nil {
 		return
@@ -86,7 +77,6 @@ func (c *ContextMenuController) Show(cx *nsgocore.Scope, items []desktop.MenuIte
 	c.open.Set(true)
 }
 
-// ContextMenuHostOptions configures the root-mounted custom context menu host.
 type ContextMenuHostOptions struct {
 	Glass         func() bool
 	MotionMode    func() MotionMode
@@ -94,7 +84,6 @@ type ContextMenuHostOptions struct {
 	BackLabel     func() string
 }
 
-// ContextMenuHost renders the custom context menu overlay controlled by ctrl.
 func ContextMenuHost(cx *nsgocore.Scope, ctrl *ContextMenuController, opts ContextMenuHostOptions) nsgocore.Node {
 	if ctrl == nil {
 		return nil
@@ -155,8 +144,6 @@ func ContextMenuHost(cx *nsgocore.Scope, ctrl *ContextMenuController, opts Conte
 	})
 }
 
-// ContextMenuSpec configures a declarative trigger-wrapped context menu that
-// follows the unified UIStyle.
 type ContextMenuSpec struct {
 	TestID        string
 	Style         func() UIStyle
@@ -170,8 +157,6 @@ type ContextMenuSpec struct {
 	ViewStyle     nsgocore.Style
 }
 
-// ContextMenu wraps Trigger so secondary clicks present either a native desktop
-// menu or a custom NSGo menu according to Style.
 func ContextMenu(cx *nsgocore.Scope, spec ContextMenuSpec) nsgocore.Node {
 	ctrl := NewContextMenuController(cx)
 	openAt := func(at nsgocore.Point) {

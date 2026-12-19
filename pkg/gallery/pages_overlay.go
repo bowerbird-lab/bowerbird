@@ -48,7 +48,6 @@ func layoutFanPages(coverSlot visibleSlotItem, cardWidths []float64, cardH, canv
 	}
 
 	if useLeft {
-		// Align all rows to the left edge of the cover (never under the cover), at most 3 per row.
 		x := leftEnd
 		y := coverY
 		rowCount := 0
@@ -64,7 +63,6 @@ func layoutFanPages(coverSlot visibleSlotItem, cardWidths []float64, cardH, canv
 			rowCount++
 		}
 	} else {
-		// Align all rows to the right edge of the cover (never under the cover), at most 3 per row.
 		startX := rightStart
 		if coverSlot.listMode {
 			startX = coverX
@@ -84,7 +82,6 @@ func layoutFanPages(coverSlot visibleSlotItem, cardWidths []float64, cardH, canv
 		}
 	}
 
-	// Assign a subtle fan rotation proportional to horizontal offset from cover center.
 	coverCenterX := float64(coverSlot.x) + float64(coverSlot.w)/2
 	for i := range out {
 		dx := (out[i].x + out[i].w/2) - coverCenterX

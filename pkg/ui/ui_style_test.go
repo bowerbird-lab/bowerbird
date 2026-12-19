@@ -63,7 +63,6 @@ func TestUIStyle_ButtonsTogglesAndSelect(t *testing.T) {
 		}
 	}, nsgotest.Size(640, 480), nsgotest.Environment(desktopEnv()))
 
-	// Default styled mode.
 	app.Press("ui-btn")
 	app.Press("ui-icon")
 	app.Press("ui-switch")
@@ -81,8 +80,6 @@ func TestUIStyle_ButtonsTogglesAndSelect(t *testing.T) {
 		t.Fatalf("default select = %q, want two", selected.Get())
 	}
 
-	// Native platform mode. The same callbacks must still fire through the
-	// native controls.
 	style.Set(UIStyleNative)
 	app.Settle()
 	app.Press("ui-btn")
@@ -214,7 +211,6 @@ func TestUIStyle_FormsAndFeedback(t *testing.T) {
 	app.Find("id:ui-skeleton")
 	app.Find("id:ui-avatar")
 
-	// Native platform mode.
 	style.Set(UIStyleNative)
 	app.Settle()
 	app.Find("id:ui-field")

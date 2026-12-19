@@ -126,7 +126,6 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	colors := ui.ColorsOf(cx)
 	open := nsgocore.NewSignal(cx, false)
 	searchSig := nsgocore.NewSignal(cx, "")
-	// Keep drag state outside inner Dynamic so row nodes are not rebuilt mid-drag.
 	dragFromIdx := nsgocore.NewSignal(cx, -1)
 	dragDy := nsgocore.NewSignal(cx, 0.0)
 	dragTargetIdx := nsgocore.NewSignal(cx, -1)
@@ -358,13 +357,13 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 									target := dragTargetIdx.Get()
 									if rowIdx == from {
 										return nsgocore.Style{
-											ZIndex:       10,
-											Background:   colors.Surface(),
-											BorderWidth:  1,
-											BorderColor:  colors.Accent(),
-											Cursor:       nsgocore.CursorGrabbing,
-											Transform:    nsgocore.Transform{TranslateY: nsgocore.Points(dragDy.Get())},
-											Shadows:      []nsgocore.BoxShadow{{Offset: nsgocore.Point{Y: 4}, Blur: 12, Color: nsgocore.RGBA(0, 0.16)}},
+											ZIndex:      10,
+											Background:  colors.Surface(),
+											BorderWidth: 1,
+											BorderColor: colors.Accent(),
+											Cursor:      nsgocore.CursorGrabbing,
+											Transform:   nsgocore.Transform{TranslateY: nsgocore.Points(dragDy.Get())},
+											Shadows:     []nsgocore.BoxShadow{{Offset: nsgocore.Point{Y: 4}, Blur: 12, Color: nsgocore.RGBA(0, 0.16)}},
 										}
 									}
 									if from < target && rowIdx > from && rowIdx <= target {

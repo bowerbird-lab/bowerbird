@@ -36,7 +36,6 @@ func TestNativeFileDragAugmentation(t *testing.T) {
 		t.Fatalf("filenames mismatch: got %v, want [%s, %s]", filenames, f1, f2)
 	}
 
-	// Test that non-existent paths are rejected
 	nonExistent := filepath.Join(tempDir, "non_existent_file.png")
 	_, err = core.AugmentPasteboardForTesting([]string{nonExistent})
 	if err == nil {

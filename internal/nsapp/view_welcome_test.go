@@ -51,8 +51,6 @@ func TestBuildAddressFromIPPort(t *testing.T) {
 	}
 }
 
-// TestWelcomeViewMobileNoPeers renders the mobile onboarding screen on a host
-// with no paired peer and checks the three entries are present.
 func TestWelcomeViewMobileNoPeers(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
@@ -71,8 +69,6 @@ func TestWelcomeViewMobileNoPeers(t *testing.T) {
 	app.Find("id:welcome-manual-btn")
 }
 
-// TestWelcomeViewNilCapabilitiesDegrade checks that a mobile host with no
-// scanner and no discovery reports a hint instead of panicking.
 func TestWelcomeViewNilCapabilitiesDegrade(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
@@ -89,7 +85,6 @@ func TestWelcomeViewNilCapabilitiesDegrade(t *testing.T) {
 	app.Find("text:LAN discovery unavailable on this device")
 }
 
-// TestWelcomeHiddenOnDesktop checks the desktop path never renders welcome.
 func TestWelcomeHiddenOnDesktop(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
@@ -107,8 +102,6 @@ func TestWelcomeHiddenOnDesktop(t *testing.T) {
 	app.Find("id:setup-view")
 }
 
-// TestWelcomeSkippedWithPairedPeer checks a mobile install that already paired
-// a peer goes straight to the workspace.
 func TestWelcomeSkippedWithPairedPeer(t *testing.T) {
 	mgr, svc, dataDir := setupIsolatedService(t)
 	if _, err := mgr.CreateLibrary(dataDir, "LocalLib"); err != nil {
@@ -132,7 +125,6 @@ func TestWelcomeSkippedWithPairedPeer(t *testing.T) {
 	}
 }
 
-// TestWelcomeDismissLeavesToWorkspace checks the skip action leaves welcome.
 func TestWelcomeDismissLeavesToWorkspace(t *testing.T) {
 	mgr, svc, dataDir := setupIsolatedService(t)
 	if _, err := mgr.CreateLibrary(dataDir, "LocalLib"); err != nil {
@@ -151,8 +143,6 @@ func TestWelcomeDismissLeavesToWorkspace(t *testing.T) {
 	app.Find("id:workspace-shell")
 }
 
-// TestWelcomeScanConnectsAndLeaves checks that scanning a pairing QR code
-// pairs the peer and the workspace leaves the welcome screen.
 func TestWelcomeScanConnectsAndLeaves(t *testing.T) {
 	remoteDir := t.TempDir()
 	t.Setenv("BOWERBIRD_USER_DATA_DIR", remoteDir)

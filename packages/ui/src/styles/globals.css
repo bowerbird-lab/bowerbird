@@ -21,9 +21,6 @@
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
-  /* The same line as --border but fully opaque, for dividers that sit between two
-     filled surfaces (the inspector edge). --border is translucent in dark mode,
-     which leaves such a divider looking washed out. */
   --border-solid: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
@@ -38,10 +35,6 @@
   --sidebar-primary: oklch(0.205 0 0);
   --sidebar-accent: oklch(0.97 0 0);
   --sidebar-accent-foreground: oklch(0.205 0 0);
-  /* The sidebar hairline. A fixed light/dark pair rather than a themed colour:
-     the sidebar shows the background layer, which may be a colour, a gradient, a
-     photo or the window material — a themed line cannot be relied on there.
-     index.css picks --sidebar-border-vibrant once vibrancy is on. */
   --sidebar-border-vibrant: #dbdadb;
   --sidebar-border: var(--border);
   --sidebar-ring: oklch(0.708 0 0);
@@ -131,8 +124,6 @@
   }
 }
 
-/* Scrollable surfaces that should not show a native scrollbar (command lists,
-   popovers). Scrolling itself still works; wheel and keyboard are unaffected. */
 @utility no-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;

@@ -6,7 +6,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// RadioGroupSpec configures a single-choice radio group.
 type RadioGroupSpec[T comparable] struct {
 	TestID     string
 	Label      string
@@ -16,13 +15,11 @@ type RadioGroupSpec[T comparable] struct {
 	Horizontal bool
 	Style      nsgocore.Style
 
-	// UIStyle selects the unified styled radios or the platform-native ones.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// RadioGroupNode renders a radio group with the app's UIStyle.
 func RadioGroupNode[T comparable](cx *nsgocore.Scope, spec RadioGroupSpec[T]) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeRadioGroup(cx, spec)

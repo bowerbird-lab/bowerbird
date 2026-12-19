@@ -123,15 +123,13 @@ func renderPreviewPagesPanel(cx *nsgocore.Scope, ctx PreviewOverlayContext) nsgo
 		OnFileDragEnter: pagesDrop.OnFileDragEnter,
 		OnFileDragLeave: pagesDrop.OnFileDragLeave,
 		OnFileDrop:      pagesDrop.OnFileDrop,
-		// Absorb pointer/wheel/gesture events on the overlay panel so interactions
-		// inside it never zoom or pan the underlying preview stage.
-		OnMouseDown: func(nsgocore.MouseButtonEvent) {},
-		OnMouseMove: func(nsgocore.MouseEvent) {},
-		OnMouseUp:   func(nsgocore.MouseButtonEvent) {},
-		OnWheel:     func(nsgocore.WheelEvent) {},
-		OnPinch:     func(nsgocore.GestureEvent) {},
-		OnPan:       func(nsgocore.PanEvent) {},
-		OnRotation:  func(nsgocore.GestureEvent) {},
+		OnMouseDown:     func(nsgocore.MouseButtonEvent) {},
+		OnMouseMove:     func(nsgocore.MouseEvent) {},
+		OnMouseUp:       func(nsgocore.MouseButtonEvent) {},
+		OnWheel:         func(nsgocore.WheelEvent) {},
+		OnPinch:         func(nsgocore.GestureEvent) {},
+		OnPan:           func(nsgocore.PanEvent) {},
+		OnRotation:      func(nsgocore.GestureEvent) {},
 		Children: []nsgocore.Node{
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				vp := ws.variantPrimary.Get()

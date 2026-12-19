@@ -5,7 +5,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// AvatarSpec configures a round avatar for a person or account.
 type AvatarSpec struct {
 	TestID string
 	Name   string
@@ -15,13 +14,11 @@ type AvatarSpec struct {
 	Label  string
 	Style  nsgocore.Style
 
-	// UIStyle selects the unified ringed avatar or the platform-native one.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// Avatar renders an avatar with the app's UIStyle.
 func Avatar(cx *nsgocore.Scope, spec AvatarSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nsui.Avatar{
@@ -60,7 +57,6 @@ func styledAvatar(cx *nsgocore.Scope, spec AvatarSpec) nsgocore.Node {
 	}
 }
 
-// AvatarGroupSpec configures an overlapping row of avatars.
 type AvatarGroupSpec struct {
 	TestID    string
 	Members   []nsui.AvatarGroupMember
@@ -73,7 +69,6 @@ type AvatarGroupSpec struct {
 	UIStyle func() UIStyle
 }
 
-// AvatarGroup renders a group of avatars with the app's UIStyle.
 func AvatarGroup(cx *nsgocore.Scope, spec AvatarGroupSpec) nsgocore.Node {
 	st := spec.Style
 	if !IsNativeUIStyle(spec.UIStyle) {

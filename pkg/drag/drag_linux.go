@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	gdkActionCopy = 1 // GDK_ACTION_COPY
+	gdkActionCopy = 1
 )
 
 // gValue mirrors GLib's GValue: a GType and two 64-bit data words.
@@ -37,48 +37,44 @@ var (
 	gioLib     uintptr
 	gtkLib     uintptr
 
-	// GLib
-	gIdleAdd              func(uintptr, uintptr) uint32
-	gMainContextDefault   func() uintptr
-	gMainContextIsOwner   func(uintptr) int32
-	gBytesNew             func(unsafe.Pointer, uintptr) uintptr
-	gBytesUnref           func(uintptr)
+	gIdleAdd            func(uintptr, uintptr) uint32
+	gMainContextDefault func() uintptr
+	gMainContextIsOwner func(uintptr) int32
+	gBytesNew           func(unsafe.Pointer, uintptr) uintptr
+	gBytesUnref         func(uintptr)
 
-	// GObject
 	gObjectUnref       func(uintptr)
 	gSignalConnectData func(uintptr, *byte, uintptr, uintptr, uintptr, int32) uint64
 	gValueInit         func(*gValue, uintptr) uintptr
 	gValueTakeBoxed    func(*gValue, uintptr)
 	gValueUnset        func(*gValue)
 
-	// GIO
 	gFileNewForPath     func(*byte) uintptr
 	gListModelGetNItems func(uintptr) uint32
 	gListModelGetItem   func(uintptr, uint32) uintptr
 
-	// GTK4 / GDK4
-	gdkDisplayGetDefault         func() uintptr
-	gdkDisplayGetDefaultSeat     func(uintptr) uintptr
-	gdkDisplayGetClipboard       func(uintptr) uintptr
-	gdkClipboardSetContent       func(uintptr, uintptr) int32
-	gdkSeatGetPointer            func(uintptr) uintptr
-	gtkWindowGetToplevels        func() uintptr
-	gtkWindowIsActive            func(uintptr) int32
-	gtkWidgetGetVisible          func(uintptr) int32
-	gtkNativeGetSurface          func(uintptr) uintptr
-	gdkFileListGetType           func() uintptr
-	gdkFileListNewFromArray      func(*uintptr, uintptr) uintptr
-	gdkContentProviderNewForVal  func(*gValue) uintptr
-	gdkDragBegin                 func(uintptr, uintptr, uintptr, uint32, float64, float64) uintptr
-	gdkDragSetHotspot            func(uintptr, int32, int32)
-	gdkTextureNewFromBytes       func(uintptr, uintptr) uintptr
-	gdkTextureGetWidth           func(uintptr) int32
-	gdkTextureGetHeight          func(uintptr) int32
-	gtkDragIconGetForDrag        func(uintptr) uintptr
-	gtkDragIconSetChild          func(uintptr, uintptr)
-	gtkPictureNewForPaintable    func(uintptr) uintptr
-	gtkPictureSetCanShrink       func(uintptr, int32)
-	gtkWidgetSetSizeRequest      func(uintptr, int32, int32)
+	gdkDisplayGetDefault        func() uintptr
+	gdkDisplayGetDefaultSeat    func(uintptr) uintptr
+	gdkDisplayGetClipboard      func(uintptr) uintptr
+	gdkClipboardSetContent      func(uintptr, uintptr) int32
+	gdkSeatGetPointer           func(uintptr) uintptr
+	gtkWindowGetToplevels       func() uintptr
+	gtkWindowIsActive           func(uintptr) int32
+	gtkWidgetGetVisible         func(uintptr) int32
+	gtkNativeGetSurface         func(uintptr) uintptr
+	gdkFileListGetType          func() uintptr
+	gdkFileListNewFromArray     func(*uintptr, uintptr) uintptr
+	gdkContentProviderNewForVal func(*gValue) uintptr
+	gdkDragBegin                func(uintptr, uintptr, uintptr, uint32, float64, float64) uintptr
+	gdkDragSetHotspot           func(uintptr, int32, int32)
+	gdkTextureNewFromBytes      func(uintptr, uintptr) uintptr
+	gdkTextureGetWidth          func(uintptr) int32
+	gdkTextureGetHeight         func(uintptr) int32
+	gtkDragIconGetForDrag       func(uintptr) uintptr
+	gtkDragIconSetChild         func(uintptr, uintptr)
+	gtkPictureNewForPaintable   func(uintptr) uintptr
+	gtkPictureSetCanShrink      func(uintptr, int32)
+	gtkWidgetSetSizeRequest     func(uintptr, int32, int32)
 
 	cbIdleDispatch      uintptr
 	cbDragDropPerformed uintptr
@@ -189,7 +185,7 @@ func idleDispatchCallback(id uintptr) int32 {
 	if fn != nil {
 		fn()
 	}
-	return 0 // G_SOURCE_REMOVE
+	return 0
 }
 
 func runOnGTKMain(fn func()) {
@@ -316,7 +312,6 @@ func attachDragPreview(gdkDrag uintptr, previewPNG []byte, hotspotX, hotspotY fl
 	}
 }
 
-// StartFiles starts a native GTK 4 GdkDrag session for the given file paths.
 func StartFiles(paths []string, opts Options) error {
 	if len(paths) == 0 {
 		callOnEnd(opts.OnEnd)
@@ -403,7 +398,6 @@ func StartFiles(paths []string, opts Options) error {
 	return nil
 }
 
-// CopyFiles writes the given file paths to the GTK 4 display clipboard as a GdkFileList.
 func CopyFiles(paths []string) error {
 	if len(paths) == 0 {
 		return errors.New("no files to copy")
@@ -451,10 +445,8 @@ func CopyFiles(paths []string) error {
 	return <-errCh
 }
 
-// InstallHook is a no-op on Linux.
 func InstallHook() {}
 
-// AugmentPasteboardForTesting validates file paths on Linux.
 func AugmentPasteboardForTesting(paths []string) ([]string, error) {
 	out := make([]string, 0, len(paths))
 	for _, path := range paths {

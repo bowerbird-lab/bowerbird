@@ -12,7 +12,6 @@ type nsgoScanner struct {
 	cx *nsgocore.Scope
 }
 
-// NewScanner returns a QR scanner backed by NSGo's native ScanCode API on mobile.
 func NewScanner(cx *nsgocore.Scope) connect.Scanner {
 	if cx == nil {
 		return nil
@@ -20,13 +19,10 @@ func NewScanner(cx *nsgocore.Scope) connect.Scanner {
 	return &nsgoScanner{cx: cx}
 }
 
-// CanScanQR reports whether the current mobile runtime has a camera capable of scanning QR codes.
 func CanScanQR(cx *nsgocore.Scope) bool {
 	return cx != nil && cx.Env().CanScanCode()
 }
 
-// ConfigureHostEnv attaches mobile-only capabilities (such as native QR scanning)
-// to the peer host environment when running on Android or iOS.
 func ConfigureHostEnv(cx *nsgocore.Scope, env connect.Env) connect.Env {
 	if scanner := NewScanner(cx); scanner != nil {
 		env.Scanner = scanner

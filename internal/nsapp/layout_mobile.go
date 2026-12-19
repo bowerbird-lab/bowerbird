@@ -14,7 +14,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// mobileLayout implements uiLayout for Android and iOS targets.
 type mobileLayout struct{}
 
 func (mobileLayout) IsMobile() bool { return true }

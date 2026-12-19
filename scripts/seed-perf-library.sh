@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Creates a deterministic Bowerbird library for desktop performance checks.
-# Usage: scripts/seed-perf-library.sh [output-dir] [count] [thumbnail.jpg]
-# The generated library has no real originals; thumbnails are hard-linked from
-# the supplied image so the gallery renders the same code path as a real library.
 set -euo pipefail
 
 OUT="${1:-/tmp/bowerbird-perf-5000.library}"
@@ -30,7 +26,6 @@ if [[ -z "$THUMB_SRC" && -f assets/branding/app-icon.png ]] && command -v sips >
   sips -s format jpeg -Z 320 assets/branding/app-icon.png --out "$THUMB_SRC" >/dev/null
 fi
 
-# Schema mirrors core.initSchema plus the migrations applied by openLibraryDB.
 sqlite3 "$OUT/index.db" <<'SQL'
 CREATE TABLE items (
   id TEXT PRIMARY KEY,

@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"bowerbird/core"
-	"bowerbird/pkg/applogic"
 	"bowerbird/internal/i18n"
+	"bowerbird/pkg/applogic"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
 
@@ -16,8 +16,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// renderFilterBar renders sort order, pinned & active multi-facet filter controls,
-// include-subfolders toggle, filter pin manager, and reset filters button.
 func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	colorOpen := nsgocore.NewSignal(cx, false)
 	manageOpen := nsgocore.NewSignal(cx, false)
@@ -40,7 +38,6 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 				children := make([]nsgocore.Node, 0, 12)
 
-				// Sort dropdown
 				children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
 					TestID: "filter-sort",
 					Label:  tr.T("header.newest"),
@@ -56,7 +53,6 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 					},
 				}))
 
-				// Include subfolders toggle when browsing a folder
 				if curNav == NavFolder {
 					children = append(children, appui.Checkbox(
 						"filter-include-subs",
@@ -66,7 +62,6 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 					))
 				}
 
-				// Visible pinned / active filter facets
 				visible := applogic.VisibleFilterCriteria(pinnedFilters, curFilters)
 				for _, crit := range visible {
 					switch crit {
@@ -237,10 +232,8 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 					}
 				}
 
-				// Manage pinned filters popover
 				children = append(children, renderManageFiltersPopover(cx, host, ws, tr, manageOpen))
 
-				// Reset all active filters / query button
 				if applogic.HasActiveFilters(curFilters) || strings.TrimSpace(ws.searchQuery.Get()) != "" {
 					children = append(children, appui.SmallButton(ui.ButtonGhost, "filter-reset", tr.T("filters.clearAll"), icons.X, ws.ClearFilters))
 				}

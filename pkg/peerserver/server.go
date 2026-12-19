@@ -37,7 +37,6 @@ type wsClient struct {
 	connected  time.Time
 }
 
-// Server handles multi-client LAN/Tailscale HTTP, WebSocket, and mDNS peer endpoints.
 type Server struct {
 	mu                  sync.RWMutex
 	backend             Backend
@@ -63,7 +62,6 @@ type Server struct {
 	shareNotifyTimer  *time.Timer
 }
 
-// New creates a new multi-client peer Server backed by backend.
 func New(backend Backend) *Server {
 	s := &Server{
 		backend: backend,
@@ -74,14 +72,12 @@ func New(backend Backend) *Server {
 	return s
 }
 
-// SetURLImporter registers a custom URL resolver/importer callback for /api/v1/share/text.
 func (s *Server) SetURLImporter(fn func(rawURL, folderID string) ([]ItemDetail, error)) {
 	s.mu.Lock()
 	s.urlImporter = fn
 	s.mu.Unlock()
 }
 
-// Start launches the HTTP listener and announces mDNS if enabled in settings.
 func (s *Server) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -156,7 +152,6 @@ func (s *Server) Start() error {
 	return nil
 }
 
-// Stop shuts down the HTTP server, closes WebSocket clients, and deregisters mDNS.
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,28 +192,24 @@ func (s *Server) Stop() error {
 	return nil
 }
 
-// IsRunning reports whether the HTTP listener is currently active.
 func (s *Server) IsRunning() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.running
 }
 
-// GetPort returns the active listening port.
 func (s *Server) GetPort() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.port
 }
 
-// GetPairingCode returns the current 6-digit pairing code.
 func (s *Server) GetPairingCode() string {
 	s.codeMu.RLock()
 	defer s.codeMu.RUnlock()
 	return s.pairingCode
 }
 
-// RegeneratePairingCode generates a fresh 6-digit pairing code.
 func (s *Server) RegeneratePairingCode() string {
 	s.codeMu.Lock()
 	defer s.codeMu.Unlock()
@@ -237,7 +228,6 @@ func (s *Server) regeneratePairingCodeInternal() {
 	s.legacyPairTokenCode = ""
 }
 
-// RestartMDNS re-announces the mDNS service with updated network filters.
 func (s *Server) RestartMDNS() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -315,7 +305,6 @@ func (s *Server) stopMDNSInternal() {
 	}
 }
 
-// Broadcast sends a WebSocket event to all connected clients.
 func (s *Server) Broadcast(event string, data any) {
 	msg := map[string]any{"event": event}
 	if data != nil {
@@ -347,7 +336,6 @@ func (s *Server) connectedTokenSet() map[string]bool {
 	return connected
 }
 
-// CloseClientsWithToken notifies and disconnects all WebSocket clients using token.
 func (s *Server) CloseClientsWithToken(token string) {
 	if token == "" {
 		return
@@ -370,7 +358,6 @@ func (s *Server) CloseClientsWithToken(token string) {
 	}
 }
 
-// ListDevices returns persisted tokens and their live connection status.
 func (s *Server) ListDevices() []DeviceInfo {
 	if s.backend == nil || !s.backend.HasSettings() {
 		return []DeviceInfo{}
@@ -1337,7 +1324,6 @@ func (s *Server) handleOriginal(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, filePath)
 }
 
-// GetPairingURL returns a bowerbird://pair?data=... URL for QR code pairing.
 func (s *Server) GetPairingURL() string {
 	s.mu.RLock()
 	port := s.port
@@ -1382,7 +1368,6 @@ func (s *Server) GetPairingURL() string {
 	return fmt.Sprintf("bowerbird://pair?data=%s", url.QueryEscape(string(b)))
 }
 
-// GetStatus returns detailed diagnostics and pairing details for the host UI.
 func (s *Server) GetStatus() ServerStatus {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

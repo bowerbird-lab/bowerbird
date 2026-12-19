@@ -4,14 +4,6 @@ import (
 	"fmt"
 )
 
-// This file contains a small, dependency-free QR code encoder. It is a Go
-// port of Kazuhiko Arase's QRCode generator (MIT licensed), which the former
-// web UI used through qrcode-terminal. Byte mode is enough for the pairing
-// URLs shown by the desktop, so the numeric/alphanumeric/kanji modes are
-// intentionally omitted.
-
-// qrECLevel is the QR error-correction level. The order matches the RS block
-// table below (L, M, Q, H).
 type qrECLevel int
 
 const (
@@ -21,7 +13,6 @@ const (
 	qrECHigh
 )
 
-// formatBits maps a level to the two bits written in the format information.
 func (l qrECLevel) formatBits() int {
 	switch l {
 	case qrECLow:
@@ -81,15 +72,10 @@ type qrCode struct {
 	data       []byte
 }
 
-// QRCodeMatrix returns the dark/light module matrix for data using medium
-// error correction. It is what the desktop settings UI turns into a bitmap for
-// the mobile pairing QR code.
 func QRCodeMatrix(data string) ([][]bool, error) {
 	return encodeQRCode([]byte(data), qrECMedium)
 }
 
-// encodeQRCode returns the dark/light module matrix for data. It picks the
-// smallest version that fits and the mask with the lowest penalty.
 func encodeQRCode(data []byte, level qrECLevel) ([][]bool, error) {
 	q := &qrCode{typeNumber: 0, level: level}
 	if err := q.make(data); err != nil {

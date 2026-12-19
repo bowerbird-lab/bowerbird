@@ -1,4 +1,3 @@
-// Package nsapp implements Bowerbird's desktop UI and host shell powered by NSGo.
 package nsapp
 
 import (
@@ -15,16 +14,16 @@ import (
 )
 
 const (
-	nativePrefsFileName  = "native-ui.json"
-	defaultSidebarW      = 224.0
-	defaultInspectorW    = 304.0
-	defaultRowHeight     = 190.0
-	minSidebarW          = 180.0
-	maxSidebarW          = 380.0
-	minInspectorW        = 240.0
-	maxInspectorW        = 460.0
-	minGalleryRowHeight  = 90.0
-	maxGalleryRowHeight  = 420.0
+	nativePrefsFileName = "native-ui.json"
+	defaultSidebarW     = 224.0
+	defaultInspectorW   = 304.0
+	defaultRowHeight    = 190.0
+	minSidebarW         = 180.0
+	maxSidebarW         = 380.0
+	minInspectorW       = 240.0
+	maxInspectorW       = 460.0
+	minGalleryRowHeight = 90.0
+	maxGalleryRowHeight = 420.0
 
 	FolderDisplayStrip  = "strip"
 	FolderDisplayCanvas = "canvas"
@@ -45,8 +44,6 @@ const (
 	ShellLayoutFramed = "framed"
 )
 
-// Prefs mirrors the <UserDataDir>/native-ui.json appearance and workspace
-// layout preferences so existing desktop installations keep their configuration.
 type Prefs struct {
 	VibrancySidebar      bool     `json:"vibrancySidebar"`
 	VibrancyHeader       bool     `json:"vibrancyHeader"`
@@ -64,10 +61,10 @@ type Prefs struct {
 	ShowExt              bool     `json:"showExt"`
 	LayoutMode           string   `json:"layoutMode"`
 	VariantDisplayMode   string   `json:"variantDisplayMode"`
-	FolderDisplayMode  string   `json:"folderDisplayMode"`
-	FolderStyleMode    string   `json:"folderStyleMode"`
-	UIStyleMode        string   `json:"uiStyleMode"`
-	MotionMode         string   `json:"motionMode"`
+	FolderDisplayMode    string   `json:"folderDisplayMode"`
+	FolderStyleMode      string   `json:"folderStyleMode"`
+	UIStyleMode          string   `json:"uiStyleMode"`
+	MotionMode           string   `json:"motionMode"`
 	SortOrder            string   `json:"sortOrder"`
 	RowHeight            float64  `json:"rowHeight"`
 	IncludeSubs          bool     `json:"includeSubfolders"`
@@ -84,7 +81,6 @@ type Prefs struct {
 	EnableTransitions    bool     `json:"enableTransitions"`
 }
 
-// DefaultPrefs returns defaults matching the legacy native-ui.json contract.
 func DefaultPrefs() Prefs {
 	return Prefs{
 		VibrancySidebar:      true,
@@ -102,10 +98,10 @@ func DefaultPrefs() Prefs {
 		ShowExt:              true,
 		LayoutMode:           "justified",
 		VariantDisplayMode:   "stacked",
-		FolderDisplayMode:  FolderDisplayStrip,
-		FolderStyleMode:    FolderStyleSimple,
-		UIStyleMode:        UIStyleDefault,
-		MotionMode:         MotionDefault,
+		FolderDisplayMode:    FolderDisplayStrip,
+		FolderStyleMode:      FolderStyleSimple,
+		UIStyleMode:          UIStyleDefault,
+		MotionMode:           MotionDefault,
 		SortOrder:            "desc",
 		RowHeight:            defaultRowHeight,
 		PinnedFilters:        slices.Clone(applogic.DefaultPinnedFilterCriteria),
@@ -121,7 +117,6 @@ func DefaultPrefs() Prefs {
 	}
 }
 
-// NormalizePrefs fills empty or out-of-range fields with safe defaults.
 func NormalizePrefs(p Prefs) Prefs {
 	if p.LightTheme == "" {
 		p.LightTheme = sharedtheme.DefaultLight
@@ -218,7 +213,6 @@ func detectPerfProfile(p Prefs) string {
 	}
 }
 
-// LoadPrefs reads native-ui.json from userDataDir, falling back to DefaultPrefs.
 func LoadPrefs(userDataDir string) Prefs {
 	p := DefaultPrefs()
 	if userDataDir == "" {
@@ -234,7 +228,6 @@ func LoadPrefs(userDataDir string) Prefs {
 	return NormalizePrefs(p)
 }
 
-// SavePrefs writes native-ui.json atomically into userDataDir.
 func SavePrefs(userDataDir string, p Prefs) error {
 	if userDataDir == "" {
 		return nil
@@ -256,13 +249,11 @@ func SavePrefs(userDataDir string, p Prefs) error {
 	return os.Rename(tmp, target)
 }
 
-// ThemeCatalog holds built-in and user themes indexed by ID.
 type ThemeCatalog struct {
 	Themes []*sharedtheme.Theme
 	ByID   map[string]*sharedtheme.Theme
 }
 
-// LoadThemeCatalog loads built-in themes merged with <userDataDir>/themes.
 func LoadThemeCatalog(userDataDir string) *ThemeCatalog {
 	themesDir := ""
 	if userDataDir != "" {
@@ -279,7 +270,6 @@ func LoadThemeCatalog(userDataDir string) *ThemeCatalog {
 	return &ThemeCatalog{Themes: list, ByID: byID}
 }
 
-// Resolve picks light and dark variants by ID and builds a *core.Theme.
 func (c *ThemeCatalog) Resolve(lightID, darkID string, accent core.Color) *core.Theme {
 	var light, dark *sharedtheme.Theme
 	if c != nil {
@@ -293,7 +283,6 @@ func (c *ThemeCatalog) Resolve(lightID, darkID string, accent core.Color) *core.
 	return sharedtheme.BuildCoreTheme(light, dark, accent)
 }
 
-// OptionsFor returns sorted theme entries matching appearance.
 func (c *ThemeCatalog) OptionsFor(appearance sharedtheme.Appearance) []*sharedtheme.Theme {
 	if c == nil {
 		return nil
@@ -313,7 +302,6 @@ func (c *ThemeCatalog) OptionsFor(appearance sharedtheme.Appearance) []*sharedth
 	return out
 }
 
-// AllSorted returns all themes sorted with built-ins first, then light before dark, then by ID.
 func (c *ThemeCatalog) AllSorted() []*sharedtheme.Theme {
 	if c == nil {
 		return nil

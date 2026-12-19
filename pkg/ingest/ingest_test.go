@@ -152,7 +152,6 @@ func TestPipelinePluginURLResolverAndHTMLFallback(t *testing.T) {
 		}),
 	)
 
-	// 1. Plugin-claimed URL ignores HTML thumbnail fallback and expands multi-item result.
 	dest := FolderDestination("f1")
 	out, err := p.Parse(context.Background(), Input{
 		URIs:        []string{"https://pin.example/pin/42"},
@@ -178,7 +177,6 @@ func TestPipelinePluginURLResolverAndHTMLFallback(t *testing.T) {
 		t.Fatalf("item[1] tags = %v, want [ref sketch]", out.Items[1].Meta.Tags)
 	}
 
-	// 2. Unclaimed page URL falls back to HTML <img> extraction with Referer.
 	outHTML, err := p.Parse(context.Background(), Input{
 		URIs: []string{"https://blog.example/post/99"},
 		HTML: []byte(`<html><body><a href="https://blog.example/post/99"><img src="https://blog.example/hero.webp"/></a></body></html>`),

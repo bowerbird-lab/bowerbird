@@ -86,8 +86,6 @@ func escapeSQLLike(s string) string {
 	return s
 }
 
-// appendSpecSQLFilters pushes exact or sound superset predicates from spec into SQL
-// so SQLite eliminates non-matching rows before Go ever scans them.
 func appendSpecSQLFilters(spec QuerySpec, where string, args []any, trash bool) (string, []any) {
 	var b strings.Builder
 	b.WriteString(where)
@@ -201,7 +199,6 @@ func sortItemsByName(items []Item, desc bool) {
 	if n <= 1 {
 		return
 	}
-	// Sort an index permutation instead of swapping large Item structs O(N log N) times.
 	order := make([]int, n)
 	for i := range order {
 		order[i] = i
@@ -287,15 +284,11 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 		where, args = appendSpecSQLFilters(spec, where, args, trash)
 	}
 
-	// Pre-parse query colors once instead of per row.
 	cq := compileQuery(spec)
 	if !cq.colorValid {
 		return nil
 	}
 
-	// Compact mode never needs the correlated item_folders subquery because all
-	// folder filters are enforced in SQL (for active items). Trash queries with
-	// folder filters still scan trashed_folders if needed.
 	needTrashFolders := trash && (len(spec.Folders) > 0 || spec.Uncategorized || slices.Contains(spec.Has, "folder") || slices.Contains(spec.No, "folder"))
 
 	if compact && !needTrashFolders {
@@ -323,14 +316,11 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 			return rows.Err()
 		}
 
-		// Filtered compact path: avoid correlated item_folders subquery and
-		// skip JSON unmarshaling of meta_json unless orientation filter is active.
 		needColors := len(spec.Colors) > 0
 		needOrient := len(spec.Orientations) > 0
 		needTags := len(spec.Tags) > 0 || text != ""
 		needTextFields := text != ""
 
-		// Select only lightweight columns needed by active Go-side predicates.
 		columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
 		if needColors {
 			columns += ", COALESCE(i.dominant_color,''), COALESCE(i.palette,'')"
@@ -377,7 +367,6 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 			}
 			item.HasThumbnail = thumbnail != 0
 
-			// Check remaining Go-side predicates (rating/size/has/no/folder/untagged/uncategorized already pushed to SQL).
 			if len(spec.Types) > 0 {
 				ok := true
 				for _, want := range spec.Types {
@@ -476,8 +465,6 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 	return rows.Err()
 }
 
-// diskRowMatchesColors checks whether a raw (dominantColor, paletteCSV) pair
-// matches every target RGB color without allocating a []string slice.
 func diskRowMatchesColors(domColor, paletteCSV string, targets []rgbColor) bool {
 	var rowRGBs [8]rgbColor
 	n := 0
@@ -672,8 +659,6 @@ func (m *LibraryManager) diskWorkspaceStats(sortOrder string) (WorkspaceStats, e
 		return stats, err
 	}
 
-	// Use the covering (COALESCE(in_trash,0), imported_at DESC, id DESC, dominant_color) index
-	// and aggregate in SQLite so Go only scans at most 8 rows.
 	rows, err := m.db.Query(`SELECT UPPER(dominant_color) FROM
 		(SELECT i.dominant_color, ROW_NUMBER() OVER (ORDER BY ` + diskItemOrder(sortOrder, false) + `) AS sample_order
 		FROM items i WHERE COALESCE(i.in_trash,0)=0 ORDER BY ` + diskItemOrder(sortOrder, false) + ` LIMIT 1000)
@@ -708,7 +693,6 @@ func (m *LibraryManager) diskFolderPreviews(groups [][]string, sortOrder string)
 		return previews, nil
 	}
 
-	// Collect all distinct non-empty folder IDs across all groups for a single batched count/size query.
 	allFolderSet := make(map[string]struct{}, len(groups)*2)
 	allFolders := make([]string, 0, len(groups)*2)
 	for _, group := range groups {
@@ -763,7 +747,6 @@ func (m *LibraryManager) diskFolderPreviews(groups [][]string, sortOrder string)
 		return nil, aggErr
 	}
 
-	// Populate counts/sizes: O(1) for single-folder groups or groups with <=1 non-empty folder.
 	orderSQL := diskItemOrder(sortOrder, false)
 	folderTopIDs := make(map[string][]string, len(allFolders))
 	neededCoverIDs := make([]string, 0, len(groups)*4)
@@ -774,7 +757,6 @@ func (m *LibraryManager) diskFolderPreviews(groups [][]string, sortOrder string)
 		if len(group) == 0 {
 			continue
 		}
-		// Count non-empty folders that actually have items.
 		nonEmpty := make([]string, 0, len(group))
 		for _, fid := range group {
 			if fid != "" && singleStats[fid].count > 0 {
@@ -796,8 +778,6 @@ func (m *LibraryManager) diskFolderPreviews(groups [][]string, sortOrder string)
 			}
 		}
 
-		// Collect up to 4 distinct cover IDs walking group folders in order,
-		// querying each non-empty folder at most once.
 		seenInGroup := make(map[string]struct{}, 4)
 		for _, fid := range nonEmpty {
 			ids, cached := folderTopIDs[fid]
@@ -849,7 +829,6 @@ func (m *LibraryManager) diskFolderPreviews(groups [][]string, sortOrder string)
 		return previews, nil
 	}
 
-	// Fetch ALL cover items across ALL groups in a single batched query!
 	items, err := m.WorkspaceItems(neededCoverIDs)
 	if err != nil {
 		return nil, err

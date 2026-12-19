@@ -348,7 +348,6 @@ func TestWorkspaceSortByName(t *testing.T) {
 		return out
 	}
 
-	// Disk path: WorkspaceIndex
 	idxAsc, err := manager.WorkspaceIndex(QuerySpec{}, "name_asc", nil, false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -364,7 +363,6 @@ func TestWorkspaceSortByName(t *testing.T) {
 		t.Fatalf("WorkspaceIndex name_desc = %v, want %v", got, wantDesc)
 	}
 
-	// Disk path: Trash
 	trashAsc, err := manager.WorkspaceIndex(QuerySpec{}, "name_asc", nil, false, true)
 	if err != nil {
 		t.Fatal(err)
@@ -373,7 +371,6 @@ func TestWorkspaceSortByName(t *testing.T) {
 		t.Fatalf("WorkspaceIndex trash name_asc = %v, want [a_trash z_trash]", got)
 	}
 
-	// Disk path: FolderPreviews
 	prevDesc, err := manager.FolderPreviews([][]string{{"f1"}}, "name_desc")
 	if err != nil {
 		t.Fatal(err)
@@ -382,7 +379,6 @@ func TestWorkspaceSortByName(t *testing.T) {
 		t.Fatalf("FolderPreviews disk unexpected: %+v", prevDesc)
 	}
 
-	// In-memory cache path
 	if err := manager.ensureCacheLoaded(); err != nil {
 		t.Fatal(err)
 	}

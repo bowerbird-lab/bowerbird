@@ -8,7 +8,6 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// SelectSpec configures a typed dropdown select control.
 type SelectSpec[T comparable] struct {
 	TestID            string
 	Label             string
@@ -24,18 +23,11 @@ type SelectSpec[T comparable] struct {
 	Style             nsgocore.Style
 	StyleFunc         func() nsgocore.Style
 
-	// UIStyle selects the unified styled select (UIStyleDefault) or the
-	// platform-native menu (UIStyleNative, desktop.PopupMenu on desktops).
-	// Use SelectNode to apply it; Select keeps returning the styled
-	// nsui.Select for compatibility.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// SelectNode renders the select with the app's UIStyle: the unified styled
-// nsui.Select by default, or a platform-native popup menu when spec.UIStyle
-// returns UIStyleNative on a desktop.
 func SelectNode[T comparable](cx *nsgocore.Scope, spec SelectSpec[T]) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		if !cx.Env().Desktop() {
@@ -138,7 +130,6 @@ func nativeSelectNode[T comparable](cx *nsgocore.Scope, spec SelectSpec[T]) nsgo
 	}
 }
 
-// Select builds an nsui.Select with mobile touch-target sizing on Android/iOS.
 func Select[T comparable](spec SelectSpec[T]) nsui.Select[T] {
 	st := spec.Style
 	if spec.Width > 0 {
@@ -168,8 +159,6 @@ func Select[T comparable](spec SelectSpec[T]) nsui.Select[T] {
 	}
 }
 
-// FilterSelect renders a compact pill-height dropdown used across the filter bar,
-// expanding to a touch-friendly height on mobile.
 func FilterSelect(spec SelectSpec[string]) nsui.Select[string] {
 	width := nsgocore.Points(132)
 	height := nsgocore.Points(28)

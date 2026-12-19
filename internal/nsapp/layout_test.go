@@ -35,7 +35,6 @@ func TestLayoutSelection(t *testing.T) {
 func TestSetupActionsDesktopVsMobile(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 
-	// Desktop setup: create + open, no pair button.
 	desktopHost := NewTestHost(svc, dataDir)
 	core.AttachHost(svc, desktopHost)
 	desktopWS := NewWorkspace(desktopHost, svc)
@@ -46,7 +45,6 @@ func TestSetupActionsDesktopVsMobile(t *testing.T) {
 		t.Fatal("expected no setup-pair-btn on desktop setup")
 	}
 
-	// Mobile setup (when welcome is dismissed and no library is open): includes pair button.
 	mobileHost := NewTestHost(svc, dataDir)
 	mobileHost.peerEnv = connect.Env{HasHost: true}
 	core.AttachHost(svc, mobileHost)
@@ -79,8 +77,6 @@ func TestHeaderAndPreviewDesktopVsMobile(t *testing.T) {
 	ws.RefreshAll()
 	app.Settle()
 
-	// Mobile uses minimal top bar (sidebar-toggle only, no desktop nav/zoom/search)
-	// and renders the floating bottom capsule dock with library, inspector, and search.
 	app.Find("id:mobile-header")
 	app.Find("id:mobile-header-blur")
 	app.Find("id:sidebar-toggle")
@@ -97,7 +93,6 @@ func TestHeaderAndPreviewDesktopVsMobile(t *testing.T) {
 		t.Fatal("expected mobile gallery header to omit desktop nav/zoom/search controls")
 	}
 
-	// Pressing mobile-filters-toggle expands and collapses filter-bar.
 	app.Press("id:mobile-filters-toggle")
 	app.Settle()
 	app.Find("id:filter-bar")
@@ -107,7 +102,6 @@ func TestHeaderAndPreviewDesktopVsMobile(t *testing.T) {
 		t.Fatal("expected filter-bar to collapse after pressing mobile-filters-toggle again")
 	}
 
-	// Pressing mobile-dock-search expands the inline bottom search input.
 	app.Press("id:mobile-dock-search")
 	app.Settle()
 	app.Find("id:mobile-bottom-search")
@@ -125,12 +119,10 @@ func TestHeaderAndPreviewDesktopVsMobile(t *testing.T) {
 	ws.OpenPreview(items[0].ID)
 	app.Settle()
 
-	// Preview hides the bottom dock and keeps prev/next/close in the top bar.
 	if app.Exists("id:mobile-bottom-dock") {
 		t.Fatal("expected mobile-bottom-dock to be hidden during preview")
 	}
 
-	// Mobile preview header keeps prev/next/close but omits desktop zoom/external controls.
 	app.Find("id:preview-prev")
 	app.Find("id:preview-next")
 	app.Find("id:preview-close")

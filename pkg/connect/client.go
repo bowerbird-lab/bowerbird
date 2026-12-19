@@ -16,8 +16,6 @@ import (
 	"time"
 )
 
-// Config configures a peer Client. BaseURL is the peer origin, with or without
-// a scheme; a missing scheme becomes http://.
 type Config struct {
 	BaseURL    string
 	Token      string
@@ -27,7 +25,6 @@ type Config struct {
 	HTTP       *http.Client
 }
 
-// Client is the HTTP/WebSocket entry point for talking to a remote Bowerbird peer.
 type Client struct {
 	mu         sync.RWMutex
 	baseURL    string
@@ -40,7 +37,6 @@ type Client struct {
 	queryKnown bool
 }
 
-// New builds a Client with explicit dial and response timeouts.
 func New(cfg Config) *Client {
 	hc := cfg.HTTP
 	if hc == nil {
@@ -68,7 +64,6 @@ func New(cfg Config) *Client {
 	return c
 }
 
-// NormalizeBaseURL trims the address and adds http:// when no scheme is given.
 func NormalizeBaseURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -93,7 +88,6 @@ func NormalizeBaseURL(raw string) (string, error) {
 	return strings.TrimSuffix(u.String(), "/"), nil
 }
 
-// SetSession replaces the origin and token and resets cached query capability.
 func (c *Client) SetSession(baseURL, token string) {
 	normalized := strings.TrimSpace(baseURL)
 	if n, err := NormalizeBaseURL(baseURL); err == nil {
@@ -109,28 +103,24 @@ func (c *Client) SetSession(baseURL, token string) {
 	c.token = strings.TrimSpace(token)
 }
 
-// BaseURL returns the active origin, "" before one is configured.
 func (c *Client) BaseURL() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.baseURL
 }
 
-// Token returns the active bearer token.
 func (c *Client) Token() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.token
 }
 
-// DeviceName returns the name sent when pairing.
 func (c *Client) DeviceName() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.deviceName
 }
 
-// SetDeviceName changes the name sent by later pairings.
 func (c *Client) SetDeviceName(name string) {
 	if name = strings.TrimSpace(name); name != "" {
 		c.mu.Lock()
@@ -139,15 +129,12 @@ func (c *Client) SetDeviceName(name string) {
 	}
 }
 
-// Status performs the unauthenticated liveness probe.
 func (c *Client) Status(ctx context.Context) (Status, error) {
 	var out Status
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/status", nil, nil, &out)
 	return out, err
 }
 
-// StatusAt probes /api/v1/status against an explicit base URL without mutating
-// the client's active session.
 func (c *Client) StatusAt(ctx context.Context, baseURL string) (Status, error) {
 	var out Status
 	normalized, err := NormalizeBaseURL(baseURL)
@@ -174,7 +161,6 @@ func (c *Client) StatusAt(ctx context.Context, baseURL string) (Status, error) {
 	return out, nil
 }
 
-// Pair exchanges a one-time code for a bearer token.
 func (c *Client) Pair(ctx context.Context, code string) (PairResult, error) {
 	c.mu.RLock()
 	devID := c.deviceID
@@ -206,7 +192,6 @@ func (c *Client) Pair(ctx context.Context, code string) (PairResult, error) {
 	return out, nil
 }
 
-// ProbeQuery checks POST /api/v1/query support.
 func (c *Client) ProbeQuery(ctx context.Context) error {
 	c.mu.RLock()
 	known, supported := c.queryKnown, c.queryOK
@@ -246,7 +231,6 @@ func (c *Client) setQuerySupport(ok bool) {
 	c.mu.Unlock()
 }
 
-// QuerySupported reports the cached probe result.
 func (c *Client) QuerySupported() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -353,7 +337,6 @@ func networkError(err error) error {
 	return &APIError{Kind: kind, Err: err}
 }
 
-// Redact removes a token query parameter from a URL before logging.
 func Redact(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {

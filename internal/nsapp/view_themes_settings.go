@@ -344,7 +344,6 @@ func renderThemeEditor(
 	isBuiltin := draft.Builtin || sharedtheme.BuiltinIDs[draft.ID]
 	editable := !isBuiltin
 
-	// Header row: theme selector + action buttons
 	headerActions := []nsgocore.Node{
 		appui.Select(appui.SelectSpec[string]{
 			TestID:  "settings-theme-edit-select",
@@ -443,10 +442,8 @@ func renderThemeEditor(
 		})
 	}
 
-	// Live miniature window preview
 	previewNode := renderThemePreviewWindow(cx, state, draft)
 
-	// Color swatch grid (all 24 color tokens + headerTint)
 	swatches := make([]nsgocore.Node, 0, len(themeColorTokens)+1)
 	for _, tok := range themeColorTokens {
 		tok := tok
@@ -474,7 +471,6 @@ func renderThemeEditor(
 		},
 	))
 
-	// Material numeric sliders
 	materialRows := []nsgocore.Node{
 		renderThemeFloatRow(
 			cx, host, ws, tr.T("settings.themes.material.sidebarOpacity"),
@@ -650,7 +646,6 @@ func renderThemePreviewWindow(
 				ShadowRadius: 12,
 			},
 			Children: []nsgocore.Node{
-				// Inner workspace frame
 				nsgocore.View{
 					Style: nsgocore.Style{
 						FlexGrow:     1,
@@ -661,7 +656,6 @@ func renderThemePreviewWindow(
 						BorderColor:  border,
 					},
 					Children: []nsgocore.Node{
-						// Sidebar
 						nsgocore.View{
 							Style: nsgocore.Style{
 								Width:       nsgocore.Pt(148),
@@ -672,7 +666,6 @@ func renderThemePreviewWindow(
 								BorderWidth: 0,
 							},
 							Children: []nsgocore.Node{
-								// Active nav item (accent + onAccent + badge/onBadge)
 								nsgocore.View{
 									Style: nsgocore.Style{
 										Direction:      nsgocore.Row,
@@ -696,7 +689,6 @@ func renderThemePreviewWindow(
 										},
 									},
 								},
-								// Hovered nav item (hover + text)
 								nsgocore.View{
 									Style: nsgocore.Style{
 										Padding:      nsgocore.Edges{Top: 5, Right: 8, Bottom: 5, Left: 8},
@@ -707,7 +699,6 @@ func renderThemePreviewWindow(
 										txt("Hover", 11, ui.Regular, text),
 									},
 								},
-								// Normal nav item (textMuted)
 								nsgocore.View{
 									Style: nsgocore.Style{
 										Padding: nsgocore.Edges{Top: 4, Right: 8, Bottom: 4, Left: 8},
@@ -716,7 +707,6 @@ func renderThemePreviewWindow(
 										txt("Folders", 11, ui.Regular, textMuted),
 									},
 								},
-								// Faint label (textFaint)
 								nsgocore.View{
 									Style: nsgocore.Style{
 										Padding: nsgocore.Edges{Top: 6, Right: 8, Bottom: 0, Left: 8},
@@ -727,18 +717,15 @@ func renderThemePreviewWindow(
 								},
 							},
 						},
-						// Vertical divider
 						nsgocore.View{
 							Style: nsgocore.Style{Width: nsgocore.Pt(1), Background: border},
 						},
-						// Main area
 						nsgocore.View{
 							Style: nsgocore.Style{
 								FlexGrow:  1,
 								Direction: nsgocore.Column,
 							},
 							Children: []nsgocore.Node{
-								// Header bar (headerTint + surfaceAlt search + accent & pressed buttons)
 								nsgocore.View{
 									Style: nsgocore.Style{
 										Direction:      nsgocore.Row,
@@ -789,11 +776,9 @@ func renderThemePreviewWindow(
 										},
 									},
 								},
-								// Header divider
 								nsgocore.View{
 									Style: nsgocore.Style{Height: nsgocore.Pt(1), Background: border},
 								},
-								// Content body
 								nsgocore.View{
 									Style: nsgocore.Style{
 										FlexGrow:  1,
@@ -802,7 +787,6 @@ func renderThemePreviewWindow(
 										Padding:   nsgocore.Edges{Top: 10, Right: 10, Bottom: 10, Left: 10},
 									},
 									Children: []nsgocore.Node{
-										// Card 1: media preview + stars + text hierarchy
 										nsgocore.View{
 											Style: nsgocore.Style{
 												FlexGrow:     1,
@@ -845,7 +829,6 @@ func renderThemePreviewWindow(
 												txt("Faint metadata", 9, ui.Regular, textFaint),
 											},
 										},
-										// Card 2: semantic states + overlay preview
 										nsgocore.View{
 											Style: nsgocore.Style{
 												FlexGrow:     1,
@@ -871,7 +854,6 @@ func renderThemePreviewWindow(
 														statusChip(danger, "Err"),
 													},
 												},
-												// Overlay + shadow showcase
 												nsgocore.View{
 													Style: nsgocore.Style{
 														FlexGrow:       1,
@@ -1063,8 +1045,6 @@ func renderThemeFloatRow(
 
 	var rightNode nsgocore.Node
 	if editable {
-		// The custom drag bar shows the value itself, so the standalone
-		// value text only stays for the native slider.
 		hideLabel := false
 		rightNode = nsgocore.View{
 			Style: nsgocore.Style{
@@ -1077,19 +1057,19 @@ func renderThemeFloatRow(
 					Style: nsgocore.Style{Width: nsgocore.Pt(160)},
 					Children: []nsgocore.Node{
 						appui.Slider(appui.SliderSpec{
-							TestID:      "theme-material-slider-" + key,
-							Label:       label,
-							ShowLabel:   &hideLabel,
-							Min:         minVal,
-							Max:         maxVal,
-							Step:        step,
+							TestID:        "theme-material-slider-" + key,
+							Label:         label,
+							ShowLabel:     &hideLabel,
+							Min:           minVal,
+							Max:           maxVal,
+							Step:          step,
 							Value:         getValue,
 							OnChange:      onUpdate,
 							SnapOnRelease: true,
 							UIStyle:       uiStyle,
-							MotionMode:  motionMode,
-							ShowValue:   true,
-							FormatValue: formatFloat,
+							MotionMode:    motionMode,
+							ShowValue:     true,
+							FormatValue:   formatFloat,
 						}),
 					},
 				},

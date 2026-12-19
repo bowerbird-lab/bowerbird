@@ -99,13 +99,11 @@ func TestNetworkSettings_ServiceAndAPI(t *testing.T) {
 	mgr := NewLibraryManager()
 	srv := NewService(mgr)
 
-	// 1. Initial default should be system
 	initial := srv.GetNetworkSettings()
 	if initial.ProxyMode != ProxyModeSystem {
 		t.Errorf("expected initial ProxyMode to be %q, got %q", ProxyModeSystem, initial.ProxyMode)
 	}
 
-	// 2. Set to custom proxy
 	err := srv.SetNetworkSettings(NetworkSettings{
 		ProxyMode:   ProxyModeCustom,
 		CustomProxy: "127.0.0.1:8888",
@@ -122,10 +120,8 @@ func TestNetworkSettings_ServiceAndAPI(t *testing.T) {
 		t.Errorf("expected normalized CustomProxy to be http://127.0.0.1:8888, got %s", updated.CustomProxy)
 	}
 
-	// 3. Test HTTP API /api/network/settings
 	assetSrv := newAssetServer(mgr)
 
-	// GET
 	reqGet := httptest.NewRequest(http.MethodGet, "/api/network/settings", nil)
 	wGet := httptest.NewRecorder()
 	assetSrv.handleAPINetworkSettings(wGet, reqGet)
@@ -133,7 +129,6 @@ func TestNetworkSettings_ServiceAndAPI(t *testing.T) {
 		t.Fatalf("GET /api/network/settings returned %d", wGet.Result().StatusCode)
 	}
 
-	// POST
 	postBody := bytes.NewBufferString(`{"proxyMode":"direct"}`)
 	reqPost := httptest.NewRequest(http.MethodPost, "/api/network/settings", postBody)
 	wPost := httptest.NewRecorder()
@@ -146,7 +141,6 @@ func TestNetworkSettings_ServiceAndAPI(t *testing.T) {
 		t.Errorf("expected ProxyMode direct after API POST, got %s", mgr.GetNetworkSettings().ProxyMode)
 	}
 
-	// 4. Test HTTP API /api/network/test
 	mockDest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("pong"))

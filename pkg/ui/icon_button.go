@@ -7,7 +7,6 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 )
 
-// IconButtonSpec configures a standardized square icon-only button.
 type IconButtonSpec struct {
 	TestID   string
 	Icon     func() *nsgocore.SVG
@@ -18,15 +17,11 @@ type IconButtonSpec struct {
 	Selected func() bool
 	OnPress  func()
 
-	// UIStyle selects the unified styled icon button or a platform-native
-	// pressable. Use IconButtonNode to apply it.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// IconButton builds an nsui.IconButton with automatic mobile touch-target
-// sizing when running on Android or iOS.
 func IconButton(spec IconButtonSpec) nsui.IconButton {
 	size := spec.Size
 	if IsMobile() {
@@ -44,9 +39,6 @@ func IconButton(spec IconButtonSpec) nsui.IconButton {
 	}
 }
 
-// IconButtonNode renders the icon button with the app's UIStyle: the unified
-// styled nsui.IconButton by default, or a platform-native pressable when
-// spec.UIStyle returns UIStyleNative.
 func IconButtonNode(spec IconButtonSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeIconButtonNode(cx, spec)

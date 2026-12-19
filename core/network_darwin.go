@@ -50,7 +50,6 @@ func parseScutilProxyOutput(data []byte) *osProxyConfig {
 				inExceptions = false
 				continue
 			}
-			// Lines like: "0 : 127.0.0.1" or "1 : localhost"
 			if idx := strings.Index(line, ":"); idx != -1 {
 				val := strings.TrimSpace(line[idx+1:])
 				if val != "" {

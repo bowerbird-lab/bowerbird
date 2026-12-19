@@ -1,6 +1,5 @@
 package applogic
 
-// HistoryEntry records one navigable workspace snapshot.
 type HistoryEntry struct {
 	Nav        string
 	FolderID   string
@@ -10,25 +9,20 @@ type HistoryEntry struct {
 	SelectedID string
 }
 
-// HistoryStack stores up to 100 workspace navigation stops with back/forward traversal.
 type HistoryStack struct {
 	entries []HistoryEntry
 	cursor  int
 }
 
-// NewHistoryStack creates an initialized empty history stack.
 func NewHistoryStack() *HistoryStack {
 	return &HistoryStack{cursor: -1}
 }
 
-// Clear discards all recorded navigation entries.
 func (h *HistoryStack) Clear() {
 	h.entries = nil
 	h.cursor = -1
 }
 
-// Record appends entry if it differs from the current snapshot, truncating any
-// forward branch when navigating after stepping back.
 func (h *HistoryStack) Record(entry HistoryEntry) {
 	entry.Filters = CloneFilters(entry.Filters)
 	if len(h.entries) > 0 && h.cursor >= 0 && h.cursor < len(h.entries) {
@@ -47,18 +41,14 @@ func (h *HistoryStack) Record(entry HistoryEntry) {
 	h.cursor = len(h.entries) - 1
 }
 
-// CanBack reports whether stepping backward is possible.
 func (h *HistoryStack) CanBack() bool {
 	return h.cursor > 0 && len(h.entries) > 1
 }
 
-// CanForward reports whether stepping forward is possible.
 func (h *HistoryStack) CanForward() bool {
 	return h.cursor >= 0 && h.cursor+1 < len(h.entries)
 }
 
-// Step moves the cursor by delta (-1 back, +1 forward) and returns a deep copy
-// of the target snapshot when valid.
 func (h *HistoryStack) Step(delta int) (HistoryEntry, bool) {
 	next := h.cursor + delta
 	if next < 0 || next >= len(h.entries) {

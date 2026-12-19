@@ -18,7 +18,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 	}
 	defer mgr.CloseLibrary()
 
-	// Import an original image and two arbitrary non-image files (markdown + binary video placeholder).
 	origPath := filepath.Join(tmp, "original.png")
 	if err := os.WriteFile(origPath, makeSolidPNG(t, 32, 24, color.RGBA{R: 180, G: 60, B: 60, A: 255}), 0o644); err != nil {
 		t.Fatalf("write orig: %v", err)
@@ -40,7 +39,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 	mdID := imported[1].ID
 	mp4ID := imported[2].ID
 
-	// 1. Link arbitrary files as variants of origID.
 	parent, err := mgr.LinkVariants(origID, []string{mdID, mp4ID})
 	if err != nil {
 		t.Fatalf("LinkVariants: %v", err)
@@ -49,7 +47,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("parent.Variants = %v, want [%s %s]", parent.Variants, mdID, mp4ID)
 	}
 
-	// Verify metadata.json on disk contains variants.
 	metaBytes, err := os.ReadFile(filepath.Join(parent.ItemPath, itemMetadataName))
 	if err != nil {
 		t.Fatalf("read metadata.json: %v", err)
@@ -62,7 +59,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("metadata.json variants = %v, want 2", meta.Variants)
 	}
 
-	// Verify WorkspaceIndexContext returns Variants and VariantOf.
 	page, err := mgr.WorkspaceIndexContext(context.Background(), QuerySpec{}, "desc", nil, false, false)
 	if err != nil {
 		t.Fatalf("WorkspaceIndexContext: %v", err)
@@ -78,7 +74,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("workspace VariantOf = (%q, %q), want %q", byID[mdID].VariantOf, byID[mp4ID].VariantOf, origID)
 	}
 
-	// 2. GetVariantGroup works from both primary and child variant IDs.
 	p, vars, err := mgr.GetVariantGroup(mp4ID)
 	if err != nil {
 		t.Fatalf("GetVariantGroup: %v", err)
@@ -87,7 +82,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("GetVariantGroup = (%s, %d), want (%s, 2)", p.ID, len(vars), origID)
 	}
 
-	// 3. SaveVariantFromBytes works for arbitrary file types.
 	vBytesItem, err := mgr.SaveVariantFromBytes(origID, []byte("{\"step\":1}"), "params.json", ImportItemOptions{Prompt: "seed 42"})
 	if err != nil {
 		t.Fatalf("SaveVariantFromBytes: %v", err)
@@ -96,7 +90,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("SaveVariantFromBytes = ext:%q variantOf:%q, want json / %s", vBytesItem.Extension, vBytesItem.VariantOf, origID)
 	}
 
-	// 4. SetPrimaryVariant promotes mp4ID to primary.
 	newPrimary, err := mgr.SetPrimaryVariant(origID, mp4ID)
 	if err != nil {
 		t.Fatalf("SetPrimaryVariant: %v", err)
@@ -109,7 +102,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("oldPrimary after promote = variantOf:%q variants:%v err:%v", oldPrimary.VariantOf, oldPrimary.Variants, err)
 	}
 
-	// 5. UnlinkVariant detaches mdID.
 	afterUnlink, err := mgr.UnlinkVariant(mp4ID, mdID)
 	if err != nil {
 		t.Fatalf("UnlinkVariant: %v", err)
@@ -122,7 +114,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("unlinked.VariantOf = %q, want empty", unlinked.VariantOf)
 	}
 
-	// 6. DeleteItem cleans up variant references.
 	if err := mgr.DeleteItem(vBytesItem.ID); err != nil {
 		t.Fatalf("DeleteItem: %v", err)
 	}
@@ -226,7 +217,6 @@ func TestReorderVariants(t *testing.T) {
 	p3 := imported[2].ID
 	p4 := imported[3].ID
 
-	// Link p2, p3, p4 to p1
 	root, err := mgr.LinkVariants(p1, []string{p2, p3, p4})
 	if err != nil {
 		t.Fatalf("LinkVariants: %v", err)
@@ -235,7 +225,6 @@ func TestReorderVariants(t *testing.T) {
 		t.Fatalf("initial root.Variants = %v, want 3 items", root.Variants)
 	}
 
-	// 1. Reorder variants while keeping p1 as primary: [p1, p4, p2, p3]
 	reordered, err := mgr.ReorderVariants(p1, []string{p1, p4, p2, p3})
 	if err != nil {
 		t.Fatalf("ReorderVariants: %v", err)
@@ -247,7 +236,6 @@ func TestReorderVariants(t *testing.T) {
 		t.Fatalf("reordered.Variants = %v, want [%s, %s, %s]", reordered.Variants, p4, p2, p3)
 	}
 
-	// 2. Reorder with new primary: p3 becomes primary, order [p3, p1, p4, p2]
 	newRoot, err := mgr.ReorderVariants(p2, []string{p3, p1, p4, p2})
 	if err != nil {
 		t.Fatalf("ReorderVariants with new primary: %v", err)
@@ -259,13 +247,11 @@ func TestReorderVariants(t *testing.T) {
 		t.Fatalf("newRoot.Variants = %v, want [%s, %s, %s]", newRoot.Variants, p1, p4, p2)
 	}
 
-	// Check old primary p1 is now a variant of p3
 	oldP1, _ := mgr.GetItem(p1)
 	if oldP1.VariantOf != p3 || len(oldP1.Variants) != 0 {
 		t.Fatalf("oldP1: variantOf=%s variants=%v", oldP1.VariantOf, oldP1.Variants)
 	}
 
-	// 3. Omitting an item keeps it at the end: pass only [p4, p3] -> p4 is primary, then p3, then remaining p1, p2
 	omitted, err := mgr.ReorderVariants(p3, []string{p4, p3})
 	if err != nil {
 		t.Fatalf("ReorderVariants with omitted: %v", err)
@@ -310,7 +296,6 @@ func TestVariantFolderSync(t *testing.T) {
 	}
 	primary, page := items[0].ID, items[1].ID
 
-	// Put primary into FolderA, then link page -> page inherits FolderA.
 	if err := mgr.AddItemToFolder(primary, f1.ID); err != nil {
 		t.Fatalf("AddItemToFolder: %v", err)
 	}
@@ -322,7 +307,6 @@ func TestVariantFolderSync(t *testing.T) {
 		t.Fatalf("page folders after LinkVariants = %v, want [%s]", gotPage.Folders, f1.ID)
 	}
 
-	// Move primary from FolderA to FolderB -> page moves from FolderA to FolderB too.
 	if err := mgr.MoveItemToFolder(primary, f1.ID, f2.ID); err != nil {
 		t.Fatalf("MoveItemToFolder: %v", err)
 	}
@@ -335,7 +319,6 @@ func TestVariantFolderSync(t *testing.T) {
 		t.Fatalf("page folders after move = %v, want [%s]", gotPage.Folders, f2.ID)
 	}
 
-	// Drop new file p3 directly onto pages -> p3 inherits FolderB.
 	added, err := mgr.AddVariantFromFile(primary, p3)
 	if err != nil {
 		t.Fatalf("AddVariantFromFile: %v", err)

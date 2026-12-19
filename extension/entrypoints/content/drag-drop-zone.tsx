@@ -28,9 +28,6 @@ let cachedFolders: FlatFolder[] = [];
 let cachedStatus: AppRunningStatus = { running: false, hasActiveLibrary: false };
 let lastStatusCheckTime = 0;
 
-/**
- * Initializes the floating media drag-and-drop overlay on the current webpage.
- */
 export function initMediaDragDropZone() {
   window.addEventListener("dragstart", (e: DragEvent) => {
     const target = e.target as HTMLElement | null;
@@ -176,7 +173,6 @@ async function handleMediaDrop(
     let targetUrl = currentDragMedia?.url;
     let targetName = currentDragMedia?.name || document.title || "Dropped Asset";
 
-    // If not detected from dragstart, try dataTransfer fallback (crucial for Safari & external files)
     if (!targetUrl && dataTransfer) {
       if (dataTransfer.files && dataTransfer.files.length > 0) {
         const file = dataTransfer.files[0];

@@ -108,7 +108,6 @@ func initDarwinSliderRuntime() {
 						dragging := false
 						if app := objc.ID(objc.GetClass("NSApplication")).Send(selSharedApplication); app != 0 {
 							if ev := app.Send(selCurrentEvent); ev != 0 {
-								// NSEventTypeLeftMouseDown = 1, NSEventTypeLeftMouseDragged = 6
 								switch objc.Send[uint](ev, selEventType) {
 								case 1, 6:
 									dragging = true
@@ -136,7 +135,6 @@ func initDarwinSliderRuntime() {
 	})
 }
 
-// NativeComponents returns the platform-native component factories for macOS.
 func NativeComponents() nsgocore.NativeComponents {
 	return nsgocore.NativeComponents{
 		NativeSliderComponent: newNativeSlider,
@@ -255,7 +253,6 @@ func (s *darwinSlider) SetProp(name string, value any) {
 		off, _ := value.(bool)
 		s.view.Send(selSetEnabled, !off)
 	case "size":
-		// NSControlSize: regular=0, small=1, mini=2, large=3.
 		var size uint
 		switch value {
 		case "small":

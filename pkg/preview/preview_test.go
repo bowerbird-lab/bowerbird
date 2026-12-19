@@ -46,7 +46,7 @@ func TestControllerHeadlessFocalZoomAndCoordinateMapping(t *testing.T) {
 		StagePadding: 16,
 		FreePan:      true,
 	})
-	ctrl.SetStageSize(832, 632) // avail = 800 x 600
+	ctrl.SetStageSize(832, 632)
 	ctrl.ConfigureForItem(true, 1600, 1200)
 
 	st := ctrl.StateUntracked()
@@ -57,8 +57,6 @@ func TestControllerHeadlessFocalZoomAndCoordinateMapping(t *testing.T) {
 		t.Fatalf("expected fit scale 0.5, got %v", st.FitScale)
 	}
 
-	// Pick an arbitrary stage anchor off-center and verify ZoomAt keeps the
-	// underlying content coordinate stationary beneath the anchor.
 	anchorX, anchorY := 540.0, 210.0
 	cxBefore, cyBefore := st.StageToContent(anchorX, anchorY)
 
@@ -72,20 +70,17 @@ func TestControllerHeadlessFocalZoomAndCoordinateMapping(t *testing.T) {
 		t.Fatalf("focal zoom shifted content point under anchor: before=(%v,%v) after=(%v,%v)", cxBefore, cyBefore, cxAfter, cyAfter)
 	}
 
-	// ContentToStage should invert StageToContent.
 	sx, sy := stZoomed.ContentToStage(cxAfter, cyAfter)
 	if !approxEq(sx, anchorX, 1e-3) || !approxEq(sy, anchorY, 1e-3) {
 		t.Fatalf("ContentToStage roundtrip mismatch: got (%v,%v), want (%v,%v)", sx, sy, anchorX, anchorY)
 	}
 
-	// ZoomToActual sets EffectiveScale == 1.0 (Zoom = 2.0 when FitScale = 0.5).
 	ctrl.ZoomToActual()
 	stActual := ctrl.StateUntracked()
 	if !approxEq(stActual.EffectiveScale, 1.0, 1e-3) || !approxEq(stActual.Zoom, 2.0, 1e-3) {
 		t.Fatalf("ZoomToActual got effective=%v zoom=%v, want 1.0 and 2.0", stActual.EffectiveScale, stActual.Zoom)
 	}
 
-	// Maximum zoom clamps cleanly at 800% (8.0).
 	ctrl.SetZoom(12.0)
 	if stMax := ctrl.StateUntracked(); !approxEq(stMax.Zoom, 8.0, 1e-4) {
 		t.Fatalf("expected max zoom 8.0 (800%%), got %v", stMax.Zoom)
@@ -103,7 +98,6 @@ func TestControllerMouseTouchpadAndKeyboardEvents(t *testing.T) {
 	ctrl.SetStageSize(832, 632)
 	ctrl.ConfigureForItem(true, 1600, 1200)
 
-	// Arrow left/right at fit zoom invokes OnNavigate when not zoomed.
 	if !ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "right"}) {
 		t.Fatal("expected right arrow to navigate when OnNavigate is provided")
 	}
@@ -111,7 +105,6 @@ func TestControllerMouseTouchpadAndKeyboardEvents(t *testing.T) {
 		t.Fatalf("navDeltas = %v, want [1]", navDeltas)
 	}
 
-	// Space hold activates hand pan mode even at 1.0x zoom.
 	if !ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "space"}) {
 		t.Fatal("expected Space keydown consumed with EnableSpacePan=true")
 	}
@@ -123,7 +116,6 @@ func TestControllerMouseTouchpadAndKeyboardEvents(t *testing.T) {
 		t.Fatalf("expected SpaceHeld cleared on KeyUp, got %+v", st)
 	}
 
-	// Double click toggles zoom to 2.0x around clicked position.
 	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Clicks:   2,
@@ -133,7 +125,6 @@ func TestControllerMouseTouchpadAndKeyboardEvents(t *testing.T) {
 		t.Fatalf("after double click: zoom=%v canPan=%v cursor=%v", st.Zoom, st.CanPan, st.Cursor)
 	}
 
-	// Mouse drag pans offset and updates cursor to CursorGrabbing -> CursorGrab.
 	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Clicks:   1,
@@ -158,7 +149,6 @@ func TestControllerMouseTouchpadAndKeyboardEvents(t *testing.T) {
 		t.Fatal("expected Dragging=false on mouse up")
 	}
 
-	// Touchpad two-finger scroll pans when zoomed.
 	ctrl.HandleWheel(nsgocore.WheelEvent{
 		Touchpad: true,
 		Phase:    nsgocore.GestureChanged,
@@ -169,7 +159,6 @@ func TestControllerMouseTouchpadAndKeyboardEvents(t *testing.T) {
 		t.Fatalf("after touchpad pan: offset=(%v,%v), want (35,55)", st.OffsetX, st.OffsetY)
 	}
 
-	// Mouse wheel zooms in (Delta.Y > 0) and out (Delta.Y < 0).
 	zoomBeforeWheel := ctrl.StateUntracked().Zoom
 	ctrl.HandleWheel(nsgocore.WheelEvent{
 		Touchpad: false,
@@ -181,7 +170,6 @@ func TestControllerMouseTouchpadAndKeyboardEvents(t *testing.T) {
 		t.Fatalf("expected mouse wheel up to zoom in: before=%v after=%v", zoomBeforeWheel, ctrl.StateUntracked().Zoom)
 	}
 
-	// Touchpad pinch gesture multiplies zoom from GestureBegan baseline.
 	baseZoom := ctrl.StateUntracked().Zoom
 	ctrl.HandlePinch(nsgocore.GestureEvent{Phase: nsgocore.GestureBegan, Value: 1, Position: nsgocore.Point{X: 416, Y: 316}})
 	ctrl.HandlePinch(nsgocore.GestureEvent{Phase: nsgocore.GestureChanged, Value: 1.5, Position: nsgocore.Point{X: 416, Y: 316}})
@@ -193,14 +181,12 @@ func TestControllerMouseTouchpadAndKeyboardEvents(t *testing.T) {
 		t.Fatal("expected Pinching=false on GestureEnded")
 	}
 
-	// Rotation gesture when AllowRotate=true.
 	ctrl.HandleRotation(nsgocore.GestureEvent{Phase: nsgocore.GestureBegan, Value: 0})
 	ctrl.HandleRotation(nsgocore.GestureEvent{Phase: nsgocore.GestureChanged, Value: 0.5})
 	if !approxEq(ctrl.StateUntracked().Rotation, 0.5, 1e-4) {
 		t.Fatalf("expected rotation 0.5 rad, got %v", ctrl.StateUntracked().Rotation)
 	}
 
-	// Arrow keys pan when zoomed instead of navigating.
 	navBefore := len(navDeltas)
 	beforePanX := ctrl.StateUntracked().OffsetX
 	if !ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "left"}) {
@@ -210,7 +196,6 @@ func TestControllerMouseTouchpadAndKeyboardEvents(t *testing.T) {
 		t.Fatalf("expected left arrow to pan right without navigating: nav=%v offsetX=%v->%v", navDeltas, beforePanX, ctrl.StateUntracked().OffsetX)
 	}
 
-	// '0' resets zoom, offset, and rotation.
 	if !ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "0"}) {
 		t.Fatal("expected '0' key consumed to reset")
 	}
@@ -268,7 +253,6 @@ func TestRenderlessLayerDrivesRenderingAndSiblingOverlays(t *testing.T) {
 		t.Fatalf("expected sibling overlay layer to match image bounds: img=%+v hud=%+v", imgBefore, hudBefore)
 	}
 
-	// Trackpad pinch zooms both the preview image and the sibling overlay layer.
 	app.Pinch("id:preview-stage", 1.0, 2.0)
 	app.Settle()
 	imgPinched := app.Find("id:preview-image").Bounds()
@@ -280,7 +264,6 @@ func TestRenderlessLayerDrivesRenderingAndSiblingOverlays(t *testing.T) {
 		t.Fatalf("expected sibling overlay layer to track pinched bounds: img=%+v hud=%+v", imgPinched, hudPinched)
 	}
 
-	// Touchpad two-finger scroll pans the zoomed image.
 	app.TouchpadScroll("id:preview-stage", nsgocore.Point{}, nsgocore.Point{X: 30, Y: -20})
 	app.Settle()
 	imgPanned := app.Find("id:preview-image").Bounds()
@@ -289,7 +272,6 @@ func TestRenderlessLayerDrivesRenderingAndSiblingOverlays(t *testing.T) {
 		t.Fatalf("expected touchpad scroll to pan image by (30,-20): before=%+v after=%+v", imgPinched.Origin, imgPanned.Origin)
 	}
 
-	// Mouse wheel up further zooms in.
 	zoomBeforeWheel := ctrl.StateUntracked().Zoom
 	app.Wheel("id:preview-stage", nsgocore.Point{Y: 40}, nsgocore.Modifiers{})
 	app.Settle()
@@ -297,7 +279,6 @@ func TestRenderlessLayerDrivesRenderingAndSiblingOverlays(t *testing.T) {
 		t.Fatalf("expected mouse wheel to zoom in: before=%v after=%v", zoomBeforeWheel, ctrl.StateUntracked().Zoom)
 	}
 
-	// Pointer drag pans zoomed content via Renderless pan/mouse handling.
 	beforeDragOrigin := app.Find("id:preview-image").Bounds().Origin
 	app.Drag("id:preview-stage", nsgocore.Point{X: -40, Y: 25})
 	app.Settle()
@@ -307,7 +288,6 @@ func TestRenderlessLayerDrivesRenderingAndSiblingOverlays(t *testing.T) {
 		t.Fatalf("expected drag to pan image by (-40,25): before=%+v after=%+v", beforeDragOrigin, afterDragOrigin)
 	}
 
-	// Focusing stage and pressing '0' resets zoom and offset via keyboard handler.
 	app.Focus("id:preview-stage")
 	app.KeyDown("0")
 	app.Settle()
@@ -323,7 +303,6 @@ func TestRenderRasterDocumentFallbackAndWebView(t *testing.T) {
 		t.Fatalf("write md: %v", err)
 	}
 
-	// 1. Native raster pixel decoder path.
 	rasterApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		return Render(cx, Spec{
 			SyncMode: true,
@@ -342,7 +321,6 @@ func TestRenderRasterDocumentFallbackAndWebView(t *testing.T) {
 		t.Fatalf("expected positive raster preview-image bounds, got %+v", sz)
 	}
 
-	// 2. Document preview path.
 	docApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		return Render(cx, Spec{
 			SyncMode: true,
@@ -357,7 +335,6 @@ func TestRenderRasterDocumentFallbackAndWebView(t *testing.T) {
 	docApp.Find("id:preview-document")
 	docApp.Find("text:# Title\nHello preview")
 
-	// 3. Fallback path with OnOpenExternal.
 	var openedID string
 	fbApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		return Render(cx, Spec{
@@ -381,7 +358,6 @@ func TestRenderRasterDocumentFallbackAndWebView(t *testing.T) {
 		t.Fatalf("openedID = %q, want bin-1", openedID)
 	}
 
-	// 4. WebView path with scheme handler.
 	wvApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		return Render(cx, Spec{
 			SyncMode: true,
@@ -420,7 +396,6 @@ func TestControllerPageNavigationAndZoomPanPrecedence(t *testing.T) {
 	ctrl.SetStageSize(800, 600)
 	ctrl.ConfigureForItem(true, 400, 300)
 
-	// At 1x fit zoom, Up/Down step through pages.
 	if !ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "Down"}) {
 		t.Fatal("expected Down to be consumed by OnPageNavigate at 1x zoom")
 	}
@@ -431,7 +406,6 @@ func TestControllerPageNavigationAndZoomPanPrecedence(t *testing.T) {
 		t.Fatalf("pageDeltas = %v, want [1 -1]", pageDeltas)
 	}
 
-	// When zoomed in and pannable, Up/Down pan vertically instead of changing page.
 	ctrl.SetZoom(4.0)
 	if !ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "Down"}) {
 		t.Fatal("expected Down to be consumed for panning when zoomed")

@@ -18,7 +18,6 @@ import (
 	"time"
 )
 
-// Service is the RPC surface exposed to the frontend.
 type Service struct {
 	mgr          *LibraryManager
 	rootMgr      *LibraryManager
@@ -26,8 +25,6 @@ type Service struct {
 	windowScoped bool
 	acquired     bool
 
-	// settingsMu guards settings-window creation so rapid calls cannot spawn
-	// duplicate windows.
 	settingsMu sync.Mutex
 }
 
@@ -35,9 +32,6 @@ func NewService(mgr *LibraryManager) *Service {
 	return &Service{mgr: mgr, rootMgr: mgr}
 }
 
-// NewWindowService creates a window-scoped Service backed by root's shared
-// resources (pool, userData, plugins, host) so each window can open and switch
-// libraries independently.
 func NewWindowService(root *LibraryManager, host Host) *Service {
 	return &Service{
 		mgr:          root,
@@ -54,8 +48,6 @@ func (s *Service) root() *LibraryManager {
 	return s.mgr
 }
 
-// OpenNewWindow asks the desktop host to open a new independent main window,
-// optionally targeting libraryPath.
 func (s *Service) OpenNewWindow(libraryPath string) error {
 	if h := s.getHost(); h != nil {
 		h.OpenNewMainWindow(libraryPath)
@@ -63,8 +55,6 @@ func (s *Service) OpenNewWindow(libraryPath string) error {
 	return nil
 }
 
-// ReleaseWindow releases any pooled library reference held by a window-scoped
-// Service when its window is destroyed.
 func (s *Service) ReleaseWindow() {
 	if !s.windowScoped || !s.acquired {
 		return
@@ -78,8 +68,6 @@ func (s *Service) ReleaseWindow() {
 	s.acquired = false
 }
 
-// Internal wiring methods (unexported from RPC)
-
 func (s *Service) SetManager(mgr *LibraryManager) {
 	s.mgr = mgr
 	if s.rootMgr == nil {
@@ -90,7 +78,6 @@ func (s *Service) SetManager(mgr *LibraryManager) {
 	}
 }
 
-// getHost returns the desktop shell attached to the service.
 func (s *Service) getHost() Host {
 	if s.host != nil {
 		return s.host
@@ -101,14 +88,11 @@ func (s *Service) getHost() Host {
 	return nil
 }
 
-// emit forwards an event to the host when one is attached.
 func (s *Service) emit(name string, payload any) {
 	if h := s.getHost(); h != nil {
 		h.Emit(name, payload)
 	}
 }
-
-// Exported RPC methods
 
 func (s *Service) GetActiveLibrary() (*LibraryInfo, error) {
 	if s.mgr == nil {
@@ -186,9 +170,6 @@ func (s *Service) OpenLibrary(libraryPath string) (*LibraryInfo, error) {
 	return info, nil
 }
 
-// UpdateLibraryDetails renames the active library or gives it another icon.
-// The icon is empty for the default, a built-in icon name, or
-// core.LibraryIconCustom once SaveLibraryIcon wrote its picture.
 func (s *Service) UpdateLibraryDetails(name string, icon string) (*LibraryInfo, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -201,7 +182,6 @@ func (s *Service) UpdateLibraryDetails(name string, icon string) (*LibraryInfo, 
 	return info, nil
 }
 
-// SaveLibraryIcon stores a cropped picture as the active library's custom icon.
 func (s *Service) SaveLibraryIcon(png []byte) (*LibraryInfo, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -214,7 +194,6 @@ func (s *Service) SaveLibraryIcon(png []byte) (*LibraryInfo, error) {
 	return info, nil
 }
 
-// GetLibraryIconPath returns where the active library's custom icon lives.
 func (s *Service) GetLibraryIconPath() string {
 	if s.mgr == nil {
 		return ""
@@ -231,8 +210,6 @@ func (s *Service) CloseLibrary() error {
 		return WrapAppError(ErrCodeCloseLibraryFailed, err)
 	}
 	s.emit(LibraryClosedEvent, "")
-	// The main window goes away with the library. Only the setup window stays,
-	// and picking a library there creates a fresh main window.
 	_ = s.OpenSetupWindow()
 	if h := s.getHost(); h != nil {
 		h.CloseMainWindow()
@@ -240,9 +217,6 @@ func (s *Service) CloseLibrary() error {
 	return nil
 }
 
-// RescanLibrary scans the active library's items directory for orphaned asset
-// folders that are missing from SQLite and adds them to "All" without
-// modifying existing records, folders, tags, or files.
 func (s *Service) RescanLibrary() (int, error) {
 	if s.mgr == nil {
 		return 0, ErrCoreNotInitialized
@@ -250,7 +224,6 @@ func (s *Service) RescanLibrary() (int, error) {
 	return s.mgr.RescanLibrary()
 }
 
-// openMainWindow brings the main window back after a library is chosen.
 func (s *Service) openMainWindow() {
 	if h := s.getHost(); h != nil {
 		h.OpenMainWindow()
@@ -264,9 +237,6 @@ func (s *Service) GetItems(query string, sortOrder string) ([]Item, error) {
 	return s.mgr.GetItems(query, sortOrder)
 }
 
-// QueryWorkspace runs one paginated desktop query through the shared engine.
-// folderScope/onlyUnrated are desktop-only additive filters; the query grammar
-// itself is unchanged.
 func (s *Service) QueryWorkspace(query string, sortOrder string, offset int, limit int, folderScope []string, onlyUnrated bool) (*QueryPage, error) {
 	if s.mgr == nil {
 		return &QueryPage{Items: []Item{}}, nil
@@ -337,7 +307,6 @@ func (s *Service) GetItem(id string) (*Item, error) {
 	return s.mgr.GetItem(id)
 }
 
-// ShrinkDBMemory asks SQLite to release non-essential page-cache memory.
 func (s *Service) ShrinkDBMemory() {
 	if s == nil || s.mgr == nil || s.mgr.db == nil {
 		return
@@ -416,9 +385,6 @@ func (s *Service) StartDragItems(ids []string) error {
 	return s.mgr.StartDragItems(ids)
 }
 
-// CopyItemsToClipboard writes the selected library items to the native OS
-// clipboard as file objects (and image bitmap when a single image is selected)
-// so they can be pasted directly into Finder, Explorer, chat apps, or editors.
 func (s *Service) CopyItemsToClipboard(ids []string) error {
 	if s.mgr == nil {
 		return ErrCoreNotInitialized
@@ -426,9 +392,6 @@ func (s *Service) CopyItemsToClipboard(ids []string) error {
 	return s.mgr.CopyItemsToClipboard(ids)
 }
 
-// LogDragTrace forwards a frontend drag/drop trace event into the native drag
-// trace file. It is deliberately free of side effects so the frontend can fire
-// it on every dragstart/dragend/drop without branching.
 func (s *Service) LogDragTrace(phase string, detail string) error {
 	LogDragTrace(phase, detail)
 	return nil
@@ -471,22 +434,13 @@ func (s *Service) GetRecentLibraries() []string {
 	return s.mgr.GetUserDataStore().GetRecentLibraries()
 }
 
-// LibraryRef identifies a library on disk without opening it.
-//
-// ID comes from that library's own library.json, so it stays stable even if the
-// folder is moved or renamed; Path is only how the app addresses it right now.
-// The sidebar keeps its ordering against ID so moving a library can never make
-// the order (or, worse, the data) belong to a different library.
 type LibraryRef struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
-	// Name and Icon are the library's own display identity, so the switcher can
-	// show both without opening every library in the list.
 	Name string `json:"name,omitempty"`
 	Icon string `json:"icon,omitempty"`
 }
 
-// RemoveRecentLibrary removes a library from the recent libraries list.
 func (s *Service) RemoveRecentLibrary(path string) error {
 	if s.mgr == nil || s.mgr.GetUserDataStore() == nil {
 		return ErrCoreNotInitialized
@@ -494,8 +448,6 @@ func (s *Service) RemoveRecentLibrary(path string) error {
 	return s.mgr.GetUserDataStore().RemoveRecentLibrary(path)
 }
 
-// GetRecentLibraryRefs returns the recent libraries with their stable IDs.
-// Entries whose library.json is missing or unreadable are skipped.
 func (s *Service) GetRecentLibraryRefs() []LibraryRef {
 	if s.mgr == nil || s.mgr.GetUserDataStore() == nil {
 		return []LibraryRef{}
@@ -535,7 +487,6 @@ func (s *Service) CreateFolder(name string, parentID string) (*Folder, error) {
 	return s.mgr.CreateFolder(name, parentID)
 }
 
-// SetFolderOrder updates the sibling order under one parent folder.
 func (s *Service) SetFolderOrder(parentID string, orderedIDs []string) error {
 	if s.mgr == nil {
 		return ErrCoreNotInitialized
@@ -543,7 +494,6 @@ func (s *Service) SetFolderOrder(parentID string, orderedIDs []string) error {
 	return s.mgr.SetFolderOrder(parentID, orderedIDs)
 }
 
-// MoveFolder reparents a folder, appending it under the target folder.
 func (s *Service) MoveFolder(folderID string, parentID string) error {
 	if s.mgr == nil {
 		return ErrCoreNotInitialized
@@ -768,7 +718,6 @@ func (s *Service) SaveItemThumbnail(itemID string, base64Data string, videoWidth
 	return s.mgr.SaveItemThumbnail(itemID, base64Data, videoWidth, videoHeight)
 }
 
-// SaveItemThumbnailImage persists an already-decoded native cover image.
 func (s *Service) SaveItemThumbnailImage(itemID string, img image.Image, width, height int) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -783,7 +732,6 @@ func (s *Service) UpdateItemDetails(id string, note string, rawURL string, ratin
 	return s.mgr.UpdateItemDetails(id, note, rawURL, rating, prompt)
 }
 
-// GetItemVersions returns historical backups stored in items/<id>/metadata.json.
 func (s *Service) GetItemVersions(itemID string) ([]ItemVersion, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -791,7 +739,6 @@ func (s *Service) GetItemVersions(itemID string) ([]ItemVersion, error) {
 	return s.mgr.GetItemVersions(itemID)
 }
 
-// SaveNewItemFromBytes imports generated image bytes as a new library item.
 func (s *Service) SaveNewItemFromBytes(data []byte, filename string, opts ImportItemOptions) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -799,8 +746,6 @@ func (s *Service) SaveNewItemFromBytes(data []byte, filename string, opts Import
 	return s.mgr.SaveNewItemFromBytes(data, filename, opts)
 }
 
-// ReplaceItemWithBackup overwrites an item's active file while keeping the old
-// version in the same directory and recording it in metadata.json.
 func (s *Service) ReplaceItemWithBackup(itemID string, newData []byte, opts ReplaceItemOptions) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -808,7 +753,6 @@ func (s *Service) ReplaceItemWithBackup(itemID string, newData []byte, opts Repl
 	return s.mgr.ReplaceItemWithBackup(itemID, newData, opts)
 }
 
-// RestoreItemVersion swaps a backed-up version back to be the active file.
 func (s *Service) RestoreItemVersion(itemID string, versionID string) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -816,7 +760,6 @@ func (s *Service) RestoreItemVersion(itemID string, versionID string) (*Item, er
 	return s.mgr.RestoreItemVersion(itemID, versionID)
 }
 
-// DeleteItemVersion permanently deletes a backed-up historical version.
 func (s *Service) DeleteItemVersion(itemID string, versionID string) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -824,7 +767,6 @@ func (s *Service) DeleteItemVersion(itemID string, versionID string) (*Item, err
 	return s.mgr.DeleteItemVersion(itemID, versionID)
 }
 
-// LinkVariants attaches one or more existing library items as variants of parentID.
 func (s *Service) LinkVariants(parentID string, variantIDs []string) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -832,7 +774,6 @@ func (s *Service) LinkVariants(parentID string, variantIDs []string) (*Item, err
 	return s.mgr.LinkVariants(parentID, variantIDs)
 }
 
-// UnlinkVariant detaches variantID from parentID.
 func (s *Service) UnlinkVariant(parentID string, variantID string) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -840,7 +781,6 @@ func (s *Service) UnlinkVariant(parentID string, variantID string) (*Item, error
 	return s.mgr.UnlinkVariant(parentID, variantID)
 }
 
-// SetPrimaryVariant promotes newPrimaryID to be the primary item of the variant group.
 func (s *Service) SetPrimaryVariant(parentID string, newPrimaryID string) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -848,7 +788,6 @@ func (s *Service) SetPrimaryVariant(parentID string, newPrimaryID string) (*Item
 	return s.mgr.SetPrimaryVariant(parentID, newPrimaryID)
 }
 
-// ReorderVariants reorders the items in the variant group of parentID.
 func (s *Service) ReorderVariants(parentID string, orderedIDs []string) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -856,7 +795,6 @@ func (s *Service) ReorderVariants(parentID string, orderedIDs []string) (*Item, 
 	return s.mgr.ReorderVariants(parentID, orderedIDs)
 }
 
-// GetVariantGroup returns the primary item and active variant items for itemID.
 func (s *Service) GetVariantGroup(itemID string) (*Item, []Item, error) {
 	if s.mgr == nil {
 		return nil, nil, ErrCoreNotInitialized
@@ -864,7 +802,6 @@ func (s *Service) GetVariantGroup(itemID string) (*Item, []Item, error) {
 	return s.mgr.GetVariantGroup(itemID)
 }
 
-// AddVariantFromFile imports any file on disk and links it as a variant of parentID.
 func (s *Service) AddVariantFromFile(parentID string, sourcePath string) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -872,7 +809,6 @@ func (s *Service) AddVariantFromFile(parentID string, sourcePath string) (*Item,
 	return s.mgr.AddVariantFromFile(parentID, sourcePath)
 }
 
-// SaveVariantFromBytes imports arbitrary bytes and links them as a variant of parentID.
 func (s *Service) SaveVariantFromBytes(parentID string, data []byte, filename string, opts ImportItemOptions) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized
@@ -884,9 +820,6 @@ func (s *Service) OpenExternalURL(rawURL string) error {
 	return OpenExternalURL(rawURL)
 }
 
-// Plugin Management RPC Methods
-
-// ListInstalledPlugins returns all plugins installed in the user data directory.
 func (s *Service) ListInstalledPlugins() ([]InstalledPlugin, error) {
 	if s.mgr == nil || s.mgr.GetPluginManager() == nil {
 		return []InstalledPlugin{}, nil
@@ -894,9 +827,6 @@ func (s *Service) ListInstalledPlugins() ([]InstalledPlugin, error) {
 	return s.mgr.GetPluginManager().ListInstalledPlugins()
 }
 
-// ScanLocalPlugins scans the plugins directory for manually placed plugin folders,
-// validates manifests, registers newly discovered plugins as disabled by default,
-// and updates installed.json.
 func (s *Service) ScanLocalPlugins() ([]InstalledPlugin, error) {
 	if s.mgr == nil || s.mgr.GetPluginManager() == nil {
 		return []InstalledPlugin{}, nil
@@ -904,7 +834,6 @@ func (s *Service) ScanLocalPlugins() ([]InstalledPlugin, error) {
 	return s.mgr.GetPluginManager().ScanLocalPlugins()
 }
 
-// GetPendingPluginInstall returns any pending plugin installation request.
 func (s *Service) GetPendingPluginInstall() *PluginInstallRequest {
 	if s.mgr == nil || s.mgr.GetPluginManager() == nil {
 		return nil
@@ -912,7 +841,6 @@ func (s *Service) GetPendingPluginInstall() *PluginInstallRequest {
 	return s.mgr.GetPluginManager().GetPendingInstall()
 }
 
-// ClearPendingPluginInstall clears the current pending installation request.
 func (s *Service) ClearPendingPluginInstall() error {
 	if s.mgr == nil || s.mgr.GetPluginManager() == nil {
 		return nil
@@ -921,7 +849,6 @@ func (s *Service) ClearPendingPluginInstall() error {
 	return nil
 }
 
-// InstallPluginFromURL downloads, extracts, and installs a plugin from a manifest or zip bundle URL.
 func (s *Service) InstallPluginFromURL(pluginURL string) (*InstalledPlugin, error) {
 	if s.mgr == nil || s.mgr.GetPluginManager() == nil {
 		return nil, ErrCoreNotInitialized
@@ -929,12 +856,10 @@ func (s *Service) InstallPluginFromURL(pluginURL string) (*InstalledPlugin, erro
 	return s.mgr.GetPluginManager().InstallPluginFromURL(pluginURL)
 }
 
-// InstallPlugin is an alias for InstallPluginFromURL.
 func (s *Service) InstallPlugin(manifestURL string) (*InstalledPlugin, error) {
 	return s.InstallPluginFromURL(manifestURL)
 }
 
-// InstallPluginFromDir validates and installs a plugin from a local directory.
 func (s *Service) InstallPluginFromDir(dir string) (*InstalledPlugin, error) {
 	if s.mgr == nil || s.mgr.GetPluginManager() == nil {
 		return nil, ErrCoreNotInitialized
@@ -942,7 +867,6 @@ func (s *Service) InstallPluginFromDir(dir string) (*InstalledPlugin, error) {
 	return s.mgr.GetPluginManager().InstallPluginFromDir(dir)
 }
 
-// UninstallPlugin removes the specified plugin directory and unregisters it.
 func (s *Service) UninstallPlugin(id string) error {
 	if s.mgr == nil || s.mgr.GetPluginManager() == nil {
 		return ErrCoreNotInitialized
@@ -950,7 +874,6 @@ func (s *Service) UninstallPlugin(id string) error {
 	return s.mgr.GetPluginManager().UninstallPlugin(id)
 }
 
-// SetPluginEnabled enables or disables the specified plugin.
 func (s *Service) SetPluginEnabled(id string, enabled bool) error {
 	if s.mgr == nil || s.mgr.GetPluginManager() == nil {
 		return ErrCoreNotInitialized
@@ -958,7 +881,6 @@ func (s *Service) SetPluginEnabled(id string, enabled bool) error {
 	return s.mgr.GetPluginManager().SetPluginEnabled(id, enabled)
 }
 
-// CheckPluginUpdates groups installed plugins by marketplace origin, queries in batch, and returns available updates.
 func (s *Service) CheckPluginUpdates() ([]PluginUpdateInfo, error) {
 	if s.mgr == nil || s.mgr.GetPluginManager() == nil {
 		return []PluginUpdateInfo{}, nil
@@ -966,7 +888,6 @@ func (s *Service) CheckPluginUpdates() ([]PluginUpdateInfo, error) {
 	return s.mgr.GetPluginManager().CheckPluginUpdates()
 }
 
-// UpgradePlugin upgrades the specified plugin from its remembered update/source URL.
 func (s *Service) UpgradePlugin(id string) (*InstalledPlugin, error) {
 	if s.mgr == nil || s.mgr.GetPluginManager() == nil {
 		return nil, ErrCoreNotInitialized
@@ -974,9 +895,6 @@ func (s *Service) UpgradePlugin(id string) (*InstalledPlugin, error) {
 	return s.mgr.GetPluginManager().UpgradePlugin(id)
 }
 
-// defaultMarketplaceURL is the hosted plugin store. BOWERBIRD_MARKETPLACE_URL
-// overrides it, which is how local development points at the marketplace dev
-// server instead of the deployed Worker.
 const defaultMarketplaceURL = "https://bowerbird-marketplace.owocc.workers.dev"
 
 func marketplaceBaseURL() string {
@@ -987,14 +905,10 @@ func marketplaceBaseURL() string {
 	return strings.TrimRight(targetURL, "/")
 }
 
-// OpenMarketplace opens the Bowerbird Plugin Marketplace in the default browser.
 func (s *Service) OpenMarketplace() error {
 	return OpenExternalURL(marketplaceBaseURL())
 }
 
-// OpenPluginMarketplace opens the store page for one plugin. It keeps the
-// plugin list useful after installation: users can jump back to the listing to
-// read changelogs, check updates, or reinstall a removed plugin.
 func (s *Service) OpenPluginMarketplace(id string) error {
 	base := marketplaceBaseURL()
 	id = strings.TrimSpace(id)
@@ -1004,12 +918,10 @@ func (s *Service) OpenPluginMarketplace(id string) error {
 	return OpenExternalURL(base + "/plugins/" + url.PathEscape(id))
 }
 
-// GetUserDataDir returns the absolute path of the Bowerbird user data directory.
 func (s *Service) GetUserDataDir() string {
 	return UserDataDir()
 }
 
-// GetPluginsDir returns the absolute path of the installed plugins directory.
 func (s *Service) GetPluginsDir() string {
 	if s.mgr != nil && s.mgr.GetPluginManager() != nil {
 		return s.mgr.GetPluginManager().GetBaseDir()
@@ -1017,7 +929,6 @@ func (s *Service) GetPluginsDir() string {
 	return filepath.Join(UserDataDir(), "plugins")
 }
 
-// OpenFolder opens a directory in macOS Finder, Windows Explorer, or Linux file manager.
 func (s *Service) OpenFolder(targetPath string) error {
 	trimmed := strings.TrimSpace(targetPath)
 	if trimmed == "" {
@@ -1034,17 +945,14 @@ func (s *Service) OpenFolder(targetPath string) error {
 	}
 }
 
-// OpenUserDataFolder opens the application data directory in the native file manager.
 func (s *Service) OpenUserDataFolder() error {
 	return s.OpenFolder(s.GetUserDataDir())
 }
 
-// OpenPluginsFolder opens the plugins directory in the native file manager.
 func (s *Service) OpenPluginsFolder() error {
 	return s.OpenFolder(s.GetPluginsDir())
 }
 
-// GetNetworkSettings returns the persisted network/proxy configuration.
 func (s *Service) GetNetworkSettings() NetworkSettings {
 	if s.mgr == nil {
 		return NetworkSettings{ProxyMode: ProxyModeSystem}
@@ -1052,7 +960,6 @@ func (s *Service) GetNetworkSettings() NetworkSettings {
 	return s.mgr.GetNetworkSettings()
 }
 
-// SetNetworkSettings validates, persists, and applies network/proxy configuration.
 func (s *Service) SetNetworkSettings(settings NetworkSettings) error {
 	mode := strings.ToLower(strings.TrimSpace(settings.ProxyMode))
 	if mode == "" {
@@ -1122,14 +1029,12 @@ func (s *Service) SetScreenshotSettings(settings ScreenshotSettings) error {
 	return nil
 }
 
-// TestNetworkConnection tests HTTP connectivity to targetURL through current or provided proxy settings.
 func (s *Service) TestNetworkConnection(targetURL string) (*NetworkTestResult, error) {
 	settings := s.GetNetworkSettings()
 	result := TestNetworkConnectivity(settings, targetURL, 10*time.Second)
 	return &result, nil
 }
 
-// GetMobileServerStatus returns the operational status and pairing code of the mobile LAN server.
 func (s *Service) GetMobileServerStatus() (*MobileServerStatus, error) {
 	if s.mgr == nil || s.mgr.GetMobileServer() == nil {
 		return &MobileServerStatus{Enabled: false, Running: false}, nil
@@ -1138,7 +1043,6 @@ func (s *Service) GetMobileServerStatus() (*MobileServerStatus, error) {
 	return &status, nil
 }
 
-// SetMobileServerEnabled enables or disables the LAN mobile server and updates user data.
 func (s *Service) SetMobileServerEnabled(enabled bool) error {
 	if s.mgr == nil {
 		return ErrCoreNotInitialized
@@ -1160,9 +1064,6 @@ func (s *Service) SetMobileServerEnabled(enabled bool) error {
 	return nil
 }
 
-// SetMobileServerPort changes the LAN listener port and restarts the server
-// when it is running. A busy port is reported instead of silently binding a
-// random one, and the previous port is restored when the switch fails.
 func (s *Service) SetMobileServerPort(port int) error {
 	if s.mgr == nil {
 		return ErrCoreNotInitialized
@@ -1200,7 +1101,6 @@ func (s *Service) SetMobileServerPort(port int) error {
 	return nil
 }
 
-// RegenerateMobilePairingCode generates and returns a new 6-digit pairing code.
 func (s *Service) RegenerateMobilePairingCode() (string, error) {
 	if s.mgr == nil || s.mgr.GetMobileServer() == nil {
 		return "", ErrCoreNotInitialized
@@ -1208,7 +1108,6 @@ func (s *Service) RegenerateMobilePairingCode() (string, error) {
 	return s.mgr.GetMobileServer().RegeneratePairingCode(), nil
 }
 
-// GetMobilePairingCode returns the active pairing code.
 func (s *Service) GetMobilePairingCode() (string, error) {
 	if s.mgr == nil || s.mgr.GetMobileServer() == nil {
 		return "", ErrCoreNotInitialized
@@ -1216,7 +1115,6 @@ func (s *Service) GetMobilePairingCode() (string, error) {
 	return s.mgr.GetMobileServer().GetPairingCode(), nil
 }
 
-// GetMobilePairingURL returns the bowerbird://pair?data= URL for mobile QR code connection.
 func (s *Service) GetMobilePairingURL() (string, error) {
 	if s.mgr == nil || s.mgr.GetMobileServer() == nil {
 		return "", ErrCoreNotInitialized
@@ -1224,7 +1122,6 @@ func (s *Service) GetMobilePairingURL() (string, error) {
 	return s.mgr.GetMobileServer().GetPairingURL(), nil
 }
 
-// SetMobileAllowedNetworks updates the network interfaces allowed for mobile discovery.
 func (s *Service) SetMobileAllowedNetworks(networks []string) error {
 	if s.mgr == nil {
 		return ErrCoreNotInitialized
@@ -1240,7 +1137,6 @@ func (s *Service) SetMobileAllowedNetworks(networks []string) error {
 	return nil
 }
 
-// ListMobileDevices returns persisted pairing/API tokens and live connection state.
 func (s *Service) ListMobileDevices() ([]MobileDeviceInfo, error) {
 	if s.mgr == nil || s.mgr.GetMobileServer() == nil {
 		return []MobileDeviceInfo{}, nil
@@ -1248,7 +1144,6 @@ func (s *Service) ListMobileDevices() ([]MobileDeviceInfo, error) {
 	return s.mgr.GetMobileServer().listDevices(), nil
 }
 
-// CreateMobileAPIToken creates a long-lived API token (same auth as pairing).
 func (s *Service) CreateMobileAPIToken(name string) (*CreatedMobileToken, error) {
 	if s.mgr == nil || s.mgr.userData == nil {
 		return nil, ErrCoreNotInitialized
@@ -1291,7 +1186,6 @@ func (s *Service) CreateMobileAPIToken(name string) (*CreatedMobileToken, error)
 	}, nil
 }
 
-// RevokeMobileDevice removes a pairing or API token and disconnects matching sockets.
 func (s *Service) RevokeMobileDevice(id string) error {
 	if s.mgr == nil || s.mgr.userData == nil {
 		return ErrCoreNotInitialized
@@ -1323,8 +1217,6 @@ func (s *Service) RevokeMobileDevice(id string) error {
 	return nil
 }
 
-// IsMobileShareNotifyEnabled reports whether desktop notifications are shown
-// when mobile shares are saved.
 func (s *Service) IsMobileShareNotifyEnabled() bool {
 	if s.mgr == nil || s.mgr.userData == nil {
 		return true
@@ -1332,8 +1224,6 @@ func (s *Service) IsMobileShareNotifyEnabled() bool {
 	return !s.mgr.userData.GetMobileSettings().ShareNotifyDisabled
 }
 
-// SetMobileShareNotifyEnabled persists whether desktop notifications are shown
-// when mobile shares are saved.
 func (s *Service) SetMobileShareNotifyEnabled(enabled bool) error {
 	if s.mgr == nil || s.mgr.userData == nil {
 		return ErrCoreNotInitialized
@@ -1343,8 +1233,6 @@ func (s *Service) SetMobileShareNotifyEnabled(enabled bool) error {
 	return s.mgr.userData.SetMobileSettings(ms)
 }
 
-// SetMobileURLImporter registers the desktop URL resolver/importer callback used
-// when mobile shares a URL or text containing a URL.
 func (s *Service) SetMobileURLImporter(fn func(rawURL, folderID string) ([]Item, error)) {
 	if s.mgr == nil {
 		return

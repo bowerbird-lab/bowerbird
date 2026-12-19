@@ -5,19 +5,16 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// KbdSpec configures a keyboard key hint.
 type KbdSpec struct {
 	TestID string
 	Text   string
 	Style  nsgocore.Style
 
-	// UIStyle selects the unified keycap or plain platform-native text.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// Kbd renders a keyboard key hint with the app's UIStyle.
 func Kbd(cx *nsgocore.Scope, spec KbdSpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	fontSize := AdaptivePoints(cx, 11, 12)

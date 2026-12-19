@@ -69,7 +69,6 @@ func queryOSProxyConfig() *osProxyConfig {
 			}
 		}
 	} else {
-		// Single proxy for all protocols
 		addr := strings.TrimSpace(serverStr)
 		if u, err := url.Parse("http://" + addr); err == nil {
 			cfg.httpProxy = u

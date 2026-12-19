@@ -9,8 +9,6 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// MenuActionRowSpec configures a full-width hoverable/touchable menu action
-// row (icon + label) used inside popovers and action sheets.
 type MenuActionRowSpec struct {
 	TestID   string
 	Label    string
@@ -19,13 +17,11 @@ type MenuActionRowSpec struct {
 	Disabled func() bool
 	Style    nsgocore.Style
 
-	// UIStyle selects the unified styled row or a platform-native pressable.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// MenuActionRowNode renders a menu action row with the app's UIStyle.
 func MenuActionRowNode(cx *nsgocore.Scope, spec MenuActionRowSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeMenuActionRow(cx, spec)
@@ -116,8 +112,6 @@ func nativeMenuActionRow(cx *nsgocore.Scope, spec MenuActionRowSpec) nsgocore.No
 	}
 }
 
-// MenuActionRow renders a full-width hoverable/touchable menu action row (icon + label)
-// used inside popovers and action sheets.
 func MenuActionRow(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, onPress func()) nsgocore.Node {
 	return MenuActionRowNode(cx, MenuActionRowSpec{
 		TestID:  testID,
@@ -127,7 +121,6 @@ func MenuActionRow(cx *nsgocore.Scope, testID, label string, icon func() *nsgoco
 	})
 }
 
-// SidebarItemButtonSpec configures a flex-growing sidebar row button.
 type SidebarItemButtonSpec struct {
 	TestID   string
 	Label    string
@@ -137,13 +130,11 @@ type SidebarItemButtonSpec struct {
 	OnPress  func()
 	Style    nsgocore.Style
 
-	// UIStyle selects the unified styled row or a platform-native pressable.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// SidebarItemButtonNode renders a sidebar row with the app's UIStyle.
 func SidebarItemButtonNode(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeSidebarItemButton(cx, spec)
@@ -260,8 +251,6 @@ func nativeSidebarItemButton(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 	}
 }
 
-// SidebarItemButton renders a flex-growing sidebar row button (icon, label,
-// and optional trailing count) with mobile touch-row sizing.
 func SidebarItemButton(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, selected func() bool, countFn func() int, onPress func()) nsgocore.Node {
 	return SidebarItemButtonNode(cx, SidebarItemButtonSpec{
 		TestID:   testID,
@@ -273,8 +262,6 @@ func SidebarItemButton(cx *nsgocore.Scope, testID, label string, icon func() *ns
 	})
 }
 
-// SidebarNavButtonSpec configures a sidebar navigation row with optional file
-// drop bindings.
 type SidebarNavButtonSpec struct {
 	TestID   string
 	Label    string
@@ -285,14 +272,11 @@ type SidebarNavButtonSpec struct {
 	Drop     *DropBinding
 	Style    nsgocore.Style
 
-	// UIStyle selects the unified styled row or a platform-native pressable.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// SidebarNavButtonNode wraps a sidebar row in a row container with optional
-// file drop bindings and the app's UIStyle.
 func SidebarNavButtonNode(cx *nsgocore.Scope, spec SidebarNavButtonSpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	row := nsgocore.View{
@@ -326,8 +310,6 @@ func SidebarNavButtonNode(cx *nsgocore.Scope, spec SidebarNavButtonSpec) nsgocor
 	return row
 }
 
-// SidebarNavButton wraps SidebarItemButton inside a row container with optional
-// file drop bindings.
 func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, selected func() bool, countFn func() int, onPress func(), drop ...DropBinding) nsgocore.Node {
 	var binding *DropBinding
 	if len(drop) > 0 {
@@ -344,8 +326,6 @@ func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsg
 	})
 }
 
-// SidebarToggle returns the base left-side toggle button for collapsing or
-// expanding the navigation sidebar (or opening the mobile drawer).
 func SidebarToggle(label string, onPress func()) nsgocore.Node {
 	size := nsgocore.Points(32)
 	iconSize := nsgocore.Points(18)
@@ -363,8 +343,6 @@ func SidebarToggle(label string, onPress func()) nsgocore.Node {
 	}
 }
 
-// InspectorToggle returns the base right-side toggle button for expanding or
-// collapsing the inspector/detail panel.
 func InspectorToggle(label string, onPress func()) nsgocore.Node {
 	size := nsgocore.Points(32)
 	iconSize := nsgocore.Points(18)

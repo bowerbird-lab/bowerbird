@@ -6,20 +6,17 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// BadgeSpec configures a compact status badge.
 type BadgeSpec struct {
 	TestID  string
 	Text    string
 	Variant nsui.BadgeVariant
 	Style   nsgocore.Style
 
-	// UIStyle selects the unified styled badge or the platform-native one.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// BadgeNode renders a badge with the app's UIStyle.
 func BadgeNode(cx *nsgocore.Scope, spec BadgeSpec) nsgocore.Node {
 	if IsNativeUIStyle(spec.UIStyle) {
 		return nsui.Badge{
@@ -46,7 +43,6 @@ func BadgeNode(cx *nsgocore.Scope, spec BadgeSpec) nsgocore.Node {
 	}
 }
 
-// Badge renders a compact status badge.
 func Badge(text string, variant nsui.BadgeVariant) nsui.Badge {
 	var st nsgocore.Style
 	if IsMobile() {
@@ -60,8 +56,6 @@ func Badge(text string, variant nsui.BadgeVariant) nsui.Badge {
 	}
 }
 
-// Chip renders a capsule pill with an optional leading icon, active highlight,
-// press handler, and remove button, expanding touch targets on mobile.
 func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active func() bool, onPress func(), onRemove func(), testID string) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	isActive := func() bool { return active != nil && active() }
@@ -154,12 +148,10 @@ func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active fu
 	}
 }
 
-// TagChip renders a tag capsule with optional selection toggle and remove button.
 func TagChip(cx *nsgocore.Scope, label string, active func() bool, onPress func(), onRemove func(), testID string) nsgocore.Node {
 	return Chip(cx, icons.Tag, label, active, onPress, onRemove, testID)
 }
 
-// FolderChip renders a folder capsule with optional selection toggle and remove button.
 func FolderChip(cx *nsgocore.Scope, label string, active func() bool, onPress func(), onRemove func(), testID string) nsgocore.Node {
 	return Chip(cx, icons.Folder, label, active, onPress, onRemove, testID)
 }

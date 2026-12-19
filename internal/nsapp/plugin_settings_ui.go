@@ -174,8 +174,6 @@ func pluginPermissionControls(
 	return children
 }
 
-// renderPluginConfigPanel renders declared manifest.Settings controls and
-// manifest.Permissions UI grant toggles for a plugin.
 func renderPluginConfigPanel(
 	cx *nsgocore.Scope,
 	host *Host,
@@ -424,11 +422,11 @@ func renderPluginsSection(
 			TestID: "plugins-drop-hint",
 			Drop:   &dropBinding,
 			Style: nsgocore.Style{
-				Direction:  nsgocore.Row,
-				AlignItems: nsgocore.AlignCenter,
-				Padding:    nsgocore.Symmetric(10, 12),
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Padding:      nsgocore.Symmetric(10, 12),
 				CornerRadius: 10,
-				Gap:        8,
+				Gap:          8,
 			},
 			Children: []nsgocore.Node{
 				ui.Icon(icons.FolderOpen, 15, colors.Accent),
@@ -746,8 +744,8 @@ func renderPluginDetail(
 	}
 
 	return nsgocore.View{
-		TestID: "plugin-detail-view",
-		Style:  nsgocore.Style{Gap: 12, Width: nsgocore.Pct(100)},
+		TestID:   "plugin-detail-view",
+		Style:    nsgocore.Style{Gap: 12, Width: nsgocore.Pct(100)},
 		Children: sections,
 	}
 }

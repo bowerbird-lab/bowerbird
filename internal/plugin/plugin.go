@@ -1,13 +1,3 @@
-// Package plugin is Bowerbird's native plugin runtime. A plugin is a directory
-// with plugin.json plus an optional zero-build index.js; no Vite/Rollup step is
-// involved. Preview plugins may be native-only: they declare a host renderer
-// (`"native": "markdown"`) and the Go UI paints the view without JavaScript.
-//
-// The runtime loads manifests, validates IDs, keeps enabled/settings state, and
-// executes each exported hook in an embedded moejs runtime. The host exposes
-// only explicit globals (settings, spawn, log and fetch). Fetch is filtered to
-// the manifest's host allow-list, and modules have no filesystem or child
-// process access unless the host grants it.
 package plugin
 
 import (
@@ -30,8 +20,6 @@ import (
 	"bowerbird/core"
 )
 
-// Manifest and its sub-structs are type-aliased to core's canonical schema so
-// core.PluginManager and plugin.Host share one single source of truth.
 type Manifest = core.PluginManifest
 type FormatIconConfig = core.FormatIconConfig
 type PreviewContribution = core.PreviewContribution
@@ -41,7 +29,6 @@ type PluginUIEntry = core.PluginUIEntry
 type Permissions = core.PluginPermissions
 type Setting = core.PluginSetting
 
-// Plugin is a loaded plugin directory.
 type Plugin struct {
 	Manifest    Manifest
 	Dir         string
@@ -51,7 +38,6 @@ type Plugin struct {
 	urlPatterns []*regexp.Regexp
 }
 
-// Host owns every plugin and executes hooks.
 type Host struct {
 	mu         sync.RWMutex
 	baseDir    string
@@ -74,16 +60,13 @@ type pluginState struct {
 	Grants   map[string]string `json:"grants,omitempty"`
 }
 
-// urlMatchIndex makes URL drags O(1) for declared hosts and only runs regular
-// expressions for plugins that can actually match the hostname.
 type urlMatchIndex struct {
 	exact    map[string][]*Plugin
-	wildcard map[string][]*Plugin // suffix includes the leading dot, e.g. ".pinterest.com"
-	hostless []*Plugin            // plugins that declare regex patterns only
-	fallback []*Plugin            // legacy resolver plugins with no index metadata
+	wildcard map[string][]*Plugin
+	hostless []*Plugin
+	fallback []*Plugin
 }
 
-// NewHost creates a host rooted at baseDir (usually <UserData>/plugins).
 func NewHost(baseDir string) *Host {
 	h := &Host{
 		baseDir:    baseDir,
@@ -101,8 +84,6 @@ func NewHost(baseDir string) *Host {
 	return h
 }
 
-// SetLocalDirs adds directories scanned in development, such as the repository
-// plugins/ folder. Installed plugins win when IDs collide.
 func (h *Host) SetLocalDirs(dirs ...string) {
 	h.mu.Lock()
 	h.localDirs = append([]string(nil), dirs...)
@@ -110,12 +91,8 @@ func (h *Host) SetLocalDirs(dirs ...string) {
 	h.Scan()
 }
 
-// BaseDir returns the installed plugin directory.
 func (h *Host) BaseDir() string { return h.baseDir }
 
-// SetHTTPClient updates the client used by webapi fetch. The app calls it with
-// the same proxy transport as imports, so a plugin resolver honors the user's
-// network settings instead of hanging on a blocked direct connection.
 func (h *Host) SetHTTPClient(client *http.Client) {
 	h.httpMu.Lock()
 	h.httpClient = client
@@ -132,7 +109,6 @@ func (h *Host) currentHTTPClient() *http.Client {
 	return client
 }
 
-// Scan discovers plugin directories in the install dir and local dirs.
 func (h *Host) Scan() {
 	h.mu.RLock()
 	base := h.baseDir
@@ -147,8 +123,6 @@ func (h *Host) Scan() {
 		scanRoot(root, found, false)
 	}
 	scanRoot(base, found, true)
-	// Official native plugins are compiled into the app. A directory with the
-	// same id always wins, so local development can override the bundled copy.
 	for id, p := range builtins {
 		if _, exists := found[id]; !exists {
 			found[id] = p
@@ -161,7 +135,6 @@ func (h *Host) Scan() {
 		if _, ok := found[id]; !ok {
 			delete(h.plugins, id)
 		} else {
-			// Keep the live enabled/settings state.
 			found[id].Enabled = p.Enabled
 			found[id].Settings = p.Settings
 			found[id].Grants = p.Grants
@@ -173,16 +146,10 @@ func (h *Host) Scan() {
 			p.Settings = old.Settings
 			p.Grants = old.Grants
 		} else if state, ok := h.states[id]; ok {
-			// NewHost may have pruned the placeholder for a missing directory
-			// before RegisterBuiltin runs. Keep persisted state until the
-			// built-in plugin is registered.
 			p.Enabled = state.Enabled
 			p.Settings = state.Settings
 			p.Grants = state.Grants
 		}
-		// When installed.json (core.PluginManager's canonical index) exists, it
-		// is the single source of truth for enabled/disabled state. Any external
-		// plugin not explicitly enabled there stays disabled.
 		if hasInstalledIndex {
 			if enabled, ok := installedEnabled[id]; ok {
 				p.Enabled = enabled
@@ -197,9 +164,6 @@ func (h *Host) Scan() {
 	h.saveIndexLocked()
 }
 
-// SyncEnabledStates reconciles every loaded plugin's enabled flag against an
-// authoritative map (typically core.PluginManager's installed.json). External
-// plugins absent from states are disabled by default.
 func (h *Host) SyncEnabledStates(states map[string]bool) {
 	if h == nil {
 		return
@@ -325,8 +289,6 @@ func scanRoot(root string, out map[string]*Plugin, installed bool) {
 			continue
 		}
 		if !installed {
-			// Local development plugins are visible but cannot override an
-			// installed copy with the same ID.
 			if _, exists := out[p.Manifest.ID]; exists {
 				continue
 			}
@@ -335,11 +297,9 @@ func scanRoot(root string, out map[string]*Plugin, installed bool) {
 	}
 }
 
-// loadPlugin reads plugin.json and index.js.
 func loadPlugin(dir string) (*Plugin, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
 	if err != nil {
-		// Be forgiving of the older manifest.json name while plugins migrate.
 		data, err = os.ReadFile(filepath.Join(dir, "manifest.json"))
 		if err != nil {
 			return nil, err
@@ -391,9 +351,6 @@ func normalizeExtensions(list []string) []string {
 	return core.NormalizePluginExtensions(list)
 }
 
-// RegisterBuiltin adds official plugins that are compiled into the desktop
-// application. Manifests registered here have no directory on disk; a local or
-// installed directory with the same id overrides them on the next Scan.
 func (h *Host) RegisterBuiltin(manifests ...Manifest) {
 	h.mu.Lock()
 	for _, m := range manifests {
@@ -417,7 +374,6 @@ func (h *Host) RegisterBuiltin(manifests ...Manifest) {
 	h.Scan()
 }
 
-// IsEnabled reports whether a plugin exists and is enabled.
 func (h *Host) IsEnabled(id string) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -425,7 +381,6 @@ func (h *Host) IsEnabled(id string) bool {
 	return ok && p.Enabled
 }
 
-// MatchesItem reports whether a plugin declares support for an asset.
 func (p *Plugin) MatchesItem(extension, mimeType string) bool {
 	if len(p.Manifest.Extensions) == 0 && len(p.Manifest.MimePrefixes) == 0 {
 		return true
@@ -456,8 +411,6 @@ func manifestMatchesItem(m Manifest, extension, mimeType string) bool {
 	return false
 }
 
-// MatchPreview returns the highest-priority enabled native preview plugin that
-// supports the given extension or MIME type.
 func (h *Host) MatchPreview(extension, mimeType string) *Plugin {
 	var best *Plugin
 	h.mu.RLock()
@@ -480,8 +433,6 @@ func (h *Host) MatchPreview(extension, mimeType string) *Plugin {
 	return &cp
 }
 
-// HasNativePreview reports whether an enabled preview plugin declares the given
-// native renderer for the extension or MIME type. When h is nil it defaults to true.
 func (h *Host) HasNativePreview(renderer, extension, mimeType string) bool {
 	if h == nil {
 		return true
@@ -490,9 +441,6 @@ func (h *Host) HasNativePreview(renderer, extension, mimeType string) bool {
 	return pl != nil && strings.EqualFold(strings.TrimSpace(pl.Manifest.Native), strings.TrimSpace(renderer))
 }
 
-// MatchPreviewWebView returns the highest-priority enabled plugin that
-// contributes a self-maintained WebView preview (`preview.entry`) for the
-// given extension or MIME type.
 func (h *Host) MatchPreviewWebView(extension, mimeType string) *Plugin {
 	var best *Plugin
 	h.mu.RLock()
@@ -515,8 +463,6 @@ func (h *Host) MatchPreviewWebView(extension, mimeType string) *Plugin {
 	return &cp
 }
 
-// MatchFormatIcon returns the highest-priority enabled plugin's FormatIconConfig
-// and plugin directory for the given extension or MIME type.
 func (h *Host) MatchFormatIcon(extension, mimeType string) (FormatIconConfig, string, bool) {
 	ext := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(extension), "."))
 	var (
@@ -561,7 +507,6 @@ func (h *Host) Plugins() []*Plugin {
 	return out
 }
 
-// Get returns one plugin.
 func (h *Host) Get(id string) (*Plugin, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -569,7 +514,6 @@ func (h *Host) Get(id string) (*Plugin, bool) {
 	return p, ok
 }
 
-// SetEnabled persists a plugin's enabled state.
 func (h *Host) SetEnabled(id string, enabled bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -580,9 +524,6 @@ func (h *Host) SetEnabled(id string, enabled bool) {
 	}
 }
 
-// CanUninstall reports whether a plugin lives in the managed install directory
-// and may therefore be removed. Built-ins and repository development folders
-// are not removable from the app.
 func (h *Host) CanUninstall(id string) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -595,7 +536,6 @@ func (h *Host) CanUninstall(id string) bool {
 	return strings.HasPrefix(dir, base+string(os.PathSeparator))
 }
 
-// GetSetting reads one stored setting value, falling back to the manifest default.
 func (h *Host) GetSetting(id, key string) string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -616,7 +556,6 @@ func (h *Host) GetSetting(id, key string) string {
 	return ""
 }
 
-// SetSetting stores one setting value.
 func (h *Host) SetSetting(id, key, value string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -641,7 +580,6 @@ func (h *Host) SetSetting(id, key, value string) {
 	}
 }
 
-// InstallZip extracts a plugin archive into the install directory.
 func (h *Host) InstallZip(path string) (*Plugin, error) {
 	r, err := zip.OpenReader(path)
 	if err != nil {
@@ -685,7 +623,6 @@ func (h *Host) InstallZip(path string) (*Plugin, error) {
 			return nil, copyErr
 		}
 	}
-	// Archives may wrap the plugin in one top directory.
 	dir := stage
 	if _, err := os.Stat(filepath.Join(dir, "plugin.json")); err != nil {
 		entries, _ := os.ReadDir(stage)
@@ -744,7 +681,6 @@ func copyDir(src, dst string) error {
 	})
 }
 
-// Uninstall removes an installed plugin directory.
 func (h *Host) Uninstall(id string) error {
 	h.mu.RLock()
 	p, ok := h.plugins[id]
@@ -768,10 +704,6 @@ func (h *Host) Uninstall(id string) error {
 	return nil
 }
 
-// Hook results -------------------------------------------------------------
-
-// ResolveResult is what resolveUrl returns.
-// ResolveItem represents one resolved media entry inside a multi-item result.
 type ResolveItem struct {
 	URL        string   `json:"url"`
 	Candidates []string `json:"candidates,omitempty"`
@@ -790,20 +722,17 @@ type ResolveResult struct {
 	Items      []ResolveItem `json:"items,omitempty"`
 }
 
-// InspectRow is one label/value row in an inspector section.
 type InspectRow struct {
 	Label    string `json:"label"`
 	Value    string `json:"value"`
 	Copyable bool   `json:"copyable"`
 }
 
-// InspectText is a text block in an inspector section.
 type InspectText struct {
 	Title string `json:"title"`
 	Text  string `json:"text"`
 }
 
-// InspectSection is a block the inspector renders natively.
 type InspectSection struct {
 	Title      string        `json:"title"`
 	Rows       []InspectRow  `json:"rows"`
@@ -811,36 +740,26 @@ type InspectSection struct {
 	Actions    []Action      `json:"actions,omitempty"`
 }
 
-// InspectResult is what inspect returns.
 type InspectResult struct {
 	Sections []InspectSection `json:"sections"`
 }
 
-// Action is one context-menu action a plugin contributes.
 type Action struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	Icon  string `json:"icon"`
 }
 
-// ItemContext is passed to inspect/actions hooks.
 type ItemContext struct {
 	Item   map[string]any   `json:"item"`
 	Folder string           `json:"folder,omitempty"`
 	Items  []map[string]any `json:"items,omitempty"`
 }
 
-// ErrHookNotDeclared means a hook was invoked that the plugin manifest did not
-// register. Undeclared hooks are never executed, even if the module exports
-// them.
 var ErrHookNotDeclared = errors.New("plugin did not declare this hook")
 
-// ErrNoURLResolver means no plugin declared a host/regex match for a URL. The
-// caller can fall back to importing a direct media URL.
 var ErrNoURLResolver = errors.New("no plugin matched this URL")
 
-// ErrURLNotResolved means a plugin claimed the URL but returned no media
-// candidates. The caller must not import the page itself as if it were media.
 var ErrURLNotResolved = errors.New("matched plugin did not resolve this URL")
 
 func normalizePluginURL(raw string) (*url.URL, string) {
@@ -976,8 +895,6 @@ func (h *Host) urlCandidates(rawURL string) ([]*Plugin, bool) {
 	if len(candidates) > 0 {
 		return candidates, true
 	}
-	// Legacy plugins without URL hosts/patterns are only tried when no indexed
-	// plugin claimed the URL. This keeps matching deterministic and fast.
 	var fallback []*Plugin
 	for _, p := range idx.fallback {
 		if p != nil && p.Enabled && p.Manifest.Main != "" && hasHook(p.Manifest, "resolveUrl") && p.matchesURL(u, normalized) {
@@ -990,7 +907,6 @@ func (h *Host) urlCandidates(rawURL string) ([]*Plugin, bool) {
 	return fallback, len(fallback) > 0
 }
 
-// CanResolve reports whether an enabled plugin claims the given URL.
 func (h *Host) CanResolve(rawURL string) bool {
 	if h == nil {
 		return false
@@ -999,9 +915,6 @@ func (h *Host) CanResolve(rawURL string) bool {
 	return matched
 }
 
-// Resolve asks the first matching plugin to resolve the URL. Host and regex
-// indexes pick candidates before any worker starts; the first non-empty result
-// wins and later plugins are not invoked.
 func (h *Host) Resolve(rawURL string) (*ResolveResult, string, error) {
 	plugins, matched := h.urlCandidates(rawURL)
 	if !matched {
@@ -1025,9 +938,6 @@ func (h *Host) Resolve(rawURL string) (*ResolveResult, string, error) {
 	return nil, "", ErrURLNotResolved
 }
 
-// Inspect gathers extension metadata for an item. Plugins with extension/MIME
-// declarations are only launched when the item matches, so selecting a photo
-// does not spawn a markdown or audio worker.
 func (h *Host) Inspect(item map[string]any) []InspectSection {
 	ext, _ := item["extension"].(string)
 	mime, _ := item["mimeType"].(string)
@@ -1053,7 +963,6 @@ func (h *Host) Inspect(item map[string]any) []InspectSection {
 	return out
 }
 
-// Actions gathers context menu actions.
 func (h *Host) Actions(ctx ItemContext) []Action {
 	var out []Action
 	for _, p := range h.Plugins() {
@@ -1071,7 +980,6 @@ func (h *Host) Actions(ctx ItemContext) []Action {
 	return out
 }
 
-// RunAction executes a previously advertised action.
 func (h *Host) RunAction(id string, ctx ItemContext) error {
 	pluginID, actionID, ok := strings.Cut(id, ":")
 	if !ok {
@@ -1084,8 +992,6 @@ func (h *Host) RunAction(id string, ctx ItemContext) error {
 	}, nil)
 }
 
-// CallAction invokes a plugin's runAction hook with arbitrary JSON parameters
-// and decodes the returned JSON value into out (when non-nil).
 func (h *Host) CallAction(pluginID, actionID string, params map[string]any, out any) error {
 	p, found := h.Get(pluginID)
 	if !found || !p.Enabled || p.Manifest.Main == "" || !hasHook(p.Manifest, "runAction") {
@@ -1101,10 +1007,8 @@ func (h *Host) CallAction(pluginID, actionID string, params map[string]any, out 
 	return h.call(p, "runAction", payload, out)
 }
 
-// SettingOption is one option returned by the settingOptions hook.
 type SettingOption = core.PluginSettingOption
 
-// SettingOptions asks a plugin's settingOptions hook for dynamic dropdown options.
 func (h *Host) SettingOptions(pluginID, key string) ([]SettingOption, error) {
 	p, ok := h.Get(pluginID)
 	if !ok || !p.Enabled || p.Manifest.Main == "" || !hasHook(p.Manifest, "settingOptions") {
@@ -1117,9 +1021,6 @@ func (h *Host) SettingOptions(pluginID, key string) ([]SettingOption, error) {
 	return out, nil
 }
 
-// CanGenerateThumbnail reports whether an enabled JS plugin advertises the
-// thumbnail hook for this extension or MIME type. Native renderers are woken
-// separately by the app.
 func (h *Host) CanGenerateThumbnail(extension, mimeType string) bool {
 	for _, p := range h.Plugins() {
 		if !p.Enabled || p.Manifest.Main == "" || !hasHook(p.Manifest, "thumbnail") {
@@ -1143,7 +1044,6 @@ func hasHook(m Manifest, hook string) bool {
 	return false
 }
 
-// Thumbnail asks a plugin to render a thumbnail for an unsupported file.
 func (h *Host) Thumbnail(filePath, extension, mimeType string) (map[string]any, error) {
 	for _, p := range h.Plugins() {
 		if !p.Enabled || p.Manifest.Main == "" || !hasHook(p.Manifest, "thumbnail") {
@@ -1188,9 +1088,6 @@ func (h *Host) saveIndexLocked() {
 		h.states[id] = entry
 		state[id] = entry
 	}
-	// Keep persisted state for built-ins that have not been registered yet
-	// (NewHost scans before App calls RegisterBuiltin). Explicit uninstall
-	// removes the entry through Uninstall below.
 	for id, entry := range h.states {
 		if _, exists := state[id]; !exists {
 			state[id] = entry

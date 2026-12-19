@@ -6,7 +6,6 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// AccordionEntry is one titled section of an Accordion.
 type AccordionEntry struct {
 	TestID   string
 	Title    string
@@ -14,8 +13,6 @@ type AccordionEntry struct {
 	Disabled func() bool
 }
 
-// AccordionSpec configures an accordion. Open reports which entry is expanded,
-// and OnOpenChange is asked to change it.
 type AccordionSpec struct {
 	TestID       string
 	Entries      []AccordionEntry
@@ -23,13 +20,11 @@ type AccordionSpec struct {
 	OnOpenChange func(index int, open bool)
 	Style        nsgocore.Style
 
-	// UIStyle selects the unified styled accordion or the platform-native one.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// Accordion renders an accordion with the app's UIStyle.
 func Accordion(cx *nsgocore.Scope, spec AccordionSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeAccordion(cx, spec)

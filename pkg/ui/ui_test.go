@@ -151,7 +151,6 @@ func TestSlider_DefaultDragBarAndNativeStyle(t *testing.T) {
 		}
 	}, nsgotest.Size(400, 200), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
 
-	// Default style: the custom drag bar, with its indicator and value.
 	bar := macApp.Find("id:zoom")
 	if bar.Component != "" {
 		t.Fatalf("default slider Component = %q, want custom drag bar", bar.Component)
@@ -166,7 +165,6 @@ func TestSlider_DefaultDragBarAndNativeStyle(t *testing.T) {
 		t.Fatalf("slider wrapper WindowDrag = %v, want WindowDragOff", wd)
 	}
 
-	// Native style on macOS: the native NSSlider.
 	style.Set(UIStyleNative)
 	macApp.Settle()
 	nativeView := macApp.FindMounted("id:zoom")
@@ -181,7 +179,6 @@ func TestSlider_DefaultDragBarAndNativeStyle(t *testing.T) {
 		t.Fatalf("native slider value after Emit = %v, want 280", got)
 	}
 
-	// Native style off macOS switches from the custom drag bar to nsui.Slider.
 	var (
 		linuxVal   *nsgocore.Signal[float64]
 		linuxStyle *nsgocore.Signal[UIStyle]
@@ -254,7 +251,6 @@ func TestSlider_DragBarDragStepAndDisabled(t *testing.T) {
 		t.Fatalf("drag bar width = %v, want 200", w)
 	}
 
-	// Pressing halfway jumps to the middle, snapped to the step, and shows the indicator.
 	trackSel := "view:" + strconv.Itoa(int(app.Find("id:drag").Children[0].ID))
 	if op := app.FindMounted("id:drag-indicator").Style.Opacity; op != 0 {
 		t.Fatalf("indicator opacity before drag = %v, want 0", op)
@@ -267,7 +263,6 @@ func TestSlider_DragBarDragStepAndDisabled(t *testing.T) {
 		t.Fatalf("value after press at half = %v, want 50", got)
 	}
 
-	// Dragging right follows the pointer, still snapped.
 	finger.Move(nsgocore.Point{X: 150, Y: 12})
 	if got := val.Get(); got != 80 {
 		t.Fatalf("value after drag to 75%% = %v, want 80 (stepped)", got)
@@ -282,7 +277,6 @@ func TestSlider_DragBarDragStepAndDisabled(t *testing.T) {
 		t.Fatalf("indicator opacity after release = %v, want 0", op)
 	}
 
-	// Once released, moving the mouse over the bar changes nothing.
 	before := changes
 	app.HoverAt(trackSel, nsgocore.Point{X: 20, Y: 12})
 	if got := val.Get(); got != 100 {
@@ -292,7 +286,6 @@ func TestSlider_DragBarDragStepAndDisabled(t *testing.T) {
 		t.Fatalf("OnChange fired %d times after release, want 0", changes-before)
 	}
 
-	// Disabled bars ignore presses.
 	disabled.Set(true)
 	app.Settle()
 	app.Touch(trackSel, nsgocore.Point{X: 20, Y: 12}).Lift()
@@ -335,9 +328,7 @@ func TestSlider_DragBarThemeRadiusAndMotion(t *testing.T) {
 		return app, motion
 	}
 
-	// Desktop drag bars follow the button corner radius (nsui.RadiusControl) on the bar's indicator surface.
 	barIndicator := func(app *nsgotest.App, id string) *nsgotest.View {
-		// base.Slider structure: root -> track -> indicator
 		return app.Find("id:" + id).Children[0].Children[0]
 	}
 	lightApp, lightMotion := start(t, nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop})
@@ -345,7 +336,6 @@ func TestSlider_DragBarThemeRadiusAndMotion(t *testing.T) {
 		t.Fatalf("desktop drag bar CornerRadius = %v, want %v (nsui.RadiusControl)", r, nsui.RadiusControl)
 	}
 
-	// Mobile drag bars follow the theme's buttonRadius token (capped at half height).
 	mobileLight, _ := start(t, nsgocore.Environment{OS: nsgocore.OSAndroid, Idiom: nsgocore.IdiomPhone})
 	if r := barIndicator(mobileLight, "m").Style.CornerRadius; r != 4 {
 		t.Fatalf("mobile light drag bar CornerRadius = %v, want 4", r)
@@ -355,7 +345,6 @@ func TestSlider_DragBarThemeRadiusAndMotion(t *testing.T) {
 		t.Fatalf("mobile dark drag bar CornerRadius = %v, want %v (capsule)", r, MobileSliderMinHeight/2)
 	}
 
-	// Motion: background & indicator opacity transitions on by default, off under reduced motion.
 	animated := barIndicator(lightApp, "m").Style.Transition.Duration
 	if animated <= 0 {
 		t.Fatalf("expected a transition by default, got %v", animated)
@@ -379,7 +368,6 @@ func TestSlider_DragBarThemeRadiusAndMotion(t *testing.T) {
 		t.Fatalf("MotionEnabled transition = %v, want > 0", d)
 	}
 
-	// Dragging keeps the bar under the pointer: no background transition while held.
 	mTrack := "view:" + strconv.Itoa(int(lightApp.Find("id:m").Children[0].ID))
 	dragFinger := lightApp.Touch(mTrack, nsgocore.Point{X: 100, Y: 12})
 	if d := barIndicator(lightApp, "m").Style.Transition.Duration; d != 0 {
@@ -391,7 +379,6 @@ func TestSlider_DragBarThemeRadiusAndMotion(t *testing.T) {
 		t.Fatalf("bar transition after release = %v, want > 0", d)
 	}
 
-	// The system ReduceMotion setting is followed in MotionDefault.
 	reducedApp, _ := start(t, nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop, ReduceMotion: true})
 	if d := barIndicator(reducedApp, "m").Style.Transition.Duration; d != 0 {
 		t.Fatalf("system ReduceMotion transition = %v, want 0", d)
@@ -401,7 +388,6 @@ func TestSlider_DragBarThemeRadiusAndMotion(t *testing.T) {
 func TestSlider_SnapOnReleaseDebounce(t *testing.T) {
 	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
 
-	// Custom drag bar: continuous during drag, debounced snap to nearest Step after release.
 	var customVal *nsgocore.Signal[float64]
 	customApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		cx.SetTheme(theme)
@@ -440,7 +426,6 @@ func TestSlider_SnapOnReleaseDebounce(t *testing.T) {
 		t.Fatalf("value after debounce = %v, want snapped 30", got)
 	}
 
-	// Native macOS slider: continuous (step=0) while dragging, debounced snap after changes stop.
 	var nativeVal *nsgocore.Signal[float64]
 	macApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		cx.SetTheme(theme)
@@ -776,7 +761,6 @@ func TestDesktopWindowLayout_RightInspectorInsetPadding(t *testing.T) {
 		ReduceMotion: true,
 	}))
 
-	// Both closed: no inset padding on shell or right-slot.
 	if b := app.Find("id:test-inspector-inset").Bounds(); b.Origin.X != 0 || b.Origin.Y != 0 || b.Size.Width != 1100 || b.Size.Height != 700 {
 		t.Fatalf("both closed shell Bounds = %+v, want 0,0 1100x700", b)
 	}
@@ -784,7 +768,6 @@ func TestDesktopWindowLayout_RightInspectorInsetPadding(t *testing.T) {
 		t.Fatal("expected right-slot not to be visible when closed")
 	}
 
-	// Open right inspector while left sidebar stays closed: layout padding expands to 5pt.
 	app.Press("id:inspector-toggle")
 	app.Settle()
 	if b := app.Find("id:test-inspector-inset").Bounds(); b.Origin.X != 5 || b.Origin.Y != 5 || b.Size.Width != 805 || b.Size.Height != 690 {
@@ -797,7 +780,6 @@ func TestDesktopWindowLayout_RightInspectorInsetPadding(t *testing.T) {
 		t.Fatalf("inspector open right-panel Bounds = %+v, want Y=5 280x690", b)
 	}
 
-	// Open left sidebar too: extra wrap padding returns to 0 (no double padding), right-panel keeps 5pt inset.
 	app.Press("id:sidebar-toggle")
 	app.Settle()
 	if b := app.Find("id:test-inspector-inset").Bounds(); b.Origin.X != 0 || b.Origin.Y != 0 || b.Size.Width != 815 || b.Size.Height != 700 {
@@ -848,12 +830,10 @@ func TestDesktopWindowLayout_InsetBorderAndShadow(t *testing.T) {
 		return hasOutline
 	}
 
-	// Both open: border and shadow visible.
 	if !hasChrome("both open") {
 		t.Fatal("expected content border and shadow when both panels are open")
 	}
 
-	// Collapse left sidebar while right inspector stays open: border and shadow must stay visible.
 	app.Press("id:sidebar-toggle")
 	app.Advance(PanelSlideDuration / 2)
 	if !hasChrome("left collapsing, right open") {
@@ -865,7 +845,6 @@ func TestDesktopWindowLayout_InsetBorderAndShadow(t *testing.T) {
 		t.Fatal("expected content border and shadow to stay visible when left is closed and right is open")
 	}
 
-	// Collapse right inspector as well: border and shadow hide once both sides are closed.
 	app.Press("id:inspector-toggle")
 	app.Advance(PanelSlideDuration)
 	app.Settle()
@@ -873,7 +852,6 @@ func TestDesktopWindowLayout_InsetBorderAndShadow(t *testing.T) {
 		t.Fatal("expected content border and shadow to hide when both left and right are closed")
 	}
 
-	// Re-open right inspector while left stays closed: border and shadow return.
 	app.Press("id:inspector-toggle")
 	app.Advance(PanelSlideDuration)
 	app.Settle()
@@ -915,8 +893,6 @@ func TestDesktopWindowLayout_ReducedMotionSetting(t *testing.T) {
 		ReduceMotion: false,
 	}))
 
-	// With app ReducedMotion=true (even when OS ReduceMotion=false), opening snaps immediately
-	// for both the left sidebar and the right inspector.
 	app.Press("id:sidebar-toggle")
 	app.Settle()
 	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w != 220 {
@@ -940,14 +916,12 @@ func TestDesktopWindowLayout_ReducedMotionSetting(t *testing.T) {
 		t.Fatalf("reduced motion open content outline width = %v, want 1 immediately", card.Style.Outline.Width)
 	}
 
-	// Closing also snaps immediately when ReducedMotion=true.
 	app.Press("id:inspector-toggle")
 	app.Settle()
 	if app.Exists("id:right-slot") {
 		t.Fatal("expected right-slot to snap closed immediately when ReducedMotion=true")
 	}
 
-	// With ReducedMotion=false, opening animates progressively over PanelSlideDuration.
 	reducedMotion.Set(false)
 	app.Press("id:sidebar-toggle")
 	app.Advance(PanelSlideDuration / 2)
@@ -1004,7 +978,6 @@ func TestDesktopWindowLayout_MotionModeFollowsSystemAndOverrides(t *testing.T) {
 		ReduceMotion: true,
 	}))
 
-	// MotionDefault with OS ReduceMotion=true: snaps immediately.
 	app.Press("id:sidebar-toggle")
 	app.Settle()
 	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w != 220 {
@@ -1013,7 +986,6 @@ func TestDesktopWindowLayout_MotionModeFollowsSystemAndOverrides(t *testing.T) {
 	app.Press("id:sidebar-toggle")
 	app.Settle()
 
-	// MotionEnabled overrides OS ReduceMotion=true and animates progressively.
 	motionMode.Set(MotionEnabled)
 	app.Press("id:sidebar-toggle")
 	app.Advance(PanelSlideDuration / 2)
@@ -1023,7 +995,6 @@ func TestDesktopWindowLayout_MotionModeFollowsSystemAndOverrides(t *testing.T) {
 	app.Advance(PanelSlideDuration)
 	app.Settle()
 
-	// MotionDefault with OS ReduceMotion=false: animates progressively.
 	app.SetEnvironment(nsgocore.Environment{
 		OS:           nsgocore.OSMacOS,
 		Idiom:        nsgocore.IdiomDesktop,
@@ -1038,7 +1009,6 @@ func TestDesktopWindowLayout_MotionModeFollowsSystemAndOverrides(t *testing.T) {
 	app.Advance(PanelSlideDuration)
 	app.Settle()
 
-	// MotionReduced overrides OS ReduceMotion=false and snaps immediately.
 	motionMode.Set(MotionReduced)
 	app.Press("id:inspector-toggle")
 	app.Settle()
@@ -1091,7 +1061,6 @@ func TestContextMenu_DefaultAndNative(t *testing.T) {
 		ReduceMotion: false,
 	}))
 
-	// Default mode with motion enabled opens the animated custom NSGo menu overlay.
 	app.RightClick("id:ctx-target")
 	app.Settle()
 	app.Find("role:menu")
@@ -1101,7 +1070,6 @@ func TestContextMenu_DefaultAndNative(t *testing.T) {
 		t.Fatalf("picked = %q, want custom", picked)
 	}
 
-	// Reduced motion still opens and closes cleanly without transition.
 	picked = ""
 	reducedMotion.Set(true)
 	app.Settle()
@@ -1121,7 +1089,6 @@ func TestContextMenu_DefaultAndNative(t *testing.T) {
 		t.Fatalf("expected zero Transition duration under reduced motion, got %d ms", reducedDur)
 	}
 
-	// Native mode delegates to desktop.PopupMenu.
 	style.Set(UIStyleNative)
 	app.Settle()
 	app.RightClick("id:ctx-target")

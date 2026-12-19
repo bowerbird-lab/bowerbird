@@ -34,15 +34,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// FavoriteTagName is the built-in "Favorites" tag.
-//
-// Its value is a historical sentinel shared with the frontend
-// (see frontend/src/lib/favoriteTag.ts) and kept unchanged for backward
-// compatibility with existing libraries. It is *data*, never UI copy: the
-// frontend renders a localised label instead of this value.
 const FavoriteTagName = "收藏"
 
-// LibraryManager coordinates library lifecycle, storage, SQLite indexing, and user data.
 type LibraryManager struct {
 	mu           sync.RWMutex
 	host         Host
@@ -53,18 +46,16 @@ type LibraryManager struct {
 	assetServer  *AssetServer
 	mobileServer *MobileServer
 	pool         *LibraryPool
-	// High-speed in-memory index for sub-millisecond queries and searches
-	cacheMu     sync.RWMutex
-	cacheLoaded bool
-	cacheGen    uint64
-	derived     *memDerivedIndex
-	itemsDesc   []Item          // non-trashed items sorted by ImportedAt DESC
-	trashDesc   []Item          // trashed items sorted by TrashedAt DESC, ImportedAt DESC
-	itemsByID   map[string]Item // O(1) lookup by ID or Hex (includes trashed & active)
-	searchIndex map[string]string
-	loadMu      sync.Mutex
+	cacheMu      sync.RWMutex
+	cacheLoaded  bool
+	cacheGen     uint64
+	derived      *memDerivedIndex
+	itemsDesc    []Item
+	trashDesc    []Item
+	itemsByID    map[string]Item
+	searchIndex  map[string]string
+	loadMu       sync.Mutex
 
-	// Per-content-hash locks so concurrent imports of identical files never race on disk
 	itemLocks sync.Map
 }
 
@@ -75,13 +66,10 @@ var ioCopyBufPool = sync.Pool{
 	},
 }
 
-// NewLibraryManager initializes the manager, user data store, and asset server,
-// and automatically mounts the remembered library if present.
 func NewLibraryManager() *LibraryManager {
 	mgr := &LibraryManager{}
 	mgr.pool = newLibraryPool(mgr)
 
-	// Initialize ultra-thin user data store
 	store, err := NewUserDataStore()
 	if err != nil {
 		log.Printf("[Core] failed to initialize user data store: %v", err)
@@ -91,15 +79,12 @@ func NewLibraryManager() *LibraryManager {
 	if store != nil && mgr.pluginMgr != nil {
 		mgr.pluginMgr.UpdateNetworkSettings(store.GetNetworkSettings())
 	}
-	// Start internal HTTP asset streaming server
 	mgr.assetServer = newAssetServer(mgr)
-	// Start mobile LAN HTTP and discovery server
 	mgr.mobileServer = newMobileServer(mgr)
 	if err := mgr.mobileServer.Start(); err != nil {
 		log.Printf("[Core] failed to start mobile server: %v", err)
 	}
 
-	// Automatically mount remembered library on launch
 	if store != nil {
 		savedPath := store.GetActiveLibraryPath()
 		if savedPath != "" {
@@ -117,7 +102,6 @@ func NewLibraryManager() *LibraryManager {
 	return mgr
 }
 
-// Pool returns the shared LibraryPool for this manager, if initialized.
 func (m *LibraryManager) Pool() *LibraryPool {
 	if m == nil {
 		return nil
@@ -150,7 +134,6 @@ func (m *LibraryManager) closeDBOnly() {
 	m.invalidateCache()
 }
 
-// SetHost wires the desktop shell into the manager and its plugin manager.
 func (m *LibraryManager) SetHost(h Host) {
 	m.mu.Lock()
 	m.host = h
@@ -160,21 +143,18 @@ func (m *LibraryManager) SetHost(h Host) {
 	}
 }
 
-// Host returns the desktop shell, if one was attached.
 func (m *LibraryManager) Host() Host {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.host
 }
 
-// emit forwards an event to the host when one is attached.
 func (m *LibraryManager) emit(name string, payload any) {
 	if h := m.Host(); h != nil {
 		h.Emit(name, payload)
 	}
 }
 
-// GetNetworkSettings returns the current network/proxy configuration.
 func (m *LibraryManager) GetNetworkSettings() NetworkSettings {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -184,7 +164,6 @@ func (m *LibraryManager) GetNetworkSettings() NetworkSettings {
 	return NetworkSettings{ProxyMode: ProxyModeSystem}
 }
 
-// SetNetworkSettings updates network/proxy settings across user data and the plugin manager.
 func (m *LibraryManager) SetNetworkSettings(settings NetworkSettings) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -239,12 +218,10 @@ func (m *LibraryManager) GetPluginManager() *PluginManager {
 	return m.pluginMgr
 }
 
-// GetUserDataStore returns the user data store instance.
 func (m *LibraryManager) GetUserDataStore() *UserDataStore {
 	return m.userData
 }
 
-// GetAssetServerPort returns the local HTTP port.
 func (m *LibraryManager) GetAssetServerPort() int {
 	if m.assetServer != nil {
 		return m.assetServer.getPort()
@@ -252,7 +229,6 @@ func (m *LibraryManager) GetAssetServerPort() int {
 	return 0
 }
 
-// GetMobileServer returns the mobile LAN server instance.
 func (m *LibraryManager) GetMobileServer() *MobileServer {
 	return m.mobileServer
 }
@@ -269,7 +245,6 @@ func (m *LibraryManager) notifyItemsUpdated() {
 	}
 }
 
-// CreateLibrary creates a new xxx.library container, initializes SQLite, and remembers it in user data.
 func (m *LibraryManager) CreateLibrary(parentDir string, libName string) (*LibraryInfo, error) {
 	if strings.TrimSpace(parentDir) == "" {
 		return nil, errors.New("parent directory is required")
@@ -337,7 +312,6 @@ func (m *LibraryManager) CreateLibrary(parentDir string, libName string) (*Libra
 	}
 	m.invalidateCache()
 	m.mu.Unlock()
-	// Persist to user data store
 	if m.userData != nil {
 		_ = m.userData.SetActiveLibraryPath(fullLibPath)
 	}
@@ -345,7 +319,6 @@ func (m *LibraryManager) CreateLibrary(parentDir string, libName string) (*Libra
 	return m.activeLib, nil
 }
 
-// OpenLibrary mounts an existing xxx.library and persists it to the user data store.
 func (m *LibraryManager) OpenLibrary(libraryPath string) (*LibraryInfo, error) {
 	return m.openLibraryInternal(libraryPath, true)
 }
@@ -407,7 +380,6 @@ func (m *LibraryManager) openLibraryInternal(libraryPath string, persistUserData
 	}
 	m.invalidateCache()
 	m.mu.Unlock()
-	// Persist to user data store so next launch reloads automatically
 	if persistUserData && m.userData != nil {
 		_ = m.userData.SetActiveLibraryPath(libraryPath)
 	}
@@ -416,10 +388,6 @@ func (m *LibraryManager) openLibraryInternal(libraryPath string, persistUserData
 	return m.activeLib, nil
 }
 
-// UpdateLibraryDetails rewrites the active library's editable identity: its
-// display name and its icon. The icon is "" for the default, a built-in icon
-// name, or LibraryIconCustom for the picture SaveLibraryIcon writes. Icon names
-// are opaque to core so the UI can add pictures without a core change.
 func (m *LibraryManager) UpdateLibraryDetails(name, icon string) (*LibraryInfo, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -437,14 +405,10 @@ func (m *LibraryManager) UpdateLibraryDetails(name, icon string) (*LibraryInfo, 
 	})
 }
 
-// SaveLibraryIcon stores png as the active library's custom icon, points the
-// library at it, and returns the refreshed info.
 func (m *LibraryManager) SaveLibraryIcon(png []byte) (*LibraryInfo, error) {
 	if len(png) == 0 {
 		return nil, errors.New("icon picture is empty")
 	}
-	// Hold the lock across the write and the manifest so switching libraries
-	// mid-save cannot point one library at another's picture.
 	m.mu.Lock()
 	if m.activeLib == nil {
 		m.mu.Unlock()
@@ -467,8 +431,6 @@ func (m *LibraryManager) SaveLibraryIcon(png []byte) (*LibraryInfo, error) {
 	return &updated, nil
 }
 
-// LibraryIconPath returns where the active library's custom icon picture lives,
-// or "" when no library is mounted.
 func (m *LibraryManager) LibraryIconPath() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -478,8 +440,6 @@ func (m *LibraryManager) LibraryIconPath() string {
 	return filepath.Join(m.activeLib.Path, LibraryIconFile)
 }
 
-// updateLibrary applies mutate to a copy of the active library, rewrites its
-// manifest, and publishes the copy: the UI may still hold the old pointer.
 func (m *LibraryManager) updateLibrary(mutate func(*LibraryInfo)) (*LibraryInfo, error) {
 	m.mu.Lock()
 	if m.activeLib == nil {
@@ -499,8 +459,6 @@ func (m *LibraryManager) updateLibrary(mutate func(*LibraryInfo)) (*LibraryInfo,
 	return &updated, nil
 }
 
-// writeLibraryManifest rewrites the editable fields of library.json, keeping
-// the version and any field another build wrote for the library.
 func writeLibraryManifest(lib *LibraryInfo) error {
 	if lib == nil || lib.Path == "" {
 		return errors.New("library path is required")
@@ -532,7 +490,6 @@ func writeLibraryManifest(lib *LibraryInfo) error {
 	return nil
 }
 
-// broadcastLibrary tells LAN clients the library changed identity.
 func (m *LibraryManager) broadcastLibrary(lib *LibraryInfo) {
 	if m.mobileServer == nil || lib == nil {
 		return
@@ -546,7 +503,6 @@ func (m *LibraryManager) broadcastLibrary(lib *LibraryInfo) {
 	})
 }
 
-// CloseLibrary unmounts the active library and updates user data.
 func (m *LibraryManager) CloseLibrary() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -563,7 +519,6 @@ func (m *LibraryManager) CloseLibrary() error {
 	return nil
 }
 
-// GetActiveLibraryPath returns the active library directory path using a fast read-only lock.
 func (m *LibraryManager) GetActiveLibraryPath() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -573,7 +528,6 @@ func (m *LibraryManager) GetActiveLibraryPath() string {
 	return m.activeLib.Path
 }
 
-// GetActiveLibrary returns the active library metadata.
 func (m *LibraryManager) GetActiveLibrary() *LibraryInfo {
 	m.mu.RLock()
 	active := m.activeLib
@@ -835,7 +789,6 @@ func (m *LibraryManager) mutateCachedItem(itemID string, mutator func(it *Item))
 	}
 
 	if it.InTrash {
-		// Moved from active to trash
 		for i := range m.itemsDesc {
 			if m.itemsDesc[i].ID == it.ID {
 				m.itemsDesc = append(m.itemsDesc[:i], m.itemsDesc[i+1:]...)
@@ -844,14 +797,12 @@ func (m *LibraryManager) mutateCachedItem(itemID string, mutator func(it *Item))
 		}
 		m.trashDesc = append([]Item{it}, m.trashDesc...)
 	} else {
-		// Restored from trash to active
 		for i := range m.trashDesc {
 			if m.trashDesc[i].ID == it.ID {
 				m.trashDesc = append(m.trashDesc[:i], m.trashDesc[i+1:]...)
 				break
 			}
 		}
-		// Insert into itemsDesc maintaining ImportedAt DESC order
 		insertIdx := sort.Search(len(m.itemsDesc), func(i int) bool {
 			return m.itemsDesc[i].ImportedAt <= it.ImportedAt
 		})
@@ -924,7 +875,6 @@ func (m *LibraryManager) upsertItemsInCache(items []Item, folderID string) {
 		updatedSet[it.ID] = it
 	}
 
-	// Update existing entries in itemsDesc in place, and prepend brand new ones
 	seenExisting := make(map[string]bool, len(items))
 	for i := range m.itemsDesc {
 		if upd, ok := updatedSet[m.itemsDesc[i].ID]; ok {
@@ -1030,7 +980,6 @@ func (m *LibraryManager) initSchema(db *sql.DB) error {
 	return nil
 }
 
-// GetItems queries items from the in-memory index (falling back to SQLite load on first access).
 func (m *LibraryManager) GetItems(query string, sortOrder string) ([]Item, error) {
 	m.mu.RLock()
 	db := m.db
@@ -1097,7 +1046,6 @@ func (m *LibraryManager) GetItems(query string, sortOrder string) ([]Item, error
 	return result, nil
 }
 
-// GetItem retrieves a single item by ID or Hex in O(1) from the in-memory index.
 func (m *LibraryManager) GetItem(id string) (*Item, error) {
 	m.mu.RLock()
 	db := m.db
@@ -1200,10 +1148,8 @@ func (m *LibraryManager) GetItem(id string) (*Item, error) {
 	return &item, nil
 }
 
-// ProgressCallback reports current item index (1-based), total count, and filename being processed.
 type ProgressCallback func(current int, total int, filename string)
 
-// ImportFiles imports a list of files or folders with physical copy isolation and content deduplication.
 func (m *LibraryManager) ImportFiles(sourcePaths []string) ([]Item, error) {
 	if len(sourcePaths) == 1 {
 		fi, err := os.Stat(sourcePaths[0])
@@ -1221,20 +1167,14 @@ func (m *LibraryManager) ImportFiles(sourcePaths []string) ([]Item, error) {
 	return m.ImportFilesWithProgress(sourcePaths, nil)
 }
 
-// ImportFilesWithProgress imports files concurrently using a bounded Go worker pool
-// and batched SQLite transactions with real-time progress callbacks.
 func (m *LibraryManager) ImportFilesWithProgress(sourcePaths []string, onProgress ProgressCallback) ([]Item, error) {
 	return m.importFilesWithProgress(sourcePaths, onProgress, true)
 }
 
-// ImportFilesFromMobile imports uploads without per-batch desktop upsert
-// events; the mobile handler emits one coalesced event after the import.
 func (m *LibraryManager) ImportFilesFromMobile(sourcePaths []string) ([]Item, error) {
 	return m.importFilesWithProgress(sourcePaths, nil, false)
 }
 
-// ImportFilesFromMobileToFolder imports uploads from mobile and optionally
-// assigns each imported item to folderID when non-empty.
 func (m *LibraryManager) ImportFilesFromMobileToFolder(sourcePaths []string, folderID string) ([]Item, error) {
 	items, err := m.importFilesWithProgress(sourcePaths, nil, false)
 	if err != nil {
@@ -1263,10 +1203,6 @@ func (m *LibraryManager) importFilesWithProgress(sourcePaths []string, onProgres
 
 	_ = m.ensureCacheLoaded()
 
-	// 1. Flatten directories to count total files for accurate progress.
-	// Files already inside the active library are never imported again: they
-	// are the library's own payload, not a new source. This check runs before
-	// hashing/copying so a self-drop costs no I/O at all.
 	activePath := filepath.Clean(active.Path)
 	var allFiles []string
 	for _, srcPath := range sourcePaths {
@@ -1295,11 +1231,6 @@ func (m *LibraryManager) importFilesWithProgress(sourcePaths []string, onProgres
 				if strings.HasPrefix(d.Name(), ".") {
 					return nil
 				}
-				// Never import the library's own bookkeeping. Dragging a
-				// .library folder (or a parent folder containing one) in used to
-				// re-import every items/<HEX>/metadata.json as a new asset, which
-				// then generated another metadata.json — a self-feeding loop that
-				// filled libraries with empty "metadata" items.
 				if isLibraryBookkeeping(path) || pathIsWithin(activePath, path) {
 					return nil
 				}
@@ -1603,7 +1534,6 @@ func (m *LibraryManager) commitImportBatch(batch []preparedImportResult, emitDes
 		}
 	}
 
-	// Update in-memory cache in a single O(N) pass for the entire batch
 	tCacheStart := time.Now()
 	var batchItems []Item
 	for _, r := range batch {
@@ -1616,13 +1546,9 @@ func (m *LibraryManager) commitImportBatch(batch []preparedImportResult, emitDes
 	}
 	cacheMs := time.Since(tCacheStart).Milliseconds()
 
-	// Only emit mid-stream incremental batch updates when importing multiple batches (>1 item);
-	// single-file imports and final completion already emit import-completed with the full items slice.
 	if emitDesktopBatch && len(batchItems) > 1 {
 		m.emit("library-items-upserted", batchItems)
 	}
-	// items_updated is emitted once by the import caller (runConcurrentImportJobs
-	// for batches, ImportSingleFileWithTags for single files), not per batch.
 	RecordLog(
 		"perf",
 		"core",
@@ -1632,8 +1558,6 @@ func (m *LibraryManager) commitImportBatch(batch []preparedImportResult, emitDes
 	)
 }
 
-// ensureItemDir creates the content-addressed item directory if needed.
-//
 // Imports of the same bytes share this directory (an OS file drop reaches the app
 // through both the webview drop handler and the native drop handler, and on
 // Windows they race), so a failed import deliberately leaves whatever is already
@@ -1643,9 +1567,6 @@ func ensureItemDir(dir string) error {
 	return os.MkdirAll(dir, 0o755)
 }
 
-// itemPayloadPresent reports whether an item's file is still on disk. Rows can
-// outlive their directory (an import that failed after another one committed the
-// same content), and re-importing the same bytes is what repairs them.
 func itemPayloadPresent(item *Item) bool {
 	if item == nil || item.ItemPath == "" || item.Filename == "" {
 		return false
@@ -1659,10 +1580,8 @@ const (
 	itemIDLength   = 16
 )
 
-// generateRandomItemID generates a cryptographically random uppercase
-// alphanumeric directory name for newly imported items.
 func generateRandomItemID() (string, error) {
-	const maxUnbiased = 252 // largest multiple of 36 <= 255
+	const maxUnbiased = 252
 	var buf [itemIDLength]byte
 	var rnd [32]byte
 	i := 0
@@ -1683,9 +1602,6 @@ func generateRandomItemID() (string, error) {
 	return string(buf[:]), nil
 }
 
-// allocateAndCreateItemDir atomically reserves a unique random uppercase
-// alphanumeric item directory under itemsRoot that collides with neither disk
-// nor SQLite.
 func allocateAndCreateItemDir(db *sql.DB, itemsRoot string) (string, string, error) {
 	if err := os.MkdirAll(itemsRoot, 0o755); err != nil {
 		return "", "", err
@@ -1713,8 +1629,6 @@ func allocateAndCreateItemDir(db *sql.DB, itemsRoot string) (string, string, err
 	return "", "", errors.New("failed to allocate unique item directory")
 }
 
-// ensureHexIndexInitialized populates and verifies the SQLite hex index once
-// when opening a library for the first time.
 func (m *LibraryManager) ensureHexIndexInitialized(db *sql.DB, libraryPath string) error {
 	if db == nil {
 		return nil
@@ -1869,8 +1783,6 @@ func (m *LibraryManager) ensureHexIndexInitialized(db *sql.DB, libraryPath strin
 	return nil
 }
 
-// hotUpdateItemHex updates an existing item's hex, size, and updated_at in
-// SQLite, metadata.json, and the in-memory cache when its file on disk changed.
 func (m *LibraryManager) hotUpdateItemHex(itemID, newHex string, newSize int64) {
 	m.mu.RLock()
 	db := m.db
@@ -1908,10 +1820,6 @@ func (m *LibraryManager) hotUpdateItemHex(itemID, newHex string, newSize int64) 
 	}
 }
 
-// findDuplicateByHex looks up contentHex via SQLite's idx_items_hex index and
-// verifies the matching item's file on disk still has that exact hash. If an
-// item's file was edited on disk (e.g. PSD/TXT/MD modified externally), its hex
-// index is hot-updated and it is not treated as a duplicate.
 func (m *LibraryManager) findDuplicateByHex(db *sql.DB, contentHex string) (*Item, error) {
 	if db == nil || contentHex == "" {
 		return nil, nil
@@ -1962,34 +1870,18 @@ func (m *LibraryManager) findDuplicateByHex(db *sql.DB, contentHex string) (*Ite
 	return nil, nil
 }
 
-// sqliteDSNOptions is appended to the database path when opening a library.
-//
-// busy_timeout makes contention wait instead of failing: the same content can be
-// imported through two drop paths at once (the webview drop handler and the native
-// drop handler), and a library can live on a synced or virtual drive where writes
-// take longer, so "database is locked" is a routine event rather than a bug.
 const sqliteDSNOptions = "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-64000)&_pragma=temp_store(MEMORY)"
 
-// Library bookkeeping file names. These live inside a .library container and
-// describe its own contents; importing them as assets would recursively fill the
-// library with copies of its own metadata.
 const (
 	libraryManifestName = "library.json"
 	libraryDBName       = "index.db"
 	itemMetadataName    = "metadata.json"
 )
 
-// LibraryIconCustom is the LibraryInfo.Icon value naming the picture saved in
-// LibraryIconFile instead of a built-in icon.
 const LibraryIconCustom = "custom"
 
-// LibraryIconFile is the picture a custom library icon lives in, inside the
-// library container beside library.json.
 const LibraryIconFile = "library-icon.png"
 
-// pathIsWithin reports whether target is base itself or below it, using
-// path components rather than a raw string prefix, so /lib does not match
-// /library.
 func pathIsWithin(base, target string) bool {
 	if base == "" || target == "" {
 		return false
@@ -2007,9 +1899,6 @@ func pathIsWithin(base, target string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// isLibraryBookkeeping reports whether path is one of a library's management
-// files. Paths belonging to the active library itself are excluded separately
-// with pathIsWithin; files from other libraries stay importable.
 func isLibraryBookkeeping(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
 	switch base {
@@ -2099,9 +1988,6 @@ func (m *LibraryManager) prepareSingleFileImport(job importJob) preparedImportRe
 	if active == nil || db == nil {
 		return preparedImportResult{index: job.index, srcPath: srcPath, err: errors.New("no active library")}
 	}
-	// The single-file fast path and direct import calls bypass the bulk
-	// filter above; never re-import a file that is already the active
-	// library's own payload.
 	if pathIsWithin(active.Path, srcPath) {
 		return preparedImportResult{index: job.index, srcPath: srcPath}
 	}
@@ -2187,7 +2073,6 @@ func (m *LibraryManager) prepareSingleFileImport(job importJob) preparedImportRe
 	if tempPath != "" {
 		if err := os.Rename(tempPath, destPath); err != nil {
 			_ = os.Remove(tempPath)
-			// Fallback copy if rename failed
 			srcFile, oErr := os.Open(srcPath)
 			if oErr != nil {
 				return preparedImportResult{index: job.index, srcPath: srcPath, err: oErr}
@@ -2336,7 +2221,6 @@ func (m *LibraryManager) importSingleFile(srcPath string) (*Item, error) {
 	return m.ImportSingleFileWithTags(srcPath, nil)
 }
 
-// ImportSingleFileWithTags imports a single file and applies tags in a single atomic database commit.
 func (m *LibraryManager) ImportSingleFileWithTags(srcPath string, tags []string) (*Item, error) {
 	return m.ImportSingleFileWithTagsAndFolder(srcPath, tags, "")
 }
@@ -2353,12 +2237,10 @@ func (m *LibraryManager) ImportSingleFileWithTagsAndFolder(srcPath string, tags 
 	return res.item, nil
 }
 
-// ImportFromBase64 imports binary payload from browser drops or clipboard paste.
 func (m *LibraryManager) ImportFromBase64(filename string, base64Data string) (*Item, error) {
 	return m.ImportFromBase64WithOptions(filename, base64Data, ImportItemOptions{})
 }
 
-// ImportFromBase64WithOptions imports binary payload with optional metadata, tags, and folder assignment.
 func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data string, opts ImportItemOptions) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -2387,7 +2269,6 @@ func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data
 
 	existing, err := m.findDuplicateByHex(db, contentHex)
 	if err == nil && existing != nil && itemPayloadPresent(existing) {
-		// Apply any requested folders/tags to existing duplicate
 		for _, fID := range opts.FolderIDs {
 			if fID != "" {
 				_ = m.AddItemToFolder(existing.ID, fID)
@@ -2441,7 +2322,6 @@ func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data
 		cleanFilename = fmt.Sprintf("pasted_%d.png", time.Now().Unix())
 	}
 
-	// Sniff real extension and mime type from bytes
 	sniffExt, sniffMime := SniffMediaBytes(data)
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(cleanFilename), "."))
 	if sniffExt != "" {
@@ -2470,7 +2350,6 @@ func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data
 
 	width, height, hasThumbnail, dominantColor, palette, imgMeta := m.processImageThumbnail(destPath, itemDir, ext)
 
-	// Clean and collect unique tags
 	var cleanTags []string
 	tagSet := make(map[string]bool)
 	for _, t := range opts.Tags {
@@ -2481,7 +2360,6 @@ func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data
 		}
 	}
 
-	// Clean and collect unique folders
 	var cleanFolders []string
 	folderSet := make(map[string]bool)
 	for _, f := range opts.FolderIDs {
@@ -2589,12 +2467,10 @@ func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data
 		return nil, err
 	}
 
-	// Insert item folder associations
 	for _, fID := range cleanFolders {
 		_, _ = db.Exec("INSERT OR IGNORE INTO item_folders (item_id, folder_id, added_at) VALUES (?, ?, ?)", itemID, fID, now)
 	}
 
-	// Insert new tags to taxonomy table
 	for _, t := range cleanTags {
 		_, _ = db.Exec("INSERT OR IGNORE INTO tags (name, created_at, color) VALUES (?, ?, '')", t, now)
 	}
@@ -2606,25 +2482,16 @@ func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data
 	return &item, nil
 }
 
-// ImportFromURL downloads a remote network resource (image, document, media) using Go's HTTP client,
-// completely bypassing browser CORS, mixed-content, and webview IP/sandboxing restrictions.
 func (m *LibraryManager) ImportFromURL(rawURL string) (*Item, error) {
 	return m.ImportFromURLWithOptions(rawURL, ImportItemOptions{})
 }
 
-// ImportFromURLWithOptions downloads a remote resource with custom headers and item metadata options.
-//
-// The URL is downloaded as-is: no page scraping or second-level URL parsing
-// happens here. A caller that knows the real media URL (a plugin resolver or
-// the drop target's HTML fragment) passes it directly, so an unmatched image
-// URL is always a single direct download.
 func (m *LibraryManager) ImportFromURLWithOptions(rawURL string, opts ImportItemOptions) (*Item, error) {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
 		return nil, errors.New("empty URL")
 	}
 
-	// 1. If it's a data URL, decode directly via base64
 	if strings.HasPrefix(trimmed, "data:") {
 		return m.ImportFromBase64WithOptions("web_resource.png", trimmed, opts)
 	}
@@ -2634,7 +2501,6 @@ func (m *LibraryManager) ImportFromURLWithOptions(rawURL string, opts ImportItem
 		return nil, fmt.Errorf("unsupported or invalid URL: %s", rawURL)
 	}
 
-	// 2. Fetch using native Go HTTP client
 	req, err := http.NewRequest("GET", trimmed, nil)
 	if err != nil {
 		return nil, err
@@ -2656,9 +2522,6 @@ func (m *LibraryManager) ImportFromURLWithOptions(rawURL string, opts ImportItem
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch network resource: %w", err)
 	}
-	// A CDN with hotlink protection answers 401/403 for a bare image request.
-	// Retrying once with the media origin as Referer is harmless and fixes the
-	// common "drag an image out of a page" case where the page URL is unknown.
 	if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) &&
 		!hasHeaderFold(opts.Headers, "Referer") {
 		if referer := originReferer(trimmed); referer != "" {
@@ -2693,15 +2556,10 @@ func (m *LibraryManager) ImportFromURLWithOptions(rawURL string, opts ImportItem
 		return nil, errors.New("empty network resource")
 	}
 
-	// A page URL (common when a browser puts the link target on the drag
-	// payload) must not be stored as if it were media. There is no page scraping
-	// fallback: the caller is expected to hand over the image URL directly (see
-	// the drop handler, which reads the drag's HTML <img> fragment).
 	if isHTMLPayload(resp.Header.Get("Content-Type"), data) {
 		return nil, fmt.Errorf("URL is a web page, not a media file: %s", trimmed)
 	}
 
-	// 3. Determine accurate filename, extension, and MIME type using Go's deep sniffing & headers
 	finalFilename, _, _ := ResolveMediaInfo(trimmed, resp.Header, data, opts.Name)
 	if opts.Name == "" {
 		opts.Name = strings.TrimSuffix(finalFilename, filepath.Ext(finalFilename))
@@ -2710,7 +2568,6 @@ func (m *LibraryManager) ImportFromURLWithOptions(rawURL string, opts ImportItem
 		opts.URL = trimmed
 	}
 
-	// 4. Encode as base64 and use content-addressed ImportFromBase64WithOptions
 	b64 := base64.StdEncoding.EncodeToString(data)
 	return m.ImportFromBase64WithOptions(finalFilename, b64, opts)
 }
@@ -2747,8 +2604,6 @@ func encodeThumbnailAndExtractPalette(img image.Image, origW, origH int, itemDir
 	}
 
 	thumb := image.NewRGBA(image.Rect(0, 0, targetW, targetH))
-	// Fast 2-stage downscale for high-resolution (e.g. Retina 4K/5K) images:
-	// NearestNeighbor pre-shrink to 2x target size, then BiLinear final pass (10x faster than BiLinear over 15M pixels)
 	if origW > targetW*2 || origH > targetH*2 {
 		midW := max(targetW, targetW*2)
 		midH := max(targetH, targetH*2)
@@ -2787,8 +2642,6 @@ func encodeThumbnailAndExtractPalette(img image.Image, origW, origH int, itemDir
 	return origW, origH, true, dominantColor, palette, imgMeta
 }
 
-// ResolveThumbnailPath returns the existing thumbnail path in itemDir,
-// preferring thumbnail.png (for transparent PNGs) over thumbnail.jpg.
 func ResolveThumbnailPath(itemDir string) string {
 	pngPath := filepath.Join(itemDir, "thumbnail.png")
 	if _, err := os.Stat(pngPath); err == nil {
@@ -2814,7 +2667,6 @@ func (m *LibraryManager) processImageThumbnail(mediaPath string, itemDir string,
 	}
 
 	if IsVideoExtension(ext) {
-		// 1. Check if a custom cover thumbnail already exists in itemDir
 		existingThumbPath := filepath.Join(itemDir, "thumbnail.jpg")
 		if tf, err := os.Open(existingThumbPath); err == nil {
 			img, _, decErr := image.Decode(tf)
@@ -2830,7 +2682,6 @@ func (m *LibraryManager) processImageThumbnail(mediaPath string, itemDir string,
 			}
 		}
 
-		// 2. Extract embedded video cover artwork or first frame via native OS extractor
 		if img, vw, vh := ExtractNativeVideoFrame(mediaPath); img != nil {
 			return encodeThumbnailAndExtractPalette(img, vw, vh, itemDir, ext, mediaPath)
 		}
@@ -2839,9 +2690,6 @@ func (m *LibraryManager) processImageThumbnail(mediaPath string, itemDir string,
 	return 0, 0, false, "", []string{}, nil
 }
 
-// SaveItemThumbnail decodes a base64-encoded image (e.g. extracted video cover
-// or first frame from a preview plugin), then saves it through
-// SaveItemThumbnailImage.
 func (m *LibraryManager) SaveItemThumbnail(itemID string, base64Data string, videoWidth int, videoHeight int) (*Item, error) {
 	pureData := strings.TrimSpace(base64Data)
 	if idx := strings.Index(pureData, ","); idx != -1 {
@@ -2858,10 +2706,6 @@ func (m *LibraryManager) SaveItemThumbnail(itemID string, base64Data string, vid
 	return m.SaveItemThumbnailImage(itemID, img, videoWidth, videoHeight)
 }
 
-// SaveItemThumbnailImage writes an already-decoded cover image, extracts the
-// dominant palette, updates SQLite/metadata.json and emits the usual item
-// upsert event. Native lifecycle workers use this directly to avoid a base64
-// round trip.
 func (m *LibraryManager) SaveItemThumbnailImage(itemID string, img image.Image, videoWidth int, videoHeight int) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -2953,8 +2797,6 @@ func (m *LibraryManager) SaveItemThumbnailImage(itemID string, img image.Image, 
 	return item, nil
 }
 
-// backfillImageMetadata populates dominant_color, palette, thumbnail, and meta_json for existing image and video items
-// that were imported before extended metadata extraction was introduced.
 func (m *LibraryManager) backfillImageMetadata(libPath string) {
 	m.mu.RLock()
 	db := m.db
@@ -2979,7 +2821,6 @@ func (m *LibraryManager) backfillImageMetadata(libPath string) {
 		var p pendingItem
 		if rows.Scan(&p.id, &p.filename, &p.ext, &p.hasThumb) == nil {
 			extLower := strings.ToLower(p.ext)
-			// Only backfill standard decodable images and native AVFoundation video containers (mp4/mov/m4v)
 			if IsImageExtension(extLower) || extLower == "mp4" || extLower == "mov" || extLower == "m4v" {
 				list = append(list, p)
 			}
@@ -3124,7 +2965,6 @@ func (m *LibraryManager) backfillImageMetadata(libPath string) {
 	}
 }
 
-// DeleteItem removes the item folder from disk and its row from SQLite.
 func (m *LibraryManager) DeleteItem(id string) error {
 	m.mu.RLock()
 	active := m.activeLib
@@ -3147,7 +2987,6 @@ func (m *LibraryManager) DeleteItem(id string) error {
 	return err
 }
 
-// RevealInFinder reveals the item in macOS Finder or Windows Explorer.
 func (m *LibraryManager) RevealInFinder(id string) error {
 	item, err := m.GetItem(id)
 	if err != nil || item == nil {
@@ -3174,8 +3013,6 @@ func (m *LibraryManager) populateItemPaths(item *Item, activePath string, port i
 	item.ThumbnailURL = fmt.Sprintf("http://127.0.0.1:%d/asset/item/%s/thumbnail", port, item.ID)
 	item.DownloadURL = fmt.Sprintf("http://127.0.0.1:%d/asset/download/%s", port, item.ID)
 }
-
-// Helper utilities
 
 func PathToURL(filePath string) string {
 	slashPath := filepath.ToSlash(filePath)
@@ -3356,7 +3193,6 @@ func randHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// GetFolders returns all folders structured as a tree with item counts.
 func (m *LibraryManager) GetFolders() ([]Folder, error) {
 	start := time.Now()
 	m.mu.RLock()
@@ -3367,7 +3203,6 @@ func (m *LibraryManager) GetFolders() ([]Folder, error) {
 		return []Folder{}, nil
 	}
 
-	// 1. Get counts of items in each folder (prefer in-memory index when loaded)
 	counts := make(map[string]int)
 	m.cacheMu.RLock()
 	cacheReady := m.cacheLoaded
@@ -3400,7 +3235,6 @@ func (m *LibraryManager) GetFolders() ([]Folder, error) {
 		}
 	}
 
-	// 2. Query all folders
 	rows, err := db.Query("SELECT id, name, COALESCE(parent_id, ''), created_at, sort_order FROM folders ORDER BY sort_order ASC, created_at ASC")
 	if err != nil {
 		return []Folder{}, err
@@ -3421,7 +3255,6 @@ func (m *LibraryManager) GetFolders() ([]Folder, error) {
 		lookup[f.ID] = true
 	}
 
-	// O(N) children adjacency index instead of O(N^2) recursive scans
 	childrenByParent := make(map[string][]int, len(allFolders))
 	var rootIndices []int
 	for i := range allFolders {
@@ -3461,7 +3294,6 @@ func (m *LibraryManager) GetFolders() ([]Folder, error) {
 	return tree, nil
 }
 
-// CreateFolder creates a new virtual folder.
 func (m *LibraryManager) CreateFolder(name string, parentID string) (*Folder, error) {
 	m.mu.RLock()
 	db := m.db
@@ -3477,8 +3309,6 @@ func (m *LibraryManager) CreateFolder(name string, parentID string) (*Folder, er
 	}
 	parentID = strings.TrimSpace(parentID)
 
-	// Ordering restarts under each parent. New folders append to their level
-	// instead of jumping in front of folders the user already reordered.
 	var sortOrder int
 	if err := db.QueryRow(
 		"SELECT COALESCE(MAX(sort_order), -1) + 1 FROM folders WHERE COALESCE(parent_id, '') = ?",
@@ -3508,9 +3338,6 @@ func (m *LibraryManager) CreateFolder(name string, parentID string) (*Folder, er
 	}, nil
 }
 
-// SetFolderOrder persists the order of one parent's folders. The caller must
-// list every sibling exactly once; sort_order restarts at zero under each
-// parent, so moving a folder never changes the order inside another branch.
 func (m *LibraryManager) SetFolderOrder(parentID string, orderedIDs []string) error {
 	m.mu.RLock()
 	db := m.db
@@ -3572,8 +3399,6 @@ func (m *LibraryManager) SetFolderOrder(parentID string, orderedIDs []string) er
 	return tx.Commit()
 }
 
-// MoveFolder moves folderID under parentID, appending it to that level.
-// Moving a folder into itself or one of its descendants is rejected.
 func (m *LibraryManager) MoveFolder(folderID string, parentID string) error {
 	m.mu.RLock()
 	db := m.db
@@ -3656,8 +3481,6 @@ func (m *LibraryManager) MoveFolder(folderID string, parentID string) error {
 	return tx.Commit()
 }
 
-// normalizeFolderOrder rewrites one level's sort_order as a dense 0..n-1
-// sequence while preserving the visible order.
 func normalizeFolderOrder(tx *sql.Tx, parentID string) error {
 	rows, err := tx.Query(
 		"SELECT id FROM folders WHERE COALESCE(parent_id, '') = ? ORDER BY sort_order ASC, created_at ASC",
@@ -3696,7 +3519,6 @@ func normalizeFolderOrder(tx *sql.Tx, parentID string) error {
 	return nil
 }
 
-// RenameFolder updates a folder's display name.
 func (m *LibraryManager) RenameFolder(id string, name string) error {
 	m.mu.RLock()
 	db := m.db
@@ -3715,7 +3537,6 @@ func (m *LibraryManager) RenameFolder(id string, name string) error {
 	return err
 }
 
-// DeleteFolder deletes a folder and its children (without deleting items).
 func (m *LibraryManager) DeleteFolder(id string) error {
 	m.mu.RLock()
 	db := m.db
@@ -3776,8 +3597,6 @@ func (m *LibraryManager) DeleteFolder(id string) error {
 	return nil
 }
 
-// collectionTargetIDs returns itemID plus all variant/page IDs when itemID is a
-// collection primary item, so folder operations keep every page in sync.
 func (m *LibraryManager) collectionTargetIDs(itemID string) []string {
 	ids := []string{itemID}
 	it, err := m.GetItem(itemID)
@@ -3794,7 +3613,6 @@ func (m *LibraryManager) collectionTargetIDs(itemID string) []string {
 	return ids
 }
 
-// AddItemToFolder links an item (and its collection pages, if primary) to a folder.
 func (m *LibraryManager) AddItemToFolder(itemID string, folderID string) error {
 	m.mu.RLock()
 	db := m.db
@@ -3838,7 +3656,6 @@ func (m *LibraryManager) AddItemToFolder(itemID string, folderID string) error {
 	return nil
 }
 
-// RemoveItemFromFolder unlinks an item (and its collection pages, if primary) from a folder.
 func (m *LibraryManager) RemoveItemFromFolder(itemID string, folderID string) error {
 	m.mu.RLock()
 	db := m.db
@@ -3880,9 +3697,6 @@ func (m *LibraryManager) RemoveItemFromFolder(itemID string, folderID string) er
 	return nil
 }
 
-// BatchRemoveItemsFromFolders unlinks many items from many folders in one
-// transaction so deleting a large selection from a folder does not refresh the
-// library once per item. Folder ids that do not apply to an item are ignored.
 func (m *LibraryManager) BatchRemoveItemsFromFolders(itemIDs []string, folderIDs []string) error {
 	if len(itemIDs) == 0 || len(folderIDs) == 0 {
 		return nil
@@ -3944,7 +3758,6 @@ func (m *LibraryManager) BatchRemoveItemsFromFolders(itemIDs []string, folderIDs
 	return nil
 }
 
-// SetItemFolders sets the complete list of folders for an item.
 func (m *LibraryManager) SetItemFolders(itemID string, folderIDs []string) error {
 	m.mu.RLock()
 	db := m.db
@@ -4000,12 +3813,10 @@ func (m *LibraryManager) SetItemFolders(itemID string, folderIDs []string) error
 	return err
 }
 
-// PermanentDeleteItem permanently removes an item directory from disk and database.
 func (m *LibraryManager) PermanentDeleteItem(id string) error {
 	return m.DeleteItem(id)
 }
 
-// MoveToTrash moves an item to the recycle bin, preserving all folder references for restore.
 func (m *LibraryManager) MoveToTrash(id string) error {
 	tMoveStart := time.Now()
 	m.mu.RLock()
@@ -4017,14 +3828,10 @@ func (m *LibraryManager) MoveToTrash(id string) error {
 		return errors.New("no active library")
 	}
 
-	// Idempotency guard: re-trashing an already trashed item would overwrite
-	// trashed_folders with an empty list (item_folders links are already gone),
-	// losing the original folders needed for restore.
 	if existing, getErr := m.GetItem(id); getErr == nil && existing != nil && existing.InTrash {
 		return nil
 	}
 
-	// 1. Collect current folder associations
 	var currentFolders []string
 	rows, err := db.Query("SELECT folder_id FROM item_folders WHERE item_id = ?", id)
 	if err == nil {
@@ -4043,7 +3850,6 @@ func (m *LibraryManager) MoveToTrash(id string) error {
 	foldersJSON, _ := json.Marshal(currentFolders)
 	now := time.Now().Unix()
 
-	// 2. Update database row
 	_, err = db.Exec("UPDATE items SET in_trash = 1, trashed_at = ?, trashed_folders = ? WHERE id = ?",
 		now, string(foldersJSON), id,
 	)
@@ -4051,9 +3857,7 @@ func (m *LibraryManager) MoveToTrash(id string) error {
 		return err
 	}
 
-	// 3. Remove active links from item_folders so it no longer counts in active views
 	_, _ = db.Exec("DELETE FROM item_folders WHERE item_id = ?", id)
-	// 4. Update metadata.json on disk asynchronously so UI returns immediately
 	activePath := active.Path
 	go func() {
 		metaPath := filepath.Join(activePath, "items", id, "metadata.json")
@@ -4079,8 +3883,6 @@ func (m *LibraryManager) MoveToTrash(id string) error {
 	return nil
 }
 
-// BatchMoveToTrash moves multiple items to the recycle bin in a single SQLite transaction
-// and a single O(N) in-memory cache pass, while syncing metadata.json asynchronously.
 func (m *LibraryManager) BatchMoveToTrash(ids []string) error {
 	tBatchStart := time.Now()
 	if len(ids) == 0 {
@@ -4102,7 +3904,6 @@ func (m *LibraryManager) BatchMoveToTrash(ids []string) error {
 	now := time.Now().Unix()
 	foldersByItem := make(map[string][]string, len(ids))
 
-	// Resolve current folders from in-memory cache when available, or query SQLite
 	m.cacheMu.RLock()
 	cacheReady := m.cacheLoaded
 	if cacheReady {
@@ -4163,7 +3964,6 @@ func (m *LibraryManager) BatchMoveToTrash(ids []string) error {
 		return err
 	}
 
-	// Update in-memory cache in a single O(N) pass
 	m.cacheMu.Lock()
 	if m.cacheLoaded {
 		trashSet := make(map[string]bool, len(ids))
@@ -4199,7 +3999,6 @@ func (m *LibraryManager) BatchMoveToTrash(ids []string) error {
 	}
 	m.cacheMu.Unlock()
 
-	// Sync metadata.json files asynchronously in background so UI returns in < 2ms
 	activePath := active.Path
 	go func() {
 		for _, id := range ids {
@@ -4223,7 +4022,6 @@ func (m *LibraryManager) BatchMoveToTrash(ids []string) error {
 	return nil
 }
 
-// RestoreFromTrash restores an item from the recycle bin back to its original folders.
 func (m *LibraryManager) RestoreFromTrash(id string) error {
 	m.mu.RLock()
 	active := m.activeLib
@@ -4287,7 +4085,6 @@ func (m *LibraryManager) RestoreFromTrash(id string) error {
 	return nil
 }
 
-// BatchRestoreFromTrash restores multiple items from the recycle bin.
 func (m *LibraryManager) BatchRestoreFromTrash(ids []string) error {
 	for _, id := range ids {
 		if err := m.RestoreFromTrash(id); err != nil {
@@ -4297,8 +4094,6 @@ func (m *LibraryManager) BatchRestoreFromTrash(ids []string) error {
 	return nil
 }
 
-// EmptyTrash permanently deletes all items in the recycle bin in a single transaction
-// and removes item directories asynchronously.
 func (m *LibraryManager) EmptyTrash() error {
 	m.mu.RLock()
 	active := m.activeLib
@@ -4366,7 +4161,6 @@ func (m *LibraryManager) EmptyTrash() error {
 	return nil
 }
 
-// GetTrashItems retrieves items that are currently in the recycle bin.
 func (m *LibraryManager) GetTrashItems(query string, sortOrder string) ([]Item, error) {
 	m.mu.RLock()
 	db := m.db
@@ -4432,7 +4226,6 @@ func (m *LibraryManager) GetTrashItems(query string, sortOrder string) ([]Item, 
 	return result, nil
 }
 
-// GetTrashCount returns the number of items currently in the recycle bin.
 func (m *LibraryManager) GetTrashCount() (int, error) {
 	m.mu.RLock()
 	db := m.db
@@ -4455,7 +4248,6 @@ func (m *LibraryManager) GetTrashCount() (int, error) {
 	return count, err
 }
 
-// MoveItemToFolder moves an item (and its collection pages, if primary) from one folder to another. If fromFolderID is empty, it replaces item folders with toFolderID.
 func (m *LibraryManager) MoveItemToFolder(itemID string, fromFolderID string, toFolderID string) error {
 	m.mu.RLock()
 	db := m.db
@@ -4522,13 +4314,10 @@ func (m *LibraryManager) MoveItemToFolder(itemID string, fromFolderID string, to
 	return err
 }
 
-// ImportFolderRecursively imports an external directory into the library, creating matching virtual folders
-// and importing files into the library concurrently while associating them with their respective virtual folders.
 func (m *LibraryManager) ImportFolderRecursively(dirPath string, parentFolderID string) (*Folder, error) {
 	return m.ImportFolderRecursivelyWithProgress(dirPath, parentFolderID, nil)
 }
 
-// ImportFolderRecursivelyWithProgress imports a directory hierarchy concurrently with progress callbacks.
 func (m *LibraryManager) ImportFolderRecursivelyWithProgress(dirPath string, parentFolderID string, onProgress ProgressCallback) (*Folder, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -4592,12 +4381,10 @@ func (m *LibraryManager) ImportFolderRecursivelyWithProgress(dirPath string, par
 	return rootFolder, nil
 }
 
-// ImportFoldersRecursively imports multiple external directories into the library.
 func (m *LibraryManager) ImportFoldersRecursively(dirPaths []string, parentFolderID string) ([]Folder, error) {
 	return m.ImportFoldersRecursivelyWithProgress(dirPaths, parentFolderID, nil)
 }
 
-// ImportFoldersRecursivelyWithProgress imports multiple external directories concurrently with progress callbacks.
 func (m *LibraryManager) ImportFoldersRecursivelyWithProgress(dirPaths []string, parentFolderID string, onProgress ProgressCallback) ([]Folder, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -4669,8 +4456,6 @@ func (m *LibraryManager) ImportFoldersRecursivelyWithProgress(dirPaths []string,
 	return created, nil
 }
 
-// GetTags returns all tags with item count, with the built-in Favorites tag
-// (FavoriteTagName) pinned first.
 func (m *LibraryManager) GetTags() ([]Tag, error) {
 	m.mu.RLock()
 	db := m.db
@@ -4680,7 +4465,6 @@ func (m *LibraryManager) GetTags() ([]Tag, error) {
 		return []Tag{}, nil
 	}
 
-	// 1. Get all declared tags from tags table
 	tagSet := make(map[string]int64)
 	tRows, err := db.Query("SELECT name, created_at FROM tags")
 	if err == nil {
@@ -4701,7 +4485,6 @@ func (m *LibraryManager) GetTags() ([]Tag, error) {
 		tagSet[FavoriteTagName] = time.Now().Unix()
 	}
 
-	// 2. Count non-trashed items for each tag (prefer in-memory index when loaded)
 	tagCounts := make(map[string]int)
 	m.cacheMu.RLock()
 	cacheReady := m.cacheLoaded
@@ -4764,7 +4547,6 @@ func (m *LibraryManager) GetTags() ([]Tag, error) {
 	return tags, nil
 }
 
-// CreateTag creates a new tag in the library taxonomy.
 func (m *LibraryManager) CreateTag(name string) (*Tag, error) {
 	m.mu.RLock()
 	db := m.db
@@ -4792,7 +4574,6 @@ func (m *LibraryManager) CreateTag(name string) (*Tag, error) {
 	}, nil
 }
 
-// DeleteTag deletes a tag from library and removes it from all items.
 func (m *LibraryManager) DeleteTag(name string) error {
 	m.mu.RLock()
 	db := m.db
@@ -4853,7 +4634,6 @@ func (m *LibraryManager) DeleteTag(name string) error {
 	return nil
 }
 
-// AddTagToItem associates a tag with an item.
 func (m *LibraryManager) AddTagToItem(itemID string, tag string) error {
 	m.mu.RLock()
 	db := m.db
@@ -4921,7 +4701,6 @@ func (m *LibraryManager) AddTagToItem(itemID string, tag string) error {
 	return nil
 }
 
-// RemoveTagFromItem removes a tag from an item.
 func (m *LibraryManager) RemoveTagFromItem(itemID string, tag string) error {
 	m.mu.RLock()
 	db := m.db
@@ -4983,7 +4762,6 @@ func (m *LibraryManager) RemoveTagFromItem(itemID string, tag string) error {
 	return nil
 }
 
-// SetItemTags sets the complete list of tags for an item.
 func (m *LibraryManager) SetItemTags(itemID string, tags []string) error {
 	m.mu.RLock()
 	db := m.db
@@ -5038,7 +4816,6 @@ func (m *LibraryManager) SetItemTags(itemID string, tags []string) error {
 	return nil
 }
 
-// ToggleFavorite toggles the built-in Favorites tag for an item.
 func (m *LibraryManager) ToggleFavorite(itemID string) (bool, error) {
 	item, err := m.GetItem(itemID)
 	if err != nil || item == nil {
@@ -5061,7 +4838,6 @@ func (m *LibraryManager) ToggleFavorite(itemID string) (bool, error) {
 	return true, err
 }
 
-// RenameItem renames the asset's display name and physical file on disk, updating metadata.json.
 func (m *LibraryManager) RenameItem(id string, newName string) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -5141,7 +4917,6 @@ func (m *LibraryManager) RenameItem(id string, newName string) (*Item, error) {
 	return item, nil
 }
 
-// UpdateItemDetails updates the user-editable metadata fields (note, url, rating, prompt) and records updatedAt.
 func (m *LibraryManager) UpdateItemDetails(id string, note string, rawURL string, rating int, prompt string) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -5205,7 +4980,6 @@ func (m *LibraryManager) UpdateItemDetails(id string, note string, rawURL string
 	return item, nil
 }
 
-// OpenExternalURL opens a URL in the OS default web browser.
 func OpenExternalURL(rawURL string) error {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
@@ -5229,7 +5003,6 @@ func OpenExternalURL(rawURL string) error {
 	}
 }
 
-// OpenWithDefaultApp opens the physical file with the OS default application.
 func (m *LibraryManager) OpenWithDefaultApp(id string) error {
 	item, err := m.GetItem(id)
 	if err != nil || item == nil {

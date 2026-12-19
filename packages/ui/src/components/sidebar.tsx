@@ -22,17 +22,10 @@ export interface SidebarProps extends React.ComponentProps<"aside"> {
   collapsed?: boolean
   defaultCollapsed?: boolean
   onCollapsedChange?: (collapsed: boolean) => void
-  /** Expanded width. Numbers are pixels. */
   width?: string | number
-  /** Width while collapsed; icons and counts stay visible. */
   collapsedWidth?: string | number
 }
 
-/**
- * Library navigation rail. The collapsed state is exposed both through
- * context (for `SidebarTrigger`) and a `data-collapsed` attribute, so children
- * can use `group-data-[collapsed=true]/sidebar:` without prop drilling.
- */
 function Sidebar({
   className,
   children,

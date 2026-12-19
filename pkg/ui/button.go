@@ -7,7 +7,6 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 )
 
-// ButtonSpec configures a standard button rendered via Button.
 type ButtonSpec struct {
 	TestID     string
 	Text       string
@@ -21,16 +20,11 @@ type ButtonSpec struct {
 	Style      nsgocore.Style
 	OnPress    func()
 
-	// UIStyle selects the unified styled button (UIStyleDefault) or a
-	// platform-native pressable (UIStyleNative). Use ButtonNode to apply it;
-	// Button keeps returning the styled nsui.Button for compatibility.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// Button builds a standardized nsui.Button with automatic mobile touch-target
-// sizing when running on Android or iOS.
 func Button(spec ButtonSpec) nsui.Button {
 	st := spec.Style
 	if spec.FullWidth {
@@ -69,9 +63,6 @@ func Button(spec ButtonSpec) nsui.Button {
 	}
 }
 
-// ButtonNode renders the button with the app's UIStyle: the unified styled
-// nsui.Button by default, or a platform-native pressable with the native
-// control look when spec.UIStyle returns UIStyleNative.
 func ButtonNode(spec ButtonSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeButtonNode(cx, spec)

@@ -68,14 +68,9 @@ func mobileFloatingChromePill(colors ui.Colors, children ...nsgocore.Node) nsgoc
 	}
 }
 
-// renderMobileWorkspaceFrame renders the mobile full-screen layout with a
-// classic 2/3-width push-content left sidebar drawer and a right inspector
-// drawer, supporting both button toggles and horizontal swipe gestures.
 func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 
-	// Mobile uses its own minimal floating top bar with a progressive blur
-	// backdrop rather than the desktop ComposeHeader layout.
 	headerRowChildren := make([]nsgocore.Node, 0, 3)
 	if spec.OnToggleSidebar != nil {
 		headerRowChildren = append(headerRowChildren, mobileFloatingChromePill(colors, SidebarToggle(spec.ToggleLabel, spec.OnToggleSidebar)))
@@ -246,7 +241,6 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 	children := []nsgocore.Node{mainColumn}
 
 	if spec.SidebarOpen != nil {
-		// Left-edge swipe-to-open hit strip when the drawer is closed.
 		children = append(children, nsgocore.View{
 			TestID: "mobile-sidebar-edge-trigger",
 			StyleFunc: func() nsgocore.Style {
@@ -403,10 +397,10 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 			Children: []nsgocore.Node{
 				ui.Text(title, 15, ui.Semibold, colors.Text),
 				IconButton(IconButtonSpec{
-					TestID:  "mobile-inspector-close",
-					Icon:    icons.X,
-					Label:   title,
-					Size:    36,
+					TestID: "mobile-inspector-close",
+					Icon:   icons.X,
+					Label:  title,
+					Size:   36,
 					OnPress: func() {
 						if spec.OnToggleInspector != nil {
 							spec.OnToggleInspector()

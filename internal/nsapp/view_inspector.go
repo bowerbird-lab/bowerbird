@@ -402,7 +402,6 @@ func saveLibraryIconFromPath(ws *Workspace, tr *i18n.Bundle, path string) {
 			return
 		}
 
-		// Center-crop to square and scale to 256x256 PNG for crisp avatar rendering.
 		b := src.Bounds()
 		side := min(b.Dx(), b.Dy())
 		if side <= 0 {
@@ -578,7 +577,6 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		))
 	}
 
-	// Folders assigned to item
 	folderIdx := ws.FolderIndex()
 	_ = ws.folders.Get()
 	folderChips := make([]nsgocore.Node, 0, len(item.Folders))
@@ -807,7 +805,6 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		}),
 	)
 
-	// Variant / Page group section
 	vp := ws.variantPrimary.Get()
 	vList := ws.variantItems.Get()
 	if vp != nil && len(vList) > 0 {
@@ -880,7 +877,6 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		})
 	}
 
-	// Historical versions section
 	if len(item.Versions) > 0 {
 		children = append(children, appui.SectionHeader(cx, tr.Tf("versions.titleCount", map[string]any{"count": len(item.Versions)}), nil))
 		for _, ver := range item.Versions {

@@ -16,8 +16,6 @@ android {
 
     buildTypes {
         release {
-            // Replace with a real keystore before publishing; debug signing is
-            // only for local verification.
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
         }

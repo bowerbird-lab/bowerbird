@@ -166,7 +166,6 @@ func TestFixedShortcutsAreListedButNotEditable(t *testing.T) {
 		t.Fatalf("sections cover %d ids, catalog has %d", len(seen), len(ShortcutCatalog()))
 	}
 
-	// Stored user data cannot rebind or clear a fixed binding.
 	s := DefaultShortcutSettings()
 	s.Bindings[ShortcutSearch] = "CmdOrCtrl+K"
 	s.Bindings[ShortcutDismiss] = ""

@@ -40,7 +40,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 	}
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 
-	// 1. Test CORS OPTIONS preflight
 	req, _ := http.NewRequest(http.MethodOptions, baseURL+"/api/info", nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -54,7 +53,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 		t.Fatalf("expected Access-Control-Allow-Origin: *, got %s", resp.Header.Get("Access-Control-Allow-Origin"))
 	}
 
-	// 1b. Test GET /api/ping
 	resp, err = http.Get(baseURL + "/api/ping")
 	if err != nil {
 		t.Fatalf("GET /api/ping failed: %v", err)
@@ -74,7 +72,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 		t.Fatalf("unexpected ping response: %+v", pingRes)
 	}
 
-	// 1c. Test GET /api/health
 	resp, err = http.Get(baseURL + "/api/health")
 	if err != nil {
 		t.Fatalf("GET /api/health failed: %v", err)
@@ -94,7 +91,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 		t.Fatalf("unexpected health response: %+v", healthRes)
 	}
 
-	// 2. Test GET /api/info
 	resp, err = http.Get(baseURL + "/api/info")
 	if err != nil {
 		t.Fatalf("GET /api/info failed: %v", err)
@@ -115,7 +111,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 		t.Fatalf("unexpected info response: %+v", infoRes)
 	}
 
-	// 3. Test POST /api/folder/create
 	folderPayload := map[string]string{
 		"name": "Design Assets",
 	}
@@ -137,7 +132,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 	}
 	createdFolderID := folderRes.Data.ID
 
-	// 4. Test GET /api/folders
 	resp, err = http.Get(baseURL + "/api/folders")
 	if err != nil {
 		t.Fatalf("GET /api/folders failed: %v", err)
@@ -154,7 +148,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 		t.Fatalf("expected 1 folder with id %s, got %+v", createdFolderID, foldersRes.Data)
 	}
 
-	// 5. Test POST /api/item/addFromBase64
 	tiny1x1PNG := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 	importPayload := map[string]any{
 		"base64":     "data:image/png;base64," + tiny1x1PNG,
@@ -188,7 +181,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 		t.Fatalf("expected tags and rating to be preserved, got tags=%v rating=%d", itemRes.Data.Tags, itemRes.Data.Rating)
 	}
 
-	// 6. Test GET /api/tags
 	resp, err = http.Get(baseURL + "/api/tags")
 	if err != nil {
 		t.Fatalf("GET /api/tags failed: %v", err)
@@ -205,7 +197,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 		t.Fatalf("expected at least 2 tags, got %d", len(tagsRes.Data))
 	}
 
-	// 7. Test POST /api/item/addBookmark
 	bookmarkPayload := map[string]any{
 		"url":        "https://wxt.dev",
 		"title":      "WXT Extension Framework",
@@ -233,7 +224,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 		t.Fatalf("expected bookmark url https://wxt.dev, got %s", bookmarkRes.Data.URL)
 	}
 
-	// 8. Test POST /api/item/addFromURL using an httptest local server with distinct content
 	tinyDistinctPNG := "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mNk+M/AwNDMwMAAAA30BDHZZ7n0AAAAAElFTkSuQmCC"
 	testHTTPServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rawBytes, _ := base64.StdEncoding.DecodeString(tinyDistinctPNG)
@@ -267,7 +257,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 		t.Fatalf("unexpected url item result: %+v", urlRes)
 	}
 
-	// 9. Test POST /api/item/addFromURLs (batch)
 	batchPayload := map[string]any{
 		"items": []map[string]any{
 			{
@@ -306,7 +295,6 @@ func TestAPIServerEndpoints(t *testing.T) {
 		t.Fatalf("unexpected batch result: %+v", batchRes)
 	}
 
-	// 10. Test GET /api/items
 	resp, err = http.Get(baseURL + "/api/items")
 	if err != nil {
 		t.Fatalf("GET /api/items failed: %v", err)

@@ -34,7 +34,6 @@ func TestQueryPageDesktopScopes(t *testing.T) {
 		t.Fatalf("unrated = %v total=%d", itemIDs(page.Items), page.Total)
 	}
 
-	// Grammar filters and the desktop-only predicates still AND together.
 	spec, _ = ParseQuery("tag:red")
 	page, err = mgr.QueryPage(spec, "desc", 0, 10, []string{"f2"}, false)
 	if err != nil {
@@ -44,7 +43,6 @@ func TestQueryPageDesktopScopes(t *testing.T) {
 		t.Fatalf("combined filters should be empty, got %v", itemIDs(page.Items))
 	}
 
-	// Paging sees the full filtered space, not just the first page.
 	page, err = mgr.QueryPage(QuerySpec{}, "asc", 1, 2, nil, false)
 	if err != nil {
 		t.Fatal(err)

@@ -9,8 +9,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// bindHostTheme registers cx with host and keeps its NSGo theme synchronized
-// whenever theme preferences change.
 func bindHostTheme(cx *nsgocore.Scope, host *Host) {
 	if host == nil {
 		return
@@ -20,8 +18,6 @@ func bindHostTheme(cx *nsgocore.Scope, host *Host) {
 	cx.Effect(func() { host.ApplyThemeToScope(cx) })
 }
 
-// langDynamic wraps nsgocore.Dynamic so the subtree automatically subscribes
-// to host.langVer and receives the active i18n translator bundle.
 func langDynamic(host *Host, render func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node) nsgocore.Node {
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		if host != nil && host.langVer != nil {
@@ -131,7 +127,6 @@ func folderPickerPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, spec app
 	return appui.FolderPickerPopover(cx, glassFlag(cx, host, ws), spec)
 }
 
-// workspaceFrameSpec configures the main three-pane desktop workspace shell.
 type workspaceFrameSpec struct {
 	TestID        string
 	InsetUI       bool
@@ -148,7 +143,6 @@ type workspaceFrameSpec struct {
 	RightLabel    string
 }
 
-// workspaceFrame builds the main three-pane desktop workspace shell.
 func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) nsgocore.Node {
 	var dragStartW float64
 	return appui.WorkspaceFrame(cx, appui.FrameSpec{
@@ -161,18 +155,18 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 			Content: spec.Header,
 			Actions: spec.Actions,
 		},
-		Content:             spec.Content,
-		Right:               spec.Right,
-		BottomBar:           spec.BottomBar,
-		ShowBottomBar:       spec.ShowBottomBar,
-		IsMobile:            ws != nil && layoutFor(ws.host).IsMobile(),
+		Content:              spec.Content,
+		Right:                spec.Right,
+		BottomBar:            spec.BottomBar,
+		ShowBottomBar:        spec.ShowBottomBar,
+		IsMobile:             ws != nil && layoutFor(ws.host).IsMobile(),
 		SidebarOpen:          ws.IsSidebarOpen,
 		OnToggleSidebar:      ws.ToggleSidebar,
-		SidebarWidth:        func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
+		SidebarWidth:         func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
 		OnSidebarWidthChange: func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.SidebarWidth = float64(w) }) },
-		DefaultSidebarWidth: defaultSidebarW,
-		MinSidebarWidth:     minSidebarW,
-		MaxSidebarWidth:     maxSidebarW,
+		DefaultSidebarWidth:  defaultSidebarW,
+		MinSidebarWidth:      minSidebarW,
+		MaxSidebarWidth:      maxSidebarW,
 		InspectorOpen:        ws.IsInspectorOpen,
 		OnToggleInspector:    ws.ToggleInspector,
 		InspectorWidth: func() nsgocore.Points {
@@ -193,8 +187,6 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 	})
 }
 
-// panelSlideDuration matches appui.PanelSlideDuration.
 const panelSlideDuration = appui.PanelSlideDuration
 
-// Keep base.Reason referenced for callers passing OnOpenChange.
 var _ = base.Reason(0)

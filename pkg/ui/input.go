@@ -6,7 +6,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// InputSpec configures a text input control.
 type InputSpec struct {
 	TestID      string
 	Ref         *nsgocore.Ref
@@ -21,15 +20,11 @@ type InputSpec struct {
 	Style       nsgocore.Style
 	StyleFunc   func() nsgocore.Style
 
-	// UIStyle selects the unified styled field or the platform-native field
-	// look. Use InputNode to apply it; Input keeps returning nsui.Input.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// Input builds an nsui.Input with automatic mobile touch-target height and
-// readable text sizing when running on Android or iOS.
 func Input(spec InputSpec) nsui.Input {
 	st := spec.Style
 	if spec.FullWidth {
@@ -62,9 +57,6 @@ func Input(spec InputSpec) nsui.Input {
 	}
 }
 
-// InputNode renders the text field with the app's UIStyle: the unified styled
-// field by default, or the plain platform-native field when spec.UIStyle
-// returns UIStyleNative.
 func InputNode(cx *nsgocore.Scope, spec InputSpec) nsgocore.Node {
 	if IsNativeUIStyle(spec.UIStyle) {
 		return nativeInputNode(cx, spec)
@@ -119,8 +111,6 @@ func nativeInputNode(cx *nsgocore.Scope, spec InputSpec) nsgocore.Node {
 	}
 }
 
-// GlassSearchInput renders a search text input with optional macOS Liquid Glass
-// capsule chrome when glass is active.
 func GlassSearchInput(cx *nsgocore.Scope, glass func() bool, spec InputSpec) nsui.Input {
 	spec.StyleFunc = func() nsgocore.Style {
 		if glass != nil && glass() {

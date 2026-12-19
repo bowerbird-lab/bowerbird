@@ -6,7 +6,6 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// AlertVariant selects an inline alert's tone.
 type AlertVariant uint8
 
 const (
@@ -16,8 +15,6 @@ const (
 	AlertDanger
 )
 
-// AlertSpec configures an inline alert: an icon, a title, a description and
-// an optional action.
 type AlertSpec struct {
 	TestID          string
 	Variant         AlertVariant
@@ -31,14 +28,11 @@ type AlertSpec struct {
 	OnDismiss       func()
 	Style           nsgocore.Style
 
-	// UIStyle selects the unified tinted alert or the platform-native
-	// neutral alert surface.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// Alert renders an inline alert with the app's UIStyle.
 func Alert(cx *nsgocore.Scope, spec AlertSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeAlert(cx, spec)
@@ -170,7 +164,6 @@ func alertTint(cx *nsgocore.Scope, variant AlertVariant) (nsgocore.Color, func()
 	}
 }
 
-// baseOutlineButtonNode is a compact unified outline action used inside alerts.
 func baseOutlineButtonNode(cx *nsgocore.Scope, text string, onPress func()) nsgocore.Node {
 	return ButtonNode(ButtonSpec{
 		Text:    text,

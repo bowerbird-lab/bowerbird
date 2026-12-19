@@ -9,27 +9,20 @@ import (
 	"strings"
 )
 
-// Option configures a Pipeline instance.
 type Option func(*Pipeline)
 
-// WithURLResolver attaches a plugin URL resolver to the pipeline.
 func WithURLResolver(r URLResolver) Option {
 	return func(p *Pipeline) {
 		p.urlResolver = r
 	}
 }
 
-// WithPluginHeaders attaches a provider returning extra HTTP headers (such as
-// saved plugin cookies) for a resolver plugin ID.
 func WithPluginHeaders(fn func(pluginID string) map[string]string) Option {
 	return func(p *Pipeline) {
 		p.pluginHeaders = fn
 	}
 }
 
-// WithMiddleware appends one or more plugin or auto-parsing middlewares to run
-// after initial classification and URL resolution and before Destination is
-// applied.
 func WithMiddleware(mw ...Middleware) Option {
 	return func(p *Pipeline) {
 		for _, m := range mw {
@@ -40,17 +33,12 @@ func WithMiddleware(mw ...Middleware) Option {
 	}
 }
 
-// WithDefaultOptions overrides the default ParseOptions used when Input.Options
-// leaves fields unset.
 func WithDefaultOptions(opts ParseOptions) Option {
 	return func(p *Pipeline) {
 		p.defaultOpts = opts.withDefaults()
 	}
 }
 
-// Pipeline executes the post-drop parsing stages:
-// Input normalization & classification -> URL resolver / HTML extraction /
-// directory walk -> plugin & auto-parse middlewares -> Output (+ Destination).
 type Pipeline struct {
 	urlResolver   URLResolver
 	pluginHeaders func(pluginID string) map[string]string
@@ -58,7 +46,6 @@ type Pipeline struct {
 	defaultOpts   ParseOptions
 }
 
-// NewPipeline creates a configured post-drop parsing Pipeline.
 func NewPipeline(opts ...Option) *Pipeline {
 	p := &Pipeline{
 		defaultOpts: DefaultParseOptions(),
@@ -71,7 +58,6 @@ func NewPipeline(opts ...Option) *Pipeline {
 	return p
 }
 
-// Parse normalizes, classifies, resolves, and enriches Input into Output.
 func (p *Pipeline) Parse(ctx context.Context, in Input) (Output, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -107,7 +93,6 @@ func (p *Pipeline) Parse(ctx context.Context, in Input) (Output, error) {
 		activePath = filepath.Clean(in.ActiveLibraryPath)
 	}
 
-	// 1. Local filesystem paths (files, folders, internal items, bookkeeping).
 	seenPaths := make(map[string]bool, len(rawPaths))
 	for _, path := range rawPaths {
 		if err := ctx.Err(); err != nil {
@@ -165,7 +150,6 @@ func (p *Pipeline) Parse(ctx context.Context, in Input) (Output, error) {
 		out.Items = append(out.Items, buildFileParsedItem(clean))
 	}
 
-	// 2. Remote URLs and HTML fragments -> plugin resolution / direct download items.
 	if *opts.ResolveURLs {
 		urls, referer := p.selectDropURLs(rawURLs, in.HTML, in.Referer, opts.MaxHTMLCandidates)
 		for _, rawURL := range urls {
@@ -186,7 +170,6 @@ func (p *Pipeline) Parse(ctx context.Context, in Input) (Output, error) {
 		}
 	}
 
-	// 3. Plugin & custom auto-parse middlewares.
 	for _, mw := range p.middlewares {
 		if mw == nil {
 			continue
@@ -199,10 +182,8 @@ func (p *Pipeline) Parse(ctx context.Context, in Input) (Output, error) {
 		}
 	}
 
-	// 4. Normalize derived fields after middlewares.
 	normalizeOutputItems(&out)
 
-	// 5. Apply declared storage destination & extended metadata if supplied.
 	if in.Destination != nil {
 		out.ApplyDestination(*in.Destination)
 	}

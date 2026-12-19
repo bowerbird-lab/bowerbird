@@ -29,7 +29,6 @@ export interface KbdProps
   extends React.ComponentProps<"kbd">,
     VariantProps<typeof kbdVariants> {}
 
-/** Shortcut badge, e.g. `<Kbd>⌘</Kbd><Kbd>K</Kbd>`. */
 function Kbd({ className, variant, size, ...props }: KbdProps) {
   return (
     <kbd

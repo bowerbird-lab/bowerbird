@@ -16,7 +16,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// desktopLayout implements uiLayout for desktop platforms (macOS, Windows, Linux).
 type desktopLayout struct{}
 
 func (desktopLayout) IsMobile() bool { return false }
@@ -94,9 +93,8 @@ func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, 
 						OnChange:      onZoomChange,
 						SnapOnRelease: true,
 						UIStyle:       ws.UIStyle,
-						MotionMode: ws.MotionMode,
-						// The header slot is compact: the drag bar stays a bare capsule.
-						ShowLabel: func() *bool { hide := false; return &hide }(),
+						MotionMode:    ws.MotionMode,
+						ShowLabel:     func() *bool { hide := false; return &hide }(),
 					}),
 				},
 			},

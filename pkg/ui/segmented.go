@@ -5,7 +5,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// SegmentedOption describes one selectable icon button inside SegmentedControl.
 type SegmentedOption struct {
 	Value  string
 	TestID string
@@ -13,7 +12,6 @@ type SegmentedOption struct {
 	Icon   func() *nsgocore.SVG
 }
 
-// SegmentedSpec configures a single-select segmented control.
 type SegmentedSpec struct {
 	TestID        string
 	Options       []SegmentedOption
@@ -24,12 +22,9 @@ type SegmentedSpec struct {
 	ReducedMotion func() bool
 	Style         nsgocore.Style
 
-	// UIStyle selects the unified styled segmented control or the
-	// platform-native segmented tabs.
 	UIStyle func() UIStyle
 }
 
-// SegmentedControlNode renders the segmented control with the app's UIStyle.
 func SegmentedControlNode(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeSegmentedControl(cx, spec)
@@ -76,9 +71,9 @@ func segmentedControlStyled(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Nod
 		o := opt
 		isActive := func() bool { return activeValue != nil && activeValue() == o.Value }
 		buttons = append(buttons, nsgocore.View{
-			TestID:  o.TestID,
-			Label:   o.Label,
-			Role:    nsgocore.RoleButton,
+			TestID: o.TestID,
+			Label:  o.Label,
+			Role:   nsgocore.RoleButton,
 			OnPress: func(nsgocore.PressEvent) {
 				if onChange != nil {
 					onChange(o.Value)
@@ -144,8 +139,6 @@ func segmentedControlStyled(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Nod
 	}
 }
 
-// SegmentedControl renders a compact single-select icon toggle group that
-// adapts touch target sizes on mobile and adopts macOS Liquid Glass when glass returns true.
 func SegmentedControl(
 	cx *nsgocore.Scope,
 	glass func() bool,

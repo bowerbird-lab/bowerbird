@@ -5,9 +5,6 @@ import (
 	"sync"
 )
 
-// LibraryPool manages open LibraryManager instances keyed by normalized library
-// directory path so multiple desktop windows and the mobile server can operate
-// on the same or different libraries independently without colliding.
 type LibraryPool struct {
 	mu      sync.Mutex
 	root    *LibraryManager
@@ -26,8 +23,6 @@ func newLibraryPool(root *LibraryManager) *LibraryPool {
 	}
 }
 
-// RegisterInitial records an already-opened initial library on the root manager
-// so subsequent Acquire calls for the same path share it.
 func (p *LibraryPool) RegisterInitial(mgr *LibraryManager) {
 	if p == nil || mgr == nil {
 		return
@@ -52,9 +47,6 @@ func (p *LibraryPool) RegisterInitial(mgr *LibraryManager) {
 	p.entries[clean] = &libraryPoolEntry{mgr: mgr, refs: 1}
 }
 
-// Acquire returns a LibraryManager with libraryPath open, incrementing its
-// reference count. If libraryPath is already open in the pool, that manager is
-// reused so in-memory caches and item locks are shared.
 func (p *LibraryPool) Acquire(libraryPath string) (*LibraryManager, error) {
 	clean := filepath.Clean(libraryPath)
 	p.mu.Lock()
@@ -77,7 +69,6 @@ func (p *LibraryPool) Acquire(libraryPath string) (*LibraryManager, error) {
 	p.mu.Lock()
 	if entry, ok := p.entries[clean]; ok && entry.mgr != nil {
 		if active := entry.mgr.GetActiveLibrary(); active != nil && filepath.Clean(active.Path) == clean {
-			// Another goroutine opened it while we were opening; reuse the winner.
 			entry.refs++
 			winner := entry.mgr
 			p.mu.Unlock()
@@ -91,8 +82,6 @@ func (p *LibraryPool) Acquire(libraryPath string) (*LibraryManager, error) {
 	return sub, nil
 }
 
-// Release decrements the reference count for mgr and closes its database if no
-// callers remain.
 func (p *LibraryPool) Release(mgr *LibraryManager) {
 	if p == nil || mgr == nil {
 		return
@@ -116,7 +105,6 @@ func (p *LibraryPool) Release(mgr *LibraryManager) {
 	}
 }
 
-// AnyActive returns an active LibraryManager from the pool, or nil if none is open.
 func (p *LibraryPool) AnyActive() *LibraryManager {
 	if p == nil {
 		return nil

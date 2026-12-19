@@ -62,8 +62,6 @@ type quantColor struct {
 	count uint64
 }
 
-// ExtractPaletteAndMeta analyzes a decoded image (and optional scaled RGBA thumbnail)
-// to extract up to maxColors dominant hex colors (#RRGGBB) and rich ImageMeta.
 func ExtractPaletteAndMeta(origImg image.Image, sampleImg *image.RGBA, origW, origH int, ext string, filePath string) (string, []string, *ImageMeta) {
 	meta := &ImageMeta{
 		ColorModel:  detectColorModelName(origImg.ColorModel()),
@@ -84,8 +82,6 @@ func ExtractPaletteAndMeta(origImg image.Image, sampleImg *image.RGBA, origW, or
 		meta.ExifDate = dateStr
 	}
 
-	// Quantize colors from sampleImg (4-bit per channel = 4096 buckets).
-	// Using a pooled fixed array + active key list eliminates map hashing and per-bucket heap allocations.
 	buckets := colorBucketPool.Get().(*[4096]colorBucket)
 	var activeKeyBuf [256]uint16
 	activeKeys := activeKeyBuf[:0]
@@ -128,11 +124,9 @@ func ExtractPaletteAndMeta(origImg image.Image, sampleImg *image.RGBA, origW, or
 				hasAlpha = true
 			}
 			if a < 48 {
-				// Ignore transparent pixels for color palette extraction
 				continue
 			}
 
-			// Un-premultiply if needed
 			if a < 255 {
 				ai := int(a)
 				r = uint8(min(255, int(r)*255/ai))
@@ -178,7 +172,6 @@ func ExtractPaletteAndMeta(origImg image.Image, sampleImg *image.RGBA, origW, or
 		return 0
 	})
 
-	// Merge perceptually close colors so the 6 palette swatches are distinct
 	const maxPalette = 6
 	const minColorDistanceSq = 38.0 * 38.0
 	var selected [maxPalette]quantColor
@@ -202,7 +195,6 @@ func ExtractPaletteAndMeta(origImg image.Image, sampleImg *image.RGBA, origW, or
 		}
 	}
 
-	// If strict distance filtered too many on a monochrome image, fill remaining slots
 	if selLen < maxPalette {
 		for _, c := range candidates {
 			exists := false
@@ -302,7 +294,6 @@ func computeAspectRatioString(w, h int) string {
 	if rw <= 32 && rh <= 32 {
 		return fmt.Sprintf("%d:%d", rw, rh)
 	}
-	// Match common aspect ratios within 2%
 	ratio := float64(w) / float64(h)
 	common := []struct {
 		label string
@@ -348,12 +339,10 @@ func checkGIFAnimated(filePath string) bool {
 	if n <= 0 {
 		return false
 	}
-	// Count Graphic Control Extension blocks (0x21 0xF9)
 	count := bytes.Count(buf[:n], []byte{0x21, 0xF9})
 	return count > 1
 }
 
-// parseBasicJPEGExif reads up to 64KB of a JPEG to extract Make, Model, DateTime if present.
 func parseBasicJPEGExif(filePath string) (makeStr, modelStr, dateStr string) {
 	f, err := os.Open(filePath)
 	if err != nil {
@@ -428,7 +417,7 @@ func parseExifTIFF(tiff []byte) (makeStr, modelStr, dateStr string) {
 		tag := bo.Uint16(tiff[entryPos : entryPos+2])
 		fieldType := bo.Uint16(tiff[entryPos+2 : entryPos+4])
 		count := int(bo.Uint32(tiff[entryPos+4 : entryPos+8]))
-		if fieldType != 2 || count <= 0 || count > 256 { // ASCII string
+		if fieldType != 2 || count <= 0 || count > 256 {
 			continue
 		}
 		var valBytes []byte

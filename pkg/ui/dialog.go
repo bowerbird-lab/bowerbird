@@ -6,7 +6,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// DialogSpec configures a modal dialog with optional Liquid Glass appearance handling.
 type DialogSpec struct {
 	TestID       string
 	Title        string
@@ -18,15 +17,11 @@ type DialogSpec struct {
 	Style        nsgocore.Style
 	StyleFunc    func() nsgocore.Style
 
-	// UIStyle selects the unified styled dialog (glass, motion, responsive
-	// margins) or the platform-native dialog surface. Use DialogNode to
-	// apply it; Dialog keeps returning nsui.Dialog.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// DialogNode renders the dialog with the app's UIStyle.
 func DialogNode(cx *nsgocore.Scope, glass func() bool, spec DialogSpec) nsgocore.Node {
 	if IsNativeUIStyle(spec.UIStyle) {
 		return nsui.Dialog{
@@ -61,8 +56,6 @@ func DialogNode(cx *nsgocore.Scope, glass func() bool, spec DialogSpec) nsgocore
 	return d
 }
 
-// Dialog builds a modal dialog with responsive mobile viewport margins and
-// Liquid Glass chrome when glass returns true.
 func Dialog(cx *nsgocore.Scope, glass func() bool, spec DialogSpec) nsui.Dialog {
 	native := IsNativeUIStyle(spec.UIStyle)
 	mobile := IsMobileScope(cx) && !native
@@ -92,7 +85,6 @@ func Dialog(cx *nsgocore.Scope, glass func() bool, spec DialogSpec) nsui.Dialog 
 	}
 }
 
-// PromptDialogSpec configures a single-input confirmation dialog (create/rename).
 type PromptDialogSpec struct {
 	TestID       string
 	InputTestID  string
@@ -110,8 +102,6 @@ type PromptDialogSpec struct {
 	UIStyle func() UIStyle
 }
 
-// PromptDialog renders a standardized modal containing a single text input and
-// Cancel / Primary action buttons.
 func PromptDialog(cx *nsgocore.Scope, glass func() bool, spec PromptDialogSpec) nsui.Dialog {
 	return Dialog(cx, glass, DialogSpec{
 		TestID: spec.TestID,
@@ -141,7 +131,6 @@ func PromptDialog(cx *nsgocore.Scope, glass func() bool, spec PromptDialogSpec) 
 	})
 }
 
-// PromptDialogNode renders PromptDialog with the app's UIStyle.
 func PromptDialogNode(cx *nsgocore.Scope, glass func() bool, spec PromptDialogSpec) nsgocore.Node {
 	return DialogNode(cx, glass, DialogSpec{
 		TestID: spec.TestID,
@@ -171,7 +160,6 @@ func PromptDialogNode(cx *nsgocore.Scope, glass func() bool, spec PromptDialogSp
 	})
 }
 
-// AlertDialogSpec configures a confirmation alert dialog.
 type AlertDialogSpec struct {
 	TestID          string
 	Title           string
@@ -182,13 +170,11 @@ type AlertDialogSpec struct {
 	Style           nsgocore.Style
 	StyleFunc       func() nsgocore.Style
 
-	// UIStyle selects the unified styled alert or the platform-native one.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// AlertDialogNode renders the alert with the app's UIStyle.
 func AlertDialogNode(cx *nsgocore.Scope, spec AlertDialogSpec) nsgocore.Node {
 	if IsNativeUIStyle(spec.UIStyle) {
 		return nsui.AlertDialog{
@@ -217,7 +203,6 @@ func AlertDialogNode(cx *nsgocore.Scope, spec AlertDialogSpec) nsgocore.Node {
 	return d
 }
 
-// AlertDialog builds an nsui.AlertDialog with mobile-safe viewport bounds.
 func AlertDialog(spec AlertDialogSpec) nsui.AlertDialog {
 	var st nsgocore.Style
 	if IsMobile() && !IsNativeUIStyle(spec.UIStyle) {

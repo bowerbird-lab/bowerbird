@@ -245,7 +245,6 @@ func renderShellLayoutWireframe(cx *nsgocore.Scope, mode string) nsgocore.Node {
 
 	switch mode {
 	case ShellLayoutInset:
-		// Chrome backdrop with sidebar & inspector on outer material, center in a rounded card.
 		centerCard := nsgocore.View{
 			Style: nsgocore.Style{
 				FlexGrow:     1,
@@ -300,7 +299,6 @@ func renderShellLayoutWireframe(cx *nsgocore.Scope, mode string) nsgocore.Node {
 		}
 
 	case ShellLayoutFramed:
-		// Pond-style outer chrome frame (top bar + slim rail) wrapping one unified rounded sheet.
 		railDot := func() nsgocore.Node {
 			return nsgocore.View{
 				Style: nsgocore.Style{
@@ -390,7 +388,6 @@ func renderShellLayoutWireframe(cx *nsgocore.Scope, mode string) nsgocore.Node {
 		}
 
 	default:
-		// Plain flat edge-to-edge panes separated by hairlines.
 		return nsgocore.View{
 			Style: nsgocore.Style{FlexGrow: 1, Direction: nsgocore.Row},
 			Children: []nsgocore.Node{

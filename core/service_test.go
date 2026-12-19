@@ -18,8 +18,6 @@ import (
 )
 
 func TestLibraryServiceEndToEnd(t *testing.T) {
-	// Keep the manager's user data store out of the real user profile: this test
-	// creates, remembers and un-remembers libraries.
 	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
 
 	tempDir, err := os.MkdirTemp("", "bowerbird_test_*")
@@ -31,7 +29,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 	mgr := core.NewLibraryManager()
 	svc := core.NewService(mgr)
 
-	// 1. Create Library
 	libInfo, err := svc.CreateLibrary(tempDir, "TestAssets")
 	if err != nil {
 		t.Fatalf("CreateLibrary failed: %v", err)
@@ -45,7 +42,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Errorf("Expected path %s, got %s", expectedLibPath, libInfo.Path)
 	}
 
-	// Verify UserDataStore remembered the active library
 	if mgr.GetUserDataStore() != nil {
 		savedPath := mgr.GetUserDataStore().GetActiveLibraryPath()
 		if savedPath != expectedLibPath {
@@ -57,7 +53,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Verify files on disk
 	if _, err := os.Stat(filepath.Join(expectedLibPath, "library.json")); err != nil {
 		t.Errorf("library.json missing: %v", err)
 	}
@@ -68,7 +63,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Errorf("items/ directory missing: %v", err)
 	}
 
-	// 2. Create a test image to import
 	imgFile := filepath.Join(tempDir, "sample.png")
 	img := image.NewRGBA(image.Rect(0, 0, 600, 400))
 	for x := range 600 {
@@ -85,7 +79,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 	}
 	_ = f.Close()
 
-	// 3. Import image file
 	imported, err := svc.ImportFiles([]string{imgFile})
 	if err != nil {
 		t.Fatalf("ImportFiles failed: %v", err)
@@ -118,7 +111,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Errorf("Expected FileURL to have file:// scheme, got %s", item.FileURL)
 	}
 
-	// Verify physical isolation
 	if _, err := os.Stat(filepath.Join(itemDir, "sample.png")); err != nil {
 		t.Errorf("Isolated original file missing: %v", err)
 	}
@@ -131,7 +123,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		}
 	}
 
-	// 3b. Verify deduplication: importing same file content again should return existing item and not duplicate
 	importedAgain, err := svc.ImportFiles([]string{imgFile})
 	if err != nil {
 		t.Fatalf("ImportFiles again failed: %v", err)
@@ -140,13 +131,11 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Errorf("Deduplication failed: expected existing item %s, got %s", item.ID, importedAgain[0].ID)
 	}
 
-	// Delete source file to prove isolation
 	_ = os.Remove(imgFile)
 	if _, err := os.Stat(filepath.Join(itemDir, "sample.png")); err != nil {
 		t.Fatalf("Isolated file was corrupted after source deleted: %v", err)
 	}
 
-	// 4. Import a non-image file (document)
 	docFile := filepath.Join(tempDir, "notes.txt")
 	if err := os.WriteFile(docFile, []byte("Bowerbird test document content"), 0644); err != nil {
 		t.Fatalf("Failed to create sample doc: %v", err)
@@ -162,7 +151,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 	if docItem.HasThumbnail {
 		t.Errorf("Expected HasThumbnail=false for txt")
 	}
-	// 4b. Test handling of directories and filenames with spaces
 	spaceDir := filepath.Join(tempDir, "Folder With Spaces")
 	if err := os.MkdirAll(spaceDir, 0755); err != nil {
 		t.Fatalf("Failed to create spaceDir: %v", err)
@@ -193,7 +181,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 			t.Errorf("Shell failed to find file using ShellPath %s: %v", spaceItem.ShellPath, err)
 		}
 	}
-	// 5. Query items via SQLite
 	allItems, err := svc.GetItems("", "desc")
 	if err != nil {
 		t.Fatalf("GetItems failed: %v", err)
@@ -202,7 +189,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Fatalf("Expected 3 items in SQLite, got %d", len(allItems))
 	}
 
-	// Test search query
 	searchRes, err := svc.GetItems("sample", "desc")
 	if err != nil {
 		t.Fatalf("GetItems search failed: %v", err)
@@ -211,13 +197,11 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Errorf("Search failed, got %d results", len(searchRes))
 	}
 
-	// 6. Test HTTP Asset Server endpoints
 	port := svc.GetAssetServerPort()
 	if port == 0 {
 		t.Fatalf("Asset server port is 0")
 	}
 
-	// Test thumbnail endpoint
 	thumbResp, err := http.Get(item.ThumbnailURL)
 	if err != nil {
 		t.Fatalf("Failed to GET thumbnail: %v", err)
@@ -230,7 +214,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Errorf("Expected image/png or image/jpeg Content-Type, got %s", ct)
 	}
 
-	// Test download endpoint for Finder drag-out
 	downResp, err := http.Get(item.DownloadURL)
 	if err != nil {
 		t.Fatalf("Failed to GET download URL: %v", err)
@@ -247,7 +230,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Errorf("Downloaded data is empty")
 	}
 
-	// 7. Test Delete
 	if err := svc.DeleteItem(item.ID); err != nil {
 		t.Fatalf("DeleteItem failed: %v", err)
 	}
@@ -261,7 +243,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 	if len(remaining) != 2 {
 		t.Errorf("Expected 2 remaining items after delete, got %d", len(remaining))
 	}
-	// 8. Test ImportFromURL (remote network resources and data URLs)
 	dataURL := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 	importedDataURL, err := svc.ImportFromURL(dataURL)
 	if err != nil {
@@ -285,7 +266,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Fatalf("Expected remote-avatar.png, got %v", importedRemote)
 	}
 
-	// 9. Test Folder Management & Virtual Multi-directory hierarchy
 	rootFolder, err := svc.CreateFolder("Design", "")
 	if err != nil {
 		t.Fatalf("CreateFolder root failed: %v", err)
@@ -310,7 +290,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Fatalf("Expected 1 root folder with 1 child, got: %+v", folders)
 	}
 
-	// Add item to both root and subfolder (file exists once, appears in multiple folders)
 	if err := svc.AddItemToFolder(importedRemote.ID, rootFolder.ID); err != nil {
 		t.Fatalf("AddItemToFolder root failed: %v", err)
 	}
@@ -318,7 +297,6 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Fatalf("AddItemToFolder sub failed: %v", err)
 	}
 
-	// Verify item has both folder IDs
 	itemWithFolders, err := svc.GetItem(importedRemote.ID)
 	if err != nil {
 		t.Fatalf("GetItem failed: %v", err)
@@ -327,12 +305,10 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 		t.Fatalf("Expected 2 folders on item, got: %v", itemWithFolders.Folders)
 	}
 
-	// Rename folder
 	if err := svc.RenameFolder(subFolder.ID, "SVG Icons"); err != nil {
 		t.Fatalf("RenameFolder failed: %v", err)
 	}
 
-	// Delete subFolder - item must remain untouched in library!
 	if err := svc.DeleteFolder(subFolder.ID); err != nil {
 		t.Fatalf("DeleteFolder failed: %v", err)
 	}
@@ -350,11 +326,7 @@ func TestLibraryServiceEndToEnd(t *testing.T) {
 	_ = svc.CloseLibrary()
 }
 
-// TestRecentLibraryRefsKeepStableIdentity verifies that a library's ID comes
-// from its own library.json and survives reopening, while the sidebar ordering
-// key (that ID) stays independent of the folder's path.
 func TestRecentLibraryRefsKeepStableIdentity(t *testing.T) {
-	// Same isolation as the end-to-end test: never touch the real user profile.
 	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
 
 	tempDir := t.TempDir()
@@ -379,8 +351,6 @@ func TestRecentLibraryRefsKeepStableIdentity(t *testing.T) {
 		t.Errorf("ref Path %q does not match created Path %q", refs[0].Path, first.Path)
 	}
 
-	// Reopening by path must read the same ID back out of library.json, never
-	// mint a new one — otherwise ordering could be attributed to another lib.
 	reopened, err := svc.OpenLibrary(first.Path)
 	if err != nil {
 		t.Fatalf("OpenLibrary failed: %v", err)

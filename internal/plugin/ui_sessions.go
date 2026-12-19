@@ -6,9 +6,6 @@ import (
 	"sync"
 )
 
-// UISessions binds a WebView identity supplied by the host to one plugin's
-// resources. Request URLs never select the plugin whose files are served.
-// Session identities must be created and revoked by the window owner.
 type UISessions struct {
 	mu    sync.RWMutex
 	pages map[any]uiSession
@@ -35,8 +32,6 @@ func (s *UISessions) Detach(page any) {
 	delete(s.pages, page)
 }
 
-// ServePage receives an identity from the WebView backend, not from plugin
-// JavaScript or a URL. Unknown and closed pages are denied.
 func (s *UISessions) ServePage(page any, w http.ResponseWriter, r *http.Request) {
 	if page == nil {
 		http.Error(w, "unknown plugin page", http.StatusForbidden)

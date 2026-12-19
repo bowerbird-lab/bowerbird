@@ -15,8 +15,6 @@ var (
 	htmlStyleRe   = regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style>`)
 )
 
-// mediaMetaKeys are checked in order; the first ones yield the best candidate
-// because pages advertise their canonical media in Open Graph/Twitter tags.
 var mediaMetaKeys = []string{
 	"og:image",
 	"og:image:url",
@@ -31,7 +29,6 @@ var mediaMetaKeys = []string{
 	"twitter:player:stream",
 }
 
-// LooksLikeHTML reports whether a response body is a web page.
 func LooksLikeHTML(contentType string, data []byte) bool {
 	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
 	if ct == "text/html" || ct == "application/xhtml+xml" {
@@ -49,8 +46,6 @@ func LooksLikeHTML(contentType string, data []byte) bool {
 		strings.Contains(lower, "<head") || strings.Contains(lower, "<body")
 }
 
-// ExtractMediaFromHTML returns media URLs advertised by an HTML fragment, best
-// first, and a referer value (the page URL) for downloading them.
 func ExtractMediaFromHTML(pageURL string, data []byte) ([]string, string) {
 	return extractMediaFromHTMLWithLimit(pageURL, data, 16)
 }
@@ -149,7 +144,6 @@ func extractMediaFromHTMLWithLimit(pageURL string, data []byte, maxCandidates in
 	return out, referer
 }
 
-// IsHTTPURL reports whether raw is a valid http:// or https:// URL with a host.
 func IsHTTPURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -158,8 +152,6 @@ func IsHTTPURL(raw string) bool {
 	return (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) && u.Host != ""
 }
 
-// LooksLikeMediaURL reports whether raw's URL path ends with a common media or
-// document extension.
 func LooksLikeMediaURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {

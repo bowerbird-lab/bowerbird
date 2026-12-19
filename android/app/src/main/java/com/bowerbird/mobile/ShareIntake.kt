@@ -14,11 +14,6 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 
-/**
- * Receives ACTION_SEND / ACTION_SEND_MULTIPLE off the UI thread, copies streams
- * into the app's private storage and persists one JSON event per delivery.
- * The Go app calls share.takePending, persists what it needs and then share.ack.
- */
 class ShareIntake(private val context: Context) {
     private val rootDir = File(context.filesDir, "share_inbox").apply { mkdirs() }
     private val pending = File(rootDir, "pending").apply { mkdirs() }
@@ -27,7 +22,6 @@ class ShareIntake(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
 
-    /** Handles intent asynchronously; invokes onReady(true) on main thread when an event was saved. */
     fun handleAsync(intent: Intent?, onReady: (Boolean) -> Unit = {}) {
         if (intent == null) {
             onReady(false)

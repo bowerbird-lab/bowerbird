@@ -15,7 +15,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// renderTagsView renders the full-page tag manager view when NavTags is active.
 func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	searchSig := nsgocore.NewSignal(cx, "")
 	sortModeSig := nsgocore.NewSignal(cx, "alpha")

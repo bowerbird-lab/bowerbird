@@ -9,9 +9,6 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
 
-// AcceleratorForNSGo converts Bowerbird's portable shortcut syntax (for example
-// "CmdOrCtrl+Shift+B", "Alt+A", "Space", "Left") into NSGo's normalized key
-// syntax (for example "mod+shift+b", "alt+a", "space", "left").
 func AcceleratorForNSGo(accel string) string {
 	accel = strings.TrimSpace(accel)
 	if accel == "" {
@@ -19,7 +16,6 @@ func AcceleratorForNSGo(accel string) string {
 	}
 
 	rawParts := strings.Split(accel, "+")
-	// Preserve trailing "+" when accel ends with "+".
 	if strings.HasSuffix(accel, "+") {
 		rawParts = append(rawParts[:len(rawParts)-1], "+")
 	}
@@ -101,9 +97,6 @@ func AcceleratorForNSGo(accel string) string {
 	return strings.Join(append(mods, key), "+")
 }
 
-// KeyEventToAccelerator converts an NSGo KeyEvent captured in a shortcut
-// recorder into Bowerbird's normalized core.ShortcutSettings string (for example
-// "CmdOrCtrl+Shift+B", "Alt+A", "F11"). Bare modifier presses return ("", false).
 func KeyEventToAccelerator(ev nsgocore.KeyEvent) (string, bool) {
 	k := strings.TrimSpace(ev.Key)
 	lower := strings.ToLower(k)

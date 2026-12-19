@@ -4,8 +4,6 @@ package core
 
 import "testing"
 
-// TestParseScutilProxyOutput exercises the darwin scutil parser, so it only
-// exists on macOS where parseScutilProxyOutput is compiled in.
 func TestParseScutilProxyOutput(t *testing.T) {
 	raw := `
 <dictionary> {
@@ -43,7 +41,6 @@ func TestParseScutilProxyOutput(t *testing.T) {
 		t.Errorf("expected socksProxy socks5://127.0.0.1:1080, got %v", cfg.socksProxy)
 	}
 
-	// Test bypass
 	if !cfg.isBypassed("localhost") {
 		t.Errorf("expected localhost to be bypassed")
 	}

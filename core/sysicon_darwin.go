@@ -15,7 +15,6 @@ var (
 	iconCacheMu sync.RWMutex
 )
 
-// GetSystemFileIconPNG returns PNG data of the native OS file icon for the given extension or file path.
 func GetSystemFileIconPNG(ext string, filePath string) []byte {
 	cacheKey := strings.ToLower(ext)
 	if filePath == "" && cacheKey != "" {

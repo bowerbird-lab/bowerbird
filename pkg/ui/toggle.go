@@ -7,7 +7,6 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// SwitchSpec configures a boolean on/off switch.
 type SwitchSpec struct {
 	TestID   string
 	Label    string
@@ -17,16 +16,11 @@ type SwitchSpec struct {
 	Size     nsui.Size
 	Style    nsgocore.Style
 
-	// UIStyle selects the unified styled switch or the platform-native one.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// SwitchNode renders a switch with the app's UIStyle.
-// When UIStyle returns UIStyleNative, it uses core.SystemSwitch when available
-// (macOS NSSwitch with native Liquid Glass on macOS 26+, UISwitch on iOS,
-// Material 3 on Android) and falls back to nsui.Switch otherwise.
 func SwitchNode(cx *nsgocore.Scope, spec SwitchSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return renderNSUISwitch(cx, spec, true)
@@ -74,7 +68,6 @@ func renderNSUISwitch(cx *nsgocore.Scope, spec SwitchSpec, system bool) nsgocore
 	}
 }
 
-// CheckboxSpec configures a labeled checkbox.
 type CheckboxSpec struct {
 	TestID   string
 	Text     string
@@ -83,13 +76,11 @@ type CheckboxSpec struct {
 	OnChange func(bool)
 	Style    nsgocore.Style
 
-	// UIStyle selects the unified styled checkbox or the platform-native one.
 	UIStyle       func() UIStyle
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 }
 
-// CheckboxNode renders a checkbox with the app's UIStyle.
 func CheckboxNode(cx *nsgocore.Scope, spec CheckboxSpec) nsgocore.Node {
 	return UIStyleNode(spec.UIStyle, func(cx *nsgocore.Scope) nsgocore.Node {
 		return nativeCheckboxNode(cx, spec)
@@ -158,7 +149,6 @@ func nativeCheckboxNode(cx *nsgocore.Scope, spec CheckboxSpec) nsgocore.Node {
 	}
 }
 
-// Switch renders a boolean toggle switch with a larger SizeLarge touch target on mobile.
 func Switch(testID string, checked func() bool, onChange func(bool)) nsui.Switch {
 	size := nsui.SizeDefault
 	if IsMobile() {
@@ -172,7 +162,6 @@ func Switch(testID string, checked func() bool, onChange func(bool)) nsui.Switch
 	}
 }
 
-// Checkbox renders a labeled checkbox with mobile touch-target height and text sizing.
 func Checkbox(testID, text string, checked func() bool, onChange func(bool)) nsui.Checkbox {
 	var st nsgocore.Style
 	if IsMobile() {

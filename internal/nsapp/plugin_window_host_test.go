@@ -68,7 +68,6 @@ func TestPluginAssetSaveAndInspectorActions(t *testing.T) {
 	}
 	host := &Host{svc: svc, pluginHost: ph}
 
-	// Inspector action should match .png and skip .glb
 	pngActions := host.InspectorPluginActions(baseItem)
 	if len(pngActions) != 1 || pngActions[0].WindowID != "studio" {
 		t.Fatalf("unexpected png inspector actions: %+v", pngActions)
@@ -77,7 +76,6 @@ func TestPluginAssetSaveAndInspectorActions(t *testing.T) {
 		t.Fatalf("expected no actions for .glb, got %+v", glbActions)
 	}
 
-	// POST /_api/asset/save must be denied without assets.write grant
 	savePayload, _ := json.Marshal(map[string]string{
 		"mode":       "create",
 		"filename":   "out.png",
@@ -89,7 +87,6 @@ func TestPluginAssetSaveAndInspectorActions(t *testing.T) {
 		t.Fatalf("expected 403 without grant, got %+v", resp)
 	}
 
-	// Grant assets.write and test create + page + replace
 	if !ph.SetUIGrant("test.image-editor", "assets.write", true) {
 		t.Fatalf("SetUIGrant failed")
 	}
@@ -183,7 +180,6 @@ func TestDisabledPluginHidesInspectorButtonAndReactsToToggle(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("BOWERBIRD_USER_DATA_DIR", dataDir)
 
-	// Place an external plugin in <UserDataDir>/plugins before startup.
 	pDir := filepath.Join(dataDir, "plugins", "test.retouch")
 	if err := os.MkdirAll(filepath.Join(pDir, "ui"), 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
@@ -206,7 +202,6 @@ func TestDisabledPluginHidesInspectorButtonAndReactsToToggle(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(pDir, "ui", "index.html"), []byte("<h1>retouch</h1>"), 0o644); err != nil {
 		t.Fatalf("WriteFile index.html: %v", err)
 	}
-	// Pre-seed stale native-plugins.json with enabled=true while installed.json marks it disabled.
 	if err := os.WriteFile(filepath.Join(dataDir, "plugins", "native-plugins.json"), []byte(`{"test.retouch":{"enabled":true}}`), 0o644); err != nil {
 		t.Fatalf("WriteFile native-plugins.json: %v", err)
 	}
@@ -232,7 +227,6 @@ func TestDisabledPluginHidesInspectorButtonAndReactsToToggle(t *testing.T) {
 	host := NewTestHost(svc, dataDir)
 	mgr.SetHost(host)
 
-	// Newly discovered plugin defaults to disabled in installed.json and must not appear.
 	if actions := host.InspectorPluginActions(item); len(actions) != 0 {
 		t.Fatalf("expected 0 inspector actions when plugin is disabled, got %+v", actions)
 	}
@@ -254,14 +248,12 @@ func TestDisabledPluginHidesInspectorButtonAndReactsToToggle(t *testing.T) {
 		t.Fatalf("disabled plugin button must not render in inspector")
 	}
 
-	// Enabling via service emits plugin:changed -> Host syncs -> UI updates reactively.
 	if err := svc.SetPluginEnabled("test.retouch", true); err != nil {
 		t.Fatalf("SetPluginEnabled(true): %v", err)
 	}
 	app.Settle()
 	app.Find("id:inspector-plugin-test.retouch-edit")
 
-	// Disabling via service emits plugin:changed -> Host syncs -> button disappears immediately.
 	if err := svc.SetPluginEnabled("test.retouch", false); err != nil {
 		t.Fatalf("SetPluginEnabled(false): %v", err)
 	}
@@ -346,7 +338,6 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 		}
 	}, nsgotest.Size(800, 1200))
 
-	// 1. Grid view shows plugin cards, hides inline permissions/settings, and only shows uninstall for non-builtin plugins.
 	app.Find("id:plugins-grid")
 	app.Find("id:plugin-card-builtin.video")
 	app.Find("id:plugin-card-test.config-plugin")
@@ -361,7 +352,6 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 		t.Fatalf("settings must not be rendered inline in plugin grid")
 	}
 
-	// 2. Clicking plugin card opens detail view where permissions and settings are managed.
 	app.Press("id:plugin-card-test.config-plugin")
 	app.Find("id:plugin-detail-view")
 	app.Find("id:plugin-detail-test.config-plugin")
@@ -378,7 +368,6 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 		}
 	}
 
-	// Enabling the plugin makes UIGranted true at runtime.
 	app.Press("id:plugin-detail-toggle-test.config-plugin")
 	for _, capName := range []string{"network", "assets.read", "assets.write"} {
 		if !host.pluginHost.UIGranted("test.config-plugin", capName) {
@@ -391,11 +380,9 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 		t.Fatalf("GetSetting(apiKey) = %q, want sk-detail-secret", got)
 	}
 
-	// 3. Back button returns to plugin grid.
 	app.Press("id:plugin-detail-back")
 	app.Find("id:plugins-grid")
 
-	// 4. Uninstall from detail view opens confirmation dialog, confirms, removes plugin, and returns to grid.
 	app.Press("id:plugin-card-test.config-plugin")
 	app.Find("id:plugin-detail-view")
 	app.Press("id:plugin-detail-uninstall-test.config-plugin")
@@ -453,7 +440,6 @@ func TestDropFolderInstallsPlugin(t *testing.T) {
 		}
 	}, nsgotest.Size(800, 800))
 
-	// Create a local dev plugin folder outside UserDataDir.
 	devDir := filepath.Join(t.TempDir(), "my-dev-plugin")
 	if err := os.MkdirAll(filepath.Join(devDir, "ui"), 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
@@ -475,7 +461,6 @@ func TestDropFolderInstallsPlugin(t *testing.T) {
 		t.Fatalf("WriteFile index.html: %v", err)
 	}
 
-	// Drop the folder via file:// URI onto the plugins drop zone.
 	app.DropFiles("id:plugins-drop-zone", "file://"+devDir)
 
 	app.Find("id:plugins-drop-status")
@@ -489,7 +474,6 @@ func TestDropFolderInstallsPlugin(t *testing.T) {
 		t.Fatalf("expected dropped dev plugin to be enabled by default")
 	}
 
-	// Dropping an invalid folder (no manifest) shows an error status.
 	badDir := filepath.Join(t.TempDir(), "not-a-plugin")
 	if err := os.MkdirAll(badDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll badDir: %v", err)

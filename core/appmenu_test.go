@@ -7,7 +7,6 @@ import (
 	"bowerbird/core"
 )
 
-// Actions every platform must offer through the app's own menu.
 var expectedMenuActions = []string{
 	core.AppMenuCaptureArea,
 	core.AppMenuCaptureFullscreen,
@@ -21,7 +20,6 @@ var expectedMenuActions = []string{
 	core.AppMenuQuit,
 }
 
-// Commands that exist as keyboard affordances only and must stay out of the menu.
 var keyboardOnlyActions = []string{
 	core.AppMenuCloseWindow,
 	core.AppMenuZoomIn,
@@ -49,7 +47,6 @@ func TestAppMenuModelShape(t *testing.T) {
 		}
 		seen[item.Action] = true
 
-		// The frontend renders these three fields for every row.
 		if item.Title == "" || item.LabelKey == "" || item.Icon == "" {
 			t.Errorf("row %q is incomplete: %+v", item.Action, item)
 		}
@@ -97,8 +94,6 @@ func TestInvokeAppMenuRejectsUnknownAction(t *testing.T) {
 	}
 }
 
-// Window-scoped commands belong to the webview that owns the window; the bridge
-// must refuse them so the two halves cannot drift apart.
 func TestInvokeAppMenuRejectsWindowScopedAction(t *testing.T) {
 	svc := core.NewService(nil)
 

@@ -8,11 +8,6 @@ import {
   FieldLabel,
 } from "@workspace/ui/components/field"
 
-/**
- * Settings window shell: a fixed group rail on the left, a scrolling page on
- * the right. Mirrors Pond's `sidebar / page / sections / field-control` split
- * with the four top-level groups supplied by the caller.
- */
 function SettingsLayout({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -269,7 +264,6 @@ export interface SettingsRowProps
   children?: React.ReactNode
 }
 
-/** A label + help text row with its control on the right. */
 function SettingsRow({
   className,
   label,

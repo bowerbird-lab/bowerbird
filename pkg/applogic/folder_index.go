@@ -1,18 +1,12 @@
-// Package applogic provides pure-Go desktop workspace logic for the NSGo
-// desktop frontend with zero GUI framework coupling.
 package applogic
 
 import "bowerbird/core"
 
-// FilterFolderOption pairs a folder ID with its breadcrumb hierarchy label.
 type FilterFolderOption struct {
 	ID   string
 	Name string
 }
 
-// FolderIndex pre-computes lookup maps and hierarchical display options from a
-// library's folder list so large trees (500+ folders) resolve scopes without
-// repeated queries or recursion on every frame.
 type FolderIndex struct {
 	Source    *core.Folder
 	SourceLen int
@@ -23,7 +17,6 @@ type FolderIndex struct {
 	Options   []FilterFolderOption
 }
 
-// FlattenFolders returns a folder tree's roots and all descendants in depth-first order.
 func FlattenFolders(folders []core.Folder) []core.Folder {
 	out := make([]core.Folder, 0, len(folders))
 	var walk func([]core.Folder)
@@ -37,8 +30,6 @@ func FlattenFolders(folders []core.Folder) []core.Folder {
 	return out
 }
 
-// NewFolderIndex indexes folders into flat lookup maps, parent-child adjacency
-// lists, roots, and "A / B" option labels.
 func NewFolderIndex(folders []core.Folder) *FolderIndex {
 	index := &FolderIndex{SourceLen: len(folders)}
 	if len(folders) > 0 {
@@ -73,8 +64,6 @@ func NewFolderIndex(folders []core.Folder) *FolderIndex {
 	return index
 }
 
-// ScopeIDs returns the target folder ID and, when includeSubs is true, all
-// descendant folder IDs recursively so nested subfolder trees work cleanly.
 func (index *FolderIndex) ScopeIDs(rootID string, includeSubs bool) []string {
 	if rootID == "" {
 		return nil
@@ -102,7 +91,6 @@ func (index *FolderIndex) ScopeIDs(rootID string, includeSubs bool) []string {
 	return ids
 }
 
-// PreviewGroups returns one-folder groups for all immediate child folders of parentID.
 func (index *FolderIndex) PreviewGroups(parentID string) [][]string {
 	if index == nil {
 		return nil
@@ -115,7 +103,6 @@ func (index *FolderIndex) PreviewGroups(parentID string) [][]string {
 	return groups
 }
 
-// PathOf returns the hierarchical "A / B" label for id, or "" if missing.
 func (index *FolderIndex) PathOf(id string) string {
 	if index == nil || id == "" {
 		return ""
@@ -128,7 +115,6 @@ func (index *FolderIndex) PathOf(id string) string {
 	return ""
 }
 
-// CanNest reports whether folderID can be moved under parentID without cycles.
 func (index *FolderIndex) CanNest(folderID, parentID string) bool {
 	if index == nil || folderID == "" || folderID == parentID {
 		return false

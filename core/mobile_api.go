@@ -2,13 +2,10 @@ package core
 
 import "bowerbird/pkg/peerserver"
 
-// MobileServerVersion is the peer API contract version.
 const MobileServerVersion = peerserver.Version
 
-// MobileShareSavedEvent is emitted to the host after peer shares are saved.
 const MobileShareSavedEvent = peerserver.ShareSavedEvent
 
-// Type aliases preserving existing core API signatures on top of pkg/peerserver.
 type (
 	MobileShareSavedPayload = peerserver.ShareSavedPayload
 	MobileItemSummary       = peerserver.ItemSummary
@@ -20,7 +17,6 @@ type (
 	MobileServerStatus      = peerserver.ServerStatus
 )
 
-// MobileServer wraps peerserver.Server with LibraryManager-specific helpers.
 type MobileServer struct {
 	*peerserver.Server
 	backend *peerBackend
@@ -36,7 +32,6 @@ func newMobileServer(manager *LibraryManager) *MobileServer {
 	}
 }
 
-// SetURLImporter registers a custom URL resolver/importer callback.
 func (s *MobileServer) SetURLImporter(fn func(rawURL, folderID string) ([]Item, error)) {
 	if s == nil || s.Server == nil {
 		return
@@ -71,17 +66,14 @@ func (s *MobileServer) closeClientsWithToken(token string) {
 	}
 }
 
-// GetAvailableNetworkInterfaces lists active IPv4 network interfaces.
 func GetAvailableNetworkInterfaces(allowedNetworks []string) []NetworkInterfaceInfo {
 	return peerserver.GetAvailableNetworkInterfaces(allowedNetworks)
 }
 
-// GetFilteredLocalIPs returns local IPv4 addresses matching allowedNetworks.
 func GetFilteredLocalIPs(allowedNetworks []string) []string {
 	return peerserver.GetFilteredLocalIPs(allowedNetworks)
 }
 
-// GetLocalIPs returns LAN/private IPv4 addresses.
 func GetLocalIPs() []string {
 	return peerserver.GetLocalIPs()
 }

@@ -13,8 +13,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// InspectorPluginAction describes an enabled plugin's inspector action button
-// for the currently selected item.
 type InspectorPluginAction struct {
 	PluginID string
 	ActionID string
@@ -22,8 +20,6 @@ type InspectorPluginAction struct {
 	WindowID string
 }
 
-// InspectorPluginActions returns enabled plugin inspector actions whose
-// extension/mime filters match item (or all inspector actions when unfiltered).
 func (h *Host) InspectorPluginActions(item core.Item) []InspectorPluginAction {
 	if h == nil || h.pluginHost == nil {
 		return nil
@@ -91,8 +87,6 @@ func resolvePluginWindowEntry(pl *plugin.Plugin, windowID string) (core.PluginUI
 	return core.PluginUIEntry{}, false
 }
 
-// OpenPluginWindow opens or focuses a declared ui.windows WebView window for
-// pluginID, optionally bound to item for /_api/asset* and /_api/asset/save.
 func (h *Host) OpenPluginWindow(pluginID, windowID string, item *core.Item) error {
 	if h == nil || h.pluginHost == nil {
 		return fmt.Errorf("plugin host unavailable")
@@ -175,14 +169,14 @@ func (h *Host) OpenPluginWindow(pluginID, windowID string, item *core.Item) erro
 
 			colors := ui.ColorsOf(cx)
 			return nsgocore.WebView{
-				TestID:                        "plugin-window-webview",
-				Ref:                           webRef,
-				Source:                        source,
-				Incognito:                     entry.Entry != "",
+				TestID:                          "plugin-window-webview",
+				Ref:                             webRef,
+				Source:                          source,
+				Incognito:                       entry.Entry != "",
 				InjectedJavaScriptBeforeContent: injected,
-				OnMessage:                     onMsg,
-				OnDownload:                    onDownload,
-				Style:                         ui.FillRest,
+				OnMessage:                       onMsg,
+				OnDownload:                      onDownload,
+				Style:                           ui.FillRest,
 				StyleFunc: func() nsgocore.Style {
 					return nsgocore.Style{Background: colors.Background()}
 				},

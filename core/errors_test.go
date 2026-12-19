@@ -36,7 +36,6 @@ func TestWrapAppError(t *testing.T) {
 		t.Errorf("expected message 'underlying io failure', got %s", wrapped.Message)
 	}
 
-	// Wrapping an already AppError preserves the original AppError
 	nested := WrapAppError(ErrCodeUnknown, wrapped)
 	if nested.Code != ErrCodeCreateLibDirFailed {
 		t.Errorf("expected preserved code %s, got %s", ErrCodeCreateLibDirFailed, nested.Code)

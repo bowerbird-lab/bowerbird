@@ -10,24 +10,14 @@ import (
 	"bowerbird/pkg/ingest"
 )
 
-// CommitIngestOptions configures how an ingest.Output is persisted into a library.
 type CommitIngestOptions struct {
-	// FromFolderID specifies the source folder when moving internal items into
-	// another folder (empty keeps existing memberships while adding the target).
-	FromFolderID string
-	// MoveOutOnRoot moves internal items out of folders when Destination is DestRoot.
-	MoveOutOnRoot bool
-	// EmitBatch controls per-batch library-items-upserted emissions during bulk
-	// file imports.
-	EmitBatch bool
-	// SuppressEvents disables import-started / import-progress / import-completed
-	// / import-error notifications on Service.CommitIngest.
+	FromFolderID   string
+	MoveOutOnRoot  bool
+	EmitBatch      bool
 	SuppressEvents bool
-	// OnProgress reports external item import progress.
-	OnProgress ProgressCallback
+	OnProgress     ProgressCallback
 }
 
-// CommitIngestResult summarizes the persistence outcome of CommitIngest.
 type CommitIngestResult struct {
 	InternalHandled int
 	ImportedItems   []Item
@@ -35,7 +25,6 @@ type CommitIngestResult struct {
 	Errors          []error
 }
 
-// ActiveLibraryPath returns the active library root directory, or "" if none.
 func (m *LibraryManager) ActiveLibraryPath() string {
 	if m == nil {
 		return ""
@@ -49,7 +38,6 @@ func (m *LibraryManager) ActiveLibraryPath() string {
 	return filepath.Clean(active.Path)
 }
 
-// ActiveLibraryPath returns the active library root directory, or "" if none.
 func (s *Service) ActiveLibraryPath() string {
 	if s == nil || s.mgr == nil {
 		return ""
@@ -57,7 +45,6 @@ func (s *Service) ActiveLibraryPath() string {
 	return s.mgr.ActiveLibraryPath()
 }
 
-// CommitIngest persists a parsed ingest.Output into the active library.
 func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, opts CommitIngestOptions) (CommitIngestResult, error) {
 	var result CommitIngestResult
 	if m == nil {
@@ -83,7 +70,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 		return result, nil
 	}
 
-	// 1. Handle internal items first.
 	if len(out.InternalIDs) > 0 {
 		switch dest.Kind {
 		case ingest.DestTrash:
@@ -150,7 +136,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 		return result, firstError(result.Errors)
 	}
 
-	// Track items to link as pages/variants after external import.
 	pendingPages := make(map[string][]string)
 	appendPageLink := func(parentID, itemID string) {
 		parentID = strings.TrimSpace(parentID)
@@ -161,7 +146,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 		pendingPages[parentID] = append(pendingPages[parentID], itemID)
 	}
 
-	// 2. Create folder trees and collect all file import jobs (folders + standalone files).
 	var fileJobs []importJob
 	var fileJobPageParents []string
 
@@ -240,7 +224,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 		progressOffset += len(fileJobs)
 	}
 
-	// 3. Import URL items (trying candidates in order and creating suggested subfolders).
 	if len(urlItems) > 0 {
 		createdNamedFolders := make(map[string]string)
 		for i, it := range urlItems {
@@ -300,7 +283,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 		}
 	}
 
-	// 4. Link any items destined for a Pages / Variants group.
 	for parentID, childIDs := range pendingPages {
 		if len(childIDs) == 0 {
 			continue
@@ -310,7 +292,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 		}
 	}
 
-	// Refresh returned ImportedItems when post-import variant linking updated VariantOf/Folders.
 	if len(pendingPages) > 0 && len(result.ImportedItems) > 0 {
 		for i := range result.ImportedItems {
 			if fresh, err := m.GetItem(result.ImportedItems[i].ID); err == nil && fresh != nil {
@@ -322,8 +303,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 	return result, firstError(result.Errors)
 }
 
-// CommitIngest persists a parsed ingest.Output through Service, emitting
-// import-started / import-progress / import-completed / import-error events.
 func (s *Service) CommitIngest(ctx context.Context, out ingest.Output, opts CommitIngestOptions) (CommitIngestResult, error) {
 	if s == nil || s.mgr == nil {
 		return CommitIngestResult{}, ErrCoreNotInitialized

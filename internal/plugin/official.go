@@ -1,9 +1,5 @@
 package plugin
 
-// OfficialManifests returns the core native plugins maintained by the Bowerbird
-// team. Only core media playback plugins (audio and video, alongside built-in
-// image preview) are registered as built-ins; markdown, PSD, and AI prompt
-// metadata are external plugins installed from bowerbird-lab/plugins.
 func OfficialManifests() []Manifest {
 	return []Manifest{
 		{
