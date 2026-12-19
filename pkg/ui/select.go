@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/desktop"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 	"github.com/owocc/bowerbird/shared/icons"
+	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 )
 
 type SelectSpec[T comparable] struct {
@@ -335,7 +336,7 @@ func StyledSelect[T comparable](cx *nsgocore.Scope, spec SelectSpec[T]) nsgocore
 			StyleFunc: func() nsgocore.Style {
 				return nsgocore.Style{
 					Color:            colors.Text(),
-					Background:       colors.Background(),
+					Background:       sharedtheme.RoleColor(cx, "inputBg"),
 					BorderColor:      colors.Border(),
 					PlaceholderColor: colors.Faint(),
 				}
@@ -379,7 +380,7 @@ func StyledSelect[T comparable](cx *nsgocore.Scope, spec SelectSpec[T]) nsgocore
 		},
 		Style: triggerStyle,
 		StyleFunc: func() nsgocore.Style {
-			bg := colors.Background()
+			bg := sharedtheme.RoleColor(cx, "inputBg")
 			if open.Get() {
 				bg = colors.Inset()
 			}

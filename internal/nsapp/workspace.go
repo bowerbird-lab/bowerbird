@@ -84,6 +84,7 @@ type Workspace struct {
 	mobileSidebarOpen   *nsgocore.Signal[bool]
 	mobileInspectorOpen *nsgocore.Signal[bool]
 	mobileFiltersOpen   *nsgocore.Signal[bool]
+	inspectorTab        *nsgocore.Signal[string]
 	rowHeight           *nsgocore.Signal[float64]
 	rowHeightSaveTimer  *time.Timer
 	zoomAnimate         bool
@@ -129,7 +130,6 @@ type Workspace struct {
 	previewIndex     *nsgocore.Signal[int]
 	previewZoom      *nsgocore.Signal[float64]
 	previewVariantID *nsgocore.Signal[string]
-	previewPagesOpen *nsgocore.Signal[bool]
 	previewCtrl      *preview.Controller
 
 	createFolderOpen    *nsgocore.Signal[bool]
@@ -166,7 +166,6 @@ func NewWorkspace(host *Host, svc *core.Service) *Workspace {
 		pageCache: applogic.NewPageCache(),
 		history:   applogic.NewHistoryStack(),
 		folderIdx: applogic.NewFolderIndex(nil),
-		overlays:  []PreviewOverlay{pagesPreviewOverlay{}},
 	}
 }
 
@@ -250,6 +249,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.mobileSidebarOpen = nsgocore.NewSignal(cx, false)
 	w.mobileInspectorOpen = nsgocore.NewSignal(cx, false)
 	w.mobileFiltersOpen = nsgocore.NewSignal(cx, false)
+	w.inspectorTab = nsgocore.NewSignal(cx, "details")
 	w.rowHeight = nsgocore.NewSignal(cx, p.RowHeight)
 	w.nav = nsgocore.NewSignal(cx, NavAll)
 	w.folderID = nsgocore.NewSignal(cx, "")
@@ -284,7 +284,6 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.previewIndex = nsgocore.NewSignal(cx, 0)
 	w.previewZoom = nsgocore.NewSignal(cx, 1.0)
 	w.previewVariantID = nsgocore.NewSignal(cx, "")
-	w.previewPagesOpen = nsgocore.NewSignal(cx, true)
 
 	w.createFolderOpen = nsgocore.NewSignal(cx, false)
 	w.createFolderParent = nsgocore.NewSignal(cx, "")
@@ -1901,6 +1900,37 @@ func (w *Workspace) ToggleInspector() {
 		return
 	}
 	w.SavePrefs(func(p *Prefs) { p.InspectorOpen = !p.InspectorOpen })
+}
+
+func (w *Workspace) InspectorTab() string {
+	if w == nil || w.inspectorTab == nil {
+		return "details"
+	}
+	if tab := w.inspectorTab.Get(); tab != "" {
+		return tab
+	}
+	return "details"
+}
+
+func (w *Workspace) SetInspectorTab(tab string) {
+	if w == nil || w.inspectorTab == nil {
+		return
+	}
+	if tab != "pages" {
+		tab = "details"
+	}
+	w.inspectorTab.Set(tab)
+}
+
+func (w *Workspace) OpenInspectorPages(itemID string) {
+	if w == nil || itemID == "" {
+		return
+	}
+	w.SelectItem(itemID, false)
+	w.SetInspectorTab("pages")
+	if !w.IsInspectorOpen() {
+		w.ToggleInspector()
+	}
 }
 
 func (w *Workspace) CloseMobileSidebar() {

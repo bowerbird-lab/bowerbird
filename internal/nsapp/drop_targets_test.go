@@ -137,13 +137,10 @@ func TestWorkspace_DropIntoPagesTargets(t *testing.T) {
 		t.Fatalf("after inspector-pages-drop variants = %d, err=%v", len(variants), err)
 	}
 
-	app.Press("id:inspector-more-btn")
-	app.Press("id:inspector-more-preview")
-	app.Find("id:preview-pages-panel")
-	app.DropFiles("id:preview-pages-panel", p4Dir)
+	app.DropFiles("id:inspector-pages-drop", p4Dir)
 
 	_, variants, err = svc.GetVariantGroup(primaryID)
 	if err != nil || len(variants) != 3 {
-		t.Fatalf("after preview-pages-panel drop variants = %d, err=%v (want 3, dir flattened)", len(variants), err)
+		t.Fatalf("after inspector-pages-drop dir variants = %d, err=%v (want 3, dir flattened)", len(variants), err)
 	}
 }

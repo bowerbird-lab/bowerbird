@@ -119,6 +119,14 @@ func promptDialog(cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.Prom
 	return appui.PromptDialog(cx, glassFlag(cx, host, ws), spec)
 }
 
+func isInsetShell(ws *Workspace) bool {
+	if ws == nil || ws.prefs == nil {
+		return false
+	}
+	p := ws.prefs.Get()
+	return appui.ResolveShellLayout(appui.ShellLayout(p.ShellLayout), p.ExperimentalInsetUI) == appui.ShellLayoutInset
+}
+
 func overlayPopupStyle(cx *nsgocore.Scope, _ *Host, _ *Workspace, radius nsgocore.Points) nsgocore.Style {
 	return appui.OverlayPopupStyle(cx, false, radius)
 }

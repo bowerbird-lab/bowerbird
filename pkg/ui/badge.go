@@ -82,12 +82,15 @@ func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active fu
 
 	children := make([]nsgocore.Node, 0, 3)
 	if icon != nil {
-		children = append(children, nsui.Icon(icon, iconSize, fg))
+		children = append(children, nsgocore.View{
+			Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
+			Children: []nsgocore.Node{nsui.Icon(icon, iconSize, fg)},
+		})
 	}
 	children = append(children, nsgocore.Text{
 		Content:  label,
 		MaxLines: 1,
-		Style:    nsgocore.Style{FontSize: fontSize, FontWeight: nsui.Medium},
+		Style:    nsgocore.Style{FontSize: fontSize, FontWeight: nsui.Medium, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
 		StyleFunc: func() nsgocore.Style {
 			return nsgocore.Style{Color: fg()}
 		},
@@ -108,6 +111,7 @@ func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active fu
 				CornerRadius:   removeSize / 2,
 				AlignItems:     nsgocore.AlignCenter,
 				JustifyContent: nsgocore.JustifyCenter,
+				FlexShrink:     nsgocore.NoShrink,
 			},
 			Children: []nsgocore.Node{nsui.Icon(icons.X, removeIconSize, fg)},
 		})
@@ -121,6 +125,9 @@ func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active fu
 		CornerRadius: 999,
 		BorderWidth:  1,
 		BorderCurve:  nsgocore.BorderCurveContinuous,
+		MaxWidth:     nsgocore.Pct(100),
+		MinWidth:     nsgocore.Pt(0),
+		Overflow:     nsgocore.Hidden,
 	}
 	if minH > 0 {
 		st.MinHeight = nsgocore.Pt(minH)

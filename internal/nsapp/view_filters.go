@@ -597,7 +597,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					},
 					StyleFunc: func() nsgocore.Style {
 						return nsgocore.Style{
-							Background:  colors.Background(),
+							Background:  sharedtheme.RoleColor(cx, "inputBg"),
 							BorderColor: colors.Border(),
 						}
 					},
@@ -1031,21 +1031,50 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 	})
 
 	searchSlot := nsgocore.View{
-		Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0), Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+		Style: nsgocore.Style{
+			FlexGrow:   1,
+			MinWidth:   nsgocore.Pt(0),
+			Height:     nsgocore.Pt(appui.PanelHeaderHeight - 1),
+			Direction:  nsgocore.Row,
+			AlignItems: nsgocore.AlignCenter,
+			Gap:        8,
+		},
 		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
+				Children: []nsgocore.Node{ui.Icon(icons.Search, 15, colors.Muted)},
+			},
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				return nsgocore.View{
-					Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+					Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0), Height: nsgocore.Pct(100), JustifyContent: nsgocore.JustifyCenter},
 					Children: []nsgocore.Node{
-						glassSearchInput(cx, host, ws, appui.InputSpec{
+						base.Input{
 							TestID:      "header-search",
 							Ref:         ws.searchRef,
 							Placeholder: tr.T("header.searchPlaceholder"),
 							Value:       ws.searchQuery.Get,
 							OnChange:    ws.SetSearch,
 							OnSubmit:    ws.SetSearch,
-							FullWidth:   true,
-						}),
+							Style: nsgocore.Style{
+								Width:       nsgocore.Pct(100),
+								Height:      nsgocore.Pt(appui.PanelHeaderHeight - 1),
+								BorderWidth: 0,
+								Background:  nsgocore.Transparent,
+								Padding:     nsgocore.All(0),
+								FontSize:    13,
+							},
+							StyleFunc: func() nsgocore.Style {
+								if liquidGlassEnabled(cx, host, ws) {
+									return appui.GlassCapsuleStyle(cx, 14, false)
+								}
+								return nsgocore.Style{
+									Color:            colors.Text(),
+									Background:       nsgocore.Transparent,
+									BorderColor:      nsgocore.Transparent,
+									PlaceholderColor: colors.Faint(),
+								}
+							},
+						},
 					},
 				}
 			}),

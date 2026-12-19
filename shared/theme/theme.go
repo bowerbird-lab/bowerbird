@@ -42,6 +42,7 @@ type Colors struct {
 	Sidebar    string `json:"sidebar"`
 	Surface    string `json:"surface"`
 	SurfaceAlt string `json:"surfaceAlt"`
+	InputBg    string `json:"inputBg,omitempty"`
 	Text       string `json:"text"`
 	TextMuted  string `json:"textMuted"`
 	TextFaint  string `json:"textFaint"`
@@ -227,6 +228,7 @@ func Merge(base, t *Theme) *Theme {
 	c.Sidebar = or(c.Sidebar, b.Sidebar)
 	c.Surface = or(c.Surface, b.Surface)
 	c.SurfaceAlt = or(c.SurfaceAlt, b.SurfaceAlt)
+	c.InputBg = or(c.InputBg, b.InputBg)
 	c.Text = or(c.Text, b.Text)
 	c.TextMuted = or(c.TextMuted, b.TextMuted)
 	c.TextFaint = or(c.TextFaint, b.TextFaint)
@@ -328,6 +330,11 @@ func (t *Theme) Validate() error {
 	} {
 		if _, err := ParseColor(value); err != nil {
 			return fmt.Errorf("theme %q: %s: %w", t.ID, name, err)
+		}
+	}
+	if t.Colors.InputBg != "" {
+		if _, err := ParseColor(t.Colors.InputBg); err != nil {
+			return fmt.Errorf("theme %q: inputBg: %w", t.ID, err)
 		}
 	}
 	if _, err := ParseColor(t.Material.HeaderTint); err != nil {
@@ -458,13 +465,18 @@ func PaletteForTheme(t *Theme, accent core.Color) core.Palette {
 		Focus:          accentColor.Faded(0.55),
 		Scrollbar:      MustColor(c.TextFaint),
 	}
+	inputBg := bg
+	if c.InputBg != "" {
+		inputBg = MustColor(c.InputBg)
+	}
 	p.Colors = map[string]core.Color{
 		"window":      MustColor(c.Window),
 		"sidebar":     MustColor(c.Sidebar),
 		"surfaceAlt":  MustColor(c.SurfaceAlt),
+		"inputBg":     inputBg,
 		"inset":       MustColor(c.SurfaceAlt),
 		"raised":      MustColor(c.Surface),
-		"field":       MustColor(c.SurfaceAlt),
+		"field":       inputBg,
 		"fieldBorder": MustColor(c.Border),
 		"line":        MustColor(c.Border),
 		"faint":       MustColor(c.TextFaint),

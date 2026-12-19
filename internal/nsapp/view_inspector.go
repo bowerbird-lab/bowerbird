@@ -21,6 +21,7 @@ import (
 
 	"github.com/owocc/bowerbird/drag"
 	"github.com/owocc/bowerbird/shared/icons"
+	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -32,7 +33,6 @@ import (
 
 func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	tabSig := nsgocore.NewSignal(cx, "details")
 	moreOpen := nsgocore.NewSignal(cx, false)
 
 	headerRow := langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
@@ -48,7 +48,7 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 			left = segmentedControl(cx, host, ws, "inspector-tabs", []appui.SegmentedOption{
 				{Value: "details", TestID: "inspector-tab-details", Label: tr.T("inspector.tabDetails")},
 				{Value: "pages", TestID: "inspector-tab-pages", Label: tr.T("inspector.tabPages")},
-			}, tabSig.Get, tabSig.Set)
+			}, ws.InspectorTab, ws.SetInspectorTab)
 
 			menuRow := func(testID, label string, icon func() *nsgocore.SVG, danger bool, onPress func()) nsgocore.Node {
 				fg := colors.Text
@@ -205,11 +205,16 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 				Height:         nsgocore.Pt(appui.PanelHeaderHeight),
 				Padding:        nsgocore.Symmetric(0, 12),
 				FlexShrink:     nsgocore.NoShrink,
-				Borders:        nsgocore.Edges{Bottom: 1},
 				Gap:            6,
 			},
 			StyleFunc: func() nsgocore.Style {
-				return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Bottom: colors.Border()}}
+				if isInsetShell(ws) {
+					return nsgocore.Style{}
+				}
+				return nsgocore.Style{
+					Borders:      nsgocore.Edges{Bottom: 1},
+					BorderColors: nsgocore.EdgeColors{Bottom: colors.Border()},
+				}
 			},
 			Children: append([]nsgocore.Node{left}, rightNodes...),
 		}
@@ -233,7 +238,7 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 					if item == nil {
 						return renderInspectorEmpty(cx, host, ws, tr)
 					}
-					if tabSig.Get() == "pages" {
+					if ws.InspectorTab() == "pages" {
 						return renderInspectorPagesTab(cx, host, ws, tr, item)
 					}
 					return renderInspectorSingle(cx, host, ws, tr, item)
@@ -457,21 +462,15 @@ func renderInspectorPagesTab(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 		listRows = append(listRows, pageRow(p, i, i == 0))
 	}
 
-	headerActions := []nsgocore.Node{}
+	var headerAction nsgocore.Node
 	if vp != nil && len(allPages) > 1 {
-		headerActions = append(headerActions, renderVariantSortControls(cx, host, ws, tr, "inspector-variant", primaryID, allPages))
+		headerAction = renderVariantSortControls(cx, host, ws, tr, "inspector-variant", primaryID, allPages)
 	}
-	headerActions = append(headerActions, appui.GhostIconButton("inspector-variant-add-btn", icons.Plus, tr.T("variants.addFile"), 22, func() {
-		ws.PickAndAddVariantFile(primaryID)
-	}))
 
 	listCard := inspectorCardSection(
 		cx,
 		tr.Tf("variants.titleCount", map[string]any{"count": len(allPages)}),
-		nsgocore.View{
-			Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 2},
-			Children: headerActions,
-		},
+		headerAction,
 		false,
 		listRows,
 	)
@@ -1044,25 +1043,105 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	folderChips := make([]nsgocore.Node, 0, len(item.Folders))
 	for _, fid := range item.Folders {
 		id := fid
-		label := folderIdx.PathOf(id)
-		if label == "" {
-			if f, ok := folderIdx.ByID[id]; ok {
-				label = f.Name
-			} else {
-				label = id
-			}
+		fullPath := folderIdx.PathOf(id)
+		leafName := ""
+		parentPath := ""
+		if f, ok := folderIdx.ByID[id]; ok && strings.TrimSpace(f.Name) != "" {
+			leafName = strings.TrimSpace(f.Name)
 		}
-		folderChips = append(folderChips, appui.FolderChip(
-			cx,
-			label,
-			func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() == id },
-			func() { ws.Navigate(NavFolder, id) },
-			func() {
-				_ = ws.svc.RemoveItemFromFolder(item.ID, id)
-				ws.RefreshAll()
+		if fullPath != "" {
+			parts := strings.Split(fullPath, " / ")
+			if leafName == "" && len(parts) > 0 {
+				leafName = strings.TrimSpace(parts[len(parts)-1])
+			}
+			if len(parts) > 1 {
+				parentPath = strings.Join(parts[:len(parts)-1], " / ")
+			}
+		} else if leafName != "" {
+			fullPath = leafName
+		} else {
+			leafName = id
+			fullPath = id
+		}
+
+		isCurrent := func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() == id }
+		textChildren := []nsgocore.Node{
+			nsgocore.Text{
+				Content:   leafName,
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, MinWidth: nsgocore.Pt(0)},
+				StyleFunc: ui.Colored(colors.Text),
 			},
-			"inspector-folder-"+id,
-		))
+		}
+		if parentPath != "" {
+			textChildren = append(textChildren, nsgocore.Text{
+				Content:   parentPath,
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 10.5, MinWidth: nsgocore.Pt(0)},
+				StyleFunc: ui.Colored(colors.Muted),
+			})
+		}
+
+		folderChips = append(folderChips, nsgocore.View{
+			TestID:  "inspector-folder-" + id,
+			Label:   fullPath,
+			Tooltip: ui.Text(fullPath, 11.5, ui.Regular, colors.Text),
+			Role:    nsgocore.RoleButton,
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Width:        nsgocore.Pct(100),
+				MinWidth:     nsgocore.Pt(0),
+				Padding:      nsgocore.Symmetric(5, 6),
+				CornerRadius: 6,
+				Gap:          7,
+				Overflow:     nsgocore.Hidden,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if isCurrent() {
+					return nsgocore.Style{Background: colors.Pressed()}
+				}
+				return nsgocore.Style{
+					Background: nsgocore.Transparent,
+					Hover:      &nsgocore.Style{Background: colors.Hover()},
+				}
+			},
+			OnPress: func(nsgocore.PressEvent) { ws.Navigate(NavFolder, id) },
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
+					Children: []nsgocore.Node{ui.Icon(icons.Folder, 14, colors.Muted)},
+				},
+				nsgocore.View{
+					Style:    nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0), Gap: 1, Overflow: nsgocore.Hidden},
+					Children: textChildren,
+				},
+				nsgocore.View{
+					TestID: "inspector-folder-" + id + "-remove",
+					Label:  "Remove " + leafName,
+					Role:   nsgocore.RoleButton,
+					Style: nsgocore.Style{
+						Width:          nsgocore.Pt(20),
+						Height:         nsgocore.Pt(20),
+						CornerRadius:   5,
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifyCenter,
+						FlexShrink:     nsgocore.NoShrink,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Background: nsgocore.Transparent,
+							Hover:      &nsgocore.Style{Background: colors.Pressed()},
+						}
+					},
+					OnPress: func(nsgocore.PressEvent) {
+						_ = ws.svc.RemoveItemFromFolder(item.ID, id)
+						ws.RefreshAll()
+					},
+					Children: []nsgocore.Node{ui.Icon(icons.X, 11, colors.Muted)},
+				},
+			},
+		})
 	}
 	var unassignedOpts []appui.FolderPickerOption
 	for _, fOpt := range folderIdx.Options {
@@ -1204,7 +1283,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 
 	folderBody := []nsgocore.Node{
 		nsgocore.View{
-			Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 6},
+			Style:    nsgocore.Style{Width: nsgocore.Pct(100), MinWidth: nsgocore.Pt(0), Gap: 2},
 			Children: folderChips,
 		},
 	}
@@ -1232,14 +1311,16 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		}
 	}
 
+	inputBg := func() nsgocore.Color {
+		return sharedtheme.RoleColor(cx, "inputBg")
+	}
 	transparentInputStyle := nsgocore.Style{
 		CornerRadius: 8,
 		BorderWidth:  1,
-		Background:   nsgocore.Transparent,
 	}
 	transparentInputStyleFunc := func() nsgocore.Style {
 		return nsgocore.Style{
-			Background:   nsgocore.Transparent,
+			Background:   inputBg(),
 			BorderColor:  colors.Border(),
 			FocusVisible: ui.FocusRing(cx, -1),
 		}

@@ -42,7 +42,51 @@ const (
 	ShellLayoutPlain  = "plain"
 	ShellLayoutInset  = "inset"
 	ShellLayoutFramed = "framed"
+
+	RailItemAll    = "all"
+	RailItemTags   = "tags"
+	RailItemRecent = "recent"
+	RailItemTrash  = "trash"
+	RailItemLogs   = "logs"
 )
+
+var (
+	DefaultRailOrder  = []string{RailItemAll, RailItemTags, RailItemRecent, RailItemTrash, RailItemLogs}
+	DefaultRailPinned = []string{RailItemAll, RailItemTags, RailItemRecent, RailItemTrash}
+)
+
+func normalizeRailOrder(order []string) []string {
+	seen := make(map[string]bool, len(DefaultRailOrder))
+	out := make([]string, 0, len(DefaultRailOrder))
+	for _, id := range order {
+		if slices.Contains(DefaultRailOrder, id) && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, id := range DefaultRailOrder {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func normalizeRailPinned(pinned []string) []string {
+	if pinned == nil {
+		return slices.Clone(DefaultRailPinned)
+	}
+	seen := make(map[string]bool, len(pinned))
+	out := make([]string, 0, len(pinned))
+	for _, id := range pinned {
+		if slices.Contains(DefaultRailOrder, id) && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
 
 type Prefs struct {
 	VibrancySidebar      bool     `json:"vibrancySidebar"`
@@ -69,6 +113,8 @@ type Prefs struct {
 	RowHeight            float64  `json:"rowHeight"`
 	IncludeSubs          bool     `json:"includeSubfolders"`
 	PinnedFilters        []string `json:"pinnedFilters"`
+	RailOrder            []string `json:"railOrder,omitempty"`
+	RailPinned           []string `json:"railPinned,omitempty"`
 	LibraryOrder         []string `json:"libraryOrder,omitempty"`
 	RecordImportURL      bool     `json:"recordImportUrl"`
 	PerfProfile          string   `json:"perfProfile"`
@@ -105,6 +151,8 @@ func DefaultPrefs() Prefs {
 		SortOrder:            "desc",
 		RowHeight:            defaultRowHeight,
 		PinnedFilters:        slices.Clone(applogic.DefaultPinnedFilterCriteria),
+		RailOrder:            slices.Clone(DefaultRailOrder),
+		RailPinned:           slices.Clone(DefaultRailPinned),
 		RecordImportURL:      true,
 		PerfProfile:          "balanced",
 		PerfReleasePixels:    true,
@@ -162,6 +210,8 @@ func NormalizePrefs(p Prefs) Prefs {
 	if p.PinnedFilters == nil {
 		p.PinnedFilters = slices.Clone(applogic.DefaultPinnedFilterCriteria)
 	}
+	p.RailOrder = normalizeRailOrder(p.RailOrder)
+	p.RailPinned = normalizeRailPinned(p.RailPinned)
 	return p
 }
 

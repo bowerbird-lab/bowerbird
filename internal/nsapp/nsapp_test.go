@@ -476,8 +476,21 @@ func TestWorkspace_FolderDeletePlanAndVariants(t *testing.T) {
 	if app.Exists("id:gallery-item-" + dID) {
 		t.Fatalf("expected variant %s hidden under collapsed cover %s", dID, cID)
 	}
+	ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = false })
+	app.Settle()
 	app.Press("id:gallery-variant-toggle-" + cID)
-	app.Find("id:gallery-item-" + dID)
+	if !ws.IsInspectorOpen() {
+		t.Fatal("expected inspector to open when pressing variant toggle")
+	}
+	if app.Exists("id:gallery-pages-overlay-" + cID) {
+		t.Fatal("expected no floating pages overlay when pressing variant toggle")
+	}
+	app.Find("id:inspector-pages-tab")
+	app.Find("id:inspector-variant-" + dID)
+	if app.Exists("id:inspector-variant-add-btn") {
+		t.Fatal("expected duplicate header add-page button to be removed")
+	}
+	app.Find("id:inspector-pages-drop")
 }
 
 func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
@@ -1592,11 +1605,9 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 	app.Settle()
 
 	app.Find("id:preview-overlay")
-	app.Find("id:preview-variants-toggle")
-	app.Find("id:preview-pages-panel")
-	app.Find("id:preview-page-pick-" + coverID)
-	app.Find("id:preview-page-pick-" + twoID)
-	app.Find("id:preview-page-pick-" + threeID)
+	if app.Exists("id:preview-variants-toggle") || app.Exists("id:preview-pages-panel") {
+		t.Fatal("expected floating preview pages panel and toggle to be removed")
+	}
 
 	app.Find("id:test-overlay-toggle")
 	if app.Exists("id:test-overlay-panel") {
@@ -1609,14 +1620,12 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 		t.Fatal("expected test-overlay-panel hidden after second toggle")
 	}
 
-	app.Press("id:preview-variants-toggle")
-	if app.Exists("id:preview-pages-panel") {
-		t.Fatal("expected preview-pages-panel to close after pressing preview-variants-toggle")
+	app.Press("id:inspector-tab-pages")
+	if app.Exists("id:inspector-variant-add-file") || app.Exists("id:inspector-variant-add-btn") {
+		t.Fatal("expected no duplicate add-page buttons in inspector pages header")
 	}
-	app.Press("id:preview-variants-toggle")
-	app.Find("id:preview-pages-panel")
-
-	app.Press("id:preview-page-pick-" + twoID)
+	app.Find("id:inspector-pages-drop")
+	app.Press("id:inspector-variant-" + twoID)
 	if got := ws.CurrentPreviewItem().ID; got != twoID {
 		t.Fatalf("after picking page 2: CurrentPreviewItem().ID = %q, want %q", got, twoID)
 	}
@@ -1637,15 +1646,14 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 		t.Fatalf("after wrap Up: CurrentPreviewItem().ID = %q, want %q", got, threeID)
 	}
 
-	app.Press("id:inspector-tab-pages")
 	app.Press("id:inspector-variant-primary")
 	if got := ws.CurrentPreviewItem().ID; got != coverID {
 		t.Fatalf("after Inspector click: CurrentPreviewItem().ID = %q, want %q", got, coverID)
 	}
 
-	app.Press("id:preview-pages-sort-menu-btn")
-	app.Find("id:preview-pages-sort-name-desc")
-	app.Press("id:preview-pages-sort-name-desc")
+	app.Press("id:inspector-variant-sort-menu-btn")
+	app.Find("id:inspector-variant-sort-name-desc")
+	app.Press("id:inspector-variant-sort-name-desc")
 	if vp := ws.variantPrimary.Get(); vp == nil || vp.ID != threeID {
 		t.Fatalf("after sort name desc: primary = %+v, want %q", vp, threeID)
 	}
@@ -1667,7 +1675,9 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 	if got := ws.CurrentPreviewItem().ID; got != twoID {
 		t.Fatalf("OpenPreview(variant) CurrentPreviewItem().ID = %q, want %q", got, twoID)
 	}
-	app.Find("id:preview-pages-panel")
+	if app.Exists("id:preview-pages-panel") {
+		t.Fatal("expected no floating preview-pages-panel")
+	}
 	assertNoRawI18nKeys(t, "MainView-PreviewPages", app.Texts())
 }
 
