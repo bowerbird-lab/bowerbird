@@ -495,7 +495,8 @@ func themePrefsChanged(a, b Prefs) bool {
 		a.DarkTheme != b.DarkTheme ||
 		a.SystemAccent != b.SystemAccent ||
 		a.UIStyleMode != b.UIStyleMode ||
-		a.ExperimentalInsetUI != b.ExperimentalInsetUI
+		a.ExperimentalInsetUI != b.ExperimentalInsetUI ||
+		a.ShellLayout != b.ShellLayout
 }
 
 func (h *Host) schedulePrefsSave() {

@@ -39,6 +39,10 @@ const (
 	MotionDefault = "default"
 	MotionEnabled = "enabled"
 	MotionReduced = "reduced"
+
+	ShellLayoutPlain  = "plain"
+	ShellLayoutInset  = "inset"
+	ShellLayoutFramed = "framed"
 )
 
 // Prefs mirrors the <UserDataDir>/native-ui.json appearance and workspace
@@ -48,6 +52,7 @@ type Prefs struct {
 	VibrancyHeader       bool     `json:"vibrancyHeader"`
 	ExperimentalInsetUI  bool     `json:"experimentalInsetUi"`
 	ExperimentalInsetGap bool     `json:"experimentalInsetGap"`
+	ShellLayout          string   `json:"shellLayout,omitempty"`
 	LightTheme           string   `json:"lightTheme"`
 	DarkTheme            string   `json:"darkTheme"`
 	SystemAccent         bool     `json:"systemAccent"`
@@ -85,6 +90,7 @@ func DefaultPrefs() Prefs {
 		VibrancySidebar:      true,
 		VibrancyHeader:       true,
 		ExperimentalInsetGap: true,
+		ShellLayout:          ShellLayoutPlain,
 		LightTheme:           sharedtheme.DefaultLight,
 		DarkTheme:            sharedtheme.DefaultDark,
 		SystemAccent:         true,
@@ -144,6 +150,14 @@ func NormalizePrefs(p Prefs) Prefs {
 	if p.MotionMode != MotionDefault && p.MotionMode != MotionEnabled && p.MotionMode != MotionReduced {
 		p.MotionMode = MotionDefault
 	}
+	if p.ShellLayout != ShellLayoutPlain && p.ShellLayout != ShellLayoutInset && p.ShellLayout != ShellLayoutFramed {
+		if p.ExperimentalInsetUI {
+			p.ShellLayout = ShellLayoutInset
+		} else {
+			p.ShellLayout = ShellLayoutPlain
+		}
+	}
+	p.ExperimentalInsetUI = p.ShellLayout == ShellLayoutInset
 	if p.SortOrder == "" {
 		p.SortOrder = "desc"
 	}

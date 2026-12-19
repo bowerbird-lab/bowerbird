@@ -4,8 +4,28 @@ import (
 	"runtime"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
 )
+
+// windowShellInset matches ui.SidebarShellInset's margin and traffic-light
+// offset so Inset and Framed layouts share identical window control spacing.
+const windowShellInset nsgocore.Points = 5
+
+// windowControlsStart returns the leading X coordinate where header controls
+// should begin to stay comfortably clear of the macOS traffic lights, without
+// calling SetWindowControls (which would disturb the host window titlebar).
+func windowControlsStart(cx *nsgocore.Scope) nsgocore.Points {
+	left := desktop.TitleBar(cx).Left
+	end := left + nsgocore.Insets(cx).Left
+	if left > 0 {
+		return end + 10
+	}
+	if !shouldOmitSidebarHeader() {
+		return end + 92
+	}
+	return end + 12
+}
 
 // DesktopShellSpec configures a unified desktop window shell with a sidebar,
 // header bar, and content area, matching the main window's chrome and inset
@@ -13,6 +33,7 @@ import (
 type DesktopShellSpec struct {
 	TestID               string
 	InsetUI              bool
+	ShellLayout          ShellLayout
 	Sidebar              []nsgocore.Node
 	SidebarActions       []nsgocore.Node
 	SidebarFooter        []nsgocore.Node
@@ -41,6 +62,14 @@ type DesktopShellSpec struct {
 // CompactSidebarShell, supporting both plain and inset-card variants and
 // shared sidebar chrome/vibrancy styling.
 func DesktopWindowLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgocore.Node {
+	layout := ResolveShellLayout(spec.ShellLayout, spec.InsetUI)
+	spec.ShellLayout = layout
+	spec.InsetUI = layout == ShellLayoutInset
+
+	if layout == ShellLayoutFramed {
+		return renderFramedDesktopLayout(cx, spec)
+	}
+
 	variant := ui.SidebarShellPlain
 	if spec.InsetUI {
 		variant = ui.SidebarShellInset
@@ -55,7 +84,7 @@ func DesktopWindowLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgocore.Nod
 		Slot:              spec.Header,
 	})
 
-	const shellInset nsgocore.Points = 5
+	const shellInset = windowShellInset
 	var leftReveal, rightReveal func() nsgocore.Points
 	var leftShown, rightShown *nsgocore.Signal[bool]
 	var insetReveal func() nsgocore.Points
@@ -150,6 +179,7 @@ func renderDesktopWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.No
 	return DesktopWindowLayout(cx, DesktopShellSpec{
 		TestID:               spec.TestID,
 		InsetUI:              spec.InsetUI,
+		ShellLayout:          spec.ShellLayout,
 		Sidebar:              spec.Sidebar,
 		SidebarFooter:        spec.SidebarFooter,
 		Header:               spec.Header,
@@ -171,6 +201,232 @@ func renderDesktopWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.No
 		MotionMode:           spec.MotionMode,
 		ReducedMotion:        spec.ReducedMotion,
 	})
+}
+
+func renderFramedDesktopLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	header, actions := ComposeHeader(HeaderSpec{
+		ToggleLabel:       spec.ToggleLabel,
+		OnToggleSidebar:   spec.OnToggleSidebar,
+		RightLabel:        spec.RightLabel,
+		HasRightPanel:     len(spec.Right) > 0,
+		OnToggleInspector: spec.OnToggleInspector,
+		Slot:              spec.Header,
+	})
+
+	sidebarOpen := spec.SidebarOpen
+	if sidebarOpen == nil {
+		sidebarOpen = func() bool { return true }
+	}
+	leftShown, leftReveal := slideReveal(cx, sidebarOpen, spec.MotionMode, spec.ReducedMotion)
+
+	sidebarWidth := func() nsgocore.Points {
+		if spec.SidebarWidth != nil {
+			return spec.SidebarWidth()
+		}
+		if spec.DefaultSidebarWidth > 0 {
+			return spec.DefaultSidebarWidth
+		}
+		return 240
+	}
+
+	const framePad = windowShellInset
+	const sheetRadius nsgocore.Points = 12
+
+	// Outer titlebar strip sitting on the window chrome.
+	headerChildren := make([]nsgocore.Node, 0, len(header)+1+len(actions))
+	headerChildren = append(headerChildren, header...)
+	headerChildren = append(headerChildren, nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}})
+	headerChildren = append(headerChildren, actions...)
+
+	topBar := nsgocore.View{
+		TestID:  "framed-header",
+		Desktop: nsgocore.DesktopViewProps{WindowDrag: nsgocore.WindowDragOn},
+		StyleFunc: func() nsgocore.Style {
+			safe := nsgocore.Insets(cx)
+			rightPad := nsgocore.Points(12) + desktop.TitleBar(cx).Right
+			return nsgocore.Style{
+				FlexShrink: nsgocore.NoShrink,
+				Direction:  nsgocore.Row,
+				AlignItems: nsgocore.AlignCenter,
+				Gap:        6,
+				Height:     nsgocore.Pt(ui.ShellHeaderHeight(cx) + safe.Top),
+				Padding:    nsgocore.Edges{Top: safe.Top, Left: windowControlsStart(cx), Right: rightPad},
+			}
+		},
+		Children: headerChildren,
+	}
+
+	// Sidebar inside the unified rounded sheet, separated by a right hairline.
+	sidebarChildren := make([]nsgocore.Node, 0, 2+len(spec.Sidebar)+len(spec.SidebarFooter))
+	if len(spec.SidebarActions) > 0 {
+		sidebarChildren = append(sidebarChildren, nsgocore.View{
+			Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Padding: nsgocore.Edges{Top: 8, Left: 10, Right: 10}},
+			Children: spec.SidebarActions,
+		})
+	}
+	sidebarChildren = append(sidebarChildren, nsgocore.View{
+		Style:    ui.FillRest.Merge(nsgocore.Style{Padding: nsgocore.Edges{Top: 6}}),
+		Children: spec.Sidebar,
+	})
+	if len(spec.SidebarFooter) > 0 {
+		sidebarChildren = append(sidebarChildren, nsgocore.View{
+			Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
+			Children: spec.SidebarFooter,
+		})
+	}
+
+	sidebarPanel := nsgocore.View{
+		TestID: "sidebar-panel",
+		StyleFunc: func() nsgocore.Style {
+			st := nsgocore.Style{
+				Width:      nsgocore.Pt(sidebarWidth()),
+				FlexShrink: nsgocore.NoShrink,
+				Height:     nsgocore.Pct(100),
+				MinHeight:  nsgocore.Pt(0),
+				Borders:    nsgocore.Edges{Right: 1},
+				BorderColors: nsgocore.EdgeColors{
+					Right: colors.Border(),
+				},
+			}
+			if !leftShown.Get() {
+				st.Visibility = nsgocore.VisibilityHidden
+			}
+			return st
+		},
+		Children: sidebarChildren,
+	}
+
+	sidebarSlot := nsgocore.View{
+		TestID: "sidebar-slot",
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{
+				Width:      nsgocore.Pt(sidebarWidth() * leftReveal()),
+				FlexShrink: nsgocore.NoShrink,
+				Height:     nsgocore.Pct(100),
+				Overflow:   nsgocore.Hidden,
+			}
+		},
+		Children: []nsgocore.Node{sidebarPanel},
+	}
+
+	contentPane := nsgocore.View{
+		TestID:   "content",
+		Style:    ui.FillRest,
+		Children: spec.Content,
+	}
+
+	sheetChildren := []nsgocore.Node{sidebarSlot, contentPane}
+	if len(spec.Right) > 0 {
+		inspectorOpen := spec.InspectorOpen
+		if inspectorOpen == nil {
+			inspectorOpen = func() bool { return false }
+		}
+		rightShown, rightReveal := slideReveal(cx, inspectorOpen, spec.MotionMode, spec.ReducedMotion)
+		closed := func() bool { return !inspectorOpen() }
+
+		resizeHandle := nsgocore.View{
+			TestID: "right-resize",
+			Style: nsgocore.Style{
+				Position: nsgocore.Absolute,
+				Top:      nsgocore.Pt(0),
+				Bottom:   nsgocore.Pt(0),
+				Left:     nsgocore.Pt(0),
+				Width:    nsgocore.Pt(4),
+				ZIndex:   2,
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{
+						Width:  nsgocore.Pt(1),
+						Height: nsgocore.Pct(100),
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{Background: colors.Border()}
+					},
+				},
+			},
+			OnPan: func(ev nsgocore.PanEvent) {
+				if spec.OnInspectorWidthDrag != nil {
+					spec.OnInspectorWidthDrag(float64(ev.Translation.X), ev.Phase)
+				}
+			},
+		}
+
+		rightPanel := nsgocore.View{
+			TestID:   "right-panel",
+			Disabled: closed,
+			StyleFunc: func() nsgocore.Style {
+				st := nsgocore.Style{
+					Width:      nsgocore.Pt(spec.InspectorWidth()),
+					FlexShrink: nsgocore.NoShrink,
+					Height:     nsgocore.Pct(100),
+					MinHeight:  nsgocore.Pt(0),
+					Color:      colors.Text(),
+				}
+				if !rightShown.Get() {
+					st.Visibility = nsgocore.VisibilityHidden
+				}
+				return st
+			},
+			Children: []nsgocore.Node{
+				resizeHandle,
+				nsgocore.View{Style: ui.FillRest, Children: spec.Right},
+			},
+		}
+
+		sheetChildren = append(sheetChildren, nsgocore.View{
+			TestID: "right-slot",
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Width:      nsgocore.Pt(spec.InspectorWidth() * rightReveal()),
+					FlexShrink: nsgocore.NoShrink,
+					Height:     nsgocore.Pct(100),
+					Overflow:   nsgocore.Hidden,
+				}
+			},
+			Children: []nsgocore.Node{rightPanel},
+		})
+	}
+
+	sheet := nsgocore.View{
+		TestID: "framed-sheet",
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{
+				FlexGrow:     1,
+				FlexShrink:   nsgocore.Shrink(1),
+				MinWidth:     nsgocore.Pt(0),
+				MinHeight:    nsgocore.Pt(0),
+				Direction:    nsgocore.Row,
+				Background:   colors.Background(),
+				CornerRadius: sheetRadius,
+				BorderWidth:  1,
+				BorderColor:  colors.Border(),
+				Overflow:     nsgocore.Hidden,
+				Shadows: []nsgocore.BoxShadow{
+					{Offset: nsgocore.Point{Y: 1}, Blur: 2, Color: ui.Black(0.04)},
+				},
+			}
+		},
+		Children: sheetChildren,
+	}
+
+	return nsgocore.View{
+		TestID: spec.TestID,
+		Style:  ui.FillRest,
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{Background: SidebarChrome(cx)}
+		},
+		Children: []nsgocore.Node{
+			topBar,
+			nsgocore.View{
+				Style: ui.FillRest.Merge(nsgocore.Style{
+					Padding: nsgocore.Edges{Left: framePad, Right: framePad, Bottom: framePad},
+				}),
+				Children: []nsgocore.Node{sheet},
+			},
+		},
+	}
 }
 
 func renderDesktopInspectorSlot(
@@ -312,7 +568,7 @@ func patchSidebarShellMotion(
 	motionMode func() MotionMode,
 	reducedMotion func() bool,
 ) nsgocore.Node {
-	const shellInset nsgocore.Points = 5
+	const shellInset = windowShellInset
 	const insetFade nsgocore.Points = 0.25
 
 	inset := shell.Variant == ui.SidebarShellInset

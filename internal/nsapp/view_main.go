@@ -27,8 +27,9 @@ func MainView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node 
 }
 
 func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
-	insetMemo := nsgocore.NewMemo(cx, func() bool {
-		return ws.prefs.Get().ExperimentalInsetUI
+	shellLayoutMemo := nsgocore.NewMemo(cx, func() appui.ShellLayout {
+		p := ws.prefs.Get()
+		return appui.ResolveShellLayout(appui.ShellLayout(p.ShellLayout), p.ExperimentalInsetUI)
 	})
 
 	return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
@@ -70,7 +71,8 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 		headerSlot := renderMainHeader(cx, host, ws)
 		return workspaceFrame(cx, ws, workspaceFrameSpec{
 			TestID:        "workspace-shell",
-			InsetUI:       insetMemo.Get(),
+			InsetUI:       shellLayoutMemo.Get() == appui.ShellLayoutInset,
+			ShellLayout:   shellLayoutMemo.Get(),
 			Sidebar:       renderSidebar(cx, host, ws),
 			SidebarFooter: renderSidebarFooter(cx, host, ws),
 			Header:        headerSlot.Content,

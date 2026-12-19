@@ -1541,17 +1541,44 @@ func TestSettingsWindow_UnifiedInsetLayout(t *testing.T) {
 		t.Fatalf("plain settings content CornerRadius = %v, want 0", radius)
 	}
 
-	// Toggle ExperimentalInsetUI via the Settings switch and verify live inset card transition.
-	app.Press("id:settings-inset-ui")
+	// Switch to Inset Rounded via Appearance > Layout preview card.
+	app.Find("id:settings-shell-layout-picker")
+	app.Press("id:settings-shell-layout-inset")
 	app.Settle()
 	if !host.prefs.Get().ExperimentalInsetUI {
-		t.Fatal("expected ExperimentalInsetUI to become true after pressing settings-inset-ui")
+		t.Fatal("expected ExperimentalInsetUI to become true after selecting inset layout")
+	}
+	if got := host.prefs.Get().ShellLayout; got != ShellLayoutInset {
+		t.Fatalf("ShellLayout = %q, want %q", got, ShellLayoutInset)
 	}
 	if radius := app.Find("id:content").Style.CornerRadius; radius <= 0 {
 		t.Fatalf("inset settings content CornerRadius = %v, want > 0", radius)
 	}
 	if bg := app.Find("id:settings-surface").Style.Background; bg == 0 {
 		t.Fatalf("expected non-zero opaque sidebar chrome background on settings-surface, got %v", bg)
+	}
+
+	// Switch to Framed Sheet (Pond-style) via Appearance > Layout preview card.
+	app.Press("id:settings-shell-layout-framed")
+	app.Settle()
+	if got := host.prefs.Get().ShellLayout; got != ShellLayoutFramed {
+		t.Fatalf("ShellLayout = %q, want %q", got, ShellLayoutFramed)
+	}
+	if host.prefs.Get().ExperimentalInsetUI {
+		t.Fatal("expected ExperimentalInsetUI to become false after selecting framed layout")
+	}
+	if radius := app.Find("id:framed-sheet").Style.CornerRadius; radius <= 0 {
+		t.Fatalf("framed-sheet CornerRadius = %v, want > 0", radius)
+	}
+
+	// Switch back to Plain layout.
+	app.Press("id:settings-shell-layout-plain")
+	app.Settle()
+	if got := host.prefs.Get().ShellLayout; got != ShellLayoutPlain {
+		t.Fatalf("ShellLayout = %q, want %q", got, ShellLayoutPlain)
+	}
+	if radius := app.Find("id:content").Style.CornerRadius; radius != 0 {
+		t.Fatalf("plain settings content CornerRadius = %v, want 0", radius)
 	}
 
 	// Verify sidebar search filters across categories.

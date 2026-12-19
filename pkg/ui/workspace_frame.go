@@ -21,10 +21,38 @@ func SidebarChrome(cx *nsgocore.Scope) nsgocore.Color {
 // PanelSlideDuration matches ui.SidebarShell's sidebarSlide transition duration.
 const PanelSlideDuration = 220 * time.Millisecond
 
+// ShellLayout selects the desktop window chrome and container framing mode.
+type ShellLayout string
+
+const (
+	// ShellLayoutPlain renders flat edge-to-edge panes separated by hairlines.
+	ShellLayoutPlain ShellLayout = "plain"
+	// ShellLayoutInset embeds the main content in a rounded inset card on the chrome.
+	ShellLayoutInset ShellLayout = "inset"
+	// ShellLayoutFramed wraps all panes inside a single unified rounded sheet
+	// surrounded by an outer chrome bar and slim rail frame.
+	ShellLayoutFramed ShellLayout = "framed"
+)
+
+// ResolveShellLayout returns specLayout if non-empty, otherwise falls back to
+// insetUI for backward compatibility.
+func ResolveShellLayout(layout ShellLayout, insetUI bool) ShellLayout {
+	switch layout {
+	case ShellLayoutPlain, ShellLayoutInset, ShellLayoutFramed:
+		return layout
+	default:
+		if insetUI {
+			return ShellLayoutInset
+		}
+		return ShellLayoutPlain
+	}
+}
+
 // FrameSpec configures the main three-pane desktop/mobile workspace shell.
 type FrameSpec struct {
 	TestID               string
 	InsetUI              bool
+	ShellLayout          ShellLayout
 	IsMobile             bool
 	Sidebar              []nsgocore.Node
 	SidebarFooter        []nsgocore.Node

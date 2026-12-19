@@ -406,6 +406,16 @@
       "insetGap": "面板留白分割",
       "insetGapDescription": "开启后侧边栏、主工作区与详细栏之间使用透明留白分割；关闭后合并为同一张圆角卡片并使用细线分割。"
     },
+    "shellLayout": {
+      "title": "布局",
+      "description": "选择窗口外框与工作区面板的组合方式。",
+      "plain": "非内嵌圆角",
+      "plainDescription": "三栏平铺铺满窗口，细线分割。",
+      "inset": "内嵌圆角",
+      "insetDescription": "主内容嵌在圆角卡片中，两侧透出外层背景。",
+      "framed": "外框画布",
+      "framedDescription": "外层框架包裹单张统一圆角画布，细线分割三栏。"
+    },
     "lightweight": {
       "title": "轻量模式",
       "description": "开启后，关闭窗口一分钟将停止 WebView 进程，仅保留核心 Go 进程（托盘、截图、API）。也可从菜单栏/托盘立即进入轻量模式。",

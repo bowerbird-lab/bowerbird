@@ -209,13 +209,6 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			}
 			appearanceItems = append(appearanceItems,
 				ui.SettingsItem{
-					ID:    "inset-ui",
-					Title: tr.T("settings.experimental.insetUI"),
-					Control: appSwitch(cx, host, ws, "settings-inset-ui", func() bool { return host.prefs.Get().ExperimentalInsetUI }, func(v bool) {
-						updateSettingsPrefs(host, ws, func(p *Prefs) { p.ExperimentalInsetUI = v })
-					}),
-				},
-				ui.SettingsItem{
 					ID:          "variant-display",
 					Title:       tr.T("settings.appearance.variantDisplay"),
 					Description: tr.T("settings.appearance.variantDisplayDescription"),
@@ -326,6 +319,20 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					Title: tr.T("settings.nav.appearance"),
 					Icon:  icons.SlidersHorizontal,
 					Groups: []ui.SettingsGroup{
+						{
+							ID:    "layout",
+							Title: tr.T("settings.shellLayout.title"),
+							Items: []ui.SettingsItem{
+								{
+									ID:          "shell-layout",
+									Title:       tr.T("settings.shellLayout.title"),
+									Description: tr.T("settings.shellLayout.description"),
+									Keywords:    []string{"layout", "inset", "framed", "plain", "corner", "radius", "pond", "布局", "内嵌", "圆角", "外框", "平铺"},
+									Stacked:     true,
+									Content:     renderShellLayoutPicker(cx, host, ws, tr),
+								},
+							},
+						},
 						{
 							ID:    "theme",
 							Title: tr.T("settings.appearance.title"),

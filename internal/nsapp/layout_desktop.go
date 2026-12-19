@@ -210,10 +210,12 @@ func (desktopLayout) SettingsOptions(_ *Host) (func() bool, bool) {
 
 func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Workspace, tr *i18n.Bundle, params settingsShellParams) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	insetUI := false
+	shellLayout := appui.ShellLayoutPlain
 	if host != nil && host.prefs != nil {
-		insetUI = host.prefs.Get().ExperimentalInsetUI
+		p := host.prefs.Get()
+		shellLayout = appui.ResolveShellLayout(appui.ShellLayout(p.ShellLayout), p.ExperimentalInsetUI)
 	}
+	insetUI := shellLayout == appui.ShellLayoutInset
 
 	searchPadTop := nsgocore.Points(4)
 	if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
@@ -263,6 +265,7 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 	shell := appui.DesktopWindowLayout(cx, appui.DesktopShellSpec{
 		TestID:              "settings-surface",
 		InsetUI:             insetUI,
+		ShellLayout:         shellLayout,
 		Sidebar:             []nsgocore.Node{searchBox, settingsSidebar},
 		Header:              appui.HeaderSlot{Content: headerContent},
 		Content:             []nsgocore.Node{contentNode},

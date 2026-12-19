@@ -406,6 +406,16 @@
       "insetGap": "Separate panels with gap",
       "insetGapDescription": "Separate sidebar, workspace, and inspector into individual rounded cards with a blurred gap; when off, keep them in one rounded card with hairline dividers."
     },
+    "shellLayout": {
+      "title": "Layout",
+      "description": "Choose how the window chrome and workspace panels are arranged.",
+      "plain": "Plain",
+      "plainDescription": "Flat edge-to-edge panes with hairline dividers.",
+      "inset": "Inset Rounded",
+      "insetDescription": "Content embedded in a rounded card over the chrome.",
+      "framed": "Framed Sheet",
+      "framedDescription": "Outer frame wrapping a single unified rounded sheet."
+    },
     "lightweight": {
       "title": "Lightweight mode",
       "description": "When enabled, closing the window starts a one-minute timer. After that, webview processes are stopped and only the core Go process (tray, capture, API) stays running. You can also enter this mode immediately from the menu bar / tray.",
