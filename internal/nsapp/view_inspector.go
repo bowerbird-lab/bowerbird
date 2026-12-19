@@ -134,6 +134,7 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 				}),
 			)
 
+			moreTr, moreOrigin, moreStart, moreEnd := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignEnd)
 			right = base.Popover{
 				TestID:       "inspector-more-menu",
 				Open:         moreOpen.Get,
@@ -159,21 +160,23 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 					}
 				},
 				PopupStyle: nsgocore.Style{
-					Width:        nsgocore.Pt(200),
-					Padding:      nsgocore.All(6),
-					CornerRadius: 10,
-					BorderWidth:  1,
-					Gap:          2,
+					Width:           nsgocore.Pt(200),
+					Padding:         nsgocore.All(6),
+					CornerRadius:    10,
+					BorderWidth:     1,
+					Gap:             2,
+					TransformOrigin: moreOrigin,
+					Transition:      moreTr,
 				},
 				PopupStyleFunc: func() nsgocore.Style {
-					if liquidGlassEnabled(cx, host, ws) {
-						return appui.GlassPopoverStyle(cx, 12)
-					}
-					return ui.FinOf(cx).Menu().Over(nsgocore.Style{
-						BorderColor: colors.Border(),
-						Color:       colors.Text(),
-					})
+					t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignEnd)
+					st := overlayPopupStyle(cx, host, ws, 10)
+					st.TransformOrigin = o
+					st.Transition = t
+					return st
 				},
+				StartingStyle: moreStart,
+				EndingStyle:   moreEnd,
 				Trigger: nsgocore.View{
 					TestID:   "inspector-more-btn",
 					Label:    tr.T("inspector.title"),
@@ -677,13 +680,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 					Gap:          8,
 				},
 				PopupStyleFunc: func() nsgocore.Style {
-					if liquidGlassEnabled(cx, host, ws) {
-						return appui.GlassPopoverStyle(cx, 14)
-					}
-					return ui.FinOf(cx).Menu().Over(nsgocore.Style{
-						BorderColor: colors.Border(),
-						Color:       colors.Text(),
-					})
+					return overlayPopupStyle(cx, host, ws, 10)
 				},
 				Trigger:  renderLibraryAvatar(cx, lib, 40),
 				Children: popChildren,
@@ -1139,6 +1136,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	})
 
 	var folderAddAction nsgocore.Node
+	folderTr, folderOrigin, folderStart, folderEnd := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignEnd)
 	if len(unassignedOpts) > 0 {
 		folderRows := make([]nsgocore.Node, 0, len(unassignedOpts))
 		for _, opt := range unassignedOpts {
@@ -1177,21 +1175,23 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				}
 			},
 			PopupStyle: nsgocore.Style{
-				Width:        nsgocore.Pt(200),
-				Padding:      nsgocore.All(6),
-				CornerRadius: 10,
-				BorderWidth:  1,
-				Gap:          2,
+				Width:           nsgocore.Pt(200),
+				Padding:         nsgocore.All(6),
+				CornerRadius:    10,
+				BorderWidth:     1,
+				Gap:             2,
+				TransformOrigin: folderOrigin,
+				Transition:      folderTr,
 			},
 			PopupStyleFunc: func() nsgocore.Style {
-				if liquidGlassEnabled(cx, host, ws) {
-					return appui.GlassPopoverStyle(cx, 12)
-				}
-				return ui.FinOf(cx).Menu().Over(nsgocore.Style{
-					BorderColor: colors.Border(),
-					Color:       colors.Text(),
-				})
+				t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignEnd)
+				st := overlayPopupStyle(cx, host, ws, 10)
+				st.TransformOrigin = o
+				st.Transition = t
+				return st
 			},
+			StartingStyle: folderStart,
+			EndingStyle:   folderEnd,
 			Trigger: nsgocore.View{
 				TestID:   "inspector-add-folder-btn",
 				Label:    tr.T("inspector.addToFolder"),

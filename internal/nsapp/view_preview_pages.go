@@ -460,21 +460,28 @@ func renderVariantSortControls(
 		Margin:       8,
 		OnOpenChange: func(v bool, _ base.Reason) { sortMenuOpen.Set(v) },
 		PopupStyle: nsgocore.Style{
-			Width:        nsgocore.Pt(216),
-			Padding:      nsgocore.All(6),
-			CornerRadius: 10,
-			BorderWidth:  1,
-			Gap:          2,
+			Width:           nsgocore.Pt(216),
+			Padding:         nsgocore.All(6),
+			CornerRadius:    10,
+			BorderWidth:     1,
+			Gap:             2,
+			TransformOrigin: appui.PopupOrigin(nsgocore.PlaceBottom, nsgocore.AlignEnd),
 		},
 		PopupStyleFunc: func() nsgocore.Style {
-			if liquidGlassEnabled(cx, host, ws) {
-				return appui.GlassPopoverStyle(cx, 12)
-			}
-			return ui.FinOf(cx).Menu().Over(nsgocore.Style{
-				BorderColor: colors.Border(),
-				Color:       colors.Text(),
-			})
+			t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignEnd)
+			st := overlayPopupStyle(cx, host, ws, 10)
+			st.TransformOrigin = o
+			st.Transition = t
+			return st
 		},
+		StartingStyle: func() nsgocore.Style {
+			_, _, s, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignEnd)
+			return s
+		}(),
+		EndingStyle: func() nsgocore.Style {
+			_, _, _, e := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignEnd)
+			return e
+		}(),
 		Trigger: sortTrigger,
 		Children: []nsgocore.Node{
 			menuRow(keyPrefix+"-sort-manual", tr.T("variants.sortManual"), sortMode == "manual", func() {

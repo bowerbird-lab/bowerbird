@@ -85,7 +85,7 @@ func pluginSettingControls(
 				}
 				opts = append(opts, ui.Option[string]{Value: opt.Value, Label: lbl})
 			}
-			control = appui.Select(appui.SelectSpec[string]{
+			control = appui.StyledSelect(cx, appui.SelectSpec[string]{
 				TestID:      "plugin-setting-" + pluginID + "-" + s.Key,
 				Placeholder: s.Placeholder,
 				Value:       valSig.Get,

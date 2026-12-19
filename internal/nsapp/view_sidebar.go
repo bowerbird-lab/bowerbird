@@ -358,6 +358,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		placement = nsgocore.PlaceRight
 	}
 
+	libTr, libOrigin, libStart, libEnd := overlayPopupMotion(cx, host, ws, placement, nsgocore.AlignStart)
 	return nsgocore.View{
 		Style: wrapStyle,
 		Children: []nsgocore.Node{
@@ -393,21 +394,23 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					}
 				},
 				PopupStyle: nsgocore.Style{
-					Width:        nsgocore.Pt(268),
-					Padding:      nsgocore.All(6),
-					CornerRadius: 12,
-					BorderWidth:  1,
-					Gap:          4,
+					Width:           nsgocore.Pt(268),
+					Padding:         nsgocore.All(6),
+					CornerRadius:    10,
+					BorderWidth:     1,
+					Gap:             4,
+					TransformOrigin: libOrigin,
+					Transition:      libTr,
 				},
 				PopupStyleFunc: func() nsgocore.Style {
-					if liquidGlassEnabled(cx, host, ws) {
-						return appui.GlassPopoverStyle(cx, 14)
-					}
-					return ui.FinOf(cx).Menu().Over(nsgocore.Style{
-						BorderColor: colors.Border(),
-						Color:       colors.Text(),
-					})
+					t, o, _, _ := overlayPopupMotion(cx, host, ws, placement, nsgocore.AlignStart)
+					st := overlayPopupStyle(cx, host, ws, 10)
+					st.TransformOrigin = o
+					st.Transition = t
+					return st
 				},
+				StartingStyle: libStart,
+				EndingStyle:   libEnd,
 				Trigger: triggerFace,
 				Children: []nsgocore.Node{
 					appui.Input(appui.InputSpec{

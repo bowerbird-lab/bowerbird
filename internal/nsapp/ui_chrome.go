@@ -119,6 +119,20 @@ func promptDialog(cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.Prom
 	return appui.PromptDialog(cx, glassFlag(cx, host, ws), spec)
 }
 
+func overlayPopupStyle(cx *nsgocore.Scope, _ *Host, _ *Workspace, radius nsgocore.Points) nsgocore.Style {
+	return appui.OverlayPopupStyle(cx, false, radius)
+}
+
+func overlayPopupMotion(cx *nsgocore.Scope, host *Host, ws *Workspace, placement nsgocore.Placement, align nsgocore.Align) (nsgocore.Transition, nsgocore.ObjectPosition, nsgocore.Style, nsgocore.Style) {
+	var tr nsgocore.Transition
+	var origin nsgocore.ObjectPosition
+	var startSt, endSt nsgocore.Style
+	cx.Untrack(func() {
+		tr, origin, startSt, endSt = appui.PopupMotion(cx, motionModeFunc(host, ws), nil, placement, align)
+	})
+	return tr, origin, startSt, endSt
+}
+
 func appPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.PopoverSpec) ui.Popover {
 	return appui.Popover(cx, glassFlag(cx, host, ws), spec)
 }

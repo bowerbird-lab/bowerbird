@@ -180,7 +180,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "theme-mode",
 					Title: tr.T("settings.appearance.themeTitle"),
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-theme-mode",
 						Value:  themeModeSig.Get,
 						Options: []ui.Option[string]{
@@ -208,7 +208,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					ID:          "variant-display",
 					Title:       tr.T("settings.appearance.variantDisplay"),
 					Description: tr.T("settings.appearance.variantDisplayDescription"),
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-variant-display",
 						Value:  func() string { return host.prefs.Get().VariantDisplayMode },
 						Options: []ui.Option[string]{
@@ -225,7 +225,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					Title:       tr.T("settings.appearance.folderDisplay"),
 					Description: tr.T("settings.appearance.folderDisplayDescription"),
 					Keywords:    []string{"folder", "subfolder", "canvas", "scroll", "strip", "文件夹", "子文件夹", "画布", "滚动"},
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-folder-display",
 						Value:  func() string { return host.prefs.Get().FolderDisplayMode },
 						Options: []ui.Option[string]{
@@ -243,7 +243,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					Title:       tr.T("settings.appearance.folderStyle"),
 					Description: tr.T("settings.appearance.folderStyleDescription"),
 					Keywords:    []string{"folder", "style", "simple", "refined", "animation", "preview", "文件夹", "样式", "简约", "精致", "动画"},
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-folder-style",
 						Value:  func() string { return host.prefs.Get().FolderStyleMode },
 						Options: []ui.Option[string]{
@@ -260,7 +260,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					Title:       tr.T("settings.appearance.uiStyle"),
 					Description: tr.T("settings.appearance.uiStyleDescription"),
 					Keywords:    []string{"ui", "style", "native", "default", "context", "menu", "风格", "样式", "原生", "默认", "控件"},
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-ui-style",
 						Value:  func() string { return host.prefs.Get().UIStyleMode },
 						Options: []ui.Option[string]{
@@ -277,7 +277,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					Title:       tr.T("settings.appearance.motion"),
 					Description: tr.T("settings.appearance.motionDescription"),
 					Keywords:    []string{"motion", "animation", "reduce", "effect", "default", "system", "动态", "动画", "减弱", "开启", "默认", "系统"},
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-motion-mode",
 						Value:  func() string { return host.prefs.Get().MotionMode },
 						Options: []ui.Option[string]{
@@ -293,7 +293,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				ui.SettingsItem{
 					ID:    "language",
 					Title: tr.T("settings.language.title"),
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-language",
 						Value:  langSig.Get,
 						Options: []ui.Option[string]{
@@ -349,7 +349,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 								{
 									ID:    "import-mode",
 									Title: tr.T("settings.importMode.title"),
-									Control: appui.Select(appui.SelectSpec[string]{
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 										TestID: "settings-import-mode",
 										Value:  importModeSig.Get,
 										Options: []ui.Option[string]{
@@ -409,7 +409,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Title:       tr.T("settings.perfProfile.title"),
 									Description: tr.T("settings.perfProfile.description"),
 									Keywords:    []string{"performance", "memory", "cache", "preset", "性能", "内存", "缓存"},
-									Control: appui.Select(appui.SelectSpec[string]{
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 										TestID: "settings-perf-profile",
 										Value:  func() string { return detectPerfProfile(host.prefs.Get()) },
 										Options: []ui.Option[string]{
@@ -470,7 +470,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-idle-thumb-keep",
 									Title:       tr.T("settings.perfIdleThumbKeep.title"),
 									Description: tr.T("settings.perfIdleThumbKeep.description"),
-									Control: appui.Select(appui.SelectSpec[int]{
+									Control: appui.StyledSelect(cx, appui.SelectSpec[int]{
 										TestID: "settings-perf-idle-thumb-keep",
 										Value:  func() int { return host.prefs.Get().PerfIdleThumbKeep },
 										Options: []ui.Option[int]{
@@ -491,7 +491,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-thumb-cache-mb",
 									Title:       tr.T("settings.perfThumbCacheLimit.title"),
 									Description: tr.T("settings.perfThumbCacheLimit.description"),
-									Control: appui.Select(appui.SelectSpec[int]{
+									Control: appui.StyledSelect(cx, appui.SelectSpec[int]{
 										TestID: "settings-perf-thumb-cache-mb",
 										Value:  func() int { return host.prefs.Get().PerfThumbCacheMB },
 										Options: []ui.Option[int]{
@@ -523,7 +523,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-memory-limit-mb",
 									Title:       tr.T("settings.perfMemoryLimit.title"),
 									Description: tr.T("settings.perfMemoryLimit.description"),
-									Control: appui.Select(appui.SelectSpec[int]{
+									Control: appui.StyledSelect(cx, appui.SelectSpec[int]{
 										TestID: "settings-perf-memory-limit-mb",
 										Value:  func() int { return host.prefs.Get().PerfMemoryLimitMB },
 										Options: []ui.Option[int]{
@@ -899,7 +899,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 								Width:       260,
 								FlexShrink:  nsgocore.Shrink(1),
 							}),
-							appui.Select(appui.SelectSpec[string]{
+							appui.StyledSelect(cx, appui.SelectSpec[string]{
 								TestID: "logs-level",
 								Value:  levelSig.Get,
 								Options: []ui.Option[string]{

@@ -213,7 +213,7 @@ func buildThemesSettingsCategory(
 						Title:    tr.T("settings.themes.light"),
 						Keywords: []string{"theme", "light", "palette", "主题", "浅色"},
 						Control: nsgocore.Dynamic(func(_ *nsgocore.Scope) nsgocore.Node {
-							return appui.Select(appui.SelectSpec[string]{
+							return appui.StyledSelect(cx, appui.SelectSpec[string]{
 								TestID:  "settings-light-theme",
 								Options: lightOpts(),
 								Value:   func() string { return host.prefs.Get().LightTheme },
@@ -228,7 +228,7 @@ func buildThemesSettingsCategory(
 						Title:    tr.T("settings.themes.dark"),
 						Keywords: []string{"theme", "dark", "palette", "主题", "深色"},
 						Control: nsgocore.Dynamic(func(_ *nsgocore.Scope) nsgocore.Node {
-							return appui.Select(appui.SelectSpec[string]{
+							return appui.StyledSelect(cx, appui.SelectSpec[string]{
 								TestID:  "settings-dark-theme",
 								Options: darkOpts(),
 								Value:   func() string { return host.prefs.Get().DarkTheme },
@@ -345,7 +345,7 @@ func renderThemeEditor(
 	editable := !isBuiltin
 
 	headerActions := []nsgocore.Node{
-		appui.Select(appui.SelectSpec[string]{
+		appui.StyledSelect(cx, appui.SelectSpec[string]{
 			TestID:  "settings-theme-edit-select",
 			Options: opts,
 			Value:   state.editID.Get,
@@ -921,13 +921,16 @@ func renderThemeColorSwatch(
 
 	var swatchControl nsgocore.Node
 	if editable {
-		popStyle := appui.GlassPopoverStyle(cx, 14)
+		popStyle := overlayPopupStyle(cx, host, nil, 10)
 		if host != nil && host.UIStyle() == appui.UIStyleNative {
 			popStyle = nsgocore.Style{}
 		}
+		themeTr, themeOrigin, themeStart, themeEnd := overlayPopupMotion(cx, host, nil, nsgocore.PlaceBottom, nsgocore.AlignStart)
+		popStyle.TransformOrigin = themeOrigin
+		popStyle.Transition = themeTr
 		swatchControl = base.Popover{
-			TestID: "theme-color-popover-" + key,
-			Open:   func() bool { return state.activePicker.Get() == key },
+			TestID:        "theme-color-popover-" + key,
+			Open:          func() bool { return state.activePicker.Get() == key },
 			OnOpenChange: func(open bool, _ base.Reason) {
 				if open {
 					state.activePicker.Set(key)
@@ -935,7 +938,9 @@ func renderThemeColorSwatch(
 					state.activePicker.Set("")
 				}
 			},
-			PopupStyle: popStyle,
+			PopupStyle:    popStyle,
+			StartingStyle: themeStart,
+			EndingStyle:   themeEnd,
 			Trigger: base.Button{
 				TestID: "theme-color-swatch-" + key,
 				Label:  label,

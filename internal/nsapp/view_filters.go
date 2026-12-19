@@ -10,11 +10,71 @@ import (
 	"bowerbird/pkg/applogic"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
+	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
+
+var eyedropperSVG, _ = nsgocore.ParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 22l1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4z"/></svg>`))
+
+func eyedropperIcon() *nsgocore.SVG {
+	return eyedropperSVG
+}
+
+func dedupeFilterColors(primary, presets []string) []string {
+	type rgb struct{ r, g, b int }
+	toRGB := func(c nsgocore.Color) rgb {
+		return rgb{int((c >> 24) & 0xff), int((c >> 16) & 0xff), int((c >> 8) & 0xff)}
+	}
+	closeColor := func(a, b rgb) bool {
+		dr := a.r - b.r
+		if dr < 0 {
+			dr = -dr
+		}
+		dg := a.g - b.g
+		if dg < 0 {
+			dg = -dg
+		}
+		db := a.b - b.b
+		if db < 0 {
+			db = -db
+		}
+		return dr+dg+db < 36
+	}
+	var out []string
+	var kept []rgb
+	add := func(raw string) {
+		hex := strings.ToUpper(strings.TrimSpace(raw))
+		if hex == "" {
+			return
+		}
+		parsed, err := sharedtheme.ParseColor(hex)
+		if err != nil {
+			return
+		}
+		cur := toRGB(parsed)
+		for _, prev := range kept {
+			if closeColor(cur, prev) {
+				return
+			}
+		}
+		kept = append(kept, cur)
+		out = append(out, hex)
+	}
+	for _, c := range presets {
+		add(c)
+	}
+	for _, c := range primary {
+		add(c)
+	}
+	return out
+}
+
+func formatRGBHex(c nsgocore.Color) string {
+	return fmt.Sprintf("#%02X%02X%02X", (c>>24)&0xff, (c>>16)&0xff, (c>>8)&0xff)
+}
 
 func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	colorOpen := nsgocore.NewSignal(cx, false)
@@ -41,7 +101,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 				children := make([]nsgocore.Node, 0, 12)
 
-				children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
+				children = append(children, appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 					TestID: "filter-sort",
 					Label:  tr.T("header.newest"),
 					Value:  func() string { return curSort },
@@ -70,7 +130,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 					switch crit {
 					case applogic.FilterType:
 						curVal := firstOrEmpty(curFilters.Types)
-						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
+						children = append(children, appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 							TestID:      "filter-type",
 							Label:       tr.T("filters.type"),
 							Placeholder: tr.T("filters.type"),
@@ -102,7 +162,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 						for _, fOpt := range folderIdx.Options {
 							opts = append(opts, ui.Option[string]{Value: fOpt.ID, Label: fOpt.Name})
 						}
-						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
+						children = append(children, appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 							TestID:            "filter-folder",
 							Label:             tr.T("filters.folder"),
 							Placeholder:       tr.T("filters.folder"),
@@ -121,7 +181,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 					case applogic.FilterOrientation:
 						curVal := firstOrEmpty(curFilters.Orientations)
-						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
+						children = append(children, appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 							TestID:      "filter-orientation",
 							Label:       tr.T("filters.orientation"),
 							Placeholder: tr.T("filters.orientation"),
@@ -141,7 +201,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 					case applogic.FilterSize:
 						curVal := firstOrEmpty(curFilters.Sizes)
-						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
+						children = append(children, appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 							TestID:      "filter-size",
 							Label:       tr.T("filters.size"),
 							Placeholder: tr.T("filters.size"),
@@ -161,7 +221,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 					case applogic.FilterURL:
 						curVal := presenceValue(curFilters, "url")
-						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
+						children = append(children, appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 							TestID:      "filter-url",
 							Label:       tr.T("filters.url"),
 							Placeholder: tr.T("filters.url"),
@@ -180,7 +240,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 					case applogic.FilterNotes:
 						curVal := presenceValue(curFilters, "note")
-						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
+						children = append(children, appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 							TestID:      "filter-notes",
 							Label:       tr.T("filters.notes"),
 							Placeholder: tr.T("filters.notes"),
@@ -204,7 +264,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 						} else if len(curFilters.Ratings) > 0 {
 							curVal = fmt.Sprintf("%d", curFilters.Ratings[0])
 						}
-						children = append(children, appui.FilterSelect(appui.SelectSpec[string]{
+						children = append(children, appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 							TestID:      "filter-rating",
 							Label:       tr.T("filters.rating"),
 							Placeholder: tr.T("filters.rating"),
@@ -370,6 +430,8 @@ func renderManageFiltersPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 
 func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace, open *nsgocore.Signal[bool]) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
+	pickerOpen := nsgocore.NewSignal(cx, false)
+	hexDraft := nsgocore.NewSignal(cx, firstOrEmpty(ws.filters.Get().Colors))
 	filterButtonSlot := langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 		curFilters := ws.filters.Get()
 		curSort := ws.sortOrder.Get()
@@ -378,25 +440,13 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 		_ = ws.folders.Get()
 		st := ws.stats.Get()
 		count := activeFilterCount(curFilters)
+		selectedColor := firstOrEmpty(curFilters.Colors)
 
-		swatches := make([]string, 0, len(applogic.PresetFilterColors)+8)
-		seen := make(map[string]bool)
+		var topColors []string
 		if st != nil {
-			for _, c := range st.TopColors {
-				up := strings.ToUpper(strings.TrimSpace(c))
-				if up != "" && !seen[up] {
-					seen[up] = true
-					swatches = append(swatches, c)
-				}
-			}
+			topColors = st.TopColors
 		}
-		for _, c := range applogic.PresetFilterColors {
-			up := strings.ToUpper(c)
-			if !seen[up] {
-				seen[up] = true
-				swatches = append(swatches, c)
-			}
-		}
+		swatches := dedupeFilterColors(topColors, applogic.PresetFilterColors)
 
 		folderOpts := make([]ui.Option[string], 0, len(folderIdx.Options)+2)
 		folderOpts = append(folderOpts,
@@ -414,9 +464,238 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 			ratingVal = fmt.Sprintf("%d", curFilters.Ratings[0])
 		}
 
+		fullSelectStyle := nsgocore.Style{Width: nsgocore.Pct(100)}
+
+		applyCustomHex := func(raw string) {
+			trimmed := strings.TrimSpace(raw)
+			if trimmed == "" {
+				hexDraft.Set("")
+				ws.SetFilters(func(f *applogic.Filters) {
+					f.SetSingleValue(applogic.FilterColor, "")
+				})
+				return
+			}
+			if !strings.HasPrefix(trimmed, "#") {
+				trimmed = "#" + trimmed
+			}
+			parsed, err := sharedtheme.ParseColor(trimmed)
+			if err != nil {
+				return
+			}
+			normalized := formatRGBHex(parsed)
+			hexDraft.Set(normalized)
+			ws.SetFilters(func(f *applogic.Filters) {
+				f.SetSingleValue(applogic.FilterColor, normalized)
+			})
+		}
+
+		currentColorValue := func() nsgocore.Color {
+			if c, err := sharedtheme.ParseColor(strings.TrimSpace(selectedColor)); err == nil {
+				return c
+			}
+			return colors.Accent()
+		}
+
+		pickerTr, pickerOrigin, pickerStart, pickerEnd := overlayPopupMotion(cx, host, ws, nsgocore.PlaceLeft, nsgocore.AlignStart)
+		customColorRow := nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:  nsgocore.Row,
+				AlignItems: nsgocore.AlignCenter,
+				Gap:        6,
+				Margin:     nsgocore.Edges{Top: 2},
+			},
+			Children: []nsgocore.Node{
+				base.Popover{
+					TestID:       "filter-color-picker",
+					Open:         pickerOpen.Get,
+					Placement:    nsgocore.PlaceLeft,
+					Align:        nsgocore.AlignStart,
+					Offset:       6,
+					Margin:       8,
+					OnOpenChange: func(v bool, _ base.Reason) { pickerOpen.Set(v) },
+					Style: nsgocore.Style{
+						Width:          nsgocore.Pt(28),
+						Height:         nsgocore.Pt(28),
+						CornerRadius:   8,
+						BorderWidth:    1,
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifyCenter,
+						FlexShrink:     nsgocore.NoShrink,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Background:  colors.Inset(),
+							BorderColor: colors.Border(),
+							Hover:       &nsgocore.Style{Background: colors.Hover()},
+						}
+					},
+					PopupStyle: nsgocore.Style{
+						Padding:         nsgocore.All(10),
+						CornerRadius:    10,
+						BorderWidth:     1,
+						TransformOrigin: pickerOrigin,
+						Transition:      pickerTr,
+					},
+					PopupStyleFunc: func() nsgocore.Style {
+						t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceLeft, nsgocore.AlignStart)
+						st := overlayPopupStyle(cx, host, ws, 10)
+						st.TransformOrigin = o
+						st.Transition = t
+						return st
+					},
+					StartingStyle: pickerStart,
+					EndingStyle:   pickerEnd,
+					Trigger: nsgocore.View{
+						TestID: "filter-color-picker-btn",
+						Label:  tr.T("filters.color"),
+						Style:  nsgocore.Style{Width: nsgocore.Pt(28), Height: nsgocore.Pt(28), AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifyCenter},
+						Children: []nsgocore.Node{
+							nsgocore.View{
+								Style: nsgocore.Style{Width: nsgocore.Pt(14), Height: nsgocore.Pt(14), CornerRadius: 7, BorderWidth: 1},
+								StyleFunc: func() nsgocore.Style {
+									if selectedColor != "" {
+										if p, err := sharedtheme.ParseColor(selectedColor); err == nil {
+											return nsgocore.Style{Background: p, BorderColor: colors.Border()}
+										}
+									}
+									return nsgocore.Style{Background: nsgocore.Transparent, BorderColor: nsgocore.Transparent}
+								},
+								Children: func() []nsgocore.Node {
+									if selectedColor == "" {
+										return []nsgocore.Node{ui.Icon(icons.Palette, 13, colors.Muted)}
+									}
+									return nil
+								}(),
+							},
+						},
+					},
+					Children: []nsgocore.Node{
+						ui.ColorPicker{
+							Value:   currentColorValue,
+							NoAlpha: true,
+							OnChange: func(c nsgocore.Color, _ string) {
+								normalized := formatRGBHex(c)
+								hexDraft.Set(normalized)
+								ws.SetFilters(func(f *applogic.Filters) {
+									f.SetSingleValue(applogic.FilterColor, normalized)
+								})
+							},
+						},
+					},
+				},
+				nsgocore.View{
+					Style: nsgocore.Style{
+						FlexGrow:     1,
+						MinWidth:     nsgocore.Pt(0),
+						Direction:    nsgocore.Row,
+						AlignItems:   nsgocore.AlignCenter,
+						Height:       nsgocore.Pt(28),
+						CornerRadius: 8,
+						BorderWidth:  1,
+						Padding:      nsgocore.Edges{Left: 8, Right: 4},
+						Gap:          6,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Background:  colors.Background(),
+							BorderColor: colors.Border(),
+						}
+					},
+					Children: []nsgocore.Node{
+						nsgocore.View{
+							Style: nsgocore.Style{
+								Width:        nsgocore.Pt(12),
+								Height:       nsgocore.Pt(12),
+								CornerRadius: 6,
+								BorderWidth:  1,
+								FlexShrink:   nsgocore.NoShrink,
+							},
+							StyleFunc: func() nsgocore.Style {
+								raw := strings.TrimSpace(hexDraft.Get())
+								if raw == "" {
+									raw = selectedColor
+								}
+								if raw != "" && !strings.HasPrefix(raw, "#") {
+									raw = "#" + raw
+								}
+								if p, err := sharedtheme.ParseColor(raw); err == nil {
+									return nsgocore.Style{Background: p, BorderColor: colors.Border()}
+								}
+								return nsgocore.Style{Background: nsgocore.Transparent, BorderColor: colors.Border()}
+							},
+						},
+						nsgocore.View{
+							Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+							Children: []nsgocore.Node{
+								base.Input{
+									TestID:      "filter-color-hex",
+									Placeholder: "#RRGGBB",
+									Value:       hexDraft.Get,
+									OnChange:    hexDraft.Set,
+									OnSubmit:    applyCustomHex,
+									Style: nsgocore.Style{
+										Width:       nsgocore.Pct(100),
+										Height:      nsgocore.Pt(24),
+										BorderWidth: 0,
+										Background:  nsgocore.Transparent,
+										Padding:     nsgocore.All(0),
+										FontSize:    11.5,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{
+											Color:            colors.Text(),
+											Background:       nsgocore.Transparent,
+											BorderColor:      nsgocore.Transparent,
+											PlaceholderColor: colors.Faint(),
+										}
+									},
+								},
+							},
+						},
+						nsgocore.Show{
+							When: func() bool { return strings.TrimSpace(selectedColor) != "" || strings.TrimSpace(hexDraft.Get()) != "" },
+							Then: func(*nsgocore.Scope) nsgocore.Node {
+								return appui.GhostIconButton("filter-color-clear", icons.X, tr.T("filters.allColors"), 20, func() {
+									applyCustomHex("")
+								})
+							},
+						},
+					},
+				},
+				base.ColorEyeDropper{
+					TestID: "filter-color-eyedropper",
+					Label:  tr.T("filters.color"),
+					OnPick: func(c nsgocore.Color) {
+						normalized := formatRGBHex(c)
+						hexDraft.Set(normalized)
+						ws.SetFilters(func(f *applogic.Filters) {
+							f.SetSingleValue(applogic.FilterColor, normalized)
+						})
+					},
+					Style: nsgocore.Style{
+						Width:          nsgocore.Pt(28),
+						Height:         nsgocore.Pt(28),
+						CornerRadius:   8,
+						BorderWidth:    1,
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifyCenter,
+						FlexShrink:     nsgocore.NoShrink,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Background:  colors.Background(),
+							BorderColor: colors.Border(),
+							Hover:       &nsgocore.Style{Background: colors.Hover()},
+						}
+					},
+					Children: []nsgocore.Node{ui.Icon(eyedropperIcon, 13, colors.Muted)},
+				},
+			},
+		}
+
 		fieldRow := func(label string, control nsgocore.Node) nsgocore.Node {
 			return nsgocore.View{
-				Style: nsgocore.Style{Gap: 4},
+				Style: nsgocore.Style{Width: nsgocore.Pct(100), Gap: 4},
 				Children: []nsgocore.Node{
 					ui.Text(label, 11, ui.Medium, colors.Muted),
 					control,
@@ -425,9 +704,11 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 		}
 
 		popChildren := make([]nsgocore.Node, 0, 12)
-		popChildren = append(popChildren, fieldRow(tr.T("header.newest"), appui.FilterSelect(appui.SelectSpec[string]{
+		popChildren = append(popChildren, fieldRow(tr.T("header.newest"), appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 			TestID: "filter-sort",
 			Label:  tr.T("header.newest"),
+			Style:      fullSelectStyle,
+			MotionMode: ws.MotionMode,
 			Value:  func() string { return curSort },
 			Options: []ui.Option[string]{
 				{Value: "desc", Label: tr.T("header.newest")},
@@ -450,10 +731,12 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 		}
 
 		popChildren = append(popChildren,
-			fieldRow(tr.T("filters.type"), appui.FilterSelect(appui.SelectSpec[string]{
+			fieldRow(tr.T("filters.type"), appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 				TestID:      "filter-type",
 				Label:       tr.T("filters.type"),
 				Placeholder: tr.T("filters.allTypes"),
+				Style:       fullSelectStyle,
+				MotionMode:  ws.MotionMode,
 				Value:       func() string { return firstOrEmpty(curFilters.Types) },
 				Options: []ui.Option[string]{
 					{Value: "", Label: tr.T("filters.allTypes")},
@@ -472,14 +755,22 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					appui.ColorSwatchBar(cx, swatches, func() string {
 						return firstOrEmpty(ws.filters.Get().Colors)
 					}, func(hex string) {
+						if strings.EqualFold(firstOrEmpty(ws.filters.Get().Colors), hex) {
+							hexDraft.Set("")
+						} else {
+							hexDraft.Set(strings.ToUpper(strings.TrimSpace(hex)))
+						}
 						ws.ToggleColorFilter(hex)
 					}, "filter-color-swatches"),
+					customColorRow,
 				},
 			}),
-			fieldRow(tr.T("filters.folder"), appui.FilterSelect(appui.SelectSpec[string]{
+			fieldRow(tr.T("filters.folder"), appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 				TestID:            "filter-folder",
 				Label:             tr.T("filters.folder"),
 				Placeholder:       tr.T("filters.allFolders"),
+				Style:             fullSelectStyle,
+				MotionMode:        ws.MotionMode,
 				Searchable:        len(folderOpts) > 8,
 				SearchPlaceholder: tr.T("contextMenu.searchFolderPlaceholder"),
 				Empty:             tr.T("contextMenu.noResults"),
@@ -495,10 +786,12 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					nsgocore.View{
 						Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
 						Children: []nsgocore.Node{
-							fieldRow(tr.T("filters.orientation"), appui.FilterSelect(appui.SelectSpec[string]{
+							fieldRow(tr.T("filters.orientation"), appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 								TestID:      "filter-orientation",
 								Label:       tr.T("filters.orientation"),
 								Placeholder: tr.T("filters.allOrientations"),
+								Style:       fullSelectStyle,
+				MotionMode:  ws.MotionMode,
 								Value:       func() string { return firstOrEmpty(curFilters.Orientations) },
 								Options: []ui.Option[string]{
 									{Value: "", Label: tr.T("filters.allOrientations")},
@@ -515,10 +808,12 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					nsgocore.View{
 						Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
 						Children: []nsgocore.Node{
-							fieldRow(tr.T("filters.size"), appui.FilterSelect(appui.SelectSpec[string]{
+							fieldRow(tr.T("filters.size"), appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 								TestID:      "filter-size",
 								Label:       tr.T("filters.size"),
 								Placeholder: tr.T("filters.sizeAll"),
+								Style:       fullSelectStyle,
+				MotionMode:  ws.MotionMode,
 								Value:       func() string { return firstOrEmpty(curFilters.Sizes) },
 								Options: []ui.Option[string]{
 									{Value: "", Label: tr.T("filters.sizeAll")},
@@ -534,10 +829,12 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					},
 				},
 			},
-			fieldRow(tr.T("filters.rating"), appui.FilterSelect(appui.SelectSpec[string]{
+			fieldRow(tr.T("filters.rating"), appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 				TestID:      "filter-rating",
 				Label:       tr.T("filters.rating"),
 				Placeholder: tr.T("filters.ratingAll"),
+				Style:       fullSelectStyle,
+				MotionMode:  ws.MotionMode,
 				Value:       func() string { return ratingVal },
 				Options: []ui.Option[string]{
 					{Value: "", Label: tr.T("filters.ratingAll")},
@@ -567,10 +864,12 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					nsgocore.View{
 						Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
 						Children: []nsgocore.Node{
-							fieldRow(tr.T("filters.url"), appui.FilterSelect(appui.SelectSpec[string]{
+							fieldRow(tr.T("filters.url"), appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 								TestID:      "filter-url",
 								Label:       tr.T("filters.url"),
 								Placeholder: tr.T("filters.urlAll"),
+								Style:       fullSelectStyle,
+				MotionMode:  ws.MotionMode,
 								Value:       func() string { return presenceValue(curFilters, "url") },
 								Options: []ui.Option[string]{
 									{Value: "", Label: tr.T("filters.urlAll")},
@@ -586,10 +885,12 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					nsgocore.View{
 						Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
 						Children: []nsgocore.Node{
-							fieldRow(tr.T("filters.notes"), appui.FilterSelect(appui.SelectSpec[string]{
+							fieldRow(tr.T("filters.notes"), appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
 								TestID:      "filter-notes",
 								Label:       tr.T("filters.notes"),
 								Placeholder: tr.T("filters.notesAll"),
+								Style:       fullSelectStyle,
+				MotionMode:  ws.MotionMode,
 								Value:       func() string { return presenceValue(curFilters, "note") },
 								Options: []ui.Option[string]{
 									{Value: "", Label: tr.T("filters.notesAll")},
@@ -624,6 +925,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 								Icon:      icons.X,
 								FullWidth: true,
 								OnPress: func() {
+									hexDraft.Set("")
 									open.Set(false)
 									ws.ClearFilters()
 								},
@@ -635,13 +937,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 		)
 
 		triggerChildren := []nsgocore.Node{
-			ui.Icon(icons.SlidersHorizontal, 13, func() nsgocore.Color {
-				if count > 0 || open.Get() {
-					return colors.Text()
-				}
-				return colors.Muted()
-			}),
-			ui.Text(tr.T("header.filters"), 12, ui.Medium, func() nsgocore.Color {
+			ui.Icon(icons.SlidersHorizontal, 14, func() nsgocore.Color {
 				if count > 0 || open.Get() {
 					return colors.Text()
 				}
@@ -665,23 +961,30 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 			})
 		}
 
+		triggerPad := nsgocore.Edges{}
+		if count > 0 {
+			triggerPad = nsgocore.Symmetric(0, 8)
+		}
+
+		filterTr, filterOrigin, filterStart, filterEnd := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignEnd)
 		filterBtn := base.Popover{
 			TestID:       "filter-manage",
 			Open:         open.Get,
 			Placement:    nsgocore.PlaceBottom,
 			Align:        nsgocore.AlignEnd,
-			Offset:       4,
+			Offset:       6,
 			Margin:       8,
 			OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
 			Style: nsgocore.Style{
-				Height:         nsgocore.Pt(28),
-				Padding:        nsgocore.Symmetric(0, 10),
+				MinWidth:       nsgocore.Pt(30),
+				Height:         nsgocore.Pt(30),
+				Padding:        triggerPad,
 				CornerRadius:   8,
 				BorderWidth:    1,
 				Direction:      nsgocore.Row,
 				AlignItems:     nsgocore.AlignCenter,
 				JustifyContent: nsgocore.JustifyCenter,
-				Gap:            6,
+				Gap:            5,
 				FlexShrink:     nsgocore.NoShrink,
 			},
 			StyleFunc: func() nsgocore.Style {
@@ -698,24 +1001,27 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 				}
 			},
 			PopupStyle: nsgocore.Style{
-				Width:        nsgocore.Pt(280),
-				Padding:      nsgocore.All(12),
-				CornerRadius: 10,
-				BorderWidth:  1,
-				Gap:          10,
+				Width:           nsgocore.Pt(292),
+				Padding:         nsgocore.All(12),
+				CornerRadius:    10,
+				BorderWidth:     1,
+				Gap:             10,
+				TransformOrigin: filterOrigin,
+				Transition:      filterTr,
 			},
 			PopupStyleFunc: func() nsgocore.Style {
-				if liquidGlassEnabled(cx, host, ws) {
-					return appui.GlassPopoverStyle(cx, 12)
-				}
-				return ui.FinOf(cx).Menu().Over(nsgocore.Style{
-					BorderColor: colors.Border(),
-					Color:       colors.Text(),
-				})
+				t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignEnd)
+				st := overlayPopupStyle(cx, host, ws, 10)
+				st.TransformOrigin = o
+				st.Transition = t
+				return st
 			},
+			StartingStyle: filterStart,
+			EndingStyle:   filterEnd,
 			Trigger: nsgocore.View{
 				TestID:   "filter-manage-btn",
-				Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+				Label:    tr.T("header.filters"),
+				Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifyCenter, Gap: 5},
 				Children: triggerChildren,
 			},
 			Children: popChildren,

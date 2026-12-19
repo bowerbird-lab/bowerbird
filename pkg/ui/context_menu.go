@@ -18,17 +18,19 @@ const (
 
 var (
 	contextMenuPopTransition = nsgocore.Transition{
-		Duration:   150 * time.Millisecond,
-		Easing:     nsgocore.EaseOut,
+		Duration:   180 * time.Millisecond,
+		Easing:     nsgocore.Curve{X1: 0.16, Y1: 1, X2: 0.3, Y2: 1},
 		Properties: nsgocore.TransitionOpacity | nsgocore.TransitionTransform,
 	}
 	contextMenuStartingStyle = nsgocore.Style{
-		Opacity:   nsgocore.Alpha(0),
-		Transform: nsgocore.Transform{Scale: 0.95, TranslateY: -4},
+		Opacity:         nsgocore.Alpha(0),
+		TransformOrigin: PopupOrigin(nsgocore.PlaceBottom, nsgocore.AlignStart),
+		Transform:       nsgocore.Transform{Scale: 0.90, TranslateY: -6},
 	}
 	contextMenuEndingStyle = nsgocore.Style{
-		Opacity:   nsgocore.Alpha(0),
-		Transform: nsgocore.Transform{Scale: 0.97},
+		Opacity:         nsgocore.Alpha(0),
+		TransformOrigin: PopupOrigin(nsgocore.PlaceBottom, nsgocore.AlignStart),
+		Transform:       nsgocore.Transform{Scale: 0.94, TranslateY: -3},
 	}
 )
 
@@ -213,16 +215,12 @@ func contextMenuSurfaceStyleWithMotion(cx *nsgocore.Scope, sheet bool, glass fun
 		}
 	}
 	return func() nsgocore.Style {
-		colors := nsui.ColorsOf(cx)
-		baseStyle := nsui.FinOf(cx).Menu().Over(nsgocore.Style{
-			Padding:      nsgocore.All(4),
-			MinWidth:     nsgocore.Pt(180),
-			CornerRadius: nsui.RadiusControl + 2,
-			BorderWidth:  1,
-			Color:        colors.Text(),
+		baseStyle := OverlayMenuStyle(cx, 10).Merge(nsgocore.Style{
+			Padding:  nsgocore.All(4),
+			MinWidth: nsgocore.Pt(180),
 		})
 		if glass != nil && glass() {
-			baseStyle = baseStyle.Merge(GlassPopoverStyle(cx, nsui.RadiusControl+2))
+			baseStyle = baseStyle.Merge(GlassPopoverStyle(cx, 10))
 		}
 		if !ResolveReducedMotion(cx, motion, reducedMotion) {
 			baseStyle.Transition = contextMenuPopTransition

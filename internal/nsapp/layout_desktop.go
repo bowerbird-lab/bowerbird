@@ -225,6 +225,7 @@ func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, 
 		}
 	})
 
+	layoutTr, layoutOrigin, layoutStart, layoutEnd := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignEnd)
 	return base.Popover{
 		TestID:       "header-layout-btn",
 		Open:         open.Get,
@@ -253,21 +254,23 @@ func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, 
 			}
 		},
 		PopupStyle: nsgocore.Style{
-			Width:        nsgocore.Pt(180),
-			Padding:      nsgocore.All(6),
-			CornerRadius: 10,
-			BorderWidth:  1,
-			Gap:          2,
+			Width:           nsgocore.Pt(180),
+			Padding:         nsgocore.All(6),
+			CornerRadius:    10,
+			BorderWidth:     1,
+			Gap:             2,
+			TransformOrigin: layoutOrigin,
+			Transition:      layoutTr,
 		},
 		PopupStyleFunc: func() nsgocore.Style {
-			if liquidGlassEnabled(cx, host, ws) {
-				return appui.GlassPopoverStyle(cx, 12)
-			}
-			return ui.FinOf(cx).Menu().Over(nsgocore.Style{
-				BorderColor: colors.Border(),
-				Color:       colors.Text(),
-			})
+			t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignEnd)
+			st := overlayPopupStyle(cx, host, ws, 10)
+			st.TransformOrigin = o
+			st.Transition = t
+			return st
 		},
+		StartingStyle: layoutStart,
+		EndingStyle:   layoutEnd,
 		Trigger: trigger,
 		Children: []nsgocore.Node{
 			modeRow("justified", tr.T("contextMenu.layoutJustified")),
