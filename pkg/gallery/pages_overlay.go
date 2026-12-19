@@ -102,6 +102,7 @@ func renderPagesOverlay(
 	activePagesID *nsgocore.Signal[string],
 	pagesExpanded *nsgocore.Signal[bool],
 	closePagesOverlay func(),
+	focusGallery func(),
 	visibleSlots func() []visibleSlotItem,
 	canvasW float64,
 	padX float32,
@@ -172,7 +173,8 @@ func renderPagesOverlay(
 	children := make([]nsgocore.Node, 0, len(childPages)+2)
 
 	children = append(children, nsgocore.View{
-		TestID: "gallery-pages-backdrop",
+		TestID:  "gallery-pages-backdrop",
+		NoFocus: true,
 		StyleFunc: func() nsgocore.Style {
 			st := nsgocore.Style{
 				Position:   nsgocore.Absolute,
@@ -197,6 +199,9 @@ func renderPagesOverlay(
 			return st
 		},
 		OnPress: func(nsgocore.PressEvent) {
+			if focusGallery != nil {
+				focusGallery()
+			}
 			if closePagesOverlay != nil {
 				closePagesOverlay()
 			}
@@ -205,12 +210,12 @@ func renderPagesOverlay(
 
 	for i, page := range childPages {
 		children = append(children, renderFanPageCard(
-			cx, spec, page, i, coverSlot, placements[i], pagesExpanded.Get, transitionsEnabled,
+			cx, spec, page, i, coverSlot, placements[i], pagesExpanded.Get, transitionsEnabled, focusGallery,
 		))
 	}
 
 	if coverItem != nil && !coverSlot.listMode {
-		children = append(children, renderOverlayCoverCard(cx, spec, *coverItem, coverSlot, closePagesOverlay, transitionsEnabled))
+		children = append(children, renderOverlayCoverCard(cx, spec, *coverItem, coverSlot, closePagesOverlay, focusGallery, transitionsEnabled))
 	}
 
 	return nsgocore.View{
@@ -232,6 +237,7 @@ func renderOverlayCoverCard(
 	cover Item,
 	slot visibleSlotItem,
 	closePagesOverlay func(),
+	focusGallery func(),
 	transitionsEnabled bool,
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
@@ -251,8 +257,9 @@ func renderOverlayCoverCard(
 	}
 	topLeft := cover.MediaKind != "video" && cover.MediaKind != "audio"
 	return nsgocore.View{
-		TestID: "gallery-pages-cover-" + cover.ID,
-		Label:  cover.Name,
+		TestID:  "gallery-pages-cover-" + cover.ID,
+		Label:   cover.Name,
+		NoFocus: true,
 		StyleFunc: func() nsgocore.Style {
 			bg := colors.Surface()
 			if cover.ImagePath == "" {
@@ -270,6 +277,9 @@ func renderOverlayCoverCard(
 			}
 		},
 		OnPress: func(ev nsgocore.PressEvent) {
+			if focusGallery != nil {
+				focusGallery()
+			}
 			isRange := ev.Modifiers.Shift
 			additive := ev.Modifiers.Control || ev.Modifiers.Platform
 			if spec.SelectItem != nil {
@@ -310,6 +320,7 @@ func renderFanPageCard(
 	pos fanPagePlacement,
 	isExpanded func() bool,
 	transitionsEnabled bool,
+	focusGallery func(),
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	pageID := page.ID
@@ -330,8 +341,9 @@ func renderFanPageCard(
 	dur := time.Duration(190+min(index, 5)*22) * time.Millisecond
 
 	return nsgocore.View{
-		TestID: "gallery-item-" + pageID,
-		Label:  page.Name,
+		TestID:  "gallery-item-" + pageID,
+		Label:   page.Name,
+		NoFocus: true,
 		Style: nsgocore.Style{
 			Position:     nsgocore.Absolute,
 			Left:         nsgocore.Pt(nsgocore.Points(pos.x)),
@@ -376,6 +388,9 @@ func renderFanPageCard(
 			return st
 		},
 		OnPress: func(ev nsgocore.PressEvent) {
+			if focusGallery != nil {
+				focusGallery()
+			}
 			isRange := ev.Modifiers.Shift
 			additive := ev.Modifiers.Control || ev.Modifiers.Platform
 			if spec.SelectItem != nil {

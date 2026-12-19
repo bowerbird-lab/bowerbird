@@ -135,6 +135,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	type marqueeBoxRect struct {
 		X, Y, Width, Height nsgocore.Points
 	}
+	containerRef := &nsgocore.Ref{}
+	focusGallery := func() {
+		containerRef.Focus()
+	}
 	scrollRef := &nsgocore.Ref{}
 	activePagesID := nsgocore.NewSignal(cx, "")
 	pagesExpanded := nsgocore.NewSignal(cx, false)
@@ -656,7 +660,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 								visibleSlotsMemo.Get,
 								func(s visibleSlotItem) string { return s.id },
 								func(cx *nsgocore.Scope, slotFn func() visibleSlotItem, _ func() int) nsgocore.Node {
-									return renderVirtualSlot(cx, &spec, slotFn, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay)
+									return renderVirtualSlot(cx, &spec, slotFn, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery)
 								},
 							),
 							nsgocore.Show{
@@ -664,7 +668,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 								Then: func(cx *nsgocore.Scope) nsgocore.Node {
 									return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 										ps := planMemo.Get()
-										return renderPagesOverlay(cx, &spec, activePagesID, pagesExpanded, closePagesOverlay, visibleSlotsMemo.Get, float64(ps.cw), ps.padX)
+										return renderPagesOverlay(cx, &spec, activePagesID, pagesExpanded, closePagesOverlay, focusGallery, visibleSlotsMemo.Get, float64(ps.cw), ps.padX)
 									})
 								},
 							},
@@ -795,8 +799,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	)
 
 	return nsgocore.View{
-		TestID: "gallery-container",
-		Style:  ui.FillRest,
+		TestID:    "gallery-container",
+		Ref:       containerRef,
+		Focusable: func() bool { return true },
+		Style:     ui.FillRest,
 		OnLayout: func(b nsgocore.Bounds) {
 			containerH = float64(b.Size.Height)
 			if vpH := currentViewportH(); math.Abs(viewportHSig.Get()-vpH) >= 1 {
@@ -923,11 +929,15 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			}
 		},
 		OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
-			if ev.Button != nsgocore.MouseButtonLeft || !hasItems() || activePagesID.Get() != "" {
+			if ev.Button != nsgocore.MouseButtonLeft {
 				return
 			}
 			px, py := float64(ev.Position.X), float64(ev.Position.Y)
-			if py < headerH || (py-headerH+scrollY) < canvasHeaderHSig.Get() || itemAtPoint(px, py) >= 0 {
+			if py < headerH || (py-headerH+scrollY) < canvasHeaderHSig.Get() {
+				return
+			}
+			focusGallery()
+			if !hasItems() || activePagesID.Get() != "" || itemAtPoint(px, py) >= 0 {
 				return
 			}
 			marqueeActive.Set(true)

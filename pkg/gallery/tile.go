@@ -23,6 +23,7 @@ func renderVirtualSlot(
 	pagesExpanded *nsgocore.Signal[bool],
 	togglePagesOverlay func(string),
 	closePagesOverlay func(),
+	focusGallery func(),
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	itemID := slotFn().id
@@ -371,6 +372,7 @@ func renderVirtualSlot(
 	return nsgocore.View{
 		TestID:    "gallery-item-" + itemID,
 		LabelFunc: nameFn,
+		NoFocus:   true,
 		StyleFunc: func() nsgocore.Style {
 			s := slotFn()
 			st := nsgocore.Style{
@@ -413,6 +415,9 @@ func renderVirtualSlot(
 			if dragStarted {
 				dragStarted = false
 				return
+			}
+			if focusGallery != nil {
+				focusGallery()
 			}
 			if activePagesID != nil && activePagesID.Get() != "" && activePagesID.Get() != itemID && closePagesOverlay != nil {
 				closePagesOverlay()

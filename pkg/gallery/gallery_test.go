@@ -500,3 +500,147 @@ func TestLayoutFanPagesSpreadsAroundCover(t *testing.T) {
 		t.Fatalf("expected 4th page to start row 2 at x=%v, got %+v", rightStart, multiRow[3])
 	}
 }
+
+func TestGalleryClickMovesFocusFromInputAndButtonForSpaceShortcut(t *testing.T) {
+	items := []Item{
+		{ID: "cover-1", Name: "Cover", Width: 600, Height: 800, VariantCount: 1},
+		{ID: "other-1", Name: "Other", Width: 800, Height: 600},
+	}
+	page2 := Item{ID: "page-2", Name: "Page 2", Width: 600, Height: 800, VariantOf: "cover-1"}
+
+	var spaceCalls int
+	var buttonPresses int
+	var inputText string
+	var focusedID string
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.OnKey("space", func() {
+			spaceCalls++
+		})
+		query := nsgocore.NewSignal(cx, "")
+		return nsgocore.View{
+			Style: nsgocore.Style{Direction: nsgocore.Column, Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{Direction: nsgocore.Row, Height: nsgocore.Pt(40), Gap: 8},
+					Children: []nsgocore.Node{
+						nsgocore.Input{
+							TestID:   "search-input",
+							Value:    query.Get,
+							Style:    nsgocore.Style{Width: nsgocore.Pt(160), Height: nsgocore.Pt(32)},
+							OnFocus:  func() { focusedID = "search-input" },
+							OnChange: func(v string) { query.Set(v); inputText = v },
+						},
+						nsgocore.View{
+							TestID:  "toolbar-btn",
+							Style:   nsgocore.Style{Width: nsgocore.Pt(80), Height: nsgocore.Pt(32)},
+							OnFocus: func() { focusedID = "toolbar-btn" },
+							OnPress: func(nsgocore.PressEvent) { buttonPresses++ },
+						},
+					},
+				},
+				Render(cx, Spec{
+					LayoutMode:        func() string { return ModeGrid },
+					RowHeight:         func() float64 { return 180 },
+					EnableTransitions: func() bool { return false },
+					Count:             func() int { return len(items) },
+					IDAt:              func(i int) string { return items[i].ID },
+					DimsAt:            func(i int) (int, int) { return items[i].Width, items[i].Height },
+					ItemAt:            func(i int, _ string) Item { return items[i] },
+					VariantPagesAt: func(id string) []Item {
+						if id == "cover-1" {
+							return []Item{items[0], page2}
+						}
+						return nil
+					},
+					SyncMode: true,
+				}),
+			},
+		}
+	}, nsgotest.Size(900, 680), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
+
+	if item := app.Find("id:gallery-item-cover-1"); !item.Props.NoFocus {
+		t.Fatal("expected gallery item to have NoFocus=true")
+	}
+	if container := app.Find("id:gallery-container"); !container.Props.Focusable {
+		t.Fatal("expected gallery container to be Focusable")
+	}
+
+	app.Focus("id:search-input")
+	if focusedID != "search-input" {
+		t.Fatalf("focusedID = %q, want search-input", focusedID)
+	}
+	app.Key("space")
+	if spaceCalls != 0 {
+		t.Fatalf("space fired while search-input was focused: %d", spaceCalls)
+	}
+
+	beforeInput := inputText
+	app.Press("id:gallery-item-other-1")
+	app.Key("space")
+	if spaceCalls != 1 {
+		t.Fatalf("spaceCalls after clicking item from input = %d, want 1", spaceCalls)
+	}
+	if inputText != beforeInput {
+		t.Fatalf("inputText changed after clicking item and pressing space: %q -> %q", beforeInput, inputText)
+	}
+
+	app.Focus("id:toolbar-btn")
+	if focusedID != "toolbar-btn" {
+		t.Fatalf("focusedID = %q, want toolbar-btn", focusedID)
+	}
+	app.Key("space")
+	if buttonPresses != 1 || spaceCalls != 1 {
+		t.Fatalf("while button focused: buttonPresses=%d spaceCalls=%d, want 1 and 1", buttonPresses, spaceCalls)
+	}
+
+	app.Press("id:gallery-item-cover-1")
+	app.Key("space")
+	if buttonPresses != 1 || spaceCalls != 2 {
+		t.Fatalf("after clicking item from button: buttonPresses=%d spaceCalls=%d, want 1 and 2", buttonPresses, spaceCalls)
+	}
+
+	app.Press("id:gallery-variant-toggle-cover-1")
+	app.Find("id:gallery-pages-overlay-cover-1")
+	if pageItem := app.Find("id:gallery-item-page-2"); !pageItem.Props.NoFocus {
+		t.Fatal("expected fan page item to have NoFocus=true")
+	}
+	if coverItem := app.Find("id:gallery-pages-cover-cover-1"); !coverItem.Props.NoFocus {
+		t.Fatal("expected overlay cover item to have NoFocus=true")
+	}
+	if backdrop := app.Find("id:gallery-pages-backdrop"); !backdrop.Props.NoFocus {
+		t.Fatal("expected pages backdrop to have NoFocus=true")
+	}
+
+	app.Focus("id:toolbar-btn")
+	app.Press("id:gallery-item-page-2")
+	app.Key("space")
+	if buttonPresses != 1 || spaceCalls != 3 {
+		t.Fatalf("after clicking fan page item from button: buttonPresses=%d spaceCalls=%d, want 1 and 3", buttonPresses, spaceCalls)
+	}
+
+	app.Focus("id:toolbar-btn")
+	app.Press("id:gallery-pages-backdrop")
+	app.Key("space")
+	if buttonPresses != 1 || spaceCalls != 4 {
+		t.Fatalf("after clicking pages backdrop from button: buttonPresses=%d spaceCalls=%d, want 1 and 4", buttonPresses, spaceCalls)
+	}
+
+	app.Focus("id:toolbar-btn")
+	app.Key("tab")
+	if !app.Find("id:gallery-container").Focused {
+		t.Fatal("expected Tab from toolbar-btn to focus gallery-container, skipping gallery items")
+	}
+	app.Key("space")
+	if buttonPresses != 1 || spaceCalls != 5 {
+		t.Fatalf("after tabbing to gallery-container: buttonPresses=%d spaceCalls=%d, want 1 and 5", buttonPresses, spaceCalls)
+	}
+
+	app.Focus("id:search-input")
+	app.MouseDownAt("id:gallery-container", nsgocore.Point{X: 850, Y: 550}, nsgocore.MouseButtonLeft)
+	app.MouseUpAt("id:gallery-container", nsgocore.Point{X: 850, Y: 550}, nsgocore.MouseButtonLeft)
+	app.Key("space")
+	if spaceCalls != 6 {
+		t.Fatalf("after clicking empty gallery area from input: spaceCalls=%d, want 6", spaceCalls)
+	}
+}
