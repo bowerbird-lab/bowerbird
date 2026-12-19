@@ -53,6 +53,19 @@ func NormalizeDropPath(raw string) string {
 	return drag.NormalizeDropPath(raw)
 }
 
+func IsDataMediaURI(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if !strings.HasPrefix(lower, "data:") {
+		return false
+	}
+	comma := strings.IndexByte(lower, ',')
+	if comma <= 5 || comma+1 >= len(lower) {
+		return false
+	}
+	header := lower[5:comma]
+	return strings.HasPrefix(header, "image/") || strings.HasPrefix(header, "video/") || strings.HasPrefix(header, "audio/")
+}
+
 func NormalizeURLs(raw []string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -62,11 +75,20 @@ func NormalizeURLs(raw []string) []string {
 			if line == "" {
 				continue
 			}
+			if IsDataMediaURI(line) {
+				if !seen[line] {
+					seen[line] = true
+					out = append(out, line)
+				}
+				continue
+			}
 			lowerLine := strings.ToLower(line)
-			if idx := strings.Index(lowerLine, "https://"); idx > 0 {
-				line = line[idx:]
-			} else if idx := strings.Index(lowerLine, "http://"); idx > 0 {
-				line = line[idx:]
+			if !strings.HasPrefix(lowerLine, "http://") && !strings.HasPrefix(lowerLine, "https://") {
+				if idx := strings.Index(lowerLine, "https://"); idx > 0 {
+					line = line[idx:]
+				} else if idx := strings.Index(lowerLine, "http://"); idx > 0 {
+					line = line[idx:]
+				}
 			}
 			line = strings.TrimRight(line, ".,;:!?)]}>\"'")
 			if !strings.Contains(line, "://") && strings.Contains(line, ".") && !strings.HasPrefix(line, "/") && !strings.HasPrefix(line, `\`) {
@@ -97,7 +119,7 @@ func SplitDroppedURIs(raw []string) (urls, paths []string, skipped []SkippedEntr
 			continue
 		}
 		lower := strings.ToLower(trimmed)
-		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || IsDataMediaURI(trimmed) {
 			urls = append(urls, trimmed)
 			continue
 		}

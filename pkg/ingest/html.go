@@ -65,6 +65,7 @@ func extractMediaFromHTMLWithLimit(pageURL string, data []byte, maxCandidates in
 
 	meta := map[string]string{}
 	var imgCandidates []string
+	var dataCandidates []string
 	var anchorReferer string
 	foundBase := ""
 
@@ -94,7 +95,13 @@ func extractMediaFromHTMLWithLimit(pageURL string, data []byte, maxCandidates in
 		case "img", "source":
 			for _, key := range []string{"src", "data-src", "data-original", "data-lazy-src", "data-url"} {
 				if v := firstAttr(attrs, key); v != "" {
-					imgCandidates = append(imgCandidates, resolveHTMLURL(base, v))
+					if IsDataMediaURI(v) {
+						if comma := strings.IndexByte(v, ','); comma > 0 && len(v)-comma-1 >= 64 {
+							dataCandidates = append(dataCandidates, strings.TrimSpace(v))
+						}
+					} else {
+						imgCandidates = append(imgCandidates, resolveHTMLURL(base, v))
+					}
 				}
 			}
 			if srcset := firstAttr(attrs, "srcset", "data-srcset"); srcset != "" {
@@ -138,6 +145,14 @@ func extractMediaFromHTMLWithLimit(pageURL string, data []byte, maxCandidates in
 	for _, v := range imgCandidates {
 		add(v)
 	}
+	if len(out) == 0 {
+		for _, v := range dataCandidates {
+			if !seen[v] {
+				seen[v] = true
+				out = append(out, v)
+			}
+		}
+	}
 	if len(out) > maxCandidates {
 		out = out[:maxCandidates]
 	}
@@ -153,6 +168,9 @@ func IsHTTPURL(raw string) bool {
 }
 
 func LooksLikeMediaURL(raw string) bool {
+	if IsDataMediaURI(raw) {
+		return true
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false
@@ -164,6 +182,14 @@ func LooksLikeMediaURL(raw string) bool {
 	} {
 		if strings.HasSuffix(p, ext) {
 			return true
+		}
+	}
+	if q := u.Query(); len(q) > 0 {
+		for _, key := range []string{"format", "fm", "ext"} {
+			switch strings.ToLower(strings.TrimSpace(q.Get(key))) {
+			case "jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "svg", "mp4", "webm", "mov", "pdf":
+				return true
+			}
 		}
 	}
 	return false

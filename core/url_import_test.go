@@ -53,3 +53,43 @@ func TestImportFromURLSkipURL(t *testing.T) {
 		t.Fatalf("URL = %q, want empty when SkipURL is set", withoutURL.URL)
 	}
 }
+
+func TestImportFromURLReportsDownloadProgress(t *testing.T) {
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	img.Set(2, 2, color.RGBA{G: 200, A: 255})
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	payload := buf.Bytes()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	mgr := core.NewLibraryManager()
+	if _, err := mgr.CreateLibrary(t.TempDir(), "URLProgressTest"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.CloseLibrary() })
+
+	var lastReceived, lastTotal int64
+	var calls int
+	if _, err := mgr.ImportFromURLWithOptions(srv.URL+"/pic.png", core.ImportItemOptions{
+		OnDownloadProgress: func(received, total int64) {
+			calls++
+			lastReceived = received
+			lastTotal = total
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if calls < 2 {
+		t.Fatalf("OnDownloadProgress calls = %d, want >= 2", calls)
+	}
+	if lastReceived != int64(len(payload)) || lastTotal != int64(len(payload)) {
+		t.Fatalf("last progress = (%d/%d), want (%d/%d)", lastReceived, lastTotal, len(payload), len(payload))
+	}
+}

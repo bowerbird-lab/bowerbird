@@ -227,6 +227,9 @@ func ResolveMediaInfo(rawURL string, respHeader http.Header, data []byte, custom
 	if baseName == "" {
 		baseName = SanitizeFilename(time.Now().Format("web_20060102_150405"))
 	}
+	if runes := []rune(baseName); len(runes) > 120 {
+		baseName = strings.TrimRight(string(runes[:120]), " ._")
+	}
 
 	finalFilename = baseName + "." + finalExt
 	return finalFilename, finalExt, finalMime

@@ -2506,7 +2506,7 @@ func (m *LibraryManager) ImportFromURLWithOptions(rawURL string, opts ImportItem
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
 	for k, v := range opts.Headers {
 		if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
 			req.Header.Set(k, v)
@@ -2548,7 +2548,7 @@ func (m *LibraryManager) ImportFromURLWithOptions(rawURL string, opts ImportItem
 		return nil, fmt.Errorf("network resource returned HTTP %d", resp.StatusCode)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := readBodyWithProgress(resp.Body, resp.ContentLength, opts.OnDownloadProgress)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}
@@ -2570,6 +2570,39 @@ func (m *LibraryManager) ImportFromURLWithOptions(rawURL string, opts ImportItem
 
 	b64 := base64.StdEncoding.EncodeToString(data)
 	return m.ImportFromBase64WithOptions(finalFilename, b64, opts)
+}
+
+func readBodyWithProgress(r io.Reader, total int64, onProgress func(received, total int64)) ([]byte, error) {
+	if onProgress == nil {
+		return io.ReadAll(r)
+	}
+	var buf bytes.Buffer
+	if total > 0 && total <= 64<<20 {
+		buf.Grow(int(total))
+	}
+	chunk := make([]byte, 32*1024)
+	var received int64
+	lastEmit := time.Time{}
+	onProgress(0, total)
+	for {
+		n, err := r.Read(chunk)
+		if n > 0 {
+			buf.Write(chunk[:n])
+			received += int64(n)
+			now := time.Now()
+			if lastEmit.IsZero() || now.Sub(lastEmit) >= 40*time.Millisecond {
+				lastEmit = now
+				onProgress(received, total)
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				onProgress(received, total)
+				return buf.Bytes(), nil
+			}
+			return nil, err
+		}
+	}
 }
 
 func encodeThumbnailAndExtractPalette(img image.Image, origW, origH int, itemDir, ext, filePath string) (int, int, bool, string, []string, *ImageMeta) {

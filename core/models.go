@@ -131,15 +131,16 @@ type ItemMetadata struct {
 }
 
 type ImportItemOptions struct {
-	Name      string            `json:"name,omitempty"`
-	URL       string            `json:"url,omitempty"`
-	Note      string            `json:"note,omitempty"`
-	Rating    int               `json:"rating,omitempty"`
-	Prompt    string            `json:"prompt,omitempty"`
-	Tags      []string          `json:"tags,omitempty"`
-	FolderIDs []string          `json:"folderIds,omitempty"`
-	Headers   map[string]string `json:"headers,omitempty"`
-	SkipURL   bool              `json:"skipUrl,omitempty"`
+	Name               string                    `json:"name,omitempty"`
+	URL                string                    `json:"url,omitempty"`
+	Note               string                    `json:"note,omitempty"`
+	Rating             int                       `json:"rating,omitempty"`
+	Prompt             string                    `json:"prompt,omitempty"`
+	Tags               []string                  `json:"tags,omitempty"`
+	FolderIDs          []string                  `json:"folderIds,omitempty"`
+	Headers            map[string]string         `json:"headers,omitempty"`
+	SkipURL            bool                      `json:"skipUrl,omitempty"`
+	OnDownloadProgress func(received, total int64) `json:"-"`
 }
 
 type NetworkInterfaceInfo = peerserver.NetworkInterfaceInfo

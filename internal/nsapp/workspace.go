@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bowerbird/core"
@@ -110,6 +111,10 @@ type Workspace struct {
 	totalCount     *nsgocore.Signal[int]
 	totalSize      *nsgocore.Signal[int64]
 	loading        *nsgocore.Signal[bool]
+	importProgress *nsgocore.Signal[ImportProgressState]
+	importSeq      atomic.Uint64
+	activeImportID atomic.Uint64
+	localImports   atomic.Int32
 	pageTick       *nsgocore.Signal[int]
 	historyVer     *nsgocore.Signal[int]
 	itemIndexMu    sync.RWMutex
@@ -271,6 +276,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.totalCount = nsgocore.NewSignal(cx, 0)
 	w.totalSize = nsgocore.NewSignal(cx, int64(0))
 	w.loading = nsgocore.NewSignal(cx, false)
+	w.importProgress = nsgocore.NewSignal(cx, ImportProgressState{})
 	w.pageTick = nsgocore.NewSignal(cx, 0)
 	w.historyVer = nsgocore.NewSignal(cx, 0)
 
@@ -316,10 +322,12 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	})
 
 	if w.host != nil {
-		unsub := w.host.Subscribe(func(name string, _ any) {
+		unsub := w.host.Subscribe(func(name string, payload any) {
 			switch name {
 			case core.LibraryOpenedEvent, core.LibraryClosedEvent, "library-updated", "items-updated", "folders-updated", "tags-updated":
 				w.RefreshAll()
+			case "import-started", "import-progress", "import-completed", "import-error":
+				w.handleHostImportEvent(name, payload)
 			}
 		})
 		cx.Cleanup(unsub)

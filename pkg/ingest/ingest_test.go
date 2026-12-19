@@ -280,3 +280,89 @@ func TestOutputTrashAndRejectDestinations(t *testing.T) {
 		t.Fatalf("reject destination should leave no work: %+v", outReject)
 	}
 }
+
+func TestNormalizeURLsPreservesProxyAndDataURI(t *testing.T) {
+	proxyURL := "http://proxy.example.com/fetch/https://cdn.example.com/photo.jpg"
+	dataURI := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+	urls, paths, skipped := SplitDroppedURIs([]string{proxyURL, dataURI})
+	if len(paths) != 0 || len(skipped) != 0 {
+		t.Fatalf("unexpected paths=%v skipped=%+v", paths, skipped)
+	}
+	if !slices.Equal(urls, []string{proxyURL, dataURI}) {
+		t.Fatalf("SplitDroppedURIs urls = %v", urls)
+	}
+
+	norm := NormalizeURLs([]string{proxyURL, dataURI})
+	if !slices.Equal(norm, []string{proxyURL, dataURI}) {
+		t.Fatalf("NormalizeURLs = %v, want [%s %s]", norm, proxyURL, dataURI)
+	}
+
+	if !LooksLikeMediaURL("https://pbs.twimg.com/media/ABC123?format=jpg&name=large") {
+		t.Fatal("expected query format=jpg URL to look like media URL")
+	}
+	if !LooksLikeMediaURL(dataURI) {
+		t.Fatal("expected data:image URI to look like media URL")
+	}
+}
+
+func TestPipelineExtractsWeblocAndHTMLDataURI(t *testing.T) {
+	dir := t.TempDir()
+	webloc := filepath.Join(dir, "pic.webloc")
+	plist := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>URL</key><string>https://cdn.example.com/shot.webp</string></dict></plist>`
+	if err := os.WriteFile(webloc, []byte(plist), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	p := NewPipeline()
+	out, err := p.Parse(context.Background(), Input{URIs: []string{webloc}})
+	if err != nil {
+		t.Fatalf("Parse webloc: %v", err)
+	}
+	if len(out.Items) != 1 || out.Items[0].Kind != KindURL || out.Items[0].URL != "https://cdn.example.com/shot.webp" {
+		t.Fatalf("webloc Items = %+v, want KindURL https://cdn.example.com/shot.webp", out.Items)
+	}
+
+	dataURI := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+	htmlOut, err := p.Parse(context.Background(), Input{
+		HTML: []byte(`<img src="` + dataURI + `">`),
+	})
+	if err != nil {
+		t.Fatalf("Parse html data URI: %v", err)
+	}
+	if len(htmlOut.Items) != 1 || htmlOut.Items[0].Kind != KindURL || htmlOut.Items[0].URL != dataURI {
+		t.Fatalf("html data URI Items = %+v", htmlOut.Items)
+	}
+}
+
+func TestPipelineEmitsProgressForPluginResolution(t *testing.T) {
+	var events []ProgressEvent
+	resolver := stubURLResolver{
+		matchFn: func(u string) bool { return u == "https://art.example.com/post/7" },
+		resolveFn: func(context.Context, string) (*URLResolution, string, error) {
+			return &URLResolution{
+				Items: []URLResolveItem{
+					{URL: "https://cdn.example.com/1.png"},
+					{URL: "https://cdn.example.com/2.png"},
+				},
+			}, "example.plugin", nil
+		},
+	}
+
+	p := NewPipeline(
+		WithURLResolver(resolver),
+		WithProgress(func(ev ProgressEvent) { events = append(events, ev) }),
+	)
+	out, err := p.Parse(context.Background(), Input{
+		URIs: []string{"https://art.example.com/post/7"},
+	})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(out.Items) != 2 {
+		t.Fatalf("Items = %d, want 2", len(out.Items))
+	}
+	if len(events) == 0 || events[0].Stage != "resolving" || events[0].Detail != "art.example.com" {
+		t.Fatalf("progress events = %+v, want resolving event for art.example.com", events)
+	}
+}

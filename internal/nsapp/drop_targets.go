@@ -2,8 +2,11 @@ package nsapp
 
 import (
 	"context"
+	"encoding/base64"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/internal/plugin"
@@ -39,7 +42,7 @@ func (w *Workspace) ingestMiddlewares() []ingest.Middleware {
 	return slices.Clone(w.ingestMW)
 }
 
-func (w *Workspace) IngestPipeline() *ingest.Pipeline {
+func (w *Workspace) IngestPipeline(extra ...ingest.Option) *ingest.Pipeline {
 	var opts []ingest.Option
 	if w != nil && w.host != nil && w.host.pluginHost != nil {
 		ph := w.host.pluginHost
@@ -51,6 +54,7 @@ func (w *Workspace) IngestPipeline() *ingest.Pipeline {
 	if mws := w.ingestMiddlewares(); len(mws) > 0 {
 		opts = append(opts, ingest.WithMiddleware(mws...))
 	}
+	opts = append(opts, extra...)
 	return ingest.NewPipeline(opts...)
 }
 
@@ -152,8 +156,38 @@ func (w *Workspace) HandleDropInput(in ingest.Input, dest ingest.Destination, fr
 	}
 	in.Destination = &dest
 
-	pipeline := w.IngestPipeline()
+	hasExternal := len(in.URIs) > 0 || len(in.HTML) > 0 || strings.TrimSpace(in.Text) != ""
+	var progressToken uint64
+	if hasExternal {
+		initPhase := ImportPhasePreparing
+		for _, u := range in.URIs {
+			lu := strings.ToLower(strings.TrimSpace(u))
+			if strings.HasPrefix(lu, "http://") || strings.HasPrefix(lu, "https://") {
+				initPhase = ImportPhaseResolving
+				break
+			}
+		}
+		if len(in.HTML) > 0 {
+			initPhase = ImportPhaseResolving
+		}
+		progressToken = w.beginImportProgress(ImportProgressState{
+			Active:  true,
+			Phase:   initPhase,
+			Total:   len(in.URIs),
+			Percent: 8,
+		})
+	}
+
+	pipeline := w.IngestPipeline(ingest.WithProgress(func(ev ingest.ProgressEvent) {
+		if progressToken == 0 {
+			return
+		}
+		w.updateImportProgressFromIngest(progressToken, ev)
+	}))
 	run := func() {
+		if progressToken != 0 {
+			defer w.endImportProgress(progressToken)
+		}
 		out, parseErr := pipeline.Parse(context.Background(), in)
 		if parseErr != nil {
 			w.postUI(func() { w.Toast(ui.ToastError, parseErr.Error()) })
@@ -171,6 +205,20 @@ func (w *Workspace) HandleDropInput(in ingest.Input, dest ingest.Destination, fr
 			FromFolderID:  fromFolderID,
 			MoveOutOnRoot: dest.Kind == ingest.DestRoot && fromFolderID != "",
 			EmitBatch:     true,
+			OnStageProgress: func(stage string, current, total int, percent float32, indeterminate bool, detail string) {
+				if progressToken == 0 {
+					return
+				}
+				w.updateImportProgress(progressToken, ImportProgressState{
+					Active:        true,
+					Phase:         importPhaseFromStage(stage),
+					Current:       current,
+					Total:         total,
+					Percent:       percent,
+					Indeterminate: indeterminate,
+					Detail:        detail,
+				})
+			},
 		})
 		w.postUI(func() {
 			w.finishIngestUI(out, res, commitErr, after...)
@@ -182,6 +230,168 @@ func (w *Workspace) HandleDropInput(in ingest.Input, dest ingest.Destination, fr
 		return
 	}
 	go run()
+}
+
+type WebDropPayload struct {
+	URLs      []string
+	HTML      []byte
+	Text      string
+	Title     string
+	ImageData []byte
+	ImageExt  string
+}
+
+func (p WebDropPayload) HasContent() bool {
+	return len(p.URLs) > 0 || len(p.HTML) > 0 || strings.TrimSpace(p.Text) != "" || len(p.ImageData) > 0
+}
+
+func (w *Workspace) HandleWebDrop(payload WebDropPayload, dest ingest.Destination, after ...func(core.CommitIngestResult)) {
+	if w == nil || w.svc == nil || dest.Kind == ingest.DestReject || !payload.HasContent() {
+		return
+	}
+	recordURL := true
+	if w.prefs != nil {
+		recordURL = w.prefs.Get().RecordImportURL
+	}
+	in := ingest.Input{
+		URIs:              payload.URLs,
+		Text:              payload.Text,
+		HTML:              payload.HTML,
+		ActiveLibraryPath: w.svc.ActiveLibraryPath(),
+		Options: ingest.ParseOptions{
+			ExpandDirectories: ingest.BoolPtr(false),
+			RecordSourceURL:   ingest.BoolPtr(recordURL),
+			ResolveURLs:       ingest.BoolPtr(true),
+		},
+		Destination: &dest,
+	}
+
+	progressToken := w.beginImportProgress(ImportProgressState{
+		Active:  true,
+		Phase:   ImportPhaseResolving,
+		Total:   len(payload.URLs),
+		Percent: 10,
+		Detail:  strings.TrimSpace(payload.Title),
+	})
+
+	pipeline := w.IngestPipeline(ingest.WithProgress(func(ev ingest.ProgressEvent) {
+		w.updateImportProgressFromIngest(progressToken, ev)
+	}))
+	run := func() {
+		defer w.endImportProgress(progressToken)
+		out, parseErr := pipeline.Parse(context.Background(), in)
+		var commitRes core.CommitIngestResult
+		var commitErr error
+		if parseErr == nil && out.HasWork() {
+			commitRes, commitErr = w.svc.CommitIngest(context.Background(), out, core.CommitIngestOptions{
+				EmitBatch: true,
+				OnStageProgress: func(stage string, current, total int, percent float32, indeterminate bool, detail string) {
+					w.updateImportProgress(progressToken, ImportProgressState{
+						Active:        true,
+						Phase:         importPhaseFromStage(stage),
+						Current:       current,
+						Total:         total,
+						Percent:       percent,
+						Indeterminate: indeterminate,
+						Detail:        detail,
+					})
+				},
+			})
+			if len(commitRes.ImportedItems) > 0 || len(commitRes.CreatedFolders) > 0 || commitRes.InternalHandled > 0 {
+				w.postUI(func() {
+					w.finishIngestUI(out, commitRes, commitErr, after...)
+				})
+				return
+			}
+		}
+
+		if len(payload.ImageData) > 0 {
+			w.updateImportProgress(progressToken, ImportProgressState{
+				Active:  true,
+				Phase:   ImportPhaseImporting,
+				Current: 1,
+				Total:   1,
+				Percent: 75,
+				Detail:  strings.TrimSpace(payload.Title),
+			})
+			imp, imgErr := w.importWebDropImageFallback(payload, dest, recordURL)
+			var fallbackRes core.CommitIngestResult
+			if imp != nil {
+				fallbackRes.ImportedItems = []core.Item{*imp}
+			}
+			fallbackOut := ingest.Output{Destination: dest}
+			w.postUI(func() {
+				w.finishIngestUI(fallbackOut, fallbackRes, imgErr, after...)
+			})
+			return
+		}
+
+		if parseErr != nil {
+			w.postUI(func() { w.Toast(ui.ToastError, parseErr.Error()) })
+			return
+		}
+		if commitErr != nil {
+			w.postUI(func() { w.finishIngestUI(out, commitRes, commitErr, after...) })
+			return
+		}
+		if len(out.Errors) > 0 {
+			msg := out.Errors[0].Message
+			w.postUI(func() { w.Toast(ui.ToastError, msg) })
+		}
+	}
+
+	if w.syncLoad {
+		run()
+		return
+	}
+	go run()
+}
+
+func (w *Workspace) importWebDropImageFallback(payload WebDropPayload, dest ingest.Destination, recordURL bool) (*core.Item, error) {
+	ext, _ := core.SniffMediaBytes(payload.ImageData)
+	if ext == "" {
+		ext = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(payload.ImageExt), "."))
+	}
+	if ext == "" {
+		ext = "png"
+	}
+	baseName := core.SanitizeFilename(strings.TrimSuffix(strings.TrimSpace(payload.Title), filepath.Ext(strings.TrimSpace(payload.Title))))
+	if baseName == "" {
+		baseName = time.Now().Format("web_20060102_150405")
+	}
+	if runes := []rune(baseName); len(runes) > 120 {
+		baseName = strings.TrimRight(string(runes[:120]), " ._")
+	}
+	filename := baseName + "." + ext
+
+	opts := core.ImportItemOptions{
+		Name:    baseName,
+		SkipURL: !recordURL,
+	}
+	if recordURL {
+		for _, u := range ingest.NormalizeURLs(append(slices.Clone(payload.URLs), payload.Text)) {
+			if ingest.IsHTTPURL(u) {
+				opts.URL = u
+				break
+			}
+		}
+	}
+	if dest.Kind == ingest.DestFolder && dest.FolderID != "" {
+		opts.FolderIDs = []string{dest.FolderID}
+	}
+
+	imp, err := w.svc.ImportFromBase64WithOptions(filename, base64.StdEncoding.EncodeToString(payload.ImageData), opts)
+	if err != nil || imp == nil {
+		return nil, err
+	}
+	if dest.Kind == ingest.DestPages && dest.ParentItemID != "" {
+		if _, linkErr := w.svc.LinkVariants(dest.ParentItemID, []string{imp.ID}); linkErr == nil {
+			if fresh, getErr := w.svc.GetItem(imp.ID); getErr == nil && fresh != nil {
+				return fresh, nil
+			}
+		}
+	}
+	return imp, nil
 }
 
 func (w *Workspace) finishIngestUI(out ingest.Output, res core.CommitIngestResult, commitErr error, after ...func(core.CommitIngestResult)) {
