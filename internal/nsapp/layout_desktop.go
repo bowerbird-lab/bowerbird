@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 
@@ -13,7 +14,6 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -322,40 +322,170 @@ func (desktopLayout) RenderPreviewHeaderActions(
 	overlayCtx PreviewOverlayContext,
 	cur core.Item,
 	kind string,
-	idx, total int,
+	_, _ int,
 ) []nsgocore.Node {
-	actions := previewBaseNavActions(cx, ws, tr, idx, total)
+	var actions []nsgocore.Node
 
 	if previewSupportsZoom(host, cur, kind) {
 		actions = append(actions,
 			appui.GhostIconButton("preview-zoom-out", icons.ZoomOut, tr.T("workspace.zoomOut"), 0, ws.PreviewZoomOut),
-			appui.SmallButton(ui.ButtonGhost, "preview-fit", tr.T("zoom.fitToWindow"), nil, ws.PreviewResetZoom),
-			appui.Button(appui.ButtonSpec{
-				TestID:   "preview-zoom-reset",
-				TextFunc: func() string { return fmt.Sprintf("%d%%", int(ws.previewZoom.Get()*100+0.5)) },
-				Variant:  ui.ButtonGhost,
-				Size:     ui.SizeSmall,
-				OnPress:  ws.PreviewResetZoom,
-			}),
+			renderPreviewZoomDropdown(cx, host, ws, tr),
 			appui.GhostIconButton("preview-zoom-in", icons.ZoomIn, tr.T("workspace.zoomIn"), 0, ws.PreviewZoomIn),
 		)
 	}
 
-	if desktop.CanQuickLook(cx) && cur.FilePath != "" {
-		actions = append(actions, appui.GhostIconButton("preview-quicklook", icons.Eye, "Quick Look", 0, func() {
-			desktop.QuickLook(cx, []string{cur.FilePath}, 0)
+	return appendPreviewOverlayAndCloseActions(cx, ws, tr, overlayCtx, actions)
+}
+
+var previewZoomPresets = []struct {
+	value float64
+	label string
+	id    string
+}{
+	{0.20, "20%", "20"},
+	{0.25, "25%", "25"},
+	{0.50, "50%", "50"},
+	{0.75, "75%", "75"},
+	{1.00, "100%", "100"},
+	{2.00, "200%", "200"},
+	{3.00, "300%", "300"},
+	{4.00, "400%", "400"},
+	{6.00, "600%", "600"},
+	{8.00, "800%", "800"},
+}
+
+func renderPreviewZoomDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	open := nsgocore.NewSignal(cx, false)
+	zoomTr, zoomOrigin, zoomStart, zoomEnd := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignCenter)
+
+	menuRow := func(testID, label string, active func() bool, onSelect func()) nsgocore.Node {
+		return nsgocore.View{
+			TestID: testID,
+			Label:  label,
+			Role:   nsgocore.RoleButton,
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Height:       nsgocore.Pt(28),
+				Padding:      nsgocore.Symmetric(0, 8),
+				CornerRadius: 6,
+				Gap:          8,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if active != nil && active() {
+					return nsgocore.Style{Background: colors.Pressed()}
+				}
+				return nsgocore.Style{
+					Background: nsgocore.Transparent,
+					Hover:      &nsgocore.Style{Background: colors.Hover()},
+				}
+			},
+			OnPress: func(nsgocore.PressEvent) {
+				open.Set(false)
+				onSelect()
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{Width: nsgocore.Pt(14), AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifyCenter},
+					Children: []nsgocore.Node{
+						nsgocore.Show{
+							When: func() bool { return active != nil && active() },
+							Then: func(*nsgocore.Scope) nsgocore.Node {
+								return ui.Icon(icons.Check, 12, colors.Text)
+							},
+						},
+					},
+				},
+				nsgocore.Text{
+					Content:  label,
+					MaxLines: 1,
+					Style:    nsgocore.Style{FontSize: 12, FlexGrow: 1},
+					StyleFunc: func() nsgocore.Style {
+						if active != nil && active() {
+							return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Medium}
+						}
+						return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Regular}
+					},
+				},
+			},
+		}
+	}
+
+	items := make([]nsgocore.Node, 0, len(previewZoomPresets)+2)
+	items = append(items,
+		menuRow("preview-fit", tr.T("zoom.fitToWindow"), func() bool {
+			return math.Abs(ws.previewZoom.Get()-1.0) < 0.005
+		}, ws.PreviewResetZoom),
+		appui.HairlineDivider(cx, nsgocore.Symmetric(4, 4)),
+	)
+	for _, preset := range previewZoomPresets {
+		p := preset
+		items = append(items, menuRow("preview-zoom-preset-"+p.id, p.label, func() bool {
+			return math.Abs(ws.previewZoom.Get()-p.value) < 0.005
+		}, func() {
+			ws.PreviewSetZoom(p.value)
 		}))
 	}
 
-	actions = append(actions,
-		appui.GhostIconButton("preview-open-external", icons.ExternalLink, tr.T("contextMenu.openWithDefaultApp"), 0, func() {
-			if ws.svc != nil && cur.ID != "" {
-				_ = ws.svc.OpenWithDefaultApp(cur.ID)
+	return base.Popover{
+		TestID:       "preview-zoom-menu",
+		Open:         open.Get,
+		Placement:    nsgocore.PlaceBottom,
+		Align:        nsgocore.AlignCenter,
+		Offset:       4,
+		Margin:       8,
+		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
+		Style: nsgocore.Style{
+			Height:         nsgocore.Pt(28),
+			MinWidth:       nsgocore.Pt(48),
+			Padding:        nsgocore.Symmetric(0, 10),
+			CornerRadius:   8,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+		},
+		StyleFunc: func() nsgocore.Style {
+			if open.Get() {
+				return nsgocore.Style{Background: colors.Pressed()}
 			}
-		}),
-	)
-
-	return appendPreviewOverlayAndCloseActions(cx, ws, tr, overlayCtx, actions)
+			return nsgocore.Style{
+				Background: nsgocore.Transparent,
+				Hover:      &nsgocore.Style{Background: colors.Hover()},
+			}
+		},
+		PopupStyle: nsgocore.Style{
+			Width:           nsgocore.Pt(148),
+			Padding:         nsgocore.All(6),
+			CornerRadius:    10,
+			BorderWidth:     1,
+			Gap:             2,
+			TransformOrigin: zoomOrigin,
+			Transition:      zoomTr,
+		},
+		PopupStyleFunc: func() nsgocore.Style {
+			t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignCenter)
+			st := overlayPopupStyle(cx, host, ws, 10)
+			st.TransformOrigin = o
+			st.Transition = t
+			return st
+		},
+		StartingStyle: zoomStart,
+		EndingStyle:   zoomEnd,
+		Trigger: nsgocore.View{
+			TestID: "preview-zoom-menu-btn",
+			Label:  tr.T("zoom.selectPreset"),
+			Style:  nsgocore.Style{AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifyCenter},
+			Children: []nsgocore.Node{
+				nsgocore.Text{
+					ContentFunc: func() string { return fmt.Sprintf("%d%%", int(ws.previewZoom.Get()*100+0.5)) },
+					MaxLines:    1,
+					Style:       nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, TextAlign: nsgocore.TextAlignCenter},
+					StyleFunc:   ui.Colored(colors.Text),
+				},
+			},
+		},
+		Children: items,
+	}
 }
 
 func (desktopLayout) PreviewContainerStyle(_ *nsgocore.Scope, colors ui.Colors) nsgocore.Style {

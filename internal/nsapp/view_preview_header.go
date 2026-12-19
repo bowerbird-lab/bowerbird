@@ -10,7 +10,7 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-func renderPreviewHeaderContent(cx *nsgocore.Scope, ws *Workspace) nsgocore.Node {
+func renderPreviewHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	_ = ws.pageTick.Get()
 	if ws.previewVariantID != nil {
@@ -28,24 +28,29 @@ func renderPreviewHeaderContent(cx *nsgocore.Scope, ws *Workspace) nsgocore.Node
 		title = cur.Filename
 	}
 
+	children := make([]nsgocore.Node, 0, 5)
+	if host == nil || !host.IsMobile() {
+		children = append(children, previewBaseNavActions(cx, ws, tr, idx, len(items))...)
+	}
+	children = append(children, nsgocore.Text{
+		TestID:    "preview-title",
+		Content:   title,
+		MaxLines:  1,
+		Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1, MinWidth: nsgocore.Pt(0), Margin: nsgocore.Edges{Left: 4}},
+		StyleFunc: ui.Colored(colors.Text),
+	})
+
 	return nsgocore.View{
 		TestID: "preview-header-content",
 		Style: nsgocore.Style{
 			Direction:  nsgocore.Row,
 			AlignItems: nsgocore.AlignCenter,
+			Gap:        4,
 			FlexGrow:   1,
 			MinWidth:   nsgocore.Pt(0),
 			Padding:    nsgocore.Symmetric(0, 6),
 		},
-		Children: []nsgocore.Node{
-			nsgocore.Text{
-				TestID:    "preview-title",
-				Content:   title,
-				MaxLines:  1,
-				Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1},
-				StyleFunc: ui.Colored(colors.Text),
-			},
-		},
+		Children: children,
 	}
 }
 

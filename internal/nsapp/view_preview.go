@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
@@ -24,7 +26,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 	colors := ui.ColorsOf(cx)
 
 	ctrl := preview.NewController(cx, preview.Options{
-		MinZoom:        0.25,
+		MinZoom:        0.20,
 		MaxZoom:        8.0,
 		ZoomStep:       0.25,
 		EnableSpacePan: false,
@@ -68,41 +70,40 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			return layoutFor(host).PreviewContainerStyle(cx, colors)
 		},
 		Children: []nsgocore.Node{
-			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-				_ = ws.pageTick.Get()
-				if ws.previewVariantID != nil {
-					_ = ws.previewVariantID.Get()
-				}
-				items := ws.items.Get()
-				idx := ws.previewIndex.Get()
-				if len(items) == 0 || idx < 0 || idx >= len(items) {
-					return appui.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), ws.ClosePreview, "preview-empty")
-				}
+			nsgocore.View{
+				Style: ui.FillRest,
+				Children: []nsgocore.Node{
+					langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+						_ = ws.pageTick.Get()
+						if ws.previewVariantID != nil {
+							_ = ws.previewVariantID.Get()
+						}
+						items := ws.items.Get()
+						idx := ws.previewIndex.Get()
+						if len(items) == 0 || idx < 0 || idx >= len(items) {
+							return appui.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), ws.ClosePreview, "preview-empty")
+						}
 
-				cur := ws.CurrentPreviewItem()
-				kind := MediaKind(cur)
-				overlayCtx := PreviewOverlayContext{
-					Host:       host,
-					Workspace:  ws,
-					Controller: ctrl,
-					Translator: tr,
-					Item:       cur,
-					MediaKind:  kind,
-				}
-				stage := renderPreviewStage(cx, host, ws, ctrl, tr, cur, kind, overlayCtx)
-
-				viewChildren := []nsgocore.Node{
-					stage,
-				}
-				if len(items) > 1 {
-					viewChildren = append(viewChildren, renderPreviewFilmstrip(cx, host, ws, idx, len(items)))
-				}
-
-				return nsgocore.View{
-					Style:    ui.FillRest,
-					Children: viewChildren,
-				}
-			}),
+						cur := ws.CurrentPreviewItem()
+						kind := MediaKind(cur)
+						overlayCtx := PreviewOverlayContext{
+							Host:       host,
+							Workspace:  ws,
+							Controller: ctrl,
+							Translator: tr,
+							Item:       cur,
+							MediaKind:  kind,
+						}
+						return renderPreviewStage(cx, host, ws, ctrl, tr, cur, kind, overlayCtx)
+					}),
+					nsgocore.Show{
+						When: func() bool { return len(ws.items.Get()) > 1 },
+						Then: func(cx *nsgocore.Scope) nsgocore.Node {
+							return renderPreviewFilmstrip(cx, host, ws)
+						},
+					},
+				},
+			},
 		},
 	}
 }
@@ -324,69 +325,257 @@ func previewSupportsZoom(host *Host, item core.Item, kind string) bool {
 	return ok
 }
 
-func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace, curIdx, total int) nsgocore.Node {
+func filmstripBounceScale(p float64) float32 {
+	switch {
+	case p < 0.35:
+		t := p / 0.35
+		e := 1 - math.Pow(1-t, 3)
+		return float32(1.0 + 0.14*e)
+	case p < 0.68:
+		t := (p - 0.35) / 0.33
+		e := t * t * (3 - 2*t)
+		return float32(1.14 - 0.18*e)
+	default:
+		t := min(1.0, (p-0.68)/0.32)
+		e := t * t * (3 - 2*t)
+		return float32(0.96 + 0.04*e)
+	}
+}
+
+func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	start := max(0, curIdx-20)
-	end := min(total, curIdx+21)
-	thumbs := make([]nsgocore.Node, 0, end-start)
-	for i := start; i < end; i++ {
-		index := i
-		it := ws.ItemAt(index)
-		imgPath := ItemImagePath(it)
-		content := thumb.Render(cx, thumb.Spec{
-			ImagePath:       imgPath,
-			Ext:             it.Extension,
-			MediaKind:       MediaKind(it),
-			DocSize:         thumb.DocSizeForBox(52, 44, 24),
-			ResolveFileIcon: host.ResolveFileIcon,
+	scrollRef := &nsgocore.Ref{}
+	viewportW := nsgocore.NewSignal(cx, 0.0)
+	bounceScale := nsgocore.NewSignal(cx, float32(1.0))
+	var stopBounce func()
+	var disposed bool
+	var lastIdx = -1
+
+	const (
+		thumbW    = 52.0
+		thumbH    = 44.0
+		thumbGap  = 6.0
+		thumbStep = thumbW + thumbGap
+		padH      = 12.0
+	)
+
+	cx.Cleanup(func() {
+		disposed = true
+		if stopBounce != nil {
+			stopBounce()
+			stopBounce = nil
+		}
+	})
+
+	motionEnabled := func() bool {
+		var enabled bool
+		cx.Untrack(func() {
+			enabled = !appui.ResolveReducedMotion(cx, ws.MotionMode, nil) && ws.prefs.Get().EnableTransitions
 		})
-		isCurrent := index == curIdx
-		thumbs = append(thumbs, nsgocore.View{
-			TestID:  fmt.Sprintf("preview-filmstrip-%d", index),
-			Label:   it.Name,
-			OnPress: func(nsgocore.PressEvent) { ws.JumpPreview(index) },
+		return enabled
+	}
+
+	triggerBounce := func() {
+		if stopBounce != nil {
+			stopBounce()
+			stopBounce = nil
+		}
+		if !motionEnabled() {
+			bounceScale.Set(1.0)
+			return
+		}
+		bounceScale.Set(1.0)
+		stopBounce = cx.Animate(280*time.Millisecond, nsgocore.Linear, func(p float64) {
+			if disposed {
+				return
+			}
+			bounceScale.Set(filmstripBounceScale(p))
+			if p >= 1 {
+				bounceScale.Set(1.0)
+				stopBounce = nil
+			}
+		})
+	}
+
+	centerActive := func(idx, total int, animated bool) {
+		if total <= 0 || idx < 0 || idx >= total {
+			return
+		}
+		vw := viewportW.GetUntracked()
+		if vw <= 0 {
+			if b, ok := scrollRef.Bounds(); ok && b.Size.Width > 0 {
+				vw = float64(b.Size.Width)
+				viewportW.Set(vw)
+			}
+		}
+		if vw <= 0 {
+			return
+		}
+		start := max(0, idx-20)
+		end := min(total, idx+21)
+		count := end - start
+		contentW := padH*2 + float64(count)*thumbW + float64(max(0, count-1))*thumbGap
+		maxScroll := math.Max(0, contentW-vw)
+		itemCenterX := padH + float64(idx-start)*thumbStep + thumbW/2
+		targetX := math.Max(0, math.Min(maxScroll, itemCenterX-vw/2))
+		scrollRef.ScrollTo(nsgocore.Point{X: nsgocore.Points(targetX)}, animated)
+	}
+
+	cx.Effect(func() {
+		idx := ws.previewIndex.Get()
+		total := len(ws.items.Get())
+		first := lastIdx < 0
+		changed := idx != lastIdx
+		lastIdx = idx
+		if !changed {
+			return
+		}
+		animated := !first && motionEnabled()
+		triggerBounce()
+		centerActive(idx, total, animated)
+		cx.RequestAnimationFrame(func(time.Time) {
+			if !disposed {
+				centerActive(idx, total, animated)
+			}
+		})
+	})
+
+	filmstripContent := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		_ = ws.pageTick.Get()
+		items := ws.items.Get()
+		total := len(items)
+		curIdx := ws.previewIndex.Get()
+		if total == 0 {
+			return nil
+		}
+		if curIdx < 0 {
+			curIdx = 0
+		} else if curIdx >= total {
+			curIdx = total - 1
+		}
+		start := max(0, curIdx-20)
+		end := min(total, curIdx+21)
+		thumbs := make([]nsgocore.Node, 0, end-start)
+		for i := start; i < end; i++ {
+			index := i
+			it := ws.ItemAt(index)
+			imgPath := ItemImagePath(it)
+			content := thumb.Render(cx, thumb.Spec{
+				ImagePath:       imgPath,
+				Ext:             it.Extension,
+				MediaKind:       MediaKind(it),
+				DocSize:         thumb.DocSizeForBox(thumbW, thumbH, 24),
+				ResolveFileIcon: host.ResolveFileIcon,
+			})
+			isCurrent := index == curIdx
+			thumbs = append(thumbs, nsgocore.View{
+				TestID:  fmt.Sprintf("preview-filmstrip-%d", index),
+				Label:   it.Name,
+				OnPress: func(nsgocore.PressEvent) { ws.JumpPreview(index) },
+				Style: nsgocore.Style{
+					Width:          nsgocore.Pt(thumbW),
+					Height:         nsgocore.Pt(thumbH),
+					CornerRadius:   6,
+					Overflow:       nsgocore.Hidden,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifyCenter,
+					FlexShrink:     nsgocore.NoShrink,
+				},
+				StyleFunc: func() nsgocore.Style {
+					if isCurrent {
+						return nsgocore.Style{
+							Background:  colors.Inset(),
+							BorderWidth: 2,
+							BorderColor: colors.Accent(),
+							ZIndex:      2,
+							Transform:   nsgocore.Transform{Scale: bounceScale.Get()},
+						}
+					}
+					return nsgocore.Style{
+						Background:  colors.Inset(),
+						BorderColor: nsgocore.Transparent,
+						Opacity:     nsgocore.Alpha(0.76),
+						Hover:       &nsgocore.Style{Opacity: nsgocore.Alpha(1.0)},
+					}
+				},
+				Children: []nsgocore.Node{content},
+			})
+		}
+		return nsgocore.View{
 			Style: nsgocore.Style{
-				Width:          nsgocore.Pt(52),
-				Height:         nsgocore.Pt(44),
-				CornerRadius:   6,
-				Overflow:       nsgocore.Hidden,
+				Direction:  nsgocore.Row,
+				AlignItems: nsgocore.AlignCenter,
+				Gap:        thumbGap,
+				Padding:    nsgocore.Symmetric(8, padH),
+			},
+			Children: thumbs,
+		}
+	})
+
+	navBtn := func(testID string, icon func() *nsgocore.SVG, label string, delta int) nsgocore.Node {
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				FlexShrink:     nsgocore.NoShrink,
+				Padding:        nsgocore.Symmetric(0, 6),
 				AlignItems:     nsgocore.AlignCenter,
 				JustifyContent: nsgocore.JustifyCenter,
 			},
-			StyleFunc: func() nsgocore.Style {
-				if isCurrent {
-					return nsgocore.Style{Background: colors.Inset(), BorderWidth: 2, BorderColor: colors.Accent()}
-				}
-				return nsgocore.Style{Background: colors.Inset(), BorderColor: nsgocore.Transparent}
+			Children: []nsgocore.Node{
+				appui.GhostIconButton(testID, icon, label, 28, func() {
+					ws.StepPreview(delta)
+				}),
 			},
-			Children: []nsgocore.Node{content},
-		})
+		}
 	}
+
 	return chromeBar(cx, host, ws, appui.ChromeBarSpec{
 		TestID:        "preview-filmstrip-bar",
 		GlassRadius:   14,
 		GlassMargin:   nsgocore.Edges{Top: 4, Left: 12, Right: 12, Bottom: 8},
 		StandardBg:    colors.Surface,
 		StandardEdges: nsgocore.Edges{Top: 1},
+		Style: nsgocore.Style{
+			Direction:  nsgocore.Row,
+			AlignItems: nsgocore.AlignCenter,
+			Height:     nsgocore.Pt(60),
+			FlexShrink: nsgocore.NoShrink,
+		},
 		Children: []nsgocore.Node{
-			ui.ScrollView{
-				Horizontal: true,
-				TestID:     "preview-filmstrip",
-				Style:      nsgocore.Style{Height: nsgocore.Pt(60)},
-				EdgeColor: func() nsgocore.Color {
-					if liquidGlassEnabled(cx, host, ws) {
-						return nsgocore.Transparent
+			langDynamic(host, func(_ *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+				return navBtn("preview-filmstrip-prev", icons.ChevronLeft, tr.T("common.back"), -1)
+			}),
+			nsgocore.View{
+				Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0), Height: nsgocore.Pt(60)},
+				OnLayout: func(b nsgocore.Bounds) {
+					w := float64(b.Size.Width)
+					if w > 0 && math.Abs(w-viewportW.GetUntracked()) >= 1 {
+						viewportW.Set(w)
+						centerActive(ws.previewIndex.GetUntracked(), len(ws.items.GetUntracked()), false)
 					}
-					return colors.Surface()
 				},
-				ContentStyle: nsgocore.Style{
-					Direction:  nsgocore.Row,
-					AlignItems: nsgocore.AlignCenter,
-					Gap:        6,
-					Padding:    nsgocore.Symmetric(6, 12),
+				Children: []nsgocore.Node{
+					ui.ScrollView{
+						Ref:        scrollRef,
+						Horizontal: true,
+						TestID:     "preview-filmstrip",
+						Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pt(60)},
+						EdgeColor: func() nsgocore.Color {
+							if liquidGlassEnabled(cx, host, ws) {
+								return nsgocore.Transparent
+							}
+							return colors.Surface()
+						},
+						ContentStyle: nsgocore.Style{
+							Direction:  nsgocore.Row,
+							AlignItems: nsgocore.AlignCenter,
+						},
+						Children: []nsgocore.Node{filmstripContent},
+					},
 				},
-				Children: thumbs,
 			},
+			langDynamic(host, func(_ *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+				return navBtn("preview-filmstrip-next", icons.ChevronRight, tr.T("common.forward"), 1)
+			}),
 		},
 	})
 }

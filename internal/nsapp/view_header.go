@@ -52,7 +52,7 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 		Content: []nsgocore.Node{
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				if ws.previewOpen != nil && ws.previewOpen.Get() {
-					return renderPreviewHeaderContent(cx, ws)
+					return renderPreviewHeaderContent(cx, host, ws, tr)
 				}
 				if !isGalleryBrowseNav(ws.nav.Get()) {
 					return nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}}

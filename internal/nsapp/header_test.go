@@ -69,7 +69,7 @@ func TestMainHeaderModes_MinimalGalleryAndPreview(t *testing.T) {
 	app.Find("id:preview-title")
 	app.Find("id:preview-prev")
 	app.Find("id:preview-next")
-	app.Find("id:preview-fit")
+	app.Find("id:preview-zoom-menu-btn")
 	app.Find("id:preview-zoom-in")
 	app.Find("id:preview-close")
 	if app.Exists("id:preview-toolbar") {

@@ -1625,6 +1625,12 @@ func (w *Workspace) PreviewResetZoom() {
 	}
 }
 
+func (w *Workspace) PreviewSetZoom(zoom float64) {
+	if ctrl := w.previewController(); ctrl != nil {
+		ctrl.SetZoom(zoom)
+	}
+}
+
 func (w *Workspace) MoveSelection(delta int) {
 	items := w.items.Get()
 	if len(items) == 0 {

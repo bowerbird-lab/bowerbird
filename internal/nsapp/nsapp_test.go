@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -372,6 +373,9 @@ func TestWorkspace_FiltersTagsHistoryFilmstripAndI18n(t *testing.T) {
 	app.Settle()
 	app.Find("id:preview-overlay")
 	app.Find("id:preview-filmstrip")
+	app.Find("id:preview-filmstrip-prev")
+	app.Find("id:preview-filmstrip-next")
+	app.Press("id:preview-zoom-menu-btn")
 	app.Press("id:preview-fit")
 	assertNoRawI18nKeys(t, "MainView-Preview", app.Texts())
 	app.Press("id:preview-close")
@@ -749,6 +753,14 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 			t.Fatalf("expected preview zoom clamped to 8.0 (800%%), got %v", got)
 		}
 		app.Find("text:800%")
+		app.Press("id:preview-zoom-menu-btn")
+		app.Find("id:preview-zoom-preset-20")
+		app.Find("id:preview-zoom-preset-800")
+		app.Press("id:preview-zoom-preset-20")
+		if got := ws.previewZoom.Get(); math.Abs(got-0.20) > 1e-4 {
+			t.Fatalf("expected preview zoom set to 0.20 (20%%), got %v", got)
+		}
+		app.Press("id:preview-zoom-menu-btn")
 		app.Press("id:preview-fit")
 	}
 
