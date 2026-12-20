@@ -106,18 +106,27 @@ func TestMultiClientPeerIntegration(t *testing.T) {
 	}
 	defer wsD.Close()
 
-	devices, err := svcA.ListMobileDevices()
-	if err != nil {
-		t.Fatalf("ListMobileDevices: %v", err)
-	}
-	if len(devices) != 3 {
-		t.Fatalf("expected 3 paired devices, got %d", len(devices))
-	}
-	connectedCount := 0
-	for _, d := range devices {
-		if d.Connected {
-			connectedCount++
+	deadline := time.Now().Add(2 * time.Second)
+	var devices []MobileDeviceInfo
+	var connectedCount int
+	for {
+		devices, err = svcA.ListMobileDevices()
+		if err != nil {
+			t.Fatalf("ListMobileDevices: %v", err)
 		}
+		if len(devices) != 3 {
+			t.Fatalf("expected 3 paired devices, got %d", len(devices))
+		}
+		connectedCount = 0
+		for _, d := range devices {
+			if d.Connected {
+				connectedCount++
+			}
+		}
+		if connectedCount == 3 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if connectedCount != 3 {
 		t.Fatalf("expected 3 connected devices, got %d", connectedCount)

@@ -616,6 +616,7 @@ func TestMobileWebSocketItemsUpdatedCoverage(t *testing.T) {
 		t.Fatalf("failed to connect ws: %v", err)
 	}
 	defer wsConn.Close(websocket.StatusNormalClosure, "done")
+	waitWSReady(t, wsConn)
 
 	readNextItemsUpdated := func(actionName string) {
 		t.Helper()
