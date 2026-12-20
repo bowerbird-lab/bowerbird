@@ -13,10 +13,13 @@ import (
 )
 
 const serverInstructions = `You are connected to Bowerbird, a local visual asset and media library.
-Use atomic tools in combination to inspect the user's workspace, search assets, view images, and organize tags, folders, metadata, or variant stacks.
+Use atomic tools in combination to inspect the user's workspace, search assets, view images, import new images/media (local file, URL, or base64), and organize tags, folders, metadata, or page collections (variant groups).
 - When the user mentions "selected", "these", "current folder", or "what I'm looking at", call get_workspace_context first.
 - Before creating new tags or folders, call list_tags and list_folders to match the user's existing taxonomy.
 - Prefer batch operations (update_item_tags, update_item_folders, get_items) and kind="thumbnail" for get_item_image.
+- Use import_item to save AI-generated images (base64, URL, or local file path) with optional prompt, tags, folders, and parent_id.
+- Collections / Page Groups (集合 / 页面组) map to variant group tools: get_variant_group, set_variant_group, link_variants, unlink_variant, set_primary_variant (cover / 封面), and reorder_variants.
+- trash_items requires special Move to Trash permission in Settings -> MCP; permanent deletion and emptying Trash are never exposed.
 - For full query syntax, composable workflows, and guardrails, read the MCP resource ` + skills.DefaultSkillURI + ` or call get_skill.`
 
 type Server struct {
@@ -197,6 +200,16 @@ func (s *Server) requireWrite() error {
 	}
 	if !s.backend.GetSettings().AllowWrite {
 		return ErrReadOnly
+	}
+	return nil
+}
+
+func (s *Server) requireTrash() error {
+	if err := s.requireWrite(); err != nil {
+		return err
+	}
+	if !s.backend.GetSettings().AllowTrash {
+		return ErrTrashDisabled
 	}
 	return nil
 }

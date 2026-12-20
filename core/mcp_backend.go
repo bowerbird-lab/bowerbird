@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +18,9 @@ const MCPSettingsChangedEvent = "mcp-settings-changed"
 type MCPStatus struct {
 	Enabled      bool   `json:"enabled"`
 	AllowWrite   bool   `json:"allowWrite"`
+	AllowTrash   bool   `json:"allowTrash"`
+	Running      bool   `json:"running"`
+	Error        string `json:"error,omitempty"`
 	RequireToken bool   `json:"requireToken"`
 	HasToken     bool   `json:"hasToken"`
 	Token        string `json:"token,omitempty"`
@@ -907,6 +912,138 @@ func (b *mcpBackend) UpdateItemMetadata(_ context.Context, library string, itemI
 	return &detail, nil
 }
 
+func normalizeMCPBase64Payload(raw string) (string, int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", 0, errors.New("base64 payload is empty")
+	}
+	prefix := ""
+	payload := trimmed
+	if idx := strings.Index(trimmed, ","); idx != -1 && strings.HasPrefix(strings.ToLower(trimmed[:idx]), "data:") {
+		prefix = trimmed[:idx+1]
+		payload = trimmed[idx+1:]
+	}
+	payload = strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '\r', '\n':
+			return -1
+		default:
+			return r
+		}
+	}, payload)
+	decoded, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(payload)
+		if err != nil {
+			return "", 0, fmt.Errorf("invalid base64 payload: %w", err)
+		}
+		payload = base64.StdEncoding.EncodeToString(decoded)
+	}
+	if len(decoded) == 0 {
+		return "", 0, errors.New("decoded base64 payload is empty")
+	}
+	if len(decoded) > mcpserver.MaxImportBytes {
+		return "", 0, fmt.Errorf("base64 payload size %d bytes exceeds limit of %d bytes", len(decoded), mcpserver.MaxImportBytes)
+	}
+	return prefix + payload, len(decoded), nil
+}
+
+func (b *mcpBackend) ImportItem(_ context.Context, params mcpserver.ImportItemParams) (*mcpserver.ItemDetail, error) {
+	mgr, release, err := b.resolveManager(params.Library)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	parentID := strings.TrimSpace(params.ParentID)
+	if parentID != "" {
+		parent, pErr := mgr.GetItem(parentID)
+		if pErr != nil || parent == nil {
+			return nil, fmt.Errorf("%w: parent_id %s", mcpserver.ErrItemNotFound, parentID)
+		}
+		if parent.InTrash {
+			return nil, errors.New("cannot attach imported item to a trashed parent item")
+		}
+	}
+
+	tags := append([]string(nil), params.Tags...)
+	if params.Favorite {
+		hasFav := false
+		for _, t := range tags {
+			if t == FavoriteTagName {
+				hasFav = true
+				break
+			}
+		}
+		if !hasFav {
+			tags = append(tags, FavoriteTagName)
+		}
+	}
+
+	opts := ImportItemOptions{
+		Name:      strings.TrimSpace(params.Name),
+		URL:       strings.TrimSpace(params.SourceURL),
+		Note:      params.Note,
+		Rating:    params.Rating,
+		Prompt:    params.Prompt,
+		Tags:      tags,
+		FolderIDs: append([]string(nil), params.FolderIDs...),
+		Headers:   params.Headers,
+	}
+
+	var imported *Item
+	switch {
+	case strings.TrimSpace(params.FilePath) != "":
+		imported, err = mgr.ImportSingleFileWithOptions(params.FilePath, opts, true)
+	case strings.TrimSpace(params.URL) != "":
+		rawURL := strings.TrimSpace(params.URL)
+		if opts.URL == "" && !strings.HasPrefix(strings.ToLower(rawURL), "data:") {
+			opts.URL = rawURL
+		}
+		imported, err = mgr.ImportFromURLWithOptions(rawURL, opts)
+	case strings.TrimSpace(params.Base64) != "":
+		cleanPayload, _, decErr := normalizeMCPBase64Payload(params.Base64)
+		if decErr != nil {
+			return nil, decErr
+		}
+		filename := strings.TrimSpace(params.Filename)
+		if filename != "" {
+			filename = filepath.Base(filename)
+			if filename == "." || filename == string(filepath.Separator) {
+				filename = ""
+			}
+		}
+		imported, err = mgr.ImportFromBase64WithOptions(filename, cleanPayload, opts)
+	default:
+		return nil, errors.New("one of file_path, url, or base64 is required")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if imported == nil {
+		return nil, errors.New("import did not produce an item")
+	}
+
+	if parentID != "" && parentID != imported.ID {
+		if _, linkErr := mgr.LinkVariants(parentID, []string{imported.ID}); linkErr != nil {
+			return nil, linkErr
+		}
+		if refreshed, gErr := mgr.GetItem(imported.ID); gErr == nil && refreshed != nil {
+			imported = refreshed
+		}
+	}
+
+	b.notifyMutation(mgr, "items-updated")
+	if len(tags) > 0 {
+		b.notifyMutation(mgr, "tags-updated")
+	}
+	if len(opts.FolderIDs) > 0 || parentID != "" {
+		b.notifyMutation(mgr, "folders-updated")
+	}
+	detail := toMCPItemDetail(*imported)
+	return &detail, nil
+}
+
 func (b *mcpBackend) LinkVariants(_ context.Context, library string, parentID string, variantIDs []string) (*mcpserver.ItemDetail, error) {
 	mgr, release, err := b.resolveManager(library)
 	if err != nil {
@@ -953,6 +1090,117 @@ func (b *mcpBackend) SetPrimaryVariant(_ context.Context, library string, parent
 	b.notifyMutation(mgr, "items-updated")
 	detail := toMCPItemDetail(*updated)
 	return &detail, nil
+}
+
+func (b *mcpBackend) ReorderVariants(_ context.Context, library string, itemID string, orderedIDs []string) (*mcpserver.VariantGroup, error) {
+	mgr, release, err := b.resolveManager(library)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	updated, err := mgr.ReorderVariants(itemID, orderedIDs)
+	if err != nil {
+		return nil, err
+	}
+	b.notifyMutation(mgr, "items-updated")
+
+	primary, variants, err := mgr.GetVariantGroup(updated.ID)
+	if err != nil {
+		return nil, err
+	}
+	if primary == nil {
+		return nil, fmt.Errorf("%w: %s", mcpserver.ErrItemNotFound, itemID)
+	}
+	primarySummary := toMCPItemSummary(*primary)
+	return &mcpserver.VariantGroup{
+		Primary:  &primarySummary,
+		Variants: toMCPItemSummaries(variants),
+	}, nil
+}
+
+func (b *mcpBackend) SetVariantGroup(_ context.Context, library string, itemIDs []string, coverID string, replace bool) (*mcpserver.VariantGroup, error) {
+	mgr, release, err := b.resolveManager(library)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	finalOrder := make([]string, 0, len(itemIDs)+1)
+	seen := make(map[string]bool, len(itemIDs)+1)
+	if coverID != "" {
+		finalOrder = append(finalOrder, coverID)
+		seen[coverID] = true
+	}
+	for _, id := range itemIDs {
+		if !seen[id] {
+			seen[id] = true
+			finalOrder = append(finalOrder, id)
+		}
+	}
+	if len(finalOrder) < 2 {
+		return nil, errors.New("at least 2 distinct items are required to form a collection")
+	}
+
+	for _, id := range finalOrder {
+		it, gErr := mgr.GetItem(id)
+		if gErr != nil || it == nil {
+			return nil, fmt.Errorf("%w: %s", mcpserver.ErrItemNotFound, id)
+		}
+		if it.InTrash {
+			return nil, fmt.Errorf("cannot include trashed item %s in a collection", id)
+		}
+	}
+
+	desiredCover := finalOrder[0]
+	desiredSet := make(map[string]bool, len(finalOrder))
+	for _, id := range finalOrder {
+		desiredSet[id] = true
+	}
+
+	if replace {
+		curPrimary, _, gErr := mgr.GetVariantGroup(desiredCover)
+		if gErr == nil && curPrimary != nil && curPrimary.ID != desiredCover && !desiredSet[curPrimary.ID] {
+			if _, uErr := mgr.UnlinkVariant(curPrimary.ID, desiredCover); uErr != nil {
+				return nil, uErr
+			}
+		}
+	}
+
+	if _, err := mgr.LinkVariants(desiredCover, finalOrder[1:]); err != nil {
+		return nil, err
+	}
+	updated, err := mgr.ReorderVariants(desiredCover, finalOrder)
+	if err != nil {
+		return nil, err
+	}
+	if replace {
+		curPrimary, curVariants, gErr := mgr.GetVariantGroup(updated.ID)
+		if gErr == nil && curPrimary != nil {
+			for _, v := range curVariants {
+				if !desiredSet[v.ID] {
+					if _, uErr := mgr.UnlinkVariant(curPrimary.ID, v.ID); uErr != nil {
+						return nil, uErr
+					}
+				}
+			}
+		}
+	}
+	b.notifyMutation(mgr, "items-updated")
+	b.notifyMutation(mgr, "folders-updated")
+
+	primary, variants, err := mgr.GetVariantGroup(updated.ID)
+	if err != nil {
+		return nil, err
+	}
+	if primary == nil {
+		return nil, fmt.Errorf("%w: %s", mcpserver.ErrItemNotFound, desiredCover)
+	}
+	primarySummary := toMCPItemSummary(*primary)
+	return &mcpserver.VariantGroup{
+		Primary:  &primarySummary,
+		Variants: toMCPItemSummaries(variants),
+	}, nil
 }
 
 func (b *mcpBackend) TrashItems(_ context.Context, library string, itemIDs []string) (int, error) {

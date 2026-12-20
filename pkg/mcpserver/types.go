@@ -6,8 +6,10 @@ import (
 )
 
 const (
-	Version           = "1.0.0"
+	Version           = "1.1.0"
+	DefaultMCPPort    = 41596
 	MaxImageBytes     = 8 * 1024 * 1024
+	MaxImportBytes    = 50 * 1024 * 1024
 	DefaultPageLimit  = 50
 	MaxPageLimit      = 200
 	MaxBatchItemFetch = 100
@@ -15,6 +17,7 @@ const (
 
 var (
 	ErrReadOnly          = errors.New("MCP write operations are disabled; enable write mode in Bowerbird Settings -> MCP")
+	ErrTrashDisabled     = errors.New("MCP move-to-trash permission is disabled; enable Move to Trash permission in Bowerbird Settings -> MCP")
 	ErrNoActiveLibrary   = errors.New("no active library is open in Bowerbird")
 	ErrLibraryNotFound   = errors.New("requested library was not found")
 	ErrItemNotFound      = errors.New("item not found")
@@ -25,6 +28,8 @@ var (
 type Settings struct {
 	Enabled      bool   `json:"enabled"`
 	AllowWrite   bool   `json:"allowWrite"`
+	AllowTrash   bool   `json:"allowTrash"`
+	Port         int    `json:"port,omitempty"`
 	RequireToken bool   `json:"requireToken"`
 	Token        string `json:"token,omitempty"`
 }
@@ -33,8 +38,17 @@ func DefaultSettings() Settings {
 	return Settings{
 		Enabled:      true,
 		AllowWrite:   true,
+		AllowTrash:   false,
+		Port:         DefaultMCPPort,
 		RequireToken: false,
 	}
+}
+
+func NormalizeSettings(s Settings) Settings {
+	if s.Port < 1 || s.Port > 65535 {
+		s.Port = DefaultMCPPort
+	}
+	return s
 }
 
 type LibraryInfo struct {
@@ -202,6 +216,24 @@ type MetadataPatch struct {
 	Favorite *bool
 }
 
+type ImportItemParams struct {
+	Library   string
+	FilePath  string
+	URL       string
+	Base64    string
+	Filename  string
+	Name      string
+	Note      string
+	SourceURL string
+	Prompt    string
+	Rating    int
+	Favorite  bool
+	Tags      []string
+	FolderIDs []string
+	Headers   map[string]string
+	ParentID  string
+}
+
 type VariantGroup struct {
 	Primary  *ItemSummary  `json:"primary"`
 	Variants []ItemSummary `json:"variants"`
@@ -276,10 +308,13 @@ type Backend interface {
 
 	RenameItem(ctx context.Context, library string, itemID string, newName string) (*ItemSummary, error)
 	UpdateItemMetadata(ctx context.Context, library string, itemID string, patch MetadataPatch) (*ItemDetail, error)
+	ImportItem(ctx context.Context, params ImportItemParams) (*ItemDetail, error)
 
 	LinkVariants(ctx context.Context, library string, parentID string, variantIDs []string) (*ItemDetail, error)
 	UnlinkVariant(ctx context.Context, library string, parentID string, variantID string) (*ItemDetail, error)
 	SetPrimaryVariant(ctx context.Context, library string, parentID string, newPrimaryID string) (*ItemDetail, error)
+	ReorderVariants(ctx context.Context, library string, itemID string, orderedIDs []string) (*VariantGroup, error)
+	SetVariantGroup(ctx context.Context, library string, itemIDs []string, coverID string, replace bool) (*VariantGroup, error)
 
 	TrashItems(ctx context.Context, library string, itemIDs []string) (int, error)
 	RestoreItems(ctx context.Context, library string, itemIDs []string) (int, error)

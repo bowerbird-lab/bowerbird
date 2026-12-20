@@ -176,7 +176,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		conflictID := nsgocore.NewSignal(cx, "")
 		captureRef := &nsgocore.Ref{}
 		themeState := newThemeSettingsState(cx, host)
-		mcpState := newMCPSettingsState(cx)
+		mcpState := newMCPSettingsState(cx, svc)
 		settingsToaster := ui.NewToaster(cx)
 		pluginUI := newPluginUIState(cx)
 		pluginUI.toaster = settingsToaster
@@ -672,6 +672,8 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			recorderDialog := renderShortcutRecorderDialog(cx, host, ws, tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID, captureRef)
 			uninstallDialog := renderPluginUninstallDialog(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, pluginStateTick)
 			customPluginDialog := renderCustomPluginDialog(cx, host, svc, tr, pluginUI, pluginsSig, dropStatus, pluginStateTick)
+			mcpTrashConfirmDialog := renderMCPTrashConfirmDialog(cx, host, tr, svc, mcpState)
+			mcpPortConflictDialog := renderMCPPortConflictDialog(cx, host, ws, tr, svc, mcpState)
 
 			var subpage *settingsSubpage
 			if categorySig.Get() == "themes" && themeState.editingPage.Get() {
@@ -719,10 +721,16 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				headerTrailing = nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 					_ = mcpState.revSig.Get()
 					st := svc.GetMCPStatus()
-					if st.Enabled {
-						return settingsStatusPill(cx, tr.Tf("settings.mcp.statusRunning", map[string]any{"port": st.Port}), true)
+					if !st.Enabled {
+						return settingsStatusPill(cx, tr.T("settings.mcp.statusStopped"), false)
 					}
-					return settingsStatusPill(cx, tr.T("settings.mcp.statusStopped"), false)
+					if !st.Running {
+						conflictPort := st.Port
+						return settingsDangerActionPill(cx, "settings-mcp-port-conflict-pill", tr.Tf("settings.mcp.statusPortConflict", map[string]any{"port": conflictPort}), func() {
+							mcpState.openPortConflict(svc, conflictPort)
+						})
+					}
+					return settingsStatusPill(cx, tr.Tf("settings.mcp.statusRunning", map[string]any{"port": st.Port}), true)
 				})
 			}
 
@@ -740,9 +748,13 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				OnSelectNav:    selectCategory,
 				MCPRunning: func() bool {
 					_ = mcpState.revSig.Get()
-					return svc != nil && svc.GetMCPStatus().Enabled
+					if svc == nil {
+						return false
+					}
+					st := svc.GetMCPStatus()
+					return st.Enabled && st.Running
 				},
-				Dialogs: []nsgocore.Node{recorderDialog, uninstallDialog, customPluginDialog, ui.Toasts{Toaster: settingsToaster, Placement: ui.ToastBottomEnd}},
+				Dialogs: []nsgocore.Node{recorderDialog, uninstallDialog, customPluginDialog, mcpTrashConfirmDialog, mcpPortConflictDialog, ui.Toasts{Toaster: settingsToaster, Placement: ui.ToastBottomEnd}},
 			})
 		})
 	}

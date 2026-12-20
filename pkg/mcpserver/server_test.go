@@ -45,10 +45,15 @@ func (f *fakeBridge) SetWorkspaceView(update WorkspaceViewUpdate) (*WorkspaceCon
 }
 
 type fakeBackend struct {
-	settings    Settings
-	bridge      *fakeBridge
-	lastTagMode string
-	lastPatch   MetadataPatch
+	settings      Settings
+	bridge        *fakeBridge
+	lastTagMode   string
+	lastPatch     MetadataPatch
+	lastImport    ImportItemParams
+	lastReorder   []string
+	lastSetGroup  []string
+	lastSetCover  string
+	lastSetRepl   bool
 }
 
 func (f *fakeBackend) GetSettings() Settings { return f.settings }
@@ -155,6 +160,16 @@ func (f *fakeBackend) UpdateItemMetadata(_ context.Context, _ string, id string,
 	return &ItemDetail{ID: id, Rating: rating}, nil
 }
 
+func (f *fakeBackend) ImportItem(_ context.Context, params ImportItemParams) (*ItemDetail, error) {
+	f.lastImport = params
+	return &ItemDetail{
+		ID:     "imp1",
+		Name:   params.Name,
+		Prompt: params.Prompt,
+		Tags:   params.Tags,
+	}, nil
+}
+
 func (f *fakeBackend) LinkVariants(_ context.Context, _ string, parentID string, variants []string) (*ItemDetail, error) {
 	return &ItemDetail{ID: parentID, Variants: variants}, nil
 }
@@ -165,6 +180,34 @@ func (f *fakeBackend) UnlinkVariant(_ context.Context, _ string, parentID, _ str
 
 func (f *fakeBackend) SetPrimaryVariant(_ context.Context, _ string, _, newPrimaryID string) (*ItemDetail, error) {
 	return &ItemDetail{ID: newPrimaryID}, nil
+}
+
+func (f *fakeBackend) ReorderVariants(_ context.Context, _ string, _ string, orderedIDs []string) (*VariantGroup, error) {
+	f.lastReorder = orderedIDs
+	primary := ItemSummary{ID: orderedIDs[0]}
+	variants := make([]ItemSummary, 0, len(orderedIDs)-1)
+	for _, id := range orderedIDs[1:] {
+		variants = append(variants, ItemSummary{ID: id})
+	}
+	return &VariantGroup{Primary: &primary, Variants: variants}, nil
+}
+
+func (f *fakeBackend) SetVariantGroup(_ context.Context, _ string, itemIDs []string, coverID string, replace bool) (*VariantGroup, error) {
+	f.lastSetGroup = itemIDs
+	f.lastSetCover = coverID
+	f.lastSetRepl = replace
+	cover := itemIDs[0]
+	if coverID != "" {
+		cover = coverID
+	}
+	primary := ItemSummary{ID: cover}
+	var variants []ItemSummary
+	for _, id := range itemIDs {
+		if id != cover {
+			variants = append(variants, ItemSummary{ID: id})
+		}
+	}
+	return &VariantGroup{Primary: &primary, Variants: variants}, nil
 }
 
 func (f *fakeBackend) TrashItems(_ context.Context, _ string, ids []string) (int, error) {
@@ -269,6 +312,61 @@ func TestMCPServerSkillToolsAndAuth(t *testing.T) {
 		t.Fatalf("update_item_tags failed: err=%v res=%+v mode=%s", err, tagRes, backend.lastTagMode)
 	}
 
+	trashBlocked, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "trash_items",
+		Arguments: map[string]any{"item_ids": []string{"item1"}},
+	})
+	if err != nil || !trashBlocked.IsError {
+		t.Fatalf("expected trash_items to be blocked when AllowTrash=false, err=%v res=%+v", err, trashBlocked)
+	}
+
+	backend.settings.AllowTrash = true
+	trashOK, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "trash_items",
+		Arguments: map[string]any{"item_ids": []string{"item1"}},
+	})
+	if err != nil || trashOK.IsError {
+		t.Fatalf("expected trash_items to succeed when AllowTrash=true, err=%v res=%+v", err, trashOK)
+	}
+
+	badImport, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "import_item",
+		Arguments: map[string]any{"file_path": "/a.png", "url": "https://example.com/a.png"},
+	})
+	if err != nil || !badImport.IsError {
+		t.Fatalf("expected import_item with multiple sources to fail, err=%v res=%+v", err, badImport)
+	}
+
+	impRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "import_item",
+		Arguments: map[string]any{
+			"base64":   "data:image/png;base64,iVBORw0KGgo=",
+			"filename": "gemini.png",
+			"name":     "Gemini Output",
+			"prompt":   "minimal poster",
+			"tags":     []string{"ai"},
+		},
+	})
+	if err != nil || impRes.IsError || backend.lastImport.Filename != "gemini.png" || backend.lastImport.Prompt != "minimal poster" {
+		t.Fatalf("import_item failed: err=%v res=%+v last=%+v", err, impRes, backend.lastImport)
+	}
+
+	reorderRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "reorder_variants",
+		Arguments: map[string]any{"item_id": "item1", "ordered_ids": []string{"v1", "item1"}},
+	})
+	if err != nil || reorderRes.IsError || len(backend.lastReorder) != 2 || backend.lastReorder[0] != "v1" {
+		t.Fatalf("reorder_variants failed: err=%v res=%+v last=%v", err, reorderRes, backend.lastReorder)
+	}
+
+	setGroupRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "set_variant_group",
+		Arguments: map[string]any{"item_ids": []string{"a", "b", "c"}, "cover_id": "b", "replace": true},
+	})
+	if err != nil || setGroupRes.IsError || backend.lastSetCover != "b" || !backend.lastSetRepl {
+		t.Fatalf("set_variant_group failed: err=%v res=%+v", err, setGroupRes)
+	}
+
 	backend.settings.AllowWrite = false
 	roRes, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "update_item_tags",
@@ -279,6 +377,14 @@ func TestMCPServerSkillToolsAndAuth(t *testing.T) {
 	}
 	if !roRes.IsError {
 		t.Fatalf("expected IsError=true when AllowWrite=false")
+	}
+
+	trashWithReadOnly, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "trash_items",
+		Arguments: map[string]any{"item_ids": []string{"item1"}},
+	})
+	if err != nil || !trashWithReadOnly.IsError {
+		t.Fatalf("expected trash_items to fail when AllowWrite=false even if AllowTrash=true")
 	}
 
 	backend.settings.RequireToken = true

@@ -3,6 +3,7 @@ package nsapp
 import (
 	"encoding/json"
 	"image/color"
+	"net"
 	"strings"
 	"testing"
 
@@ -101,19 +102,36 @@ func TestHostWorkspaceMCPBridge(t *testing.T) {
 	settingsApp.Press("id:settings-mcp-agent-back")
 	settingsApp.Settle()
 	settingsApp.Find("id:settings-mcp-agent-claude-code")
+	settingsApp.Find("id:settings-mcp-port-input")
+	settingsApp.Find("id:settings-mcp-port-apply")
+
+	if svc.GetMCPStatus().AllowTrash {
+		t.Fatalf("expected AllowTrash to default to false")
+	}
+	settingsApp.Press("id:settings-mcp-allow-trash")
+	settingsApp.Settle()
+	if svc.GetMCPStatus().AllowTrash {
+		t.Fatalf("expected AllowTrash to remain false until warning dialog is confirmed")
+	}
+	settingsApp.Find("id:settings-mcp-trash-confirm-dialog")
+	settingsApp.Press("id:settings-mcp-trash-confirm-enable")
+	settingsApp.Settle()
+	if !svc.GetMCPStatus().AllowTrash {
+		t.Fatalf("expected AllowTrash to become true after confirming warning dialog")
+	}
 }
 
 func TestMCPSnippetBuilders(t *testing.T) {
 	noToken := core.MCPStatus{
-		EndpointURL: "http://127.0.0.1:41595/mcp",
+		EndpointURL: "http://127.0.0.1:41596/mcp",
 	}
-	wantPlain := "{\n  \"mcpServers\": {\n    \"bowerbird\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:41595/mcp\"\n    }\n  }\n}"
+	wantPlain := "{\n  \"mcpServers\": {\n    \"bowerbird\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:41596/mcp\"\n    }\n  }\n}"
 	if got := buildMCPHTTPConfigJSON(noToken); got != wantPlain {
 		t.Fatalf("HTTP JSON mismatch:\ngot:\n%s\nwant:\n%s", got, wantPlain)
 	}
 
 	st := core.MCPStatus{
-		EndpointURL:  "http://127.0.0.1:41595/mcp",
+		EndpointURL:  "http://127.0.0.1:41596/mcp",
 		RequireToken: true,
 		Token:        "bb_mcp_test",
 	}
@@ -134,5 +152,73 @@ func TestMCPSnippetBuilders(t *testing.T) {
 	}
 	if !strings.Contains(stdio, `"mcpServers"`) || !strings.Contains(stdio, `"--mcp-stdio"`) || !strings.Contains(stdio, `"BOWERBIRD_MCP_TOKEN"`) {
 		t.Fatalf("unexpected stdio config: %s", stdio)
+	}
+}
+
+func TestMCPSettingsPortConflictFlow(t *testing.T) {
+	busyLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen busy port: %v", err)
+	}
+	defer busyLn.Close()
+	busyPort := busyLn.Addr().(*net.TCPAddr).Port
+
+	dataDir := t.TempDir()
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", dataDir)
+	t.Setenv("BOWERBIRD_API_PORT", "")
+	t.Setenv("BOWERBIRD_MCP_PORT", "")
+
+	store, err := core.NewUserDataStore()
+	if err != nil {
+		t.Fatalf("new user data store: %v", err)
+	}
+	cfg := mcpserver.DefaultSettings()
+	cfg.Port = busyPort
+	if err := store.SetMCPSettings(cfg); err != nil {
+		t.Fatalf("seed busy MCP port: %v", err)
+	}
+
+	mgr := core.NewLibraryManager()
+	t.Cleanup(func() {
+		if mgr != nil {
+			_ = mgr.CloseLibrary()
+		}
+	})
+	svc := core.NewService(mgr)
+	core.AttachManager(svc, mgr)
+	t.Cleanup(func() {
+		_ = svc.SetMCPSettings(mcpserver.Settings{Enabled: false, Port: busyPort})
+	})
+
+	if st := svc.GetMCPStatus(); !st.Enabled || st.Running || st.Port != busyPort {
+		t.Fatalf("expected startup port conflict on %d, got %+v", busyPort, st)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 720))
+	settingsApp.Settle()
+
+	settingsApp.Press("id:settings-nav-mcp")
+	settingsApp.Settle()
+
+	settingsApp.Find("id:settings-mcp-port-error")
+	settingsApp.Find("id:settings-mcp-port-conflict-pill")
+
+	settingsApp.Press("id:settings-mcp-port-conflict-pill")
+	settingsApp.Settle()
+
+	settingsApp.Find("id:settings-mcp-port-conflict-dialog")
+	settingsApp.Find("id:settings-mcp-conflict-occupant")
+	settingsApp.Find("id:settings-mcp-conflict-port-input")
+
+	settingsApp.Press("id:settings-mcp-conflict-switch")
+	settingsApp.Settle()
+
+	st := svc.GetMCPStatus()
+	if !st.Running || st.Port == busyPort || st.Port <= 0 {
+		t.Fatalf("expected MCP switched to available fixed port, got %+v", st)
 	}
 }

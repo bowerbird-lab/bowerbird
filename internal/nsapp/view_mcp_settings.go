@@ -4,13 +4,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	"bowerbird/pkg/mcpserver"
 	appui "bowerbird/pkg/ui"
 
+	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/owocc/bowerbird/shared/icons"
@@ -36,21 +39,39 @@ var mcpCodingAgents = []mcpAgentSpec{
 }
 
 type mcpSettingsState struct {
-	revSig        *nsgocore.Signal[int]
-	statusMsgSig  *nsgocore.Signal[string]
-	selectedAgent *nsgocore.Signal[string]
-	snippetMode   *nsgocore.Signal[string]
-	copiedKey     *nsgocore.Signal[string]
-	copyTimer     *time.Timer
+	revSig            *nsgocore.Signal[int]
+	statusMsgSig      *nsgocore.Signal[string]
+	selectedAgent     *nsgocore.Signal[string]
+	snippetMode       *nsgocore.Signal[string]
+	copiedKey         *nsgocore.Signal[string]
+	portDraft         *nsgocore.Signal[string]
+	trashConfirmOpen  *nsgocore.Signal[bool]
+	portConflictOpen  *nsgocore.Signal[bool]
+	portConflictInfo  *nsgocore.Signal[core.MCPPortConflictInfo]
+	portConflictDraft *nsgocore.Signal[string]
+	portConflictErr   *nsgocore.Signal[string]
+	copyTimer         *time.Timer
 }
 
-func newMCPSettingsState(cx *nsgocore.Scope) *mcpSettingsState {
+func newMCPSettingsState(cx *nsgocore.Scope, svc *core.Service) *mcpSettingsState {
+	initialPort := strconv.Itoa(mcpserver.DefaultMCPPort)
+	if svc != nil {
+		if p := svc.GetMCPStatus().Port; p > 0 {
+			initialPort = strconv.Itoa(p)
+		}
+	}
 	st := &mcpSettingsState{
-		revSig:        nsgocore.NewSignal(cx, 1),
-		statusMsgSig:  nsgocore.NewSignal(cx, ""),
-		selectedAgent: nsgocore.NewSignal(cx, ""),
-		snippetMode:   nsgocore.NewSignal(cx, "http"),
-		copiedKey:     nsgocore.NewSignal(cx, ""),
+		revSig:            nsgocore.NewSignal(cx, 1),
+		statusMsgSig:      nsgocore.NewSignal(cx, ""),
+		selectedAgent:     nsgocore.NewSignal(cx, ""),
+		snippetMode:       nsgocore.NewSignal(cx, "http"),
+		copiedKey:         nsgocore.NewSignal(cx, ""),
+		portDraft:         nsgocore.NewSignal(cx, initialPort),
+		trashConfirmOpen:  nsgocore.NewSignal(cx, false),
+		portConflictOpen:  nsgocore.NewSignal(cx, false),
+		portConflictInfo:  nsgocore.NewSignalFunc(cx, core.MCPPortConflictInfo{}, nil),
+		portConflictDraft: nsgocore.NewSignal(cx, ""),
+		portConflictErr:   nsgocore.NewSignal(cx, ""),
 	}
 	cx.Cleanup(func() {
 		if st.copyTimer != nil {
@@ -59,6 +80,21 @@ func newMCPSettingsState(cx *nsgocore.Scope) *mcpSettingsState {
 		}
 	})
 	return st
+}
+
+func (s *mcpSettingsState) openPortConflict(svc *core.Service, port int) {
+	if svc == nil {
+		return
+	}
+	info := svc.InspectMCPPort(port)
+	s.portConflictInfo.Set(info)
+	if info.SuggestedPort > 0 {
+		s.portConflictDraft.Set(strconv.Itoa(info.SuggestedPort))
+	} else {
+		s.portConflictDraft.Set(strconv.Itoa(core.SuggestAvailableMCPPort(info.Port)))
+	}
+	s.portConflictErr.Set("")
+	s.portConflictOpen.Set(true)
 }
 
 func (s *mcpSettingsState) bump() {
@@ -302,18 +338,52 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 								copyKey = "main-http"
 							}
 
-							return nsgocore.View{
-								Style: nsgocore.Style{Gap: 8},
-								Children: []nsgocore.Node{
-									renderMCPInsetCard(cx, []nsgocore.Node{
-										renderMCPLocalAddressRow(cx, host, tr, state, "main", st.EndpointURL),
-										renderMCPCodeSnippetRow(cx, host, tr, state, copyKey, tr.T("settings.mcp.copyJson"), snippet),
-									}),
-									nsgocore.View{
-										Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
-										Children: []nsgocore.Node{ui.Text(hint, 11.5, ui.Regular, colors.Muted)},
-									},
+							children := []nsgocore.Node{
+								renderMCPInsetCard(cx, []nsgocore.Node{
+									renderMCPLocalAddressRow(cx, host, tr, state, "main", st.EndpointURL),
+									renderMCPCodeSnippetRow(cx, host, tr, state, copyKey, tr.T("settings.mcp.copyJson"), snippet),
+								}),
+								nsgocore.View{
+									Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
+									Children: []nsgocore.Node{ui.Text(hint, 11.5, ui.Regular, colors.Muted)},
 								},
+							}
+							if st.Enabled && !st.Running {
+								conflictPort := st.Port
+								children = append(children, renderMCPInsetCard(cx, []nsgocore.Node{
+									nsgocore.View{
+										TestID: "settings-mcp-port-error",
+										Style: nsgocore.Style{
+											Direction:      nsgocore.Row,
+											AlignItems:     nsgocore.AlignCenter,
+											JustifyContent: nsgocore.JustifySpaceBetween,
+											Padding:        nsgocore.Symmetric(10, 12),
+											Gap:            12,
+										},
+										Children: []nsgocore.Node{
+											nsgocore.View{
+												Style: nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), Gap: 2},
+												Children: []nsgocore.Node{
+													ui.Text(tr.Tf("settings.mcp.portConflictBanner", map[string]any{"port": conflictPort}), 12.5, ui.Medium, colors.Danger),
+													ui.Text(tr.T("settings.mcp.portConflictBannerHint"), 11, ui.Regular, colors.Muted),
+												},
+											},
+											appui.OutlineButton("settings-mcp-open-port-conflict", tr.T("settings.mcp.inspectPortAction"), nil, func() {
+												state.openPortConflict(svc, conflictPort)
+											}),
+										},
+									},
+								}))
+							} else if msg := strings.TrimSpace(state.statusMsgSig.Get()); msg != "" {
+								children = append(children, nsgocore.View{
+									TestID:   "settings-mcp-status-msg",
+									Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
+									Children: []nsgocore.Node{ui.Text(msg, 11.5, ui.Regular, colors.Muted)},
+								})
+							}
+							return nsgocore.View{
+								Style:    nsgocore.Style{Gap: 8},
+								Children: children,
 							}
 						}),
 					},
@@ -444,10 +514,47 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 						}),
 					},
 					{
+						ID:          "mcp-port",
+						Title:       tr.T("settings.mcp.port"),
+						Description: tr.T("settings.mcp.portDesc"),
+						Keywords:    []string{"mcp", "port", "fixed", "localhost", "端口", "固定"},
+						Control: nsgocore.View{
+							Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
+							Children: []nsgocore.Node{
+								ui.Input{
+									TestID:      "settings-mcp-port-input",
+									Placeholder: strconv.Itoa(mcpserver.DefaultMCPPort),
+									Style:       nsgocore.Style{Width: nsgocore.Pt(96)},
+									Value:       state.portDraft.Get,
+									OnChange:    state.portDraft.Set,
+								},
+								appui.OutlineButton("settings-mcp-port-apply", tr.T("settings.mcp.applyPort"), nil, func() {
+									if svc == nil {
+										return
+									}
+									port, err := strconv.Atoi(strings.TrimSpace(state.portDraft.Get()))
+									if err != nil || port < 1 || port > 65535 {
+										state.statusMsgSig.Set(tr.T("settings.mcp.portInvalid"))
+										return
+									}
+									if err := svc.SetMCPPort(port); err != nil {
+										state.statusMsgSig.Set(err.Error())
+										state.openPortConflict(svc, port)
+										state.bump()
+										return
+									}
+									state.portDraft.Set(strconv.Itoa(port))
+									state.statusMsgSig.Set(tr.Tf("settings.mcp.portChanged", map[string]any{"port": port}))
+									state.bump()
+								}),
+							},
+						},
+					},
+					{
 						ID:          "mcp-allow-write",
 						Title:       tr.T("settings.mcp.allowWrite"),
 						Description: tr.T("settings.mcp.allowWriteDesc"),
-						Keywords:    []string{"mcp", "write", "readonly", "organize", "tag", "folder", "写入", "整理", "只读"},
+						Keywords:    []string{"mcp", "write", "readonly", "organize", "import", "tag", "folder", "写入", "整理", "导入", "只读"},
 						Control: appSwitch(cx, host, ws, "settings-mcp-allow-write", func() bool {
 							_ = state.revSig.Get()
 							return svc != nil && svc.GetMCPStatus().AllowWrite
@@ -457,6 +564,30 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 							}
 							cfg := svc.GetMCPSettings()
 							cfg.AllowWrite = v
+							if err := svc.SetMCPSettings(cfg); err != nil {
+								state.statusMsgSig.Set(err.Error())
+							}
+							state.bump()
+						}),
+					},
+					{
+						ID:          "mcp-allow-trash",
+						Title:       tr.T("settings.mcp.allowTrash"),
+						Description: tr.T("settings.mcp.allowTrashDesc"),
+						Keywords:    []string{"mcp", "trash", "delete", "remove", "permission", "回收站", "废纸篓", "删除", "权限"},
+						Control: appSwitch(cx, host, ws, "settings-mcp-allow-trash", func() bool {
+							_ = state.revSig.Get()
+							return svc != nil && svc.GetMCPStatus().AllowTrash
+						}, func(v bool) {
+							if svc == nil {
+								return
+							}
+							if v {
+								state.trashConfirmOpen.Set(true)
+								return
+							}
+							cfg := svc.GetMCPSettings()
+							cfg.AllowTrash = false
 							if err := svc.SetMCPSettings(cfg); err != nil {
 								state.statusMsgSig.Set(err.Error())
 							}
@@ -833,6 +964,227 @@ func renderMCPAgentSubpageCategory(
 		Icon:   icons.PuzzlePiece,
 		Groups: groups,
 	}
+}
+
+func renderMCPPortConflictDialog(
+	cx *nsgocore.Scope,
+	host *Host,
+	ws *Workspace,
+	tr *i18n.Bundle,
+	svc *core.Service,
+	state *mcpSettingsState,
+) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	closeDialog := func() {
+		state.portConflictOpen.Set(false)
+		state.portConflictErr.Set("")
+	}
+
+	return appDialog(cx, host, ws, appui.DialogSpec{
+		TestID: "settings-mcp-port-conflict-dialog",
+		Open:   state.portConflictOpen.Get,
+		OnOpenChange: func(v bool, _ base.Reason) {
+			if !v {
+				closeDialog()
+			}
+		},
+		Title: tr.T("settings.mcp.portConflictDialogTitle"),
+		Children: []nsgocore.Node{
+			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				info := state.portConflictInfo.Get()
+				children := make([]nsgocore.Node, 0, 5)
+				if info.Available {
+					children = append(children, ui.Text(
+						tr.Tf("settings.mcp.portNowAvailable", map[string]any{"port": info.Port}),
+						12.5, ui.Medium, func() nsgocore.Color { return settingsSuccessColor(cx) },
+					))
+				} else {
+					children = append(children, ui.Text(
+						tr.Tf("settings.mcp.portConflictDialogDesc", map[string]any{"port": info.Port}),
+						12.5, ui.Regular, colors.Muted,
+					))
+
+					occRows := make([]nsgocore.Node, 0, 3)
+					occRows = append(occRows, ui.Text(tr.T("settings.mcp.portOccupiedBy"), 11.5, ui.Semibold, colors.Muted))
+					if info.Occupant != nil && (info.Occupant.Process != "" || info.Occupant.PID > 0) {
+						procLabel := info.Occupant.Process
+						if procLabel == "" {
+							procLabel = tr.T("settings.mcp.portOccupantUnknownProcess")
+						}
+						if info.Occupant.PID > 0 {
+							procLabel = fmt.Sprintf("%s (PID %d)", procLabel, info.Occupant.PID)
+						}
+						occRows = append(occRows, nsgocore.Text{
+							TestID:    "settings-mcp-conflict-occupant",
+							Content:   procLabel,
+							Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold},
+							StyleFunc: ui.Colored(colors.Text),
+						})
+						detail := strings.TrimSpace(info.Occupant.Command)
+						if detail == "" {
+							detail = strings.TrimSpace(info.Occupant.Address)
+						}
+						if detail != "" {
+							occRows = append(occRows, nsgocore.Text{
+								Content:   detail,
+								MaxLines:  2,
+								Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono},
+								StyleFunc: ui.Colored(colors.Muted),
+							})
+						}
+					} else {
+						occRows = append(occRows, nsgocore.Text{
+							TestID:    "settings-mcp-conflict-occupant",
+							Content:   tr.T("settings.mcp.portOccupantUnavailable"),
+							Style:     nsgocore.Style{FontSize: 12},
+							StyleFunc: ui.Colored(colors.Muted),
+						})
+					}
+
+					children = append(children, nsgocore.View{
+						Style: nsgocore.Style{
+							Padding:      nsgocore.All(10),
+							CornerRadius: 8,
+							BorderWidth:  1,
+							Gap:          4,
+						},
+						StyleFunc: func() nsgocore.Style {
+							return nsgocore.Style{
+								Background:  colors.Inset(),
+								BorderColor: settingsBorderColor(cx),
+							}
+						},
+						Children: occRows,
+					})
+				}
+
+				switchChildren := []nsgocore.Node{
+					ui.Text(tr.T("settings.mcp.portSwitchLabel"), 12, ui.Medium, colors.Text),
+					ui.Input{
+						TestID:      "settings-mcp-conflict-port-input",
+						Placeholder: strconv.Itoa(mcpserver.DefaultMCPPort),
+						Value:       state.portConflictDraft.Get,
+						OnChange:    state.portConflictDraft.Set,
+					},
+				}
+				if info.SuggestedPort > 0 {
+					switchChildren = append(switchChildren, ui.Text(tr.Tf("settings.mcp.portSwitchHint", map[string]any{"port": info.SuggestedPort}), 11, ui.Regular, colors.Muted))
+				}
+				children = append(children,
+					nsgocore.View{
+						Style:    nsgocore.Style{Gap: 6},
+						Children: switchChildren,
+					},
+				)
+
+				if errMsg := strings.TrimSpace(state.portConflictErr.Get()); errMsg != "" {
+					children = append(children, ui.Text(errMsg, 11.5, ui.Medium, colors.Danger))
+				}
+
+				return nsgocore.View{
+					Style:    nsgocore.Style{Gap: 12},
+					Children: children,
+				}
+			}),
+		},
+		Footer: []nsgocore.Node{
+			appui.OutlineButton("settings-mcp-conflict-cancel", tr.T("common.cancel"), nil, closeDialog),
+			appui.OutlineButton("settings-mcp-conflict-retry", tr.T("settings.mcp.portConflictRetry"), icons.RefreshCw, func() {
+				if svc == nil {
+					return
+				}
+				targetPort := state.portConflictInfo.Get().Port
+				if targetPort <= 0 {
+					targetPort = svc.GetMCPStatus().Port
+				}
+				if err := svc.SetMCPPort(targetPort); err != nil {
+					refreshed := svc.InspectMCPPort(targetPort)
+					state.portConflictInfo.Set(refreshed)
+					state.portConflictErr.Set(err.Error())
+					state.bump()
+					return
+				}
+				state.portDraft.Set(strconv.Itoa(targetPort))
+				state.statusMsgSig.Set(tr.Tf("settings.mcp.portChanged", map[string]any{"port": targetPort}))
+				state.bump()
+				closeDialog()
+			}),
+			appui.Button(appui.ButtonSpec{
+				TestID:  "settings-mcp-conflict-switch",
+				Text:    tr.T("settings.mcp.portConflictSwitch"),
+				Variant: ui.ButtonPrimary,
+				OnPress: func() {
+					if svc == nil {
+						return
+					}
+					newPort, err := strconv.Atoi(strings.TrimSpace(state.portConflictDraft.Get()))
+					if err != nil || newPort < 1 || newPort > 65535 {
+						state.portConflictErr.Set(tr.T("settings.mcp.portInvalid"))
+						return
+					}
+					if err := svc.SetMCPPort(newPort); err != nil {
+						refreshed := svc.InspectMCPPort(newPort)
+						state.portConflictInfo.Set(refreshed)
+						if refreshed.SuggestedPort > 0 {
+							state.portConflictDraft.Set(strconv.Itoa(refreshed.SuggestedPort))
+						}
+						state.portConflictErr.Set(err.Error())
+						state.bump()
+						return
+					}
+					state.portDraft.Set(strconv.Itoa(newPort))
+					state.statusMsgSig.Set(tr.Tf("settings.mcp.portChanged", map[string]any{"port": newPort}))
+					state.bump()
+					closeDialog()
+				},
+			}),
+		},
+	})
+}
+
+func renderMCPTrashConfirmDialog(
+	_ *nsgocore.Scope,
+	_ *Host,
+	tr *i18n.Bundle,
+	svc *core.Service,
+	state *mcpSettingsState,
+) nsgocore.Node {
+	return appui.AlertDialog(appui.AlertDialogSpec{
+		TestID: "settings-mcp-trash-confirm-dialog",
+		Open:   state.trashConfirmOpen.Get,
+		OnOpenChange: func(v bool, _ base.Reason) {
+			if !v {
+				state.trashConfirmOpen.Set(false)
+			}
+		},
+		Title: tr.T("settings.mcp.allowTrashConfirmTitle"),
+		DescriptionFunc: func() string {
+			return tr.T("settings.mcp.allowTrashConfirmMessage")
+		},
+		Actions: []ui.AlertAction{
+			{Text: tr.T("common.cancel"), Variant: ui.ButtonOutline, Role: nsgocore.AlertCancel},
+			{
+				TestID:  "settings-mcp-trash-confirm-enable",
+				Text:    tr.T("settings.mcp.allowTrashConfirmEnable"),
+				Variant: ui.ButtonDanger,
+				Role:    nsgocore.AlertDestructive,
+				OnPress: func() {
+					state.trashConfirmOpen.Set(false)
+					if svc == nil {
+						return
+					}
+					cfg := svc.GetMCPSettings()
+					cfg.AllowTrash = true
+					if err := svc.SetMCPSettings(cfg); err != nil {
+						state.statusMsgSig.Set(err.Error())
+					} else {
+						state.statusMsgSig.Set(tr.T("settings.mcp.allowTrashEnabled"))
+					}
+					state.bump()
+				},
+			},
+		},
+	})
 }
 
 func maskMCPToken(token string) string {

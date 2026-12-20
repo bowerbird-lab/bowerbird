@@ -201,22 +201,53 @@ type updateItemMetadataInput struct {
 	Favorite *bool   `json:"favorite,omitempty" jsonschema:"Optional favorite state (toggles the built-in favorite tag). Omit to leave unchanged."`
 }
 
+type importItemInput struct {
+	Library   string            `json:"library,omitempty" jsonschema:"Optional target library ID or directory path. Defaults to the active library."`
+	FilePath  string            `json:"file_path,omitempty" jsonschema:"Absolute path to a local image or media file to copy into the library. Provide exactly one of file_path, url, or base64."`
+	URL       string            `json:"url,omitempty" jsonschema:"Remote http/https media URL (or data: URI) to download and save into the library. Provide exactly one of file_path, url, or base64."`
+	Base64    string            `json:"base64,omitempty" jsonschema:"Base64-encoded image/media bytes or data:<mime>;base64,... URI (ideal for AI-generated images). Provide exactly one of file_path, url, or base64."`
+	Filename  string            `json:"filename,omitempty" jsonschema:"Optional filename with extension (recommended when using base64, e.g. hero.png). Auto-detected from bytes/URL if omitted."`
+	Name      string            `json:"name,omitempty" jsonschema:"Optional display name for the saved item."`
+	Note      string            `json:"note,omitempty" jsonschema:"Optional note or description."`
+	SourceURL string            `json:"source_url,omitempty" jsonschema:"Optional source webpage/reference URL to attach as metadata."`
+	Prompt    string            `json:"prompt,omitempty" jsonschema:"Optional AI generation prompt used to create the image."`
+	Rating    *int              `json:"rating,omitempty" jsonschema:"Optional star rating from 0 to 5."`
+	Favorite  bool              `json:"favorite,omitempty" jsonschema:"When true, mark the imported item as favorite."`
+	Tags      []string          `json:"tags,omitempty" jsonschema:"Optional tags to attach to the imported item."`
+	FolderIDs []string          `json:"folder_ids,omitempty" jsonschema:"Optional folder IDs to place the imported item into."`
+	Headers   map[string]string `json:"headers,omitempty" jsonschema:"Optional HTTP request headers when importing from url."`
+	ParentID  string            `json:"parent_id,omitempty" jsonschema:"Optional existing item ID to attach this imported item to as a page in its collection / page group."`
+}
+
 type linkVariantsInput struct {
 	Library    string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ParentID   string   `json:"parent_id" jsonschema:"Primary item ID of the variant stack."`
-	VariantIDs []string `json:"variant_ids" jsonschema:"One or more item IDs to attach as variants."`
+	ParentID   string   `json:"parent_id" jsonschema:"Cover / primary item ID of the collection (page group / variant stack)."`
+	VariantIDs []string `json:"variant_ids" jsonschema:"One or more item IDs to attach as pages/variants."`
 }
 
 type unlinkVariantInput struct {
 	Library   string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ParentID  string `json:"parent_id" jsonschema:"Primary item ID of the variant stack."`
-	VariantID string `json:"variant_id" jsonschema:"Variant item ID to unlink."`
+	ParentID  string `json:"parent_id" jsonschema:"Cover / primary item ID of the collection (page group / variant stack)."`
+	VariantID string `json:"variant_id" jsonschema:"Member item ID to remove from the collection."`
 }
 
 type setPrimaryVariantInput struct {
 	Library      string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ParentID     string `json:"parent_id" jsonschema:"Current primary item ID of the variant stack."`
-	NewPrimaryID string `json:"new_primary_id" jsonschema:"Variant item ID to promote as the new primary item."`
+	ParentID     string `json:"parent_id" jsonschema:"Current cover / primary item ID of the collection (page group / variant stack)."`
+	NewPrimaryID string `json:"new_primary_id" jsonschema:"Member item ID to promote as the new cover / primary item."`
+}
+
+type reorderVariantsInput struct {
+	Library    string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
+	ItemID     string   `json:"item_id" jsonschema:"Any item ID belonging to the collection (page group / variant stack)."`
+	OrderedIDs []string `json:"ordered_ids" jsonschema:"Desired item IDs in order. The first ID becomes the cover (primary item); remaining members follow in order."`
+}
+
+type setVariantGroupInput struct {
+	Library string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
+	ItemIDs []string `json:"item_ids" jsonschema:"Two or more item IDs to form or update a collection (page group / variant stack), in desired page order."`
+	CoverID string   `json:"cover_id,omitempty" jsonschema:"Optional item ID to set as the cover (primary item). Defaults to the first item in item_ids."`
+	Replace bool     `json:"replace,omitempty" jsonschema:"When true, unlink any existing members of the cover's collection that are not in item_ids."`
 }
 
 type itemIDsInput struct {
@@ -424,7 +455,7 @@ func (s *Server) registerTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_variant_group",
-		Description: "Inspect a variant stack: returns the primary item and all linked variant items.",
+		Description: "Inspect a collection / page group (variant stack): returns the cover (primary) item and all ordered member pages.",
 		Annotations: readOnlyAnnotations("Get Variant Group"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getVariantGroupInput) (*mcp.CallToolResult, *VariantGroup, error) {
 		id := strings.TrimSpace(in.ItemID)
@@ -661,8 +692,65 @@ func (s *Server) registerTools() {
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "import_item",
+		Description: "Import and save an image or media asset into the library from a local file_path, a remote url, or base64/data URI (e.g. AI-generated images). Supports setting name, prompt, note, source_url, rating, favorite, tags, folders, and optionally attaching to an existing collection (parent_id). Automatically deduplicates by SHA-256.",
+		Annotations: writeAnnotations("Import Item", false, false),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in importItemInput) (*mcp.CallToolResult, *ItemDetail, error) {
+		if err := s.requireWrite(); err != nil {
+			return toolError(err), nil, nil
+		}
+		filePath := strings.TrimSpace(in.FilePath)
+		rawURL := strings.TrimSpace(in.URL)
+		b64 := strings.TrimSpace(in.Base64)
+		sourceCount := 0
+		if filePath != "" {
+			sourceCount++
+		}
+		if rawURL != "" {
+			sourceCount++
+		}
+		if b64 != "" {
+			sourceCount++
+		}
+		if sourceCount == 0 {
+			return toolError(errors.New("exactly one of file_path, url, or base64 is required")), nil, nil
+		}
+		if sourceCount > 1 {
+			return toolError(errors.New("provide only one source: file_path, url, or base64")), nil, nil
+		}
+		rating := 0
+		if in.Rating != nil {
+			if *in.Rating < 0 || *in.Rating > 5 {
+				return toolError(errors.New("rating must be between 0 and 5")), nil, nil
+			}
+			rating = *in.Rating
+		}
+		imported, err := s.backend.ImportItem(ctx, ImportItemParams{
+			Library:   in.Library,
+			FilePath:  filePath,
+			URL:       rawURL,
+			Base64:    b64,
+			Filename:  strings.TrimSpace(in.Filename),
+			Name:      strings.TrimSpace(in.Name),
+			Note:      in.Note,
+			SourceURL: strings.TrimSpace(in.SourceURL),
+			Prompt:    in.Prompt,
+			Rating:    rating,
+			Favorite:  in.Favorite,
+			Tags:      cleanNonEmpty(in.Tags),
+			FolderIDs: cleanNonEmpty(in.FolderIDs),
+			Headers:   in.Headers,
+			ParentID:  strings.TrimSpace(in.ParentID),
+		})
+		if err != nil {
+			return toolError(err), nil, nil
+		}
+		return nil, imported, nil
+	})
+
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "link_variants",
-		Description: "Attach one or more items as variants of a primary parent item.",
+		Description: "Attach one or more items as pages/members of a collection (page group / variant stack) under a cover primary item.",
 		Annotations: writeAnnotations("Link Variants", false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in linkVariantsInput) (*mcp.CallToolResult, *ItemDetail, error) {
 		if err := s.requireWrite(); err != nil {
@@ -682,7 +770,7 @@ func (s *Server) registerTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "unlink_variant",
-		Description: "Remove a variant item from its parent's variant stack without deleting the item.",
+		Description: "Remove a page/member item from its collection (page group / variant stack) without deleting the item.",
 		Annotations: writeAnnotations("Unlink Variant", false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in unlinkVariantInput) (*mcp.CallToolResult, *ItemDetail, error) {
 		if err := s.requireWrite(); err != nil {
@@ -702,7 +790,7 @@ func (s *Server) registerTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "set_primary_variant",
-		Description: "Promote a variant item to become the primary item of its variant stack.",
+		Description: "Promote a member item to become the cover (primary item) of its collection (page group / variant stack).",
 		Annotations: writeAnnotations("Set Primary Variant", false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPrimaryVariantInput) (*mcp.CallToolResult, *ItemDetail, error) {
 		if err := s.requireWrite(); err != nil {
@@ -721,11 +809,56 @@ func (s *Server) registerTools() {
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "reorder_variants",
+		Description: "Set the exact page order of an existing collection (page group / variant stack). The first item in ordered_ids becomes the cover (primary item).",
+		Annotations: writeAnnotations("Reorder Variants", false, true),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in reorderVariantsInput) (*mcp.CallToolResult, *VariantGroup, error) {
+		if err := s.requireWrite(); err != nil {
+			return toolError(err), nil, nil
+		}
+		itemID := strings.TrimSpace(in.ItemID)
+		orderedIDs := cleanNonEmpty(in.OrderedIDs)
+		if itemID == "" || len(orderedIDs) == 0 {
+			return toolError(errors.New("item_id and ordered_ids are required")), nil, nil
+		}
+		group, err := s.backend.ReorderVariants(ctx, in.Library, itemID, orderedIDs)
+		if err != nil {
+			return toolError(err), nil, nil
+		}
+		if group.Variants == nil {
+			group.Variants = []ItemSummary{}
+		}
+		return nil, group, nil
+	})
+
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "set_variant_group",
+		Description: "Create or configure a collection (page group / variant stack) from item_ids in a single call, setting its cover (cover_id or first item) and exact page order. Set replace=true to remove other members not listed.",
+		Annotations: writeAnnotations("Set Variant Group", false, true),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setVariantGroupInput) (*mcp.CallToolResult, *VariantGroup, error) {
+		if err := s.requireWrite(); err != nil {
+			return toolError(err), nil, nil
+		}
+		itemIDs := cleanNonEmpty(in.ItemIDs)
+		if len(itemIDs) < 2 {
+			return toolError(errors.New("item_ids must contain at least 2 distinct item IDs")), nil, nil
+		}
+		group, err := s.backend.SetVariantGroup(ctx, in.Library, itemIDs, strings.TrimSpace(in.CoverID), in.Replace)
+		if err != nil {
+			return toolError(err), nil, nil
+		}
+		if group.Variants == nil {
+			group.Variants = []ItemSummary{}
+		}
+		return nil, group, nil
+	})
+
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "trash_items",
-		Description: "Move one or more items to the Trash (recoverable via restore_items; never permanently deletes).",
+		Description: "Move one or more items to the Trash (recoverable via restore_items; permanent deletion and emptying Trash are never exposed). Requires the special Move to Trash permission in Bowerbird Settings -> MCP.",
 		Annotations: writeAnnotations("Trash Items", true, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in itemIDsInput) (*mcp.CallToolResult, statusOutput, error) {
-		if err := s.requireWrite(); err != nil {
+		if err := s.requireTrash(); err != nil {
 			return toolError(err), statusOutput{}, nil
 		}
 		ids := cleanNonEmpty(in.ItemIDs)

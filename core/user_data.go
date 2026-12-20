@@ -517,13 +517,13 @@ func (s *UserDataStore) GetMCPSettings() MCPSettings {
 	if s.data.MCP == nil {
 		return mcpserver.DefaultSettings()
 	}
-	return *s.data.MCP
+	return mcpserver.NormalizeSettings(*s.data.MCP)
 }
 
 func (s *UserDataStore) SetMCPSettings(settings MCPSettings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cp := settings
+	cp := mcpserver.NormalizeSettings(settings)
 	s.data.MCP = &cp
 	s.data.UpdatedAt = time.Now().Unix()
 	return s.saveLocked()

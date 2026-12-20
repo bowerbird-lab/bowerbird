@@ -44,9 +44,13 @@ func ResolveBridgeEndpoint(explicit string, defaultPort int) string {
 	}
 	port := defaultPort
 	if port <= 0 {
-		port = 41595
+		port = DefaultMCPPort
 	}
-	if envPort := strings.TrimSpace(os.Getenv("BOWERBIRD_API_PORT")); envPort != "" {
+	if envPort := strings.TrimSpace(os.Getenv("BOWERBIRD_MCP_PORT")); envPort != "" {
+		if p, err := strconv.Atoi(envPort); err == nil && p > 0 {
+			port = p
+		}
+	} else if envPort := strings.TrimSpace(os.Getenv("BOWERBIRD_API_PORT")); envPort != "" {
 		if p, err := strconv.Atoi(envPort); err == nil && p > 0 {
 			port = p
 		}
@@ -62,7 +66,7 @@ func ResolveBridgeToken(explicit string) string {
 }
 
 func RunStdioBridge(ctx context.Context, cfg StdioBridgeConfig) error {
-	endpoint := ResolveBridgeEndpoint(cfg.Endpoint, 41595)
+	endpoint := ResolveBridgeEndpoint(cfg.Endpoint, DefaultMCPPort)
 	token := ResolveBridgeToken(cfg.Token)
 
 	httpClient := &http.Client{}

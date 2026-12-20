@@ -204,6 +204,55 @@ func settingsStatusPill(cx *nsgocore.Scope, text string, running bool) nsgocore.
 	}
 }
 
+func settingsDangerActionPill(cx *nsgocore.Scope, testID, text string, onPress func()) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	return nsgocore.View{
+		TestID: testID,
+		Role:   nsgocore.RoleButton,
+		Label:  text,
+		OnPress: func(nsgocore.PressEvent) {
+			if onPress != nil {
+				onPress()
+			}
+		},
+		Style: nsgocore.Style{
+			Direction:    nsgocore.Row,
+			AlignItems:   nsgocore.AlignCenter,
+			Gap:          6,
+			Height:       nsgocore.Pt(24),
+			Padding:      nsgocore.Symmetric(0, 10),
+			CornerRadius: 999,
+			FlexShrink:   nsgocore.NoShrink,
+		},
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{
+				Background: colors.Danger().Faded(0.14),
+				Hover:      &nsgocore.Style{Background: colors.Danger().Faded(0.22)},
+			}
+		},
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style: nsgocore.Style{
+					Width:        nsgocore.Pt(6),
+					Height:       nsgocore.Pt(6),
+					CornerRadius: 3,
+					FlexShrink:   nsgocore.NoShrink,
+				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{Background: colors.Danger()}
+				},
+			},
+			nsgocore.Text{
+				Content:   text,
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium},
+				StyleFunc: ui.Colored(colors.Danger),
+			},
+			ui.Icon(icons.ChevronRight, 12, colors.Danger),
+		},
+	}
+}
+
 func settingsKeycapBadge(cx *nsgocore.Scope, text string) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	return nsgocore.View{

@@ -13,15 +13,20 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"bowerbird/pkg/mcpserver"
 )
 
 type AssetServer struct {
-	port      int
-	listener  net.Listener
-	manager   *LibraryManager
-	mcpServer *mcpserver.Server
+	port        int
+	listener    net.Listener
+	manager     *LibraryManager
+	mcpServer   *mcpserver.Server
+	mcpMu       sync.Mutex
+	mcpListener net.Listener
+	mcpPort     int
+	mcpErr      string
 }
 
 func newAssetServer(manager *LibraryManager) *AssetServer {
@@ -68,6 +73,96 @@ func (s *AssetServer) start() {
 		}
 	}()
 	log.Printf("[AssetServer] running on http://127.0.0.1:%d", s.port)
+
+	mcpSettings := mcpserver.DefaultSettings()
+	if s.manager != nil && s.manager.userData != nil {
+		mcpSettings = s.manager.userData.GetMCPSettings()
+	}
+	if err := s.SyncMCPListener(mcpSettings); err != nil {
+		log.Printf("[MCPServer] failed to listen on fixed port %d: %v", mcpSettings.Port, err)
+	}
+}
+
+func resolveMCPListenPort(settings mcpserver.Settings) (int, bool) {
+	if envPort := strings.TrimSpace(os.Getenv("BOWERBIRD_MCP_PORT")); envPort != "" {
+		if envPort == "0" {
+			return 0, true
+		}
+		if p, err := strconv.Atoi(envPort); err == nil && p >= 1 && p <= 65535 {
+			return p, false
+		}
+	}
+	if strings.TrimSpace(os.Getenv("BOWERBIRD_API_PORT")) == "0" {
+		return 0, true
+	}
+	norm := mcpserver.NormalizeSettings(settings)
+	return norm.Port, false
+}
+
+func (s *AssetServer) SyncMCPListener(settings mcpserver.Settings) error {
+	if s == nil {
+		return nil
+	}
+	s.mcpMu.Lock()
+	defer s.mcpMu.Unlock()
+
+	if !settings.Enabled {
+		if s.mcpListener != nil {
+			_ = s.mcpListener.Close()
+			s.mcpListener = nil
+		}
+		s.mcpPort = 0
+		s.mcpErr = ""
+		return nil
+	}
+
+	targetPort, allowEphemeral := resolveMCPListenPort(settings)
+	if s.mcpListener != nil {
+		if (!allowEphemeral && s.mcpPort == targetPort) || (allowEphemeral && s.mcpPort > 0) {
+			s.mcpErr = ""
+			return nil
+		}
+	}
+
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", targetPort))
+	if err != nil {
+		if s.mcpListener == nil {
+			s.mcpErr = err.Error()
+			s.mcpPort = 0
+		}
+		return err
+	}
+
+	if s.mcpListener != nil {
+		_ = s.mcpListener.Close()
+	}
+
+	s.mcpListener = ln
+	s.mcpPort = ln.Addr().(*net.TCPAddr).Port
+	s.mcpErr = ""
+
+	mcpMux := http.NewServeMux()
+	mcpHandler := s.mcpServer.HTTPHandler()
+	mcpMux.Handle("/mcp", mcpHandler)
+	mcpMux.Handle("/mcp/", mcpHandler)
+	handler := s.corsMiddleware(mcpMux)
+
+	go func(activeLn net.Listener) {
+		if serveErr := http.Serve(activeLn, handler); serveErr != nil && !errors.Is(serveErr, net.ErrClosed) {
+			log.Printf("[MCPServer] serve error: %v", serveErr)
+		}
+	}(ln)
+	log.Printf("[MCPServer] running on http://127.0.0.1:%d/mcp", s.mcpPort)
+	return nil
+}
+
+func (s *AssetServer) GetMCPListenerStatus() (port int, running bool, errMsg string) {
+	if s == nil {
+		return 0, false, ""
+	}
+	s.mcpMu.Lock()
+	defer s.mcpMu.Unlock()
+	return s.mcpPort, s.mcpListener != nil, s.mcpErr
 }
 
 func (s *AssetServer) corsMiddleware(next http.Handler) http.Handler {
@@ -85,6 +180,13 @@ func (s *AssetServer) corsMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *AssetServer) Stop() error {
+	s.mcpMu.Lock()
+	if s.mcpListener != nil {
+		_ = s.mcpListener.Close()
+		s.mcpListener = nil
+		s.mcpPort = 0
+	}
+	s.mcpMu.Unlock()
 	if s.listener != nil {
 		return s.listener.Close()
 	}

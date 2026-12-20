@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -1258,22 +1259,110 @@ func (s *Service) SetMCPSettings(settings MCPSettings) error {
 	if root == nil || root.userData == nil {
 		return ErrCoreNotInitialized
 	}
+	norm := mcpserver.NormalizeSettings(settings)
+	if err := root.userData.SetMCPSettings(norm); err != nil {
+		return err
+	}
+	var syncErr error
+	if root.assetServer != nil {
+		syncErr = root.assetServer.SyncMCPListener(norm)
+	}
+	s.emit(MCPSettingsChangedEvent, norm)
+	return syncErr
+}
+
+func (s *Service) SetMCPPort(port int) error {
+	root := s.root()
+	if root == nil || root.userData == nil {
+		return ErrCoreNotInitialized
+	}
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("invalid MCP server port %d", port)
+	}
+	settings := root.userData.GetMCPSettings()
+	oldPort := settings.Port
+	if oldPort == port {
+		if settings.Enabled && root.assetServer != nil {
+			if err := root.assetServer.SyncMCPListener(settings); err != nil {
+				return fmt.Errorf("MCP server port %d is unavailable: %w", port, err)
+			}
+			s.emit(MCPSettingsChangedEvent, settings)
+		}
+		return nil
+	}
+	settings.Port = port
 	if err := root.userData.SetMCPSettings(settings); err != nil {
 		return err
+	}
+	if settings.Enabled && root.assetServer != nil {
+		if err := root.assetServer.SyncMCPListener(settings); err != nil {
+			settings.Port = oldPort
+			_ = root.userData.SetMCPSettings(settings)
+			_ = root.assetServer.SyncMCPListener(settings)
+			s.emit(MCPSettingsChangedEvent, settings)
+			return fmt.Errorf("MCP server port %d is unavailable: %w", port, err)
+		}
 	}
 	s.emit(MCPSettingsChangedEvent, settings)
 	return nil
 }
 
+func (s *Service) InspectMCPPort(port int) MCPPortConflictInfo {
+	if port <= 0 {
+		port = s.GetMCPStatus().Port
+	}
+	if port < 1 || port > 65535 {
+		port = mcpserver.DefaultMCPPort
+	}
+	if root := s.root(); root != nil && root.assetServer != nil {
+		listenPort, running, _ := root.assetServer.GetMCPListenerStatus()
+		if running && listenPort == port {
+			return MCPPortConflictInfo{
+				Port:      port,
+				Available: true,
+			}
+		}
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err == nil {
+		_ = ln.Close()
+		return MCPPortConflictInfo{
+			Port:      port,
+			Available: true,
+		}
+	}
+	return MCPPortConflictInfo{
+		Port:          port,
+		Available:     false,
+		Error:         err.Error(),
+		Occupant:      inspectPortOccupant(port),
+		SuggestedPort: SuggestAvailableMCPPort(port),
+	}
+}
+
 func (s *Service) GetMCPStatus() MCPStatus {
 	settings := s.GetMCPSettings()
-	port := s.GetAPIServerPort()
+	var (
+		listenPort int
+		running    bool
+		listenErr  string
+	)
+	if root := s.root(); root != nil && root.assetServer != nil {
+		listenPort, running, listenErr = root.assetServer.GetMCPListenerStatus()
+	}
+	port := listenPort
 	if port <= 0 {
-		port = 41595
+		port = settings.Port
+	}
+	if port <= 0 {
+		port = mcpserver.DefaultMCPPort
 	}
 	return MCPStatus{
 		Enabled:      settings.Enabled,
 		AllowWrite:   settings.AllowWrite,
+		AllowTrash:   settings.AllowTrash,
+		Running:      settings.Enabled && running,
+		Error:        listenErr,
 		RequireToken: settings.RequireToken,
 		HasToken:     strings.TrimSpace(settings.Token) != "",
 		Token:        settings.Token,

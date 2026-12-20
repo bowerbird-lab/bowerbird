@@ -2240,6 +2240,90 @@ func (m *LibraryManager) ImportSingleFileWithTagsAndFolder(srcPath string, tags 
 	return res.item, nil
 }
 
+func (m *LibraryManager) ImportSingleFileWithOptions(srcPath string, opts ImportItemOptions, preserveSource bool) (*Item, error) {
+	cleanPath := normalizeDropPath(srcPath)
+	if cleanPath == "" {
+		return nil, errors.New("file path is empty")
+	}
+	stat, err := os.Stat(cleanPath)
+	if err != nil {
+		return nil, err
+	}
+	if stat.IsDir() {
+		return nil, fmt.Errorf("file_path must be a file, not a directory: %s", cleanPath)
+	}
+
+	m.mu.RLock()
+	active := m.activeLib
+	m.mu.RUnlock()
+	if active == nil {
+		return nil, errors.New("no active library")
+	}
+	if pathIsWithin(active.Path, cleanPath) {
+		internalID := extractInternalItemID(cleanPath)
+		if internalID == "" {
+			return nil, errors.New("cannot import internal library file")
+		}
+		existing, gErr := m.GetItem(internalID)
+		if gErr != nil || existing == nil {
+			return nil, errors.New("internal item not found")
+		}
+		return existing, nil
+	}
+
+	res := m.prepareSingleFileImport(importJob{
+		index:     0,
+		srcPath:   cleanPath,
+		folderIDs: opts.FolderIDs,
+		tags:      opts.Tags,
+		name:      opts.Name,
+		note:      opts.Note,
+		url:       opts.URL,
+		rating:    opts.Rating,
+		prompt:    opts.Prompt,
+	})
+	if res.err != nil {
+		return nil, res.err
+	}
+	if res.item == nil {
+		return nil, errors.New("failed to import file")
+	}
+	if preserveSource {
+		res.srcPath = ""
+	}
+	m.commitImportBatch([]preparedImportResult{res}, true)
+
+	if res.isExisting {
+		existing := res.item
+		if (existing.Note == "" && opts.Note != "") || (existing.URL == "" && opts.URL != "") || (existing.Prompt == "" && opts.Prompt != "") || (existing.Rating == 0 && opts.Rating > 0) {
+			note := existing.Note
+			if note == "" {
+				note = opts.Note
+			}
+			rawURL := existing.URL
+			if rawURL == "" {
+				rawURL = opts.URL
+			}
+			prompt := existing.Prompt
+			if prompt == "" {
+				prompt = opts.Prompt
+			}
+			rating := existing.Rating
+			if rating == 0 && opts.Rating > 0 {
+				rating = opts.Rating
+			}
+			_, _ = m.UpdateItemDetails(existing.ID, note, rawURL, rating, prompt)
+		}
+	}
+
+	m.notifyItemsUpdated()
+	if updated, gErr := m.GetItem(res.item.ID); gErr == nil && updated != nil {
+		m.emit("library-items-upserted", []Item{*updated})
+		return updated, nil
+	}
+	return res.item, nil
+}
+
 func (m *LibraryManager) ImportFromBase64(filename string, base64Data string) (*Item, error) {
 	return m.ImportFromBase64WithOptions(filename, base64Data, ImportItemOptions{})
 }
