@@ -11,6 +11,7 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	"bowerbird/internal/plugin"
+	"bowerbird/pkg/ingest"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
@@ -1322,32 +1323,9 @@ func renderPluginWindowSheet(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, pl
 				} else if tab.Entry.URL != "" {
 					source = nsgocore.WebSrc(tab.Entry.URL)
 					if tab.Entry.InterceptDownloads {
+						tabID := tab.ID
 						onDownload = func(dl nsgocore.WebDownload) {
-							if !sess.interceptDownloads.Get() {
-								return
-							}
-							if dl.State != nsgocore.WebDownloadFinished || strings.TrimSpace(dl.Path) == "" || host.svc == nil {
-								return
-							}
-							go func(path, tabID string) {
-								imported, err := host.svc.ImportFiles([]string{path})
-								host.Post(func() {
-									ws := host.ensureMainWorkspace()
-									if err != nil {
-										if ws != nil {
-											ws.Toast(ui.ToastError, err.Error())
-										}
-										return
-									}
-									if len(imported) > 0 {
-										sess.incrementTabBadge(tabID)
-										if ws != nil {
-											ws.RefreshAll()
-											ws.Toast(ui.ToastSuccess, imported[0].Name)
-										}
-									}
-								})
-							}(dl.Path, tab.ID)
+							handlePluginWindowDownload(host, sess, tabID, dl)
 						}
 					}
 				}
@@ -1447,4 +1425,57 @@ func renderPluginWindowSheet(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, pl
 			webStack,
 		},
 	}
+}
+
+func (h *Host) pluginDownloadTarget() (*core.Service, *Workspace, ingest.Destination) {
+	if h == nil {
+		return nil, nil, ingest.RootDestination()
+	}
+	_, ws := h.activeWorkspace()
+	svc := h.svc
+	if ws != nil && ws.svc != nil {
+		svc = ws.svc
+	}
+	dest := ingest.RootDestination()
+	if ws != nil && !ws.IsRemote() && ws.nav != nil && ws.nav.Get() == NavFolder && ws.folderID != nil {
+		if fid := strings.TrimSpace(ws.folderID.Get()); fid != "" {
+			dest = ingest.FolderDestination(fid)
+		}
+	}
+	return svc, ws, dest
+}
+
+func handlePluginWindowDownload(host *Host, sess *pluginWindowSession, tabID string, dl nsgocore.WebDownload) {
+	if host == nil || sess == nil || !sess.interceptDownloads.Get() {
+		return
+	}
+	if dl.State != nsgocore.WebDownloadFinished || strings.TrimSpace(dl.Path) == "" {
+		return
+	}
+	svc, targetWS, dest := host.pluginDownloadTarget()
+	if svc == nil {
+		return
+	}
+	go func(path string) {
+		res, err := IngestPathsWithPluginHost(svc, host.pluginHost, []string{path}, dest)
+		host.Post(func() {
+			ws := targetWS
+			if ws == nil {
+				ws = host.ensureMainWorkspace()
+			}
+			if err != nil && len(res.ImportedItems) == 0 {
+				if ws != nil {
+					ws.Toast(ui.ToastError, err.Error())
+				}
+				return
+			}
+			if len(res.ImportedItems) > 0 {
+				sess.incrementTabBadge(tabID)
+				if ws != nil {
+					ws.RefreshAll()
+					ws.Toast(ui.ToastSuccess, res.ImportedItems[0].Name)
+				}
+			}
+		})
+	}(dl.Path)
 }

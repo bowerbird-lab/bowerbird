@@ -3,9 +3,11 @@ package nsapp
 import (
 	"encoding/base64"
 	"encoding/json"
+	"image/color"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -1029,5 +1031,146 @@ func TestPluginWindowWebViewNotRemountedOnUnrelatedPrefsChange(t *testing.T) {
 
 	if got := app.FindMounted("id:plugin-window-webview").ID; got != initialWebID {
 		t.Fatalf("plugin-window-webview remounted when switching plain to inset: got node %d, want %d", got, initialWebID)
+	}
+}
+
+func TestPluginWindowDownloadTargetsActiveFolder(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	if _, err := mgr.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	folderA, err := svc.CreateFolder("Folder A", "")
+	if err != nil {
+		t.Fatalf("CreateFolder A: %v", err)
+	}
+	folderB, err := svc.CreateFolder("Folder B", "")
+	if err != nil {
+		t.Fatalf("CreateFolder B: %v", err)
+	}
+	pDir := filepath.Join(dataDir, "plugins", "test.remote")
+	if err := os.MkdirAll(pDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifestJSON := `{
+		"id": "test.remote",
+		"name": "Remote Collector",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"windows": [{ "id": "browse", "title": "Browse", "url": "https://example.com/board", "interceptDownloads": true }]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatalf("WriteFile plugin.json: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	host.pluginHost.SetEnabled("test.remote", true)
+	pl, ok := host.pluginHost.Get("test.remote")
+	if !ok {
+		t.Fatal("expected plugin test.remote to load")
+	}
+
+	ws := host.ensureMainWorkspace()
+	var sess *pluginWindowSession
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		host.BindScope(cx)
+		ws.Bind(cx)
+		sess = newPluginWindowSession(cx, host, pl, pluginWindowKey(pl.Manifest.ID), pl.Manifest.UI.Windows[0], core.Item{})
+		return nsgocore.View{}
+	}, nsgotest.Size(800, 600))
+
+	tabID := sess.activeTabID.Get()
+	waitForItems := func(want int) []core.Item {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Settle()
+			items, err := svc.GetItems("", "newest")
+			if err == nil && len(items) >= want {
+				return items
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		items, _ := svc.GetItems("", "newest")
+		t.Fatalf("GetItems count = %d, want %d", len(items), want)
+		return nil
+	}
+
+	imgDir := t.TempDir()
+	pRoot := writeTestPNG(t, imgDir, "root-dl.png", 24, 24, color.RGBA{200, 80, 60, 255})
+	pFolderA := writeTestPNG(t, imgDir, "folder-a-dl.png", 24, 24, color.RGBA{60, 180, 90, 255})
+	pTrash := writeTestPNG(t, imgDir, "trash-view-dl.png", 24, 24, color.RGBA{90, 120, 220, 255})
+
+	app.Post(func() {
+		ws.Navigate(NavAll, "")
+		handlePluginWindowDownload(host, sess, tabID, nsgocore.WebDownload{
+			State: nsgocore.WebDownloadFinished,
+			Path:  pRoot,
+		})
+	})
+	items := waitForItems(1)
+	if len(items[0].Folders) != 0 {
+		t.Fatalf("root download folders = %v, want empty", items[0].Folders)
+	}
+
+	app.Post(func() {
+		ws.Navigate(NavFolder, folderA.ID)
+		handlePluginWindowDownload(host, sess, tabID, nsgocore.WebDownload{
+			State: nsgocore.WebDownloadFinished,
+			Path:  pFolderA,
+		})
+	})
+	items = waitForItems(2)
+	var itemA *core.Item
+	for i := range items {
+		if items[i].Name == "folder-a-dl" {
+			itemA = &items[i]
+			break
+		}
+	}
+	if itemA == nil || !slices.Contains(itemA.Folders, folderA.ID) {
+		t.Fatalf("folder download item = %+v, want folders containing %s", itemA, folderA.ID)
+	}
+
+	app.Post(func() {
+		ws.Navigate(NavFolder, folderB.ID)
+		handlePluginWindowDownload(host, sess, tabID, nsgocore.WebDownload{
+			State: nsgocore.WebDownloadFinished,
+			Path:  pFolderA,
+		})
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Settle()
+		full, err := svc.GetItem(itemA.ID)
+		if err == nil && full != nil && slices.Contains(full.Folders, folderB.ID) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	fullA, err := svc.GetItem(itemA.ID)
+	if err != nil || fullA == nil || !slices.Contains(fullA.Folders, folderA.ID) || !slices.Contains(fullA.Folders, folderB.ID) {
+		t.Fatalf("duplicate download item folders = %+v, want both %s and %s", fullA, folderA.ID, folderB.ID)
+	}
+
+	app.Post(func() {
+		ws.Navigate(NavTrash, "")
+		handlePluginWindowDownload(host, sess, tabID, nsgocore.WebDownload{
+			State: nsgocore.WebDownloadFinished,
+			Path:  pTrash,
+		})
+	})
+	items = waitForItems(3)
+	var itemTrash *core.Item
+	for i := range items {
+		if items[i].Name == "trash-view-dl" {
+			itemTrash = &items[i]
+			break
+		}
+	}
+	if itemTrash == nil || len(itemTrash.Folders) != 0 {
+		t.Fatalf("download while viewing trash = %+v, want saved to root with no folders", itemTrash)
 	}
 }
