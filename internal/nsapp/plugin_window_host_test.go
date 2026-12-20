@@ -956,3 +956,78 @@ func TestPluginWindowRemoteVsLocalChromeAndActionBar(t *testing.T) {
 		t.Fatal("expected bottom action bar removed")
 	}
 }
+
+func TestPluginWindowWebViewNotRemountedOnUnrelatedPrefsChange(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	if _, err := mgr.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	pDir := filepath.Join(dataDir, "plugins", "test.remote")
+	if err := os.MkdirAll(pDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifestJSON := `{
+		"id": "test.remote",
+		"name": "Remote Collector",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"windows": [{ "id": "browse", "title": "Browse", "url": "https://example.com/board" }]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatalf("WriteFile plugin.json: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	host.pluginHost.SetEnabled("test.remote", true)
+	pl, ok := host.pluginHost.Get("test.remote")
+	if !ok {
+		t.Fatal("expected plugin test.remote to load")
+	}
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		host.BindScope(cx)
+		sess := newPluginWindowSession(cx, host, pl, pluginWindowKey(pl.Manifest.ID), pl.Manifest.UI.Windows[0], core.Item{})
+		return renderPluginWindow(cx, host, pl, sess)
+	}, nsgotest.Size(1040, 700))
+
+	initialWebID := app.FindMounted("id:plugin-window-webview").ID
+	initialSheetID := app.FindMounted("id:plugin-window-sheet").ID
+	initialSidebarID := app.FindMounted("id:plugin-window-sidebar").ID
+
+	host.UpdatePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen })
+	app.Settle()
+
+	if got := app.FindMounted("id:plugin-window-webview").ID; got != initialWebID {
+		t.Fatalf("plugin-window-webview remounted on SidebarOpen toggle: got node %d, want %d", got, initialWebID)
+	}
+	if got := app.FindMounted("id:plugin-window-sheet").ID; got != initialSheetID {
+		t.Fatalf("plugin-window-sheet remounted on SidebarOpen toggle: got node %d, want %d", got, initialSheetID)
+	}
+	if got := app.FindMounted("id:plugin-window-sidebar").ID; got != initialSidebarID {
+		t.Fatalf("plugin-window-sidebar remounted on SidebarOpen toggle: got node %d, want %d", got, initialSidebarID)
+	}
+
+	host.UpdatePrefs(func(p *Prefs) {
+		p.InspectorOpen = !p.InspectorOpen
+		p.SidebarWidth = 280
+		p.RowHeight = 260
+	})
+	app.Settle()
+
+	if got := app.FindMounted("id:plugin-window-webview").ID; got != initialWebID {
+		t.Fatalf("plugin-window-webview remounted on unrelated prefs update: got node %d, want %d", got, initialWebID)
+	}
+
+	host.UpdatePrefs(func(p *Prefs) {
+		p.ShellLayout = ShellLayoutInset
+		p.ExperimentalInsetUI = true
+	})
+	app.Settle()
+
+	if got := app.FindMounted("id:plugin-window-webview").ID; got != initialWebID {
+		t.Fatalf("plugin-window-webview remounted when switching plain to inset: got node %d, want %d", got, initialWebID)
+	}
+}

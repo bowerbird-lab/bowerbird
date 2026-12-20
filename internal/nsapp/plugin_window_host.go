@@ -499,7 +499,9 @@ func newPluginWindowSession(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin, w
 func renderPluginWindow(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin, sess *pluginWindowSession) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	tr := host.Translator()
-	layout := func() appui.ShellLayout { return pluginWindowShellLayout(host) }
+	layoutMemo := nsgocore.NewMemo(cx, func() appui.ShellLayout { return pluginWindowShellLayout(host) })
+	layout := layoutMemo.Get
+	isFramedMemo := nsgocore.NewMemo(cx, func() bool { return layout() == appui.ShellLayoutFramed })
 
 	dragBar := renderPluginWindowDragBar(cx, host, tr, pl, sess, layout)
 	sidebar := renderPluginWindowSidebar(cx, host, tr, sess, layout)
@@ -528,7 +530,7 @@ func renderPluginWindow(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin, sess 
 		},
 		Children: []nsgocore.Node{
 			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-				if layout() == appui.ShellLayoutFramed {
+				if isFramedMemo.Get() {
 					return nsgocore.View{
 						TestID: "plugin-window-framed-card",
 						StyleFunc: func() nsgocore.Style {
