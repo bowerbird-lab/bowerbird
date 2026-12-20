@@ -1016,3 +1016,359 @@ func TestGalleryVariantStyleCollageAndMaxThreePages(t *testing.T) {
 		t.Fatal("expected collage hidden when VariantStyle is cover")
 	}
 }
+
+func TestGalleryPacedScrollBuildsAllVisibleSlots(t *testing.T) {
+	items := make([]Item, 300)
+	for i := range items {
+		items[i] = Item{
+			ID:        fmt.Sprintf("item-%03d", i),
+			Name:      fmt.Sprintf("Item %03d", i),
+			Width:     800,
+			Height:    600,
+			Extension: "png",
+			MediaKind: "image",
+		}
+	}
+
+	built := make(map[string]bool)
+	var rowHSig *nsgocore.Signal[float64]
+
+	root := nsgocore.NewRoot(nsgocore.RootOptions{})
+	t.Cleanup(root.Dispose)
+	tree := nsgocore.NewTree(root, nsgocore.ApproxTextEngine{})
+	tree.SetViewPacing(true)
+	tree.Resize(nsgocore.Size{Width: 1200, Height: 900}, nsgocore.Geometry{})
+	tree.Mount(func(cx *nsgocore.Scope) nsgocore.Node {
+		rowHSig = nsgocore.NewSignal(cx, 95.0)
+		return Render(cx, Spec{
+			LayoutMode:        func() string { return ModeGrid },
+			RowHeight:         rowHSig.Get,
+			EnableTransitions: func() bool { return false },
+			Count:             func() int { return len(items) },
+			IDAt:              func(i int) string { return items[i].ID },
+			DimsAt:            func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt: func(i int, id string) Item {
+				built[id] = true
+				return items[i]
+			},
+			SyncMode: true,
+		})
+	})
+
+	for range 10 {
+		tree.Commit()
+		if !tree.Pacing() {
+			break
+		}
+		tree.RunFrameAt(time.Now())
+	}
+
+	ratios := make([]float32, len(items))
+	for i := range ratios {
+		ratios[i] = 800.0 / 600.0
+	}
+	ps := computePlanState(layoutPrefs{layoutMode: ModeGrid, rowHeight: float64(gridColsForZoom(95.0))}, ratios, 1200, len(items), items[0].ID)
+	firstSlot, lastSlot, ok := ps.plan.VisibleSlotRange(0, 900)
+	if !ok || lastSlot <= 32 {
+		t.Fatalf("expected >32 visible slots in viewport, got [%d, %d)", firstSlot, lastSlot)
+	}
+	var missing []string
+	for i := firstSlot; i < lastSlot; i++ {
+		id := items[i].ID
+		if !built[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		t.Fatalf("missing %d viewport slots under view pacing (first missing=%q, total viewport slots=%d): %v",
+			len(missing), missing[0], lastSlot-firstSlot, missing[:min(10, len(missing))])
+	}
+}
+
+func TestGalleryScrolledDownUnderViewPacingDropsNoSlots(t *testing.T) {
+	items := make([]Item, 600)
+	for i := range items {
+		items[i] = Item{
+			ID:        fmt.Sprintf("item-%03d", i),
+			Name:      fmt.Sprintf("Item %03d", i),
+			Width:     800,
+			Height:    600,
+			Extension: "png",
+			MediaKind: "image",
+		}
+	}
+
+	mounted := make(map[string]bool)
+	var scrollRef *nsgocore.Ref
+	var bandSig *nsgocore.Signal[scrollBand]
+
+	root := nsgocore.NewRoot(nsgocore.RootOptions{})
+	t.Cleanup(root.Dispose)
+	tree := nsgocore.NewTree(root, nsgocore.ApproxTextEngine{})
+	tree.SetViewPacing(true)
+	tree.Resize(nsgocore.Size{Width: 1000, Height: 600}, nsgocore.Geometry{})
+
+	ratios := make([]float32, len(items))
+	for i := range ratios {
+		ratios[i] = 800.0 / 600.0
+	}
+	ps := computePlanState(layoutPrefs{layoutMode: ModeGrid, rowHeight: float64(gridColsForZoom(120.0))}, ratios, 1000, len(items), items[0].ID)
+
+	tree.Mount(func(cx *nsgocore.Scope) nsgocore.Node {
+		scrollRef = &nsgocore.Ref{}
+		bandSig = nsgocore.NewSignal(cx, scrollBand{startY: 0, endY: 1050})
+		slotsFn := func() []visibleSlotItem {
+			band := bandSig.Get()
+			first, last, ok := ps.plan.VisibleSlotRange(float32(band.startY), float32(band.endY))
+			if !ok {
+				return nil
+			}
+			out := make([]visibleSlotItem, 0, last-first)
+			for i := first; i < last; i++ {
+				s := ps.plan.Slots[i]
+				out = append(out, visibleSlotItem{
+					index: s.Index,
+					id:    items[s.Index].ID,
+					x:     ps.padX + s.X,
+					y:     ps.padY + s.Y,
+					w:     s.W,
+					h:     s.H,
+					fullH: s.FullH,
+				})
+			}
+			return out
+		}
+		return nsgocore.Scroll{
+			Ref:   scrollRef,
+			Style: nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{
+						Width:  nsgocore.Pct(100),
+						Height: nsgocore.Pt(nsgocore.Points(ps.padY*2 + ps.plan.TotalHeight)),
+					},
+					Children: []nsgocore.Node{
+						eagerEach(
+							cx,
+							slotsFn,
+							func(s visibleSlotItem) string { return s.id },
+							func(cx *nsgocore.Scope, slotFn func() visibleSlotItem) nsgocore.Node {
+								id := slotFn().id
+								mounted[id] = true
+								cx.Cleanup(func() { delete(mounted, id) })
+								return nsgocore.View{
+									TestID:  "slot-" + id,
+									OnPress: func(nsgocore.PressEvent) {},
+									StyleFunc: func() nsgocore.Style {
+										s := slotFn()
+										return nsgocore.Style{
+											Position: nsgocore.Absolute,
+											Left:     nsgocore.Pt(nsgocore.Points(s.x)),
+											Top:      nsgocore.Pt(nsgocore.Points(s.y)),
+											Width:    nsgocore.Pt(nsgocore.Points(s.w)),
+											Height:   nsgocore.Pt(nsgocore.Points(s.fullH)),
+										}
+									},
+								}
+							},
+						),
+					},
+				},
+			},
+		}
+	})
+
+	settle := func() {
+		for range 20 {
+			tree.Commit()
+			if !tree.Pacing() {
+				break
+			}
+			tree.RunFrameAt(time.Now())
+		}
+	}
+	settle()
+
+	for _, scrollY := range []float64{600, 1400, 2200, 3200, 4800, 2600, 0} {
+		root.Run(func() {
+			scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(scrollY)}, false)
+			bandSig.Set(scrollBand{startY: max(0, scrollY-450), endY: scrollY + 600 + 450})
+		})
+		settle()
+
+		first, last, ok := ps.plan.VisibleSlotRange(float32(scrollY), float32(scrollY+600))
+		if !ok {
+			t.Fatalf("expected visible slots at scrollY=%.0f", scrollY)
+		}
+		var missing []string
+		for i := first; i < last; i++ {
+			id := items[i].ID
+			if !mounted[id] {
+				missing = append(missing, id)
+				continue
+			}
+			slot := ps.plan.Slots[i]
+			screenY := ps.padY + slot.Y - float32(scrollY) + slot.FullH/2
+			if screenY >= 1 && screenY <= 599 {
+				if tree.HitTest(nsgocore.Point{
+					X: nsgocore.Points(ps.padX + slot.X + slot.W/2),
+					Y: nsgocore.Points(screenY),
+				}) == 0 {
+					missing = append(missing, id+"(unhit)")
+				}
+			}
+		}
+		if len(missing) > 0 {
+			t.Fatalf("at scrollY=%.0f, %d of %d viewport slots were missing: %v",
+				scrollY, len(missing), last-first, missing)
+		}
+	}
+}
+
+func TestEagerEachKeyReuseOrderAndDisposal(t *testing.T) {
+	type rowItem struct {
+		id  string
+		val int
+	}
+	var listSig *nsgocore.Signal[[]rowItem]
+	builtCount := make(map[string]int)
+	disposedCount := make(map[string]int)
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		listSig = nsgocore.NewSignalFunc(cx, []rowItem{
+			{id: "a", val: 1},
+			{id: "b", val: 2},
+			{id: "c", val: 3},
+		}, nil)
+		return nsgocore.View{
+			TestID: "container",
+			Style:  nsgocore.Style{Width: nsgocore.Pt(400), Height: nsgocore.Pt(400)},
+			Children: []nsgocore.Node{
+				eagerEach(cx, listSig.Get, func(r rowItem) string { return r.id }, func(cx *nsgocore.Scope, item func() rowItem) nsgocore.Node {
+					id := item().id
+					builtCount[id]++
+					cx.Cleanup(func() { disposedCount[id]++ })
+					return nsgocore.View{
+						TestID: "row-" + id,
+						Style:  nsgocore.Style{Height: nsgocore.Pt(20)},
+						Children: []nsgocore.Node{
+							nsgocore.Text{
+								TestID:      "text-" + id,
+								ContentFunc: func() string { return fmt.Sprintf("%s:%d", id, item().val) },
+							},
+						},
+					}
+				}),
+			},
+		}
+	}, nsgotest.Size(400, 400))
+
+	childIDs := func() []string {
+		kids := app.Find("id:container").Children
+		out := make([]string, len(kids))
+		for i, k := range kids {
+			out[i] = k.Props.TestID
+		}
+		return out
+	}
+
+	if got := childIDs(); !slices.Equal(got, []string{"row-a", "row-b", "row-c"}) {
+		t.Fatalf("initial order = %v", got)
+	}
+
+	app.Post(func() {
+		listSig.Set([]rowItem{{id: "b", val: 20}, {id: "c", val: 30}, {id: "d", val: 40}})
+	})
+	app.Settle()
+	if got := childIDs(); !slices.Equal(got, []string{"row-b", "row-c", "row-d"}) {
+		t.Fatalf("after scroll down order = %v", got)
+	}
+	if builtCount["b"] != 1 || builtCount["c"] != 1 || builtCount["d"] != 1 || disposedCount["a"] != 1 {
+		t.Fatalf("unexpected lifecycle counts: built=%v disposed=%v", builtCount, disposedCount)
+	}
+	if got := app.Find("id:text-b").Text; got != "b:20" {
+		t.Fatalf("text-b = %q, want b:20", got)
+	}
+
+	app.Post(func() {
+		listSig.Set([]rowItem{{id: "d", val: 40}, {id: "c", val: 30}, {id: "b", val: 20}})
+	})
+	app.Settle()
+	if got := childIDs(); !slices.Equal(got, []string{"row-d", "row-c", "row-b"}) {
+		t.Fatalf("after reverse order = %v", got)
+	}
+	if builtCount["b"] != 1 || builtCount["c"] != 1 || builtCount["d"] != 1 {
+		t.Fatalf("reverse rebuilt existing rows: built=%v", builtCount)
+	}
+
+	app.Post(func() { listSig.Set(nil) })
+	app.Settle()
+	if got := childIDs(); len(got) != 0 {
+		t.Fatalf("after clear order = %v, want empty", got)
+	}
+	if disposedCount["b"] != 1 || disposedCount["c"] != 1 || disposedCount["d"] != 1 {
+		t.Fatalf("expected all rows disposed on clear, got %v", disposedCount)
+	}
+}
+
+func TestGalleryDatasetSwitchThroughEmptyResetsScrollWindow(t *testing.T) {
+	makeItems := func(prefix string, n int) []Item {
+		out := make([]Item, n)
+		for i := range n {
+			out[i] = Item{
+				ID:        fmt.Sprintf("%s-%03d", prefix, i),
+				Name:      fmt.Sprintf("%s %03d", prefix, i),
+				Width:     800,
+				Height:    600,
+				Extension: "png",
+				MediaKind: "image",
+			}
+		}
+		return out
+	}
+
+	var itemsSig *nsgocore.Signal[[]Item]
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		itemsSig = nsgocore.NewSignalFunc(cx, makeItems("a", 300), nil)
+		return Render(cx, Spec{
+			LayoutMode:        func() string { return ModeGrid },
+			RowHeight:         func() float64 { return 180 },
+			EnableTransitions: func() bool { return false },
+			DataRev:           func() int { return len(itemsSig.Get()) },
+			Count:             func() int { return len(itemsSig.Get()) },
+			IDAt:              func(i int) string { return itemsSig.Get()[i].ID },
+			DimsAt:            func(i int) (int, int) { it := itemsSig.Get()[i]; return it.Width, it.Height },
+			ItemAt:            func(i int, _ string) Item { return itemsSig.Get()[i] },
+			Empty: func(*nsgocore.Scope) nsgocore.Node {
+				return nsgocore.View{TestID: "empty-view", Style: nsgocore.Style{Width: nsgocore.Pt(100), Height: nsgocore.Pt(40)}}
+			},
+			SyncMode: true,
+		})
+	}, nsgotest.Size(1000, 600))
+
+	app.Scroll("id:gallery-list", 5000)
+	if app.Exists("id:gallery-item-a-000") {
+		t.Fatal("expected a-000 unmounted after scrolling to y=5000")
+	}
+
+	app.Post(func() { itemsSig.Set(nil) })
+	app.Settle()
+	app.Find("id:empty-view")
+
+	app.Post(func() { itemsSig.Set(makeItems("b", 12)) })
+	app.Settle()
+	app.Find("id:gallery-item-b-000")
+	app.Find("id:gallery-item-b-011")
+
+	app.Post(func() { itemsSig.Set(makeItems("c", 300)) })
+	app.Settle()
+	app.Scroll("id:gallery-list", 5000)
+	if app.Exists("id:gallery-item-c-000") {
+		t.Fatal("expected c-000 unmounted after scrolling to y=5000")
+	}
+
+	app.Post(func() { itemsSig.Set(makeItems("d", 10)) })
+	app.Settle()
+	app.Find("id:gallery-item-d-000")
+	app.Find("id:gallery-item-d-009")
+}

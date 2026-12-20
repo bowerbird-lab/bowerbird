@@ -328,9 +328,17 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				if cur.itemCount == 0 {
 					scrollY = 0
 					maxScrollY = 0
-				} else if canvasHeaderHSig.Get()+float64(cur.padY*2+cur.plan.TotalHeight) <= scrollY {
-					scrollY = 0
 					syncBandNow(0)
+					scrollRef.ScrollTo(nsgocore.Point{Y: 0}, false)
+				} else {
+					nextTotalH := canvasHeaderHSig.Get() + float64(cur.padY*2+cur.plan.TotalHeight)
+					nextMax := max(0.0, nextTotalH-currentViewportH())
+					maxScrollY = nextMax
+					if scrollY > nextMax {
+						scrollY = nextMax
+						syncBandNow(scrollY)
+						scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(scrollY)}, false)
+					}
 				}
 			}
 			prevPlan = cur
@@ -689,10 +697,11 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 							return st
 						},
 						Children: []nsgocore.Node{
-							nsgocore.Each(
+							eagerEach(
+								cx,
 								visibleSlotsMemo.Get,
 								func(s visibleSlotItem) string { return s.id },
-								func(cx *nsgocore.Scope, slotFn func() visibleSlotItem, _ func() int) nsgocore.Node {
+								func(cx *nsgocore.Scope, slotFn func() visibleSlotItem) nsgocore.Node {
 									return renderVirtualSlot(cx, &spec, slotFn, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery)
 								},
 							),
