@@ -32,7 +32,6 @@ func (m *mockDiscovery) Browse(_ context.Context, done func([]connect.Service, e
 func (m *mockDiscovery) Stop() {}
 
 func TestPeersModalDesktopAndMobileUI(t *testing.T) {
-	// Start a remote peer server to scan/pair against.
 	remoteDir := t.TempDir()
 	t.Setenv("BOWERBIRD_USER_DATA_DIR", remoteDir)
 	remoteMgr := core.NewLibraryManager()
@@ -55,7 +54,6 @@ func TestPeersModalDesktopAndMobileUI(t *testing.T) {
 	remoteCode := remoteSrv.GetPairingCode()
 	qrPayload := fmt.Sprintf(`{"v":1,"name":"RemoteLib","hosts":[%q],"code":%q}`, remoteURL, remoteCode)
 
-	// Local app host & workspace.
 	mgr, svc, dataDir := setupIsolatedService(t)
 	if _, err := mgr.CreateLibrary(dataDir, "LocalLib"); err != nil {
 		t.Fatalf("CreateLibrary local: %v", err)
@@ -71,8 +69,6 @@ func TestPeersModalDesktopAndMobileUI(t *testing.T) {
 		Device:    connect.Device{Name: "TestPhone"},
 	}
 	ws := NewWorkspace(host, svc)
-	// The peers modal lives in Settings; this test asserts on it directly, so
-	// leave the mobile welcome screen (which covers MainView with no paired peer).
 	ws.DismissWelcome()
 
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(420, 800))
@@ -103,7 +99,6 @@ func TestPeersModalDesktopAndMobileUI(t *testing.T) {
 		t.Fatalf("expected paired peer %q in PeerStore, got %+v", remoteURL, peers)
 	}
 
-	// Verify mobile inspector overlay is offscreen by default and toggles cleanly.
 	if tx := app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateX; tx <= 0 {
 		t.Fatalf("expected mobile-inspector-overlay to be offscreen by default, got TranslateX=%v", tx)
 	}
@@ -150,9 +145,6 @@ func TestMobileSetupPairComputerButton(t *testing.T) {
 	ws := NewWorkspace(host, svc)
 
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(420, 800))
-	// A mobile install with no library and no paired peer shows the connect
-	// onboarding screen, which now owns the pairing entry that setup-view used
-	// to provide here.
 	if app.Find("id:welcome-view") == nil {
 		t.Fatal("expected welcome-view on mobile with no library and no paired peer")
 	}
@@ -181,7 +173,6 @@ func TestPeers_RemembersConnectedDevicesAcrossRestarts(t *testing.T) {
 	remoteURL := fmt.Sprintf("http://127.0.0.1:%d", remoteSrv.GetPort())
 	qrPayload := fmt.Sprintf(`{"v":1,"name":"StudioDesktop","hosts":[%q],"code":%q}`, remoteURL, remoteSrv.GetPairingCode())
 
-	// First session: desktop host pairs and connects to another device.
 	_, svc1, dataDir := setupIsolatedService(t)
 	host1 := NewTestHost(svc1, dataDir)
 	ws1 := NewWorkspace(host1, svc1)
@@ -201,7 +192,6 @@ func TestPeers_RemembersConnectedDevicesAcrossRestarts(t *testing.T) {
 		t.Fatal("expected ActiveID to be persisted after connecting")
 	}
 
-	// Second session: new Host + Workspace using the same dataDir restores the remembered device.
 	_, svc2, _ := setupIsolatedService(t)
 	host2 := NewTestHost(svc2, dataDir)
 	ws2 := NewWorkspace(host2, svc2)
@@ -214,7 +204,6 @@ func TestPeers_RemembersConnectedDevicesAcrossRestarts(t *testing.T) {
 		t.Fatalf("restored RemotePeer = %+v, want %q", got, remoteURL)
 	}
 
-	// Disconnecting clears ActiveID while keeping the device remembered in PeerStore.
 	ws2.DisconnectRemotePeer()
 	if ws2.IsRemote() {
 		t.Fatal("expected DisconnectRemotePeer to leave remote mode")

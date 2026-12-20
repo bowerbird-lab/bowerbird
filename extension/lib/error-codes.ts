@@ -1,7 +1,3 @@
-/**
- * Agreed Error and Success Codes between Go Backend and Browser Extension.
- */
-
 export const ErrorCodes = {
   CORE_NOT_INITIALIZED: "ERR_CORE_NOT_INITIALIZED",
   APP_NOT_INITIALIZED: "ERR_APP_NOT_INITIALIZED",

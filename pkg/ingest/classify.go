@@ -9,8 +9,6 @@ import (
 	"github.com/owocc/bowerbird/drag"
 )
 
-// ExtractInternalItemID returns the item ID when filePath sits inside a
-// library's items/<id>/ directory, or "" for external paths.
 func ExtractInternalItemID(filePath string) string {
 	clean := filepath.Clean(filePath)
 	parts := strings.Split(clean, string(filepath.Separator))
@@ -25,8 +23,6 @@ func ExtractInternalItemID(filePath string) string {
 	return ""
 }
 
-// PathIsWithin reports whether target is base itself or below it, using path
-// components rather than a raw string prefix.
 func PathIsWithin(base, target string) bool {
 	if base == "" || target == "" {
 		return false
@@ -44,8 +40,6 @@ func PathIsWithin(base, target string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// IsLibraryBookkeeping reports whether path names one of a library's own
-// metadata/database bookkeeping files.
 func IsLibraryBookkeeping(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
 	switch base {
@@ -55,13 +49,23 @@ func IsLibraryBookkeeping(path string) bool {
 	return false
 }
 
-// NormalizeDropPath converts a dropped URI or path into a cleaned local
-// filesystem path, returning "" for non-file URLs or empty strings.
 func NormalizeDropPath(raw string) string {
 	return drag.NormalizeDropPath(raw)
 }
 
-// NormalizeURLs extracts and deduplicates valid http/https URLs from raw lines.
+func IsDataMediaURI(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if !strings.HasPrefix(lower, "data:") {
+		return false
+	}
+	comma := strings.IndexByte(lower, ',')
+	if comma <= 5 || comma+1 >= len(lower) {
+		return false
+	}
+	header := lower[5:comma]
+	return strings.HasPrefix(header, "image/") || strings.HasPrefix(header, "video/") || strings.HasPrefix(header, "audio/")
+}
+
 func NormalizeURLs(raw []string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -71,16 +75,23 @@ func NormalizeURLs(raw []string) []string {
 			if line == "" {
 				continue
 			}
-			// Browser text drags sometimes prefix the link with its title.
+			if IsDataMediaURI(line) {
+				if !seen[line] {
+					seen[line] = true
+					out = append(out, line)
+				}
+				continue
+			}
 			lowerLine := strings.ToLower(line)
-			if idx := strings.Index(lowerLine, "https://"); idx > 0 {
-				line = line[idx:]
-			} else if idx := strings.Index(lowerLine, "http://"); idx > 0 {
-				line = line[idx:]
+			if !strings.HasPrefix(lowerLine, "http://") && !strings.HasPrefix(lowerLine, "https://") {
+				if idx := strings.Index(lowerLine, "https://"); idx > 0 {
+					line = line[idx:]
+				} else if idx := strings.Index(lowerLine, "http://"); idx > 0 {
+					line = line[idx:]
+				}
 			}
 			line = strings.TrimRight(line, ".,;:!?)]}>\"'")
 			if !strings.Contains(line, "://") && strings.Contains(line, ".") && !strings.HasPrefix(line, "/") && !strings.HasPrefix(line, `\`) {
-				// Only auto-prefix bare domains when they look like web URLs (contain a dot and no path-like Windows drive).
 				if len(line) < 2 || line[1] != ':' {
 					line = "https://" + line
 				}
@@ -100,8 +111,6 @@ func NormalizeURLs(raw []string) []string {
 	return out
 }
 
-// SplitDroppedURIs separates raw drop strings into http(s) URLs, local
-// filesystem paths, and skipped entries.
 func SplitDroppedURIs(raw []string) (urls, paths []string, skipped []SkippedEntry) {
 	for _, entry := range raw {
 		trimmed := strings.TrimSpace(entry)
@@ -110,7 +119,7 @@ func SplitDroppedURIs(raw []string) (urls, paths []string, skipped []SkippedEntr
 			continue
 		}
 		lower := strings.ToLower(trimmed)
-		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || IsDataMediaURI(trimmed) {
 			urls = append(urls, trimmed)
 			continue
 		}
@@ -123,8 +132,6 @@ func SplitDroppedURIs(raw []string) (urls, paths []string, skipped []SkippedEntr
 	return urls, paths, skipped
 }
 
-// ClassifyExtensionAndMediaKind infers a normalized lowercase extension (without
-// leading dot) and broad media kind ("image", "video", "audio", "document", "other").
 func ClassifyExtensionAndMediaKind(nameOrPath string) (string, string) {
 	clean := strings.TrimSpace(nameOrPath)
 	if u, err := url.Parse(clean); err == nil && u.Scheme != "" && u.Path != "" {

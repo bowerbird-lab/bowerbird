@@ -23,6 +23,8 @@ jobs:
       - name: Shared module tests
         working-directory: shared
         run: go test ./...
+      - name: Install Linux runtime libs for drag tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-1
       - name: Drag module tests
         working-directory: pkg/drag
         run: go test ./...

@@ -13,11 +13,34 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// uiLayout abstracts platform-specific UI layout decisions between Desktop and
-// Mobile shells while sharing workspace state, modals, and core content views.
+type settingsSubpage struct {
+	ParentTitle string
+	Title       string
+	BackTestID  string
+	BackLabel   string
+	OnBack      func()
+}
+
+type settingsShellParams struct {
+	Categories     []ui.SettingsCategory
+	Category       *nsgocore.Signal[string]
+	Query          *nsgocore.Signal[string]
+	SidebarOpen    *nsgocore.Signal[bool]
+	Subpage        *settingsSubpage
+	HeaderTrailing nsgocore.Node
+	CanGoBack      func() bool
+	CanGoForward   func() bool
+	OnGoBack       func()
+	OnGoForward    func()
+	OnSelectNav    func(id string)
+	MCPRunning     func() bool
+	Dialogs        []nsgocore.Node
+}
+
 type uiLayout interface {
 	IsMobile() bool
 	RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
+	RenderSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, params settingsShellParams) nsgocore.Node
 	RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, onZoomChange func(float64)) nsgocore.Node
 	RenderGalleryHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node
 	ShowFilterBar(ws *Workspace) bool
@@ -28,7 +51,6 @@ type uiLayout interface {
 	SettingsOptions(host *Host) (narrow func() bool, hideHeading bool)
 }
 
-// layoutFor returns the active UI layout implementation for host.
 func layoutFor(host *Host) uiLayout {
 	if host != nil && host.IsMobile() {
 		return mobileLayout{}

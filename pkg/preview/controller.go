@@ -8,10 +8,6 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
 
-// Controller is the headless (renderless) state and event engine for the
-// preview viewport. It encapsulates mouse, touchpad, gesture, and keyboard
-// input and exposes reactive ViewportState response values for rendering layers
-// and sibling overlay layers.
 type Controller struct {
 	mu       sync.RWMutex
 	opts     Options
@@ -22,7 +18,7 @@ type Controller struct {
 	dragStartPos    nsgocore.Point
 	dragStartOffset nsgocore.Point
 	dragButton      nsgocore.MouseButton
-	panMode         uint8 // 0=none, 1=mouse, 2=gesture
+	panMode         uint8
 
 	pinchBaseZoom float64
 	rotationBase  float64
@@ -33,9 +29,6 @@ type Controller struct {
 	subs      map[uint64]func(ViewportState)
 }
 
-// NewController constructs a renderless preview Controller bound to cx (when
-// non-nil) and initialized with opts. Passing a nil Scope creates a pure
-// headless controller suitable for unit tests without an NSGo tree.
 func NewController(cx *nsgocore.Scope, opts Options) *Controller {
 	o := opts.withDefaults()
 	c := &Controller{
@@ -57,7 +50,6 @@ func NewController(cx *nsgocore.Scope, opts Options) *Controller {
 	return c
 }
 
-// Ref returns the NSGo Ref attached by Renderless to the stage container.
 func (c *Controller) Ref() *nsgocore.Ref {
 	if c == nil {
 		return nil
@@ -65,15 +57,12 @@ func (c *Controller) Ref() *nsgocore.Ref {
 	return c.ref
 }
 
-// Focus requests keyboard focus on the mounted Renderless stage container.
 func (c *Controller) Focus() {
 	if c != nil && c.ref != nil {
 		c.ref.Focus()
 	}
 }
 
-// State returns the current ViewportState. Inside an NSGo reactive scope, it
-// creates a tracked read so dependent views re-render when parameters change.
 func (c *Controller) State() ViewportState {
 	if c == nil {
 		return ViewportState{Zoom: 1.0, FitScale: 1.0, EffectiveScale: 1.0}
@@ -84,7 +73,6 @@ func (c *Controller) State() ViewportState {
 	return c.StateUntracked()
 }
 
-// StateUntracked returns the current ViewportState without registering reactive tracking.
 func (c *Controller) StateUntracked() ViewportState {
 	if c == nil {
 		return ViewportState{Zoom: 1.0, FitScale: 1.0, EffectiveScale: 1.0}
@@ -94,8 +82,6 @@ func (c *Controller) StateUntracked() ViewportState {
 	return c.state
 }
 
-// Subscribe registers a listener notified whenever ViewportState changes.
-// Returns an unsubscribe function.
 func (c *Controller) Subscribe(fn func(ViewportState)) func() {
 	if c == nil || fn == nil {
 		return func() {}
@@ -115,7 +101,6 @@ func (c *Controller) Subscribe(fn func(ViewportState)) func() {
 	}
 }
 
-// SetOptions updates controller options and recomputes constraints.
 func (c *Controller) SetOptions(opts Options) {
 	if c == nil {
 		return
@@ -128,7 +113,6 @@ func (c *Controller) SetOptions(opts Options) {
 	c.publish(next, subs)
 }
 
-// SetStageSize updates the available viewport stage dimensions in points.
 func (c *Controller) SetStageSize(w, h float64) {
 	if c == nil || w < 32 || h < 32 {
 		return
@@ -146,7 +130,6 @@ func (c *Controller) SetStageSize(w, h float64) {
 	c.publish(next, subs)
 }
 
-// SetNaturalSize updates the intrinsic dimensions of the previewed media.
 func (c *Controller) SetNaturalSize(w, h float64) {
 	if c == nil {
 		return
@@ -170,7 +153,6 @@ func (c *Controller) SetNaturalSize(w, h float64) {
 	c.publish(next, subs)
 }
 
-// SetZoomable enables or disables interactive zoom/pan for the current item.
 func (c *Controller) SetZoomable(zoomable bool) {
 	if c == nil {
 		return
@@ -196,8 +178,6 @@ func (c *Controller) SetZoomable(zoomable bool) {
 	c.publish(next, subs)
 }
 
-// ConfigureForItem resets viewport transforms when switching to a new item
-// and applies its zoomability and intrinsic dimensions in one state update.
 func (c *Controller) ConfigureForItem(zoomable bool, natW, natH float64) {
 	if c == nil {
 		return
@@ -226,7 +206,6 @@ func (c *Controller) ConfigureForItem(zoomable bool, natW, natH float64) {
 	c.publish(next, subs)
 }
 
-// SetZoom sets the relative zoom factor (1.0 = fit to stage) around the stage center.
 func (c *Controller) SetZoom(zoom float64) {
 	if c == nil {
 		return
@@ -238,8 +217,6 @@ func (c *Controller) SetZoom(zoom float64) {
 	c.ZoomAt(zoom, cx, cy)
 }
 
-// ZoomAt sets the zoom factor while keeping the point at stage coordinate
-// (anchorX, anchorY) fixed beneath the cursor/gesture focal point.
 func (c *Controller) ZoomAt(zoom, anchorX, anchorY float64) {
 	if c == nil {
 		return
@@ -270,7 +247,6 @@ func (c *Controller) ZoomAt(zoom, anchorX, anchorY float64) {
 	c.publish(next, subs)
 }
 
-// ZoomBy multiplies the current zoom by factor around the stage center.
 func (c *Controller) ZoomBy(factor float64) {
 	if c == nil || factor <= 0 {
 		return
@@ -279,7 +255,6 @@ func (c *Controller) ZoomBy(factor float64) {
 	c.ZoomAt(st.Zoom*factor, st.StageWidth/2, st.StageHeight/2)
 }
 
-// ZoomByAt multiplies the current zoom by factor around stage coordinate (anchorX, anchorY).
 func (c *Controller) ZoomByAt(factor, anchorX, anchorY float64) {
 	if c == nil || factor <= 0 {
 		return
@@ -288,19 +263,16 @@ func (c *Controller) ZoomByAt(factor, anchorX, anchorY float64) {
 	c.ZoomAt(st.Zoom*factor, anchorX, anchorY)
 }
 
-// ZoomIn increases zoom by Options.ZoomStep around the stage center.
 func (c *Controller) ZoomIn() {
 	st := c.StateUntracked()
 	c.SetZoom(st.Zoom + c.optsCopy().ZoomStep)
 }
 
-// ZoomOut decreases zoom by Options.ZoomStep around the stage center.
 func (c *Controller) ZoomOut() {
 	st := c.StateUntracked()
 	c.SetZoom(st.Zoom - c.optsCopy().ZoomStep)
 }
 
-// ZoomToActual zooms so EffectiveScale == 1.0 (1:1 intrinsic pixels), clamped to bounds.
 func (c *Controller) ZoomToActual() {
 	c.mu.RLock()
 	fit := c.state.FitScale
@@ -313,7 +285,6 @@ func (c *Controller) ZoomToActual() {
 	c.ZoomAt(1.0/fit, cx, cy)
 }
 
-// PanBy shifts the content offset by (dx, dy) points.
 func (c *Controller) PanBy(dx, dy float64) {
 	if c == nil {
 		return
@@ -331,7 +302,6 @@ func (c *Controller) PanBy(dx, dy float64) {
 	c.publish(next, subs)
 }
 
-// SetOffset sets the content pan offset explicitly.
 func (c *Controller) SetOffset(x, y float64) {
 	if c == nil {
 		return
@@ -349,7 +319,6 @@ func (c *Controller) SetOffset(x, y float64) {
 	c.publish(next, subs)
 }
 
-// Reset restores fit-to-window zoom (1.0), centered offset (0, 0), and zero rotation.
 func (c *Controller) Reset() {
 	if c == nil {
 		return
@@ -369,12 +338,10 @@ func (c *Controller) Reset() {
 	c.publish(next, subs)
 }
 
-// HandleLayout updates the stage dimensions from NSGo OnLayout bounds.
 func (c *Controller) HandleLayout(b nsgocore.Bounds) {
 	c.SetStageSize(float64(b.Size.Width), float64(b.Size.Height))
 }
 
-// HandleFocus marks the stage as focused.
 func (c *Controller) HandleFocus() {
 	if c == nil {
 		return
@@ -390,7 +357,6 @@ func (c *Controller) HandleFocus() {
 	c.publish(next, subs)
 }
 
-// HandleBlur clears transient held states (SpaceHeld, Dragging, Modifiers) on focus loss.
 func (c *Controller) HandleBlur() {
 	if c == nil {
 		return
@@ -407,7 +373,6 @@ func (c *Controller) HandleBlur() {
 	c.publish(next, subs)
 }
 
-// HandleMouseEnter records pointer entry and position.
 func (c *Controller) HandleMouseEnter(ev nsgocore.MouseEvent) {
 	if c == nil {
 		return
@@ -422,7 +387,6 @@ func (c *Controller) HandleMouseEnter(ev nsgocore.MouseEvent) {
 	c.publish(next, subs)
 }
 
-// HandleMouseLeave records pointer exit and cancels idle drags if no button is held.
 func (c *Controller) HandleMouseLeave(ev nsgocore.MouseEvent) {
 	if c == nil {
 		return
@@ -442,7 +406,6 @@ func (c *Controller) HandleMouseLeave(ev nsgocore.MouseEvent) {
 	c.publish(next, subs)
 }
 
-// HandleMouseDown handles mouse button presses (double-click zoom toggle and drag panning).
 func (c *Controller) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 	if c == nil {
 		return
@@ -501,7 +464,6 @@ func (c *Controller) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 	c.publish(next, subs)
 }
 
-// HandleMouseMove tracks cursor coordinates and updates pan offsets during mouse drags.
 func (c *Controller) HandleMouseMove(ev nsgocore.MouseEvent) {
 	if c == nil {
 		return
@@ -529,7 +491,6 @@ func (c *Controller) HandleMouseMove(ev nsgocore.MouseEvent) {
 	c.publish(next, subs)
 }
 
-// HandleMouseUp completes mouse drag interactions.
 func (c *Controller) HandleMouseUp(ev nsgocore.MouseButtonEvent) {
 	if c == nil {
 		return
@@ -549,7 +510,6 @@ func (c *Controller) HandleMouseUp(ev nsgocore.MouseButtonEvent) {
 	c.publish(next, subs)
 }
 
-// HandleWheel handles both mouse wheel turns and touchpad two-finger scroll/zoom.
 func (c *Controller) HandleWheel(ev nsgocore.WheelEvent) {
 	if c == nil {
 		return
@@ -599,7 +559,6 @@ func (c *Controller) HandleWheel(ev nsgocore.WheelEvent) {
 	c.publish(next, subs)
 }
 
-// HandlePinch handles trackpad / touch pinch gestures anchored at ev.Position.
 func (c *Controller) HandlePinch(ev nsgocore.GestureEvent) {
 	if c == nil {
 		return
@@ -653,7 +612,6 @@ func (c *Controller) HandlePinch(ev nsgocore.GestureEvent) {
 	c.publish(next, subs)
 }
 
-// HandlePan handles touch/trackpad pan gestures.
 func (c *Controller) HandlePan(ev nsgocore.PanEvent) {
 	if c == nil {
 		return
@@ -706,7 +664,6 @@ func (c *Controller) HandlePan(ev nsgocore.PanEvent) {
 	c.publish(next, subs)
 }
 
-// HandleRotation handles two-finger trackpad rotation gestures when Options.AllowRotate is true.
 func (c *Controller) HandleRotation(ev nsgocore.GestureEvent) {
 	if c == nil {
 		return
@@ -728,8 +685,6 @@ func (c *Controller) HandleRotation(ev nsgocore.GestureEvent) {
 	c.publish(next, subs)
 }
 
-// HandleKeyDown handles keyboard zoom, pan, Space-hand toggle, and navigation events.
-// Returns true when the event was consumed by the controller.
 func (c *Controller) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 	if c == nil {
 		return false
@@ -830,7 +785,6 @@ func (c *Controller) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 	return false
 }
 
-// HandleKeyUp handles keyboard release events (updating modifiers and releasing SpaceHeld).
 func (c *Controller) HandleKeyUp(ev nsgocore.KeyEvent) {
 	if c == nil {
 		return

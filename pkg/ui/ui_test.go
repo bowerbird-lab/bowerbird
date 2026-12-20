@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/owocc/bowerbird/shared/icons"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
@@ -120,46 +123,72 @@ func TestUIComponents_ButtonsSegmentedAndDialogs(t *testing.T) {
 	}
 }
 
-func TestSlider_MacOSNativeAndFallback(t *testing.T) {
+func TestSlider_DefaultDragBarAndNativeStyle(t *testing.T) {
 	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
 
-	var macVal *nsgocore.Signal[float64]
+	var (
+		style *nsgocore.Signal[UIStyle]
+		val   *nsgocore.Signal[float64]
+	)
 	macApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		cx.SetTheme(theme)
-		macVal = nsgocore.NewSignal(cx, 190.0)
+		style = nsgocore.NewSignal(cx, UIStyleDefault)
+		val = nsgocore.NewSignal(cx, 190.0)
 		return nsgocore.View{
-			Style: nsgocore.Style{Width: nsgocore.Pt(92)},
+			Style: nsgocore.Style{Width: nsgocore.Pt(200)},
 			Children: []nsgocore.Node{
 				Slider(SliderSpec{
-					TestID:   "zoom",
-					Label:    "Zoom",
-					Min:      90,
-					Max:      420,
-					Value:    macVal.Get,
-					OnChange: macVal.Set,
+					TestID:    "zoom",
+					Label:     "Zoom",
+					Min:       90,
+					Max:       420,
+					Value:     val.Get,
+					OnChange:  val.Set,
+					UIStyle:   style.Get,
+					ShowValue: true,
 				}),
 			},
 		}
-	}, nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
+	}, nsgotest.Size(400, 200), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
 
+	bar := macApp.Find("id:zoom")
+	if bar.Component != "" {
+		t.Fatalf("default slider Component = %q, want custom drag bar", bar.Component)
+	}
+	macApp.Find("id:zoom-indicator")
+	macApp.Find("text:Zoom")
+	macApp.Find("text:190")
+	if h := bar.Bounds().Size.Height; h != dragBarHeight {
+		t.Fatalf("drag bar height = %v, want %v", h, dragBarHeight)
+	}
+	if wd := macApp.FindMounted("id:zoom").Parent.Props.WindowDrag; wd != nsgocore.WindowDragOff {
+		t.Fatalf("slider wrapper WindowDrag = %v, want WindowDragOff", wd)
+	}
+
+	style.Set(UIStyleNative)
+	macApp.Settle()
 	nativeView := macApp.FindMounted("id:zoom")
 	if nativeView.Component != NativeSliderComponent {
-		t.Fatalf("macOS slider Component = %q, want %q", nativeView.Component, NativeSliderComponent)
+		t.Fatalf("native slider Component = %q, want %q", nativeView.Component, NativeSliderComponent)
 	}
 	if nativeView.NativeProps["min"] != 90.0 || nativeView.NativeProps["max"] != 420.0 || nativeView.NativeProps["value"] != 190.0 {
-		t.Fatalf("macOS slider NativeProps = %+v", nativeView.NativeProps)
+		t.Fatalf("native slider NativeProps = %+v", nativeView.NativeProps)
 	}
 	macApp.Emit("id:zoom", "change", 280.0)
-	if got := macVal.Get(); got != 280.0 {
-		t.Fatalf("macOS slider value after Emit = %v, want 280", got)
+	if got := val.Get(); got != 280.0 {
+		t.Fatalf("native slider value after Emit = %v, want 280", got)
 	}
 
-	var linuxVal *nsgocore.Signal[float64]
+	var (
+		linuxVal   *nsgocore.Signal[float64]
+		linuxStyle *nsgocore.Signal[UIStyle]
+	)
 	linuxApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
 		cx.SetTheme(theme)
 		linuxVal = nsgocore.NewSignal(cx, 190.0)
+		linuxStyle = nsgocore.NewSignal(cx, UIStyleDefault)
 		return nsgocore.View{
-			Style: nsgocore.Style{Width: nsgocore.Pt(92)},
+			Style: nsgocore.Style{Width: nsgocore.Pt(200)},
 			Children: []nsgocore.Node{
 				Slider(SliderSpec{
 					TestID:   "zoom",
@@ -168,20 +197,270 @@ func TestSlider_MacOSNativeAndFallback(t *testing.T) {
 					Max:      420,
 					Value:    linuxVal.Get,
 					OnChange: linuxVal.Set,
+					UIStyle:  linuxStyle.Get,
 				}),
 			},
 		}
-	}, nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop}))
+	}, nsgotest.Size(400, 200), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop}))
 
-	fallbackView := linuxApp.Find("id:zoom")
-	if fallbackView.Component != "" {
-		t.Fatalf("non-macOS slider Component = %q, want empty fallback", fallbackView.Component)
+	linuxApp.Find("id:zoom-indicator")
+	linuxStyle.Set(UIStyleNative)
+	linuxApp.Settle()
+	if linuxApp.Exists("id:zoom-indicator") {
+		t.Fatal("expected custom drag bar indicator to disappear when UIStyle switches to UIStyleNative on Linux")
 	}
-	if fallbackView.Bounds().Size.Height != 20 {
-		t.Fatalf("fallback slider height = %v, want 20 (no bottom marks)", fallbackView.Bounds().Size.Height)
+	if linuxBar := linuxApp.Find("id:zoom"); linuxBar.Component != "" {
+		t.Fatalf("non-macOS native slider Component = %q, want empty (nsui.Slider)", linuxBar.Component)
 	}
-	if len(fallbackView.Children) == 0 || len(fallbackView.Children[0].Children) == 0 || len(fallbackView.Children[0].Children[0].Children) != 2 {
-		t.Fatalf("unexpected fallback slider hierarchy (expected no step marks): %+v", fallbackView.Children)
+}
+
+func TestSlider_DragBarDragStepAndDisabled(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+
+	var (
+		val      *nsgocore.Signal[float64]
+		disabled *nsgocore.Signal[bool]
+		changes  int
+	)
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		val = nsgocore.NewSignal(cx, 0.0)
+		disabled = nsgocore.NewSignal(cx, false)
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(200)},
+			Children: []nsgocore.Node{
+				Slider(SliderSpec{
+					TestID:    "drag",
+					Label:     "Label",
+					Min:       0,
+					Max:       100,
+					Step:      10,
+					Value:     val.Get,
+					Disabled:  disabled.Get,
+					ShowValue: true,
+					OnChange: func(v float64) {
+						changes++
+						val.Set(v)
+					},
+				}),
+			},
+		}
+	}, nsgotest.Size(400, 200), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop}))
+
+	if w := app.Find("id:drag").Bounds().Size.Width; w != 200 {
+		t.Fatalf("drag bar width = %v, want 200", w)
+	}
+
+	trackSel := "view:" + strconv.Itoa(int(app.Find("id:drag").Children[0].ID))
+	if op := app.FindMounted("id:drag-indicator").Style.Opacity; op != 0 {
+		t.Fatalf("indicator opacity before drag = %v, want 0", op)
+	}
+	finger := app.Touch(trackSel, nsgocore.Point{X: 100, Y: 12})
+	if op := app.Find("id:drag-indicator").Style.Opacity; op != 1 {
+		t.Fatalf("indicator opacity while dragging = %v, want 1", op)
+	}
+	if got := val.Get(); got != 50 {
+		t.Fatalf("value after press at half = %v, want 50", got)
+	}
+
+	finger.Move(nsgocore.Point{X: 150, Y: 12})
+	if got := val.Get(); got != 80 {
+		t.Fatalf("value after drag to 75%% = %v, want 80 (stepped)", got)
+	}
+	finger.Move(nsgocore.Point{X: 190, Y: 12})
+	if got := val.Get(); got != 100 {
+		t.Fatalf("value after drag to the end = %v, want 100 (clamped)", got)
+	}
+	finger.Lift()
+	app.Settle()
+	if op := app.FindMounted("id:drag-indicator").Style.Opacity; op != 0 {
+		t.Fatalf("indicator opacity after release = %v, want 0", op)
+	}
+
+	before := changes
+	app.HoverAt(trackSel, nsgocore.Point{X: 20, Y: 12})
+	if got := val.Get(); got != 100 {
+		t.Fatalf("value after release = %v, want 100", got)
+	}
+	if changes != before {
+		t.Fatalf("OnChange fired %d times after release, want 0", changes-before)
+	}
+
+	disabled.Set(true)
+	app.Settle()
+	app.Touch(trackSel, nsgocore.Point{X: 20, Y: 12}).Lift()
+	if got := val.Get(); got != 100 {
+		t.Fatalf("value after pressing a disabled bar = %v, want 100", got)
+	}
+}
+
+func TestSlider_DragBarThemeRadiusAndMotion(t *testing.T) {
+	light := sharedtheme.Default(sharedtheme.Light)
+	small := float32(4)
+	light.Material.ButtonRadius = &small
+	dark := sharedtheme.Default(sharedtheme.Dark)
+	pill := float32(999)
+	dark.Material.ButtonRadius = &pill
+	theme := sharedtheme.BuildCoreTheme(light, dark, 0)
+
+	start := func(t *testing.T, env nsgocore.Environment) (*nsgotest.App, *nsgocore.Signal[MotionMode]) {
+		t.Helper()
+		var motion *nsgocore.Signal[MotionMode]
+		app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+			cx.SetTheme(theme)
+			motion = nsgocore.NewSignal(cx, MotionDefault)
+			val := nsgocore.NewSignal(cx, 25.0)
+			return nsgocore.View{
+				Style: nsgocore.Style{Width: nsgocore.Pt(200)},
+				Children: []nsgocore.Node{
+					Slider(SliderSpec{
+						TestID:     "m",
+						Label:      "Label",
+						Min:        0,
+						Max:        100,
+						Value:      val.Get,
+						OnChange:   val.Set,
+						MotionMode: motion.Get,
+					}),
+				},
+			}
+		}, nsgotest.Size(400, 200), nsgotest.Environment(env))
+		return app, motion
+	}
+
+	barIndicator := func(app *nsgotest.App, id string) *nsgotest.View {
+		return app.Find("id:" + id).Children[0].Children[0]
+	}
+	lightApp, lightMotion := start(t, nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop})
+	if r := barIndicator(lightApp, "m").Style.CornerRadius; r != nsui.RadiusControl {
+		t.Fatalf("desktop drag bar CornerRadius = %v, want %v (nsui.RadiusControl)", r, nsui.RadiusControl)
+	}
+
+	mobileLight, _ := start(t, nsgocore.Environment{OS: nsgocore.OSAndroid, Idiom: nsgocore.IdiomPhone})
+	if r := barIndicator(mobileLight, "m").Style.CornerRadius; r != 4 {
+		t.Fatalf("mobile light drag bar CornerRadius = %v, want 4", r)
+	}
+	mobileDark, _ := start(t, nsgocore.Environment{OS: nsgocore.OSAndroid, Idiom: nsgocore.IdiomPhone, Dark: true})
+	if r := barIndicator(mobileDark, "m").Style.CornerRadius; r != MobileSliderMinHeight/2 {
+		t.Fatalf("mobile dark drag bar CornerRadius = %v, want %v (capsule)", r, MobileSliderMinHeight/2)
+	}
+
+	animated := barIndicator(lightApp, "m").Style.Transition.Duration
+	if animated <= 0 {
+		t.Fatalf("expected a transition by default, got %v", animated)
+	}
+	if d := lightApp.Find("id:m-indicator").Style.Transition.Duration; d != animated {
+		t.Fatalf("indicator transition = %v, want %v", d, animated)
+	}
+
+	lightMotion.Set(MotionReduced)
+	lightApp.Settle()
+	if d := barIndicator(lightApp, "m").Style.Transition.Duration; d != 0 {
+		t.Fatalf("MotionReduced transition = %v, want 0", d)
+	}
+	if d := lightApp.Find("id:m-indicator").Style.Transition.Duration; d != 0 {
+		t.Fatalf("MotionReduced indicator transition = %v, want 0", d)
+	}
+
+	lightMotion.Set(MotionEnabled)
+	lightApp.Settle()
+	if d := barIndicator(lightApp, "m").Style.Transition.Duration; d <= 0 {
+		t.Fatalf("MotionEnabled transition = %v, want > 0", d)
+	}
+
+	mTrack := "view:" + strconv.Itoa(int(lightApp.Find("id:m").Children[0].ID))
+	dragFinger := lightApp.Touch(mTrack, nsgocore.Point{X: 100, Y: 12})
+	if d := barIndicator(lightApp, "m").Style.Transition.Duration; d != 0 {
+		t.Fatalf("bar transition while dragging = %v, want 0", d)
+	}
+	dragFinger.Lift()
+	lightApp.Settle()
+	if d := barIndicator(lightApp, "m").Style.Transition.Duration; d <= 0 {
+		t.Fatalf("bar transition after release = %v, want > 0", d)
+	}
+
+	reducedApp, _ := start(t, nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop, ReduceMotion: true})
+	if d := barIndicator(reducedApp, "m").Style.Transition.Duration; d != 0 {
+		t.Fatalf("system ReduceMotion transition = %v, want 0", d)
+	}
+}
+
+func TestSlider_SnapOnReleaseDebounce(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+
+	var customVal *nsgocore.Signal[float64]
+	customApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		customVal = nsgocore.NewSignal(cx, 0.0)
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(200)},
+			Children: []nsgocore.Node{
+				Slider(SliderSpec{
+					TestID:        "snap-drag",
+					Label:         "Snap",
+					Min:           0,
+					Max:           100,
+					Step:          10,
+					SnapOnRelease: true,
+					StepDebounce:  100 * time.Millisecond,
+					Value:         customVal.Get,
+					OnChange:      customVal.Set,
+				}),
+			},
+		}
+	}, nsgotest.Size(400, 200), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSLinux, Idiom: nsgocore.IdiomDesktop}))
+
+	snapTrack := "view:" + strconv.Itoa(int(customApp.Find("id:snap-drag").Children[0].ID))
+	snapFinger := customApp.Touch(snapTrack, nsgocore.Point{X: 68, Y: 12})
+	if got := customVal.Get(); got != 34 {
+		t.Fatalf("value during drag = %v, want continuous 34", got)
+	}
+	snapFinger.Lift()
+	customApp.Advance(50 * time.Millisecond)
+	if got := customVal.Get(); got != 34 {
+		t.Fatalf("value before debounce = %v, want 34", got)
+	}
+	customApp.Advance(60 * time.Millisecond)
+	customApp.Settle()
+	if got := customVal.Get(); got != 30 {
+		t.Fatalf("value after debounce = %v, want snapped 30", got)
+	}
+
+	var nativeVal *nsgocore.Signal[float64]
+	macApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		nativeVal = nsgocore.NewSignal(cx, 0.0)
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(200)},
+			Children: []nsgocore.Node{
+				Slider(SliderSpec{
+					TestID:        "snap-native",
+					Label:         "Snap",
+					Min:           0,
+					Max:           100,
+					Step:          10,
+					SnapOnRelease: true,
+					StepDebounce:  100 * time.Millisecond,
+					Value:         nativeVal.Get,
+					OnChange:      nativeVal.Set,
+					UIStyle:       func() UIStyle { return UIStyleNative },
+				}),
+			},
+		}
+	}, nsgotest.Size(400, 200), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
+
+	mounted := macApp.FindMounted("id:snap-native")
+	if mounted.NativeProps["step"] != 0.0 {
+		t.Fatalf("native slider step prop with SnapOnRelease = %v, want 0", mounted.NativeProps["step"])
+	}
+	macApp.Emit("id:snap-native", "change", 37.0)
+	if got := nativeVal.Get(); got != 37 {
+		t.Fatalf("native value during drag = %v, want continuous 37", got)
+	}
+	macApp.Advance(110 * time.Millisecond)
+	macApp.Settle()
+	if got := nativeVal.Get(); got != 40 {
+		t.Fatalf("native value after debounce = %v, want snapped 40", got)
 	}
 }
 
@@ -395,5 +674,426 @@ func TestMobileAdaptation_TouchTargetsAndControls(t *testing.T) {
 	}
 	if b := app.Find("id:m-tag").Bounds(); b.Size.Height < MobileChipMinHeight {
 		t.Fatalf("mobile TagChip height = %v, want >= %v", b.Size.Height, MobileChipMinHeight)
+	}
+}
+
+func TestDesktopWindowLayout_InsetAndPlain(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+
+	insetApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		open := nsgocore.NewSignal(cx, true)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-desktop-shell",
+			InsetUI:             true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			SidebarOpen:         open.Get,
+			OnToggleSidebar:     func() { open.Set(!open.Get()) },
+			DefaultSidebarWidth: 220,
+			ToggleLabel:         "Toggle",
+		})
+	}, nsgotest.Size(960, 640), nsgotest.Environment(nsgocore.Environment{
+		OS:    nsgocore.OSMacOS,
+		Idiom: nsgocore.IdiomDesktop,
+	}))
+
+	insetApp.Find("id:test-desktop-shell")
+	insetApp.Find("id:sidebar-toggle")
+	if radius := insetApp.Find("id:content").Style.CornerRadius; radius <= 0 {
+		t.Fatalf("expected inset content card CornerRadius > 0, got %v", radius)
+	}
+
+	plainApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-plain-shell",
+			InsetUI:             false,
+			FixedSidebar:        true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			DefaultSidebarWidth: 220,
+		})
+	}, nsgotest.Size(960, 640), nsgotest.Environment(nsgocore.Environment{
+		OS:    nsgocore.OSMacOS,
+		Idiom: nsgocore.IdiomDesktop,
+	}))
+
+	plainApp.Find("id:test-plain-shell")
+	if plainApp.Exists("id:sidebar-toggle") {
+		t.Fatal("expected no sidebar-toggle when OnToggleSidebar is nil")
+	}
+	if radius := plainApp.Find("id:content").Style.CornerRadius; radius != 0 {
+		t.Fatalf("expected plain content CornerRadius == 0, got %v", radius)
+	}
+}
+
+func TestDesktopWindowLayout_RightInspectorInsetPadding(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var sidebarOpen *nsgocore.Signal[bool]
+	var inspectorOpen *nsgocore.Signal[bool]
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		sidebarOpen = nsgocore.NewSignal(cx, false)
+		inspectorOpen = nsgocore.NewSignal(cx, false)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-inspector-inset",
+			InsetUI:             true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			SidebarOpen:         sidebarOpen.Get,
+			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
+			DefaultSidebarWidth: 220,
+			ToggleLabel:         "Toggle",
+			RightLabel:          "Inspector",
+			InspectorOpen:       inspectorOpen.Get,
+			OnToggleInspector:   func() { inspectorOpen.Set(!inspectorOpen.Get()) },
+			InspectorWidth:      func() nsgocore.Points { return 280 },
+		})
+	}, nsgotest.Size(1100, 700), nsgotest.Environment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: true,
+	}))
+
+	if b := app.Find("id:test-inspector-inset").Bounds(); b.Origin.X != 0 || b.Origin.Y != 0 || b.Size.Width != 1100 || b.Size.Height != 700 {
+		t.Fatalf("both closed shell Bounds = %+v, want 0,0 1100x700", b)
+	}
+	if app.Exists("id:right-slot") {
+		t.Fatal("expected right-slot not to be visible when closed")
+	}
+
+	app.Press("id:inspector-toggle")
+	app.Settle()
+	if b := app.Find("id:test-inspector-inset").Bounds(); b.Origin.X != 5 || b.Origin.Y != 5 || b.Size.Width != 805 || b.Size.Height != 690 {
+		t.Fatalf("inspector open shell Bounds = %+v, want 5,5 805x690", b)
+	}
+	if b := app.Find("id:right-slot").Bounds(); b.Size.Width != 285 || b.Size.Height != 700 {
+		t.Fatalf("inspector open right-slot Bounds = %+v, want width 285 height 700", b)
+	}
+	if b := app.Find("id:right-panel").Bounds(); b.Origin.Y != 5 || b.Size.Width != 280 || b.Size.Height != 690 {
+		t.Fatalf("inspector open right-panel Bounds = %+v, want Y=5 280x690", b)
+	}
+
+	app.Press("id:sidebar-toggle")
+	app.Settle()
+	if b := app.Find("id:test-inspector-inset").Bounds(); b.Origin.X != 0 || b.Origin.Y != 0 || b.Size.Width != 815 || b.Size.Height != 700 {
+		t.Fatalf("both open shell Bounds = %+v, want 0,0 815x700", b)
+	}
+	if b := app.Find("id:right-panel").Bounds(); b.Origin.Y != 5 || b.Size.Width != 280 || b.Size.Height != 690 {
+		t.Fatalf("both open right-panel Bounds = %+v, want Y=5 280x690", b)
+	}
+}
+
+func TestDesktopWindowLayout_InsetBorderAndShadow(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var sidebarOpen *nsgocore.Signal[bool]
+	var inspectorOpen *nsgocore.Signal[bool]
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		sidebarOpen = nsgocore.NewSignal(cx, true)
+		inspectorOpen = nsgocore.NewSignal(cx, true)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-inset-chrome",
+			InsetUI:             true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			SidebarOpen:         sidebarOpen.Get,
+			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
+			DefaultSidebarWidth: 220,
+			ToggleLabel:         "Toggle",
+			RightLabel:          "Inspector",
+			InspectorOpen:       inspectorOpen.Get,
+			OnToggleInspector:   func() { inspectorOpen.Set(!inspectorOpen.Get()) },
+			InspectorWidth:      func() nsgocore.Points { return 280 },
+		})
+	}, nsgotest.Size(1100, 700), nsgotest.Environment(nsgocore.Environment{
+		OS:    nsgocore.OSMacOS,
+		Idiom: nsgocore.IdiomDesktop,
+	}))
+
+	hasChrome := func(label string) bool {
+		card := app.Find("id:content")
+		hasOutline := card.Style.Outline.Width == 1 && card.Style.Outline.Color != 0
+		hasShadows := card.Style.Effects != nil && len(card.Style.Effects.Shadows) > 0
+		if hasOutline != hasShadows {
+			t.Fatalf("%s: mismatched outline (%v) and shadows (%v)", label, hasOutline, hasShadows)
+		}
+		return hasOutline
+	}
+
+	if !hasChrome("both open") {
+		t.Fatal("expected content border and shadow when both panels are open")
+	}
+
+	app.Press("id:sidebar-toggle")
+	app.Advance(PanelSlideDuration / 2)
+	if !hasChrome("left collapsing, right open") {
+		t.Fatal("expected content border and shadow to stay visible while left collapses with right open")
+	}
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+	if !hasChrome("left closed, right open") {
+		t.Fatal("expected content border and shadow to stay visible when left is closed and right is open")
+	}
+
+	app.Press("id:inspector-toggle")
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+	if hasChrome("both closed") {
+		t.Fatal("expected content border and shadow to hide when both left and right are closed")
+	}
+
+	app.Press("id:inspector-toggle")
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+	if !hasChrome("left closed, right reopened") {
+		t.Fatal("expected content border and shadow to appear when right inspector reopens")
+	}
+}
+
+func TestDesktopWindowLayout_ReducedMotionSetting(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var inspectorOpen *nsgocore.Signal[bool]
+	var reducedMotion *nsgocore.Signal[bool]
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		sidebarOpen := nsgocore.NewSignal(cx, false)
+		inspectorOpen = nsgocore.NewSignal(cx, false)
+		reducedMotion = nsgocore.NewSignal(cx, true)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-motion-setting",
+			InsetUI:             true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			SidebarOpen:         sidebarOpen.Get,
+			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
+			DefaultSidebarWidth: 220,
+			ToggleLabel:         "Toggle",
+			RightLabel:          "Inspector",
+			InspectorOpen:       inspectorOpen.Get,
+			OnToggleInspector:   func() { inspectorOpen.Set(!inspectorOpen.Get()) },
+			InspectorWidth:      func() nsgocore.Points { return 280 },
+			ReducedMotion:       reducedMotion.Get,
+		})
+	}, nsgotest.Size(1100, 700), nsgotest.Environment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: false,
+	}))
+
+	app.Press("id:sidebar-toggle")
+	app.Settle()
+	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w != 220 {
+		t.Fatalf("reduced motion open sidebar-slot width = %v, want 220 immediately", w)
+	}
+	if card := app.Find("id:content"); card.Style.Outline.Width != 1 {
+		t.Fatalf("reduced motion sidebar open content outline width = %v, want 1 immediately", card.Style.Outline.Width)
+	}
+	app.Press("id:sidebar-toggle")
+	app.Settle()
+	if app.Exists("id:sidebar-slot") {
+		t.Fatal("expected sidebar-slot to snap closed immediately when ReducedMotion=true")
+	}
+
+	app.Press("id:inspector-toggle")
+	app.Settle()
+	if b := app.Find("id:right-slot").Bounds(); b.Size.Width != 285 {
+		t.Fatalf("reduced motion open right-slot width = %v, want 285 immediately", b.Size.Width)
+	}
+	if card := app.Find("id:content"); card.Style.Outline.Width != 1 {
+		t.Fatalf("reduced motion open content outline width = %v, want 1 immediately", card.Style.Outline.Width)
+	}
+
+	app.Press("id:inspector-toggle")
+	app.Settle()
+	if app.Exists("id:right-slot") {
+		t.Fatal("expected right-slot to snap closed immediately when ReducedMotion=true")
+	}
+
+	reducedMotion.Set(false)
+	app.Press("id:sidebar-toggle")
+	app.Advance(PanelSlideDuration / 2)
+	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w <= 0 || w >= 220 {
+		t.Fatalf("expected animated sidebar-slot width between 0 and 220 mid-slide, got %v", w)
+	}
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w != 220 {
+		t.Fatalf("expected sidebar-slot width 220 after animation completes, got %v", w)
+	}
+
+	app.Press("id:inspector-toggle")
+	app.Advance(PanelSlideDuration / 2)
+	if w := app.Find("id:right-slot").Bounds().Size.Width; w <= 0 || w >= 285 {
+		t.Fatalf("expected animated right-slot width between 0 and 285 mid-slide, got %v", w)
+	}
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+	if w := app.Find("id:right-slot").Bounds().Size.Width; w != 285 {
+		t.Fatalf("expected right-slot width 285 after animation completes, got %v", w)
+	}
+}
+
+func TestDesktopWindowLayout_MotionModeFollowsSystemAndOverrides(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var motionMode *nsgocore.Signal[MotionMode]
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		sidebarOpen := nsgocore.NewSignal(cx, false)
+		inspectorOpen := nsgocore.NewSignal(cx, false)
+		motionMode = nsgocore.NewSignal(cx, MotionDefault)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-motion-mode",
+			InsetUI:             true,
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			SidebarOpen:         sidebarOpen.Get,
+			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
+			DefaultSidebarWidth: 220,
+			ToggleLabel:         "Toggle",
+			RightLabel:          "Inspector",
+			InspectorOpen:       inspectorOpen.Get,
+			OnToggleInspector:   func() { inspectorOpen.Set(!inspectorOpen.Get()) },
+			InspectorWidth:      func() nsgocore.Points { return 280 },
+			MotionMode:          motionMode.Get,
+		})
+	}, nsgotest.Size(1100, 700), nsgotest.Environment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: true,
+	}))
+
+	app.Press("id:sidebar-toggle")
+	app.Settle()
+	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w != 220 {
+		t.Fatalf("MotionDefault + OS ReduceMotion=true sidebar width = %v, want 220 immediately", w)
+	}
+	app.Press("id:sidebar-toggle")
+	app.Settle()
+
+	motionMode.Set(MotionEnabled)
+	app.Press("id:sidebar-toggle")
+	app.Advance(PanelSlideDuration / 2)
+	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w <= 0 || w >= 220 {
+		t.Fatalf("MotionEnabled + OS ReduceMotion=true mid-slide width = %v, want between 0 and 220", w)
+	}
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+
+	app.SetEnvironment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: false,
+	})
+	motionMode.Set(MotionDefault)
+	app.Press("id:inspector-toggle")
+	app.Advance(PanelSlideDuration / 2)
+	if w := app.Find("id:right-slot").Bounds().Size.Width; w <= 0 || w >= 285 {
+		t.Fatalf("MotionDefault + OS ReduceMotion=false mid-slide width = %v, want between 0 and 285", w)
+	}
+	app.Advance(PanelSlideDuration)
+	app.Settle()
+
+	motionMode.Set(MotionReduced)
+	app.Press("id:inspector-toggle")
+	app.Settle()
+	if app.Exists("id:right-slot") {
+		t.Fatal("MotionReduced + OS ReduceMotion=false expected right-slot to snap closed immediately")
+	}
+}
+
+func TestContextMenu_DefaultAndNative(t *testing.T) {
+	var (
+		style         *nsgocore.Signal[UIStyle]
+		reducedMotion *nsgocore.Signal[bool]
+		picked        string
+		nativeHit     string
+		animatedDur   int64
+		reducedDur    int64
+	)
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		style = nsgocore.NewSignal(cx, UIStyleDefault)
+		reducedMotion = nsgocore.NewSignal(cx, false)
+		animatedDur = contextMenuSurfaceStyle(cx, false, nil, func() bool { return false })().Transition.Duration.Milliseconds()
+		reducedDur = contextMenuSurfaceStyle(cx, false, nil, func() bool { return true })().Transition.Duration.Milliseconds()
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(400), Height: nsgocore.Pt(300)},
+			Children: []nsgocore.Node{
+				ContextMenu(cx, ContextMenuSpec{
+					TestID:        "ctx-target",
+					Style:         style.Get,
+					ReducedMotion: reducedMotion.Get,
+					ViewStyle: nsgocore.Style{
+						Width:  nsgocore.Pt(200),
+						Height: nsgocore.Pt(100),
+					},
+					Trigger: nsgocore.Text{Content: "Right click me"},
+					Items: func() []desktop.MenuItem {
+						return []desktop.MenuItem{
+							{Label: "Custom Action", OnSelect: func() { picked = "custom" }},
+							{Separator: true},
+							{Label: "Native Action", OnSelect: func() { nativeHit = "native" }},
+						}
+					},
+				}),
+			},
+		}
+	}, nsgotest.Size(400, 300), nsgotest.Environment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: false,
+	}))
+
+	app.RightClick("id:ctx-target")
+	app.Settle()
+	app.Find("role:menu")
+	app.Press("Custom Action")
+	app.Settle()
+	if picked != "custom" {
+		t.Fatalf("picked = %q, want custom", picked)
+	}
+
+	picked = ""
+	reducedMotion.Set(true)
+	app.Settle()
+	app.RightClick("id:ctx-target")
+	app.Settle()
+	app.Find("role:menu")
+	app.Press("Custom Action")
+	app.Settle()
+	if picked != "custom" {
+		t.Fatalf("picked under reduced motion = %q, want custom", picked)
+	}
+
+	if animatedDur <= 0 {
+		t.Fatalf("expected non-zero Transition duration when motion is enabled, got %d ms", animatedDur)
+	}
+	if reducedDur != 0 {
+		t.Fatalf("expected zero Transition duration under reduced motion, got %d ms", reducedDur)
+	}
+
+	style.Set(UIStyleNative)
+	app.Settle()
+	app.RightClick("id:ctx-target")
+	app.ChoosePopup("Native Action")
+	if nativeHit != "native" {
+		t.Fatalf("nativeHit = %q, want native", nativeHit)
 	}
 }

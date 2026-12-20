@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-// GetAvailableNetworkInterfaces lists active IPv4 network interfaces with their
-// addresses and classification ("lan", "tailscale", "vpn", "other").
 func GetAvailableNetworkInterfaces(allowedNetworks []string) []NetworkInterfaceInfo {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -91,8 +89,6 @@ func GetAvailableNetworkInterfaces(allowedNetworks []string) []NetworkInterfaceI
 	return result
 }
 
-// NetworkInterfaceSelected reports whether an interface matches allowedNetworks.
-// A nil slice defaults to LAN-only; a non-nil empty slice disables all interfaces.
 func NetworkInterfaceSelected(allowedNetworks []string, ifaceName, netType string, ips []string) bool {
 	if allowedNetworks == nil {
 		return netType == "lan"
@@ -118,8 +114,6 @@ func NetworkInterfaceSelected(allowedNetworks []string, ifaceName, netType strin
 	return false
 }
 
-// NormalizeAllowedNetworks cleans and deduplicates allowed network selectors,
-// preserving nil vs non-nil empty slices.
 func NormalizeAllowedNetworks(networks []string) []string {
 	if networks == nil {
 		return nil
@@ -137,7 +131,6 @@ func NormalizeAllowedNetworks(networks []string) []string {
 	return clean
 }
 
-// GetFilteredLocalIPs returns local IPv4 addresses matching allowedNetworks.
 func GetFilteredLocalIPs(allowedNetworks []string) []string {
 	ifaces := GetAvailableNetworkInterfaces(allowedNetworks)
 	var result []string
@@ -156,7 +149,6 @@ func GetFilteredLocalIPs(allowedNetworks []string) []string {
 	return result
 }
 
-// GetLocalIPs returns LAN/private IPv4 addresses.
 func GetLocalIPs() []string {
 	return GetFilteredLocalIPs([]string{"lan"})
 }

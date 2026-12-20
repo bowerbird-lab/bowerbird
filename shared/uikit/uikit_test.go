@@ -12,7 +12,7 @@ func TestComputeJustifiedRows(t *testing.T) {
 		{Index: 1, ID: "b", Width: 900, Height: 1600},
 		{Index: 2, ID: "c", Width: 1200, Height: 800},
 		{Index: 3, ID: "d", Width: 2000, Height: 1000},
-		{Index: 4, ID: "e", Width: 5000, Height: 100}, // ultra-wide gets clamped
+		{Index: 4, ID: "e", Width: 5000, Height: 100},
 	}
 	rows := ComputeJustifiedRows(items, 720, 180, 10, true, 24)
 	if len(rows) < 2 {
@@ -92,7 +92,6 @@ func TestGalleryPlan_JustifiedGridListAndSpatialQueries(t *testing.T) {
 		}
 	}
 
-	// Verify hit testing and visible slot range.
 	s2 := plan.Slots[2]
 	if got := plan.IndexAtPoint(s2.X+s2.W*0.5, s2.Y+s2.FullH*0.5); got != 2 {
 		t.Fatalf("IndexAtPoint(slot 2 center) = %d, want 2", got)
@@ -106,13 +105,11 @@ func TestGalleryPlan_JustifiedGridListAndSpatialQueries(t *testing.T) {
 		t.Fatalf("AppendItemsInRect = %v, want [2]", hits)
 	}
 
-	// Grid plan
 	grid := BuildGridPlan(5, 620, 10, 3, true, 20)
 	if len(grid.Rows) != 2 || grid.Slots[0].W != 200 || grid.Slots[0].FullH != 220 {
 		t.Fatalf("unexpected grid plan: rows=%d slot0=%+v", len(grid.Rows), grid.Slots[0])
 	}
 
-	// List plan
 	list := BuildListPlan(4, 500, 48, 2)
 	if len(list.Rows) != 4 || list.TotalHeight != 4*48+3*2 {
 		t.Fatalf("unexpected list plan: rows=%d totalH=%v", len(list.Rows), list.TotalHeight)

@@ -6,9 +6,6 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
 
-// SyncItem updates the controller for item only when item identity changes,
-// resetting zoom/pan for new items while preserving viewport state across
-// unrelated UI re-renders (e.g. theme or language updates).
 func (c *Controller) SyncItem(item Item) {
 	if c == nil {
 		return
@@ -24,9 +21,6 @@ func (c *Controller) SyncItem(item Item) {
 	c.ConfigureForItem(item.SupportsZoom(), float64(item.Width), float64(item.Height))
 }
 
-// Render mounts the complete center preview stage by composing the renderless
-// interaction layer (Renderless) with the rendering layer (RenderContent) and
-// any optional sibling OverlayLayers.
 func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	spec := rawSpec.withDefaults()
 	ctrl := spec.Controller

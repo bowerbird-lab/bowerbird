@@ -10,7 +10,6 @@ import (
 	"strings"
 )
 
-// PSDInfo is the native preview's view of a Photoshop document.
 type PSDInfo struct {
 	Version   int
 	Width     int
@@ -21,7 +20,6 @@ type PSDInfo struct {
 	Layers    []PSDLayer
 }
 
-// PSDLayer describes one layer record without decoding its pixels.
 type PSDLayer struct {
 	Name      string
 	Visible   bool
@@ -31,7 +29,6 @@ type PSDLayer struct {
 	BlendMode string
 }
 
-// ReadPSD reads a PSD/PSB file and decodes its composite image.
 func ReadPSD(path string) (*PSDInfo, image.Image, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -40,9 +37,6 @@ func ReadPSD(path string) (*PSDInfo, image.Image, error) {
 	return DecodePSD(data)
 }
 
-// DecodePSD parses the Photoshop header, layer directory and composite image.
-// Only 8-bit RGB documents are decoded into an image; other depths still return
-// their metadata. The composite supports raw and PackBits (RLE) data.
 func DecodePSD(data []byte) (*PSDInfo, image.Image, error) {
 	if len(data) < 26 || string(data[:4]) != "8BPS" {
 		return nil, nil, errors.New("not a Photoshop document")
@@ -53,7 +47,7 @@ func DecodePSD(data []byte) (*PSDInfo, image.Image, error) {
 	}
 	info := &PSDInfo{Version: version}
 	r := &psdReader{data: data, pos: 6}
-	_ = r.skip(6) // reserved
+	_ = r.skip(6)
 	info.Channels = int(r.u16())
 	info.Height = int(r.u32())
 	info.Width = int(r.u32())
@@ -62,10 +56,10 @@ func DecodePSD(data []byte) (*PSDInfo, image.Image, error) {
 	if r.err != nil {
 		return nil, nil, r.err
 	}
-	if err := r.skipSection(); err != nil { // color mode data
+	if err := r.skipSection(); err != nil {
 		return nil, nil, err
 	}
-	if err := r.skipSection(); err != nil { // image resources
+	if err := r.skipSection(); err != nil {
 		return nil, nil, err
 	}
 	if info.Version == 1 {
@@ -91,7 +85,6 @@ func DecodePSD(data []byte) (*PSDInfo, image.Image, error) {
 		info.Layers = parsePSDLayers(r.data[r.pos:end], version)
 		r.pos = end
 	}
-	// Composite image data.
 	if info.Depth != 8 || (info.ColorMode != "RGB" && info.ColorMode != "Grayscale") {
 		return info, nil, nil
 	}
@@ -132,7 +125,7 @@ func psdColorMode(v uint16) string {
 
 func parsePSDLayers(data []byte, version int) []PSDLayer {
 	r := &psdReader{data: data}
-	_ = r.u32() // layer info length
+	_ = r.u32()
 	count := int(int16(r.u16()))
 	if count < 0 {
 		count = -count
@@ -145,7 +138,7 @@ func parsePSDLayers(data []byte, version int) []PSDLayer {
 			break
 		}
 		for c := 0; c < channels; c++ {
-			_ = r.u16() // channel id
+			_ = r.u16()
 			if version == 1 {
 				_ = r.u32()
 			} else {
@@ -158,7 +151,7 @@ func parsePSDLayers(data []byte, version int) []PSDLayer {
 		}
 		blend := psdBlendName(r.bytes(4))
 		opacity := int(r.u8())
-		_ = r.u8() // clipping
+		_ = r.u8()
 		flags := r.u8()
 		_ = r.u8()
 		extraLen := int(r.u32())
@@ -169,8 +162,8 @@ func parsePSDLayers(data []byte, version int) []PSDLayer {
 		if r.err != nil || extraEnd > len(r.data) {
 			break
 		}
-		_ = r.u32() // layer mask data
-		_ = r.u32() // blending ranges
+		_ = r.u32()
+		_ = r.u32()
 		name := ""
 		if r.pos < extraEnd {
 			n := int(r.u8())
@@ -312,7 +305,6 @@ func unpackBits(src, dst []byte) error {
 			i++
 			di += count
 		default:
-			// n == -128 is a no-op.
 		}
 	}
 	return nil

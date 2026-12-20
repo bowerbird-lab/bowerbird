@@ -13,7 +13,6 @@ import (
 )
 
 func TestReadHSJ_SyntheticArchive(t *testing.T) {
-	// Create a small 8x6 JPEG in memory.
 	src := image.NewRGBA(image.Rect(0, 0, 8, 6))
 	for y := 0; y < 6; y++ {
 		for x := 0; x < 8; x++ {
@@ -25,7 +24,6 @@ func TestReadHSJ_SyntheticArchive(t *testing.T) {
 		t.Fatalf("jpeg.Encode: %v", err)
 	}
 
-	// Build an 8E9E23DF-framed entry with padding before JPEG and trailing metadata.
 	const headerLen = 36
 	pad := bytes.Repeat([]byte{0}, 64)
 	meta := []byte{0x08, 0x01, 0x10, 0x02}

@@ -6,32 +6,25 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
 
-// Spec configures a unified media thumbnail (raster image or folded file-icon placeholder).
 type Spec struct {
-	// Static fields (used when ImagePathFn / ItemFn are nil).
 	ImagePath string
 	Ext       string
 	MediaKind string
 
-	// Reactive fields (used in virtualized/reactive views such as gallery tiles).
 	ImagePathFn func() string
 	ItemFn      func() (ext, mediaKind string)
 
-	// Layout and rendering options.
-	ResizeMode   nsgocore.ResizeMode // defaults to nsgocore.Cover
-	Height       nsgocore.Points     // 0 => 100%
-	ImageHeight  nsgocore.Points     // optional override for raster image height when different from Height
+	ResizeMode   nsgocore.ResizeMode
+	Height       nsgocore.Points
+	ImageHeight  nsgocore.Points
 	CornerRadius nsgocore.Points
 
-	// Placeholder file-icon sizing and style resolution.
 	DocSize         nsgocore.Points
 	DocSizeFn       func() nsgocore.Points
 	ResolveFileIcon FileIconResolver
 	StyleOverride   []FileIconStyle
 }
 
-// DocSizeForBox computes a balanced FileIcon height for a thumbnail container
-// of the given width and height.
 func DocSizeForBox(w, h float64, minSize nsgocore.Points) nsgocore.Points {
 	dim := math.Min(w, h)
 	if dim <= 0 {
@@ -44,7 +37,6 @@ func DocSizeForBox(w, h float64, minSize nsgocore.Points) nsgocore.Points {
 	return sz
 }
 
-// Placeholder renders a centered FileIcon inside a container box.
 func Placeholder(cx *nsgocore.Scope, kind, ext string, docSize, height, cornerRadius nsgocore.Points, styleOverride ...FileIconStyle) nsgocore.Node {
 	if docSize <= 0 {
 		docSize = 48
@@ -52,7 +44,6 @@ func Placeholder(cx *nsgocore.Scope, kind, ext string, docSize, height, cornerRa
 	return PlaceholderFunc(cx, kind, ext, func() nsgocore.Points { return docSize }, height, cornerRadius, styleOverride...)
 }
 
-// PlaceholderFunc renders Placeholder with a reactive FileIcon height.
 func PlaceholderFunc(cx *nsgocore.Scope, kind, ext string, docSizeFn func() nsgocore.Points, height, cornerRadius nsgocore.Points, styleOverride ...FileIconStyle) nsgocore.Node {
 	st := nsgocore.Style{
 		Width:          nsgocore.Pct(100),
@@ -115,8 +106,6 @@ func buildImageStyle(spec Spec) nsgocore.Style {
 	return st
 }
 
-// Render renders a unified media thumbnail: a raster image when available, or a
-// resolved folded-corner FileIcon placeholder otherwise.
 func Render(cx *nsgocore.Scope, spec Spec) nsgocore.Node {
 	resizeMode := spec.ResizeMode
 	if resizeMode == 0 {

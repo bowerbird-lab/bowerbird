@@ -2,31 +2,22 @@ package applogic
 
 import "bowerbird/core"
 
-// PendingDelete captures a delete confirmation target before background refreshes
-// replace the active item slice.
 type PendingDelete struct {
 	IDs         []string
 	FolderIDs   []string
 	FolderNames []string
 }
 
-// FolderDeletePlan splits a folder-view selection into items that only lose their
-// current folder link and items whose sole folder membership is the current scope
-// (which move to the trash).
 type FolderDeletePlan struct {
 	UnlinkIDs []string
 	TrashIDs  []string
 }
 
-// PendingFolderDelete retains a planned folder-view delete operation across
-// modal confirmation.
 type PendingFolderDelete struct {
 	Plan  FolderDeletePlan
 	Scope []string
 }
 
-// PlanFolderDelete partitions items being deleted from folder scope into items
-// that remain in other folders (unlink) vs. items whose last folder is scope (trash).
 func PlanFolderDelete(items []core.Item, scope []string) FolderDeletePlan {
 	inScope := make(map[string]bool, len(scope))
 	for _, folderID := range scope {
@@ -58,7 +49,6 @@ func PlanFolderDelete(items []core.Item, scope []string) FolderDeletePlan {
 	return plan
 }
 
-// ItemFolderIDs returns unique folder IDs referenced by items in deterministic order.
 func ItemFolderIDs(items []core.Item) []string {
 	seen := make(map[string]bool)
 	out := make([]string, 0)
@@ -73,7 +63,6 @@ func ItemFolderIDs(items []core.Item) []string {
 	return out
 }
 
-// FolderNamesForIDs resolves folder IDs into display names in folder tree order.
 func FolderNamesForIDs(folders []core.Folder, ids []string) []string {
 	wanted := make(map[string]bool, len(ids))
 	for _, id := range ids {

@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// benchmarkWorkspaceSeed builds an in-memory 5,000-item library that mirrors
-// the shape of scripts/seed-perf-library.sh.
 func benchmarkWorkspaceSeed(b *testing.B, count int) *LibraryManager {
 	b.Helper()
 	base := b.TempDir()
@@ -83,8 +81,6 @@ func benchmarkWorkspaceSeed(b *testing.B, count int) *LibraryManager {
 	return mgr
 }
 
-// BenchmarkWorkspaceDataPath contrasts the old "return every item over IPC"
-// path with the paginated engine path at the 5,000-item scale.
 func BenchmarkWorkspaceDataPath(b *testing.B) {
 	mgr := benchmarkWorkspaceSeed(b, 5000)
 	spec, err := ParseQuery("")

@@ -11,10 +11,6 @@ import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileNotFoundException
 
-/**
- * Serves cached clipboard/media files to external apps via content:// URIs
- * under ${applicationId}.fileprovider without requiring AndroidX FileProvider.
- */
 class BowerbirdFileProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
@@ -90,7 +86,6 @@ class BowerbirdFileProvider : ContentProvider() {
                 .appendPath("clipboard")
             rel.split('/').filter { it.isNotEmpty() }.forEach { builder.appendPath(it) }
             if (displayName.isNotBlank() && displayName != canonical.name) {
-                // Keep display name via query only when needed; path must resolve to file
             }
             return builder.appendQueryParameter("type", mimeType).build()
         }

@@ -1,6 +1,3 @@
-// Package connect provides the peer-to-peer LAN/Tailscale HTTP & WebSocket
-// client, pairing payload parser, multi-peer connection store, and platform
-// host capability contracts (discovery, QR scanner, secure store, share intake).
 package connect
 
 import (
@@ -10,7 +7,6 @@ import (
 	"strings"
 )
 
-// Status is the public GET /api/v1/status reply from a Bowerbird peer.
 type Status struct {
 	Name            string   `json:"name"`
 	Version         string   `json:"version"`
@@ -23,7 +19,6 @@ type Status struct {
 	Port            int      `json:"port,omitempty"`
 }
 
-// HasCapability reports whether the peer advertised a capability.
 func (s Status) HasCapability(name string) bool {
 	for _, c := range s.Capabilities {
 		if c == name {
@@ -33,7 +28,6 @@ func (s Status) HasCapability(name string) bool {
 	return false
 }
 
-// PairRequest is POST /api/v1/pair's body.
 type PairRequest struct {
 	Code       string `json:"code"`
 	DeviceName string `json:"deviceName"`
@@ -41,14 +35,12 @@ type PairRequest struct {
 	Platform   string `json:"platform,omitempty"`
 }
 
-// PairResult is the token reply.
 type PairResult struct {
 	Token    string `json:"token"`
 	Name     string `json:"name"`
 	DeviceID string `json:"deviceId,omitempty"`
 }
 
-// Library is one entry of GET /api/v1/libraries.
 type Library struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -57,18 +49,15 @@ type Library struct {
 	IsActive  bool   `json:"isActive"`
 }
 
-// LibrariesResponse is the wrapping object the endpoint returns.
 type LibrariesResponse struct {
 	Libraries []Library `json:"libraries"`
 }
 
-// SwitchLibraryRequest is POST /api/v1/libraries/switch's body.
 type SwitchLibraryRequest struct {
 	ID   string `json:"id,omitempty"`
 	Path string `json:"path,omitempty"`
 }
 
-// ItemSummary is a row in a paginated list.
 type ItemSummary struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
@@ -90,7 +79,6 @@ type ItemSummary struct {
 	VariantOf    string   `json:"variantOf,omitempty"`
 }
 
-// ItemsPage is the reply of /query, /items and collection endpoints.
 type ItemsPage struct {
 	Total  int           `json:"total"`
 	Limit  int           `json:"limit"`
@@ -98,7 +86,6 @@ type ItemsPage struct {
 	Items  []ItemSummary `json:"items"`
 }
 
-// Stats is GET /api/v1/stats.
 type Stats struct {
 	Total              int      `json:"total"`
 	UntaggedCount      int      `json:"untaggedCount"`
@@ -108,14 +95,12 @@ type Stats struct {
 	TopColors          []string `json:"topColors"`
 }
 
-// Tag is one entry of GET /api/v1/tags.
 type Tag struct {
 	Name      string `json:"name"`
 	CreatedAt int64  `json:"createdAt"`
 	ItemCount int    `json:"itemCount"`
 }
 
-// Folder is one node of GET /api/v1/folders.
 type Folder struct {
 	ID        string   `json:"id"`
 	Name      string   `json:"name"`
@@ -126,7 +111,6 @@ type Folder struct {
 	ItemCount int      `json:"itemCount"`
 }
 
-// ImageMeta is the extra metadata carried by a detail reply.
 type ImageMeta struct {
 	ColorModel  string `json:"colorModel,omitempty"`
 	ColorSpace  string `json:"colorSpace,omitempty"`
@@ -141,7 +125,6 @@ type ImageMeta struct {
 	Megapixels  string `json:"megapixels,omitempty"`
 }
 
-// ItemDetail is GET /api/v1/items/{id}.
 type ItemDetail struct {
 	ID            string     `json:"id"`
 	Hex           string     `json:"hex"`
@@ -175,71 +158,60 @@ type ItemDetail struct {
 	VariantOf     string     `json:"variantOf,omitempty"`
 }
 
-// UploadResult is POST /api/v1/upload's reply.
 type UploadResult struct {
 	Status string       `json:"status"`
 	Count  int          `json:"count"`
 	Items  []ItemDetail `json:"items"`
 }
 
-// WSEvent is one WebSocket message from a peer server.
 type WSEvent struct {
 	Event string          `json:"event"`
 	Data  json.RawMessage `json:"data"`
 	Raw   map[string]any  `json:"-"`
 }
 
-// Event names understood by the client.
 const (
 	EventLibraryChanged = "library_changed"
 	EventItemsUpdated   = "items_updated"
 	EventPairingRevoked = "pairing_revoked"
 )
 
-// Collection names for virtual item lists.
 const (
 	CollectionTrash         = "trash"
 	CollectionUntagged      = "untagged"
 	CollectionUncategorized = "uncategorized"
 )
 
-// Sort orders accepted by /query.
 const (
 	SortDesc = "desc"
 	SortAsc  = "asc"
 )
 
-// Page sizes. Query's server ceiling is 500, the legacy /items ceiling 200.
 const (
 	DefaultPageSize = 60
 	MaxQueryPage    = 500
 	MaxLegacyPage   = 200
 )
 
-// IsVideo reports whether the summary names a video.
 func (i ItemSummary) IsVideo() bool {
 	return strings.HasPrefix(strings.ToLower(i.MimeType), "video/") ||
 		containsExt(i.Extension, "mp4", "mov", "webm", "mkv", "avi", "m4v")
 }
 
-// IsGIF reports whether the summary names a GIF.
 func (i ItemSummary) IsGIF() bool {
 	return strings.EqualFold(i.MimeType, "image/gif") || strings.EqualFold(i.Extension, "gif")
 }
 
-// IsImage reports whether the summary names an image.
 func (i ItemSummary) IsImage() bool {
 	return strings.HasPrefix(strings.ToLower(i.MimeType), "image/") ||
 		containsExt(i.Extension, "png", "jpg", "jpeg", "webp", "gif", "bmp", "tiff", "ico", "avif", "heic")
 }
 
-// IsAudio reports whether the summary names audio.
 func (i ItemSummary) IsAudio() bool {
 	return strings.HasPrefix(strings.ToLower(i.MimeType), "audio/") ||
 		containsExt(i.Extension, "mp3", "wav", "flac", "aac", "m4a", "ogg")
 }
 
-// BestDate returns the most meaningful timestamp for grouping, in Unix ms.
 func (i ItemSummary) BestDate() int64 {
 	if i.Date > 0 {
 		return i.Date
@@ -250,7 +222,6 @@ func (i ItemSummary) BestDate() int64 {
 	return i.ImportedAt
 }
 
-// DisplayName falls back from the title to the filename and then the ID.
 func (i ItemSummary) DisplayName() string {
 	if strings.TrimSpace(i.Name) != "" {
 		return i.Name
@@ -261,12 +232,10 @@ func (i ItemSummary) DisplayName() string {
 	return i.ID
 }
 
-// HasPages reports whether the item belongs to a multi-page group.
 func (i ItemSummary) HasPages() bool {
 	return len(i.Variants) > 0 || i.VariantOf != ""
 }
 
-// PageCount returns the number of pages when this item is the group cover, or 0.
 func (i ItemSummary) PageCount() int {
 	if len(i.Variants) > 0 {
 		return len(i.Variants) + 1
@@ -274,7 +243,6 @@ func (i ItemSummary) PageCount() int {
 	return 0
 }
 
-// Summary converts a detail reply into a summary.
 func (d ItemDetail) Summary() ItemSummary {
 	orientation := "landscape"
 	if d.Width < d.Height {
@@ -312,7 +280,6 @@ func (d ItemDetail) Summary() ItemSummary {
 	}
 }
 
-// FormatSize renders a byte count as a human-readable string.
 func FormatSize(size int64) string {
 	if size < 1024 {
 		return strconv.FormatInt(size, 10) + " B"

@@ -6,30 +6,42 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
-// Option configures a Pipeline instance.
+var (
+	weblocXMLURLRe = regexp.MustCompile(`(?is)<key>\s*URL\s*</key>\s*<string>\s*([^<\s]+)\s*</string>`)
+	weblocRawURLRe = regexp.MustCompile(`https?://[^\x00-\x20\x7f"'<>\\]+`)
+)
+
+type ProgressEvent struct {
+	Stage   string
+	Current int
+	Total   int
+	Detail  string
+}
+
 type Option func(*Pipeline)
 
-// WithURLResolver attaches a plugin URL resolver to the pipeline.
 func WithURLResolver(r URLResolver) Option {
 	return func(p *Pipeline) {
 		p.urlResolver = r
 	}
 }
 
-// WithPluginHeaders attaches a provider returning extra HTTP headers (such as
-// saved plugin cookies) for a resolver plugin ID.
 func WithPluginHeaders(fn func(pluginID string) map[string]string) Option {
 	return func(p *Pipeline) {
 		p.pluginHeaders = fn
 	}
 }
 
-// WithMiddleware appends one or more plugin or auto-parsing middlewares to run
-// after initial classification and URL resolution and before Destination is
-// applied.
+func WithProgress(fn func(ProgressEvent)) Option {
+	return func(p *Pipeline) {
+		p.onProgress = fn
+	}
+}
+
 func WithMiddleware(mw ...Middleware) Option {
 	return func(p *Pipeline) {
 		for _, m := range mw {
@@ -40,25 +52,31 @@ func WithMiddleware(mw ...Middleware) Option {
 	}
 }
 
-// WithDefaultOptions overrides the default ParseOptions used when Input.Options
-// leaves fields unset.
 func WithDefaultOptions(opts ParseOptions) Option {
 	return func(p *Pipeline) {
 		p.defaultOpts = opts.withDefaults()
 	}
 }
 
-// Pipeline executes the post-drop parsing stages:
-// Input normalization & classification -> URL resolver / HTML extraction /
-// directory walk -> plugin & auto-parse middlewares -> Output (+ Destination).
 type Pipeline struct {
 	urlResolver   URLResolver
 	pluginHeaders func(pluginID string) map[string]string
 	middlewares   []Middleware
 	defaultOpts   ParseOptions
+	onProgress    func(ProgressEvent)
 }
 
-// NewPipeline creates a configured post-drop parsing Pipeline.
+func (p *Pipeline) emitProgress(stage string, current, total int, detail string) {
+	if p != nil && p.onProgress != nil {
+		p.onProgress(ProgressEvent{
+			Stage:   stage,
+			Current: current,
+			Total:   total,
+			Detail:  detail,
+		})
+	}
+}
+
 func NewPipeline(opts ...Option) *Pipeline {
 	p := &Pipeline{
 		defaultOpts: DefaultParseOptions(),
@@ -71,7 +89,6 @@ func NewPipeline(opts ...Option) *Pipeline {
 	return p
 }
 
-// Parse normalizes, classifies, resolves, and enriches Input into Output.
 func (p *Pipeline) Parse(ctx context.Context, in Input) (Output, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -107,7 +124,6 @@ func (p *Pipeline) Parse(ctx context.Context, in Input) (Output, error) {
 		activePath = filepath.Clean(in.ActiveLibraryPath)
 	}
 
-	// 1. Local filesystem paths (files, folders, internal items, bookkeeping).
 	seenPaths := make(map[string]bool, len(rawPaths))
 	for _, path := range rawPaths {
 		if err := ctx.Err(); err != nil {
@@ -143,6 +159,7 @@ func (p *Pipeline) Parse(ctx context.Context, in Input) (Output, error) {
 		}
 
 		if info.IsDir() {
+			p.emitProgress("preparing", 0, 0, filepath.Base(clean))
 			if *opts.ExpandDirectories {
 				folder := walkDirectoryTree(clean, activePath, opts.IncludeHidden)
 				out.Folders = append(out.Folders, folder)
@@ -162,15 +179,24 @@ func (p *Pipeline) Parse(ctx context.Context, in Input) (Output, error) {
 			continue
 		}
 
+		if *opts.ResolveURLs && strings.EqualFold(filepath.Ext(clean), ".webloc") {
+			if targetURL := ExtractWeblocURL(clean); targetURL != "" {
+				rawURLs = append(rawURLs, targetURL)
+				continue
+			}
+		}
+
 		out.Items = append(out.Items, buildFileParsedItem(clean))
 	}
 
-	// 2. Remote URLs and HTML fragments -> plugin resolution / direct download items.
 	if *opts.ResolveURLs {
 		urls, referer := p.selectDropURLs(rawURLs, in.HTML, in.Referer, opts.MaxHTMLCandidates)
-		for _, rawURL := range urls {
+		for i, rawURL := range urls {
 			if err := ctx.Err(); err != nil {
 				return out, err
+			}
+			if p.urlResolver != nil && p.urlResolver.CanResolve(rawURL) {
+				p.emitProgress("resolving", i+1, len(urls), urlProgressDetail(rawURL))
 			}
 			resolved, resolverID, err := p.resolveSingleURL(ctx, rawURL, referer, *opts.RecordSourceURL)
 			if err != nil {
@@ -186,7 +212,6 @@ func (p *Pipeline) Parse(ctx context.Context, in Input) (Output, error) {
 		}
 	}
 
-	// 3. Plugin & custom auto-parse middlewares.
 	for _, mw := range p.middlewares {
 		if mw == nil {
 			continue
@@ -199,10 +224,8 @@ func (p *Pipeline) Parse(ctx context.Context, in Input) (Output, error) {
 		}
 	}
 
-	// 4. Normalize derived fields after middlewares.
 	normalizeOutputItems(&out)
 
-	// 5. Apply declared storage destination & extended metadata if supplied.
 	if in.Destination != nil {
 		out.ApplyDestination(*in.Destination)
 	}
@@ -522,8 +545,45 @@ func normalizeOutputItems(out *Output) {
 	}
 }
 
+func ExtractWeblocURL(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	if m := weblocXMLURLRe.FindSubmatch(data); len(m) >= 2 {
+		if u := strings.TrimSpace(string(m[1])); IsHTTPURL(u) {
+			return u
+		}
+	}
+	if m := weblocRawURLRe.Find(data); len(m) > 0 {
+		if u := strings.TrimSpace(string(m)); IsHTTPURL(u) {
+			return u
+		}
+	}
+	return ""
+}
+
+func urlProgressDetail(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if IsDataMediaURI(trimmed) {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return trimmed
+	}
+	if u.Host != "" {
+		return u.Host
+	}
+	return trimmed
+}
+
 func filenameFromURL(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
+	trimmed := strings.TrimSpace(raw)
+	if IsDataMediaURI(trimmed) {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
 	if err != nil {
 		return ""
 	}

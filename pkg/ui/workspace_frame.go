@@ -8,9 +8,6 @@ import (
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 )
 
-// SidebarChrome returns the sidebar/window chrome background colour: transparent
-// while a window material shows through it, or the theme's "sidebar" colour
-// when opaque.
 func SidebarChrome(cx *nsgocore.Scope) nsgocore.Color {
 	if desktop.ShowsMaterial(cx) {
 		return 0
@@ -18,14 +15,36 @@ func SidebarChrome(cx *nsgocore.Scope) nsgocore.Color {
 	return sharedtheme.RoleColor(cx, "sidebar")
 }
 
-// PanelSlideDuration matches ui.SidebarShell's sidebarSlide transition duration.
 const PanelSlideDuration = 220 * time.Millisecond
 
-// FrameSpec configures the main three-pane desktop/mobile workspace shell.
+const PanelHeaderHeight nsgocore.Points = 44
+
+type ShellLayout string
+
+const (
+	ShellLayoutPlain  ShellLayout = "plain"
+	ShellLayoutInset  ShellLayout = "inset"
+	ShellLayoutFramed ShellLayout = "framed"
+)
+
+func ResolveShellLayout(layout ShellLayout, insetUI bool) ShellLayout {
+	switch layout {
+	case ShellLayoutPlain, ShellLayoutInset, ShellLayoutFramed:
+		return layout
+	default:
+		if insetUI {
+			return ShellLayoutInset
+		}
+		return ShellLayoutPlain
+	}
+}
+
 type FrameSpec struct {
 	TestID               string
 	InsetUI              bool
+	ShellLayout          ShellLayout
 	IsMobile             bool
+	Rail                 []nsgocore.Node
 	Sidebar              []nsgocore.Node
 	SidebarFooter        []nsgocore.Node
 	Header               HeaderSlot
@@ -46,10 +65,10 @@ type FrameSpec struct {
 	OnInspectorWidthDrag func(deltaX float64, phase nsgocore.GesturePhase)
 	ToggleLabel          string
 	RightLabel           string
+	MotionMode           func() MotionMode
+	ReducedMotion        func() bool
 }
 
-// WorkspaceFrame builds the main workspace shell, loading the dedicated mobile
-// swipe-drawer shell on mobile and the three-pane shell on desktop.
 func WorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
 	if spec.IsMobile {
 		return renderMobileWorkspaceFrame(cx, spec)
@@ -57,10 +76,7 @@ func WorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
 	return renderDesktopWorkspaceFrame(cx, spec)
 }
 
-// slideReveal animates a 0..1 reveal factor and visibility signal for sliding
-// panels, matching ui.SidebarShell's slideFrames behavior.
-func slideReveal(cx *nsgocore.Scope, open func() bool) (*nsgocore.Signal[bool], func() nsgocore.Points) {
-	env := cx.Env()
+func slideReveal(cx *nsgocore.Scope, open func() bool, motion func() MotionMode, reducedMotion func() bool) (*nsgocore.Signal[bool], func() nsgocore.Points) {
 	was := nsgocore.Untracked(cx, open)
 	shown := nsgocore.NewSignal(cx, was)
 	var at nsgocore.Points
@@ -86,7 +102,7 @@ func slideReveal(cx *nsgocore.Scope, open func() bool) (*nsgocore.Signal[bool], 
 				shown.Set(true)
 			}
 			from := reveal.Get()
-			if env.ReduceMotion() {
+			if ResolveReducedMotion(cx, motion, reducedMotion) {
 				reveal.Set(to)
 				shown.Set(o)
 				return

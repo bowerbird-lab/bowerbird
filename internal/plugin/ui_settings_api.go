@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-// UISettingsHandler exposes only declared settings of the bound plugin. The
-// handler must only be used behind a UISessions identity check.
 func (h *Host) UISettingsHandler(pluginID string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/_api/settings/") {

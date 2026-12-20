@@ -1,5 +1,3 @@
-// Package drag provides cross-platform native OS file drag-out and file
-// clipboard operations without requiring cgo on Linux, macOS, or Windows.
 package drag
 
 import (
@@ -8,16 +6,10 @@ import (
 	"sync"
 )
 
-// Options configures a native OS file drag session.
 type Options struct {
-	// PreviewPNG is an optional PNG-encoded drag preview image.
-	PreviewPNG []byte
-	// HotspotX and HotspotY specify the cursor hotspot inside PreviewPNG in
-	// logical pixels.
+	PreviewPNG         []byte
 	HotspotX, HotspotY float64
-	// OnEnd is invoked when the drag session finishes, cancels, or fails to
-	// start.
-	OnEnd func()
+	OnEnd              func()
 }
 
 var (
@@ -25,7 +17,6 @@ var (
 	tracerFn func(phase, detail string)
 )
 
-// SetTracer registers an optional diagnostic trace callback (phase, detail).
 func SetTracer(fn func(phase, detail string)) {
 	tracerMu.Lock()
 	tracerFn = fn
@@ -41,8 +32,6 @@ func trace(phase, detail string) {
 	}
 }
 
-// ValidatePaths filters paths to existing regular (non-directory) files,
-// returning their cleaned paths.
 func ValidatePaths(paths []string) []string {
 	out := make([]string, 0, len(paths))
 	for _, raw := range paths {

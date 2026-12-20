@@ -39,7 +39,6 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = mgr.CloseLibrary() })
 
-	// 1. Import a normal item with a folder and tag so we verify existing data is untouched.
 	folder, err := mgr.CreateFolder("Design", "")
 	if err != nil {
 		t.Fatalf("CreateFolder: %v", err)
@@ -52,7 +51,6 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 		t.Fatalf("ImportSingleFileWithTagsAndFolder: %v", err)
 	}
 
-	// 1b. Import another item and move it to trash so we verify existing trashed items stay in trash.
 	trashedSrc := filepath.Join(srcDir, "already-trashed.png")
 	writeRescanTestPNG(t, trashedSrc, 24, 24, color.RGBA{R: 120, G: 120, B: 120, A: 255})
 	existingTrashed, err := mgr.ImportSingleFileWithTagsAndFolder(trashedSrc, nil, "")
@@ -63,15 +61,12 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 		t.Fatalf("MoveToTrash: %v", err)
 	}
 
-	// 2. Create an orphaned item directory WITH an existing thumbnail.png and metadata.json
-	//    (simulating an interrupted cloud sync where files exist on disk but SQLite missed them).
 	orphan1ID := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	orphan1Dir := filepath.Join(info.Path, "items", orphan1ID)
 	if err := os.MkdirAll(orphan1Dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeRescanTestPNG(t, filepath.Join(orphan1Dir, "orphan-one.png"), 64, 48, color.RGBA{R: 30, G: 120, B: 220, A: 255})
-	// Write a valid PNG and verify its bytes are untouched after rescan.
 	orphan1Thumb := filepath.Join(orphan1Dir, "thumbnail.png")
 	writeRescanTestPNG(t, orphan1Thumb, 16, 12, color.RGBA{R: 10, G: 20, B: 30, A: 255})
 	thumbBefore, err := os.ReadFile(orphan1Thumb)
@@ -89,7 +84,6 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 3. Create a second orphaned item directory WITHOUT thumbnail or metadata.json.
 	orphan2ID := "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
 	orphan2Dir := filepath.Join(info.Path, "items", orphan2ID)
 	if err := os.MkdirAll(orphan2Dir, 0o755); err != nil {
@@ -97,7 +91,6 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 	}
 	writeRescanTestPNG(t, filepath.Join(orphan2Dir, "orphan-two.png"), 40, 40, color.RGBA{R: 40, G: 180, B: 90, A: 255})
 
-	// 3b. Create a third orphaned item whose metadata.json indicates it was in Trash.
 	orphanTrashedID := "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
 	orphanTrashedDir := filepath.Join(info.Path, "items", orphanTrashedID)
 	if err := os.MkdirAll(orphanTrashedDir, 0o755); err != nil {
@@ -114,7 +107,6 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 4. Run RescanLibrary.
 	added, err := mgr.RescanLibrary()
 	if err != nil {
 		t.Fatalf("RescanLibrary: %v", err)
@@ -123,7 +115,6 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 		t.Fatalf("RescanLibrary added = %d, want 3", added)
 	}
 
-	// 5. Verify existing item kept its tags and folders untouched.
 	gotExisting, err := mgr.GetItem(existingItem.ID)
 	if err != nil || gotExisting == nil {
 		t.Fatalf("GetItem(existing): %v", err)
@@ -135,7 +126,6 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 		t.Fatalf("existing folders modified: %v", gotExisting.Folders)
 	}
 
-	// 6. Verify orphaned items are in All with NO tags and NO folders.
 	for _, id := range []string{orphan1ID, orphan2ID} {
 		it, err := mgr.GetItem(id)
 		if err != nil || it == nil {
@@ -152,7 +142,6 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 		}
 	}
 
-	// 5b. Verify existing trashed item stayed in trash.
 	gotExistingTrashed, err := mgr.GetItem(existingTrashed.ID)
 	if err != nil || gotExistingTrashed == nil {
 		t.Fatalf("GetItem(existingTrashed): %v", err)
@@ -161,7 +150,6 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 		t.Fatalf("existing trashed item left trash: InTrash=%v TrashedAt=%d", gotExistingTrashed.InTrash, gotExistingTrashed.TrashedAt)
 	}
 
-	// 6b. Verify orphaned trashed item was restored into trash, not All.
 	gotOrphanTrashed, err := mgr.GetItem(orphanTrashedID)
 	if err != nil || gotOrphanTrashed == nil {
 		t.Fatalf("GetItem(orphanTrashed): %v", err)
@@ -170,7 +158,6 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 		t.Fatalf("orphan trashed item = (InTrash=%v, TrashedAt=%d), want (true, 1700000123)", gotOrphanTrashed.InTrash, gotOrphanTrashed.TrashedAt)
 	}
 
-	// 7. Verify existing thumbnail file on disk was NOT overwritten.
 	thumbAfter, err := os.ReadFile(orphan1Thumb)
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +166,6 @@ func TestRescanLibraryRestoresMissingItemsSafely(t *testing.T) {
 		t.Fatal("existing thumbnail.png was overwritten during rescan")
 	}
 
-	// 8. Second rescan is idempotent and adds 0 items.
 	addedAgain, err := mgr.RescanLibrary()
 	if err != nil {
 		t.Fatalf("RescanLibrary(second): %v", err)

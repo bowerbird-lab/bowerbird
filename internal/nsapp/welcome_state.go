@@ -11,21 +11,14 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
 
-// Welcome screen modes. The home mode lists the three ways to reach a
-// computer; the other two open the panel that entry needs.
 const (
 	welcomeModeHome     = ""
 	welcomeModeDiscover = "discover"
 	welcomeModeManual   = "manual"
 )
 
-// defaultPeerPort is the port a Bowerbird peer server listens on unless the
-// user changed it, used when the address field leaves it out.
 const defaultPeerPort = "17878"
 
-// formatAutoIP automatically inserts '.' after every 3 digits while typing an
-// IPv4 address, allows typing '.' after 1-2 digits to advance to the next
-// octet, and collapses accidental '..'.
 func formatAutoIP(prev, next string) string {
 	trimmed := strings.TrimSpace(next)
 	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
@@ -71,8 +64,6 @@ func formatAutoIP(prev, next string) string {
 	return strings.Join(out, ".")
 }
 
-// buildAddressFromIPPort joins a typed IP and port into an address the pairing
-// payload parser accepts, defaulting the port to 17878.
 func buildAddressFromIPPort(ipRaw, portRaw string) string {
 	ip := strings.TrimSpace(ipRaw)
 	if ip == "" {
@@ -108,10 +99,6 @@ func buildAddressFromIPPort(ipRaw, portRaw string) string {
 	return host + ":" + port
 }
 
-// mobileWelcomeVisible reports whether the mobile connect onboarding screen
-// takes over the main view: on mobile, until a peer has been paired or the
-// user leaves the screen. Desktop never shows it, and a mobile install that
-// already has a paired peer skips it.
 func mobileWelcomeVisible(host *Host, ws *Workspace) bool {
 	if host == nil || ws == nil || !host.IsMobile() {
 		return false
@@ -131,8 +118,6 @@ func mobileWelcomeVisible(host *Host, ws *Workspace) bool {
 	return true
 }
 
-// welcomeController holds reactive signals and pairing/discovery actions for the
-// mobile onboarding screen, decoupled from its view tree.
 type welcomeController struct {
 	host           *Host
 	ws             *Workspace

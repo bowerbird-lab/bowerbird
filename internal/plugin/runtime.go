@@ -33,9 +33,6 @@ type cachedModule struct {
 	size    int64
 }
 
-// call runs one plugin hook inside an in-process moejs runtime. Every call gets
-// its own runtime and event loop, while the compiled module is cached, so a
-// hook no longer starts a Node process and repeated calls stay fast.
 func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 	if p == nil || !hasHook(p.Manifest, hook) {
 		if p != nil {
@@ -127,8 +124,6 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 		h.logPlugin("error", p, "hook "+hook, "memory limit exceeded: "+st.LastMemoryLimitError.Error(), time.Since(started).Milliseconds())
 	}
 
-	// Async hooks return a Promise. Loop.Run drives fetch/timers/promise jobs;
-	// inspect the settled promise once the loop has driven fetch/timers.
 	if state, value, ok := moejs.PromiseResult(result); ok {
 		switch state {
 		case moejs.PromiseFulfilled:
@@ -146,7 +141,6 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 	}
 
 	if out == nil || !result.IsObject() && !result.IsString() && !result.IsNumber() && !result.IsBool() {
-		// undefined/null means the hook has nothing to contribute.
 		h.logPlugin("info", p, "hook "+hook, "done result=null", time.Since(started).Milliseconds())
 		return nil
 	}
@@ -312,7 +306,6 @@ func (h *Host) installGlobals(rt *moejs.Runtime, p *Plugin, hook string) error {
 		"settings": map[string]any{"get": getSetting},
 		"log":      pluginLog,
 	}
-	// Capabilities are only visible when plugin.json explicitly grants them.
 	if len(p.Manifest.Permissions.Process) > 0 {
 		host["spawn"] = spawn
 	}
@@ -323,9 +316,6 @@ func (h *Host) installGlobals(rt *moejs.Runtime, p *Plugin, hook string) error {
 		return err
 	}
 	if len(p.Manifest.Permissions.Network) > 0 {
-		// webapi exposes fetch as a lazy global. Wrap it once so host.fetch uses
-		// the same implementation, and record completion/failure in the unified
-		// log (a hung request then leaves a clear start/error trail).
 		const fetchWrapper = `if (typeof fetch === "function") {
   const originalFetch = globalThis.fetch.bind(globalThis);
   globalThis.fetch = async function (...args) {

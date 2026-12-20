@@ -1,27 +1,20 @@
-// Package peerserver implements the multi-client LAN/Tailscale HTTP,
-// WebSocket, and mDNS server for Bowerbird peer-to-peer connections.
 package peerserver
 
 import "errors"
 
-// Version is the peer API contract version.
 const Version = "1.2.0"
 
-// ErrInvalidQuery indicates a malformed query string in /api/v1/query.
 var ErrInvalidQuery = errors.New("invalid query")
 
-// ShareSavedEvent is emitted to the host after peer shares are saved.
 const ShareSavedEvent = "mobile-share-saved"
 
-// ShareSavedPayload describes items saved from a peer share.
 type ShareSavedPayload struct {
 	Count     int    `json:"count"`
 	FirstName string `json:"firstName,omitempty"`
 	FolderID  string `json:"folderId,omitempty"`
-	Mode      string `json:"mode,omitempty"` // "file", "url", "text"
+	Mode      string `json:"mode,omitempty"`
 }
 
-// PeerSettings configures the LAN peer server.
 type PeerSettings struct {
 	Enabled         bool     `json:"enabled"`
 	Port            int      `json:"port"`
@@ -29,7 +22,6 @@ type PeerSettings struct {
 	AllowedNetworks []string `json:"allowedNetworks"`
 }
 
-// TokenEntry is a persisted pairing or API token.
 type TokenEntry struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -41,7 +33,6 @@ type TokenEntry struct {
 	LastUsedAt int64  `json:"lastUsedAt,omitempty"`
 }
 
-// LibraryInfo describes a library exposed to connected peers.
 type LibraryInfo struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -50,7 +41,6 @@ type LibraryInfo struct {
 	IsActive  bool   `json:"isActive"`
 }
 
-// ItemSummary represents an item in paginated peer responses.
 type ItemSummary struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
@@ -72,7 +62,6 @@ type ItemSummary struct {
 	VariantOf    string   `json:"variantOf,omitempty"`
 }
 
-// ItemsResponse wraps paginated item results.
 type ItemsResponse struct {
 	Total  int           `json:"total"`
 	Limit  int           `json:"limit"`
@@ -80,7 +69,6 @@ type ItemsResponse struct {
 	Items  []ItemSummary `json:"items"`
 }
 
-// StatsResponse mirrors sidebar aggregates plus trash count.
 type StatsResponse struct {
 	Total              int      `json:"total"`
 	UntaggedCount      int      `json:"untaggedCount"`
@@ -90,14 +78,12 @@ type StatsResponse struct {
 	TopColors          []string `json:"topColors"`
 }
 
-// TagInfo represents a tag and its item count.
 type TagInfo struct {
 	Name      string `json:"name"`
 	CreatedAt int64  `json:"createdAt"`
 	ItemCount int    `json:"itemCount"`
 }
 
-// FolderInfo represents a folder node.
 type FolderInfo struct {
 	ID        string       `json:"id"`
 	Name      string       `json:"name"`
@@ -108,7 +94,6 @@ type FolderInfo struct {
 	ItemCount int          `json:"itemCount"`
 }
 
-// ImageMeta holds optional image metadata.
 type ImageMeta struct {
 	ColorModel  string `json:"colorModel,omitempty"`
 	ColorSpace  string `json:"colorSpace,omitempty"`
@@ -123,7 +108,6 @@ type ImageMeta struct {
 	Megapixels  string `json:"megapixels,omitempty"`
 }
 
-// ItemDetail represents full item metadata returned by /api/v1/items/{id}.
 type ItemDetail struct {
 	ID            string     `json:"id"`
 	Hex           string     `json:"hex"`
@@ -157,7 +141,6 @@ type ItemDetail struct {
 	VariantOf     string     `json:"variantOf,omitempty"`
 }
 
-// StatusResponse represents the unauthenticated /api/v1/status response.
 type StatusResponse struct {
 	Name            string   `json:"name"`
 	Version         string   `json:"version"`
@@ -170,7 +153,6 @@ type StatusResponse struct {
 	Port            int      `json:"port,omitempty"`
 }
 
-// DeviceInfo is a persisted token shown in connection settings.
 type DeviceInfo struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -183,7 +165,6 @@ type DeviceInfo struct {
 	TokenHint  string `json:"tokenHint,omitempty"`
 }
 
-// CreatedToken is returned once when creating an API token.
 type CreatedToken struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -192,16 +173,14 @@ type CreatedToken struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
-// NetworkInterfaceInfo describes a host network interface for discovery filtering.
 type NetworkInterfaceInfo struct {
 	ID       string   `json:"id"`
 	Name     string   `json:"name"`
-	Type     string   `json:"type"` // "lan" | "tailscale" | "vpn" | "other"
+	Type     string   `json:"type"`
 	IPs      []string `json:"ips"`
 	Selected bool     `json:"selected"`
 }
 
-// ServerStatus contains host-facing diagnostics and pairing details.
 type ServerStatus struct {
 	Enabled           bool                   `json:"enabled"`
 	Running           bool                   `json:"running"`
@@ -216,7 +195,6 @@ type ServerStatus struct {
 	Devices           []DeviceInfo           `json:"devices"`
 }
 
-// LegacyListParams holds parameters for GET /api/v1/items.
 type LegacyListParams struct {
 	Search      string
 	Tag         string
@@ -227,8 +205,6 @@ type LegacyListParams struct {
 	Limit       int
 }
 
-// Backend abstracts library, settings, and token operations needed by Server.
-// Keeping this interface decoupled allows peerserver to stay independent of core.
 type Backend interface {
 	HasSettings() bool
 	GetPeerSettings() PeerSettings

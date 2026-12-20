@@ -1,4 +1,3 @@
-// Package nsapp implements Bowerbird's desktop UI and host shell powered by NSGo.
 package nsapp
 
 import (
@@ -15,16 +14,16 @@ import (
 )
 
 const (
-	nativePrefsFileName  = "native-ui.json"
-	defaultSidebarW      = 224.0
-	defaultInspectorW    = 304.0
-	defaultRowHeight     = 190.0
-	minSidebarW          = 180.0
-	maxSidebarW          = 380.0
-	minInspectorW        = 240.0
-	maxInspectorW        = 460.0
-	minGalleryRowHeight  = 90.0
-	maxGalleryRowHeight  = 420.0
+	nativePrefsFileName = "native-ui.json"
+	defaultSidebarW     = 224.0
+	defaultInspectorW   = 304.0
+	defaultRowHeight    = 190.0
+	minSidebarW         = 180.0
+	maxSidebarW         = 380.0
+	minInspectorW       = 240.0
+	maxInspectorW       = 460.0
+	minGalleryRowHeight = 90.0
+	maxGalleryRowHeight = 420.0
 
 	FolderDisplayStrip  = "strip"
 	FolderDisplayCanvas = "canvas"
@@ -32,33 +31,95 @@ const (
 
 	FolderStyleSimple  = "simple"
 	FolderStyleRefined = "refined"
+
+	VariantStyleCover   = "cover"
+	VariantStyleCollage = "collage"
+
+	UIStyleDefault = "default"
+	UIStyleNative  = "native"
+
+	MotionDefault = "default"
+	MotionEnabled = "enabled"
+	MotionReduced = "reduced"
+
+	ShellLayoutPlain  = "plain"
+	ShellLayoutInset  = "inset"
+	ShellLayoutFramed = "framed"
+
+	RailItemAll    = "all"
+	RailItemTags   = "tags"
+	RailItemRecent = "recent"
+	RailItemTrash  = "trash"
+	RailItemLogs   = "logs"
 )
 
-// Prefs mirrors the <UserDataDir>/native-ui.json appearance and workspace
-// layout preferences so existing desktop installations keep their configuration.
+var (
+	DefaultRailOrder  = []string{RailItemAll, RailItemTags, RailItemRecent, RailItemTrash, RailItemLogs}
+	DefaultRailPinned = []string{RailItemAll, RailItemTags, RailItemRecent, RailItemTrash}
+)
+
+func normalizeRailOrder(order []string) []string {
+	seen := make(map[string]bool, len(DefaultRailOrder))
+	out := make([]string, 0, len(DefaultRailOrder))
+	for _, id := range order {
+		if slices.Contains(DefaultRailOrder, id) && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, id := range DefaultRailOrder {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func normalizeRailPinned(pinned []string) []string {
+	if pinned == nil {
+		return slices.Clone(DefaultRailPinned)
+	}
+	seen := make(map[string]bool, len(pinned))
+	out := make([]string, 0, len(pinned))
+	for _, id := range pinned {
+		if slices.Contains(DefaultRailOrder, id) && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 type Prefs struct {
 	VibrancySidebar      bool     `json:"vibrancySidebar"`
 	VibrancyHeader       bool     `json:"vibrancyHeader"`
-	LiquidGlass          bool     `json:"liquidGlass"`
 	ExperimentalInsetUI  bool     `json:"experimentalInsetUi"`
 	ExperimentalInsetGap bool     `json:"experimentalInsetGap"`
+	ShellLayout          string   `json:"shellLayout,omitempty"`
 	LightTheme           string   `json:"lightTheme"`
 	DarkTheme            string   `json:"darkTheme"`
 	SystemAccent         bool     `json:"systemAccent"`
 	InspectorOpen        bool     `json:"inspectorOpen"`
 	SidebarOpen          bool     `json:"sidebarOpen"`
 	SidebarWidth         float64  `json:"sidebarWidth"`
+	PluginSidebarWidth   float64  `json:"pluginSidebarWidth,omitempty"`
 	InspectorWidth       float64  `json:"inspectorWidth"`
 	ShowNames            bool     `json:"showNames"`
 	ShowExt              bool     `json:"showExt"`
 	LayoutMode           string   `json:"layoutMode"`
 	VariantDisplayMode   string   `json:"variantDisplayMode"`
+	VariantStyleMode     string   `json:"variantStyleMode,omitempty"`
 	FolderDisplayMode    string   `json:"folderDisplayMode"`
 	FolderStyleMode      string   `json:"folderStyleMode"`
+	UIStyleMode          string   `json:"uiStyleMode"`
+	MotionMode           string   `json:"motionMode"`
 	SortOrder            string   `json:"sortOrder"`
 	RowHeight            float64  `json:"rowHeight"`
 	IncludeSubs          bool     `json:"includeSubfolders"`
 	PinnedFilters        []string `json:"pinnedFilters"`
+	RailOrder            []string `json:"railOrder,omitempty"`
+	RailPinned           []string `json:"railPinned,omitempty"`
 	LibraryOrder         []string `json:"libraryOrder,omitempty"`
 	RecordImportURL      bool     `json:"recordImportUrl"`
 	PerfProfile          string   `json:"perfProfile"`
@@ -71,28 +132,34 @@ type Prefs struct {
 	EnableTransitions    bool     `json:"enableTransitions"`
 }
 
-// DefaultPrefs returns defaults matching the legacy native-ui.json contract.
 func DefaultPrefs() Prefs {
 	return Prefs{
 		VibrancySidebar:      true,
 		VibrancyHeader:       true,
 		ExperimentalInsetGap: true,
+		ShellLayout:          ShellLayoutPlain,
 		LightTheme:           sharedtheme.DefaultLight,
 		DarkTheme:            sharedtheme.DefaultDark,
 		SystemAccent:         true,
 		InspectorOpen:        true,
 		SidebarOpen:          true,
 		SidebarWidth:         defaultSidebarW,
+		PluginSidebarWidth:   196,
 		InspectorWidth:       defaultInspectorW,
 		ShowNames:            true,
 		ShowExt:              true,
 		LayoutMode:           "justified",
 		VariantDisplayMode:   "stacked",
+		VariantStyleMode:     VariantStyleCover,
 		FolderDisplayMode:    FolderDisplayStrip,
 		FolderStyleMode:      FolderStyleSimple,
+		UIStyleMode:          UIStyleDefault,
+		MotionMode:           MotionDefault,
 		SortOrder:            "desc",
 		RowHeight:            defaultRowHeight,
 		PinnedFilters:        slices.Clone(applogic.DefaultPinnedFilterCriteria),
+		RailOrder:            slices.Clone(DefaultRailOrder),
+		RailPinned:           slices.Clone(DefaultRailPinned),
 		RecordImportURL:      true,
 		PerfProfile:          "balanced",
 		PerfReleasePixels:    true,
@@ -105,7 +172,6 @@ func DefaultPrefs() Prefs {
 	}
 }
 
-// NormalizePrefs fills empty or out-of-range fields with safe defaults.
 func NormalizePrefs(p Prefs) Prefs {
 	if p.LightTheme == "" {
 		p.LightTheme = sharedtheme.DefaultLight
@@ -114,6 +180,7 @@ func NormalizePrefs(p Prefs) Prefs {
 		p.DarkTheme = sharedtheme.DefaultDark
 	}
 	p.SidebarWidth = clampFloat(p.SidebarWidth, minSidebarW, maxSidebarW, defaultSidebarW)
+	p.PluginSidebarWidth = clampFloat(p.PluginSidebarWidth, 148, 340, 196)
 	p.InspectorWidth = clampFloat(p.InspectorWidth, minInspectorW, maxInspectorW, defaultInspectorW)
 	p.RowHeight = clampFloat(p.RowHeight, minGalleryRowHeight, maxGalleryRowHeight, defaultRowHeight)
 	if p.LayoutMode != "justified" && p.LayoutMode != "grid" && p.LayoutMode != "list" {
@@ -122,12 +189,29 @@ func NormalizePrefs(p Prefs) Prefs {
 	if p.VariantDisplayMode != "stacked" && p.VariantDisplayMode != "flat" {
 		p.VariantDisplayMode = "stacked"
 	}
+	if p.VariantStyleMode != VariantStyleCover && p.VariantStyleMode != VariantStyleCollage {
+		p.VariantStyleMode = VariantStyleCover
+	}
 	if p.FolderDisplayMode != FolderDisplayStrip && p.FolderDisplayMode != FolderDisplayCanvas && p.FolderDisplayMode != FolderDisplayHidden {
 		p.FolderDisplayMode = FolderDisplayStrip
 	}
 	if p.FolderStyleMode != FolderStyleSimple && p.FolderStyleMode != FolderStyleRefined {
 		p.FolderStyleMode = FolderStyleSimple
 	}
+	if p.UIStyleMode != UIStyleDefault && p.UIStyleMode != UIStyleNative {
+		p.UIStyleMode = UIStyleDefault
+	}
+	if p.MotionMode != MotionDefault && p.MotionMode != MotionEnabled && p.MotionMode != MotionReduced {
+		p.MotionMode = MotionDefault
+	}
+	if p.ShellLayout != ShellLayoutPlain && p.ShellLayout != ShellLayoutInset && p.ShellLayout != ShellLayoutFramed {
+		if p.ExperimentalInsetUI {
+			p.ShellLayout = ShellLayoutInset
+		} else {
+			p.ShellLayout = ShellLayoutPlain
+		}
+	}
+	p.ExperimentalInsetUI = p.ShellLayout == ShellLayoutInset
 	if p.SortOrder == "" {
 		p.SortOrder = "desc"
 	}
@@ -137,6 +221,8 @@ func NormalizePrefs(p Prefs) Prefs {
 	if p.PinnedFilters == nil {
 		p.PinnedFilters = slices.Clone(applogic.DefaultPinnedFilterCriteria)
 	}
+	p.RailOrder = normalizeRailOrder(p.RailOrder)
+	p.RailPinned = normalizeRailPinned(p.RailPinned)
 	return p
 }
 
@@ -188,7 +274,6 @@ func detectPerfProfile(p Prefs) string {
 	}
 }
 
-// LoadPrefs reads native-ui.json from userDataDir, falling back to DefaultPrefs.
 func LoadPrefs(userDataDir string) Prefs {
 	p := DefaultPrefs()
 	if userDataDir == "" {
@@ -204,7 +289,6 @@ func LoadPrefs(userDataDir string) Prefs {
 	return NormalizePrefs(p)
 }
 
-// SavePrefs writes native-ui.json atomically into userDataDir.
 func SavePrefs(userDataDir string, p Prefs) error {
 	if userDataDir == "" {
 		return nil
@@ -226,13 +310,11 @@ func SavePrefs(userDataDir string, p Prefs) error {
 	return os.Rename(tmp, target)
 }
 
-// ThemeCatalog holds built-in and user themes indexed by ID.
 type ThemeCatalog struct {
 	Themes []*sharedtheme.Theme
 	ByID   map[string]*sharedtheme.Theme
 }
 
-// LoadThemeCatalog loads built-in themes merged with <userDataDir>/themes.
 func LoadThemeCatalog(userDataDir string) *ThemeCatalog {
 	themesDir := ""
 	if userDataDir != "" {
@@ -249,7 +331,6 @@ func LoadThemeCatalog(userDataDir string) *ThemeCatalog {
 	return &ThemeCatalog{Themes: list, ByID: byID}
 }
 
-// Resolve picks light and dark variants by ID and builds a *core.Theme.
 func (c *ThemeCatalog) Resolve(lightID, darkID string, accent core.Color) *core.Theme {
 	var light, dark *sharedtheme.Theme
 	if c != nil {
@@ -263,7 +344,6 @@ func (c *ThemeCatalog) Resolve(lightID, darkID string, accent core.Color) *core.
 	return sharedtheme.BuildCoreTheme(light, dark, accent)
 }
 
-// OptionsFor returns sorted theme entries matching appearance.
 func (c *ThemeCatalog) OptionsFor(appearance sharedtheme.Appearance) []*sharedtheme.Theme {
 	if c == nil {
 		return nil
@@ -277,6 +357,23 @@ func (c *ThemeCatalog) OptionsFor(appearance sharedtheme.Appearance) []*sharedth
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Builtin != out[j].Builtin {
 			return out[i].Builtin
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (c *ThemeCatalog) AllSorted() []*sharedtheme.Theme {
+	if c == nil {
+		return nil
+	}
+	out := append([]*sharedtheme.Theme(nil), c.Themes...)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Builtin != out[j].Builtin {
+			return out[i].Builtin
+		}
+		if out[i].Appearance != out[j].Appearance {
+			return out[i].Appearance == sharedtheme.Light
 		}
 		return out[i].ID < out[j].ID
 	})

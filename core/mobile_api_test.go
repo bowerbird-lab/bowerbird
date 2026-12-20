@@ -56,7 +56,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 	}
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 
-	// 1. Test GET /api/v1/status (unauthenticated)
 	resp, err := http.Get(baseURL + "/api/v1/status")
 	if err != nil {
 		t.Fatalf("GET /api/v1/status failed: %v", err)
@@ -80,7 +79,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Errorf("expected pairingRequired to be true by default")
 	}
 
-	// 2. Test accessing protected endpoint without token (should fail 401)
 	resp, err = http.Get(baseURL + "/api/v1/items")
 	if err != nil {
 		t.Fatalf("GET /api/v1/items without auth failed: %v", err)
@@ -90,7 +88,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected 401 unauthorized, got %d", resp.StatusCode)
 	}
 
-	// 3. Test POST /api/v1/pair with wrong code (should fail 401 and return {"error":"invalid_code"})
 	pairPayload := map[string]string{
 		"code":       "000000_wrong",
 		"deviceName": "TestPhone",
@@ -109,7 +106,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 	if errResp["error"] != "invalid_code" {
 		t.Errorf("expected error field to be 'invalid_code', got %v", errResp["error"])
 	}
-	// 4. Test POST /api/v1/pair with correct pairing code
 	activeCode := mobileSrv.GetPairingCode()
 	if len(activeCode) != 6 {
 		t.Fatalf("expected 6-digit pairing code, got %s", activeCode)
@@ -140,12 +136,10 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected 64-char hex token, got %s", token)
 	}
 
-	// Verify token is in store
 	if !mgr.GetUserDataStore().HasMobileToken(token) {
 		t.Fatal("expected token to be persisted in UserDataStore")
 	}
 
-	// 4b. Legacy mobile: send pairing code as Bearer; desktop auto-issues a token
 	legacyReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/v1/items", nil)
 	legacyReq.Header.Set("Authorization", "Bearer "+activeCode)
 	legacyReq.Header.Set("X-Device-Name", "LegacyPhone")
@@ -167,7 +161,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatal("expected desktop to auto-create API token from pairing code")
 	}
 
-	// 5. Import sample assets for testing list, detail, thumb, original
 	samplePNG := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 	imported1, err := mgr.ImportFromBase64WithOptions("test_image.png", samplePNG, ImportItemOptions{
 		Name: "Test Image",
@@ -186,7 +179,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatalf("failed to import second image: %v", err)
 	}
 
-	// 6. Test GET /api/v1/items with Bearer token
 	client := &http.Client{}
 	req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/v1/items?limit=10&offset=0", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -216,7 +208,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected non-empty thumbnail and original URLs: %+v", firstItem)
 	}
 
-	// 7. Test query filtering (?q=landscape)
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/items?q=landscape", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = client.Do(req)
@@ -230,7 +221,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected 1 item matching landscape (%s), got %d", imported2.ID, qResp.Total)
 	}
 
-	// 8. Test tag filtering (?tag=nature)
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/items?tag=nature", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = client.Do(req)
@@ -244,7 +234,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected 1 item matching tag nature (%s), got %d", imported1.ID, tagResp.Total)
 	}
 
-	// 9. Test type filtering (?type=image)
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/items?type=image", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = client.Do(req)
@@ -258,7 +247,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected 2 image items, got %d", typeResp.Total)
 	}
 
-	// 10. Test GET /api/v1/items/{id}
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/items/"+imported1.ID, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = client.Do(req)
@@ -277,7 +265,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected detail item for %s, got %+v", imported1.ID, detailItem)
 	}
 
-	// 11. Test GET /api/v1/thumbs/{id}
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/thumbs/"+imported1.ID, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = client.Do(req)
@@ -293,7 +280,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected non-empty thumbnail data")
 	}
 
-	// 12. Test GET /api/v1/originals/{id} with Range request
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/originals/"+imported1.ID, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Range", "bytes=0-10")
@@ -311,7 +297,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		}
 	}
 
-	// 12a. Test GET /api/v1/tags
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/tags", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = client.Do(req)
@@ -330,7 +315,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Errorf("expected tags list to contain at least the default tag or item tags")
 	}
 
-	// 12b. Test GET /api/v1/folders
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/folders", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = client.Do(req)
@@ -346,7 +330,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatalf("failed to decode folders response: %v", err)
 	}
 
-	// 12c. Test GET /api/v1/colors
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/colors", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = client.Do(req)
@@ -362,7 +345,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatalf("failed to decode colors response: %v", err)
 	}
 
-	// 12d. Test GET /api/v1/items with tag, folder, and color filters
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/items?tag=nature", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = client.Do(req)
@@ -375,7 +357,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 	if tagFilteredResp.Total != 1 {
 		t.Errorf("expected 1 item with tag nature, got %d", tagFilteredResp.Total)
 	}
-	// 13. Test Service RPC methods for desktop integration
 	svc := NewService(mgr)
 	srvStatus, err := svc.GetMobileServerStatus()
 	if err != nil {
@@ -433,7 +414,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Fatal("expected API token to be revoked")
 	}
 
-	// Test code regeneration
 	oldCode := srvStatus.PairingCode
 	newCode, err := svc.RegenerateMobilePairingCode()
 	if err != nil {
@@ -444,7 +424,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 	}
 	_ = oldCode
 
-	// Test disabling and enabling mobile server
 	if err := svc.SetMobileServerEnabled(false); err != nil {
 		t.Fatalf("SetMobileServerEnabled(false) failed: %v", err)
 	}
@@ -459,7 +438,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 	}
 	port = mobileSrv.GetPort()
 	baseURL = fmt.Sprintf("http://127.0.0.1:%d", port)
-	// Test GetMobilePairingURL
 	pairingURL, err := svc.GetMobilePairingURL()
 	if err != nil {
 		t.Fatalf("GetMobilePairingURL failed: %v", err)
@@ -467,7 +445,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 	if !strings.HasPrefix(pairingURL, "bowerbird://pair?data=") {
 		t.Fatalf("expected bowerbird://pair?data= prefix, got %s", pairingURL)
 	}
-	// 14. Test WebSocket connection and events
 	wsCtx, wsCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer wsCancel()
 	wsURL := fmt.Sprintf("ws://127.0.0.1:%d/api/v1/ws?token=%s", port, token)
@@ -477,14 +454,12 @@ func TestMobileAPIEndpoints(t *testing.T) {
 	}
 	defer wsConn.Close(websocket.StatusNormalClosure, "test done")
 
-	// Trigger library creation on desktop: mobile must NOT follow/receive library_changed
 	secondLib, err := mgr.CreateLibrary(tempDir, "SecondLib")
 	if err != nil {
 		t.Fatalf("failed to create second library: %v", err)
 	}
 	_ = secondLib
 
-	// 15. Test GET /api/v1/libraries
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/libraries", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = client.Do(req)
@@ -500,7 +475,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Errorf("expected at least 2 libraries, got %d", len(libsResp.Libraries))
 	}
 
-	// 16. Test POST /api/v1/libraries/switch (mobile switches to first library; desktop must NOT follow)
 	switchPayload, _ := json.Marshal(map[string]string{
 		"path": info.Path,
 	})
@@ -517,7 +491,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Errorf("expected desktop active library to remain %s, got %s", secondLib.Path, mgr.GetActiveLibraryPath())
 	}
 
-	// Verify GET /api/v1/libraries reports mobile's selected library as active
 	req, _ = http.NewRequest(http.MethodGet, baseURL+"/api/v1/libraries", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = client.Do(req)
@@ -537,7 +510,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Errorf("expected mobile active library to be %s, got %s", info.Path, mobileActivePath)
 	}
 
-	// 17. Test POST /api/v1/upload multipart upload
 	var uploadBuf bytes.Buffer
 	mw := multipart.NewWriter(&uploadBuf)
 	filePart, err := mw.CreateFormFile("file", "uploaded_photo.png")
@@ -566,7 +538,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Errorf("expected upload success with 1 item, got status %s count %d", uploadResp.Status, uploadResp.Count)
 	}
 
-	// Read ws event for items_updated
 	_, msg, err := wsConn.Read(wsCtx)
 	if err != nil {
 		t.Fatalf("failed to read items_updated ws event: %v", err)
@@ -577,7 +548,6 @@ func TestMobileAPIEndpoints(t *testing.T) {
 		t.Errorf("expected items_updated event, got %v", itemsEv["event"])
 	}
 
-	// 18. Test SetMobileAllowedNetworks and discovery filtering
 	if err := svc.SetMobileAllowedNetworks([]string{"en0"}); err != nil {
 		t.Fatalf("SetMobileAllowedNetworks failed: %v", err)
 	}
@@ -621,7 +591,6 @@ func TestMobileWebSocketItemsUpdatedCoverage(t *testing.T) {
 	port := mobileSrv.GetPort()
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 
-	// Pair to obtain valid token
 	pairPayload, _ := json.Marshal(map[string]string{
 		"code":       mobileSrv.GetPairingCode(),
 		"deviceName": "WSTester",
@@ -641,13 +610,13 @@ func TestMobileWebSocketItemsUpdatedCoverage(t *testing.T) {
 	}
 	token := pairData["token"].(string)
 
-	// Connect websocket
 	wsURL := fmt.Sprintf("ws://127.0.0.1:%d/api/v1/ws?token=%s", port, token)
 	wsConn, _, err := websocket.Dial(context.Background(), wsURL, nil)
 	if err != nil {
 		t.Fatalf("failed to connect ws: %v", err)
 	}
 	defer wsConn.Close(websocket.StatusNormalClosure, "done")
+	waitWSReady(t, wsConn)
 
 	readNextItemsUpdated := func(actionName string) {
 		t.Helper()
@@ -666,11 +635,9 @@ func TestMobileWebSocketItemsUpdatedCoverage(t *testing.T) {
 			if ev["event"] == "items_updated" {
 				return
 			}
-			// Skip any other unexpected broadcast events (e.g. initial library events)
 		}
 	}
 
-	// 1. Create a test image item directly
 	testImgPath := filepath.Join(tempDir, "sample.png")
 	pngBytes, _ := hex.DecodeString("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360606060000000050001a7e48b520000000049454e44ae426082")
 	if err := os.WriteFile(testImgPath, pngBytes, 0644); err != nil {
@@ -684,20 +651,17 @@ func TestMobileWebSocketItemsUpdatedCoverage(t *testing.T) {
 	item := imported[0]
 	readNextItemsUpdated("ImportFiles")
 
-	// 2. Test UpdateItemDetails
 	_, err = mgr.UpdateItemDetails(item.ID, "updated note test", "https://example.com", 5, "updated prompt")
 	if err != nil {
 		t.Fatalf("UpdateItemDetails failed: %v", err)
 	}
 	readNextItemsUpdated("UpdateItemDetails")
 
-	// 3. Test MoveToTrash
 	if err := mgr.MoveToTrash(item.ID); err != nil {
 		t.Fatalf("MoveToTrash failed: %v", err)
 	}
 	readNextItemsUpdated("MoveToTrash")
 
-	// 4. Test RestoreFromTrash
 	if err := mgr.RestoreFromTrash(item.ID); err != nil {
 		t.Fatalf("RestoreFromTrash failed: %v", err)
 	}
@@ -774,21 +738,18 @@ func TestMobileDeleteItem(t *testing.T) {
 		return res
 	}
 
-	// Missing token.
 	res := deleteItem(imported.ID, "")
 	res.Body.Close()
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without token, got %d", res.StatusCode)
 	}
 
-	// Unknown item.
 	res = deleteItem("does-not-exist", token)
 	res.Body.Close()
 	if res.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown item, got %d", res.StatusCode)
 	}
 
-	// Successful delete moves the item to trash.
 	res = deleteItem(imported.ID, token)
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
@@ -818,7 +779,6 @@ func TestMobileDeleteItem(t *testing.T) {
 		t.Fatal("expected item to be in trash after DELETE")
 	}
 
-	// Second delete is rejected so trashed_folders cannot be clobbered.
 	res = deleteItem(imported.ID, token)
 	if res.StatusCode != http.StatusConflict {
 		res.Body.Close()
@@ -833,7 +793,6 @@ func TestMobileDeleteItem(t *testing.T) {
 		t.Errorf("expected code %s, got %s", ErrCodeItemAlreadyTrashed, conflictResp.Code)
 	}
 
-	// Trashed items disappear from the mobile list.
 	req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/v1/items?limit=10", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	res, err = client.Do(req)
@@ -849,7 +808,6 @@ func TestMobileDeleteItem(t *testing.T) {
 		t.Fatalf("expected trashed item to be excluded, got total=%d items=%d", itemsResp.Total, len(itemsResp.Items))
 	}
 
-	// Direct second MoveToTrash must stay a no-op (idempotency guard).
 	if err := mgr.MoveToTrash(imported.ID); err != nil {
 		t.Fatalf("expected idempotent MoveToTrash, got error: %v", err)
 	}
@@ -879,7 +837,6 @@ func TestMobileServerPortSwitch(t *testing.T) {
 	server := mgr.GetMobileServer()
 	oldPort := server.GetPort()
 
-	// Reserve a free port, then release it for the switch.
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("failed to reserve port: %v", err)
@@ -923,8 +880,6 @@ func TestMobileServerPortSwitch(t *testing.T) {
 		t.Fatal("expected out-of-range port to be rejected")
 	}
 
-	// A stopped server should still report and persist the configured port so
-	// the settings UI does not snap back to the last bound one.
 	if err := svc.SetMobileServerEnabled(false); err != nil {
 		t.Fatalf("SetMobileServerEnabled(false) failed: %v", err)
 	}
@@ -1019,7 +974,6 @@ func TestMobileShareTextURLAndFolder(t *testing.T) {
 	}
 	token := pairRes.Data.Token
 
-	// 1. Share Twitter/X post text containing URL -> triggers URL importer with folderId
 	shareBody := fmt.Sprintf(`{"text":"Look at this post https://x.com/user/status/123456?s=20","subject":"X","folderId":"%s"}`, folder.ID)
 	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/v1/share/text", strings.NewReader(shareBody))
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -1048,7 +1002,6 @@ func TestMobileShareTextURLAndFolder(t *testing.T) {
 		t.Fatalf("unexpected importer args: url=%q folder=%q", resolvedURL, resolvedFolder)
 	}
 
-	// 2. Share plain text without URL -> saves .txt into folderId and returns item ID
 	plainBody := fmt.Sprintf(`{"text":"Just a plain note","subject":"NoteSubject","folderId":"%s"}`, folder.ID)
 	req2, _ := http.NewRequest(http.MethodPost, baseURL+"/api/v1/share/text", strings.NewReader(plainBody))
 	req2.Header.Set("Authorization", "Bearer "+token)

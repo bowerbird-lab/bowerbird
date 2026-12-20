@@ -15,13 +15,6 @@ func isGalleryBrowseNav(nav string) bool {
 	return nav != NavTags
 }
 
-// renderMainHeader returns the replaceable header slot for the main workspace
-// shell. The shell preserves the base sidebar and inspector toggles around it.
-//
-// Modes:
-//   - Preview open: preview-specific title and action controls
-//   - Gallery browsing: navigation, zoom slider, folder title, search, and trash actions
-//   - Minimal/base (non-gallery, e.g. tags): empty slot (only base toggles remain)
 func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.HeaderSlot {
 	syncMode := ws.syncLoad || host == nil || host.app == nil
 	var zoomDisposed bool
@@ -59,7 +52,7 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 		Content: []nsgocore.Node{
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				if ws.previewOpen != nil && ws.previewOpen.Get() {
-					return renderPreviewHeaderContent(cx, ws)
+					return renderPreviewHeaderContent(cx, host, ws, tr)
 				}
 				if !isGalleryBrowseNav(ws.nav.Get()) {
 					return nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}}

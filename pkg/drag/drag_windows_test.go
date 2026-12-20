@@ -11,21 +11,14 @@ import (
 	"unsafe"
 )
 
-// testDragData is the shell data object a drag would publish, kept alive for the
-// duration of a test.
 type testDragData struct {
 	drag *windowsDrag
 }
 
-// procRegisterClipboardFormatW resolves the clipboard format ID a named drag
-// format travels in.
 var procRegisterClipboardFormatW = syscall.NewLazyDLL("user32.dll").NewProc("RegisterClipboardFormatW")
 
 func (d *testDragData) release() { d.drag.release() }
 
-// newTestDragData builds the payload a real drag would publish, through the same
-// constructor the drag loop uses, so the assertions below describe what a drop
-// target actually receives.
 func newTestDragData(t *testing.T, paths []string) *testDragData {
 	t.Helper()
 
@@ -40,8 +33,6 @@ func newTestDragData(t *testing.T, paths []string) *testDragData {
 	return &testDragData{drag: drag}
 }
 
-// initTestCom puts the calling thread in an STA, which the shell data object and
-// the thumbnail extraction both need.
 func initTestCom(t *testing.T) {
 	t.Helper()
 	runtime.LockOSThread()
@@ -64,10 +55,7 @@ func writeTestFiles(t *testing.T, dir string, names ...string) []string {
 	return paths
 }
 
-// A drop target only treats a drag as a file drag when the payload carries
 // CF_HDROP - the absence of it is what makes Windows targets navigate to the
-// file:// URI instead of copying the file. This asserts the exact payload OLE
-// hands over, without needing a real drag gesture.
 func TestShellDropPayloadExposesHDrop(t *testing.T) {
 	initTestCom(t)
 	defer runtime.UnlockOSThread()
@@ -84,9 +72,6 @@ func TestShellDropPayloadExposesHDrop(t *testing.T) {
 		Tymed:    TYMED_HGLOBAL,
 	}
 	var medium STGMEDIUM
-	// Called through the vtable rather than the w32 wrapper so the HRESULT is
-	// checked directly (the wrapper reports the syscall's success errno as an
-	// error).
 	hr, _, _ := object.Vtbl.GetData.Call(
 		uintptr(data.drag.object),
 		uintptr(unsafe.Pointer(&format)),
@@ -116,17 +101,10 @@ func TestShellDropPayloadExposesHDrop(t *testing.T) {
 	}
 }
 
-// The drag must not publish a drag image. OLE renders a supplied bitmap with
-// SHDRAGIMAGE.crColorKey as its background colour - black when the key is left at
-// zero - so an image came out with the asset's own colours cut out of it. This
-// asserts the payload carries CF_HDROP and nothing for OLE to draw, which is the
-// whole reason the drag preview cannot damage an asset.
 func TestDragPayloadCarriesNoDragImage(t *testing.T) {
 	initTestCom(t)
 	defer runtime.UnlockOSThread()
 
-	// The format ID the drag image travels in, so a helper could only be found by
-	// the shell looking for this name.
 	name, err := syscall.UTF16PtrFromString("DragImageBits")
 	if err != nil {
 		t.Fatalf("UTF16PtrFromString: %v", err)
@@ -141,9 +119,6 @@ func TestDragPayloadCarriesNoDragImage(t *testing.T) {
 	defer data.release()
 
 	object := (*IDataObject)(data.drag.object)
-	// QueryGetData answers S_OK when the format is on offer and a failure HRESULT
-	// (S_FALSE, DV_E_FORMATETC) otherwise. Called through the vtable because the
-	// w32 wrapper reports the syscall's success errno as an error.
 	offered := func(format uint16) uint32 {
 		etc := FORMATETC{
 			CfFormat: format,
@@ -155,8 +130,6 @@ func TestDragPayloadCarriesNoDragImage(t *testing.T) {
 		return uint32(hr)
 	}
 
-	// Control: the same call succeeds for the format we do publish, so the
-	// assertion below cannot pass just because QueryGetData never works here.
 	if hr := offered(CF_HDROP); hr != hresultOK {
 		t.Fatalf("QueryGetData(CF_HDROP) = 0x%08x, so this test cannot tell a missing drag image from a broken query", hr)
 	}
@@ -165,8 +138,6 @@ func TestDragPayloadCarriesNoDragImage(t *testing.T) {
 	}
 }
 
-// OLE calls these slots by index, so the vtable order is the contract: a
-// swapped slot would be invoked as the wrong method mid-drag.
 func TestDropSourceVtableContract(t *testing.T) {
 	vtbl := theDropSource.vtbl
 	this := uintptr(unsafe.Pointer(theDropSource))

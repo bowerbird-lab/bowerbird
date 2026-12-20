@@ -1,0 +1,323 @@
+package mcpserver
+
+import (
+	"context"
+	"errors"
+)
+
+const (
+	Version           = "1.1.0"
+	DefaultMCPPort    = 41596
+	MaxImageBytes     = 8 * 1024 * 1024
+	MaxImportBytes    = 50 * 1024 * 1024
+	DefaultPageLimit  = 50
+	MaxPageLimit      = 200
+	MaxBatchItemFetch = 100
+)
+
+var (
+	ErrReadOnly          = errors.New("MCP write operations are disabled; enable write mode in Bowerbird Settings -> MCP")
+	ErrTrashDisabled     = errors.New("MCP move-to-trash permission is disabled; enable Move to Trash permission in Bowerbird Settings -> MCP")
+	ErrNoActiveLibrary   = errors.New("no active library is open in Bowerbird")
+	ErrLibraryNotFound   = errors.New("requested library was not found")
+	ErrItemNotFound      = errors.New("item not found")
+	ErrFolderNotFound    = errors.New("folder not found")
+	ErrWorkspaceInactive = errors.New("no active desktop workspace window is available")
+)
+
+type Settings struct {
+	Enabled      bool   `json:"enabled"`
+	AllowWrite   bool   `json:"allowWrite"`
+	AllowTrash   bool   `json:"allowTrash"`
+	Port         int    `json:"port,omitempty"`
+	RequireToken bool   `json:"requireToken"`
+	Token        string `json:"token,omitempty"`
+}
+
+func DefaultSettings() Settings {
+	return Settings{
+		Enabled:      true,
+		AllowWrite:   true,
+		AllowTrash:   false,
+		Port:         DefaultMCPPort,
+		RequireToken: false,
+	}
+}
+
+func NormalizeSettings(s Settings) Settings {
+	if s.Port < 1 || s.Port > 65535 {
+		s.Port = DefaultMCPPort
+	}
+	return s
+}
+
+type LibraryInfo struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Path      string `json:"path"`
+	Icon      string `json:"icon,omitempty"`
+	ItemCount int64  `json:"itemCount"`
+	IsActive  bool   `json:"isActive"`
+}
+
+type FolderInfo struct {
+	ID        string       `json:"id"`
+	Name      string       `json:"name"`
+	ParentID  string       `json:"parentId,omitempty"`
+	SortOrder int          `json:"sortOrder"`
+	ItemCount int          `json:"itemCount"`
+	Children  []FolderInfo `json:"children,omitempty"`
+}
+
+type TagInfo struct {
+	Name      string `json:"name"`
+	CreatedAt int64  `json:"createdAt"`
+	ItemCount int    `json:"itemCount"`
+}
+
+type ImageMeta struct {
+	ColorModel  string `json:"colorModel,omitempty"`
+	ColorSpace  string `json:"colorSpace,omitempty"`
+	HasAlpha    bool   `json:"hasAlpha,omitempty"`
+	AspectRatio string `json:"aspectRatio,omitempty"`
+	Orientation string `json:"orientation,omitempty"`
+	BitDepth    int    `json:"bitDepth,omitempty"`
+	Animated    bool   `json:"animated,omitempty"`
+	ExifMake    string `json:"exifMake,omitempty"`
+	ExifModel   string `json:"exifModel,omitempty"`
+	ExifDate    string `json:"exifDate,omitempty"`
+	Megapixels  string `json:"megapixels,omitempty"`
+}
+
+type ItemVersion struct {
+	ID        string `json:"id"`
+	Filename  string `json:"filename"`
+	Extension string `json:"extension"`
+	MimeType  string `json:"mimeType,omitempty"`
+	Size      int64  `json:"size"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	CreatedAt int64  `json:"createdAt"`
+	Note      string `json:"note,omitempty"`
+	Prompt    string `json:"prompt,omitempty"`
+	Source    string `json:"source,omitempty"`
+}
+
+type ItemSummary struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Filename      string   `json:"filename"`
+	Extension     string   `json:"extension"`
+	MimeType      string   `json:"mimeType"`
+	Width         int      `json:"width"`
+	Height        int      `json:"height"`
+	Size          int64    `json:"size"`
+	DominantColor string   `json:"dominantColor,omitempty"`
+	Rating        int      `json:"rating,omitempty"`
+	Note          string   `json:"note,omitempty"`
+	URL           string   `json:"url,omitempty"`
+	Prompt        string   `json:"prompt,omitempty"`
+	Tags          []string `json:"tags"`
+	Folders       []string `json:"folders"`
+	VariantCount  int      `json:"variantCount,omitempty"`
+	VariantOf     string   `json:"variantOf,omitempty"`
+	InTrash       bool     `json:"inTrash,omitempty"`
+	CreatedAt     int64    `json:"createdAt"`
+	ImportedAt    int64    `json:"importedAt"`
+	UpdatedAt     int64    `json:"updatedAt,omitempty"`
+}
+
+type ItemDetail struct {
+	ID            string        `json:"id"`
+	Hex           string        `json:"hex,omitempty"`
+	Name          string        `json:"name"`
+	Filename      string        `json:"filename"`
+	Extension     string        `json:"extension"`
+	MimeType      string        `json:"mimeType"`
+	Width         int           `json:"width"`
+	Height        int           `json:"height"`
+	Size          int64         `json:"size"`
+	HasThumbnail  bool          `json:"hasThumbnail"`
+	DominantColor string        `json:"dominantColor,omitempty"`
+	Palette       []string      `json:"palette,omitempty"`
+	Meta          *ImageMeta    `json:"meta,omitempty"`
+	Rating        int           `json:"rating,omitempty"`
+	Note          string        `json:"note,omitempty"`
+	URL           string        `json:"url,omitempty"`
+	Prompt        string        `json:"prompt,omitempty"`
+	Tags          []string      `json:"tags"`
+	Folders       []string      `json:"folders"`
+	Versions      []ItemVersion `json:"versions,omitempty"`
+	Variants      []string      `json:"variants,omitempty"`
+	VariantOf     string        `json:"variantOf,omitempty"`
+	InTrash       bool          `json:"inTrash,omitempty"`
+	TrashedAt     int64         `json:"trashedAt,omitempty"`
+	CreatedAt     int64         `json:"createdAt"`
+	ImportedAt    int64         `json:"importedAt"`
+	UpdatedAt     int64         `json:"updatedAt,omitempty"`
+	FilePath      string        `json:"filePath,omitempty"`
+}
+
+type LibraryStats struct {
+	Library            *LibraryInfo `json:"library,omitempty"`
+	Total              int          `json:"total"`
+	UntaggedCount      int          `json:"untaggedCount"`
+	UncategorizedCount int          `json:"uncategorizedCount"`
+	TrashCount         int          `json:"trashCount"`
+	TotalSize          int64        `json:"totalSize"`
+	TopColors          []string     `json:"topColors"`
+}
+
+type SearchParams struct {
+	Library           string
+	Query             string
+	Text              string
+	Tags              []string
+	FolderID          string
+	IncludeSubfolders bool
+	Types             []string
+	Color             string
+	Orientation       string
+	Size              string
+	Rating            *int
+	Unrated           bool
+	Untagged          bool
+	Uncategorized     bool
+	Has               []string
+	No                []string
+	InTrash           bool
+	Sort              string
+	Offset            int
+	Limit             int
+}
+
+type SearchResult struct {
+	Total     int           `json:"total"`
+	TotalSize int64         `json:"totalSize"`
+	Offset    int           `json:"offset"`
+	Limit     int           `json:"limit"`
+	Items     []ItemSummary `json:"items"`
+}
+
+type ItemImage struct {
+	Data     []byte
+	MimeType string
+	Kind     string
+	Width    int
+	Height   int
+	Filename string
+}
+
+type MetadataPatch struct {
+	Note     *string
+	URL      *string
+	Rating   *int
+	Prompt   *string
+	Favorite *bool
+}
+
+type ImportItemParams struct {
+	Library   string
+	FilePath  string
+	URL       string
+	Base64    string
+	Filename  string
+	Name      string
+	Note      string
+	SourceURL string
+	Prompt    string
+	Rating    int
+	Favorite  bool
+	Tags      []string
+	FolderIDs []string
+	Headers   map[string]string
+	ParentID  string
+}
+
+type VariantGroup struct {
+	Primary  *ItemSummary  `json:"primary"`
+	Variants []ItemSummary `json:"variants"`
+}
+
+type WorkspaceFilters struct {
+	Types        []string `json:"types,omitempty"`
+	Folders      []string `json:"folders,omitempty"`
+	Colors       []string `json:"colors,omitempty"`
+	Orientations []string `json:"orientations,omitempty"`
+	Sizes        []string `json:"sizes,omitempty"`
+	Ratings      []int    `json:"ratings,omitempty"`
+	Has          []string `json:"has,omitempty"`
+	No           []string `json:"no,omitempty"`
+	Unrated      bool     `json:"unrated,omitempty"`
+}
+
+type WorkspaceContext struct {
+	WindowKey        string            `json:"windowKey,omitempty"`
+	Library          *LibraryInfo      `json:"library,omitempty"`
+	Nav              string            `json:"nav"`
+	FolderID         string            `json:"folderId,omitempty"`
+	FolderName       string            `json:"folderName,omitempty"`
+	SearchQuery      string            `json:"searchQuery,omitempty"`
+	EffectiveQuery   string            `json:"effectiveQuery,omitempty"`
+	Filters          *WorkspaceFilters `json:"filters,omitempty"`
+	SortOrder        string            `json:"sortOrder,omitempty"`
+	TotalVisible     int               `json:"totalVisible"`
+	PreviewOpen      bool              `json:"previewOpen"`
+	PreviewItemID    string            `json:"previewItemId,omitempty"`
+	PreviewVariantID string            `json:"previewVariantId,omitempty"`
+	SelectedIDs      []string          `json:"selectedIds"`
+	ActiveItemID     string            `json:"activeItemId,omitempty"`
+	SelectedItems    []ItemSummary     `json:"selectedItems,omitempty"`
+}
+
+type WorkspaceViewUpdate struct {
+	Nav               string
+	FolderID          string
+	SearchQuery       *string
+	SelectItemIDs     []string
+	ClearSelection    bool
+	OpenPreviewItemID string
+	ClosePreview      bool
+}
+
+type WorkspaceBridge interface {
+	GetWorkspaceContext(includeItems bool) (*WorkspaceContext, error)
+	SetWorkspaceView(update WorkspaceViewUpdate) (*WorkspaceContext, error)
+}
+
+type Backend interface {
+	GetSettings() Settings
+	ListLibraries(ctx context.Context) ([]LibraryInfo, error)
+	GetLibraryStats(ctx context.Context, library string) (*LibraryStats, error)
+	ListFolders(ctx context.Context, library string) ([]FolderInfo, error)
+	ListTags(ctx context.Context, library string, query string) ([]TagInfo, error)
+	SearchItems(ctx context.Context, params SearchParams) (*SearchResult, error)
+	GetItems(ctx context.Context, library string, itemIDs []string) ([]ItemDetail, []string, error)
+	GetItemImage(ctx context.Context, library string, itemID string, kind string) (*ItemImage, error)
+	GetVariantGroup(ctx context.Context, library string, itemID string) (*VariantGroup, error)
+
+	CreateTag(ctx context.Context, library string, name string) (*TagInfo, error)
+	DeleteTag(ctx context.Context, library string, name string) error
+	UpdateItemTags(ctx context.Context, library string, itemIDs []string, mode string, tags []string) (int, error)
+
+	CreateFolder(ctx context.Context, library string, name string, parentID string) (*FolderInfo, error)
+	RenameFolder(ctx context.Context, library string, folderID string, name string) error
+	MoveFolder(ctx context.Context, library string, folderID string, parentID string) error
+	DeleteFolder(ctx context.Context, library string, folderID string) error
+	UpdateItemFolders(ctx context.Context, library string, itemIDs []string, mode string, folderIDs []string, fromFolderID string, toFolderID string) (int, error)
+
+	RenameItem(ctx context.Context, library string, itemID string, newName string) (*ItemSummary, error)
+	UpdateItemMetadata(ctx context.Context, library string, itemID string, patch MetadataPatch) (*ItemDetail, error)
+	ImportItem(ctx context.Context, params ImportItemParams) (*ItemDetail, error)
+
+	LinkVariants(ctx context.Context, library string, parentID string, variantIDs []string) (*ItemDetail, error)
+	UnlinkVariant(ctx context.Context, library string, parentID string, variantID string) (*ItemDetail, error)
+	SetPrimaryVariant(ctx context.Context, library string, parentID string, newPrimaryID string) (*ItemDetail, error)
+	ReorderVariants(ctx context.Context, library string, itemID string, orderedIDs []string) (*VariantGroup, error)
+	SetVariantGroup(ctx context.Context, library string, itemIDs []string, coverID string, replace bool) (*VariantGroup, error)
+
+	TrashItems(ctx context.Context, library string, itemIDs []string) (int, error)
+	RestoreItems(ctx context.Context, library string, itemIDs []string) (int, error)
+
+	WorkspaceBridge() WorkspaceBridge
+}

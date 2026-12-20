@@ -32,21 +32,14 @@ type thumbTask struct {
 	gen   uint64
 }
 
-// ThumbBackfillConfig supplies dependencies for generating missing item covers.
 type ThumbBackfillConfig struct {
-	Service    *core.Service
-	PluginHost *plugin.Host
-	// ExtractVideo optionally supplies a cross-platform decoder fallback when
-	// core.ExtractNativeVideoFrame yields nil.
+	Service      *core.Service
+	PluginHost   *plugin.Host
 	ExtractVideo func(path string, w, h int) (image.Image, int, int, error)
-	// Post dispatches task completion onto the UI thread.
-	Post func(fn func())
-	// OnUpdated receives items whose thumbnail/dominant color was generated.
-	OnUpdated func(updated *core.Item)
+	Post         func(fn func())
+	OnUpdated    func(updated *core.Item)
 }
 
-// ThumbBackfillQueue schedules deduplicated, bounded background cover thumbnail
-// generation for items whose thumbnails or dominant colors are missing.
 type ThumbBackfillQueue struct {
 	cfg      ThumbBackfillConfig
 	gen      uint64
@@ -59,7 +52,6 @@ type ThumbBackfillQueue struct {
 	active   int
 }
 
-// NewThumbBackfillQueue creates a cover backfill scheduler.
 func NewThumbBackfillQueue(cfg ThumbBackfillConfig) *ThumbBackfillQueue {
 	return &ThumbBackfillQueue{
 		cfg:      cfg,
@@ -71,7 +63,6 @@ func NewThumbBackfillQueue(cfg ThumbBackfillConfig) *ThumbBackfillQueue {
 	}
 }
 
-// Reset cancels pending work by advancing the queue generation and clears caches.
 func (q *ThumbBackfillQueue) Reset() {
 	if q == nil {
 		return
@@ -86,7 +77,6 @@ func (q *ThumbBackfillQueue) Reset() {
 	q.active = 0
 }
 
-// MediaCategory returns "image", "video", "audio", "document", or "other".
 func MediaCategory(item core.Item) string {
 	mime := strings.ToLower(item.MimeType)
 	switch {
@@ -122,7 +112,6 @@ func MediaCategory(item core.Item) string {
 	}
 }
 
-// CanGenerate reports whether item has a native or plugin thumbnail generator.
 func (q *ThumbBackfillQueue) CanGenerate(item core.Item) bool {
 	if item.FilePath == "" {
 		return false
@@ -152,7 +141,6 @@ func (q *ThumbBackfillQueue) CanGenerate(item core.Item) bool {
 	return q.cfg.PluginHost != nil && q.cfg.PluginHost.CanGenerateThumbnail(item.Extension, item.MimeType)
 }
 
-// Backfill queues any items missing a thumbnail or dominant color.
 func (q *ThumbBackfillQueue) Backfill(items []core.Item) {
 	if q == nil {
 		return
@@ -166,7 +154,6 @@ func (q *ThumbBackfillQueue) Backfill(items []core.Item) {
 	q.drain()
 }
 
-// Regenerate queues forced thumbnail regeneration for matching item IDs.
 func (q *ThumbBackfillQueue) Regenerate(items []core.Item, ids []string) int {
 	if q == nil || len(ids) == 0 {
 		return 0

@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// Filter criterion IDs matching the desktop filter bar and persisted native-ui.json.
 const (
 	FilterType        = "type"
 	FilterColor       = "color"
@@ -20,7 +19,6 @@ const (
 	FilterFolderUncategorized = "none"
 )
 
-// AllFilterCriteria lists every filter criterion in display order.
 var AllFilterCriteria = []string{
 	FilterType,
 	FilterColor,
@@ -32,7 +30,6 @@ var AllFilterCriteria = []string{
 	FilterRating,
 }
 
-// DefaultPinnedFilterCriteria are pinned to the filter bar by default.
 var DefaultPinnedFilterCriteria = []string{
 	FilterType,
 	FilterColor,
@@ -40,7 +37,6 @@ var DefaultPinnedFilterCriteria = []string{
 	FilterOrientation,
 }
 
-// PresetFilterColors lists the quick color swatches offered in the color filter popover.
 var PresetFilterColors = []string{
 	"#EF4444", "#F97316", "#EAB308", "#22C55E",
 	"#14B8A6", "#3B82F6", "#6366F1", "#A855F7",
@@ -48,7 +44,6 @@ var PresetFilterColors = []string{
 	"#F5F5F5",
 }
 
-// Filters holds the non-text multi-facet filter predicates edited by the toolbar.
 type Filters struct {
 	Types        []string
 	Colors       []string
@@ -61,12 +56,10 @@ type Filters struct {
 	Unrated      bool
 }
 
-// IsFilterCriterion reports whether id is a recognized filter criterion.
 func IsFilterCriterion(id string) bool {
 	return slices.Contains(AllFilterCriteria, id)
 }
 
-// CloneFilters deep-copies all slices inside f.
 func CloneFilters(f Filters) Filters {
 	return Filters{
 		Types:        slices.Clone(f.Types),
@@ -81,7 +74,6 @@ func CloneFilters(f Filters) Filters {
 	}
 }
 
-// FiltersEqual reports whether a and b represent identical filter criteria.
 func FiltersEqual(a, b Filters) bool {
 	return a.Unrated == b.Unrated &&
 		slices.Equal(a.Types, b.Types) &&
@@ -94,7 +86,6 @@ func FiltersEqual(a, b Filters) bool {
 		slices.Equal(a.No, b.No)
 }
 
-// FilterCriterionActive reports whether criterion id currently constrains results.
 func FilterCriterionActive(f Filters, id string) bool {
 	switch id {
 	case FilterType:
@@ -118,7 +109,6 @@ func FilterCriterionActive(f Filters, id string) bool {
 	}
 }
 
-// HasActiveFilters reports whether any filter criterion in f is active.
 func HasActiveFilters(f Filters) bool {
 	for _, id := range AllFilterCriteria {
 		if FilterCriterionActive(f, id) {
@@ -128,8 +118,6 @@ func HasActiveFilters(f Filters) bool {
 	return false
 }
 
-// VisibleFilterCriteria returns pinned criteria plus any active unpinned criteria
-// in canonical display order.
 func VisibleFilterCriteria(pinned []string, f Filters) []string {
 	pinSet := make(map[string]bool, len(pinned))
 	for _, id := range pinned {
@@ -146,7 +134,6 @@ func VisibleFilterCriteria(pinned []string, f Filters) []string {
 	return out
 }
 
-// TogglePinnedFilter toggles criterion id inside pinned, preserving catalog order.
 func TogglePinnedFilter(pinned []string, id string) []string {
 	if !IsFilterCriterion(id) {
 		return pinned
@@ -171,8 +158,6 @@ func TogglePinnedFilter(pinned []string, id string) []string {
 	return out
 }
 
-// SetSingleValue replaces field ("type", "color", "folder", "orientation", "size")
-// with a single selection or clears it when value is empty.
 func (f *Filters) SetSingleValue(field, value string) {
 	var dst *[]string
 	switch field {
@@ -196,7 +181,6 @@ func (f *Filters) SetSingleValue(field, value string) {
 	}
 }
 
-// SetPresence updates "url" or "note" presence predicate ("has", "empty", or "").
 func (f *Filters) SetPresence(field, mode string) {
 	f.Has = slices.DeleteFunc(slices.Clone(f.Has), func(s string) bool { return s == field })
 	f.No = slices.DeleteFunc(slices.Clone(f.No), func(s string) bool { return s == field })
@@ -208,7 +192,6 @@ func (f *Filters) SetPresence(field, mode string) {
 	}
 }
 
-// SetRating updates rating filter to stars (1..5), unrated, or clears both.
 func (f *Filters) SetRating(stars int, unrated bool) {
 	f.Unrated = unrated
 	if stars > 0 {
@@ -218,8 +201,6 @@ func (f *Filters) SetRating(stars int, unrated bool) {
 	}
 }
 
-// BuildQueryString serializes nav scope ("untagged", "uncategorized", "tag:<name>"),
-// free text rawQuery, and Filters f into a query string understood by core.ParseQuery.
 func BuildQueryString(nav, rawQuery string, f Filters) string {
 	var parts []string
 	if s := strings.TrimSpace(rawQuery); s != "" {

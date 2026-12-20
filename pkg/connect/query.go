@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-// QuerySpec describes the active peer library filter state.
 type QuerySpec struct {
 	Search      string
 	Tag         string
@@ -17,7 +16,6 @@ type QuerySpec struct {
 	Untagged    bool
 }
 
-// String builds the query string accepted by POST /api/v1/query.
 func (s QuerySpec) String() string {
 	var parts []string
 	if q := strings.TrimSpace(s.Search); q != "" {
@@ -47,7 +45,6 @@ func (s QuerySpec) String() string {
 	return strings.Join(parts, " ")
 }
 
-// QuoteQueryValue quotes values containing spaces or quotes for the query parser.
 func QuoteQueryValue(value string) string {
 	if value == "" {
 		return `""`
@@ -58,7 +55,6 @@ func QuoteQueryValue(value string) string {
 	return value
 }
 
-// LegacyParams converts the spec into GET /api/v1/items query parameters.
 func (s QuerySpec) LegacyParams() url.Values {
 	v := url.Values{}
 	if q := strings.TrimSpace(s.Search); q != "" {
@@ -76,7 +72,6 @@ func (s QuerySpec) LegacyParams() url.Values {
 	return v
 }
 
-// Unsupported lists filters that the legacy /items endpoint cannot express.
 func (s QuerySpec) Unsupported() []string {
 	var missing []string
 	if s.Type != "" {

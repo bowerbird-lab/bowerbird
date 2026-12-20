@@ -9,8 +9,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// bindHostTheme registers cx with host and keeps its NSGo theme synchronized
-// whenever theme preferences change.
 func bindHostTheme(cx *nsgocore.Scope, host *Host) {
 	if host == nil {
 		return
@@ -20,8 +18,6 @@ func bindHostTheme(cx *nsgocore.Scope, host *Host) {
 	cx.Effect(func() { host.ApplyThemeToScope(cx) })
 }
 
-// langDynamic wraps nsgocore.Dynamic so the subtree automatically subscribes
-// to host.langVer and receives the active i18n translator bundle.
 func langDynamic(host *Host, render func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node) nsgocore.Node {
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		if host != nil && host.langVer != nil {
@@ -40,19 +36,63 @@ func liquidGlassEnabled(cx *nsgocore.Scope, host *Host, ws *Workspace) bool {
 		return false
 	}
 	if host != nil && host.prefs != nil {
-		return host.prefs.Get().LiquidGlass
+		return host.prefs.Get().UIStyleMode == UIStyleNative
 	}
 	if ws != nil && ws.prefs != nil {
-		return ws.prefs.Get().LiquidGlass
+		return ws.prefs.Get().UIStyleMode == UIStyleNative
 	}
 	if host != nil {
-		return host.PrefsSnapshot().LiquidGlass
+		return host.PrefsSnapshot().UIStyleMode == UIStyleNative
 	}
 	return false
 }
 
 func glassFlag(cx *nsgocore.Scope, host *Host, ws *Workspace) func() bool {
 	return func() bool { return liquidGlassEnabled(cx, host, ws) }
+}
+
+func uiStyleFunc(host *Host, ws *Workspace) func() appui.UIStyle {
+	return func() appui.UIStyle {
+		if host != nil {
+			return host.UIStyle()
+		}
+		if ws != nil {
+			return ws.UIStyle()
+		}
+		return appui.UIStyleDefault
+	}
+}
+
+func motionModeFunc(host *Host, ws *Workspace) func() appui.MotionMode {
+	return func() appui.MotionMode {
+		if host != nil {
+			return host.MotionMode()
+		}
+		if ws != nil {
+			return ws.MotionMode()
+		}
+		return appui.MotionDefault
+	}
+}
+
+func appSwitch(cx *nsgocore.Scope, host *Host, ws *Workspace, testID string, checked func() bool, onChange func(bool)) nsgocore.Node {
+	return appui.SwitchNode(cx, appui.SwitchSpec{
+		TestID:     testID,
+		Checked:    checked,
+		OnChange:   onChange,
+		UIStyle:    uiStyleFunc(host, ws),
+		MotionMode: motionModeFunc(host, ws),
+	})
+}
+
+func appSelect[T comparable](cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.SelectSpec[T]) nsgocore.Node {
+	if spec.UIStyle == nil {
+		spec.UIStyle = uiStyleFunc(host, ws)
+	}
+	if spec.MotionMode == nil {
+		spec.MotionMode = motionModeFunc(host, ws)
+	}
+	return appui.SelectNode(cx, spec)
 }
 
 func glassCapsuleGroup(cx *nsgocore.Scope, host *Host, ws *Workspace, testID string, gap nsgocore.Points, glassPadding nsgocore.Edges, children ...nsgocore.Node) nsgocore.Node {
@@ -79,6 +119,28 @@ func promptDialog(cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.Prom
 	return appui.PromptDialog(cx, glassFlag(cx, host, ws), spec)
 }
 
+func isInsetShell(ws *Workspace) bool {
+	if ws == nil || ws.prefs == nil {
+		return false
+	}
+	p := ws.prefs.Get()
+	return appui.ResolveShellLayout(appui.ShellLayout(p.ShellLayout), p.ExperimentalInsetUI) == appui.ShellLayoutInset
+}
+
+func overlayPopupStyle(cx *nsgocore.Scope, _ *Host, _ *Workspace, radius nsgocore.Points) nsgocore.Style {
+	return appui.OverlayPopupStyle(cx, false, radius)
+}
+
+func overlayPopupMotion(cx *nsgocore.Scope, host *Host, ws *Workspace, placement nsgocore.Placement, align nsgocore.Align) (nsgocore.Transition, nsgocore.ObjectPosition, nsgocore.Style, nsgocore.Style) {
+	var tr nsgocore.Transition
+	var origin nsgocore.ObjectPosition
+	var startSt, endSt nsgocore.Style
+	cx.Untrack(func() {
+		tr, origin, startSt, endSt = appui.PopupMotion(cx, motionModeFunc(host, ws), nil, placement, align)
+	})
+	return tr, origin, startSt, endSt
+}
+
 func appPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, spec appui.PopoverSpec) ui.Popover {
 	return appui.Popover(cx, glassFlag(cx, host, ws), spec)
 }
@@ -87,10 +149,11 @@ func folderPickerPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, spec app
 	return appui.FolderPickerPopover(cx, glassFlag(cx, host, ws), spec)
 }
 
-// workspaceFrameSpec configures the main three-pane desktop workspace shell.
 type workspaceFrameSpec struct {
 	TestID        string
 	InsetUI       bool
+	ShellLayout   appui.ShellLayout
+	Rail          []nsgocore.Node
 	Sidebar       []nsgocore.Node
 	SidebarFooter []nsgocore.Node
 	Header        []nsgocore.Node
@@ -103,30 +166,31 @@ type workspaceFrameSpec struct {
 	RightLabel    string
 }
 
-// workspaceFrame builds the main three-pane desktop workspace shell.
 func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) nsgocore.Node {
 	var dragStartW float64
 	return appui.WorkspaceFrame(cx, appui.FrameSpec{
 		TestID:        spec.TestID,
 		InsetUI:       spec.InsetUI,
+		ShellLayout:   spec.ShellLayout,
+		Rail:          spec.Rail,
 		Sidebar:       spec.Sidebar,
 		SidebarFooter: spec.SidebarFooter,
 		Header: appui.HeaderSlot{
 			Content: spec.Header,
 			Actions: spec.Actions,
 		},
-		Content:             spec.Content,
-		Right:               spec.Right,
-		BottomBar:           spec.BottomBar,
-		ShowBottomBar:       spec.ShowBottomBar,
-		IsMobile:            ws != nil && layoutFor(ws.host).IsMobile(),
+		Content:              spec.Content,
+		Right:                spec.Right,
+		BottomBar:            spec.BottomBar,
+		ShowBottomBar:        spec.ShowBottomBar,
+		IsMobile:             ws != nil && layoutFor(ws.host).IsMobile(),
 		SidebarOpen:          ws.IsSidebarOpen,
 		OnToggleSidebar:      ws.ToggleSidebar,
-		SidebarWidth:        func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
+		SidebarWidth:         func() nsgocore.Points { return nsgocore.Points(ws.prefs.Get().SidebarWidth) },
 		OnSidebarWidthChange: func(w nsgocore.Points) { ws.SavePrefs(func(p *Prefs) { p.SidebarWidth = float64(w) }) },
-		DefaultSidebarWidth: defaultSidebarW,
-		MinSidebarWidth:     minSidebarW,
-		MaxSidebarWidth:     maxSidebarW,
+		DefaultSidebarWidth:  defaultSidebarW,
+		MinSidebarWidth:      minSidebarW,
+		MaxSidebarWidth:      maxSidebarW,
 		InspectorOpen:        ws.IsInspectorOpen,
 		OnToggleInspector:    ws.ToggleInspector,
 		InspectorWidth: func() nsgocore.Points {
@@ -143,11 +207,10 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 		},
 		ToggleLabel: spec.ToggleLabel,
 		RightLabel:  spec.RightLabel,
+		MotionMode:  ws.MotionMode,
 	})
 }
 
-// panelSlideDuration matches appui.PanelSlideDuration.
 const panelSlideDuration = appui.PanelSlideDuration
 
-// Keep base.Reason referenced for callers passing OnOpenChange.
 var _ = base.Reason(0)

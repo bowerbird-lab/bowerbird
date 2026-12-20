@@ -1,70 +1,13 @@
-//go:build darwin && !ios && cgo
+//go:build darwin && !ios
 
 package core
 
-/*
-#cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework AppKit -framework UniformTypeIdentifiers
-
-#import <Cocoa/Cocoa.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-
-static void* getNativeIconPNG(const char* cExt, const char* cPath, int* outLength) {
-    @autoreleasepool {
-        NSImage *icon = nil;
-        if (cPath != NULL && strlen(cPath) > 0) {
-            NSString *filePath = [NSString stringWithUTF8String:cPath];
-            if ([[NSFileManager defaultManager] fileExistsAtPath:filePath]) {
-                icon = [[NSWorkspace sharedWorkspace] iconForFile:filePath];
-            }
-        }
-        if (!icon && cExt != NULL && strlen(cExt) > 0) {
-            NSString *ext = [NSString stringWithUTF8String:cExt];
-            if (@available(macOS 11.0, *)) {
-                UTType *type = [UTType typeWithFilenameExtension:ext];
-                if (type) {
-                    icon = [[NSWorkspace sharedWorkspace] iconForContentType:type];
-                }
-            }
-            if (!icon) {
-                #pragma clang diagnostic push
-                #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-                icon = [[NSWorkspace sharedWorkspace] iconForFileType:ext];
-                #pragma clang diagnostic pop
-            }
-        }
-
-        if (!icon) {
-            *outLength = 0;
-            return NULL;
-        }
-
-        NSRect rect = NSMakeRect(0, 0, 128, 128);
-        CGImageRef cgRef = [icon CGImageForProposedRect:&rect context:nil hints:nil];
-        if (!cgRef) {
-            *outLength = 0;
-            return NULL;
-        }
-
-        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:cgRef];
-        NSData *pngData = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-        if (!pngData) {
-            *outLength = 0;
-            return NULL;
-        }
-
-        *outLength = (int)[pngData length];
-        void *buffer = malloc((size_t)[pngData length]);
-        memcpy(buffer, [pngData bytes], (size_t)[pngData length]);
-        return buffer;
-    }
-}
-*/
-import "C"
 import (
+	"runtime"
 	"strings"
 	"sync"
-	"unsafe"
+
+	"github.com/ebitengine/purego/objc"
 )
 
 var (
@@ -72,7 +15,6 @@ var (
 	iconCacheMu sync.RWMutex
 )
 
-// GetSystemFileIconPNG returns PNG data of the native OS file icon for the given extension or file path.
 func GetSystemFileIconPNG(ext string, filePath string) []byte {
 	cacheKey := strings.ToLower(ext)
 	if filePath == "" && cacheKey != "" {
@@ -84,23 +26,49 @@ func GetSystemFileIconPNG(ext string, filePath string) []byte {
 		}
 	}
 
-	cExt := C.CString(ext)
-	defer C.free(unsafe.Pointer(cExt))
-
-	var cPath *C.char
-	if filePath != "" {
-		cPath = C.CString(filePath)
-		defer C.free(unsafe.Pointer(cPath))
-	}
-
-	var length C.int
-	ptr := C.getNativeIconPNG(cExt, cPath, &length)
-	if ptr == nil || length <= 0 {
+	if err := initDarwinObjc(); err != nil {
 		return nil
 	}
-	defer C.free(ptr)
 
-	pngBytes := C.GoBytes(ptr, length)
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := darwinPoolPush()
+	defer darwinPoolPop(pool)
+
+	ws := objc.ID(clsNSWorkspace).Send(selSharedWorkspace)
+	if ws == 0 {
+		return nil
+	}
+
+	var icon objc.ID
+	if filePath != "" {
+		nsPath := nsString(filePath)
+		fm := objc.ID(clsNSFileManager).Send(selDefaultManager)
+		if fm != 0 && objc.Send[bool](fm, selFileExistsAtPath, nsPath) {
+			icon = ws.Send(selIconForFile, nsPath)
+		}
+	}
+	if icon == 0 && ext != "" {
+		nsExt := nsString(ext)
+		if clsUTType != 0 && darwinUTLib != 0 && objc.Send[bool](ws, selRespondsToSelector, selIconForContentType) {
+			ut := objc.ID(clsUTType).Send(selTypeWithFilenameExt, nsExt)
+			if ut != 0 {
+				icon = ws.Send(selIconForContentType, ut)
+			}
+		}
+		if icon == 0 {
+			icon = ws.Send(selIconForFileType, nsExt)
+		}
+	}
+	if icon == 0 {
+		return nil
+	}
+
+	rect := cgRect{Size: cgSize{Width: 128, Height: 128}}
+	pngBytes := nsImageToPNG(icon, &rect)
+	if len(pngBytes) == 0 {
+		return nil
+	}
 
 	if filePath == "" && cacheKey != "" {
 		iconCacheMu.Lock()

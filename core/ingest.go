@@ -4,30 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 
 	"bowerbird/pkg/ingest"
 )
 
-// CommitIngestOptions configures how an ingest.Output is persisted into a library.
+type StageProgressCallback func(stage string, current, total int, percent float32, indeterminate bool, detail string)
+
 type CommitIngestOptions struct {
-	// FromFolderID specifies the source folder when moving internal items into
-	// another folder (empty keeps existing memberships while adding the target).
-	FromFolderID string
-	// MoveOutOnRoot moves internal items out of folders when Destination is DestRoot.
-	MoveOutOnRoot bool
-	// EmitBatch controls per-batch library-items-upserted emissions during bulk
-	// file imports.
-	EmitBatch bool
-	// SuppressEvents disables import-started / import-progress / import-completed
-	// / import-error notifications on Service.CommitIngest.
-	SuppressEvents bool
-	// OnProgress reports external item import progress.
-	OnProgress ProgressCallback
+	FromFolderID    string
+	MoveOutOnRoot   bool
+	EmitBatch       bool
+	SuppressEvents  bool
+	OnProgress      ProgressCallback
+	OnStageProgress StageProgressCallback
 }
 
-// CommitIngestResult summarizes the persistence outcome of CommitIngest.
 type CommitIngestResult struct {
 	InternalHandled int
 	ImportedItems   []Item
@@ -35,7 +29,6 @@ type CommitIngestResult struct {
 	Errors          []error
 }
 
-// ActiveLibraryPath returns the active library root directory, or "" if none.
 func (m *LibraryManager) ActiveLibraryPath() string {
 	if m == nil {
 		return ""
@@ -49,7 +42,6 @@ func (m *LibraryManager) ActiveLibraryPath() string {
 	return filepath.Clean(active.Path)
 }
 
-// ActiveLibraryPath returns the active library root directory, or "" if none.
 func (s *Service) ActiveLibraryPath() string {
 	if s == nil || s.mgr == nil {
 		return ""
@@ -57,7 +49,6 @@ func (s *Service) ActiveLibraryPath() string {
 	return s.mgr.ActiveLibraryPath()
 }
 
-// CommitIngest persists a parsed ingest.Output into the active library.
 func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, opts CommitIngestOptions) (CommitIngestResult, error) {
 	var result CommitIngestResult
 	if m == nil {
@@ -83,7 +74,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 		return result, nil
 	}
 
-	// 1. Handle internal items first.
 	if len(out.InternalIDs) > 0 {
 		switch dest.Kind {
 		case ingest.DestTrash:
@@ -97,10 +87,19 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 
 		case ingest.DestPages:
 			if dest.ParentItemID != "" {
-				if _, err := m.LinkVariants(dest.ParentItemID, out.InternalIDs); err != nil {
+				variants := make([]string, 0, len(out.InternalIDs))
+				for _, id := range out.InternalIDs {
+					if id != "" && id != dest.ParentItemID {
+						variants = append(variants, id)
+					}
+				}
+				if len(variants) == 0 {
+					break
+				}
+				if _, err := m.LinkVariants(dest.ParentItemID, variants); err != nil {
 					result.Errors = append(result.Errors, err)
 				} else {
-					result.InternalHandled = len(out.InternalIDs)
+					result.InternalHandled = len(variants)
 				}
 			}
 
@@ -150,7 +149,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 		return result, firstError(result.Errors)
 	}
 
-	// Track items to link as pages/variants after external import.
 	pendingPages := make(map[string][]string)
 	appendPageLink := func(parentID, itemID string) {
 		parentID = strings.TrimSpace(parentID)
@@ -161,7 +159,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 		pendingPages[parentID] = append(pendingPages[parentID], itemID)
 	}
 
-	// 2. Create folder trees and collect all file import jobs (folders + standalone files).
 	var fileJobs []importJob
 	var fileJobPageParents []string
 
@@ -217,15 +214,30 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 	totalExternal := len(fileJobs) + len(urlItems)
 	progressOffset := 0
 	wrapProgress := func(offset int) ProgressCallback {
-		if opts.OnProgress == nil {
+		if opts.OnProgress == nil && opts.OnStageProgress == nil {
 			return nil
 		}
 		return func(cur, _ int, filename string) {
-			opts.OnProgress(offset+cur, totalExternal, filename)
+			done := offset + cur
+			if opts.OnProgress != nil {
+				opts.OnProgress(done, totalExternal, filename)
+			}
+			if opts.OnStageProgress != nil && totalExternal > 0 {
+				pct := float32(done) / float32(totalExternal) * 100
+				if pct > 100 {
+					pct = 100
+				}
+				opts.OnStageProgress("importing", done, totalExternal, pct, false, filename)
+			}
 		}
 	}
 
 	if len(fileJobs) > 0 {
+		if opts.OnStageProgress != nil && totalExternal > 0 {
+			firstName := filepath.Base(fileJobs[0].srcPath)
+			initPct := min(float32(10), 50/float32(totalExternal))
+			opts.OnStageProgress("importing", 0, totalExternal, initPct, false, firstName)
+		}
 		_ = m.ensureCacheLoaded()
 		importedFiles, err := m.runConcurrentImportJobs(fileJobs, wrapProgress(progressOffset), opts.EmitBatch)
 		if err != nil {
@@ -240,7 +252,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 		progressOffset += len(fileJobs)
 	}
 
-	// 3. Import URL items (trying candidates in order and creating suggested subfolders).
 	if len(urlItems) > 0 {
 		createdNamedFolders := make(map[string]string)
 		for i, it := range urlItems {
@@ -248,12 +259,22 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 				result.Errors = append(result.Errors, err)
 				break
 			}
+			name := it.Filename
+			if name == "" {
+				name = it.Meta.Name
+			}
+			if name == "" {
+				name = it.URL
+			}
 			if opts.OnProgress != nil {
-				name := it.Filename
-				if name == "" {
-					name = it.URL
-				}
 				opts.OnProgress(progressOffset+i+1, totalExternal, name)
+			}
+			if opts.OnStageProgress != nil && totalExternal > 0 {
+				basePct := float32(progressOffset+i) / float32(totalExternal) * 100
+				if basePct < 12 && progressOffset+i == 0 {
+					basePct = 12
+				}
+				opts.OnStageProgress("downloading", progressOffset+i+1, totalExternal, basePct, false, name)
 			}
 			folderIDs := append([]string(nil), it.Meta.FolderIDs...)
 			if folderName := strings.TrimSpace(it.Meta.FolderName); folderName != "" {
@@ -271,6 +292,7 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 					folderIDs = mergeUniqueStringSlice(folderIDs, []string{fid})
 				}
 			}
+			itemIndex := progressOffset + i
 			importOpts := ImportItemOptions{
 				Name:      it.Meta.Name,
 				URL:       it.Meta.SourceURL,
@@ -281,6 +303,25 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 				FolderIDs: folderIDs,
 				Headers:   it.Meta.Headers,
 				SkipURL:   it.Meta.SkipURL,
+			}
+			if opts.OnStageProgress != nil && totalExternal > 0 {
+				importOpts.OnDownloadProgress = func(received, totalBytes int64) {
+					var frac float64
+					if totalBytes > 0 {
+						frac = float64(received) / float64(totalBytes)
+					} else if received > 0 {
+						frac = 0.15 + 0.75*(1-math.Exp(-float64(received)/262144.0))
+					} else {
+						frac = 0.12
+					}
+					if frac < 0 {
+						frac = 0
+					} else if frac > 1 {
+						frac = 1
+					}
+					pct := float32((float64(itemIndex)+frac)/float64(totalExternal)) * 100
+					opts.OnStageProgress("downloading", itemIndex+1, totalExternal, pct, false, name)
+				}
 			}
 			candidates := it.Candidates
 			if len(candidates) == 0 && it.URL != "" {
@@ -297,10 +338,16 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 					appendPageLink(it.Meta.VariantParentID, imp.ID)
 				}
 			}
+			if opts.OnStageProgress != nil && totalExternal > 0 {
+				pct := float32(itemIndex+1) / float32(totalExternal) * 100
+				if pct > 100 {
+					pct = 100
+				}
+				opts.OnStageProgress("downloading", itemIndex+1, totalExternal, pct, false, name)
+			}
 		}
 	}
 
-	// 4. Link any items destined for a Pages / Variants group.
 	for parentID, childIDs := range pendingPages {
 		if len(childIDs) == 0 {
 			continue
@@ -310,7 +357,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 		}
 	}
 
-	// Refresh returned ImportedItems when post-import variant linking updated VariantOf/Folders.
 	if len(pendingPages) > 0 && len(result.ImportedItems) > 0 {
 		for i := range result.ImportedItems {
 			if fresh, err := m.GetItem(result.ImportedItems[i].ID); err == nil && fresh != nil {
@@ -322,8 +368,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 	return result, firstError(result.Errors)
 }
 
-// CommitIngest persists a parsed ingest.Output through Service, emitting
-// import-started / import-progress / import-completed / import-error events.
 func (s *Service) CommitIngest(ctx context.Context, out ingest.Output, opts CommitIngestOptions) (CommitIngestResult, error) {
 	if s == nil || s.mgr == nil {
 		return CommitIngestResult{}, ErrCoreNotInitialized

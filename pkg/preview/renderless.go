@@ -4,25 +4,15 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
 
-// Renderless is the renderless interaction layer component. It draws no visual
-// chrome of its own; instead, it binds mouse, touchpad/trackpad, gesture,
-// keyboard, focus, and layout events on a transparent stage container to
-// Controller and supplies Controller.State as reactive parameters to Builder
-// (the rendering layer and any sibling overlay layers).
 type Renderless struct {
 	TestID     string
 	Controller *Controller
 	Style      nsgocore.Style
-	// Focusable controls whether the stage container accepts keyboard focus
-	// (defaults to true when nil).
-	Focusable func() bool
-	// Builder constructs the child rendering layer(s) using the reactive
-	// ViewportState accessor provided by Controller.
-	Builder  func(cx *nsgocore.Scope, state func() ViewportState) nsgocore.Node
-	Children []nsgocore.Node
+	Focusable  func() bool
+	Builder    func(cx *nsgocore.Scope, state func() ViewportState) nsgocore.Node
+	Children   []nsgocore.Node
 }
 
-// Render implements nsgocore.Node.
 func (r Renderless) Render(cx *nsgocore.Scope) nsgocore.Node {
 	ctrl := r.Controller
 	if ctrl == nil {

@@ -59,14 +59,12 @@ func TestHostResolveFileIconWithPluginOverrides(t *testing.T) {
 		t.Fatalf("expected plugin wildcard override for dxf, got %+v", dxfStyle)
 	}
 
-	// Unmatched extension falls back to default style.
 	pdfStyle := host.ResolveFileIcon("pdf", "other")
 	defPDF := thumb.DefaultFileIconStyle("pdf", "other")
 	if pdfStyle.Color != defPDF.Color {
 		t.Fatalf("expected default pdf color %#x, got %#x", defPDF.Color, pdfStyle.Color)
 	}
 
-	// Disabling the plugin restores default styles.
 	host.pluginHost.SetEnabled("test.format-icons", false)
 	xlsxDisabled := host.ResolveFileIcon("xlsx", "other")
 	defXLSX := thumb.DefaultFileIconStyle("xlsx", "other")

@@ -9,9 +9,6 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// selectionRingOverlay renders the pointer-transparent accent outline placed
-// over gallery thumbnails to indicate selection or file-drop hover state.
-// SelectionRingOverlay renders an overlay ring over an item card when selected or drop-targeted.
 func SelectionRingOverlay(cx *nsgocore.Scope, itemID string, radius nsgocore.Points, isSelected func() bool, isDropOver func() bool) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	return nsgocore.View{
@@ -41,15 +38,10 @@ func SelectionRingOverlay(cx *nsgocore.Scope, itemID string, radius nsgocore.Poi
 	}
 }
 
-// itemNamePill renders the single-line item title pill that highlights with the
-// theme accent color when the item is selected (shared by list and grid views).
-// ItemNamePill renders an item title pill with accent highlight when selected.
 func ItemNamePill(cx *nsgocore.Scope, itemID, name string, fontSize nsgocore.Points, unselectedWeight nsgocore.FontWeight, maxWidth nsgocore.Length, isSelected func() bool) nsgocore.Node {
 	return itemNamePillNode(cx, itemID, name, nil, fontSize, unselectedWeight, maxWidth, isSelected)
 }
 
-// ItemNamePillFunc renders an item title pill whose label updates reactively
-// via nameFn without remounting the surrounding tile view.
 func ItemNamePillFunc(cx *nsgocore.Scope, itemID string, nameFn func() string, fontSize nsgocore.Points, unselectedWeight nsgocore.FontWeight, maxWidth nsgocore.Length, isSelected func() bool) nsgocore.Node {
 	return itemNamePillNode(cx, itemID, "", nameFn, fontSize, unselectedWeight, maxWidth, isSelected)
 }
@@ -61,12 +53,10 @@ func itemNamePillNode(cx *nsgocore.Scope, itemID, name string, nameFn func() str
 		Style: nsgocore.Style{
 			MaxWidth:     maxWidth,
 			CornerRadius: 4,
-			Padding:      nsgocore.Symmetric(2, 6),
+			Padding:      nsgocore.Symmetric(2, 4),
+			AlignItems:   nsgocore.AlignCenter,
 		},
 		StyleFunc: func() nsgocore.Style {
-			if isSelected != nil && isSelected() {
-				return nsgocore.Style{Background: colors.Accent()}
-			}
 			return nsgocore.Style{Background: nsgocore.Transparent}
 		},
 		Children: []nsgocore.Node{
@@ -74,10 +64,10 @@ func itemNamePillNode(cx *nsgocore.Scope, itemID, name string, nameFn func() str
 				Content:     name,
 				ContentFunc: nameFn,
 				MaxLines:    1,
-				Style:       nsgocore.Style{FontSize: fontSize},
+				Style:       nsgocore.Style{FontSize: fontSize, TextAlign: nsgocore.TextAlignCenter},
 				StyleFunc: func() nsgocore.Style {
 					if isSelected != nil && isSelected() {
-						return nsgocore.Style{Color: colors.OnAccent(), FontWeight: nsui.Semibold}
+						return nsgocore.Style{Color: colors.Text(), FontWeight: nsui.Medium}
 					}
 					return nsgocore.Style{Color: colors.Text(), FontWeight: unselectedWeight}
 				},
@@ -86,7 +76,6 @@ func itemNamePillNode(cx *nsgocore.Scope, itemID, name string, nameFn func() str
 	}
 }
 
-// PagesTogglePillSpec configures the clickable pages/variant count pill.
 type PagesTogglePillSpec struct {
 	TestID            string
 	ItemID            string
@@ -99,8 +88,6 @@ type PagesTogglePillSpec struct {
 	OnToggle          func()
 }
 
-// PagesTogglePill renders a clickable pages count badge with hover, expanded
-// highlight, and optional transition feedback.
 func PagesTogglePill(cx *nsgocore.Scope, spec PagesTogglePillSpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	st := nsgocore.Style{
@@ -159,10 +146,15 @@ func PagesTogglePill(cx *nsgocore.Scope, spec PagesTogglePillSpec) nsgocore.Node
 		testID = "gallery-variant-toggle-" + spec.ItemID
 	}
 	return nsgocore.View{
-		TestID:    testID,
-		Label:     spec.Label,
-		Role:      nsgocore.RoleButton,
-		OnPress:   func(nsgocore.PressEvent) { if spec.OnToggle != nil { spec.OnToggle() } },
+		TestID:  testID,
+		Label:   spec.Label,
+		Role:    nsgocore.RoleButton,
+		NoFocus: true,
+		OnPress: func(nsgocore.PressEvent) {
+			if spec.OnToggle != nil {
+				spec.OnToggle()
+			}
+		},
 		Style:     st,
 		StyleFunc: styleFunc,
 		Children: []nsgocore.Node{
@@ -172,7 +164,6 @@ func PagesTogglePill(cx *nsgocore.Scope, spec PagesTogglePillSpec) nsgocore.Node
 	}
 }
 
-// VariantTogglePill renders a clickable variant count badge.
 func VariantTogglePill(cx *nsgocore.Scope, itemID string, count int, label string, overlay bool, onToggle func()) nsgocore.Node {
 	return PagesTogglePill(cx, PagesTogglePillSpec{
 		ItemID:   itemID,

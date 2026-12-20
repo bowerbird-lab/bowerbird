@@ -18,7 +18,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 	}
 	defer mgr.CloseLibrary()
 
-	// Import an original image and two arbitrary non-image files (markdown + binary video placeholder).
 	origPath := filepath.Join(tmp, "original.png")
 	if err := os.WriteFile(origPath, makeSolidPNG(t, 32, 24, color.RGBA{R: 180, G: 60, B: 60, A: 255}), 0o644); err != nil {
 		t.Fatalf("write orig: %v", err)
@@ -40,7 +39,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 	mdID := imported[1].ID
 	mp4ID := imported[2].ID
 
-	// 1. Link arbitrary files as variants of origID.
 	parent, err := mgr.LinkVariants(origID, []string{mdID, mp4ID})
 	if err != nil {
 		t.Fatalf("LinkVariants: %v", err)
@@ -49,7 +47,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("parent.Variants = %v, want [%s %s]", parent.Variants, mdID, mp4ID)
 	}
 
-	// Verify metadata.json on disk contains variants.
 	metaBytes, err := os.ReadFile(filepath.Join(parent.ItemPath, itemMetadataName))
 	if err != nil {
 		t.Fatalf("read metadata.json: %v", err)
@@ -62,7 +59,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("metadata.json variants = %v, want 2", meta.Variants)
 	}
 
-	// Verify WorkspaceIndexContext returns Variants and VariantOf.
 	page, err := mgr.WorkspaceIndexContext(context.Background(), QuerySpec{}, "desc", nil, false, false)
 	if err != nil {
 		t.Fatalf("WorkspaceIndexContext: %v", err)
@@ -78,7 +74,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("workspace VariantOf = (%q, %q), want %q", byID[mdID].VariantOf, byID[mp4ID].VariantOf, origID)
 	}
 
-	// 2. GetVariantGroup works from both primary and child variant IDs.
 	p, vars, err := mgr.GetVariantGroup(mp4ID)
 	if err != nil {
 		t.Fatalf("GetVariantGroup: %v", err)
@@ -87,7 +82,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("GetVariantGroup = (%s, %d), want (%s, 2)", p.ID, len(vars), origID)
 	}
 
-	// 3. SaveVariantFromBytes works for arbitrary file types.
 	vBytesItem, err := mgr.SaveVariantFromBytes(origID, []byte("{\"step\":1}"), "params.json", ImportItemOptions{Prompt: "seed 42"})
 	if err != nil {
 		t.Fatalf("SaveVariantFromBytes: %v", err)
@@ -96,7 +90,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("SaveVariantFromBytes = ext:%q variantOf:%q, want json / %s", vBytesItem.Extension, vBytesItem.VariantOf, origID)
 	}
 
-	// 4. SetPrimaryVariant promotes mp4ID to primary.
 	newPrimary, err := mgr.SetPrimaryVariant(origID, mp4ID)
 	if err != nil {
 		t.Fatalf("SetPrimaryVariant: %v", err)
@@ -109,7 +102,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("oldPrimary after promote = variantOf:%q variants:%v err:%v", oldPrimary.VariantOf, oldPrimary.Variants, err)
 	}
 
-	// 5. UnlinkVariant detaches mdID.
 	afterUnlink, err := mgr.UnlinkVariant(mp4ID, mdID)
 	if err != nil {
 		t.Fatalf("UnlinkVariant: %v", err)
@@ -122,7 +114,6 @@ func TestItemVariantsLifecycle(t *testing.T) {
 		t.Fatalf("unlinked.VariantOf = %q, want empty", unlinked.VariantOf)
 	}
 
-	// 6. DeleteItem cleans up variant references.
 	if err := mgr.DeleteItem(vBytesItem.ID); err != nil {
 		t.Fatalf("DeleteItem: %v", err)
 	}
@@ -226,7 +217,6 @@ func TestReorderVariants(t *testing.T) {
 	p3 := imported[2].ID
 	p4 := imported[3].ID
 
-	// Link p2, p3, p4 to p1
 	root, err := mgr.LinkVariants(p1, []string{p2, p3, p4})
 	if err != nil {
 		t.Fatalf("LinkVariants: %v", err)
@@ -235,7 +225,6 @@ func TestReorderVariants(t *testing.T) {
 		t.Fatalf("initial root.Variants = %v, want 3 items", root.Variants)
 	}
 
-	// 1. Reorder variants while keeping p1 as primary: [p1, p4, p2, p3]
 	reordered, err := mgr.ReorderVariants(p1, []string{p1, p4, p2, p3})
 	if err != nil {
 		t.Fatalf("ReorderVariants: %v", err)
@@ -247,7 +236,6 @@ func TestReorderVariants(t *testing.T) {
 		t.Fatalf("reordered.Variants = %v, want [%s, %s, %s]", reordered.Variants, p4, p2, p3)
 	}
 
-	// 2. Reorder with new primary: p3 becomes primary, order [p3, p1, p4, p2]
 	newRoot, err := mgr.ReorderVariants(p2, []string{p3, p1, p4, p2})
 	if err != nil {
 		t.Fatalf("ReorderVariants with new primary: %v", err)
@@ -259,13 +247,11 @@ func TestReorderVariants(t *testing.T) {
 		t.Fatalf("newRoot.Variants = %v, want [%s, %s, %s]", newRoot.Variants, p1, p4, p2)
 	}
 
-	// Check old primary p1 is now a variant of p3
 	oldP1, _ := mgr.GetItem(p1)
 	if oldP1.VariantOf != p3 || len(oldP1.Variants) != 0 {
 		t.Fatalf("oldP1: variantOf=%s variants=%v", oldP1.VariantOf, oldP1.Variants)
 	}
 
-	// 3. Omitting an item keeps it at the end: pass only [p4, p3] -> p4 is primary, then p3, then remaining p1, p2
 	omitted, err := mgr.ReorderVariants(p3, []string{p4, p3})
 	if err != nil {
 		t.Fatalf("ReorderVariants with omitted: %v", err)
@@ -310,7 +296,6 @@ func TestVariantFolderSync(t *testing.T) {
 	}
 	primary, page := items[0].ID, items[1].ID
 
-	// Put primary into FolderA, then link page -> page inherits FolderA.
 	if err := mgr.AddItemToFolder(primary, f1.ID); err != nil {
 		t.Fatalf("AddItemToFolder: %v", err)
 	}
@@ -322,7 +307,6 @@ func TestVariantFolderSync(t *testing.T) {
 		t.Fatalf("page folders after LinkVariants = %v, want [%s]", gotPage.Folders, f1.ID)
 	}
 
-	// Move primary from FolderA to FolderB -> page moves from FolderA to FolderB too.
 	if err := mgr.MoveItemToFolder(primary, f1.ID, f2.ID); err != nil {
 		t.Fatalf("MoveItemToFolder: %v", err)
 	}
@@ -335,12 +319,220 @@ func TestVariantFolderSync(t *testing.T) {
 		t.Fatalf("page folders after move = %v, want [%s]", gotPage.Folders, f2.ID)
 	}
 
-	// Drop new file p3 directly onto pages -> p3 inherits FolderB.
 	added, err := mgr.AddVariantFromFile(primary, p3)
 	if err != nil {
 		t.Fatalf("AddVariantFromFile: %v", err)
 	}
 	if len(added.Folders) != 1 || added.Folders[0] != f2.ID {
 		t.Fatalf("added page folders = %v, want [%s]", added.Folders, f2.ID)
+	}
+}
+
+func TestVariantTrashExcludesFromCountsAndRestores(t *testing.T) {
+	tmp := t.TempDir()
+	mgr := &LibraryManager{}
+	if _, err := mgr.CreateLibrary(tmp, "VariantTrashTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	defer mgr.CloseLibrary()
+
+	p1 := filepath.Join(tmp, "p1.png")
+	p2 := filepath.Join(tmp, "p2.png")
+	p3 := filepath.Join(tmp, "p3.png")
+	for i, p := range []string{p1, p2, p3} {
+		if err := os.WriteFile(p, makeSolidPNG(t, 16, 16, color.RGBA{R: uint8(60 + i*50), G: 80, B: 120, A: 255}), 0o644); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+
+	imported, err := mgr.ImportFiles([]string{p1, p2, p3})
+	if err != nil || len(imported) != 3 {
+		t.Fatalf("ImportFiles = %d, %v", len(imported), err)
+	}
+	aID, bID, cID := imported[0].ID, imported[1].ID, imported[2].ID
+
+	if _, err := mgr.LinkVariants(aID, []string{bID, cID}); err != nil {
+		t.Fatalf("LinkVariants: %v", err)
+	}
+
+	indexByID := func(trash bool) map[string]Item {
+		t.Helper()
+		page, err := mgr.WorkspaceIndexContext(context.Background(), QuerySpec{}, "desc", nil, false, trash)
+		if err != nil {
+			t.Fatalf("WorkspaceIndexContext(trash=%v): %v", trash, err)
+		}
+		m := make(map[string]Item, len(page.Items))
+		for _, it := range page.Items {
+			m[it.ID] = it
+		}
+		return m
+	}
+
+	queryByID := func() map[string]Item {
+		t.Helper()
+		page, err := mgr.QueryPage(QuerySpec{}, "desc", 0, 100, nil, false)
+		if err != nil {
+			t.Fatalf("QueryPage: %v", err)
+		}
+		m := make(map[string]Item, len(page.Items))
+		for _, it := range page.Items {
+			m[it.ID] = it
+		}
+		return m
+	}
+
+	cardsByID := func(ids ...string) map[string]Item {
+		t.Helper()
+		items, err := mgr.WorkspaceItems(ids)
+		if err != nil {
+			t.Fatalf("WorkspaceItems: %v", err)
+		}
+		m := make(map[string]Item, len(items))
+		for _, it := range items {
+			m[it.ID] = it
+		}
+		return m
+	}
+
+	assertVariants := func(label string, it Item, wantVariants []string, wantOf string) {
+		t.Helper()
+		if it.VariantOf != wantOf {
+			t.Fatalf("%s: VariantOf = %q, want %q", label, it.VariantOf, wantOf)
+		}
+		if len(it.Variants) != len(wantVariants) {
+			t.Fatalf("%s: Variants = %v, want %v", label, it.Variants, wantVariants)
+		}
+		for i := range wantVariants {
+			if it.Variants[i] != wantVariants[i] {
+				t.Fatalf("%s: Variants = %v, want %v", label, it.Variants, wantVariants)
+			}
+		}
+	}
+
+	active := indexByID(false)
+	assertVariants("initial active index A", active[aID], []string{bID, cID}, "")
+	assertVariants("initial active index B", active[bID], nil, aID)
+	assertVariants("initial active index C", active[cID], nil, aID)
+
+	if err := mgr.MoveToTrash(cID); err != nil {
+		t.Fatalf("MoveToTrash C: %v", err)
+	}
+	assertVariants("after trash C index A", indexByID(false)[aID], []string{bID}, "")
+	assertVariants("after trash C cards A", cardsByID(aID)[aID], []string{bID}, "")
+	assertVariants("after trash C query A", queryByID()[aID], []string{bID}, "")
+	assertVariants("after trash C trash index C", indexByID(true)[cID], nil, "")
+	if gp, gvars, err := mgr.GetVariantGroup(aID); err != nil || len(gvars) != 1 || gvars[0].ID != bID || len(gp.Variants) != 1 {
+		t.Fatalf("after trash C GetVariantGroup(A) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+	if gp, gvars, err := mgr.GetVariantGroup(cID); err != nil || len(gvars) != 0 || len(gp.Variants) != 0 || gp.VariantOf != "" {
+		t.Fatalf("after trash C GetVariantGroup(C) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+
+	if err := mgr.MoveToTrash(bID); err != nil {
+		t.Fatalf("MoveToTrash B: %v", err)
+	}
+	assertVariants("after trash B+C index A", indexByID(false)[aID], nil, "")
+	assertVariants("after trash B+C cards A", cardsByID(aID)[aID], nil, "")
+	assertVariants("after trash B+C query A", queryByID()[aID], nil, "")
+	if gp, gvars, err := mgr.GetVariantGroup(aID); err != nil || len(gvars) != 0 || len(gp.Variants) != 0 {
+		t.Fatalf("after trash B+C GetVariantGroup(A) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+
+	if err := mgr.MoveToTrash(aID); err != nil {
+		t.Fatalf("MoveToTrash A: %v", err)
+	}
+	trashAll := indexByID(true)
+	assertVariants("all trashed A", trashAll[aID], nil, "")
+	assertVariants("all trashed B", trashAll[bID], nil, "")
+	assertVariants("all trashed C", trashAll[cID], nil, "")
+	cardsAll := cardsByID(aID, bID, cID)
+	assertVariants("all trashed card A", cardsAll[aID], nil, "")
+	assertVariants("all trashed card B", cardsAll[bID], nil, "")
+	assertVariants("all trashed card C", cardsAll[cID], nil, "")
+	for _, id := range []string{aID, bID, cID} {
+		if gp, gvars, err := mgr.GetVariantGroup(id); err != nil || len(gvars) != 0 || len(gp.Variants) != 0 || gp.VariantOf != "" {
+			t.Fatalf("all trashed GetVariantGroup(%s) = (%+v, %+v, %v)", id, gp, gvars, err)
+		}
+	}
+
+	if err := mgr.RestoreFromTrash(aID); err != nil {
+		t.Fatalf("RestoreFromTrash A: %v", err)
+	}
+	assertVariants("restore A only index A", indexByID(false)[aID], nil, "")
+	if err := mgr.RestoreFromTrash(bID); err != nil {
+		t.Fatalf("RestoreFromTrash B: %v", err)
+	}
+	assertVariants("restore A+B index A", indexByID(false)[aID], []string{bID}, "")
+	if err := mgr.RestoreFromTrash(cID); err != nil {
+		t.Fatalf("RestoreFromTrash C: %v", err)
+	}
+	assertVariants("restore all index A", indexByID(false)[aID], []string{bID, cID}, "")
+
+	if err := mgr.MoveToTrash(aID); err != nil {
+		t.Fatalf("MoveToTrash cover A: %v", err)
+	}
+	assertVariants("cover trashed trash index A", indexByID(true)[aID], nil, "")
+	activeAfterCoverTrash := indexByID(false)
+	assertVariants("cover trashed active B", activeAfterCoverTrash[bID], nil, "")
+	assertVariants("cover trashed active C", activeAfterCoverTrash[cID], nil, "")
+	queryAfterCoverTrash := queryByID()
+	assertVariants("cover trashed query B", queryAfterCoverTrash[bID], nil, "")
+	assertVariants("cover trashed query C", queryAfterCoverTrash[cID], nil, "")
+	if gp, gvars, err := mgr.GetVariantGroup(aID); err != nil || len(gvars) != 0 || len(gp.Variants) != 0 {
+		t.Fatalf("cover trashed GetVariantGroup(A) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+	if gp, gvars, err := mgr.GetVariantGroup(bID); err != nil || len(gvars) != 0 || gp.VariantOf != "" {
+		t.Fatalf("cover trashed GetVariantGroup(B) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+
+	if err := mgr.RestoreFromTrash(aID); err != nil {
+		t.Fatalf("RestoreFromTrash cover A: %v", err)
+	}
+	assertVariants("cover restored index A", indexByID(false)[aID], []string{bID, cID}, "")
+	if gp, gvars, err := mgr.GetVariantGroup(aID); err != nil || len(gvars) != 2 || len(gp.Variants) != 2 {
+		t.Fatalf("cover restored GetVariantGroup(A) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+}
+
+func TestVariantReorderPreservesTrashedMember(t *testing.T) {
+	tmp := t.TempDir()
+	mgr := &LibraryManager{}
+	if _, err := mgr.CreateLibrary(tmp, "VariantReorderTrashTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	defer mgr.CloseLibrary()
+
+	paths := make([]string, 3)
+	for i := range 3 {
+		p := filepath.Join(tmp, fmt.Sprintf("r%d.png", i+1))
+		if err := os.WriteFile(p, makeSolidPNG(t, 16, 16, color.RGBA{R: uint8(40 + i*60), G: 90, B: 140, A: 255}), 0o644); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+		paths[i] = p
+	}
+	imported, err := mgr.ImportFiles(paths)
+	if err != nil || len(imported) != 3 {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	aID, bID, cID := imported[0].ID, imported[1].ID, imported[2].ID
+	if _, err := mgr.LinkVariants(aID, []string{bID, cID}); err != nil {
+		t.Fatalf("LinkVariants: %v", err)
+	}
+	if err := mgr.MoveToTrash(bID); err != nil {
+		t.Fatalf("MoveToTrash B: %v", err)
+	}
+	if _, err := mgr.ReorderVariants(aID, []string{cID, aID}); err != nil {
+		t.Fatalf("ReorderVariants: %v", err)
+	}
+	gp, gvars, err := mgr.GetVariantGroup(cID)
+	if err != nil || gp.ID != cID || len(gvars) != 1 || gvars[0].ID != aID {
+		t.Fatalf("before restore B: GetVariantGroup(C) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+	if err := mgr.RestoreFromTrash(bID); err != nil {
+		t.Fatalf("RestoreFromTrash B: %v", err)
+	}
+	gp, gvars, err = mgr.GetVariantGroup(cID)
+	if err != nil || gp.ID != cID || len(gvars) != 2 || gvars[0].ID != aID || gvars[1].ID != bID {
+		t.Fatalf("after restore B: GetVariantGroup(C) = (%+v, %+v, %v)", gp, gvars, err)
 	}
 }

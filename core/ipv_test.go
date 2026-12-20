@@ -12,7 +12,6 @@ import (
 )
 
 func TestReadIPV_SyntheticFile(t *testing.T) {
-	// Small layer PNG (4x4) followed by composite canvas PNG (10x8) and trailing metadata.
 	makePNG := func(w, h int) []byte {
 		img := image.NewRGBA(image.Rect(0, 0, w, h))
 		for y := 0; y < h; y++ {

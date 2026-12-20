@@ -28,9 +28,6 @@ func (w *Workspace) syncPreviewIndexForItem(active *core.Item, items []core.Item
 	}
 }
 
-// CurrentPreviewItem returns the item currently shown in the preview stage,
-// resolving any selected page inside a grouped item before falling back to
-// the workspace item at previewIndex.
 func (w *Workspace) CurrentPreviewItem() core.Item {
 	if w == nil {
 		return core.Item{}
@@ -73,8 +70,6 @@ func (w *Workspace) CurrentPreviewItem() core.Item {
 	return hydratePreviewItem(w, w.previewIndex.Get())
 }
 
-// EnsureVariantGroupLoaded ensures variantPrimary/variantItems hold the page
-// group for item when item belongs to one.
 func (w *Workspace) EnsureVariantGroupLoaded(item core.Item) (*core.Item, []core.Item) {
 	if w == nil || item.ID == "" || (len(item.Variants) == 0 && item.VariantOf == "") {
 		return nil, nil
@@ -97,8 +92,50 @@ func (w *Workspace) EnsureVariantGroupLoaded(item core.Item) (*core.Item, []core
 	return w.variantPrimary.Get(), w.variantItems.Get()
 }
 
-// PreviewPagesForItem returns the ordered pages (primary followed by variants)
-// for a multi-page preview item, or nil if the item is single-page or unloaded.
+func (w *Workspace) CurrentPreviewCollectionPages() []core.Item {
+	if w == nil || w.variantPrimary == nil || w.variantItems == nil {
+		return nil
+	}
+	if w.previewCollectionScoped != nil && !w.previewCollectionScoped.Get() {
+		return nil
+	}
+	vp := w.variantPrimary.Get()
+	vList := w.variantItems.Get()
+	if vp == nil || len(vList) == 0 {
+		return nil
+	}
+	curID := ""
+	if w.previewVariantID != nil {
+		curID = w.previewVariantID.Get()
+	}
+	if curID == "" {
+		items := w.items.Get()
+		idx := w.previewIndex.Get()
+		if idx >= 0 && idx < len(items) {
+			curID = items[idx].ID
+		}
+	}
+	if curID == "" {
+		return nil
+	}
+	matched := vp.ID == curID
+	if !matched {
+		for i := range vList {
+			if vList[i].ID == curID {
+				matched = true
+				break
+			}
+		}
+	}
+	if !matched {
+		return nil
+	}
+	all := make([]core.Item, 0, 1+len(vList))
+	all = append(all, *vp)
+	all = append(all, vList...)
+	return all
+}
+
 func (w *Workspace) PreviewPagesForItem(item core.Item) []core.Item {
 	if len(item.Variants) == 0 && item.VariantOf == "" {
 		return nil
@@ -116,8 +153,6 @@ func (w *Workspace) PreviewPagesForItem(item core.Item) []core.Item {
 	return all
 }
 
-// SelectOrPreviewVariant activates page v in the Inspector and, when preview is
-// open, switches the preview stage to display v.
 func (w *Workspace) SelectOrPreviewVariant(v core.Item) {
 	if w == nil || v.ID == "" {
 		return
@@ -135,6 +170,9 @@ func (w *Workspace) SelectOrPreviewVariant(v core.Item) {
 		if w.previewVariantID != nil {
 			w.previewVariantID.Set(vCopy.ID)
 		}
+		if w.previewCollectionScoped != nil {
+			w.previewCollectionScoped.Set(true)
+		}
 		if w.previewZoom != nil {
 			w.previewZoom.Set(1.0)
 		}
@@ -145,7 +183,6 @@ func (w *Workspace) SelectOrPreviewVariant(v core.Item) {
 		return
 	}
 
-	// If the variant is currently visible in the gallery, select it as well.
 	items := w.items.Get()
 	if idx := w.indexOfItem(vCopy.ID, items); idx >= 0 {
 		w.setSelectedIDs([]string{vCopy.ID})
@@ -153,8 +190,6 @@ func (w *Workspace) SelectOrPreviewVariant(v core.Item) {
 	}
 }
 
-// StepPreviewPage switches to the previous or next page of a multi-page item
-// while preview is open, returning true when a page switch occurred.
 func (w *Workspace) StepPreviewPage(delta int) bool {
 	if w == nil || w.previewOpen == nil || !w.previewOpen.Get() || len(w.items.Get()) == 0 {
 		return false
@@ -179,8 +214,6 @@ func (w *Workspace) StepPreviewPage(delta int) bool {
 	return true
 }
 
-// SetPrimaryVariant promotes newPrimaryID to be the cover of parentID's page
-// group and keeps both preview and inspector synced.
 func (w *Workspace) SetPrimaryVariant(parentID, newPrimaryID string) {
 	if w == nil || w.svc == nil || parentID == "" || newPrimaryID == "" {
 		return
@@ -217,7 +250,6 @@ func (w *Workspace) SetPrimaryVariant(parentID, newPrimaryID string) {
 	w.RefreshAll()
 }
 
-// UnlinkVariant detaches variantID from parentID's page group.
 func (w *Workspace) UnlinkVariant(parentID, variantID string) {
 	if w == nil || w.svc == nil || parentID == "" || variantID == "" {
 		return
@@ -259,7 +291,6 @@ func (w *Workspace) setVariantGroupSortState(primaryID string, st variantGroupSo
 	w.mu.Unlock()
 }
 
-// VariantGroupSortStateFor returns the remembered sort mode and direction for primaryID.
 func (w *Workspace) VariantGroupSortStateFor(primaryID string) (mode string, desc bool) {
 	if w == nil || primaryID == "" {
 		return "manual", false
@@ -281,7 +312,6 @@ func variantGroupItemIDs(all []core.Item) []string {
 	return ids
 }
 
-// ReorderVariantPages persists orderedIDs as the manual page order for parentID.
 func (w *Workspace) ReorderVariantPages(parentID string, orderedIDs []string) {
 	w.ReorderVariantPagesWithSort(parentID, orderedIDs, variantGroupSortState{
 		Mode:        "manual",
@@ -290,7 +320,6 @@ func (w *Workspace) ReorderVariantPages(parentID string, orderedIDs []string) {
 	})
 }
 
-// ReorderVariantPagesWithSort persists orderedIDs and records sortState for the group.
 func (w *Workspace) ReorderVariantPagesWithSort(parentID string, orderedIDs []string, sortState variantGroupSortState) {
 	if w == nil || parentID == "" || len(orderedIDs) == 0 {
 		return
@@ -353,7 +382,6 @@ func (w *Workspace) ReorderVariantPagesWithSort(parentID string, orderedIDs []st
 	w.RefreshAll()
 }
 
-// SwitchVariantGroupToManual restores manual page ordering for parentID.
 func (w *Workspace) SwitchVariantGroupToManual(parentID string) {
 	if w == nil || parentID == "" {
 		return
@@ -378,7 +406,6 @@ func (w *Workspace) SwitchVariantGroupToManual(parentID string) {
 	w.RefreshWorkspace()
 }
 
-// SortVariantGroupAlphanumeric sorts pages in parentID's group using natural alphanumeric order.
 func (w *Workspace) SortVariantGroupAlphanumeric(parentID string, desc bool) {
 	if w == nil || w.svc == nil || parentID == "" {
 		return
@@ -422,7 +449,6 @@ func (w *Workspace) SortVariantGroupAlphanumeric(parentID string, desc bool) {
 	})
 }
 
-// ReverseVariantGroupOrder reverses the current page order of parentID's group.
 func (w *Workspace) ReverseVariantGroupOrder(parentID string) {
 	if w == nil || w.svc == nil || parentID == "" {
 		return
@@ -454,7 +480,6 @@ func (w *Workspace) ReverseVariantGroupOrder(parentID string) {
 	w.ReorderVariantPagesWithSort(primary.ID, orderedIDs, st)
 }
 
-// ToggleVariantGroupOrder flips ascending/descending order for primaryID's group.
 func (w *Workspace) ToggleVariantGroupOrder(parentID string, all []core.Item) {
 	if len(all) <= 1 {
 		return
@@ -467,7 +492,6 @@ func (w *Workspace) ToggleVariantGroupOrder(parentID string, all []core.Item) {
 	w.ReverseVariantGroupOrder(parentID)
 }
 
-// MoveVariantPage moves itemID by delta slots inside its page group.
 func (w *Workspace) MoveVariantPage(primaryID string, all []core.Item, itemID string, delta int) {
 	if len(all) <= 1 || itemID == "" {
 		return
@@ -480,7 +504,6 @@ func (w *Workspace) MoveVariantPage(primaryID string, all []core.Item, itemID st
 	}
 }
 
-// MoveVariantPageToEdge moves itemID to the beginning (cover) or end of its page group.
 func (w *Workspace) MoveVariantPageToEdge(primaryID string, all []core.Item, itemID string, toStart bool) {
 	if len(all) <= 1 || itemID == "" {
 		return
@@ -499,7 +522,6 @@ func (w *Workspace) MoveVariantPageToEdge(primaryID string, all []core.Item, ite
 	w.ReorderVariantPages(primaryID, orderedIDs)
 }
 
-// MoveVariantPageToPosition moves itemID to targetIdx inside all and persists the order.
 func (w *Workspace) MoveVariantPageToPosition(primaryID string, all []core.Item, itemID string, targetIdx int) {
 	if len(all) <= 1 || itemID == "" || targetIdx < 0 || targetIdx >= len(all) {
 		return

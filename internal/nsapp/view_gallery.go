@@ -143,6 +143,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 	})
 	return gallery.Render(cx, gallery.Spec{
 		LayoutMode: func() string { return ws.prefs.Get().LayoutMode },
+		VariantStyle: func() string { return ws.prefs.Get().VariantStyleMode },
 		RowHeight:  ws.RowHeight,
 		ZoomBounds: gallery.ZoomBounds{
 			Min:     minGalleryRowHeight,
@@ -151,6 +152,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		},
 		ShowNames:         func() bool { return ws.prefs.Get().ShowNames },
 		EnableTransitions: func() bool { return ws.prefs.Get().EnableTransitions },
+		MotionMode:        func() appui.MotionMode { return appui.MotionMode(ws.prefs.Get().MotionMode) },
 		ImageCacheLimitMB: func() int { return ws.prefs.Get().PerfThumbCacheMB },
 
 		SetRowHeight:       ws.SetRowHeight,
@@ -203,7 +205,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 
 		SingleClickActivate: host != nil && host.IsMobile(),
 		OnActivate:          ws.OpenPreview,
-		OnToggleVariants: ws.ToggleVariantExpanded,
+		OnToggleVariants:    ws.ToggleVariantExpanded,
 		VariantPagesAt: func(id string) []gallery.Item {
 			if ws.svc == nil || id == "" {
 				return nil
@@ -229,8 +231,26 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			}
 			return tr.T("variants.expand")
 		},
+		OnPagesOverlayChange: func(coverID string) {
+			ws.pagesOverlayCoverID = coverID
+		},
+		CanDismissOverlay: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
 		OnDragStart:   func(id string) { ws.StartItemDrag(id) },
 		CanDropOnItem: func() bool { return ws.nav.Get() != NavTrash },
+		CanDropTarget: func(targetID string) bool {
+			if ws.nav.Get() == NavTrash || targetID == "" {
+				return false
+			}
+			if len(ws.draggingItemIDs) == 0 {
+				return true
+			}
+			for _, id := range ws.draggingItemIDs {
+				if id != "" && id != targetID {
+					return true
+				}
+			}
+			return false
+		},
 		OnDropOnItem: func(targetID string, uris []string) {
 			ws.HandleDrop(uris, ws.TakeInternalItemDrag(), ingest.PagesDestination(targetID))
 		},
@@ -737,7 +757,6 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 		if idx < len(pv.Items) {
 			inner = renderFolderPreviewTile(cx, ws, pv.Items[idx], 24)
 		} else {
-			// Subtle blank sheet placeholder when folder has fewer than 2 items.
 			inner = nsgocore.View{
 				Style: nsgocore.Style{
 					Width:   nsgocore.Pct(100),

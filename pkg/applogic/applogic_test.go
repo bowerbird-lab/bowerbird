@@ -140,26 +140,22 @@ func TestLibraryOrderFilterAndReorder(t *testing.T) {
 		t.Fatalf("OrderLibraryRefs = %q, want c,b,lib", got)
 	}
 
-	// Switching active library to "c" and adding a brand-new "d" preserves existing order and appends "d".
 	recentUpdated := append(slices.Clone(recent), core.LibraryRef{ID: "d", Path: "/tmp/Delta.library"})
 	ordered2, ids2 := OrderLibraryRefs(recentUpdated, &core.LibraryInfo{ID: "c", Path: "/tmp/Charcoal.library"}, ids)
 	if got := strings.Join(ids2, ","); got != "c,b,lib,d" || ordered2[0].ID != "c" {
 		t.Fatalf("OrderLibraryRefs after active switch + new lib = %q, want c,b,lib,d", got)
 	}
 
-	// Filtering preserves active library ("lib") alongside matches.
 	filtered := FilterLibraryRefs(ordered, "lib", "blue")
 	if len(filtered) != 2 || filtered[0].ID != "b" || filtered[1].ID != "lib" {
 		t.Fatalf("FilterLibraryRefs = %+v, want b then active lib", filtered)
 	}
 
-	// Moving index 0 ("c") past the end produces b,lib,c (legacy parity).
 	movedDown := ReorderLibraryIDs(ids, []int{0}, 3)
 	if got := strings.Join(movedDown, ","); got != "b,lib,c" {
 		t.Fatalf("ReorderLibraryIDs(0 -> 3) = %q, want b,lib,c", got)
 	}
 
-	// Moving index 2 ("c") up to index 0 restores c,b,lib.
 	movedUp := ReorderLibraryIDs(movedDown, []int{2}, 0)
 	if got := strings.Join(movedUp, ","); got != "c,b,lib" {
 		t.Fatalf("ReorderLibraryIDs(2 -> 0) = %q, want c,b,lib", got)

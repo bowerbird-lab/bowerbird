@@ -1,8 +1,5 @@
 //go:build windows
 
-// Package drag holds the small slice of the Win32 / OLE COM API that core's
-// native Windows drag and clipboard code needs.
-//
 // The declarations below mirror the COM contracts (vtable order and struct
 // layout) exactly; keep them in sync with the Win32 headers rather than
 // rearranging fields.
@@ -13,30 +10,23 @@ import (
 	"unsafe"
 )
 
-// ComProc stores a COM procedure (a syscall callback address).
 type ComProc uintptr
 
-// NewComProc creates a COM proc from a Go function.
 func NewComProc(fn interface{}) ComProc {
 	return ComProc(syscall.NewCallback(fn))
 }
 
-// Call calls a COM procedure.
-//
 //go:uintptrescapes
 func (p ComProc) Call(a ...uintptr) (r1, r2 uintptr, lastErr error) {
 	return syscall.SyscallN(uintptr(p), a...)
 }
 
-// IUnknownVtbl is the IUnknown vtable, the first three slots of every COM
-// interface.
 type IUnknownVtbl struct {
 	QueryInterface ComProc
 	AddRef         ComProc
 	Release        ComProc
 }
 
-// CallRelease invokes IUnknown::Release through the vtable.
 func (i *IUnknownVtbl) CallRelease(this unsafe.Pointer) error {
 	_, _, err := i.Release.Call(uintptr(this))
 	if err != syscall.Errno(0) {
@@ -45,7 +35,6 @@ func (i *IUnknownVtbl) CallRelease(this unsafe.Pointer) error {
 	return nil
 }
 
-// IDataObjectVtbl is the IDataObject vtable. Slot order is the COM contract.
 type IDataObjectVtbl struct {
 	IUnknownVtbl
 	GetData               ComProc
@@ -57,24 +46,18 @@ type IDataObjectVtbl struct {
 	DAdvise               ComProc
 }
 
-// IDataObject is a COM data object interface pointer (first word = vtable).
 type IDataObject struct {
 	Vtbl *IDataObjectVtbl
 }
 
-// Tymed is the TYMED transfer medium type.
 type Tymed uint32
 
-// TYMED_HGLOBAL is the transfer medium used by CF_HDROP.
 const TYMED_HGLOBAL Tymed = 1
 
-// Clipboard / drag format identifiers.
 const (
 	CF_HDROP = 15
 )
 
-// DVTargetDevice is the DVASPECTINFO target-device structure (unused by this
-// code, but part of the FORMATETC layout).
 type DVTargetDevice struct {
 	TdSize             uint32
 	TdDriverNameOffset uint16
@@ -84,7 +67,6 @@ type DVTargetDevice struct {
 	TdData             [1]byte
 }
 
-// FORMATETC describes a clipboard / drag format.
 type FORMATETC struct {
 	CfFormat uint16
 	Ptd      *DVTargetDevice
@@ -93,17 +75,14 @@ type FORMATETC struct {
 	Tymed    Tymed
 }
 
-// STGMEDIUM is the storage medium a data object hands back.
 type STGMEDIUM struct {
 	Tymed          Tymed
 	Union          uintptr
 	PUnkForRelease uintptr
 }
 
-// HGLOBAL is a Win32 global memory handle.
 type HGLOBAL uintptr
 
-// HDROP is the handle behind CF_HDROP, a list of dropped file paths.
 type HDROP uintptr
 
 var (
@@ -114,7 +93,6 @@ var (
 	procDragQueryFile = modshell32.NewProc("DragQueryFileW")
 )
 
-// GlobalFree releases a global memory block.
 func GlobalFree(hMem HGLOBAL) {
 	ret, _, _ := procGlobalFree.Call(uintptr(hMem))
 	if ret != 0 {
@@ -122,8 +100,6 @@ func GlobalFree(hMem HGLOBAL) {
 	}
 }
 
-// DragQueryFile returns the file path at iFile, or the number of files in the
-// drop list when iFile is 0xFFFFFFFF.
 func DragQueryFile(hDrop HDROP, iFile uint) (fileName string, fileCount uint) {
 	ret, _, _ := procDragQueryFile.Call(
 		uintptr(hDrop),

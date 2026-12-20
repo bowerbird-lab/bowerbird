@@ -16,9 +16,6 @@ const (
 	gridReferenceWidth = 840.0
 )
 
-// gridColsForZoom derives a stable column count for ModeGrid from the zoom
-// rowHeight alone so window/sidebar resizing scales tiles in place without
-// reflowing items across rows.
 func gridColsForZoom(rowHeight float64) int {
 	return max(int(math.Round(gridReferenceWidth/(rowHeight+10))), 2)
 }
@@ -252,8 +249,6 @@ func computePlanState(lp layoutPrefs, ratios []float32, cw float32, count int, f
 	}
 }
 
-// computeFocalAnchorScrollY preserves the visual focal row position across
-// zoom and container-width transitions while keeping scrollY=0 pinned at top.
 func computeFocalAnchorScrollY(prev, cur planState, scrollY, vpH, focusY, canvasHeaderH float64) (nextScrollY, nextMaxScroll float64, changed bool) {
 	if scrollY <= 2 || len(prev.plan.Slots) == 0 || len(cur.plan.Slots) != len(prev.plan.Slots) {
 		return scrollY, 0, false

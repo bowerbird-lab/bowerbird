@@ -14,8 +14,6 @@ import (
 	"strings"
 )
 
-// List returns one page for a filter, preferring POST /api/v1/query and
-// falling back to GET /api/v1/items when only legacy filters are active.
 func (c *Client) List(ctx context.Context, spec QuerySpec, sort string, offset, limit int) (ItemsPage, error) {
 	if sort != SortAsc && sort != SortDesc {
 		sort = SortDesc
@@ -48,7 +46,6 @@ func (c *Client) List(ctx context.Context, spec QuerySpec, sort string, offset, 
 	return c.LegacyItems(ctx, spec, offset, limit)
 }
 
-// Query executes POST /api/v1/query.
 func (c *Client) Query(ctx context.Context, queryString, sort string, offset, limit int) (ItemsPage, error) {
 	if limit > MaxQueryPage {
 		limit = MaxQueryPage
@@ -70,7 +67,6 @@ func (c *Client) Query(ctx context.Context, queryString, sort string, offset, li
 	return page, nil
 }
 
-// LegacyItems executes GET /api/v1/items with the filters it understands.
 func (c *Client) LegacyItems(ctx context.Context, spec QuerySpec, offset, limit int) (ItemsPage, error) {
 	if limit > MaxLegacyPage {
 		limit = MaxLegacyPage
@@ -101,7 +97,6 @@ func normalizePage(page *ItemsPage, offset, limit int) {
 	}
 }
 
-// Stats returns sidebar aggregates from the peer.
 func (c *Client) Stats(ctx context.Context) (Stats, error) {
 	var out Stats
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/stats", nil, nil, &out)
@@ -111,7 +106,6 @@ func (c *Client) Stats(ctx context.Context) (Stats, error) {
 	return out, err
 }
 
-// Collection returns one page of a virtual collection (trash, untagged, uncategorized).
 func (c *Client) Collection(ctx context.Context, name string, offset, limit int) (ItemsPage, error) {
 	if limit > MaxQueryPage {
 		limit = MaxQueryPage
@@ -131,21 +125,18 @@ func (c *Client) Collection(ctx context.Context, name string, offset, limit int)
 	return page, err
 }
 
-// EmptyTrash permanently deletes every item in the peer's trash.
 func (c *Client) EmptyTrash(ctx context.Context) error {
 	params := url.Values{}
 	params.Set("name", CollectionTrash)
 	return c.doJSON(ctx, http.MethodDelete, "/api/v1/items/collection", params, nil, nil)
 }
 
-// Item returns full metadata for one item.
 func (c *Client) Item(ctx context.Context, id string) (ItemDetail, error) {
 	var out ItemDetail
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/items/"+url.PathEscape(id), nil, nil, &out)
 	return out, err
 }
 
-// Delete moves an item to the peer's trash.
 func (c *Client) Delete(ctx context.Context, id string) error {
 	err := c.doJSON(ctx, http.MethodDelete, "/api/v1/items/"+url.PathEscape(id), nil, nil, nil)
 	if api, ok := err.(*APIError); ok {
@@ -161,22 +152,18 @@ func (c *Client) Delete(ctx context.Context, id string) error {
 	return err
 }
 
-// Restore brings an item back from the peer's trash.
 func (c *Client) Restore(ctx context.Context, id string) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/items/"+url.PathEscape(id)+"/restore", nil, struct{}{}, nil)
 }
 
-// AddTag adds one tag to an item.
 func (c *Client) AddTag(ctx context.Context, id, tag string) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/items/"+url.PathEscape(id)+"/tags", nil, map[string]string{"tag": tag}, nil)
 }
 
-// AddFolder assigns an item to a folder.
 func (c *Client) AddFolder(ctx context.Context, id, folderID string) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/items/"+url.PathEscape(id)+"/folders", nil, map[string]string{"folderId": folderID}, nil)
 }
 
-// Tags returns the peer's tag taxonomy.
 func (c *Client) Tags(ctx context.Context) ([]Tag, error) {
 	var out []Tag
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/tags", nil, nil, &out)
@@ -186,7 +173,6 @@ func (c *Client) Tags(ctx context.Context) ([]Tag, error) {
 	return out, err
 }
 
-// Folders returns the peer's folder tree.
 func (c *Client) Folders(ctx context.Context) ([]Folder, error) {
 	var out []Folder
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/folders", nil, nil, &out)
@@ -196,7 +182,6 @@ func (c *Client) Folders(ctx context.Context) ([]Folder, error) {
 	return out, err
 }
 
-// Colors returns the peer's aggregated dominant colors.
 func (c *Client) Colors(ctx context.Context) ([]string, error) {
 	var out []string
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/colors", nil, nil, &out)
@@ -206,7 +191,6 @@ func (c *Client) Colors(ctx context.Context) ([]string, error) {
 	return out, err
 }
 
-// Libraries lists the peer's libraries and which is active.
 func (c *Client) Libraries(ctx context.Context) ([]Library, error) {
 	var out LibrariesResponse
 	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/libraries", nil, nil, &out); err != nil {
@@ -218,12 +202,10 @@ func (c *Client) Libraries(ctx context.Context) ([]Library, error) {
 	return out.Libraries, nil
 }
 
-// SwitchLibrary changes the peer's active library.
 func (c *Client) SwitchLibrary(ctx context.Context, req SwitchLibraryRequest) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/libraries/switch", nil, req, nil)
 }
 
-// MediaURL resolves a relative media path against the origin and appends the token.
 func (c *Client) MediaURL(path string) string {
 	if path == "" {
 		return ""
@@ -243,17 +225,14 @@ func (c *Client) MediaURL(path string) string {
 	return u.String()
 }
 
-// ThumbURL returns the authenticated thumbnail URL for an item.
 func (c *Client) ThumbURL(id string) string {
 	return c.MediaURL("/api/v1/thumbs/" + url.PathEscape(id))
 }
 
-// OriginalURL returns the authenticated original file URL for an item.
 func (c *Client) OriginalURL(id string) string {
 	return c.MediaURL("/api/v1/originals/" + url.PathEscape(id))
 }
 
-// OpenOriginal opens a streaming response for an item's original file.
 func (c *Client) OpenOriginal(ctx context.Context, id string) (*http.Response, error) {
 	req, err := c.newRequest(ctx, http.MethodGet, "/api/v1/originals/"+url.PathEscape(id), nil, nil)
 	if err != nil {
@@ -270,7 +249,6 @@ func (c *Client) OpenOriginal(ctx context.Context, id string) (*http.Response, e
 	return resp, nil
 }
 
-// Download copies an original file to dest atomically via a .part file.
 func (c *Client) Download(ctx context.Context, id, dest string, progress func(loaded, total int64)) (int64, error) {
 	resp, err := c.OpenOriginal(ctx, id)
 	if err != nil {
@@ -327,12 +305,10 @@ func (p *progressReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// Upload streams one file as multipart field "file" to /api/v1/upload.
 func (c *Client) Upload(ctx context.Context, filename string, r io.Reader, size int64) (UploadResult, error) {
 	return c.UploadToFolder(ctx, filename, r, size, "")
 }
 
-// UploadToFolder streams one file to /api/v1/upload, optionally assigning it to folderID.
 func (c *Client) UploadToFolder(ctx context.Context, filename string, r io.Reader, size int64, folderID string) (UploadResult, error) {
 	var out UploadResult
 	if size > 500<<20 {
@@ -385,12 +361,10 @@ func (c *Client) UploadToFolder(ctx context.Context, filename string, r io.Reade
 	return out, nil
 }
 
-// UploadFile opens path and uploads it.
 func (c *Client) UploadFile(ctx context.Context, path string) (UploadResult, error) {
 	return c.UploadFileToFolder(ctx, path, "")
 }
 
-// UploadFileToFolder opens path and uploads it, optionally assigning it to folderID.
 func (c *Client) UploadFileToFolder(ctx context.Context, path, folderID string) (UploadResult, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -404,7 +378,6 @@ func (c *Client) UploadFileToFolder(ctx context.Context, path, folderID string) 
 	return c.UploadToFolder(ctx, info.Name(), f, info.Size(), folderID)
 }
 
-// ShareText sends shared text or URLs to a peer.
 func (c *Client) ShareText(ctx context.Context, text, subject, folderID string) (UploadResult, error) {
 	var out UploadResult
 	body := map[string]string{"text": text}
@@ -418,20 +391,17 @@ func (c *Client) ShareText(ctx context.Context, text, subject, folderID string) 
 	return out, err
 }
 
-// BatchItemError describes one item failure in a batch operation.
 type BatchItemError struct {
 	ID  string
 	Err error
 }
 
-// BatchResult summarizes per-item batch execution.
 type BatchResult struct {
 	Total     int
 	Succeeded int
 	Failures  []BatchItemError
 }
 
-// Summary formats a brief outcome summary.
 func (r BatchResult) Summary(action string) string {
 	if len(r.Failures) == 0 {
 		return fmt.Sprintf("Succeeded %d (%s)", r.Succeeded, action)

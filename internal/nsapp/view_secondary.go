@@ -15,8 +15,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// SetupView renders the first-run / no-library welcome screen allowing creation
-// or opening of a Bowerbird library.
 func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
@@ -113,8 +111,6 @@ func updateSettingsPrefs(host *Host, ws *Workspace, fn func(*Prefs)) {
 	}
 }
 
-// SettingsView builds the multi-category Settings window using ui.Settings and
-// includes an interactive keyboard shortcut recorder dialog.
 func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		bindHostTheme(cx, host)
@@ -122,6 +118,39 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		svc := host.svc
 		categorySig := nsgocore.NewSignal(cx, "appearance")
 		querySig := nsgocore.NewSignal(cx, "")
+		sidebarOpenSig := nsgocore.NewSignal(cx, true)
+		historySig := nsgocore.NewSignalFunc(cx, []string{"appearance"}, nil)
+		historyIdxSig := nsgocore.NewSignal(cx, 0)
+
+		selectCategory := func(id string) {
+			cur := categorySig.Get()
+			if cur == id {
+				return
+			}
+			hist := historySig.Get()
+			idx := historyIdxSig.Get()
+			if idx < len(hist)-1 {
+				hist = append([]string(nil), hist[:idx+1]...)
+			} else {
+				hist = append([]string(nil), hist...)
+			}
+			hist = append(hist, id)
+			historySig.Set(hist)
+			historyIdxSig.Set(len(hist) - 1)
+			categorySig.Set(id)
+		}
+		canGoBack := func() bool { return historyIdxSig.Get() > 0 }
+		canGoForward := func() bool { return historyIdxSig.Get() < len(historySig.Get())-1 }
+		goHistory := func(delta int) {
+			hist := historySig.Get()
+			next := historyIdxSig.Get() + delta
+			if next < 0 || next >= len(hist) {
+				return
+			}
+			historyIdxSig.Set(next)
+			categorySig.Set(hist[next])
+			querySig.Set("")
+		}
 
 		themeModeSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetTheme(), core.ThemeSystem))
 		langSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetLanguage(), "system"))
@@ -146,6 +175,28 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		draftAccel := nsgocore.NewSignal(cx, "")
 		conflictID := nsgocore.NewSignal(cx, "")
 		captureRef := &nsgocore.Ref{}
+		themeState := newThemeSettingsState(cx, host)
+		mcpState := newMCPSettingsState(cx, svc)
+		settingsToaster := ui.NewToaster(cx)
+		pluginUI := newPluginUIState(cx)
+		pluginUI.toaster = settingsToaster
+
+		cx.Effect(func() {
+			cat := categorySig.Get()
+			if cat != "themes" && themeState.editingPage.Get() {
+				themeState.activePicker.Set("")
+				themeState.editingPage.Set(false)
+			}
+			if cat != "mcp" && mcpState.selectedAgent.Get() != "" {
+				mcpState.selectedAgent.Set("")
+			}
+			if cat != "plugins" && selectedPluginID.Get() != "" {
+				selectedPluginID.Set("")
+			}
+			if cat != "plugins" && pluginUI.openMenuID.Get() != "" {
+				pluginUI.openMenuID.Set("")
+			}
+		})
 
 		cx.Effect(func() {
 			if editShortcutID.Get() != "" {
@@ -168,19 +219,14 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		})
 		cx.Cleanup(unsub)
 
-		lightOpts := themeOptions(host.themes.OptionsFor(sharedtheme.Light))
-		darkOpts := themeOptions(host.themes.OptionsFor(sharedtheme.Dark))
-
 		return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-			colors := ui.ColorsOf(cx)
-
 			shortcutGroups := buildShortcutSettingsGroups(tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID)
 
 			appearanceItems := []ui.SettingsItem{
 				{
 					ID:    "theme-mode",
 					Title: tr.T("settings.appearance.themeTitle"),
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-theme-mode",
 						Value:  themeModeSig.Get,
 						Options: []ui.Option[string]{
@@ -195,69 +241,21 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					}),
 				},
 				{
-					ID:    "light-theme",
-					Title: tr.T("settings.themes.light"),
-					Control: appui.Select(appui.SelectSpec[string]{
-						TestID:  "settings-light-theme",
-						Options: lightOpts,
-						Value:   func() string { return host.prefs.Get().LightTheme },
-						OnChange: func(v string) {
-							updateSettingsPrefs(host, ws, func(p *Prefs) { p.LightTheme = v })
-						},
-					}),
-				},
-				{
-					ID:    "dark-theme",
-					Title: tr.T("settings.themes.dark"),
-					Control: appui.Select(appui.SelectSpec[string]{
-						TestID:  "settings-dark-theme",
-						Options: darkOpts,
-						Value:   func() string { return host.prefs.Get().DarkTheme },
-						OnChange: func(v string) {
-							updateSettingsPrefs(host, ws, func(p *Prefs) { p.DarkTheme = v })
-						},
-					}),
-				},
-				{
-					ID:    "system-accent",
-					Title: tr.T("settings.themes.systemAccent"),
-					Control: appui.Switch("settings-system-accent", func() bool { return host.prefs.Get().SystemAccent }, func(v bool) {
-						updateSettingsPrefs(host, ws, func(p *Prefs) { p.SystemAccent = v })
-					}),
-				},
-				{
-					ID:    "vibrancy",
-					Title: tr.T("settings.vibrancy.enable"),
-					Control: appui.Switch("settings-vibrancy", vibrancySig.Get, func(v bool) {
+					ID:          "vibrancy",
+					Title:       tr.T("settings.vibrancy.enable"),
+					Description: tr.T("settings.vibrancy.enableDescription"),
+					Control: appSwitch(cx, host, ws, "settings-vibrancy", vibrancySig.Get, func(v bool) {
 						vibrancySig.Set(v)
 						_ = svc.SetVibrancyEnabled(v)
 					}),
 				},
 			}
-			if appui.IsMacOS(cx) {
-				appearanceItems = append(appearanceItems, ui.SettingsItem{
-					ID:          "liquid-glass",
-					Title:       tr.T("settings.liquidGlass.enable"),
-					Description: tr.T("settings.liquidGlass.description"),
-					Keywords:    []string{"liquid", "glass", "macos", "tahoe", "26", "液态玻璃"},
-					Control: appui.Switch("settings-liquid-glass", func() bool { return host.prefs.Get().LiquidGlass }, func(v bool) {
-						updateSettingsPrefs(host, ws, func(p *Prefs) { p.LiquidGlass = v })
-					}),
-				})
-			}
 			appearanceItems = append(appearanceItems,
-				ui.SettingsItem{
-					ID:    "inset-ui",
-					Title: tr.T("settings.experimental.insetUI"),
-					Control: appui.Switch("settings-inset-ui", func() bool { return host.prefs.Get().ExperimentalInsetUI }, func(v bool) {
-						updateSettingsPrefs(host, ws, func(p *Prefs) { p.ExperimentalInsetUI = v })
-					}),
-				},
 				ui.SettingsItem{
 					ID:          "variant-display",
 					Title:       tr.T("settings.appearance.variantDisplay"),
 					Description: tr.T("settings.appearance.variantDisplayDescription"),
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-variant-display",
 						Value:  func() string { return host.prefs.Get().VariantDisplayMode },
 						Options: []ui.Option[string]{
@@ -270,11 +268,28 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					}),
 				},
 				ui.SettingsItem{
+					ID:          "variant-style",
+					Title:       tr.T("settings.appearance.variantStyle"),
+					Description: tr.T("settings.appearance.variantStyleDescription"),
+					Keywords:    []string{"page group", "variant", "collage", "stack", "cover", "animation", "页面组", "样式", "拼图", "叠放", "封面", "动画"},
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+						TestID: "settings-variant-style",
+						Value:  func() string { return host.prefs.Get().VariantStyleMode },
+						Options: []ui.Option[string]{
+							{Value: VariantStyleCover, Label: tr.T("settings.appearance.variantStyleCover")},
+							{Value: VariantStyleCollage, Label: tr.T("settings.appearance.variantStyleCollage")},
+						},
+						OnChange: func(v string) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.VariantStyleMode = v })
+						},
+					}),
+				},
+				ui.SettingsItem{
 					ID:          "folder-display",
 					Title:       tr.T("settings.appearance.folderDisplay"),
 					Description: tr.T("settings.appearance.folderDisplayDescription"),
 					Keywords:    []string{"folder", "subfolder", "canvas", "scroll", "strip", "文件夹", "子文件夹", "画布", "滚动"},
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-folder-display",
 						Value:  func() string { return host.prefs.Get().FolderDisplayMode },
 						Options: []ui.Option[string]{
@@ -292,7 +307,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					Title:       tr.T("settings.appearance.folderStyle"),
 					Description: tr.T("settings.appearance.folderStyleDescription"),
 					Keywords:    []string{"folder", "style", "simple", "refined", "animation", "preview", "文件夹", "样式", "简约", "精致", "动画"},
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-folder-style",
 						Value:  func() string { return host.prefs.Get().FolderStyleMode },
 						Options: []ui.Option[string]{
@@ -305,9 +320,44 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					}),
 				},
 				ui.SettingsItem{
+					ID:          "ui-style",
+					Title:       tr.T("settings.appearance.uiStyle"),
+					Description: tr.T("settings.appearance.uiStyleDescription"),
+					Keywords:    []string{"ui", "style", "native", "default", "context", "menu", "风格", "样式", "原生", "默认", "控件"},
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+						TestID: "settings-ui-style",
+						Value:  func() string { return host.prefs.Get().UIStyleMode },
+						Options: []ui.Option[string]{
+							{Value: UIStyleDefault, Label: tr.T("settings.appearance.uiStyleDefault")},
+							{Value: UIStyleNative, Label: tr.T("settings.appearance.uiStyleNative")},
+						},
+						OnChange: func(v string) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.UIStyleMode = v })
+						},
+					}),
+				},
+				ui.SettingsItem{
+					ID:          "motion-mode",
+					Title:       tr.T("settings.appearance.motion"),
+					Description: tr.T("settings.appearance.motionDescription"),
+					Keywords:    []string{"motion", "animation", "reduce", "effect", "default", "system", "动态", "动画", "减弱", "开启", "默认", "系统"},
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+						TestID: "settings-motion-mode",
+						Value:  func() string { return host.prefs.Get().MotionMode },
+						Options: []ui.Option[string]{
+							{Value: MotionDefault, Label: tr.T("settings.appearance.motionDefault")},
+							{Value: MotionEnabled, Label: tr.T("settings.appearance.motionEnabled")},
+							{Value: MotionReduced, Label: tr.T("settings.appearance.motionReduced")},
+						},
+						OnChange: func(v string) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.MotionMode = v })
+						},
+					}),
+				},
+				ui.SettingsItem{
 					ID:    "language",
 					Title: tr.T("settings.language.title"),
-					Control: appui.Select(appui.SelectSpec[string]{
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 						TestID: "settings-language",
 						Value:  langSig.Get,
 						Options: []ui.Option[string]{
@@ -327,8 +377,22 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "appearance",
 					Title: tr.T("settings.nav.appearance"),
-					Icon:  icons.Palette,
+					Icon:  icons.SlidersHorizontal,
 					Groups: []ui.SettingsGroup{
+						{
+							ID:    "layout",
+							Title: tr.T("settings.shellLayout.title"),
+							Items: []ui.SettingsItem{
+								{
+									ID:          "shell-layout",
+									Title:       tr.T("settings.shellLayout.title"),
+									Description: tr.T("settings.shellLayout.description"),
+									Keywords:    []string{"layout", "inset", "framed", "plain", "corner", "radius", "pond", "布局", "内嵌", "圆角", "外框", "平铺"},
+									Stacked:     true,
+									Content:     renderShellLayoutPicker(cx, host, ws, tr),
+								},
+							},
+						},
 						{
 							ID:    "theme",
 							Title: tr.T("settings.appearance.title"),
@@ -336,6 +400,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						},
 					},
 				},
+				buildThemesSettingsCategory(cx, host, ws, tr, themeState),
 				{
 					ID:    "general",
 					Title: tr.T("settings.nav.general"),
@@ -346,9 +411,10 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 							Title: tr.T("settings.general"),
 							Items: []ui.SettingsItem{
 								{
-									ID:    "import-mode",
-									Title: tr.T("settings.importMode.title"),
-									Control: appui.Select(appui.SelectSpec[string]{
+									ID:          "import-mode",
+									Title:       tr.T("settings.importMode.title"),
+									Description: tr.T("settings.importMode.description"),
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 										TestID: "settings-import-mode",
 										Value:  importModeSig.Get,
 										Options: []ui.Option[string]{
@@ -364,28 +430,30 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 								{
 									ID:    "show-names",
 									Title: tr.T("contextMenu.showName"),
-									Control: appui.Switch("settings-show-names", func() bool { return host.prefs.Get().ShowNames }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-show-names", func() bool { return host.prefs.Get().ShowNames }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.ShowNames = v })
 									}),
 								},
 								{
 									ID:    "include-subfolders",
 									Title: tr.T("workspace.includeSubfolders"),
-									Control: appui.Switch("settings-include-subfolders", func() bool { return host.prefs.Get().IncludeSubs }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-include-subfolders", func() bool { return host.prefs.Get().IncludeSubs }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.IncludeSubs = v })
 									}),
 								},
 								{
-									ID:    "record-import-url",
-									Title: tr.T("settings.recordURL.title"),
-									Control: appui.Switch("settings-record-url", func() bool { return host.prefs.Get().RecordImportURL }, func(v bool) {
+									ID:          "record-import-url",
+									Title:       tr.T("settings.recordURL.title"),
+									Description: tr.T("settings.recordURL.description"),
+									Control: appSwitch(cx, host, ws, "settings-record-url", func() bool { return host.prefs.Get().RecordImportURL }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.RecordImportURL = v })
 									}),
 								},
 								{
-									ID:    "lightweight-mode",
-									Title: tr.T("settings.lightweight.enable"),
-									Control: appui.Switch("settings-lightweight-mode", lightweightSig.Get, func(v bool) {
+									ID:          "lightweight-mode",
+									Title:       tr.T("settings.lightweight.enable"),
+									Description: tr.T("settings.lightweight.description"),
+									Control: appSwitch(cx, host, ws, "settings-lightweight-mode", lightweightSig.Get, func(v bool) {
 										lightweightSig.Set(v)
 										_ = svc.SetLightweightModeEnabled(v)
 									}),
@@ -408,7 +476,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Title:       tr.T("settings.perfProfile.title"),
 									Description: tr.T("settings.perfProfile.description"),
 									Keywords:    []string{"performance", "memory", "cache", "preset", "性能", "内存", "缓存"},
-									Control: appui.Select(appui.SelectSpec[string]{
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 										TestID: "settings-perf-profile",
 										Value:  func() string { return detectPerfProfile(host.prefs.Get()) },
 										Options: []ui.Option[string]{
@@ -430,7 +498,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Title:       tr.T("settings.perfTransitions.title"),
 									Description: tr.T("settings.perfTransitions.description"),
 									Keywords:    []string{"animation", "transition", "smooth", "动画", "过渡"},
-									Control: appui.Switch("settings-perf-transitions", func() bool { return host.prefs.Get().EnableTransitions }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-perf-transitions", func() bool { return host.prefs.Get().EnableTransitions }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.EnableTransitions = v
 											p.PerfProfile = detectPerfProfile(*p)
@@ -447,7 +515,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-release-pixels",
 									Title:       tr.T("settings.perfReleasePixels.title"),
 									Description: tr.T("settings.perfReleasePixels.description"),
-									Control: appui.Switch("settings-perf-release-pixels", func() bool { return host.prefs.Get().PerfReleasePixels }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-perf-release-pixels", func() bool { return host.prefs.Get().PerfReleasePixels }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.PerfReleasePixels = v
 											p.PerfProfile = detectPerfProfile(*p)
@@ -458,7 +526,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-idle-cache-trim",
 									Title:       tr.T("settings.perfIdleCacheTrim.title"),
 									Description: tr.T("settings.perfIdleCacheTrim.description"),
-									Control: appui.Switch("settings-perf-idle-cache-trim", func() bool { return host.prefs.Get().PerfIdleCacheTrim }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-perf-idle-cache-trim", func() bool { return host.prefs.Get().PerfIdleCacheTrim }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.PerfIdleCacheTrim = v
 											p.PerfProfile = detectPerfProfile(*p)
@@ -469,7 +537,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-idle-thumb-keep",
 									Title:       tr.T("settings.perfIdleThumbKeep.title"),
 									Description: tr.T("settings.perfIdleThumbKeep.description"),
-									Control: appui.Select(appui.SelectSpec[int]{
+									Control: appui.StyledSelect(cx, appui.SelectSpec[int]{
 										TestID: "settings-perf-idle-thumb-keep",
 										Value:  func() int { return host.prefs.Get().PerfIdleThumbKeep },
 										Options: []ui.Option[int]{
@@ -490,7 +558,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-thumb-cache-mb",
 									Title:       tr.T("settings.perfThumbCacheLimit.title"),
 									Description: tr.T("settings.perfThumbCacheLimit.description"),
-									Control: appui.Select(appui.SelectSpec[int]{
+									Control: appui.StyledSelect(cx, appui.SelectSpec[int]{
 										TestID: "settings-perf-thumb-cache-mb",
 										Value:  func() int { return host.prefs.Get().PerfThumbCacheMB },
 										Options: []ui.Option[int]{
@@ -511,7 +579,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-memory-reclaim",
 									Title:       tr.T("settings.perfMemoryReclaim.title"),
 									Description: tr.T("settings.perfMemoryReclaim.description"),
-									Control: appui.Switch("settings-perf-memory-reclaim", func() bool { return host.prefs.Get().PerfMemoryReclaim }, func(v bool) {
+									Control: appSwitch(cx, host, ws, "settings-perf-memory-reclaim", func() bool { return host.prefs.Get().PerfMemoryReclaim }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) {
 											p.PerfMemoryReclaim = v
 											p.PerfProfile = detectPerfProfile(*p)
@@ -522,7 +590,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									ID:          "perf-memory-limit-mb",
 									Title:       tr.T("settings.perfMemoryLimit.title"),
 									Description: tr.T("settings.perfMemoryLimit.description"),
-									Control: appui.Select(appui.SelectSpec[int]{
+									Control: appui.StyledSelect(cx, appui.SelectSpec[int]{
 										TestID: "settings-perf-memory-limit-mb",
 										Value:  func() int { return host.prefs.Get().PerfMemoryLimitMB },
 										Options: []ui.Option[int]{
@@ -556,28 +624,16 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					Icon:  icons.Sparkles,
 					Groups: []ui.SettingsGroup{
 						{
-							ID:    "plugin-list",
-							Title: tr.T("settings.plugins.title"),
-							Actions: []nsgocore.Node{
-								appui.SmallButton(ui.ButtonOutline, "settings-open-plugins", tr.T("settings.plugins.openFolder"), icons.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
-								appui.SmallButton(ui.ButtonGhost, "settings-rescan-plugins", tr.T("settings.plugins.refresh"), icons.RefreshCw, func() {
-									if list, err := svc.ScanLocalPlugins(); err == nil {
-										pluginsSig.Set(list)
-									}
-									if host != nil {
-										host.SyncPlugins()
-									}
-									pluginStateTick.Set(pluginStateTick.Get() + 1)
-								}),
-							},
+							ID: "plugin-list",
 							Items: []ui.SettingsItem{
 								{
 									ID:          "plugins-installed",
 									Title:       tr.T("settings.plugins.title"),
 									Description: tr.T("settings.plugins.description"),
+									Keywords:    []string{"plugin", "plugins", "extension", "install", "插件", "安装", "自定义", "刷新"},
 									Stacked:     true,
 									Content: nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-										return renderPluginsSection(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, dropStatus, pluginStateTick)
+										return renderPluginsSectionWithState(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, dropStatus, pluginStateTick, pluginUI, false)
 									}),
 								},
 							},
@@ -585,6 +641,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					},
 				},
 				renderMobileSettingsCategory(cx, host, ws, tr),
+				renderMCPSettingsCategory(cx, host, ws, tr, mcpState),
 				{
 					ID:    "data",
 					Title: tr.T("settings.nav.data"),
@@ -595,14 +652,28 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 							Title: tr.T("settings.data.title"),
 							Items: []ui.SettingsItem{
 								{
-									ID:      "open-user-data",
-									Title:   tr.T("settings.data.appDataFolderTitle"),
-									Control: appui.OutlineButton("settings-open-userdata", tr.T("settings.data.openAppDataFolder"), icons.FolderOpen, func() { _ = svc.OpenUserDataFolder() }),
+									ID:       "open-user-data",
+									Title:    tr.T("settings.data.appDataFolderTitle"),
+									Keywords: []string{"data", "storage", "folder", "app", "数据", "目录"},
+									Content: settingsActionRow(
+										cx,
+										tr.T("settings.data.appDataFolderTitle"),
+										tr.T("settings.data.appDataFolderDesc"),
+										svc.GetUserDataDir(),
+										appui.OutlineButton("settings-open-userdata", tr.T("settings.data.openAppDataFolder"), icons.FolderOpen, func() { _ = svc.OpenUserDataFolder() }),
+									),
 								},
 								{
-									ID:      "open-plugins-data",
-									Title:   tr.T("settings.data.pluginsFolderTitle"),
-									Control: appui.OutlineButton("settings-open-plugins-data", tr.T("settings.data.openPluginsFolder"), icons.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
+									ID:       "open-plugins-data",
+									Title:    tr.T("settings.data.pluginsFolderTitle"),
+									Keywords: []string{"plugins", "folder", "storage", "插件", "目录"},
+									Content: settingsActionRow(
+										cx,
+										tr.T("settings.data.pluginsFolderTitle"),
+										tr.T("settings.data.pluginsFolderDesc"),
+										svc.GetPluginsDir(),
+										appui.OutlineButton("settings-open-plugins-data", tr.T("settings.data.openPluginsFolder"), icons.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
+									),
 								},
 								{
 									ID:      "open-logs-window",
@@ -617,30 +688,91 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 
 			recorderDialog := renderShortcutRecorderDialog(cx, host, ws, tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID, captureRef)
 			uninstallDialog := renderPluginUninstallDialog(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, pluginStateTick)
-			narrowSettings, hideSettingsHeading := layoutFor(host).SettingsOptions(host)
+			customPluginDialog := renderCustomPluginDialog(cx, host, svc, tr, pluginUI, pluginsSig, dropStatus, pluginStateTick)
+			mcpTrashConfirmDialog := renderMCPTrashConfirmDialog(cx, host, tr, svc, mcpState)
+			mcpPortConflictDialog := renderMCPPortConflictDialog(cx, host, ws, tr, svc, mcpState)
 
-			return nsgocore.View{
-				TestID:    "settings-view",
-				Style:     ui.FillRest,
-				StyleFunc: ui.Filled(colors.Background),
-				Children: []nsgocore.Node{
-					ui.Settings{
-						TestID:            "settings-surface",
-						Title:             tr.T("settings.title"),
-						SearchLabel:       tr.T("common.search"),
-						SearchPlaceholder: tr.T("settings.search"),
-						ResultsTitle:      tr.T("common.search"),
-						EmptyText:         tr.T("contextMenu.noResults"),
-						Categories:        categories,
-						Category:          categorySig,
-						Query:             querySig,
-						Narrow:            narrowSettings,
-						HideHeading:       hideSettingsHeading,
+			var subpage *settingsSubpage
+			if categorySig.Get() == "themes" && themeState.editingPage.Get() {
+				subpage = &settingsSubpage{
+					ParentTitle: tr.T("settings.nav.themes"),
+					Title:       tr.T("settings.themes.editTheme"),
+					BackTestID:  "settings-theme-editor-back",
+					BackLabel:   tr.T("common.back"),
+					OnBack: func() {
+						themeState.activePicker.Set("")
+						themeState.editingPage.Set(false)
 					},
-					recorderDialog,
-					uninstallDialog,
-				},
+				}
+			} else if categorySig.Get() == "mcp" && mcpState.selectedAgent.Get() != "" {
+				subpage = &settingsSubpage{
+					ParentTitle: tr.T("settings.nav.mcp"),
+					Title:       mcpState.activeAgentTitle(tr),
+					BackTestID:  "settings-mcp-agent-back",
+					BackLabel:   tr.T("common.back"),
+					OnBack: func() {
+						mcpState.selectedAgent.Set("")
+					},
+				}
+			} else if categorySig.Get() == "plugins" && selectedPluginID.Get() != "" {
+				title := selectedPluginID.Get()
+				for _, pl := range pluginsSig.Get() {
+					if pl.ID == title && pl.Name != "" {
+						title = pl.Name
+						break
+					}
+				}
+				subpage = &settingsSubpage{
+					ParentTitle: tr.T("settings.nav.plugins"),
+					Title:       title,
+					BackTestID:  "plugin-detail-back",
+					BackLabel:   tr.T("settings.plugins.backToList"),
+					OnBack: func() {
+						selectedPluginID.Set("")
+					},
+				}
 			}
+
+			var headerTrailing nsgocore.Node
+			if categorySig.Get() == "mcp" && strings.TrimSpace(querySig.Get()) == "" && mcpState.selectedAgent.Get() == "" && svc != nil {
+				headerTrailing = nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+					_ = mcpState.revSig.Get()
+					st := svc.GetMCPStatus()
+					if !st.Enabled {
+						return settingsStatusPill(cx, tr.T("settings.mcp.statusStopped"), false)
+					}
+					if !st.Running {
+						conflictPort := st.Port
+						return settingsDangerActionPill(cx, "settings-mcp-port-conflict-pill", tr.Tf("settings.mcp.statusPortConflict", map[string]any{"port": conflictPort}), func() {
+							mcpState.openPortConflict(svc, conflictPort)
+						})
+					}
+					return settingsStatusPill(cx, tr.Tf("settings.mcp.statusRunning", map[string]any{"port": st.Port}), true)
+				})
+			}
+
+			return layoutFor(host).RenderSettingsView(cx, host, ws, tr, settingsShellParams{
+				Categories:     categories,
+				Category:       categorySig,
+				Query:          querySig,
+				SidebarOpen:    sidebarOpenSig,
+				Subpage:        subpage,
+				HeaderTrailing: headerTrailing,
+				CanGoBack:      canGoBack,
+				CanGoForward:   canGoForward,
+				OnGoBack:       func() { goHistory(-1) },
+				OnGoForward:    func() { goHistory(1) },
+				OnSelectNav:    selectCategory,
+				MCPRunning: func() bool {
+					_ = mcpState.revSig.Get()
+					if svc == nil {
+						return false
+					}
+					st := svc.GetMCPStatus()
+					return st.Enabled && st.Running
+				},
+				Dialogs: []nsgocore.Node{recorderDialog, uninstallDialog, customPluginDialog, mcpTrashConfirmDialog, mcpPortConflictDialog, ui.Toasts{Toaster: settingsToaster, Placement: ui.ToastBottomEnd}},
+			})
 		})
 	}
 }
@@ -784,9 +916,11 @@ func buildShortcutSettingsGroups(
 					disp = tr.T("settings.shortcuts.unset")
 				}
 				if d.Fixed {
-					return appui.Badge(disp, ui.BadgeNeutral)
+					return settingsKeycapBadge(cx, disp)
 				}
-				return appui.SmallButton(ui.ButtonOutline, "shortcut-edit-"+d.ID, disp, nil, func() {
+				return settingsKeycapButton(cx, "shortcut-edit-"+d.ID, disp, func() bool {
+					return editID.Get() == d.ID
+				}, func() {
 					curAccel := shortcutsSig.Get().Accelerator(d.ID)
 					draftAccel.Set(curAccel)
 					conflictID.Set("")
@@ -836,7 +970,6 @@ func shortcutLabel(tr *i18n.Bundle, id string) string {
 	return id
 }
 
-// LogsView displays a live-updating, searchable, virtualized diagnostic log list.
 func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		bindHostTheme(cx, host)
@@ -901,7 +1034,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 								Width:       260,
 								FlexShrink:  nsgocore.Shrink(1),
 							}),
-							appui.Select(appui.SelectSpec[string]{
+							appui.StyledSelect(cx, appui.SelectSpec[string]{
 								TestID: "logs-level",
 								Value:  levelSig.Get,
 								Options: []ui.Option[string]{
@@ -1002,7 +1135,6 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 	}
 }
 
-// AboutView renders a concise About Bowerbird dialog window.
 func AboutView(host *Host) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		bindHostTheme(cx, host)

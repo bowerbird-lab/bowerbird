@@ -55,52 +55,52 @@ var (
 
 	darwinDragSource objc.ID
 
-	selAlloc                                         objc.SEL
-	selInit                                          objc.SEL
-	selRelease                                       objc.SEL
-	selSharedApplication                             objc.SEL
-	selCurrentEvent                                  objc.SEL
-	selType                                          objc.SEL
-	selWindow                                        objc.SEL
-	selKeyWindow                                     objc.SEL
-	selMainWindow                                    objc.SEL
-	selContentView                                   objc.SEL
-	selIsFlipped                                     objc.SEL
-	selMouseLocationOutsideOfEventStream             objc.SEL
-	selConvertPointFromView                          objc.SEL
-	selWindowNumber                                  objc.SEL
-	selTimestamp                                     objc.SEL
-	selModifierFlags                                 objc.SEL
-	selPressedMouseButtons                           objc.SEL
-	selMouseEventWithType                            objc.SEL
-	selStringWithUTF8String                          objc.SEL
-	selFileURLWithPathIsDirectory                    objc.SEL
-	selArrayWithCapacity                             objc.SEL
-	selAddObject                                     objc.SEL
-	selCount                                         objc.SEL
-	selFirstObject                                   objc.SEL
-	selDataWithBytesLength                           objc.SEL
-	selInitWithData                                  objc.SEL
-	selInitWithContentsOfFile                        objc.SEL
-	selIsValid                                       objc.SEL
-	selRepresentations                               objc.SEL
-	selPixelsWide                                    objc.SEL
-	selPixelsHigh                                    objc.SEL
-	selSetSize                                       objc.SEL
-	selSize                                          objc.SEL
-	selSharedWorkspace                               objc.SEL
-	selIconForFile                                   objc.SEL
-	selInitWithPasteboardWriter                      objc.SEL
-	selSetDraggingFrameContents                      objc.SEL
-	selBeginDraggingSessionWithItemsEventSource      objc.SEL
-	selSetAnimatesToStartingPositionsOnCancelOrFail  objc.SEL
-	selSetDraggingFormation                          objc.SEL
-	selGeneralPasteboard                             objc.SEL
-	selClearContents                                 objc.SEL
-	selWriteObjects                                  objc.SEL
-	selSetPropertyListForType                        objc.SEL
-	selDraggingPasteboard                            objc.SEL
-	selIsMainThread                                  objc.SEL
+	selAlloc                                        objc.SEL
+	selInit                                         objc.SEL
+	selRelease                                      objc.SEL
+	selSharedApplication                            objc.SEL
+	selCurrentEvent                                 objc.SEL
+	selType                                         objc.SEL
+	selWindow                                       objc.SEL
+	selKeyWindow                                    objc.SEL
+	selMainWindow                                   objc.SEL
+	selContentView                                  objc.SEL
+	selIsFlipped                                    objc.SEL
+	selMouseLocationOutsideOfEventStream            objc.SEL
+	selConvertPointFromView                         objc.SEL
+	selWindowNumber                                 objc.SEL
+	selTimestamp                                    objc.SEL
+	selModifierFlags                                objc.SEL
+	selPressedMouseButtons                          objc.SEL
+	selMouseEventWithType                           objc.SEL
+	selStringWithUTF8String                         objc.SEL
+	selFileURLWithPathIsDirectory                   objc.SEL
+	selArrayWithCapacity                            objc.SEL
+	selAddObject                                    objc.SEL
+	selCount                                        objc.SEL
+	selFirstObject                                  objc.SEL
+	selDataWithBytesLength                          objc.SEL
+	selInitWithData                                 objc.SEL
+	selInitWithContentsOfFile                       objc.SEL
+	selIsValid                                      objc.SEL
+	selRepresentations                              objc.SEL
+	selPixelsWide                                   objc.SEL
+	selPixelsHigh                                   objc.SEL
+	selSetSize                                      objc.SEL
+	selSize                                         objc.SEL
+	selSharedWorkspace                              objc.SEL
+	selIconForFile                                  objc.SEL
+	selInitWithPasteboardWriter                     objc.SEL
+	selSetDraggingFrameContents                     objc.SEL
+	selBeginDraggingSessionWithItemsEventSource     objc.SEL
+	selSetAnimatesToStartingPositionsOnCancelOrFail objc.SEL
+	selSetDraggingFormation                         objc.SEL
+	selGeneralPasteboard                            objc.SEL
+	selClearContents                                objc.SEL
+	selWriteObjects                                 objc.SEL
+	selSetPropertyListForType                       objc.SEL
+	selDraggingPasteboard                           objc.SEL
+	selIsMainThread                                 objc.SEL
 )
 
 func initDarwinDrag() error {
@@ -297,8 +297,6 @@ func validateDragPaths(paths []string) []validatedFile {
 	return out
 }
 
-// StartFiles starts a native macOS NSDraggingSession for one or more
-// file paths using purego/objc (no cgo required, compatible with NSGo builds).
 func StartFiles(paths []string, opts Options) error {
 	onEnd := opts.OnEnd
 	previewPNG := opts.PreviewPNG
@@ -503,8 +501,6 @@ func StartFiles(paths []string, opts Options) error {
 	return nil
 }
 
-// CopyFiles writes the given file paths directly to the macOS general
-// pasteboard as native file URLs (and NSImage when a single image is copied).
 func CopyFiles(paths []string) error {
 	if len(paths) == 0 {
 		return errors.New("no files to copy")
@@ -557,10 +553,8 @@ func CopyFiles(paths []string) error {
 	return nil
 }
 
-// InstallHook is a no-op when running without cgo.
 func InstallHook() {}
 
-// AugmentPasteboardForTesting validates file paths when running without cgo.
 func AugmentPasteboardForTesting(paths []string) ([]string, error) {
 	out := make([]string, 0, len(paths))
 	for _, path := range paths {

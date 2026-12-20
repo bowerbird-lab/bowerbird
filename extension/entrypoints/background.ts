@@ -14,7 +14,6 @@ import {
 } from "@/lib/api";
 
 export default defineBackground(() => {
-  // Initialize context menus
   browser.runtime.onInstalled.addListener(() => {
     browser.contextMenus.create({
       id: "bowerbird-save-image",
@@ -41,7 +40,6 @@ export default defineBackground(() => {
     });
   });
 
-  // Handle context menu clicks
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
     const pageUrl = info.pageUrl || tab?.url || "";
     const pageTitle = tab?.title || "";
@@ -95,7 +93,6 @@ export default defineBackground(() => {
       try {
         await browser.tabs.sendMessage(tab.id, { type: "OPEN_BATCH_COLLECTOR" });
       } catch {
-        // Content script might not be injected yet
         if (browser.scripting?.executeScript) {
           await browser.scripting.executeScript({
             target: { tabId: tab.id },
@@ -107,7 +104,6 @@ export default defineBackground(() => {
     }
   });
 
-  // Handle messages from content script
   browser.runtime.onMessage.addListener((message: unknown, sender: unknown, sendResponse: (res: any) => void) => {
     if (!message || typeof message !== "object" || !("type" in message)) return;
     const msg = message as { type: string; [key: string]: any };

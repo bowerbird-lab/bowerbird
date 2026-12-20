@@ -38,7 +38,6 @@ func (h *Host) uiNetworkAllowed(id string, u *url.URL) bool {
 	return false
 }
 
-// UINetworkHandler makes scoped requests only after explicit user consent.
 func (h *Host) UINetworkHandler(id string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

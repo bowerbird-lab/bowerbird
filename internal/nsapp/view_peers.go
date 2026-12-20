@@ -484,7 +484,7 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 						ID:          "mobile-server-enabled",
 						Title:       tr.T("settings.mobile.enabled"),
 						Description: tr.T("settings.mobile.enabledHelp"),
-						Control: appui.Switch("settings-mobile-enabled", func() bool {
+						Control: appSwitch(cx, host, ws, "settings-mobile-enabled", func() bool {
 							_ = state.revSig.Get()
 							if svc == nil {
 								return false
@@ -508,7 +508,7 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 						ID:          "mobile-share-notify",
 						Title:       tr.T("settings.mobile.shareNotify"),
 						Description: tr.T("settings.mobile.shareNotifyHelp"),
-						Control: appui.Switch("settings-mobile-share-notify", func() bool {
+						Control: appSwitch(cx, host, ws, "settings-mobile-share-notify", func() bool {
 							_ = state.revSig.Get()
 							return svc != nil && svc.IsMobileShareNotifyEnabled()
 						}, func(v bool) {
@@ -569,20 +569,54 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 							pairingURL, _ := svc.GetMobilePairingURL()
 							nodes := []nsgocore.Node{
 								nsgocore.View{
-									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
+									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 14},
 									Children: []nsgocore.Node{
-										ui.Text(fmt.Sprintf("%s: %s", tr.T("settings.mobile.pairingCode"), st.PairingCode), 13, ui.Semibold, colors.Text),
-										appui.OutlineButton("peers-regen-code", tr.T("settings.mobile.regenerate"), icons.RefreshCw, func() {
-											_, _ = svc.RegenerateMobilePairingCode()
-											state.bump()
-										}),
+										func() nsgocore.Node {
+											if pairingURL == "" {
+												return nil
+											}
+											if matrix, err := peerserver.QRCodeMatrix(pairingURL); err == nil {
+												return renderQRMatrix(cx, matrix, 3)
+											}
+											return nil
+										}(),
+										nsgocore.View{
+											Style: nsgocore.Style{Gap: 8, AlignItems: nsgocore.AlignStart},
+											Children: []nsgocore.Node{
+												ui.Text(tr.T("settings.mobile.pairingCode"), 11.5, ui.Regular, colors.Muted),
+												nsgocore.View{
+													Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
+													Children: []nsgocore.Node{
+														nsgocore.View{
+															Style: nsgocore.Style{
+																Padding:      nsgocore.Symmetric(4, 10),
+																CornerRadius: 8,
+																BorderWidth:  1,
+															},
+															StyleFunc: func() nsgocore.Style {
+																return nsgocore.Style{
+																	Background:  settingsInnerBg(cx),
+																	BorderColor: settingsBorderColor(cx),
+																}
+															},
+															Children: []nsgocore.Node{
+																nsgocore.Text{
+																	Content:   st.PairingCode,
+																	Style:     nsgocore.Style{FontSize: 17, FontWeight: ui.Bold, FontFamily: ui.Mono, LetterSpacing: 2},
+																	StyleFunc: ui.Colored(colors.Text),
+																},
+															},
+														},
+														appui.OutlineButton("peers-regen-code", tr.T("settings.mobile.regenerate"), icons.RefreshCw, func() {
+															_, _ = svc.RegenerateMobilePairingCode()
+															state.bump()
+														}),
+													},
+												},
+											},
+										},
 									},
 								},
-							}
-							if pairingURL != "" {
-								if matrix, err := peerserver.QRCodeMatrix(pairingURL); err == nil {
-									nodes = append(nodes, renderQRMatrix(cx, matrix, 3))
-								}
 							}
 							return nsgocore.View{Style: nsgocore.Style{Gap: 10}, Children: nodes}
 						}),
@@ -625,17 +659,30 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 										AlignItems:     nsgocore.AlignCenter,
 										JustifyContent: nsgocore.JustifySpaceBetween,
 										Gap:            8,
+										Padding:        nsgocore.Symmetric(9, 12),
+										CornerRadius:   9,
+										BorderWidth:    1,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{
+											Background:  settingsInnerBg(cx),
+											BorderColor: settingsBorderColor(cx),
+										}
 									},
 									Children: []nsgocore.Node{
 										nsgocore.View{
-											Style: nsgocore.Style{FlexGrow: 1},
+											Style: nsgocore.Style{FlexGrow: 1, Gap: 1},
 											Children: []nsgocore.Node{
 												ui.Text(n.Name, 13, ui.Medium, colors.Text),
-												ui.Text(strings.Join(n.IPs, ", "), 11, ui.Regular, colors.Muted),
+												nsgocore.Text{
+													Content:   strings.Join(n.IPs, ", "),
+													Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono},
+													StyleFunc: ui.Colored(colors.Muted),
+												},
 											},
 										},
 										appui.Badge(typeLabel, badgeVariant),
-										appui.Switch("settings-mobile-net-"+n.ID, func() bool { return n.Selected }, func(checked bool) {
+										appSwitch(cx, host, ws, "settings-mobile-net-"+n.ID, func() bool { return n.Selected }, func(checked bool) {
 											next := make([]string, 0, len(st.AvailableNetworks))
 											for _, cand := range st.AvailableNetworks {
 												keep := cand.Selected

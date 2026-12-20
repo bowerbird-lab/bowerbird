@@ -8,14 +8,8 @@ import (
 	"unicode"
 )
 
-// ErrInvalidQuery marks malformed query strings so HTTP handlers can return 400.
 var ErrInvalidQuery = errors.New("invalid query")
 
-// QuerySpec is the parsed form of a mobile query string.
-//
-// Text preserves the desktop search behaviour: the remaining free text is a
-// single case-insensitive substring matched against name, tags, extension,
-// hex, note and prompt by LibraryManager.GetItems.
 type QuerySpec struct {
 	Text          string
 	Types         []string
@@ -36,9 +30,6 @@ type queryToken struct {
 	quoted bool
 }
 
-// ParseQuery parses the query grammar documented in reports/通用查询API方案.md.
-// Unknown key:value tokens are kept as free text for forward compatibility;
-// malformed values for known filters are rejected.
 func ParseQuery(raw string) (QuerySpec, error) {
 	tokens, err := splitQueryTokens(raw)
 	if err != nil {
@@ -142,8 +133,6 @@ func invalidQuery(message string) error {
 	return fmt.Errorf("%w: %s", ErrInvalidQuery, message)
 }
 
-// splitQueryTokens splits on whitespace while honouring double quotes and
-// backslash escapes. An unterminated quote is a malformed query.
 func splitQueryTokens(raw string) ([]queryToken, error) {
 	var tokens []queryToken
 	var current strings.Builder
@@ -198,8 +187,6 @@ func splitQueryTokens(raw string) ([]queryToken, error) {
 			continue
 		}
 		if !inQuote && closedAtEnd {
-			// A quote in the middle of a token (e.g. tag:"a b") does not make
-			// the whole token a quoted free-text token.
 			closedAtEnd = false
 		}
 		current.WriteRune(r)
@@ -212,8 +199,6 @@ func splitQueryTokens(raw string) ([]queryToken, error) {
 	return tokens, nil
 }
 
-// QueryPage is one page of a desktop query, including the full filtered total
-// and byte size so the UI can render counts without loading the whole library.
 type QueryPage struct {
 	Items     []Item `json:"items"`
 	Total     int    `json:"total"`
@@ -222,9 +207,6 @@ type QueryPage struct {
 	Limit     int    `json:"limit"`
 }
 
-// WorkspaceStats carries the library-wide numbers the desktop sidebar and
-// filter bar display. TopColors samples the first 1,000 items in sort order,
-// matching the previous frontend calculation.
 type WorkspaceStats struct {
 	Total              int      `json:"total"`
 	UntaggedCount      int      `json:"untaggedCount"`
@@ -233,15 +215,12 @@ type WorkspaceStats struct {
 	TopColors          []string `json:"topColors"`
 }
 
-// FolderPreview is the first few items and the total for one folder scope.
 type FolderPreview struct {
 	Total     int    `json:"total"`
 	TotalSize int64  `json:"totalSize"`
 	Items     []Item `json:"items"`
 }
 
-// QueryItems filters and paginates the active library using the shared query
-// engine. It returns the filtered total alongside the requested page.
 func (m *LibraryManager) QueryItems(spec QuerySpec, sortOrder string, offset int, limit int) ([]Item, int, error) {
 	page, err := m.QueryPage(spec, sortOrder, offset, limit, nil, false)
 	if err != nil {
@@ -250,11 +229,6 @@ func (m *LibraryManager) QueryItems(spec QuerySpec, sortOrder string, offset int
 	return page.Items, page.Total, nil
 }
 
-// QueryPage is the desktop-facing query entry point. folderScope is an
-// additional OR filter over folder IDs (the "include subfolders" view) and
-// onlyUnrated adds the rating=0 predicate that the query grammar deliberately
-// does not expose. Both are ANDed with the parsed query string; the public
-// /api/v1/query contract is unchanged.
 func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int, limit int, folderScope []string, onlyUnrated bool) (QueryPage, error) {
 	if limit <= 0 {
 		limit = 100
@@ -287,7 +261,16 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 	nameSort := isNameSortOrder(order)
 	n := len(m.itemsDesc)
 
-	// Fast path 1: unfiltered desc/asc pagination is O(limit) with zero scanning.
+	isActive := func(id string) bool {
+		ref, exists := m.itemsByID[id]
+		return exists && !ref.InTrash
+	}
+	filterPage := func() {
+		for i := range page.Items {
+			filterItemActiveVariants(&page.Items[i], isActive)
+		}
+	}
+
 	if !nameSort && !onlyUnrated && len(folderScope) == 0 && simpleWorkspaceQuery(spec) {
 		page.Total = n
 		page.TotalSize = idx.totalSize
@@ -301,13 +284,13 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 					page.Items[i] = m.itemsDesc[n-1-offset-i]
 				}
 			}
+			filterPage()
 		}
 		return page, nil
 	}
 
 	candList, hasCand, exactCand, exactTotalSize := selectCandidateList(idx, spec, text, folderScope, onlyUnrated)
 
-	// Fast path 2: exact single-predicate posting list in desc/asc order is O(limit).
 	if !nameSort && exactCand {
 		mLen := len(candList)
 		page.Total = mLen
@@ -324,6 +307,7 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 					page.Items[i] = m.itemsDesc[candList[mLen-1-offset-i]]
 				}
 			}
+			filterPage()
 		}
 		return page, nil
 	}
@@ -392,6 +376,7 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 			end := min(offset+limit, len(matchedItems))
 			page.Items = make([]Item, end-offset)
 			copy(page.Items, matchedItems[offset:end])
+			filterPage()
 		}
 		return page, nil
 	}
@@ -426,6 +411,7 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 			}
 			matched++
 		}
+		filterPage()
 		return page, nil
 	}
 
@@ -455,6 +441,7 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 		}
 		matched++
 	}
+	filterPage()
 	return page, nil
 }
 
@@ -467,8 +454,6 @@ func itemInFolderScope(item *Item, scope map[string]struct{}) bool {
 	return false
 }
 
-// WorkspaceStats computes the sidebar/filter-bar aggregates in one pass over
-// the in-memory index.
 func (m *LibraryManager) WorkspaceStats(sortOrder string) (WorkspaceStats, error) {
 	stats := WorkspaceStats{TopColors: []string{}}
 	m.mu.RLock()
@@ -499,11 +484,6 @@ func (m *LibraryManager) WorkspaceStats(sortOrder string) (WorkspaceStats, error
 	return cached, nil
 }
 
-// FolderPreviews returns, for each folder-ID group, the full distinct count and
-// a four-item cover. Groups are evaluated independently so the caller can pass
-// a folder plus its descendants for "include subfolders". Cover order mirrors
-// the old frontend: walk the group's folder IDs in order, then each folder's
-// items in the current sort order.
 func (m *LibraryManager) FolderPreviews(folderGroups [][]string, sortOrder string) ([]FolderPreview, error) {
 	previews := make([]FolderPreview, len(folderGroups))
 	for i := range folderGroups {
@@ -534,7 +514,6 @@ func (m *LibraryManager) FolderPreviews(folderGroups [][]string, sortOrder strin
 			if len(group) == 0 {
 				continue
 			}
-			// Fast path: single folder group is O(1) via precomputed folder index & total size.
 			if len(group) == 1 {
 				fid := group[0]
 				if fid == "" {
@@ -559,7 +538,6 @@ func (m *LibraryManager) FolderPreviews(folderGroups [][]string, sortOrder strin
 				continue
 			}
 
-			// Multi-folder group: deduplicate only over items belonging to folders in this group.
 			seenPos := make(map[int]struct{})
 			seenCover := make(map[int]struct{}, 4)
 			for _, fid := range group {
@@ -592,7 +570,6 @@ func (m *LibraryManager) FolderPreviews(folderGroups [][]string, sortOrder strin
 		return previews, nil
 	}
 
-	// Name-sorted folder previews: only touch items in requested folders.
 	folderFirst := make(map[string][]Item, len(folderGroups)*2)
 	for gi, group := range folderGroups {
 		if len(group) == 0 {
@@ -762,8 +739,6 @@ func itemHasField(item *Item, field string) bool {
 	}
 }
 
-// itemOrientation mirrors the desktop filter: stored EXIF orientation wins,
-// then dimensions with a 5% square tolerance.
 func itemOrientation(item Item) string {
 	if item.Meta != nil && item.Meta.Orientation != "" {
 		return item.Meta.Orientation
@@ -781,7 +756,6 @@ func itemOrientation(item Item) string {
 	return "portrait"
 }
 
-// fileCategory mirrors frontend/src/lib/formatters.ts getFileCategory.
 func fileCategory(ext, mimeType string) string {
 	e := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))
 	m := strings.ToLower(strings.TrimSpace(mimeType))

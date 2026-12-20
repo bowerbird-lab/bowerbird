@@ -19,7 +19,6 @@ func (s *Service) recentUsedFilePath() (string, error) {
 	return filepath.Join(lib.Path, "recent_used.json"), nil
 }
 
-// GetRecentlyUsedIDs returns the list of recently used item IDs (newest first, max 300).
 func (s *Service) GetRecentlyUsedIDs() ([]string, error) {
 	if s == nil {
 		return nil, nil
@@ -33,7 +32,6 @@ func (s *Service) GetRecentlyUsedIDs() ([]string, error) {
 	return readRecentUsedFile(path)
 }
 
-// RecordRecentlyUsed prepends the given item IDs to the recently used list (deduplicated, max 300).
 func (s *Service) RecordRecentlyUsed(ids []string) error {
 	if s == nil || len(ids) == 0 {
 		return nil

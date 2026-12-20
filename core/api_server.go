@@ -14,9 +14,8 @@ import (
 	"time"
 )
 
-// APIResponse wraps responses in standard JSON envelope compatible with extensions.
 type APIResponse struct {
-	Status  string `json:"status"` // "success" or "error"
+	Status  string `json:"status"`
 	Code    string `json:"code,omitempty"`
 	Data    any    `json:"data,omitempty"`
 	Message string `json:"message,omitempty"`
@@ -48,7 +47,6 @@ func writeAppError(w http.ResponseWriter, status int, err error) {
 	writeError(w, status, ErrCodeUnknown, err.Error())
 }
 
-// registerAPIRoutes registers all Open API endpoints for browser extensions.
 func (s *AssetServer) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/ping", s.handleAPIPing)
 	mux.HandleFunc("/api/health", s.handleAPIHealth)
@@ -87,7 +85,6 @@ func (s *AssetServer) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/url/fetch", s.handleAPIURLFetch)
 }
 
-// handleAPIPing provides a lightweight check to determine if the desktop application is running.
 func (s *AssetServer) handleAPIPing(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -101,7 +98,6 @@ func (s *AssetServer) handleAPIPing(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleAPIHealth provides a health check endpoint reporting whether the app is running and library status.
 func (s *AssetServer) handleAPIHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -119,7 +115,6 @@ func (s *AssetServer) handleAPIHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleAPIInfo returns system status, version, and currently active library details.
 func (s *AssetServer) handleAPIInfo(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -141,7 +136,6 @@ func (s *AssetServer) handleAPIInfo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleAPIFolders returns the full folder hierarchy of the active library.
 func (s *AssetServer) handleAPIFolders(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -164,7 +158,6 @@ func (s *AssetServer) handleAPIFolders(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, folders)
 }
 
-// handleAPIFolderCreate creates a new folder in the active library.
 func (s *AssetServer) handleAPIFolderCreate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -197,7 +190,6 @@ func (s *AssetServer) handleAPIFolderCreate(w http.ResponseWriter, r *http.Reque
 	writeSuccessWithCode(w, SuccessCodeFolderCreated, folder)
 }
 
-// handleAPITags returns the tags taxonomy.
 func (s *AssetServer) handleAPITags(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -220,7 +212,6 @@ func (s *AssetServer) handleAPITags(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, tags)
 }
 
-// ItemImportRequest models incoming payload for adding items via URL or Base64.
 type ItemImportRequest struct {
 	URL        string            `json:"url"`
 	Name       string            `json:"name"`
@@ -277,7 +268,6 @@ func (req *ItemImportRequest) ToOptions() ImportItemOptions {
 	}
 }
 
-// handleAPIItemAddFromURL imports a remote asset from URL.
 func (s *AssetServer) handleAPIItemAddFromURL(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -311,7 +301,6 @@ func (s *AssetServer) handleAPIItemAddFromURL(w http.ResponseWriter, r *http.Req
 	writeSuccessWithCode(w, SuccessCodeItemsImported, item)
 }
 
-// handleAPIItemAddFromBase64 imports binary data provided in Base64 (e.g. screenshots or canvas captures).
 func (s *AssetServer) handleAPIItemAddFromBase64(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -355,7 +344,6 @@ func (s *AssetServer) handleAPIItemAddFromBase64(w http.ResponseWriter, r *http.
 	writeSuccessWithCode(w, SuccessCodeScreenshotSaved, item)
 }
 
-// handleAPIItemAddBookmark saves a bookmark item with source link and screenshot/card thumbnail.
 func (s *AssetServer) handleAPIItemAddBookmark(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -398,7 +386,6 @@ func (s *AssetServer) handleAPIItemAddBookmark(w http.ResponseWriter, r *http.Re
 
 	filename := fmt.Sprintf("bookmark_%d.png", time.Now().Unix())
 	if strings.TrimSpace(rawB64) == "" {
-		// Generate an SVG bookmark visual card
 		escapedTitle := strings.ReplaceAll(strings.ReplaceAll(title, "&", "&amp;"), "<", "&lt;")
 		escapedURL := strings.ReplaceAll(strings.ReplaceAll(pageURL, "&", "&amp;"), "<", "&lt;")
 		svgCard := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
@@ -430,7 +417,6 @@ func (s *AssetServer) handleAPIItemAddBookmark(w http.ResponseWriter, r *http.Re
 	writeSuccessWithCode(w, SuccessCodeBookmarkSaved, item)
 }
 
-// handleAPIItemAddFromURLs imports multiple URLs in batch with worker concurrency.
 func (s *AssetServer) handleAPIItemAddFromURLs(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -449,7 +435,6 @@ func (s *AssetServer) handleAPIItemAddFromURLs(w http.ResponseWriter, r *http.Re
 		Tags      []string            `json:"tags"`
 	}
 
-	// Try reading as object with items, or fallback to direct array
 	bodyBytes := make([]byte, 0, 1024*1024)
 	buf := make([]byte, 4096)
 	for {
@@ -480,7 +465,7 @@ func (s *AssetServer) handleAPIItemAddFromURLs(w http.ResponseWriter, r *http.Re
 	itemsLen := len(batchPayload.Items)
 	results := make([]importResult, itemsLen)
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 6) // concurrency limiter
+	sem := make(chan struct{}, 6)
 
 	for idx, req := range batchPayload.Items {
 		wg.Add(1)
@@ -490,7 +475,6 @@ func (s *AssetServer) handleAPIItemAddFromURLs(w http.ResponseWriter, r *http.Re
 			defer func() { <-sem }()
 
 			opts := itReq.ToOptions()
-			// Merge shared batch folder IDs
 			if strings.TrimSpace(batchPayload.FolderID) != "" {
 				opts.FolderIDs = append(opts.FolderIDs, strings.TrimSpace(batchPayload.FolderID))
 			}
@@ -540,7 +524,6 @@ func (s *AssetServer) handleAPIItemAddFromURLs(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// handleAPIItemList lists items in the active library.
 func (s *AssetServer) handleAPIItemList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -565,7 +548,6 @@ func (s *AssetServer) handleAPIItemList(w http.ResponseWriter, r *http.Request) 
 	writeSuccess(w, items)
 }
 
-// handleAPIPluginsList returns the list of installed plugins and their enabled status.
 func (s *AssetServer) handleAPIPluginsList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -587,7 +569,6 @@ func (s *AssetServer) handleAPIPluginsList(w http.ResponseWriter, r *http.Reques
 	writeSuccess(w, plugins)
 }
 
-// handleAPIPluginsScan triggers a local directory scan and returns all discovered plugins.
 func (s *AssetServer) handleAPIPluginsScan(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost && r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -605,7 +586,6 @@ func (s *AssetServer) handleAPIPluginsScan(w http.ResponseWriter, r *http.Reques
 	writeSuccess(w, plugins)
 }
 
-// APIPluginInstallRequest represents payload requesting plugin installation.
 type APIPluginInstallRequest struct {
 	ManifestURL string `json:"manifestUrl"`
 	ID          string `json:"id"`
@@ -613,8 +593,6 @@ type APIPluginInstallRequest struct {
 	Name        string `json:"name"`
 }
 
-// handleAPIPluginInstall only emits an install request event to the desktop application
-// to show the manual confirmation dialog. Auto-installation is strictly disallowed.
 func (s *AssetServer) handleAPIPluginInstall(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -647,7 +625,6 @@ func (s *AssetServer) handleAPIPluginInstall(w http.ResponseWriter, r *http.Requ
 	}
 
 	RecordLog("info", "plugin", fmt.Sprintf("Received plugin install request: id=%s, version=%s, manifestUrl=%s", req.ID, req.Version, req.ManifestURL), fmt.Sprintf("remoteAddr=%s", r.RemoteAddr), 0)
-	// Emit event and open Settings window for explicit manual user confirmation
 	if s.manager != nil {
 		if pm := s.manager.GetPluginManager(); pm != nil {
 			pm.SetPendingInstall(&PluginInstallRequest{
@@ -666,7 +643,6 @@ func (s *AssetServer) handleAPIPluginInstall(w http.ResponseWriter, r *http.Requ
 		})
 	}
 
-	// Auto-installation is strictly disallowed; always respond with requested: true
 	writeSuccess(w, map[string]any{
 		"requested":   true,
 		"manifestUrl": req.ManifestURL,
@@ -676,8 +652,6 @@ func (s *AssetServer) handleAPIPluginInstall(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// handleAPIPluginConfirmInstall executes plugin download and installation only after
-// the user has explicitly confirmed the installation in the desktop application.
 func (s *AssetServer) handleAPIPluginConfirmInstall(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -718,7 +692,6 @@ func (s *AssetServer) handleAPIPluginConfirmInstall(w http.ResponseWriter, r *ht
 	writeSuccess(w, installed)
 }
 
-// handleAPIPluginUninstall handles plugin uninstallation request.
 func (s *AssetServer) handleAPIPluginUninstall(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -749,9 +722,6 @@ func (s *AssetServer) handleAPIPluginUninstall(w http.ResponseWriter, r *http.Re
 	writeSuccess(w, map[string]any{"uninstalled": true, "id": req.ID})
 }
 
-// handleAPIPluginEnable toggles a plugin's enabled state and persists installed.json.
-// The frontend uses this as the single write path for remote/manual plugin toggles so the
-// backend remains the source of truth across scans and app restarts.
 func (s *AssetServer) handleAPIPluginEnable(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -794,7 +764,6 @@ func (s *AssetServer) handleAPIPluginEnable(w http.ResponseWriter, r *http.Reque
 	writeSuccess(w, map[string]any{"id": req.ID, "enabled": enabled})
 }
 
-// handleAPIPluginsCheckUpdates triggers grouped batch update check across marketplaces.
 func (s *AssetServer) handleAPIPluginsCheckUpdates(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -817,7 +786,6 @@ func (s *AssetServer) handleAPIPluginsCheckUpdates(w http.ResponseWriter, r *htt
 	writeSuccess(w, updates)
 }
 
-// handleAPIPluginUpgrade upgrades an installed plugin to its latest available version.
 func (s *AssetServer) handleAPIPluginUpgrade(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")
@@ -916,7 +884,6 @@ func (s *AssetServer) handleAPIOpenPlugins(w http.ResponseWriter, r *http.Reques
 	writeSuccess(w, map[string]any{"opened": true, "path": dir})
 }
 
-// handleAPINetworkSettings handles GET and POST requests for network/proxy configuration.
 func (s *AssetServer) handleAPINetworkSettings(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -971,7 +938,6 @@ func (s *AssetServer) handleAPINetworkSettings(w http.ResponseWriter, r *http.Re
 	}
 }
 
-// handleAPINetworkTest conducts a live connectivity test to the target URL through proxy settings.
 func (s *AssetServer) handleAPINetworkTest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "method not allowed")

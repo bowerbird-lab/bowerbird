@@ -10,13 +10,11 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// FileIconStyle configures the background color and inner glyph of a FileIcon.
 type FileIconStyle struct {
 	Color nsgocore.Color
 	Icon  func() *nsgocore.SVG
 }
 
-// FileIconResolver resolves a FileIconStyle for a given file extension and media kind.
 type FileIconResolver func(ext, mediaKind string) FileIconStyle
 
 var (
@@ -32,9 +30,6 @@ func fileDocSVG() *nsgocore.SVG {
 }
 
 func coreMustParseFileDocSVG() *nsgocore.SVG {
-	// 84x100 portrait document silhouette with rounded corners and a folded
-	// top-right dog-ear. The main body uses currentColor; the folded flap
-	// overlays a translucent white tint so any base color gets a matching fold.
 	return nsgocore.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 84 100">` +
 		`<path fill="currentColor" d="M12 0H60L84 24V88A12 12 0 0 1 72 100H12A12 12 0 0 1 0 88V12A12 12 0 0 1 12 0Z"/>` +
 		`<path fill="#FFFFFF" fill-opacity="0.35" d="M60 0V16A8 8 0 0 0 68 24H84Z"/>` +
@@ -62,37 +57,28 @@ var (
 )
 
 var defaultFormatStyles = map[string]formatStyleSpec{
-	// Spreadsheets
 	"xlsx": spreadsheetStyle, "xls": spreadsheetStyle, "csv": spreadsheetStyle,
 	"ods": spreadsheetStyle, "numbers": spreadsheetStyle, "tsv": spreadsheetStyle,
-	// PDF
 	"pdf": pdfStyle,
-	// Documents
 	"doc": documentStyle, "docx": documentStyle, "odt": documentStyle,
 	"pages": documentStyle, "rtf": documentStyle,
-	// Plain text / Markdown / Prompt
 	"txt": textStyle, "md": textStyle, "markdown": textStyle,
 	"log": textStyle, "prompt": textStyle,
-	// Presentations
 	"ppt": presentationStyle, "pptx": presentationStyle, "key": presentationStyle, "odp": presentationStyle,
-	// Code & structured data
 	"js": codeStyle, "jsx": codeStyle, "ts": codeStyle, "tsx": codeStyle,
 	"go": codeStyle, "py": codeStyle, "rs": codeStyle, "java": codeStyle,
 	"c": codeStyle, "cpp": codeStyle, "h": codeStyle, "hpp": codeStyle,
 	"sh": codeStyle, "bash": codeStyle, "zsh": codeStyle,
 	"json": codeStyle, "yaml": codeStyle, "yml": codeStyle, "toml": codeStyle,
 	"xml": codeStyle, "html": codeStyle, "css": codeStyle, "scss": codeStyle, "sql": codeStyle,
-	// Design & 3D
 	"psd": designStyle, "psb": designStyle, "ai": designStyle, "eps": designStyle,
 	"fig": designStyle, "sketch": designStyle, "xd": designStyle,
 	"glb": designStyle, "gltf": designStyle, "obj": designStyle, "fbx": designStyle, "blend": designStyle,
-	// Archives
 	"zip": archiveStyle, "rar": archiveStyle, "7z": archiveStyle,
 	"tar": archiveStyle, "gz": archiveStyle, "bz2": archiveStyle, "xz": archiveStyle,
 	"dmg": archiveStyle, "iso": archiveStyle,
 }
 
-// MediaKindIcon returns the icon glyph corresponding to a media kind.
 func MediaKindIcon(kind string) func() *nsgocore.SVG {
 	switch kind {
 	case "video":
@@ -104,13 +90,10 @@ func MediaKindIcon(kind string) func() *nsgocore.SVG {
 	}
 }
 
-// NormalizeExt returns the trimmed, uppercased extension without a leading dot.
 func NormalizeExt(ext string) string {
 	return strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(ext), "."))
 }
 
-// DefaultFileIconStyle returns the built-in color and icon for a file extension
-// and media kind.
 func DefaultFileIconStyle(ext, mediaKind string) FileIconStyle {
 	norm := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))
 	if spec, ok := defaultFormatStyles[norm]; ok {
@@ -128,8 +111,6 @@ func DefaultFileIconStyle(ext, mediaKind string) FileIconStyle {
 	}
 }
 
-// FileIconLabelFontSize computes an auto-scaled font size for the uppercase
-// extension label inside a FileIcon of the given height.
 func FileIconLabelFontSize(ext string, iconHeight nsgocore.Points) nsgocore.Points {
 	label := NormalizeExt(ext)
 	if label == "" || iconHeight <= 0 {
@@ -147,8 +128,6 @@ func FileIconLabelFontSize(ext string, iconHeight nsgocore.Points) nsgocore.Poin
 	return nsgocore.Points(math.Round(fs*10) / 10)
 }
 
-// FileIcon renders a folded-corner document icon with a configurable base color,
-// top-left white glyph, and auto-scaled uppercase extension label at the bottom.
 func FileIcon(cx *nsgocore.Scope, ext, mediaKind string, size nsgocore.Points, override ...FileIconStyle) nsgocore.Node {
 	if size <= 0 {
 		size = 48
@@ -158,8 +137,6 @@ func FileIcon(cx *nsgocore.Scope, ext, mediaKind string, size nsgocore.Points, o
 
 const minFileIconHeight nsgocore.Points = 24
 
-// FileIconFunc renders a FileIcon whose dimensions, inner glyph, and extension
-// text scale reactively with sizeFn.
 func FileIconFunc(cx *nsgocore.Scope, ext, mediaKind string, sizeFn func() nsgocore.Points, override ...FileIconStyle) nsgocore.Node {
 	if sizeFn == nil {
 		sizeFn = func() nsgocore.Points { return 48 }

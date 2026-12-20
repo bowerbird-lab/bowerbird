@@ -83,7 +83,6 @@ func buildActiveFilename(name, oldFilename, newExt string) string {
 	if base == "" {
 		base = "image"
 	}
-	// Strip path separators or illegal characters to keep filename inside itemDir.
 	base = strings.Map(func(r rune) rune {
 		switch r {
 		case '/', '\\', ':', '*', '?', '"', '<', '>', '|':
@@ -98,7 +97,6 @@ func buildActiveFilename(name, oldFilename, newExt string) string {
 	return base + "." + newExt
 }
 
-// GetItemVersions returns the historical backup versions recorded in items/<id>/metadata.json.
 func (m *LibraryManager) GetItemVersions(itemID string) ([]ItemVersion, error) {
 	item, err := m.GetItem(itemID)
 	if err != nil || item == nil {
@@ -107,7 +105,6 @@ func (m *LibraryManager) GetItemVersions(itemID string) ([]ItemVersion, error) {
 	return readItemVersions(item.ItemPath), nil
 }
 
-// SaveNewItemFromBytes imports generated image bytes into the active library as a new item.
 func (m *LibraryManager) SaveNewItemFromBytes(data []byte, filename string, opts ImportItemOptions) (*Item, error) {
 	if len(data) == 0 {
 		return nil, errors.New("image data is empty")
@@ -123,9 +120,6 @@ func (m *LibraryManager) SaveNewItemFromBytes(data []byte, filename string, opts
 	return m.ImportFromBase64WithOptions(cleanName, b64, opts)
 }
 
-// ReplaceItemWithBackup overwrites an item's physical file with newData while
-// moving the previous file into the same item directory (items/<id>/) and
-// recording it inside metadata.json so it can be restored or deleted later.
 func (m *LibraryManager) ReplaceItemWithBackup(itemID string, newData []byte, opts ReplaceItemOptions) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -159,7 +153,6 @@ func (m *LibraryManager) ReplaceItemWithBackup(itemID string, newData []byte, op
 		return nil, fmt.Errorf("existing item file not found: %w", statErr)
 	}
 
-	// Read existing metadata.json (or synthesize from item if missing).
 	metaPath := filepath.Join(itemDir, itemMetadataName)
 	var meta ItemMetadata
 	if raw, rErr := os.ReadFile(metaPath); rErr == nil {
@@ -191,7 +184,6 @@ func (m *LibraryManager) ReplaceItemWithBackup(itemID string, newData []byte, op
 		}
 	}
 
-	// 1. Move the old active file to a collision-safe backup name in the SAME directory.
 	versionID := generateVersionID()
 	oldExt := strings.ToLower(strings.TrimPrefix(item.Extension, "."))
 	if oldExt == "" {
@@ -206,21 +198,17 @@ func (m *LibraryManager) ReplaceItemWithBackup(itemID string, newData []byte, op
 		return nil, fmt.Errorf("failed to backup existing file: %w", err)
 	}
 
-	// 2. Write the new active file into the same directory.
 	newExt := detectImageExt(newData, opts.Extension)
 	newFilename := buildActiveFilename(item.Name, item.Filename, newExt)
-	// Avoid clobbering the backup file name in the unlikely event they match.
 	if strings.EqualFold(newFilename, backupFilename) {
 		newFilename = "active-" + newFilename
 	}
 	newPath := filepath.Join(itemDir, newFilename)
 	if err := os.WriteFile(newPath, newData, 0644); err != nil {
-		// Rollback backup move on failure.
 		_ = os.Rename(backupPath, oldPath)
 		return nil, fmt.Errorf("failed to write replacement file: %w", err)
 	}
 
-	// 3. Record the backed-up version entry (newest first).
 	now := time.Now().Unix()
 	backupVersion := ItemVersion{
 		ID:        versionID,
@@ -238,7 +226,6 @@ func (m *LibraryManager) ReplaceItemWithBackup(itemID string, newData []byte, op
 	}
 	meta.Versions = append([]ItemVersion{backupVersion}, meta.Versions...)
 
-	// 4. Recompute hash, MIME, dimensions, thumbnail, palette, and extended metadata.
 	sum := sha256.Sum256(newData)
 	newHex := strings.ToUpper(hex.EncodeToString(sum[:]))
 	newSize := int64(len(newData))
@@ -274,13 +261,11 @@ func (m *LibraryManager) ReplaceItemWithBackup(itemID string, newData []byte, op
 		newHex, newExt, newFilename, newSize, newMime, w, h, hasThumbInt, dominantColor, paletteStr, metaJSONStr, newPrompt, newNote, now, item.ID,
 	)
 	if err != nil {
-		// Best-effort rollback on DB failure.
 		_ = os.Remove(newPath)
 		_ = os.Rename(backupPath, oldPath)
 		return nil, fmt.Errorf("failed to update item record: %w", err)
 	}
 
-	// 5. Persist extended metadata.json.
 	meta.Hex = newHex
 	meta.Extension = newExt
 	meta.Filename = newFilename
@@ -322,9 +307,6 @@ func (m *LibraryManager) ReplaceItemWithBackup(itemID string, newData []byte, op
 	return item, nil
 }
 
-// RestoreItemVersion restores a previously backed-up version as the item's active
-// file, saving the current active file as a new backup version so restoration is
-// completely reversible.
 func (m *LibraryManager) RestoreItemVersion(itemID string, versionID string) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -375,7 +357,6 @@ func (m *LibraryManager) RestoreItemVersion(itemID string, versionID string) (*I
 		return nil, fmt.Errorf("backup file missing: %w", err)
 	}
 
-	// Backup the current active file first.
 	curPath := filepath.Join(itemDir, item.Filename)
 	curStat, curStatErr := os.Stat(curPath)
 	now := time.Now().Unix()
@@ -412,14 +393,12 @@ func (m *LibraryManager) RestoreItemVersion(itemID string, versionID string) (*I
 	newFilename := buildActiveFilename(item.Name, item.Filename, restoredExt)
 	newPath := filepath.Join(itemDir, newFilename)
 	if err := os.Rename(targetPath, newPath); err != nil {
-		// Fallback to copy + remove if rename fails.
 		if wErr := os.WriteFile(newPath, targetData, 0644); wErr != nil {
 			return nil, fmt.Errorf("failed to restore version file: %w", wErr)
 		}
 		_ = os.Remove(targetPath)
 	}
 
-	// Update version list: remove restored entry, prepend backup of previous active file.
 	remaining := make([]ItemVersion, 0, len(meta.Versions))
 	if currentBackup != nil {
 		remaining = append(remaining, *currentBackup)
@@ -505,8 +484,6 @@ func (m *LibraryManager) RestoreItemVersion(itemID string, versionID string) (*I
 	return item, nil
 }
 
-// DeleteItemVersion permanently removes one historical backup file from items/<id>/
-// and strips its entry from metadata.json.
 func (m *LibraryManager) DeleteItemVersion(itemID string, versionID string) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -544,7 +521,6 @@ func (m *LibraryManager) DeleteItemVersion(itemID string, versionID string) (*It
 	for _, v := range meta.Versions {
 		if v.ID == versionID {
 			found = true
-			// Safety guard: never remove outside itemDir or remove the active file.
 			cleanName := filepath.Base(v.Filename)
 			if cleanName != "" && cleanName == v.Filename && cleanName != item.Filename {
 				_ = os.Remove(filepath.Join(itemDir, cleanName))

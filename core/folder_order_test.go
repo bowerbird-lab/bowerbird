@@ -40,7 +40,6 @@ func TestFolderOrderRestartsUnderEachParent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// sort_order starts at zero and restarts under every parent.
 	if rootA.SortOrder != 0 || rootB.SortOrder != 1 {
 		t.Fatalf("root sort orders = %d,%d, want 0,1", rootA.SortOrder, rootB.SortOrder)
 	}
@@ -56,7 +55,6 @@ func TestFolderOrderRestartsUnderEachParent(t *testing.T) {
 		t.Fatalf("initial folder tree = %q", got)
 	}
 
-	// Reordering roots leaves every child order untouched.
 	if err := mgr.SetFolderOrder("", []string{rootB.ID, rootA.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +66,6 @@ func TestFolderOrderRestartsUnderEachParent(t *testing.T) {
 		t.Fatalf("reordered root tree = %q", got)
 	}
 
-	// Reordering one parent does not touch its siblings' parent.
 	if err := mgr.SetFolderOrder(rootA.ID, []string{childA2.ID, childA1.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +77,6 @@ func TestFolderOrderRestartsUnderEachParent(t *testing.T) {
 		t.Fatalf("reordered child tree = %q", got)
 	}
 
-	// A new folder appends to the level rather than taking an existing slot.
 	rootC, err := mgr.CreateFolder("C", "")
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +92,6 @@ func TestFolderOrderRestartsUnderEachParent(t *testing.T) {
 		t.Fatalf("tree after create = %q", got)
 	}
 
-	// The order must describe exactly this parent's folders.
 	if err := mgr.SetFolderOrder("", []string{rootA.ID}); err == nil {
 		t.Fatal("short folder order was accepted")
 	}
@@ -139,7 +134,6 @@ func TestMoveFolderReparentsAndRejectsCycles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Move a root folder under another root folder.
 	if err := mgr.MoveFolder(b.ID, a.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +148,6 @@ func TestMoveFolderReparentsAndRejectsCycles(t *testing.T) {
 		t.Fatalf("nested order was not renumbered: root=%d child=%d", folders[0].SortOrder, folders[0].Children[1].SortOrder)
 	}
 
-	// A folder cannot move under itself or a descendant.
 	if err := mgr.MoveFolder(a.ID, a.ID); err == nil {
 		t.Fatal("moving a folder under itself was accepted")
 	}
@@ -162,7 +155,6 @@ func TestMoveFolderReparentsAndRejectsCycles(t *testing.T) {
 		t.Fatal("moving a folder under its descendant was accepted")
 	}
 
-	// A nested folder keeps its own subtree when moved again.
 	if err := mgr.MoveFolder(a1.ID, b.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +169,6 @@ func TestMoveFolderReparentsAndRejectsCycles(t *testing.T) {
 		t.Fatalf("old parent kept a stale child: %v", folderNameList(folders[0].Children))
 	}
 
-	// Moving back to the root appends instead of overwriting a sibling slot.
 	if err := mgr.MoveFolder(b.ID, ""); err != nil {
 		t.Fatal(err)
 	}

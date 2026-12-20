@@ -10,9 +10,6 @@ import (
 	"sync"
 )
 
-// PairingPayload is the decoded contents of a bowerbird://pair?data=... QR code
-// or a direct peer URL. Supports both desktop ("v","ips","port","code","name")
-// and extended ("hosts","deviceId") field names.
 type PairingPayload struct {
 	V        int      `json:"v,omitempty"`
 	Type     string   `json:"type,omitempty"`
@@ -25,11 +22,6 @@ type PairingPayload struct {
 	Token    string   `json:"token,omitempty"`
 }
 
-// ParsePairingPayload parses a scanned QR string or pasted pairing URL.
-// Supported formats:
-//   - bowerbird://pair?data=<url-escaped-json or base64-json>
-//   - raw JSON matching PairingPayload
-//   - http(s)://host:port or host:port
 func ParsePairingPayload(raw string) (PairingPayload, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -83,7 +75,6 @@ func ParsePairingPayload(raw string) (PairingPayload, error) {
 	return PairingPayload{Hosts: []string{normalized}}, nil
 }
 
-// CandidateURLs builds ordered HTTP base URLs from a PairingPayload.
 func (p PairingPayload) CandidateURLs() []string {
 	allHosts := make([]string, 0, len(p.Hosts)+len(p.IPs))
 	allHosts = append(allHosts, p.Hosts...)
@@ -112,14 +103,11 @@ func (p PairingPayload) CandidateURLs() []string {
 	return out
 }
 
-// ProbeResult is the first reachable peer URL and its Status reply.
 type ProbeResult struct {
 	BaseURL string
 	Status  Status
 }
 
-// ProbePairingCandidates probes all candidate URLs in parallel and returns the
-// first reachable peer.
 func ProbePairingCandidates(ctx context.Context, client *Client, candidates []string) (ProbeResult, error) {
 	if len(candidates) == 0 {
 		return ProbeResult{}, &APIError{Kind: KindInvalid, Message: "no candidate addresses to probe"}

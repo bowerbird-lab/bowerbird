@@ -51,9 +51,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
 
-/**
- * Inline square Camera2 + ZXing QR scanner component embedded inside the welcome card.
- */
 class QrScannerComponent(
     private val context: Context,
     private val events: NsgoComponent.Events,
@@ -387,9 +384,6 @@ class QrScannerComponent(
             .minByOrNull { abs(it.width - 1280) } ?: sizes[0]
     }
 
-    /**
-     * Cool glowing frame, corner brackets, and sweeping laser + gradient trail overlay.
-     */
     private class ScannerEffectsView(context: Context, private val density: Float) : View(context) {
         private fun dp(v: Float): Float = v * density
 
@@ -506,29 +500,23 @@ class QrScannerComponent(
             val bottom = h - inset
             val r = dp(22f)
 
-            // Outer subtle rounded frame
             frameRect.set(dp(2f), dp(2f), w - dp(2f), h - dp(2f))
             canvas.drawRoundRect(frameRect, dp(30f), dp(30f), framePaint)
 
-            // 4 glowing corner brackets
             val arm = dp(24f)
             cornerPath.reset()
-            // Top-left
             cornerPath.moveTo(left, top + arm)
             cornerPath.lineTo(left, top + r * 0.6f)
             cornerPath.quadTo(left, top, left + r * 0.6f, top)
             cornerPath.lineTo(left + arm, top)
-            // Top-right
             cornerPath.moveTo(right - arm, top)
             cornerPath.lineTo(right - r * 0.6f, top)
             cornerPath.quadTo(right, top, right, top + r * 0.6f)
             cornerPath.lineTo(right, top + arm)
-            // Bottom-right
             cornerPath.moveTo(right, bottom - arm)
             cornerPath.lineTo(right, bottom - r * 0.6f)
             cornerPath.quadTo(right, bottom, right - r * 0.6f, bottom)
             cornerPath.lineTo(right - arm, bottom)
-            // Bottom-left
             cornerPath.moveTo(left + arm, bottom)
             cornerPath.lineTo(left + r * 0.6f, bottom)
             cornerPath.quadTo(left, bottom, left, bottom - r * 0.6f)
@@ -537,7 +525,6 @@ class QrScannerComponent(
             canvas.drawPath(cornerPath, cornerGlowPaint)
             canvas.drawPath(cornerPath, cornerPaint)
 
-            // Sweeping laser line + trailing gradient wake
             val scanTop = top + dp(10f)
             val scanBottom = bottom - dp(10f)
             val y = scanTop + (scanBottom - scanTop) * progress
@@ -565,7 +552,6 @@ class QrScannerComponent(
                 canvas.drawRect(lineLeft, y, lineRight, tBot, trailPaint)
             }
 
-            // Tight edge-to-edge sci-fi pixel matrix with multi-frequency flickering squares
             val spanX = lineRight - lineLeft
             val cell = dp(10f)
             val cols = (spanX / cell).toInt().coerceAtLeast(1)

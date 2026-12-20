@@ -14,11 +14,10 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// MainView returns the reactive NSGo root view bound to host and ws, delegating
-// to the active desktop or mobile layout.
 func MainView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
+		bindWebDropSupport(cx, ws)
 		host.ApplyThemeToScope(cx)
 		cx.Effect(func() { host.ApplyThemeToScope(cx) })
 
@@ -27,8 +26,9 @@ func MainView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node 
 }
 
 func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
-	insetMemo := nsgocore.NewMemo(cx, func() bool {
-		return ws.prefs.Get().ExperimentalInsetUI
+	shellLayoutMemo := nsgocore.NewMemo(cx, func() appui.ShellLayout {
+		p := ws.prefs.Get()
+		return appui.ResolveShellLayout(appui.ShellLayout(p.ShellLayout), p.ExperimentalInsetUI)
 	})
 
 	return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
@@ -64,15 +64,22 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 						return renderPreview(cx, host, ws)
 					},
 				},
+				renderImportProgressBar(cx, host, ws, tr),
 			},
 		}
 
 		headerSlot := renderMainHeader(cx, host, ws)
+		var sidebarFooter []nsgocore.Node
+		if host != nil && host.IsMobile() {
+			sidebarFooter = renderSidebarFooter(cx, host, ws)
+		}
 		return workspaceFrame(cx, ws, workspaceFrameSpec{
 			TestID:        "workspace-shell",
-			InsetUI:       insetMemo.Get(),
+			InsetUI:       shellLayoutMemo.Get() == appui.ShellLayoutInset,
+			ShellLayout:   shellLayoutMemo.Get(),
+			Rail:          renderSideRail(cx, host, ws),
 			Sidebar:       renderSidebar(cx, host, ws),
-			SidebarFooter: renderSidebarFooter(cx, host, ws),
+			SidebarFooter: sidebarFooter,
 			Header:        headerSlot.Content,
 			Actions:       headerSlot.Actions,
 			Content:       []nsgocore.Node{contentPane},
@@ -332,6 +339,20 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 	on(settings.Accelerator(core.ShortcutTogglePreview), func() {
 		if ws.previewOpen.Get() {
 			ws.ClosePreview()
+			return
+		}
+		if ws.pagesOverlayCoverID != "" {
+			if sel := ws.selectedIDs.Get(); len(sel) > 0 {
+				if pages := ws.variantPagesForCover(ws.pagesOverlayCoverID); len(pages) > 0 {
+					for _, p := range pages {
+						if p.ID == sel[0] {
+							ws.OpenPreview(sel[0])
+							return
+						}
+					}
+				}
+			}
+			ws.OpenPreview(ws.pagesOverlayCoverID)
 			return
 		}
 		if sel := ws.selectedIDs.Get(); len(sel) > 0 {

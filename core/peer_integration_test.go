@@ -45,11 +45,9 @@ func setupPeerNode(t *testing.T, libName string) (*LibraryManager, *Service, str
 }
 
 func TestMultiClientPeerIntegration(t *testing.T) {
-	// Node A (Desktop) and Node B (Mobile) running full Bowerbird instances.
 	mgrA, svcA, urlA := setupPeerNode(t, "DesktopLib")
 	mgrB, svcB, urlB := setupPeerNode(t, "MobileLib")
 
-	// Verify QR pairing payload from Node A parses via pkg/connect.
 	qrURL, err := svcA.GetMobilePairingURL()
 	if err != nil {
 		t.Fatalf("GetMobilePairingURL: %v", err)
@@ -65,7 +63,6 @@ func TestMultiClientPeerIntegration(t *testing.T) {
 		t.Fatalf("ProbePairingCandidates: %v", err)
 	}
 
-	// Pair 3 clients concurrently to Node A: ClientB (android), ClientC (ios), ClientD (windows).
 	pairClient := func(name, devID, plat string) *connect.Client {
 		c := connect.New(connect.Config{
 			BaseURL:    urlA,
@@ -91,7 +88,6 @@ func TestMultiClientPeerIntegration(t *testing.T) {
 	go func() { defer wg.Done(); clientD = pairClient("Laptop-D", "dev-d", "windows") }()
 	wg.Wait()
 
-	// All 3 clients open WebSocket connections.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	wsB, err := clientB.DialWS(ctx)
@@ -110,25 +106,32 @@ func TestMultiClientPeerIntegration(t *testing.T) {
 	}
 	defer wsD.Close()
 
-	// Verify Node A lists all 3 connected devices with platform metadata.
-	devices, err := svcA.ListMobileDevices()
-	if err != nil {
-		t.Fatalf("ListMobileDevices: %v", err)
-	}
-	if len(devices) != 3 {
-		t.Fatalf("expected 3 paired devices, got %d", len(devices))
-	}
-	connectedCount := 0
-	for _, d := range devices {
-		if d.Connected {
-			connectedCount++
+	deadline := time.Now().Add(2 * time.Second)
+	var devices []MobileDeviceInfo
+	var connectedCount int
+	for {
+		devices, err = svcA.ListMobileDevices()
+		if err != nil {
+			t.Fatalf("ListMobileDevices: %v", err)
 		}
+		if len(devices) != 3 {
+			t.Fatalf("expected 3 paired devices, got %d", len(devices))
+		}
+		connectedCount = 0
+		for _, d := range devices {
+			if d.Connected {
+				connectedCount++
+			}
+		}
+		if connectedCount == 3 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if connectedCount != 3 {
 		t.Fatalf("expected 3 connected devices, got %d", connectedCount)
 	}
 
-	// Node A imports a PNG; all 3 clients must receive items_updated.
 	pngBytes, _ := hex.DecodeString("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360606060000000050001a7e48b520000000049454e44ae426082")
 	tmpImg := filepath.Join(t.TempDir(), "sync_test.png")
 	if err := os.WriteFile(tmpImg, pngBytes, 0o600); err != nil {
@@ -148,7 +151,6 @@ func TestMultiClientPeerIntegration(t *testing.T) {
 		}
 	}
 
-	// Client B queries Node A and downloads the original file.
 	page, err := clientB.List(ctx, connect.QuerySpec{}, connect.SortDesc, 0, 20)
 	if err != nil || page.Total != 1 {
 		t.Fatalf("clientB.List = %+v, %v", page, err)
@@ -158,13 +160,11 @@ func TestMultiClientPeerIntegration(t *testing.T) {
 		t.Fatalf("clientB.Download = %d, %v", n, err)
 	}
 
-	// Client B uploads a note back to Node A.
 	upRes, err := clientB.Upload(ctx, "from_mobile.txt", strings.NewReader("hello from B"), 12)
 	if err != nil || upRes.Count != 1 {
 		t.Fatalf("clientB.Upload = %+v, %v", upRes, err)
 	}
 
-	// Bidirectional: Node A connects as a client to Node B!
 	codeB, err := svcB.GetMobilePairingCode()
 	if err != nil {
 		t.Fatalf("GetMobilePairingCode B: %v", err)
@@ -183,7 +183,6 @@ func TestMultiClientPeerIntegration(t *testing.T) {
 		t.Fatalf("clientAtoB.List = %+v, %v", pageB, err)
 	}
 
-	// Selective revocation: revoke Tablet-C; C gets pairing_revoked & 401, B & D stay alive.
 	var cID string
 	for _, d := range devices {
 		if d.Name == "Tablet-C" {
@@ -194,7 +193,6 @@ func TestMultiClientPeerIntegration(t *testing.T) {
 	if err := svcA.RevokeMobileDevice(cID); err != nil {
 		t.Fatalf("RevokeMobileDevice: %v", err)
 	}
-	// Drain any pending items_updated from upload before checking pairing_revoked.
 	revoked := false
 	for range 3 {
 		ev, rErr := wsC.Read(ctx)

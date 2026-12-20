@@ -5,6 +5,7 @@
     "sidebar": "#0f172a",
     "surface": "#16203a",
     "surfaceAlt": "#1e2a47",
+    "inputBg": "#0b1220",
     "text": "#e6edf7",
     "textMuted": "#93a3bd",
     "textFaint": "#64748b",
@@ -29,6 +30,6 @@
     "sidebarOpacity": 0.6,
     "headerTint": "#0b1220cc",
     "headerBlurRadius": 14,
-    "buttonRadius": 999
+    "buttonRadius": 8
   }
 }

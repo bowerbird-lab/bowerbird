@@ -7,13 +7,10 @@ import (
 )
 
 const (
-	// WorkspacePageSize is the number of full item cards hydrated per lazy page.
-	WorkspacePageSize = 96
-	// WorkspacePageLimit is the maximum number of hydrated pages kept in memory.
+	WorkspacePageSize  = 96
 	WorkspacePageLimit = 8
 )
 
-// WorkspaceRequest describes one workspace index/items load request.
 type WorkspaceRequest struct {
 	Context     context.Context
 	Query       string
@@ -27,7 +24,6 @@ type WorkspaceRequest struct {
 	VariantMode string
 }
 
-// WorkspaceSummary strips heavy fields when evicting a far-off page from memory.
 func WorkspaceSummary(item core.Item) core.Item {
 	return core.Item{
 		ID: item.ID, Name: item.Name, Extension: item.Extension, MimeType: item.MimeType,
@@ -37,8 +33,6 @@ func WorkspaceSummary(item core.Item) core.Item {
 	}
 }
 
-// PageCache tracks which WorkspacePageSize slices are hydrated and evicts the
-// least-recently-used page beyond WorkspacePageLimit.
 type PageCache struct {
 	loaded  map[int]bool
 	order   []int
@@ -46,7 +40,6 @@ type PageCache struct {
 	active  int
 }
 
-// NewPageCache constructs an empty LRU page tracker.
 func NewPageCache() *PageCache {
 	return &PageCache{
 		loaded:  make(map[int]bool),
@@ -54,7 +47,6 @@ func NewPageCache() *PageCache {
 	}
 }
 
-// Reset reinitializes page tracking for a newly loaded items slice.
 func (c *PageCache) Reset(firstHydrated bool) {
 	c.loaded = make(map[int]bool)
 	c.order = nil
@@ -66,7 +58,6 @@ func (c *PageCache) Reset(firstHydrated bool) {
 	}
 }
 
-// HasPage reports whether page is already hydrated and marks it recently used.
 func (c *PageCache) HasPage(page int) bool {
 	if c.loaded[page] {
 		c.touch(page)
@@ -75,18 +66,15 @@ func (c *PageCache) HasPage(page int) bool {
 	return false
 }
 
-// CanRequest reports whether page can start an async hydration request right now.
 func (c *PageCache) CanRequest(page int) bool {
 	return !c.pending[page] && c.active < 2
 }
 
-// MarkPending marks page as currently fetching.
 func (c *PageCache) MarkPending(page int) {
 	c.pending[page] = true
 	c.active++
 }
 
-// CompletePending decrements active requests and optionally clears pending flag.
 func (c *PageCache) CompletePending(page int, stillCurrent bool) {
 	if c.active > 0 {
 		c.active--
@@ -96,7 +84,6 @@ func (c *PageCache) CompletePending(page int, stillCurrent bool) {
 	}
 }
 
-// StorePage merges hydrated cards into items[start:end] and evicts overflow LRU pages.
 func (c *PageCache) StorePage(page int, items []core.Item, cards []core.Item) {
 	start := page * WorkspacePageSize
 	if start >= len(items) {
@@ -137,8 +124,6 @@ func (c *PageCache) touch(page int) {
 	c.order = append(c.order, page)
 }
 
-// ApplyVariantGrouping collapses child variants under their primary item unless
-// variantMode is "flat" or the parent item ID is expanded.
 func ApplyVariantGrouping(items []core.Item, expanded map[string]bool, variantMode string) ([]core.Item, int64) {
 	if len(items) == 0 {
 		return items, 0
@@ -151,8 +136,6 @@ func ApplyVariantGrouping(items []core.Item, expanded map[string]bool, variantMo
 		return items, totalSize
 	}
 
-	// Fast path: when no item in the view participates in a variant group,
-	// return items directly with zero allocations.
 	var totalSize int64
 	hasVariants := false
 	for i := range items {
@@ -166,7 +149,6 @@ func ApplyVariantGrouping(items []core.Item, expanded map[string]bool, variantMo
 		return items, totalSize
 	}
 
-	// Index-based presence map avoids copying full core.Item structs into the map.
 	present := make(map[string]int, len(items))
 	for i := range items {
 		present[items[i].ID] = i
@@ -195,8 +177,6 @@ func ApplyVariantGrouping(items []core.Item, expanded map[string]bool, variantMo
 	return out, totalSize
 }
 
-// FetchWorkspace runs a full index query + variant grouping + page-0 card
-// hydration without blocking the UI thread.
 func FetchWorkspace(svc *core.Service, req WorkspaceRequest) ([]core.Item, int, int64, *core.Item, error) {
 	if svc == nil {
 		return nil, 0, 0, nil, nil

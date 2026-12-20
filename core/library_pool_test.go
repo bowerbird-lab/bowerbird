@@ -45,7 +45,6 @@ func TestWindowServiceIndependentLibraries(t *testing.T) {
 		t.Fatalf("win2 expected %s, got %+v", libB.Path, got2)
 	}
 
-	// Releasing win2 must leave win1's library open and intact.
 	win2.ReleaseWindow()
 	got1After, _ := win1.GetActiveLibrary()
 	if got1After == nil || got1After.Path != libA.Path {

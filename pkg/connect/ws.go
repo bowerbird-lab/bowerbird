@@ -11,12 +11,10 @@ import (
 	"github.com/coder/websocket"
 )
 
-// WSConn is one live WebSocket session to a Bowerbird peer.
 type WSConn struct {
 	conn *websocket.Conn
 }
 
-// DialWS opens /api/v1/ws with the active token.
 func (c *Client) DialWS(ctx context.Context) (*WSConn, error) {
 	base := c.BaseURL()
 	if base == "" {
@@ -53,7 +51,6 @@ func (c *Client) DialWS(ctx context.Context) (*WSConn, error) {
 	return &WSConn{conn: conn}, nil
 }
 
-// Read waits for the next event.
 func (w *WSConn) Read(ctx context.Context) (WSEvent, error) {
 	if w == nil || w.conn == nil {
 		return WSEvent{}, &APIError{Kind: KindNetwork, Message: "websocket is not connected"}
@@ -79,7 +76,6 @@ func (w *WSConn) Read(ctx context.Context) (WSEvent, error) {
 	return ev, nil
 }
 
-// Close ends the socket.
 func (w *WSConn) Close() {
 	if w == nil || w.conn == nil {
 		return
@@ -88,7 +84,6 @@ func (w *WSConn) Close() {
 	w.conn = nil
 }
 
-// EventName reads the event name from either the typed or raw message.
 func EventName(ev WSEvent) string {
 	if ev.Event != "" {
 		return ev.Event
@@ -99,12 +94,10 @@ func EventName(ev WSEvent) string {
 	return ""
 }
 
-// Revoked reports the pairing_revoked event.
 func Revoked(ev WSEvent) bool {
 	return EventName(ev) == EventPairingRevoked
 }
 
-// LibraryChanged reports library_changed, with the new library name if sent.
 func LibraryChanged(ev WSEvent) (string, bool) {
 	if EventName(ev) != EventLibraryChanged {
 		return "", false
@@ -120,7 +113,6 @@ func LibraryChanged(ev WSEvent) (string, bool) {
 	return "", true
 }
 
-// Backoff returns the reconnect delay after n failures: 1, 2, 4, 8, 16 then 30s.
 func Backoff(attempt int) time.Duration {
 	if attempt < 0 {
 		attempt = 0
@@ -139,7 +131,6 @@ func Backoff(attempt int) time.Duration {
 	return delays[attempt]
 }
 
-// WSURL returns the redacted socket address for diagnostics.
 func (c *Client) WSURL() string {
 	u, err := url.Parse(c.BaseURL())
 	if err != nil {
@@ -155,7 +146,6 @@ func (c *Client) WSURL() string {
 	return u.String()
 }
 
-// DescribeFailure formats a concise user-facing error summary.
 func DescribeFailure(err error) string {
 	if err == nil {
 		return ""

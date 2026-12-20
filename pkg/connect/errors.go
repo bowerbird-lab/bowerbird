@@ -8,7 +8,6 @@ import (
 	"strings"
 )
 
-// ErrorKind is the client-side meaning of a failed request.
 type ErrorKind string
 
 const (
@@ -25,7 +24,6 @@ const (
 	KindCanceled     ErrorKind = "canceled"
 )
 
-// APIError is one failed HTTP exchange.
 type APIError struct {
 	Status  int
 	Code    string
@@ -57,10 +55,8 @@ func (e *APIError) Error() string {
 	return strings.Join(parts, ": ")
 }
 
-// Unwrap exposes the underlying transport failure, if any.
 func (e *APIError) Unwrap() error { return e.Err }
 
-// KindOf returns the error's kind, defaulting to network for unknown errors.
 func KindOf(err error) ErrorKind {
 	var api *APIError
 	if errors.As(err, &api) {
@@ -76,10 +72,8 @@ func KindOf(err error) ErrorKind {
 	return KindNetwork
 }
 
-// IsUnauthorized reports a session that must be re-paired.
 func IsUnauthorized(err error) bool { return KindOf(err) == KindUnauthorized }
 
-// IsUnsupported reports an endpoint the peer does not expose.
 func IsUnsupported(err error) bool { return KindOf(err) == KindUnsupported }
 
 func classifyStatus(status int, code, message string) ErrorKind {

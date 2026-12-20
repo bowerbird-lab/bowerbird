@@ -17,8 +17,6 @@ import (
 	"bowerbird/core"
 )
 
-// newRaceLibrary returns a manager with an empty library and its own user data
-// directory, so the test never touches the real user profile.
 func newRaceLibrary(t *testing.T, name string) *core.LibraryManager {
 	t.Helper()
 
@@ -31,16 +29,9 @@ func newRaceLibrary(t *testing.T, name string) *core.LibraryManager {
 	return mgr
 }
 
-// An OS file drop reaches the app twice - once through the webview drop handler
-// (ImportFromBase64) and once through the native drop handler (ImportFiles) - and
-// they race for the same content-addressed item. The loser used to delete the
-// shared item directory, leaving a row whose payload was gone: a card that could
-// not be previewed and a file that could never be re-imported.
 func TestConcurrentImportOfSameContentKeepsPayload(t *testing.T) {
 	mgr := newRaceLibrary(t, "Race")
 
-	// Large enough that both imports pass the deduplication check before either
-	// finishes writing.
 	payload := make([]byte, 16<<20)
 	if _, err := rand.Read(payload); err != nil {
 		t.Fatalf("rand: %v", err)
@@ -77,8 +68,6 @@ func TestConcurrentImportOfSameContentKeepsPayload(t *testing.T) {
 	}
 }
 
-// Re-importing the same bytes repairs an item whose payload is missing, which is
-// the state a row is left in when its directory was lost.
 func TestReimportRestoresMissingPayload(t *testing.T) {
 	mgr := newRaceLibrary(t, "Repair")
 
@@ -95,7 +84,6 @@ func TestReimportRestoresMissingPayload(t *testing.T) {
 		t.Fatalf("GetItems = %d items, err=%v", len(items), err)
 	}
 
-	// Simulate the damaged state: row present, payload gone.
 	if err := os.RemoveAll(items[0].ItemPath); err != nil {
 		t.Fatalf("remove item dir: %v", err)
 	}
@@ -158,7 +146,6 @@ func TestConcurrentFolderImportAndMillisecondSearch(t *testing.T) {
 		t.Fatalf("expected progress callbacks with total=%d, got calls=%d total=%d", totalFiles, progressCalls.Load(), lastTotal.Load())
 	}
 
-	// Verify all items are indexed and searchable in sub-millisecond latency
 	startQuery := time.Now()
 	allItems, err := mgr.GetItems("", "desc")
 	queryElapsed := time.Since(startQuery)
@@ -184,8 +171,6 @@ func TestConcurrentFolderImportAndMillisecondSearch(t *testing.T) {
 	t.Logf("Imported %d files across %d folders in %v; GetItems=%v; Search=%v", totalFiles, subFolders, importElapsed, queryElapsed, searchElapsed)
 }
 
-// Importing a file that is already the active library's own payload is a
-// no-op: no hashing, no copy, and no duplicate row.
 func TestImportSkipsActiveLibraryPayload(t *testing.T) {
 	mgr := newRaceLibrary(t, "SelfDrop")
 
@@ -214,8 +199,6 @@ func TestImportSkipsActiveLibraryPayload(t *testing.T) {
 	}
 }
 
-// A native drop of an item path inside the app routes as an internal item
-// (or skips it), never as an external import that shows another import pass.
 func TestNativeDropSkipsCurrentLibraryItem(t *testing.T) {
 	mgr := newRaceLibrary(t, "NativeSelfDrop")
 	svc := core.NewService(mgr)
@@ -247,9 +230,6 @@ func TestNativeDropSkipsCurrentLibraryItem(t *testing.T) {
 	}
 }
 
-// Items from another library are external files for the active library. They
-// must be routed through the import pipeline and deduplicated against the
-// active library only.
 func TestNativeDropImportsItemFromAnotherLibrary(t *testing.T) {
 	mgr := newRaceLibrary(t, "CrossLibraryDrop")
 	svc := core.NewService(mgr)
@@ -290,8 +270,6 @@ func TestNativeDropImportsItemFromAnotherLibrary(t *testing.T) {
 	}
 }
 
-// Loose files inside the active library are also its own data and are skipped
-// before the import pipeline starts.
 func TestNativeDropSkipsLooseFileInActiveLibrary(t *testing.T) {
 	mgr := newRaceLibrary(t, "LooseSelfDrop")
 	svc := core.NewService(mgr)
@@ -410,7 +388,6 @@ func TestImportModeCopyKeepsSourceAndMoveDeletesSource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Copy mode (default): source remains after import.
 	copied, err := mgr.ImportFiles([]string{copySrc})
 	if err != nil || len(copied) != 1 {
 		t.Fatalf("ImportFiles(copy) = %d, err=%v", len(copied), err)
@@ -419,12 +396,10 @@ func TestImportModeCopyKeepsSourceAndMoveDeletesSource(t *testing.T) {
 		t.Fatalf("copy mode removed source file: %v", err)
 	}
 
-	// Switch to move mode.
 	if err := svc.SetImportMode(core.ImportModeMove); err != nil {
 		t.Fatalf("SetImportMode(move): %v", err)
 	}
 
-	// Single file import in move mode deletes source.
 	moveSingle := filepath.Join(srcDir, "move-single.txt")
 	if err := os.WriteFile(moveSingle, []byte("move single content"), 0o644); err != nil {
 		t.Fatal(err)
@@ -440,7 +415,6 @@ func TestImportModeCopyKeepsSourceAndMoveDeletesSource(t *testing.T) {
 		t.Fatalf("moved payload missing in library: %v", err)
 	}
 
-	// Batch import in move mode deletes all imported sources.
 	moveBatchA := filepath.Join(srcDir, "move-a.txt")
 	moveBatchB := filepath.Join(srcDir, "move-b.txt")
 	if err := os.WriteFile(moveBatchA, []byte("move batch A"), 0o644); err != nil {
@@ -459,7 +433,6 @@ func TestImportModeCopyKeepsSourceAndMoveDeletesSource(t *testing.T) {
 		}
 	}
 
-	// Duplicate content in move mode also removes the source file.
 	moveDup := filepath.Join(srcDir, "move-dup.txt")
 	if err := os.WriteFile(moveDup, []byte("move single content"), 0o644); err != nil {
 		t.Fatal(err)
@@ -472,7 +445,6 @@ func TestImportModeCopyKeepsSourceAndMoveDeletesSource(t *testing.T) {
 		t.Fatalf("move mode kept duplicate source file %s (err=%v)", moveDup, err)
 	}
 
-	// Folder import in move mode removes imported files in the folder.
 	folderSrc := filepath.Join(srcDir, "folder-to-move")
 	if err := os.Mkdir(folderSrc, 0o755); err != nil {
 		t.Fatal(err)
@@ -488,7 +460,6 @@ func TestImportModeCopyKeepsSourceAndMoveDeletesSource(t *testing.T) {
 		t.Fatalf("move mode kept folder file %s (err=%v)", moveInFolder, err)
 	}
 
-	// Re-importing an active library payload in move mode must never delete it.
 	if _, err := mgr.ImportFiles([]string{moved1[0].FilePath}); err != nil {
 		t.Fatalf("ImportFiles(active payload): %v", err)
 	}
@@ -525,7 +496,6 @@ func TestRandomItemDirAndModifiedFileReimport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Import psd1: directory name must be random uppercase alphanumeric, not 64-char hex.
 	imp1, err := mgr.ImportFiles([]string{psd1})
 	if err != nil || len(imp1) != 1 {
 		t.Fatalf("ImportFiles(psd1) = %d, err=%v", len(imp1), err)
@@ -538,13 +508,10 @@ func TestRandomItemDirAndModifiedFileReimport(t *testing.T) {
 		t.Fatalf("itemDir %q does not match id %q", item1.ItemPath, item1.ID)
 	}
 
-	// 2. Edit psd1 in-place inside the library (simulating external editor save).
 	if err := os.WriteFile(item1.FilePath, v2, 0o644); err != nil {
 		t.Fatalf("edit item1 in-place: %v", err)
 	}
 
-	// 3. Import psd2 (which still has the original v1 hash).
-	// It must NOT be ignored; item1's hex must hot-update to v2, and psd2 must import cleanly.
 	imp2, err := mgr.ImportFiles([]string{psd2})
 	if err != nil || len(imp2) != 1 {
 		t.Fatalf("ImportFiles(psd2) = %d, err=%v", len(imp2), err)
@@ -573,7 +540,6 @@ func TestRandomItemDirAndModifiedFileReimport(t *testing.T) {
 		t.Fatalf("item2 hex = %s, want %s", item2.Hex, core.ComputeBytesSHA256(v1))
 	}
 
-	// 4. Importing psd2 again while unmodified must deduplicate.
 	imp2Again, err := mgr.ImportFiles([]string{psd2})
 	if err != nil || len(imp2Again) != 1 || imp2Again[0].ID != item2.ID {
 		t.Fatalf("re-import unmodified psd2: got %+v, err=%v", imp2Again, err)
@@ -583,7 +549,6 @@ func TestRandomItemDirAndModifiedFileReimport(t *testing.T) {
 		t.Fatalf("expected 2 items after duplicate import, got %d", len(items))
 	}
 
-	// 5. Deleting item1 must not delete item2.
 	if err := mgr.DeleteItem(item1.ID); err != nil {
 		t.Fatalf("DeleteItem(item1): %v", err)
 	}
@@ -604,8 +569,6 @@ func TestLegacyLibraryHexIndexInitAndCompat(t *testing.T) {
 	}
 	libPath := info.Path
 
-	// Build a legacy 64-char hex item directory and insert a row with empty hex,
-	// clearing hex_index_initialized to simulate opening an existing pre-migration library.
 	legacyPayload := []byte("legacy file payload v1")
 	legacyHex := core.ComputeBytesSHA256(legacyPayload)
 	legacyDir := filepath.Join(libPath, "items", legacyHex)
@@ -634,7 +597,6 @@ func TestLegacyLibraryHexIndexInitAndCompat(t *testing.T) {
 	}
 	_ = db.Close()
 
-	// Re-open the legacy library: OpenLibrary must initialize the hex index once.
 	if _, err := mgr.OpenLibrary(libPath); err != nil {
 		t.Fatalf("OpenLibrary: %v", err)
 	}
@@ -647,7 +609,6 @@ func TestLegacyLibraryHexIndexInitAndCompat(t *testing.T) {
 		t.Fatalf("legacy item hex = %q, want %q", gotLegacy.Hex, legacyHex)
 	}
 
-	// Importing a copy of the legacy file must deduplicate against the legacy item.
 	dupSrc := filepath.Join(t.TempDir(), "copy.txt")
 	if err := os.WriteFile(dupSrc, legacyPayload, 0o644); err != nil {
 		t.Fatal(err)
@@ -657,8 +618,6 @@ func TestLegacyLibraryHexIndexInitAndCompat(t *testing.T) {
 		t.Fatalf("expected deduplication against legacy item %s, got %+v, err=%v", legacyHex, impDup, err)
 	}
 
-	// Modify legacy file in-place, then import dupSrc again:
-	// legacy item's hex hot-updates, and dupSrc is imported into a new random directory!
 	editedLegacy := []byte("legacy file payload v2 edited")
 	if err := os.WriteFile(legacyFile, editedLegacy, 0o644); err != nil {
 		t.Fatal(err)
@@ -671,7 +630,6 @@ func TestLegacyLibraryHexIndexInitAndCompat(t *testing.T) {
 		t.Fatalf("expected new random uppercase alphanumeric ID, got %q", impNew[0].ID)
 	}
 
-	// Deleting the legacy item (whose id == legacyHex) must NOT delete the newly imported item (whose hex == legacyHex).
 	if err := mgr.DeleteItem(legacyHex); err != nil {
 		t.Fatalf("DeleteItem(legacyHex): %v", err)
 	}

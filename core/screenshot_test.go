@@ -88,7 +88,6 @@ func TestCaptureScreenSuccess(t *testing.T) {
 		return nil
 	}
 
-	// 1. Area Capture
 	itemArea, err := svc.CaptureArea()
 	if err != nil {
 		t.Fatalf("CaptureArea failed: %v", err)
@@ -113,7 +112,6 @@ func TestCaptureScreenSuccess(t *testing.T) {
 		t.Errorf("expected 'screenshot' tag, got tags %v", itemArea.Tags)
 	}
 
-	// 2. Fullscreen Capture
 	itemFull, err := svc.CaptureFullscreen()
 	if err != nil {
 		t.Fatalf("CaptureFullscreen failed: %v", err)
@@ -122,7 +120,6 @@ func TestCaptureScreenSuccess(t *testing.T) {
 		t.Fatalf("CaptureFullscreen failed or incorrect mode: %v", capturedMode)
 	}
 
-	// 3. Window Capture
 	itemWin, err := svc.CaptureWindow()
 	if err != nil {
 		t.Fatalf("CaptureWindow failed: %v", err)

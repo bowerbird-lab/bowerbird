@@ -13,9 +13,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// WelcomeView renders the mobile-only connect onboarding screen: scan a pairing
-// QR code, discover a computer on the LAN, or type its address and pairing
-// code. It delegates state and pairing actions to welcomeController.
 func WelcomeView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		bindHostTheme(cx, host)
@@ -140,8 +137,6 @@ func renderWelcomeHomeActions(ctrl *welcomeController) nsgocore.Node {
 	}
 }
 
-// renderWelcomeManual renders the typed-address panel: IP with automatic dots,
-// an optional port that defaults to 17878, and the pairing code.
 func renderWelcomeManual(_ *nsgocore.Scope, colors ui.Colors, ctrl *welcomeController) nsgocore.Node {
 	return nsgocore.View{
 		TestID: "welcome-manual-panel",
@@ -192,8 +187,6 @@ func renderWelcomeManual(_ *nsgocore.Scope, colors ui.Colors, ctrl *welcomeContr
 	}
 }
 
-// renderWelcomeDiscover renders the LAN panel: the computers found on the
-// network, each of which fills the address form for pairing.
 func renderWelcomeDiscover(_ *nsgocore.Scope, colors ui.Colors, ctrl *welcomeController) nsgocore.Node {
 	rows := make([]nsgocore.Node, 0, len(ctrl.state.discoveredSig.Get()))
 	for i, item := range ctrl.state.discoveredSig.Get() {

@@ -24,7 +24,6 @@ var (
 	validPluginIDRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-.]+$`)
 )
 
-// InstalledPlugin represents an installed plugin persisted in installed.json.
 type InstalledPlugin struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
@@ -44,7 +43,6 @@ type InstalledPlugin struct {
 	UpdateURL      string   `json:"updateUrl,omitempty"`
 }
 
-// PluginInstallRequest represents a requested plugin installation.
 type PluginInstallRequest struct {
 	ManifestURL string `json:"manifestUrl"`
 	ID          string `json:"id"`
@@ -52,7 +50,6 @@ type PluginInstallRequest struct {
 	Name        string `json:"name"`
 }
 
-// PluginUpdateInfo represents available update details for an installed plugin.
 type PluginUpdateInfo struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
@@ -65,27 +62,23 @@ type PluginUpdateInfo struct {
 	Changelog      []string `json:"changelog,omitempty"`
 }
 
-// BatchCheckUpdateRequest represents batch payload sent to a marketplace.
 type BatchCheckUpdateRequest struct {
 	Plugins []PluginCheckItem `json:"plugins"`
 }
 
-// PluginCheckItem represents individual plugin query in a batch update request.
 type PluginCheckItem struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
 }
 
-// BatchCheckUpdateResponse represents response from a marketplace update check endpoint.
 type BatchCheckUpdateResponse struct {
 	Updates []PluginUpdateInfo `json:"updates"`
 }
 
-// PluginManager manages plugin installation, validation, storage, and persistence.
 type PluginManager struct {
 	mu              sync.RWMutex
-	baseDir         string // <UserDataDir>/plugins
-	indexPath       string // <UserDataDir>/plugins/installed.json
+	baseDir         string
+	indexPath       string
 	plugins         map[string]*InstalledPlugin
 	pendingInstall  *PluginInstallRequest
 	httpClient      *http.Client
@@ -94,12 +87,10 @@ type PluginManager struct {
 	networkSettings NetworkSettings
 }
 
-// NewPluginManager creates a PluginManager with default path in UserDataDir()/plugins.
 func NewPluginManager() *PluginManager {
 	return NewPluginManagerWithDir(filepath.Join(UserDataDir(), "plugins"))
 }
 
-// NewPluginManagerWithDir creates a PluginManager rooted at a custom directory.
 func NewPluginManagerWithDir(baseDir string) *PluginManager {
 	pm := &PluginManager{
 		baseDir:         baseDir,
@@ -117,15 +108,12 @@ func NewPluginManagerWithDir(baseDir string) *PluginManager {
 	return pm
 }
 
-// SetHost sets the desktop shell used for event emission.
 func (pm *PluginManager) SetHost(host Host) {
 	pm.hostMu.Lock()
 	pm.host = host
 	pm.hostMu.Unlock()
 }
 
-// emit forwards an event to the host when one is attached. It uses hostMu,
-// not pm.mu: callers emit while holding pm.mu.
 func (pm *PluginManager) emit(name string, payload any) {
 	pm.hostMu.RLock()
 	host := pm.host
@@ -135,7 +123,6 @@ func (pm *PluginManager) emit(name string, payload any) {
 	}
 }
 
-// UpdateNetworkSettings updates the proxy configuration used for plugin downloads and update checks.
 func (pm *PluginManager) UpdateNetworkSettings(settings NetworkSettings) {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
@@ -145,14 +132,12 @@ func (pm *PluginManager) UpdateNetworkSettings(settings NetworkSettings) {
 	}
 }
 
-// GetNetworkSettings returns the current network/proxy settings of the plugin manager.
 func (pm *PluginManager) GetNetworkSettings() NetworkSettings {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
 	return pm.networkSettings
 }
 
-// getProxyDescription returns a human-readable description of the proxy used for targetURL.
 func (pm *PluginManager) getProxyDescription(targetURL string) string {
 	pm.mu.RLock()
 	settings := pm.networkSettings
@@ -165,14 +150,12 @@ func (pm *PluginManager) getProxyDescription(targetURL string) string {
 	return desc
 }
 
-// SetPendingInstall records a pending installation request for the Settings window to consume.
 func (pm *PluginManager) SetPendingInstall(req *PluginInstallRequest) {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
 	pm.pendingInstall = req
 }
 
-// GetPendingInstall returns the current pending installation request.
 func (pm *PluginManager) GetPendingInstall() *PluginInstallRequest {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
@@ -183,21 +166,18 @@ func (pm *PluginManager) GetPendingInstall() *PluginInstallRequest {
 	return &copyReq
 }
 
-// ClearPendingInstall clears the pending installation request.
 func (pm *PluginManager) ClearPendingInstall() {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
 	pm.pendingInstall = nil
 }
 
-// GetBaseDir returns the base plugins directory.
 func (pm *PluginManager) GetBaseDir() string {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
 	return pm.baseDir
 }
 
-// GetPluginDir returns the absolute directory for a specific plugin.
 func (pm *PluginManager) GetPluginDir(id string) string {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
@@ -217,7 +197,6 @@ func hasPreviewOrUIRuntime(m *PluginManifest) bool {
 	return false
 }
 
-// ValidateManifest validates marketplace/installed plugin manifest fields and prevents path traversal.
 func ValidateManifest(m *PluginManifest) error {
 	if m == nil {
 		return errors.New("manifest is nil")
@@ -240,7 +219,6 @@ func ValidateManifest(m *PluginManifest) error {
 	return ValidatePluginManifest(m)
 }
 
-// loadIndexLocked reads installed.json if present.
 func (pm *PluginManager) loadIndexLocked() {
 	data, err := os.ReadFile(pm.indexPath)
 	if err != nil {
@@ -272,7 +250,6 @@ func (pm *PluginManager) loadIndexLocked() {
 	}
 }
 
-// saveIndexLocked atomically writes installed.json.
 func (pm *PluginManager) saveIndexLocked() error {
 	list := make([]InstalledPlugin, 0, len(pm.plugins))
 	for _, p := range pm.plugins {
@@ -301,7 +278,6 @@ func (pm *PluginManager) saveIndexLocked() error {
 	return os.Rename(tmpFile, pm.indexPath)
 }
 
-// ListInstalledPlugins returns a list of installed plugins.
 func (pm *PluginManager) ListInstalledPlugins() ([]InstalledPlugin, error) {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
@@ -322,9 +298,6 @@ func (pm *PluginManager) listInstalledPluginsLocked() []InstalledPlugin {
 	return result
 }
 
-// scanLocalPluginsLocked scans baseDir for manually placed plugin folders,
-// validates manifests, registers new plugins as disabled by default,
-// cleans up removed plugins, and saves installed.json.
 func readPluginManifestFile(dir string) ([]byte, error) {
 	if data, err := os.ReadFile(filepath.Join(dir, "plugin.json")); err == nil {
 		return data, nil
@@ -378,7 +351,6 @@ func (pm *PluginManager) scanLocalPluginsLocked() bool {
 			continue
 		}
 
-		// Verify main entry file exists when declared
 		if m.Main != "" {
 			mainFile := filepath.Join(pluginFolder, filepath.FromSlash(m.Main))
 			if info, err := os.Stat(mainFile); err != nil || info.IsDir() {
@@ -391,7 +363,6 @@ func (pm *PluginManager) scanLocalPluginsLocked() bool {
 		scanned++
 
 		if existing, found := pm.plugins[m.ID]; found {
-			// Update metadata if changed on disk
 			metaUpdated := false
 			if existing.Name != m.Name || existing.Version != m.Version ||
 				existing.Description != m.Description || existing.Author != m.Author ||
@@ -413,10 +384,8 @@ func (pm *PluginManager) scanLocalPluginsLocked() bool {
 			if metaUpdated {
 				state = "metadata updated"
 			}
-			// enabled 状态属于用户设置，扫描不得重置；这里把当前值记进日志便于排查
 			RecordLog("info", "plugin", fmt.Sprintf("Local plugin matched manifest: %s (v%s, %s, enabled=%t)", m.ID, m.Version, state, existing.Enabled), pluginFolder, 0)
 		} else {
-			// Newly discovered manual plugin: register as disabled by default
 			installed := &InstalledPlugin{
 				ID:           m.ID,
 				Name:         m.Name,
@@ -429,7 +398,7 @@ func (pm *PluginManager) scanLocalPluginsLocked() bool {
 				MimePrefixes: m.MimePrefixes,
 				SupportsZoom: m.SupportsZoom,
 				Main:         m.Main,
-				Enabled:      false, // 默认禁用 per user requirement
+				Enabled:      false,
 				InstalledAt:  time.Now().UTC().Format(time.RFC3339),
 				SourceURL:    "manual",
 			}
@@ -439,7 +408,6 @@ func (pm *PluginManager) scanLocalPluginsLocked() bool {
 		}
 	}
 
-	// Remove index entries for plugins whose directories no longer exist on disk
 	for id := range pm.plugins {
 		if !seenIDs[id] {
 			pluginDir := filepath.Join(pm.baseDir, id)
@@ -460,7 +428,6 @@ func (pm *PluginManager) scanLocalPluginsLocked() bool {
 	return changed
 }
 
-// summarizePluginStates renders an "id=enabled" summary for logs.
 func summarizePluginStates(plugins map[string]*InstalledPlugin) string {
 	parts := make([]string, 0, len(plugins))
 	for _, p := range plugins {
@@ -470,7 +437,6 @@ func summarizePluginStates(plugins map[string]*InstalledPlugin) string {
 	return strings.Join(parts, ", ")
 }
 
-// ScanLocalPlugins scans the plugin directory for manually dropped plugins and updates the index.
 func (pm *PluginManager) ScanLocalPlugins() ([]InstalledPlugin, error) {
 	pm.mu.Lock()
 	RecordLog("info", "plugin", "Manual local plugin scan requested", fmt.Sprintf("dir=%s", pm.baseDir), 0)
@@ -487,7 +453,6 @@ func (pm *PluginManager) ScanLocalPlugins() ([]InstalledPlugin, error) {
 	return list, nil
 }
 
-// GetInstalledPlugin returns details of an installed plugin by ID.
 func (pm *PluginManager) GetInstalledPlugin(id string) (*InstalledPlugin, error) {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
@@ -500,12 +465,10 @@ func (pm *PluginManager) GetInstalledPlugin(id string) (*InstalledPlugin, error)
 	return &copyP, nil
 }
 
-// InstallPlugin is an alias for InstallPluginFromURL.
 func (pm *PluginManager) InstallPlugin(pluginURL string) (*InstalledPlugin, error) {
 	return pm.InstallPluginFromURL(pluginURL)
 }
 
-// InstallPluginFromURL downloads, extracts, validates, and installs a plugin atomically.
 func (pm *PluginManager) InstallPluginFromURL(pluginURL string) (*InstalledPlugin, error) {
 	startTotal := time.Now()
 	proxyDesc := pm.getProxyDescription(pluginURL)
@@ -519,7 +482,6 @@ func (pm *PluginManager) InstallPluginFromURL(pluginURL string) (*InstalledPlugi
 		return nil, err
 	}
 
-	// Phase 1: Staging directory creation
 	stagingName := fmt.Sprintf(".staging-%d-%d", time.Now().UnixNano(), os.Getpid())
 	stagingDir := filepath.Join(pm.baseDir, stagingName)
 	if err := os.MkdirAll(stagingDir, 0755); err != nil {
@@ -531,11 +493,9 @@ func (pm *PluginManager) InstallPluginFromURL(pluginURL string) (*InstalledPlugi
 		_ = os.RemoveAll(stagingDir)
 	}()
 
-	// Phase 2: Download & Extraction
 	RecordLog("info", "plugin", fmt.Sprintf("[Phase 2/5] Downloading plugin from %s (proxy: %s)", pluginURL, proxyDesc), "", 0)
 	manifest, err := pm.downloadAndExtract(pluginURL, stagingDir)
 	if err != nil {
-		// Fallback for official plugins: if marketplace worker endpoint fails, try official GitHub releases
 		if pID := extractPluginIDFromURL(pluginURL); pID != "" {
 			RecordLog("info", "plugin", fmt.Sprintf("Primary download failed for %s (%v), attempting fallback from official GitHub releases...", pID, err), "", 0)
 			fallbackCandidates := []string{
@@ -574,8 +534,6 @@ func (pm *PluginManager) InstallPluginFromURL(pluginURL string) (*InstalledPlugi
 	return installed, nil
 }
 
-// InstallPluginFromDir validates and installs a plugin from a local directory
-// into the managed plugins directory. Useful for local development and debugging.
 func (pm *PluginManager) InstallPluginFromDir(srcDir string) (*InstalledPlugin, error) {
 	cleaned := filepath.Clean(strings.TrimSpace(srcDir))
 	if cleaned == "" || cleaned == "." {
@@ -589,7 +547,6 @@ func (pm *PluginManager) InstallPluginFromDir(srcDir string) (*InstalledPlugin, 
 		return nil, errors.New("dropped path is not a directory")
 	}
 
-	// Ensure manifest exists before copying the directory tree.
 	manifestBytes, err := readPluginManifestFile(cleaned)
 	if err != nil {
 		return nil, fmt.Errorf("plugin.json or manifest.json not found in %s: %w", cleaned, err)
@@ -649,14 +606,12 @@ func copyPluginDir(srcDir, dstDir string) error {
 }
 
 func (pm *PluginManager) installFromStagingDir(stagingDir string, manifest *PluginManifest, sourceURL, marketplaceURL, updateURL string) (*InstalledPlugin, error) {
-	// Phase 3: Manifest & Files Validation
 	RecordLog("info", "plugin", fmt.Sprintf("[Phase 3/5] Validating plugin manifest: id=%s, name=%q, version=%s", manifest.ID, manifest.Name, manifest.Version), "", 0)
 	if err := ValidateManifest(manifest); err != nil {
 		RecordLog("error", "plugin", fmt.Sprintf("[Phase 3/5] Plugin manifest validation failed for %s: %v", manifest.ID, err), "", 0)
 		return nil, fmt.Errorf("invalid plugin manifest: %w", err)
 	}
 
-	// Verify main entry file exists in stagingDir when declared
 	if manifest.Main != "" {
 		mainPath := filepath.Join(stagingDir, filepath.FromSlash(manifest.Main))
 		if info, err := os.Stat(mainPath); err != nil || info.IsDir() {
@@ -665,7 +620,6 @@ func (pm *PluginManager) installFromStagingDir(stagingDir string, manifest *Plug
 		}
 	}
 
-	// Verify preview entry file if declared
 	if manifest.Preview.Entry != "" {
 		previewPath := filepath.Join(stagingDir, filepath.FromSlash(manifest.Preview.Entry))
 		if info, err := os.Stat(previewPath); err != nil || info.IsDir() {
@@ -674,7 +628,6 @@ func (pm *PluginManager) installFromStagingDir(stagingDir string, manifest *Plug
 		}
 	}
 
-	// Verify UI entry files if declared
 	for _, entry := range append(append([]PluginUIEntry{}, manifest.UI.Panels...), manifest.UI.Windows...) {
 		if entry.Entry == "" {
 			continue
@@ -706,7 +659,6 @@ func (pm *PluginManager) installFromStagingDir(stagingDir string, manifest *Plug
 		return nil, fmt.Errorf("failed to move plugin to destination directory: %w", err)
 	}
 
-	// Phase 5: Registration & Persistence
 	RecordLog("info", "plugin", fmt.Sprintf("[Phase 5/5] Registering plugin in installed.json: %s (v%s)", manifest.ID, manifest.Version), "", 0)
 	installed := &InstalledPlugin{
 		ID:             manifest.ID,
@@ -744,7 +696,6 @@ func (pm *PluginManager) installFromStagingDir(stagingDir string, manifest *Plug
 	return &copyP, nil
 }
 
-// downloadAndExtract handles both zip bundle archives and standalone JSON manifests.
 func (pm *PluginManager) downloadAndExtract(rawURL string, stagingDir string) (*PluginManifest, error) {
 	parsedURL, err := url.Parse(rawURL)
 	if err != nil {
@@ -799,7 +750,6 @@ func (pm *PluginManager) downloadAndExtract(rawURL string, stagingDir string) (*
 		RecordLog("info", "plugin", fmt.Sprintf("Downloaded %d bytes from %s in %dms", len(bodyBytes), rawURL, dlDuration), "", dlDuration)
 	}
 
-	// Check if this payload is a zip archive
 	isZip := strings.HasSuffix(strings.ToLower(parsedURL.Path), ".zip") ||
 		(len(bodyBytes) >= 4 && bodyBytes[0] == 0x50 && bodyBytes[1] == 0x4B && bodyBytes[2] == 0x03 && bodyBytes[3] == 0x04)
 
@@ -834,7 +784,6 @@ func (pm *PluginManager) downloadAndExtract(rawURL string, stagingDir string) (*
 		return &m, nil
 	}
 
-	// Treat as JSON manifest
 	RecordLog("info", "plugin", fmt.Sprintf("Detected standalone JSON manifest (%d bytes), parsing...", len(bodyBytes)), "", 0)
 	var m PluginManifest
 	if err := json.Unmarshal(bodyBytes, &m); err != nil {
@@ -845,7 +794,6 @@ func (pm *PluginManager) downloadAndExtract(rawURL string, stagingDir string) (*
 		RecordLog("error", "plugin", fmt.Sprintf("Validation of standalone manifest failed: %v", err), "", 0)
 		return nil, err
 	}
-	// Save plugin.json and manifest.json in stagingDir
 	if err := os.WriteFile(filepath.Join(stagingDir, "plugin.json"), bodyBytes, 0644); err != nil {
 		return nil, err
 	}
@@ -853,28 +801,23 @@ func (pm *PluginManager) downloadAndExtract(rawURL string, stagingDir string) (*
 		return nil, err
 	}
 
-	// Resolve asset base URL
-	// E.g. http://example.com/plugins/my-plugin/manifest.json -> http://example.com/plugins/my-plugin/
 	baseURL := *parsedURL
 	if !strings.HasSuffix(baseURL.Path, "/") {
 		baseURL.Path = path.Dir(baseURL.Path) + "/"
 	}
 
-	// Download main JS
 	if m.Main != "" {
 		if err := pm.downloadAssetToStaging(&baseURL, m.Main, stagingDir, m.ID); err != nil {
 			return nil, fmt.Errorf("failed to download main file %q: %w", m.Main, err)
 		}
 	}
 
-	// Download preview entry if specified
 	if m.Preview.Entry != "" {
 		if err := pm.downloadAssetToStaging(&baseURL, m.Preview.Entry, stagingDir, m.ID); err != nil {
 			return nil, fmt.Errorf("failed to download preview entry %q: %w", m.Preview.Entry, err)
 		}
 	}
 
-	// Download UI entries if specified
 	for _, entry := range append(append([]PluginUIEntry{}, m.UI.Panels...), m.UI.Windows...) {
 		if entry.Entry == "" {
 			continue
@@ -884,7 +827,6 @@ func (pm *PluginManager) downloadAndExtract(rawURL string, stagingDir string) (*
 		}
 	}
 
-	// Download icon if relative
 	if m.Icon != "" && !strings.HasPrefix(m.Icon, "data:") && !strings.Contains(m.Icon, "://") {
 		_ = pm.downloadAssetToStaging(&baseURL, m.Icon, stagingDir, m.ID)
 	}
@@ -892,7 +834,6 @@ func (pm *PluginManager) downloadAndExtract(rawURL string, stagingDir string) (*
 	return &m, nil
 }
 
-// downloadAssetToStaging downloads a relative asset referenced by the manifest into stagingDir.
 func (pm *PluginManager) downloadAssetToStaging(baseURL *url.URL, relativePath string, stagingDir string, pluginID string) error {
 	destPath := filepath.Join(stagingDir, filepath.FromSlash(relativePath))
 	if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
@@ -1011,14 +952,12 @@ func extractPluginIDFromURL(rawURL string) string {
 	return ""
 }
 
-// extractZipSafely unpacks all entries from a zip reader while preventing Zip Slip attacks.
 func extractZipSafely(zipReader *zip.Reader, destDir string) error {
 	destClean := filepath.Clean(destDir)
 	for _, f := range zipReader.File {
 		cleanName := filepath.Clean(f.Name)
 		targetPath := filepath.Join(destClean, cleanName)
 
-		// Guard against Zip Slip directory traversal
 		if !strings.HasPrefix(targetPath, destClean+string(filepath.Separator)) && targetPath != destClean {
 			return fmt.Errorf("illegal file path in zip archive: %s", f.Name)
 		}
@@ -1059,7 +998,6 @@ func extractZipSafely(zipReader *zip.Reader, destDir string) error {
 	return nil
 }
 
-// flattenIfSingleFolder reorganizes extracted contents if the archive wrapped all files inside one folder.
 func flattenIfSingleFolder(dir string) error {
 	if hasPluginManifestFile(dir) {
 		return nil
@@ -1096,7 +1034,6 @@ func flattenIfSingleFolder(dir string) error {
 	return nil
 }
 
-// UninstallPlugin removes the plugin folder and updates installed.json.
 func (pm *PluginManager) UninstallPlugin(id string) error {
 	pm.mu.Lock()
 	locked := true
@@ -1133,7 +1070,6 @@ func (pm *PluginManager) UninstallPlugin(id string) error {
 	return nil
 }
 
-// SetPluginEnabled toggles whether a plugin is enabled.
 func (pm *PluginManager) SetPluginEnabled(id string, enabled bool) error {
 	pm.mu.Lock()
 	locked := true
@@ -1179,8 +1115,6 @@ func extractMarketplaceURL(rawURL string) string {
 	return ""
 }
 
-// CompareSemVer compares two semantic version strings (e.g. "1.2.3" vs "1.2.0").
-// Returns 1 if v1 > v2, -1 if v1 < v2, and 0 if v1 == v2.
 func CompareSemVer(v1, v2 string) int {
 	clean1 := strings.TrimPrefix(strings.TrimSpace(v1), "v")
 	clean2 := strings.TrimPrefix(strings.TrimSpace(v2), "v")
@@ -1209,9 +1143,6 @@ func CompareSemVer(v1, v2 string) int {
 	return 0
 }
 
-// CheckPluginUpdates inspects all installed plugins, groups them by marketplace origin,
-// queries each marketplace in batch to minimize network requests, and falls back to single
-// manifest checks when needed.
 func (pm *PluginManager) CheckPluginUpdates() ([]PluginUpdateInfo, error) {
 	pm.mu.RLock()
 	allInstalled := make([]*InstalledPlugin, 0, len(pm.plugins))
@@ -1225,7 +1156,6 @@ func (pm *PluginManager) CheckPluginUpdates() ([]PluginUpdateInfo, error) {
 		return []PluginUpdateInfo{}, nil
 	}
 
-	// 1. Group plugins by MarketplaceURL
 	groups := make(map[string][]*InstalledPlugin)
 	var standalone []*InstalledPlugin
 
@@ -1246,7 +1176,6 @@ func (pm *PluginManager) CheckPluginUpdates() ([]PluginUpdateInfo, error) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
-	// 2. Query each marketplace in batch
 	for marketURL, pluginList := range groups {
 		wg.Add(1)
 		go func(mURL string, pList []*InstalledPlugin) {
@@ -1259,7 +1188,6 @@ func (pm *PluginManager) CheckPluginUpdates() ([]PluginUpdateInfo, error) {
 				return
 			}
 
-			// Fallback: check each plugin's manifest individually if batch endpoint unavailable
 			for _, p := range pList {
 				if info := pm.checkSinglePluginUpdate(p); info != nil {
 					mu.Lock()
@@ -1270,7 +1198,6 @@ func (pm *PluginManager) CheckPluginUpdates() ([]PluginUpdateInfo, error) {
 		}(marketURL, pluginList)
 	}
 
-	// 3. Query standalone plugins individually
 	for _, p := range standalone {
 		wg.Add(1)
 		go func(plugin *InstalledPlugin) {
@@ -1385,7 +1312,6 @@ func (pm *PluginManager) checkSinglePluginUpdate(p *InstalledPlugin) *PluginUpda
 	return nil
 }
 
-// UpgradePlugin downloads and updates an installed plugin from its remembered update/source URL.
 func (pm *PluginManager) UpgradePlugin(id string) (*InstalledPlugin, error) {
 	RecordLog("info", "plugin", fmt.Sprintf("Initiating upgrade for plugin %s", id), "", 0)
 	pm.mu.RLock()

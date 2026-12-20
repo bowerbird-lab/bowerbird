@@ -19,14 +19,10 @@ import (
 )
 
 const (
-	// PreviewSingleEdge is the longest edge of a single dragged preview image.
-	PreviewSingleEdge = 160
-	// PreviewStackEdge is the longest edge of each image in a multi-item stack.
-	PreviewStackEdge = 92
-	// PreviewStackCanvas is the square canvas size of a stacked preview.
+	PreviewSingleEdge  = 160
+	PreviewStackEdge   = 92
 	PreviewStackCanvas = 132
-	// PreviewStackSlots is the maximum number of items rendered in a stack.
-	PreviewStackSlots = 4
+	PreviewStackSlots  = 4
 
 	previewCorner      = 8.0
 	previewBorderAlpha = 42
@@ -34,22 +30,18 @@ const (
 	previewMaxPixels   = 24 << 20
 )
 
-// Preview holds a rendered drag preview image, its PNG encoding, and the
-// cursor hotspot relative to the top-left corner.
 type Preview struct {
 	Image   image.Image
 	PNG     []byte
 	Hotspot image.Point
 }
 
-// PreviewCache is a small bounded LRU-ish FIFO cache for rendered drag previews.
 type PreviewCache struct {
 	entries map[string]*Preview
 	order   []string
 	limit   int
 }
 
-// NewPreviewCache creates a PreviewCache with the default capacity.
 func NewPreviewCache() *PreviewCache {
 	return &PreviewCache{
 		entries: make(map[string]*Preview),
@@ -57,8 +49,6 @@ func NewPreviewCache() *PreviewCache {
 	}
 }
 
-// GetOrBuild returns a cached Preview for key, or builds and caches it using
-// the provided item keys and image loader.
 func (c *PreviewCache) GetOrBuild(key string, count int, load func(index int) image.Image) *Preview {
 	if c == nil {
 		return BuildPreview(count, load)
@@ -83,8 +73,6 @@ func (c *PreviewCache) GetOrBuild(key string, count int, load func(index int) im
 	return p
 }
 
-// BuildPreview renders a single or stacked drag preview from count items,
-// calling load(i) for each item index in [0, count).
 func BuildPreview(count int, load func(index int) image.Image) *Preview {
 	if count <= 0 || load == nil {
 		return nil
@@ -156,8 +144,6 @@ func buildStackedPreview(count int, load func(index int) image.Image) (image.Ima
 	return dst, image.Pt(PreviewStackCanvas/2, PreviewStackCanvas/2)
 }
 
-// DecodeImageFile decodes an image file if its pixel count does not exceed the
-// preview pixel cap.
 func DecodeImageFile(path string) image.Image {
 	if path == "" {
 		return nil

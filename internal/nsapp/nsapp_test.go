@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,7 +145,7 @@ func TestKeyEventToAccelerator(t *testing.T) {
 func TestPrefsRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	want := DefaultPrefs()
-	want.LiquidGlass = true
+	want.UIStyleMode = UIStyleNative
 	want.LayoutMode = "grid"
 	want.FolderDisplayMode = FolderDisplayCanvas
 	want.FolderStyleMode = FolderStyleRefined
@@ -158,7 +159,7 @@ func TestPrefsRoundTrip(t *testing.T) {
 		t.Fatalf("SavePrefs: %v", err)
 	}
 	got := LoadPrefs(dir)
-	if got.LiquidGlass != want.LiquidGlass || got.LayoutMode != want.LayoutMode ||
+	if got.UIStyleMode != want.UIStyleMode || got.LayoutMode != want.LayoutMode ||
 		got.FolderDisplayMode != want.FolderDisplayMode ||
 		got.FolderStyleMode != want.FolderStyleMode ||
 		got.SidebarWidth != want.SidebarWidth || got.InspectorWidth != want.InspectorWidth ||
@@ -171,6 +172,9 @@ func TestPrefsRoundTrip(t *testing.T) {
 	}
 	if norm := NormalizePrefs(Prefs{FolderStyleMode: "bogus"}); norm.FolderStyleMode != FolderStyleSimple {
 		t.Fatalf("NormalizePrefs bogus FolderStyleMode = %q, want %q", norm.FolderStyleMode, FolderStyleSimple)
+	}
+	if norm := NormalizePrefs(Prefs{VariantStyleMode: "bogus"}); norm.VariantStyleMode != VariantStyleCover {
+		t.Fatalf("NormalizePrefs bogus VariantStyleMode = %q, want %q", norm.VariantStyleMode, VariantStyleCover)
 	}
 }
 
@@ -235,7 +239,6 @@ func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
 		t.Fatalf("could not identify imported item IDs: %+v", imported)
 	}
 
-	// Select first item and rate it in the inspector.
 	app.Press("id:gallery-item-" + sunsetID)
 	app.Find("id:inspector-detail")
 	app.Press("id:inspector-rating-4")
@@ -247,52 +250,33 @@ func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
 		t.Fatal("expected standalone header-import-btn to be removed")
 	}
 
-	zoomSlider := app.FindMounted("id:header-zoom")
-	if zoomSlider.Component != appui.NativeSliderComponent {
-		t.Fatalf("header-zoom Component = %q, want %q", zoomSlider.Component, appui.NativeSliderComponent)
-	}
-	if zoomSlider.NativeProps["min"] != minGalleryRowHeight || zoomSlider.NativeProps["max"] != maxGalleryRowHeight {
-		t.Fatalf("header-zoom bounds props = %+v, want min=%v max=%v", zoomSlider.NativeProps, minGalleryRowHeight, maxGalleryRowHeight)
-	}
-	if zoomSlider.NativeProps["value"] != defaultRowHeight {
-		t.Fatalf("header-zoom initial value = %v, want %v", zoomSlider.NativeProps["value"], defaultRowHeight)
-	}
-	app.Emit("id:header-zoom", "change", 260.0)
-	if got := ws.prefs.Get().RowHeight; got != 260.0 {
-		t.Fatalf("RowHeight after native slider change = %v, want 260", got)
-	}
-	app.Emit("id:header-zoom", "change", defaultRowHeight)
-
-	// Header actions no longer show layout switcher or refresh button.
-	if matches := app.Query("id:header-layout-switcher"); len(matches) != 0 {
-		t.Fatalf("expected header-layout-switcher to be removed, got %d", len(matches))
+	if app.Exists("id:header-zoom") {
+		t.Fatal("expected header-zoom slider to be removed from desktop topbar")
 	}
 	if matches := app.Query("id:header-refresh-btn"); len(matches) != 0 {
 		t.Fatalf("expected header-refresh-btn to be removed, got %d", len(matches))
 	}
 
-	// Switch layout modes justified -> grid -> list -> justified and verify persistence.
-	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "grid" }) })
-	app.Settle()
+	app.Press("id:header-layout-btn")
+	app.Press("id:layout-mode-grid")
 	if got := ws.prefs.Get().LayoutMode; got != "grid" {
 		t.Fatalf("layout mode = %q, want grid", got)
 	}
 	if persisted := LoadPrefs(dataDir); persisted.LayoutMode != "grid" {
 		t.Fatalf("persisted layout mode = %q, want grid", persisted.LayoutMode)
 	}
-	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "list" }) })
-	app.Settle()
+	app.Press("id:header-layout-btn")
+	app.Press("id:layout-mode-list")
 	if got := ws.prefs.Get().LayoutMode; got != "list" {
 		t.Fatalf("layout mode = %q, want list", got)
 	}
 	app.Find("id:gallery-item-" + sunsetID)
-	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "justified" }) })
-	app.Settle()
+	app.Press("id:header-layout-btn")
+	app.Press("id:layout-mode-justified")
 	if got := ws.prefs.Get().LayoutMode; got != "justified" {
 		t.Fatalf("layout mode = %q, want justified", got)
 	}
 
-	// Search filters gallery items live.
 	app.Type("id:header-search", "sunset")
 	app.Find("id:gallery-item-" + sunsetID)
 	if app.Exists("id:gallery-item-" + mountainID) {
@@ -301,8 +285,8 @@ func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
 	app.Press("id:header-clear-search")
 	app.Find("id:gallery-item-" + mountainID)
 
-	// Open and close preview overlay.
-	app.Press("id:inspector-preview-btn")
+	app.Press("id:inspector-more-btn")
+	app.Press("id:inspector-more-preview")
 	app.Find("id:preview-overlay")
 	app.Press("id:preview-close")
 	if app.Exists("id:preview-overlay") {
@@ -341,7 +325,6 @@ func TestWorkspace_FiltersTagsHistoryFilmstripAndI18n(t *testing.T) {
 	app.Find("id:filter-bar")
 	assertNoRawI18nKeys(t, "MainView-Initial", app.Texts())
 
-	// Filter by orientation=landscape and reset via filter-reset button.
 	ws.SetFilters(func(f *applogic.Filters) {
 		f.SetSingleValue(applogic.FilterOrientation, "landscape")
 	})
@@ -350,10 +333,10 @@ func TestWorkspace_FiltersTagsHistoryFilmstripAndI18n(t *testing.T) {
 	if app.Exists("id:gallery-item-" + tallID) {
 		t.Fatalf("expected tall item %s filtered out under landscape orientation", tallID)
 	}
+	app.Press("id:filter-manage-btn")
 	app.Press("id:filter-reset")
 	app.Find("id:gallery-item-" + tallID)
 
-	// Navigate to Tags manager and create a new tag via modal dialog.
 	app.Press("id:nav-tags")
 	app.Find("id:tags-view")
 	assertNoRawI18nKeys(t, "MainView-Tags", app.Texts())
@@ -363,7 +346,6 @@ func TestWorkspace_FiltersTagsHistoryFilmstripAndI18n(t *testing.T) {
 	app.Press("id:create-tag-submit")
 	app.Find("id:tag-row-reference")
 
-	// Assign tag to wide item and open filtered tag gallery, then check Back/Forward history.
 	if err := svc.AddTagToItem(wideID, "reference"); err != nil {
 		t.Fatalf("AddTagToItem: %v", err)
 	}
@@ -387,7 +369,6 @@ func TestWorkspace_FiltersTagsHistoryFilmstripAndI18n(t *testing.T) {
 	app.Find("id:header-forward")
 	app.Find("id:gallery-item-" + wideID)
 
-	// Reset filters, open preview, and verify filmstrip & fit control.
 	ws.ClearFilters()
 	app.Settle()
 	app.Find("id:gallery-item-" + wideID)
@@ -395,11 +376,13 @@ func TestWorkspace_FiltersTagsHistoryFilmstripAndI18n(t *testing.T) {
 	app.Settle()
 	app.Find("id:preview-overlay")
 	app.Find("id:preview-filmstrip")
+	app.Find("id:preview-filmstrip-prev")
+	app.Find("id:preview-filmstrip-next")
+	app.Press("id:preview-zoom-menu-btn")
 	app.Press("id:preview-fit")
 	assertNoRawI18nKeys(t, "MainView-Preview", app.Texts())
 	app.Press("id:preview-close")
 
-	// Check AboutView for raw i18n keys.
 	aboutApp := nsgotest.Start(t, AboutView(host), nsgotest.Size(420, 320))
 	assertNoRawI18nKeys(t, "AboutView", aboutApp.Texts())
 }
@@ -458,7 +441,6 @@ func TestWorkspace_FolderDeletePlanAndVariants(t *testing.T) {
 		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
 	)
 
-	// Navigate to F1, select both A (single folder) and B (multi-folder), trigger smart delete plan.
 	app.Press("id:nav-folder-" + f1.ID)
 	app.Find("id:gallery-item-" + aID)
 	app.Find("id:gallery-item-" + bID)
@@ -473,7 +455,6 @@ func TestWorkspace_FolderDeletePlanAndVariants(t *testing.T) {
 	app.Find("id:folder-delete-unlink-only")
 	app.Press("id:folder-delete-unlink-only")
 
-	// Unlink-only removes B from F1 without trashing A.
 	if app.Exists("id:gallery-item-" + bID) {
 		t.Fatalf("expected multi-folder item %s unlinked from F1", bID)
 	}
@@ -482,7 +463,6 @@ func TestWorkspace_FolderDeletePlanAndVariants(t *testing.T) {
 		t.Fatalf("expected trash count 0 after unlink-only, got %d", cnt)
 	}
 
-	// Deleting last-folder item A with confirm moves A to trash.
 	ws.SelectItem(aID, false)
 	app.Settle()
 	ws.RequestDeleteSelected()
@@ -493,7 +473,6 @@ func TestWorkspace_FolderDeletePlanAndVariants(t *testing.T) {
 		t.Fatalf("expected trash count 1 after confirming last-folder delete, got %d", cnt)
 	}
 
-	// Group C & D as variants and verify stacked pill toggles expansion.
 	app.Press("id:nav-all")
 	ws.SelectItem(cID, false)
 	ws.SelectItem(dID, true)
@@ -504,8 +483,36 @@ func TestWorkspace_FolderDeletePlanAndVariants(t *testing.T) {
 	if app.Exists("id:gallery-item-" + dID) {
 		t.Fatalf("expected variant %s hidden under collapsed cover %s", dID, cID)
 	}
+	ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = false })
+	app.Settle()
 	app.Press("id:gallery-variant-toggle-" + cID)
+	if ws.IsInspectorOpen() {
+		t.Fatal("expected inspector to stay closed when opening floating gallery pages overlay")
+	}
+	app.Find("id:gallery-pages-overlay-" + cID)
 	app.Find("id:gallery-item-" + dID)
+	if !app.Find("id:gallery-list").Scroll.Behavior.NoScroll {
+		t.Fatal("expected gallery scroll to be locked while pages overlay is open")
+	}
+	app.Press("id:gallery-pages-backdrop")
+	if app.Exists("id:gallery-pages-overlay-" + cID) {
+		t.Fatal("expected floating gallery pages overlay to close on backdrop click")
+	}
+	if app.Find("id:gallery-list").Scroll.Behavior.NoScroll {
+		t.Fatal("expected gallery scroll to unlock after closing pages overlay")
+	}
+
+	ws.OpenInspectorPages(cID)
+	app.Settle()
+	if !ws.IsInspectorOpen() {
+		t.Fatal("expected inspector to open when calling OpenInspectorPages")
+	}
+	app.Find("id:inspector-pages-tab")
+	app.Find("id:inspector-variant-" + dID)
+	if app.Exists("id:inspector-variant-add-btn") {
+		t.Fatal("expected duplicate header add-page button to be removed")
+	}
+	app.Find("id:inspector-pages-drop")
 }
 
 func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
@@ -531,14 +538,27 @@ func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
 	)
 	app.Find("id:gallery-container")
 
-	// Empty gallery right-click switches layout to List.
+	if got := ws.prefs.Get().UIStyleMode; got != UIStyleDefault {
+		t.Fatalf("default UIStyleMode = %q, want %q", got, UIStyleDefault)
+	}
+	if got := ws.prefs.Get().MotionMode; got != MotionDefault {
+		t.Fatalf("default MotionMode = %q, want %q", got, MotionDefault)
+	}
+	app.RightClick("id:gallery-container")
+	app.Settle()
+	app.Find("role:menu")
+	app.Press("Refresh")
+	app.Settle()
+
+	ws.SavePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleNative })
+	app.Settle()
+
 	app.RightClick("id:gallery-container")
 	app.ChoosePopup("Layout", "List")
 	if got := ws.prefs.Get().LayoutMode; got != "list" {
 		t.Fatalf("layout mode after empty-gallery popup = %q, want list", got)
 	}
 
-	// Import an item and verify item context menu actions stay bound across selection updates.
 	sampleDir := t.TempDir()
 	pngPath := writeTestPNG(t, sampleDir, "menu-sample.png", 64, 48, color.RGBA{R: 100, G: 180, B: 240, A: 255})
 	imported, err := svc.ImportFiles([]string{pngPath})
@@ -562,7 +582,6 @@ func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
 		t.Fatalf("trash count after item context menu = %d, want 1", cnt)
 	}
 
-	// Sidebar folder right-click opens Rename Folder dialog.
 	app.RightClick("id:folder-" + folder.ID)
 	app.ChoosePopup("Rename...")
 	app.Find("id:rename-folder-dialog")
@@ -571,7 +590,6 @@ func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
 		t.Fatal("expected rename-folder-dialog to close on Cancel")
 	}
 
-	// Open redesigned library switcher popover and verify search + actions + i18n.
 	app.Press("id:sidebar-library-switcher")
 	app.Find("id:switcher-search")
 	app.Find("id:switcher-create-new")
@@ -595,7 +613,6 @@ func TestSettingsAndLogsViews(t *testing.T) {
 		t.Fatalf("expected vibrancy switch press to toggle GetVibrancyEnabled (stayed %v)", initialVib)
 	}
 
-	// Open shortcuts section and exercise recorder dialog.
 	settingsApp.Press("text:Shortcuts")
 	settingsApp.Find("id:settings-shortcuts-reset")
 	assertNoRawI18nKeys(t, "SettingsView-Shortcuts", settingsApp.Texts())
@@ -622,7 +639,6 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
 
-	// Install an external WebView preview plugin for .svg before starting Host.
 	pluginDir := filepath.Join(dataDir, "plugins", "test.svg-preview")
 	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll plugin: %v", err)
@@ -688,8 +704,6 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
 	)
 
-	// 1. Verify selection highlights thumbnail border & filename pill ONLY (not outer item box) in grid & list modes,
-	// and unselected rings/pills stay genuinely borderless / transparent.
 	app.Press("id:gallery-item-" + pngID)
 	outerItem := app.Find("id:gallery-item-" + pngID)
 	if outerItem.Style.BorderWidth != 0 {
@@ -704,8 +718,8 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 		t.Fatalf("expected unselected thumbnail ring borderless & transparent, got width=%v color=%v", otherRing.Style.BorderWidth, otherRing.Style.BorderColor)
 	}
 	labelPill := app.Find("id:gallery-label-" + pngID)
-	if labelPill.Style.Background == 0 || labelPill.Style.Background == nsgocore.Transparent {
-		t.Fatal("expected selected filename pill to have accent background fill")
+	if labelPill.Style.Background != nsgocore.Transparent {
+		t.Fatalf("expected selected filename pill background Transparent, got %v", labelPill.Style.Background)
 	}
 	otherLabel := app.Find("id:gallery-label-" + mdID)
 	if otherLabel.Style.Background != nsgocore.Transparent {
@@ -727,11 +741,10 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 		t.Fatalf("expected unselected list thumbnail ring borderless & transparent, got width=%v color=%v", otherListRing.Style.BorderWidth, otherListRing.Style.BorderColor)
 	}
 	listLabel := app.Find("id:gallery-label-" + pngID)
-	if listLabel.Style.Background == 0 || listLabel.Style.Background == nsgocore.Transparent {
-		t.Fatal("expected selected list filename pill to have background fill")
+	if listLabel.Style.Background != nsgocore.Transparent {
+		t.Fatalf("expected selected list filename pill background Transparent, got %v", listLabel.Style.Background)
 	}
 
-	// 2. Preview PNG image and assert strictly non-zero layout bounds + zoom scaling.
 	ws.OpenPreview(pngID)
 	app.Settle()
 	stage := app.Find("id:preview-stage")
@@ -758,10 +771,17 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 			t.Fatalf("expected preview zoom clamped to 8.0 (800%%), got %v", got)
 		}
 		app.Find("text:800%")
+		app.Press("id:preview-zoom-menu-btn")
+		app.Find("id:preview-zoom-preset-20")
+		app.Find("id:preview-zoom-preset-800")
+		app.Press("id:preview-zoom-preset-20")
+		if got := ws.previewZoom.Get(); math.Abs(got-0.20) > 1e-4 {
+			t.Fatalf("expected preview zoom set to 0.20 (20%%), got %v", got)
+		}
+		app.Press("id:preview-zoom-menu-btn")
 		app.Press("id:preview-fit")
 	}
 
-	// 3. Preview Markdown document when no WebView markdown plugin overrides it.
 	ws.OpenPreview(mdID)
 	app.Settle()
 	docView := app.Find("id:preview-document")
@@ -770,7 +790,6 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 	}
 	app.Find("text:Preview Title")
 
-	// 4. Preview SVG via WebView plugin and validate bowerplugin:// scheme handler responses.
 	ws.OpenPreview(svgID)
 	app.Settle()
 	webView := app.Find("id:preview-plugin-webview")
@@ -827,14 +846,12 @@ func TestLibrarySwitcher_StableOrderAndDragReorder(t *testing.T) {
 	}
 	beforeIDs := []string{initial[0].ID, initial[1].ID, initial[2].ID}
 
-	// Open switcher and verify drag handles appear for all rows.
 	app.Press("id:sidebar-library-switcher")
 	for _, id := range beforeIDs {
 		app.Find("id:switcher-lib-" + id)
 		app.Find("id:switcher-lib-drag-" + id)
 	}
 
-	// Pick a non-active library (last item if row 0 is active, else row 0) and confirm switching does not reshuffle order.
 	pickID := beforeIDs[len(beforeIDs)-1]
 	if cur := ws.library.Get(); cur != nil && cur.ID == pickID {
 		pickID = beforeIDs[0]
@@ -849,7 +866,6 @@ func TestLibrarySwitcher_StableOrderAndDragReorder(t *testing.T) {
 		t.Fatalf("switching libraries reshuffled order: got %v, want %v", afterSwitchIDs, beforeIDs)
 	}
 
-	// Reopen switcher and drag row 0 down across rows 1 and 2 to move it to the end.
 	app.Press("id:sidebar-library-switcher")
 	app.Find("id:switcher-lib-" + beforeIDs[0])
 	app.Pan("id:switcher-lib-"+beforeIDs[0], nsgocore.Point{Y: 16}, nsgocore.Point{Y: 80})
@@ -864,7 +880,6 @@ func TestLibrarySwitcher_StableOrderAndDragReorder(t *testing.T) {
 		t.Fatalf("persisted LibraryOrder = %v, want %v", persisted, wantOrder)
 	}
 
-	// Filtering hides drag handles and retains the active library row.
 	app.Type("id:switcher-search", "Beta")
 	if app.Exists("id:switcher-lib-drag-" + pickID) {
 		t.Fatal("expected drag handle hidden while filtering switcher search")
@@ -876,8 +891,7 @@ func TestLibrarySwitcher_StableOrderAndDragReorder(t *testing.T) {
 	}
 }
 
-func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
-	// 1. macOS 26+ displays the Liquid Glass toggle in Settings and persists changes.
+func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
 	{
 		_, svc, dataDir := setupIsolatedService(t)
 		host := NewTestHost(svc, dataDir)
@@ -894,20 +908,13 @@ func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
 				OSVersion: nsgocore.OSVersion{Major: 26, Minor: 0},
 			}),
 		)
-		app.Find("id:settings-liquid-glass")
+		if app.Exists("id:settings-liquid-glass") {
+			t.Fatal("did not expect standalone settings-liquid-glass toggle")
+		}
+		app.Find("id:settings-ui-style")
 		assertNoRawI18nKeys(t, "SettingsView-MacOSGlass", app.Texts())
-
-		app.Press("id:settings-liquid-glass")
-		if !LoadPrefs(dataDir).LiquidGlass {
-			t.Fatal("expected LiquidGlass pref persisted true after enabling switch")
-		}
-		app.Press("id:settings-liquid-glass")
-		if LoadPrefs(dataDir).LiquidGlass {
-			t.Fatal("expected LiquidGlass pref persisted false after disabling switch")
-		}
 	}
 
-	// 2. Non-macOS targets omit the macOS-only Liquid Glass setting.
 	for _, tc := range []struct {
 		name string
 		os   nsgocore.OS
@@ -917,26 +924,30 @@ func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, svc, dataDir := setupIsolatedService(t)
+			libParent := t.TempDir()
+			if _, err := svc.CreateLibrary(libParent, "NonMacGlassLab"); err != nil {
+				t.Fatalf("CreateLibrary: %v", err)
+			}
 			host := NewTestHost(svc, dataDir)
+			host.UpdatePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleNative })
 			core.AttachHost(svc, host)
 			ws := NewWorkspace(host, svc)
 
 			app := nsgotest.Start(
 				t,
-				SettingsView(host, ws),
-				nsgotest.Size(960, 680),
+				MainView(host, ws),
+				nsgotest.Size(1280, 800),
 				nsgotest.Environment(nsgocore.Environment{
 					OS:    tc.os,
 					Idiom: nsgocore.IdiomDesktop,
 				}),
 			)
-			if app.Exists("id:settings-liquid-glass") {
-				t.Fatalf("did not expect macOS-only settings-liquid-glass on %s", tc.name)
+			if v := app.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
+				t.Fatalf("non-macOS (%s) header-search Glass = %v, want GlassNone", tc.name, v.Style.Glass)
 			}
 		})
 	}
 
-	// 3. Enabling/disabling LiquidGlass live-toggles GlassEffect across MainView chrome on macOS.
 	_, svc, dataDir := setupIsolatedService(t)
 	libParent := t.TempDir()
 	if _, err := svc.CreateLibrary(libParent, "GlassLab"); err != nil {
@@ -965,31 +976,31 @@ func TestSettings_MacOSLiquidGlassOptionAndLiveStyling(t *testing.T) {
 	}
 
 	mainApp.Post(func() {
-		ws.SavePrefs(func(p *Prefs) { p.LiquidGlass = true })
+		ws.SavePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleNative })
 	})
 	mainApp.Settle()
 
 	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("enabled header-search Glass = %v, want GlassRegular", v.Style.Glass)
+		t.Fatalf("native UIStyleMode header-search Glass = %v, want GlassRegular", v.Style.Glass)
 	}
 	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("enabled filter-bar Glass = %v, want GlassRegular", v.Style.Glass)
+		t.Fatalf("native UIStyleMode filter-bar Glass = %v, want GlassRegular", v.Style.Glass)
 	}
 	mainApp.Press("id:sidebar-library-switcher")
 	if v := mainApp.Find("id:sidebar-library-switcher"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("enabled sidebar-library-switcher Glass = %v, want GlassRegular", v.Style.Glass)
+		t.Fatalf("native UIStyleMode sidebar-library-switcher Glass = %v, want GlassRegular", v.Style.Glass)
 	}
 
 	mainApp.Post(func() {
-		ws.SavePrefs(func(p *Prefs) { p.LiquidGlass = false })
+		ws.SavePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleDefault })
 	})
 	mainApp.Settle()
 
 	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
-		t.Fatalf("disabled header-search Glass = %v, want GlassNone", v.Style.Glass)
+		t.Fatalf("default UIStyleMode header-search Glass = %v, want GlassNone", v.Style.Glass)
 	}
 	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassNone {
-		t.Fatalf("disabled filter-bar Glass = %v, want GlassNone", v.Style.Glass)
+		t.Fatalf("default UIStyleMode filter-bar Glass = %v, want GlassNone", v.Style.Glass)
 	}
 }
 
@@ -1012,26 +1023,24 @@ func TestHostWindowMaterialScopeAndLiquidGlassIsolation(t *testing.T) {
 		}),
 	)
 
-	// Enable LiquidGlass while vibrancy stays off: no window may receive WindowMaterialSidebar.
 	_ = svc.SetVibrancyEnabled(false)
 	host.ApplyVibrancy(false)
-	host.UpdatePrefs(func(p *Prefs) { p.LiquidGlass = true })
+	host.UpdatePrefs(func(p *Prefs) { p.UIStyleMode = UIStyleNative })
 	for _, key := range []string{"main", "main-1", "settings", "logs", "setup", "about"} {
 		if got := host.windowMaterialFor(key); got != desktop.WindowMaterialNone {
-			t.Fatalf("vibrancy=off, liquidGlass=true: windowMaterialFor(%q) = %v, want WindowMaterialNone", key, got)
+			t.Fatalf("vibrancy=off, uiStyle=native: windowMaterialFor(%q) = %v, want WindowMaterialNone", key, got)
 		}
 	}
 
-	// Enable vibrancy: only main windows use WindowMaterialSidebar; secondary windows stay opaque.
 	host.ApplyVibrancy(true)
-	for _, key := range []string{"settings", "logs", "setup", "about"} {
+	for _, key := range []string{"logs", "setup", "about"} {
 		if got := host.windowMaterialFor(key); got != desktop.WindowMaterialNone {
 			t.Fatalf("vibrancy=on: secondary windowMaterialFor(%q) = %v, want WindowMaterialNone", key, got)
 		}
 	}
-	for _, key := range []string{"main", "main-1", "main-2"} {
+	for _, key := range []string{"main", "main-1", "main-2", "settings"} {
 		if got := host.windowMaterialFor(key); got != desktop.WindowMaterialSidebar {
-			t.Fatalf("vibrancy=on: main windowMaterialFor(%q) = %v, want WindowMaterialSidebar", key, got)
+			t.Fatalf("vibrancy=on: windowMaterialFor(%q) = %v, want WindowMaterialSidebar", key, got)
 		}
 	}
 }
@@ -1063,10 +1072,10 @@ func TestUpdatePrefsSkipsThemeBumpForLayoutPrefs(t *testing.T) {
 	}
 
 	host.UpdatePrefs(func(p *Prefs) {
-		p.LiquidGlass = true
+		p.UIStyleMode = UIStyleNative
 	})
 	if got := host.themeVer.Get(); got != initialVer+1 {
-		t.Fatalf("themeVer did not bump on LiquidGlass change: got %d, want %d", got, initialVer+1)
+		t.Fatalf("themeVer did not bump on UIStyleMode change: got %d, want %d", got, initialVer+1)
 	}
 }
 
@@ -1144,19 +1153,16 @@ func TestWorkspace_DragItemIDsFollowSelection(t *testing.T) {
 		{ID: "b", Name: "b.png"},
 		{ID: "c", Name: "c.mp3"},
 	})
-	// Single selection drags only the pressed item.
 	ws.SetSelection([]string{"a"})
 	if got := fmt.Sprint(ws.DragItemIDs("a")); got != "[a]" {
 		t.Fatalf("single drag IDs = %s, want [a]", got)
 	}
 
-	// Dragging a member of a multi-selection carries the whole selection in gallery order.
 	ws.SetSelection([]string{"b", "a"})
 	if got := fmt.Sprint(ws.DragItemIDs("b")); got != "[a b]" {
 		t.Fatalf("multi drag IDs = %s, want [a b]", got)
 	}
 
-	// Dragging an item outside the selection carries only that item.
 	if got := fmt.Sprint(ws.DragItemIDs("c")); got != "[c]" {
 		t.Fatalf("outside drag IDs = %s, want [c]", got)
 	}
@@ -1241,7 +1247,6 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 		t.Fatalf("expected 2 imported items, got %d", len(items))
 	}
 
-	// Move both items from Alpha to Beta via MoveItemsToFolder.
 	ws.Navigate(NavFolder, fA.ID)
 	ws.MoveItemsToFolder([]string{items[0].ID, items[1].ID}, fB.ID)
 	ws.Navigate(NavFolder, fB.ID)
@@ -1249,7 +1254,6 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 		t.Fatalf("Beta folder items = %d, want 2", got)
 	}
 
-	// Reorder Beta before Alpha, then nest Beta under Alpha, then move back to root.
 	ws.ReorderFolder(fB.ID, fA.ID, false)
 	roots := ws.FolderIndex().Roots
 	if len(roots) < 2 || roots[0].ID != fB.ID {
@@ -1264,7 +1268,6 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 		t.Fatalf("expected 2 root folders after moving Beta back to root, got %d", len(ws.FolderIndex().Roots))
 	}
 
-	// Link second item as variant of first item.
 	ws.Navigate(NavAll, "")
 	all := ws.items.Get()
 	ws.LinkItemsAsVariants(all[0].ID, []string{all[1].ID})
@@ -1340,14 +1343,12 @@ func TestWorkspace_GalleryVirtualizationAndLiveZoom(t *testing.T) {
 	ws.setItemsResult(items, total, int64(total))
 	app.Settle()
 
-	// Virtualized scroll canvas mounts visible + overscan tiles, not the entire 400-item library.
 	app.Find("id:gallery-canvas")
 	app.Find("id:gallery-item-virt-0000")
 	if app.Exists("id:gallery-item-virt-0399") {
 		t.Fatal("expected tail item virt-0399 outside virtualized viewport to remain unmounted")
 	}
 
-	// Verify O(1) selection lookup synced with SelectItem / ClearSelection.
 	ws.SelectItem("virt-0000", false)
 	if !ws.IsSelected("virt-0000") || ws.IsSelected("virt-0001") {
 		t.Fatalf("unexpected O(1) selection state for virt-0000/virt-0001")
@@ -1361,7 +1362,6 @@ func TestWorkspace_GalleryVirtualizationAndLiveZoom(t *testing.T) {
 		t.Fatal("expected ClearSelection to clear O(1) lookup")
 	}
 
-	// Live zoom in non-sync mode decouples live rowHeight signal from disk prefs until FlushRowHeightPrefs.
 	ws.syncLoad = false
 	ws.SetRowHeight(300, false)
 	if ws.RowHeight() != 300 {
@@ -1376,7 +1376,6 @@ func TestWorkspace_GalleryVirtualizationAndLiveZoom(t *testing.T) {
 	}
 	ws.syncLoad = true
 
-	// Cached thumbnail resolution stays valid after removing stale disk entry until invalidated.
 	cachedPath := ws.ItemImagePathCached(items[0])
 	wantThumb := filepath.Join(itemDir, "thumbnail.jpg")
 	if cachedPath != wantThumb {
@@ -1416,7 +1415,6 @@ func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
 	)
 
-	// Switch to sand-light where Background (#f7f3eb) differs clearly from sidebar Chrome (#ece5d8).
 	app.Post(func() {
 		host.UpdatePrefs(func(p *Prefs) {
 			p.LightTheme = "sand-light"
@@ -1448,7 +1446,6 @@ func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 		}
 	}
 
-	// When window material (vibrancy) is active, Chrome returns 0 so no opaque band paints over the material.
 	app.SetEnvironment(nsgocore.Environment{
 		OS:             nsgocore.OSMacOS,
 		Idiom:          nsgocore.IdiomDesktop,
@@ -1466,7 +1463,6 @@ func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 		}
 	}
 
-	// Switch to dark mode (default-dark) with vibrancy off: sidebar chrome uses #252526.
 	app.SetEnvironment(nsgocore.Environment{
 		OS:    nsgocore.OSMacOS,
 		Idiom: nsgocore.IdiomDesktop,
@@ -1479,6 +1475,77 @@ func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 	if got := app.Find("id:workspace-shell").Style.Background; uint32(got) != uint32(nsgocore.RGB(0x252526)) {
 		t.Fatalf("default-dark opaque sidebar chrome = %#08x, want %#08x", uint32(got), uint32(nsgocore.RGB(0x252526)))
 	}
+}
+
+func TestSettingsWindow_UnifiedInsetLayout(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	host.UpdatePrefs(func(p *Prefs) {
+		p.LightTheme = "sand-light"
+		p.ExperimentalInsetUI = false
+	})
+
+	app := nsgotest.Start(
+		t,
+		SettingsView(host, ws),
+		nsgotest.Size(960, 680),
+		nsgotest.Environment(nsgocore.Environment{
+			OS:    nsgocore.OSMacOS,
+			Idiom: nsgocore.IdiomDesktop,
+		}),
+	)
+
+	app.Find("id:settings-view")
+	app.Find("id:settings-surface")
+	app.Find("id:sidebar-toggle")
+
+	if radius := app.Find("id:content").Style.CornerRadius; radius != 0 {
+		t.Fatalf("plain settings content CornerRadius = %v, want 0", radius)
+	}
+
+	app.Find("id:settings-shell-layout-picker")
+	app.Press("id:settings-shell-layout-inset")
+	app.Settle()
+	if !host.prefs.Get().ExperimentalInsetUI {
+		t.Fatal("expected ExperimentalInsetUI to become true after selecting inset layout")
+	}
+	if got := host.prefs.Get().ShellLayout; got != ShellLayoutInset {
+		t.Fatalf("ShellLayout = %q, want %q", got, ShellLayoutInset)
+	}
+	if radius := app.Find("id:content").Style.CornerRadius; radius <= 0 {
+		t.Fatalf("inset settings content CornerRadius = %v, want > 0", radius)
+	}
+	if bg := app.Find("id:settings-surface").Style.Background; bg == 0 {
+		t.Fatalf("expected non-zero opaque sidebar chrome background on settings-surface, got %v", bg)
+	}
+
+	app.Press("id:settings-shell-layout-framed")
+	app.Settle()
+	if got := host.prefs.Get().ShellLayout; got != ShellLayoutFramed {
+		t.Fatalf("ShellLayout = %q, want %q", got, ShellLayoutFramed)
+	}
+	if host.prefs.Get().ExperimentalInsetUI {
+		t.Fatal("expected ExperimentalInsetUI to become false after selecting framed layout")
+	}
+	if radius := app.Find("id:framed-sheet").Style.CornerRadius; radius <= 0 {
+		t.Fatalf("framed-sheet CornerRadius = %v, want > 0", radius)
+	}
+
+	app.Press("id:settings-shell-layout-plain")
+	app.Settle()
+	if got := host.prefs.Get().ShellLayout; got != ShellLayoutPlain {
+		t.Fatalf("ShellLayout = %q, want %q", got, ShellLayoutPlain)
+	}
+	if radius := app.Find("id:content").Style.CornerRadius; radius != 0 {
+		t.Fatalf("plain settings content CornerRadius = %v, want 0", radius)
+	}
+
+	app.Type("id:settings-search", "Shortcuts")
+	app.Settle()
+	app.Find("id:settings-shortcuts-reset")
 }
 
 type testPreviewOverlay struct {
@@ -1561,22 +1628,17 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
 	)
 
-	// Verify custom overlay registration works alongside the built-in pages overlay.
 	customOpen := nsgocore.NewSignal(rootScope, false)
 	ws.RegisterPreviewOverlay(testPreviewOverlay{open: customOpen})
 
-	// Open preview on the grouped cover item.
 	ws.OpenPreview(coverID)
 	app.Settle()
 
 	app.Find("id:preview-overlay")
-	app.Find("id:preview-variants-toggle")
-	app.Find("id:preview-pages-panel")
-	app.Find("id:preview-page-pick-" + coverID)
-	app.Find("id:preview-page-pick-" + twoID)
-	app.Find("id:preview-page-pick-" + threeID)
+	if app.Exists("id:preview-variants-toggle") || app.Exists("id:preview-pages-panel") {
+		t.Fatal("expected floating preview pages panel and toggle to be removed")
+	}
 
-	// Custom registered header button toggles custom sibling overlay inside preview-stage.
 	app.Find("id:test-overlay-toggle")
 	if app.Exists("id:test-overlay-panel") {
 		t.Fatal("expected test-overlay-panel hidden initially")
@@ -1588,21 +1650,16 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 		t.Fatal("expected test-overlay-panel hidden after second toggle")
 	}
 
-	// Header button toggles the pages overlay panel closed and back open.
-	app.Press("id:preview-variants-toggle")
-	if app.Exists("id:preview-pages-panel") {
-		t.Fatal("expected preview-pages-panel to close after pressing preview-variants-toggle")
+	app.Press("id:inspector-tab-pages")
+	if app.Exists("id:inspector-variant-add-file") || app.Exists("id:inspector-variant-add-btn") {
+		t.Fatal("expected no duplicate add-page buttons in inspector pages header")
 	}
-	app.Press("id:preview-variants-toggle")
-	app.Find("id:preview-pages-panel")
-
-	// Clicking a page card in the overlay switches the previewed page.
-	app.Press("id:preview-page-pick-" + twoID)
+	app.Find("id:inspector-pages-drop")
+	app.Press("id:inspector-variant-" + twoID)
 	if got := ws.CurrentPreviewItem().ID; got != twoID {
 		t.Fatalf("after picking page 2: CurrentPreviewItem().ID = %q, want %q", got, twoID)
 	}
 
-	// Down/Up keys step through pages with wrap-around.
 	app.Key("down")
 	app.Settle()
 	if got := ws.CurrentPreviewItem().ID; got != threeID {
@@ -1619,21 +1676,18 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 		t.Fatalf("after wrap Up: CurrentPreviewItem().ID = %q, want %q", got, threeID)
 	}
 
-	// Clicking a page row in the Inspector while preview is open also switches the preview page.
 	app.Press("id:inspector-variant-primary")
 	if got := ws.CurrentPreviewItem().ID; got != coverID {
 		t.Fatalf("after Inspector click: CurrentPreviewItem().ID = %q, want %q", got, coverID)
 	}
 
-	// Sorting pages via the overlay header sort popover reverses order (03-third becomes cover).
-	app.Press("id:preview-pages-sort-menu-btn")
-	app.Find("id:preview-pages-sort-name-desc")
-	app.Press("id:preview-pages-sort-name-desc")
+	app.Press("id:inspector-variant-sort-menu-btn")
+	app.Find("id:inspector-variant-sort-name-desc")
+	app.Press("id:inspector-variant-sort-name-desc")
 	if vp := ws.variantPrimary.Get(); vp == nil || vp.ID != threeID {
 		t.Fatalf("after sort name desc: primary = %+v, want %q", vp, threeID)
 	}
 
-	// Navigating to the single-page item clears page selection and hides the toggle & panel.
 	ws.OpenPreview(singleID)
 	app.Settle()
 	if app.Exists("id:preview-variants-toggle") || app.Exists("id:preview-pages-panel") {
@@ -1645,14 +1699,15 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 		t.Fatalf("Down on single-page item switched to %q, want %q", got, singleID)
 	}
 
-	// Opening preview directly on a collapsed variant ID targets its group cover and shows that page.
 	app.Press("id:preview-close")
 	ws.OpenPreview(twoID)
 	app.Settle()
 	if got := ws.CurrentPreviewItem().ID; got != twoID {
 		t.Fatalf("OpenPreview(variant) CurrentPreviewItem().ID = %q, want %q", got, twoID)
 	}
-	app.Find("id:preview-pages-panel")
+	if app.Exists("id:preview-pages-panel") {
+		t.Fatal("expected no floating preview-pages-panel")
+	}
 	assertNoRawI18nKeys(t, "MainView-PreviewPages", app.Texts())
 }
 
@@ -1713,7 +1768,6 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 	)
 	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 680))
 
-	// Navigate to parent folder; default mode is strip (single-row horizontal scroll).
 	mainApp.Press("id:nav-folder-" + parentFolder.ID)
 	mainApp.Find("id:gallery-subfolders")
 	mainApp.Find("id:subfolder-card-" + childRich.ID)
@@ -1727,7 +1781,6 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 		t.Fatalf("expected strip gallery-subfolders (%v) above gallery-canvas (%v)", stripHeaderY, stripCanvasY)
 	}
 
-	// Switch to canvas mode via Appearance settings dropdown.
 	settingsApp.Find("id:settings-folder-display")
 	assertNoRawI18nKeys(t, "SettingsView-FolderDisplay", settingsApp.Texts())
 	settingsApp.Press("id:settings-folder-display")
@@ -1750,7 +1803,6 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 		t.Fatalf("expected non-zero gallery-canvas-header height in canvas mode, got %v", h)
 	}
 
-	// Toggle collapse/expand on the canvas folder section.
 	mainApp.Press("id:gallery-subfolders-toggle")
 	if mainApp.Exists("id:gallery-subfolders-grid") {
 		t.Fatal("expected gallery-subfolders-grid to collapse when toggle is pressed")
@@ -1758,7 +1810,6 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 	mainApp.Press("id:gallery-subfolders-toggle")
 	mainApp.Find("id:gallery-subfolders-grid")
 
-	// Switch to hidden mode via Appearance settings dropdown.
 	settingsApp.Press("id:settings-folder-display")
 	settingsApp.Press("text:" + host.Translator().T("settings.appearance.folderHidden"))
 	mainApp.Settle()
@@ -1767,7 +1818,6 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 	}
 	mainApp.Find("id:gallery-item-" + parentItemID)
 
-	// Switch back to canvas mode, test refined folder style via Appearance settings, hover animation states, and click navigation.
 	settingsApp.Press("id:settings-folder-display")
 	settingsApp.Press("text:" + host.Translator().T("settings.appearance.folderCanvas"))
 	settingsApp.Find("id:settings-folder-style")
@@ -1780,6 +1830,16 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 	}
 	if persisted := LoadPrefs(dataDir); persisted.FolderStyleMode != FolderStyleRefined {
 		t.Fatalf("persisted FolderStyleMode = %q, want %q", persisted.FolderStyleMode, FolderStyleRefined)
+	}
+
+	settingsApp.Press("id:settings-variant-style")
+	settingsApp.Press("text:" + host.Translator().T("settings.appearance.variantStyleCollage"))
+	mainApp.Settle()
+	if got := ws.prefs.Get().VariantStyleMode; got != VariantStyleCollage {
+		t.Fatalf("VariantStyleMode = %q, want %q", got, VariantStyleCollage)
+	}
+	if persisted := LoadPrefs(dataDir); persisted.VariantStyleMode != VariantStyleCollage {
+		t.Fatalf("persisted VariantStyleMode = %q, want %q", persisted.VariantStyleMode, VariantStyleCollage)
 	}
 	mainApp.Find("id:subfolder-refined-visual-" + childRich.ID)
 	mainApp.Find("id:subfolder-refined-visual-" + childEmpty.ID)
@@ -1794,8 +1854,6 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 		t.Fatalf("expected refined folder card hover state to show surface & border, got bg=%v border=%v", hoverCard.Style.Background, hoverCard.Style.BorderColor)
 	}
 
-	// Toggling SidebarOpen or resizing the window must update card width via StyleFunc
-	// without tearing down and recreating the folder card subtree (hovered signal stays intact).
 	wBeforeResize := hoverCard.Bounds().Size.Width
 	ws.SavePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen })
 	mainApp.Resize(760, 760)
@@ -1885,7 +1943,6 @@ func TestInspectorPanelSlideAnimation(t *testing.T) {
 		t.Fatalf("initial right-panel should be hidden, got %d matches", len(matches))
 	}
 
-	// Open inspector: should animate from 0 to 280 over panelSlideDuration.
 	app.Press("id:inspector-toggle")
 	app.Advance(panelSlideDuration / 2)
 	midOpen := app.Find("id:right-slot").Bounds().Size.Width
@@ -1894,12 +1951,11 @@ func TestInspectorPanelSlideAnimation(t *testing.T) {
 	}
 	app.Find("id:right-panel")
 
-	app.Advance(panelSlideDuration / 2 + 20*time.Millisecond)
+	app.Advance(panelSlideDuration/2 + 20*time.Millisecond)
 	if w := app.Find("id:right-slot").Bounds().Size.Width; w != 280 {
 		t.Fatalf("opened right-slot width = %v, want 280", w)
 	}
 
-	// Close inspector: should animate back from 280 to 0 and hide at end.
 	app.Press("id:inspector-toggle")
 	app.Advance(panelSlideDuration / 2)
 	midClose := app.Find("id:right-slot").Bounds().Size.Width
@@ -1908,7 +1964,7 @@ func TestInspectorPanelSlideAnimation(t *testing.T) {
 	}
 	app.Find("id:right-panel")
 
-	app.Advance(panelSlideDuration / 2 + 20*time.Millisecond)
+	app.Advance(panelSlideDuration/2 + 20*time.Millisecond)
 	if matches := app.Query("id:right-panel"); len(matches) != 0 {
 		t.Fatalf("closed right-panel should be hidden, got %d matches", len(matches))
 	}
@@ -1955,9 +2011,6 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 	host.peerEnv.HasHost = true
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
-	// This test covers the workspace drawers, not connect onboarding, so leave
-	// the mobile welcome screen first (a mobile install with no paired peer
-	// shows welcome instead of the workspace).
 	ws.DismissWelcome()
 
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(390, 844))
@@ -1980,7 +2033,6 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 		t.Fatalf("expected mobile workspace-content width >= 360, got %v", contentBefore)
 	}
 
-	// Open sidebar drawer; content width should remain full-screen because it's an overlay drawer.
 	app.Press("id:sidebar-toggle")
 	app.Find("id:mobile-sidebar-overlay")
 	app.Find("id:mobile-sidebar-backdrop")
@@ -1989,7 +2041,6 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 		t.Fatalf("expected overlay sidebar not to shrink content width: got %v, want %v", contentDuringDrawer, contentBefore)
 	}
 
-	// Navigating in sidebar auto-closes the mobile sidebar drawer.
 	app.Press("id:nav-recent")
 	if ws.nav.Get() != NavRecent {
 		t.Fatalf("expected nav=recent, got %q", ws.nav.Get())
@@ -1998,7 +2049,6 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 		t.Fatal("expected mobile sidebar drawer to auto-close after navigation")
 	}
 
-	// Open and close inspector detail drawer.
 	app.Press("id:inspector-toggle")
 	app.Find("id:mobile-inspector-overlay")
 	app.Press("id:mobile-inspector-close")
@@ -2006,7 +2056,6 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 		t.Fatal("expected mobile inspector drawer to close on close button press")
 	}
 
-	// Open Settings on mobile -> routes to in-app mobile page overlay instead of desktop window.
 	app.Press("id:sidebar-toggle")
 	app.Press("id:sidebar-settings-btn")
 	app.Find("id:mobile-page-overlay")
@@ -2017,5 +2066,292 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 	app.Press("id:mobile-page-back")
 	if len(app.Query("id:mobile-page-overlay")) != 0 {
 		t.Fatal("expected mobile-page-overlay to close after pressing back")
+	}
+}
+
+func TestSettingsThemesMenuAndEditor(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 720))
+	settingsApp.Find("id:settings-surface")
+
+	settingsApp.Press("text:Themes")
+	settingsApp.Find("id:settings-light-theme")
+	settingsApp.Find("id:settings-dark-theme")
+	settingsApp.Find("id:settings-system-accent")
+	settingsApp.Find("id:settings-themes-open-folder")
+	settingsApp.Find("id:settings-themes-reload")
+	settingsApp.Find("id:settings-theme-open-editor")
+	if settingsApp.Exists("id:settings-theme-preview") {
+		t.Fatal("expected live preview to live in the secondary editor page")
+	}
+	assertNoRawI18nKeys(t, "SettingsView-Themes", settingsApp.Texts())
+
+	initialAccent := host.prefs.Get().SystemAccent
+	settingsApp.Press("id:settings-system-accent")
+	if host.prefs.Get().SystemAccent == initialAccent {
+		t.Fatalf("expected system accent toggle to change from %v", initialAccent)
+	}
+
+	settingsApp.Press("id:settings-theme-open-editor")
+	settingsApp.Find("id:settings-theme-editor-back")
+	settingsApp.Find("id:settings-theme-edit-select")
+	settingsApp.Find("id:settings-theme-preview")
+	settingsApp.Find("id:settings-theme-swatch-grid")
+	assertNoRawI18nKeys(t, "SettingsView-ThemesEditor", settingsApp.Texts())
+
+	settingsApp.Find("id:settings-theme-duplicate")
+	settingsApp.Press("id:settings-theme-duplicate")
+	settingsApp.Find("id:settings-theme-save")
+	settingsApp.Find("id:settings-theme-revert")
+
+	copyPath := filepath.Join(host.ThemesDir(), "default-copy-light.json")
+	if _, err := os.Stat(copyPath); err != nil {
+		t.Fatalf("expected duplicated theme file at %s: %v", copyPath, err)
+	}
+
+	settingsApp.Press("id:theme-color-popover-accent")
+	settingsApp.Clear("id:theme-color-input-accent")
+	settingsApp.Type("id:theme-color-input-accent", "#ff5500")
+	settingsApp.Key("Escape")
+	settingsApp.Press("id:settings-theme-save")
+
+	host.ReloadThemes()
+	saved := host.themes.ByID["default-copy-light"]
+	if saved == nil {
+		t.Fatal("expected default-copy-light in reloaded catalog")
+	}
+	if saved.Colors.Accent != "#ff5500" {
+		t.Fatalf("saved accent = %q, want #ff5500", saved.Colors.Accent)
+	}
+
+	settingsApp.Press("id:settings-theme-editor-back")
+	settingsApp.Find("id:settings-theme-open-editor")
+	if settingsApp.Exists("id:settings-theme-preview") {
+		t.Fatal("expected secondary editor page to close after pressing back")
+	}
+}
+
+func TestWorkspace_PagesOverlayLeftRightAndDragIDs(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "PagesOverlayNav"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	sampleDir := t.TempDir()
+	p1 := writeTestPNG(t, sampleDir, "01-cover.png", 64, 64, color.RGBA{R: 200, G: 60, B: 60, A: 255})
+	p2 := writeTestPNG(t, sampleDir, "02-page.png", 64, 64, color.RGBA{R: 60, G: 200, B: 60, A: 255})
+	p3 := writeTestPNG(t, sampleDir, "03-page.png", 64, 64, color.RGBA{R: 60, G: 60, B: 200, A: 255})
+	p4 := writeTestPNG(t, sampleDir, "04-other.png", 64, 64, color.RGBA{R: 200, G: 200, B: 60, A: 255})
+	imported, err := svc.ImportFiles([]string{p1, p2, p3, p4})
+	if err != nil {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	idByFile := make(map[string]string, len(imported))
+	for _, it := range imported {
+		idByFile[it.Filename] = it.ID
+	}
+	coverID := idByFile["01-cover.png"]
+	page2ID := idByFile["02-page.png"]
+	page3ID := idByFile["03-page.png"]
+	otherID := idByFile["04-other.png"]
+
+	if _, err := svc.LinkVariants(coverID, []string{page2ID, page3ID}); err != nil {
+		t.Fatalf("LinkVariants: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 820),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	ws.SelectItem(coverID, false)
+	app.Settle()
+	app.Press("id:gallery-variant-toggle-" + coverID)
+	app.Find("id:gallery-pages-overlay-" + coverID)
+	if ws.pagesOverlayCoverID != coverID {
+		t.Fatalf("pagesOverlayCoverID = %q, want %q", ws.pagesOverlayCoverID, coverID)
+	}
+
+	ws.MoveSelection(1)
+	if got := ws.selectedIDs.Get(); len(got) != 1 || got[0] != page2ID {
+		t.Fatalf("after MoveSelection(1): selected=%v, want [%s]", got, page2ID)
+	}
+	ws.MoveSelection(1)
+	if got := ws.selectedIDs.Get(); len(got) != 1 || got[0] != page3ID {
+		t.Fatalf("after 2nd MoveSelection(1): selected=%v, want [%s]", got, page3ID)
+	}
+	ws.MoveSelection(1)
+	if got := ws.selectedIDs.Get(); len(got) != 1 || got[0] != coverID {
+		t.Fatalf("after wrap MoveSelection(1): selected=%v, want [%s]", got, coverID)
+	}
+	ws.MoveSelection(-1)
+	if got := ws.selectedIDs.Get(); len(got) != 1 || got[0] != page3ID {
+		t.Fatalf("after wrap MoveSelection(-1): selected=%v, want [%s]", got, page3ID)
+	}
+
+	if got := ws.DragItemIDs(page2ID); len(got) != 1 || got[0] != page2ID {
+		t.Fatalf("DragItemIDs(page2) = %v, want [%s]", got, page2ID)
+	}
+	ws.SetSelection([]string{coverID, page2ID})
+	if got := ws.DragItemIDs(page2ID); len(got) != 2 || got[0] != coverID || got[1] != page2ID {
+		t.Fatalf("multi DragItemIDs(page2) = %v, want [%s %s]", got, coverID, page2ID)
+	}
+
+	app.Press("id:gallery-pages-close")
+	if ws.pagesOverlayCoverID != "" {
+		t.Fatalf("expected pagesOverlayCoverID cleared after close, got %q", ws.pagesOverlayCoverID)
+	}
+	ws.SelectItem(coverID, false)
+	delta := 1
+	if items := ws.items.Get(); len(items) == 2 && items[1].ID == coverID {
+		delta = -1
+	}
+	ws.MoveSelection(delta)
+	if got := ws.selectedIDs.Get(); len(got) != 1 || got[0] != otherID {
+		t.Fatalf("after overlay close MoveSelection(%d): selected=%v, want [%s]", delta, got, otherID)
+	}
+}
+
+func TestWorkspace_PreviewFilmstripScopedToCollection(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "FilmstripCollection"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	sampleDir := t.TempDir()
+	p1 := writeTestPNG(t, sampleDir, "01-cover.png", 64, 64, color.RGBA{R: 200, G: 60, B: 60, A: 255})
+	p2 := writeTestPNG(t, sampleDir, "02-page.png", 64, 64, color.RGBA{R: 60, G: 200, B: 60, A: 255})
+	p3 := writeTestPNG(t, sampleDir, "03-page.png", 64, 64, color.RGBA{R: 60, G: 60, B: 200, A: 255})
+	p4 := writeTestPNG(t, sampleDir, "04-single.png", 64, 64, color.RGBA{R: 200, G: 200, B: 60, A: 255})
+	imported, err := svc.ImportFiles([]string{p1, p2, p3, p4})
+	if err != nil {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	idByFile := make(map[string]string, len(imported))
+	for _, it := range imported {
+		idByFile[it.Filename] = it.ID
+	}
+	coverID := idByFile["01-cover.png"]
+	page2ID := idByFile["02-page.png"]
+	page3ID := idByFile["03-page.png"]
+	singleID := idByFile["04-single.png"]
+
+	if _, err := svc.LinkVariants(coverID, []string{page2ID, page3ID}); err != nil {
+		t.Fatalf("LinkVariants: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 820),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	ws.OpenPreview(coverID)
+	app.Settle()
+	app.Find("id:preview-filmstrip-0")
+	app.Find("id:preview-filmstrip-1")
+	if app.Exists("id:preview-filmstrip-2") {
+		t.Fatal("expected direct preview of cover from main gallery to show all 2 workspace items, not collection pages")
+	}
+	app.Key("right")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != singleID {
+		t.Fatalf("after right key on direct cover preview: current=%q, want %q", got, singleID)
+	}
+	app.Press("id:preview-close")
+	app.Settle()
+
+	app.Press("id:gallery-variant-toggle-" + coverID)
+	app.Settle()
+	app.Key("space")
+	app.Settle()
+	app.Find("id:preview-filmstrip-0")
+	app.Find("id:preview-filmstrip-1")
+	app.Find("id:preview-filmstrip-2")
+	if app.Exists("id:preview-filmstrip-3") {
+		t.Fatal("expected collection filmstrip to show only 3 pages when opened from pages overlay")
+	}
+	if got := app.Find("id:preview-filmstrip-0").Props.Label; got != "01-cover" {
+		t.Fatalf("filmstrip[0] label = %q, want 01-cover", got)
+	}
+	if got := app.Find("id:preview-filmstrip-1").Props.Label; got != "02-page" {
+		t.Fatalf("filmstrip[1] label = %q, want 02-page", got)
+	}
+	if got := app.Find("id:preview-filmstrip-2").Props.Label; got != "03-page" {
+		t.Fatalf("filmstrip[2] label = %q, want 03-page", got)
+	}
+
+	app.Press("id:preview-filmstrip-2")
+	if got := ws.CurrentPreviewItem().ID; got != page3ID {
+		t.Fatalf("after clicking filmstrip[2]: current=%q, want %q", got, page3ID)
+	}
+	app.Press("id:preview-filmstrip-next")
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after filmstrip next wrap: current=%q, want %q", got, coverID)
+	}
+	app.Press("id:preview-filmstrip-prev")
+	if got := ws.CurrentPreviewItem().ID; got != page3ID {
+		t.Fatalf("after filmstrip prev wrap: current=%q, want %q", got, page3ID)
+	}
+
+	app.Key("right")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after right key wrap in collection: current=%q, want %q", got, coverID)
+	}
+	app.Key("right")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != page2ID {
+		t.Fatalf("after right key in collection: current=%q, want %q", got, page2ID)
+	}
+	app.Key("left")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after left key in collection: current=%q, want %q", got, coverID)
+	}
+	app.Press("id:preview-prev")
+	if got := ws.CurrentPreviewItem().ID; got != page3ID {
+		t.Fatalf("after header preview-prev wrap in collection: current=%q, want %q", got, page3ID)
+	}
+	app.Press("id:preview-next")
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after header preview-next wrap in collection: current=%q, want %q", got, coverID)
+	}
+
+	ws.OpenPreview(singleID)
+	app.Settle()
+	app.Find("id:preview-filmstrip-0")
+	app.Find("id:preview-filmstrip-1")
+	if app.Exists("id:preview-filmstrip-2") {
+		t.Fatal("expected single-item filmstrip to show only 2 workspace items")
+	}
+	app.Key("right")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after right key on single item: current=%q, want %q", got, coverID)
+	}
+
+	ws.OpenPreview(page2ID)
+	app.Settle()
+	app.Find("id:preview-filmstrip-0")
+	app.Find("id:preview-filmstrip-1")
+	app.Find("id:preview-filmstrip-2")
+	if app.Exists("id:preview-filmstrip-3") {
+		t.Fatal("expected variant preview filmstrip to show only 3 pages")
 	}
 }

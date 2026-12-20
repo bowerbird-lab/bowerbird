@@ -7,8 +7,6 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 )
 
-// GlassCapsuleGroup wraps compact toolbar action clusters and switches to
-// Liquid Glass capsule chrome when glass returns true.
 func GlassCapsuleGroup(cx *nsgocore.Scope, glass func() bool, testID string, gap nsgocore.Points, glassPadding nsgocore.Edges, children ...nsgocore.Node) nsgocore.Node {
 	return nsgocore.View{
 		TestID: testID,
@@ -29,8 +27,6 @@ func GlassCapsuleGroup(cx *nsgocore.Scope, glass func() bool, testID string, gap
 	}
 }
 
-// ChromeBarSpec configures a horizontal toolbar/strip frame that adapts between
-// Liquid Glass and standard bordered chrome.
 type ChromeBarSpec struct {
 	TestID        string
 	Style         nsgocore.Style
@@ -41,7 +37,6 @@ type ChromeBarSpec struct {
 	Children      []nsgocore.Node
 }
 
-// ChromeBar renders a horizontal toolbar/strip frame.
 func ChromeBar(cx *nsgocore.Scope, glass func() bool, spec ChromeBarSpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	radius := spec.GlassRadius
@@ -72,7 +67,6 @@ func ChromeBar(cx *nsgocore.Scope, glass func() bool, spec ChromeBarSpec) nsgoco
 	}
 }
 
-// SurfaceBoxSpec configures a bordered Surface card or interactive list row.
 type SurfaceBoxSpec struct {
 	TestID          string
 	Label           string
@@ -89,8 +83,6 @@ type SurfaceBoxSpec struct {
 	Children        []nsgocore.Node
 }
 
-// SurfaceBox renders a theme-consistent Surface container with Border styling,
-// optional hover/press feedback, and optional accent highlight (for drop targets).
 func SurfaceBox(cx *nsgocore.Scope, spec SurfaceBoxSpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	mobile := IsMobileScope(cx)
@@ -155,7 +147,6 @@ func SurfaceBox(cx *nsgocore.Scope, spec SurfaceBoxSpec) nsgocore.Node {
 	}
 }
 
-// HairlineDivider renders a 1pt horizontal separator using the theme border color.
 func HairlineDivider(cx *nsgocore.Scope, margin nsgocore.Edges) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	return nsgocore.View{
@@ -164,8 +155,6 @@ func HairlineDivider(cx *nsgocore.Scope, margin nsgocore.Edges) nsgocore.Node {
 	}
 }
 
-// EmptyState renders a centred placeholder card with an icon, title, subtitle
-// and optional primary call-to-action button.
 func EmptyState(cx *nsgocore.Scope, icon func() *nsgocore.SVG, title, subtitle, actionLabel string, onAction func(), testID string) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	badgeSize := AdaptivePoints(cx, 52, 60)
@@ -235,7 +224,6 @@ func EmptyState(cx *nsgocore.Scope, icon func() *nsgocore.SVG, title, subtitle, 
 	}
 }
 
-// SectionHeader renders a compact muted header label with an optional trailing node.
 func SectionHeader(cx *nsgocore.Scope, title string, trailing nsgocore.Node) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	fontSize := AdaptivePoints(cx, 11, 12)
@@ -257,7 +245,6 @@ func SectionHeader(cx *nsgocore.Scope, title string, trailing nsgocore.Node) nsg
 	}
 }
 
-// FormatBytes formats a byte size into a compact human-readable string.
 func FormatBytes(size int64) string {
 	if size <= 0 {
 		return "0 B"

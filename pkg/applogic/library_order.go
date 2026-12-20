@@ -7,8 +7,6 @@ import (
 	"bowerbird/core"
 )
 
-// LibraryDisplayName returns the folder basename of a library without its
-// .library suffix, falling back to path when empty.
 func LibraryDisplayName(path string) string {
 	base := filepath.Base(strings.TrimRight(path, `/\`))
 	if strings.HasSuffix(strings.ToLower(base), ".library") {
@@ -20,8 +18,6 @@ func LibraryDisplayName(path string) string {
 	return base
 }
 
-// LibraryRefName returns the display name shown for ref in the switcher: its
-// manifest name when non-empty, otherwise the directory name.
 func LibraryRefName(ref core.LibraryRef) string {
 	if strings.TrimSpace(ref.Name) != "" {
 		return ref.Name
@@ -29,9 +25,6 @@ func LibraryRefName(ref core.LibraryRef) string {
 	return LibraryDisplayName(ref.Path)
 }
 
-// OrderLibraryRefs merges recent and active libraries deduplicated by ID and
-// orders them according to order so switching libraries never reshuffles them.
-// It returns both the ordered slice and the canonical ID list to persist.
 func OrderLibraryRefs(recent []core.LibraryRef, active *core.LibraryInfo, order []string) ([]core.LibraryRef, []string) {
 	refs := make([]core.LibraryRef, 0, len(recent)+1)
 	seen := make(map[string]bool, len(recent)+1)
@@ -82,8 +75,6 @@ func OrderLibraryRefs(recent []core.LibraryRef, active *core.LibraryInfo, order 
 	return refs, ids
 }
 
-// FilterLibraryRefs filters ordered libraries by query while always retaining
-// the currently active library (when activeID matches).
 func FilterLibraryRefs(all []core.LibraryRef, activeID, query string) []core.LibraryRef {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
@@ -101,8 +92,6 @@ func FilterLibraryRefs(all []core.LibraryRef, activeID, query string) []core.Lib
 	return visible
 }
 
-// ReorderLibraryIDs moves the library IDs at row indices rows to insertion
-// slot to (0..len(ids)), preserving the relative order of all other IDs.
 func ReorderLibraryIDs(ids []string, rows []int, to int) []string {
 	if len(ids) == 0 || len(rows) == 0 {
 		return append([]string(nil), ids...)

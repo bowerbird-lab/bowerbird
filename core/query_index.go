@@ -5,9 +5,6 @@ import (
 	"strings"
 )
 
-// memDerivedIndex holds immutable, lazily-built inverted indexes and aggregates
-// derived from LibraryManager.itemsDesc for O(1) stats, O(1) unfiltered pagination,
-// O(1) single-folder previews, and posting-list accelerated filtered queries.
 type memDerivedIndex struct {
 	gen      uint64
 	itemsLen int
@@ -27,8 +24,6 @@ type memDerivedIndex struct {
 	untaggedIdx      []int
 	uncategorizedIdx []int
 
-	// Flat contiguous pre-parsed RGB palette per item index.
-	// Item i's colors are colorData[colorStart[i]:colorStart[i+1]].
 	colorData  []rgbColor
 	colorStart []uint32
 }
@@ -67,7 +62,6 @@ func buildMemDerivedIndex(gen uint64, items []Item) *memDerivedIndex {
 	var untaggedCount, uncategorizedCount int
 	var totalSize int64
 
-	// Track per-item deduplication for tags/folders/colors without allocating per item.
 	var seenTags [8]string
 	var seenFolders [8]string
 	var seenRGB [8]rgbColor
@@ -138,7 +132,6 @@ func buildMemDerivedIndex(gen uint64, items []Item) *memDerivedIndex {
 			idx.ratingIdx[it.Rating] = append(idx.ratingIdx[it.Rating], i)
 		}
 
-		// Pre-parse item RGB colors into flat contiguous buffer.
 		idx.colorStart[i] = uint32(len(idx.colorData))
 		cLen := 0
 		addRGB := func(hex string) {
@@ -217,8 +210,6 @@ func computeTopColors(items []Item, isAsc bool) []string {
 	return colorOrder
 }
 
-// acquireDerivedRLock acquires cacheMu.RLock and returns a fresh, immutable
-// memDerivedIndex for the current itemsDesc snapshot. Caller must call m.cacheMu.RUnlock().
 func (m *LibraryManager) acquireDerivedRLock() (*memDerivedIndex, bool) {
 	m.cacheMu.RLock()
 	if !m.cacheLoaded {
@@ -245,13 +236,11 @@ func (m *LibraryManager) acquireDerivedRLock() (*memDerivedIndex, bool) {
 		return nil, false
 	}
 	if !m.derived.matchesSnapshot(m.cacheGen, m.itemsDesc) {
-		// Rare concurrent mutation between Unlock and RLock: build a local snapshot.
 		return buildMemDerivedIndex(m.cacheGen, m.itemsDesc), true
 	}
 	return m.derived, true
 }
 
-// compiledQuery holds pre-parsed query predicates to avoid repeated parsing per item.
 type compiledQuery struct {
 	spec       QuerySpec
 	colors     []rgbColor
@@ -359,10 +348,6 @@ func (cq *compiledQuery) matchesIndexed(item *Item, idx *memDerivedIndex, itemPo
 	return true
 }
 
-// selectCandidateList picks the smallest inverted posting list that is a
-// guaranteed superset of all items matching (spec, folderScope, onlyUnrated).
-// Returns (list, hasList, exactMatch) where exactMatch is true if EVERY item
-// in list is guaranteed to match all predicates (skipping per-item checks).
 func selectCandidateList(idx *memDerivedIndex, spec QuerySpec, text string, folderScope []string, onlyUnrated bool) (list []int, hasList bool, exact bool, exactTotalSize int64) {
 	pick := func(cand []int) {
 		if !hasList || len(cand) < len(list) {
@@ -371,14 +356,12 @@ func selectCandidateList(idx *memDerivedIndex, spec QuerySpec, text string, fold
 		}
 	}
 
-	// Count active predicate groups to know if a single posting list is an exact match.
 	extraPredicates := 0
 	if text != "" {
 		extraPredicates++
 	}
 	extraPredicates += len(spec.Colors) + len(spec.Orientations) + len(spec.Sizes) + len(spec.Has) + len(spec.No)
 
-	// Single-predicate exact fast paths:
 	if extraPredicates == 0 && !onlyUnrated && len(folderScope) == 0 &&
 		len(spec.Folders) == 0 && len(spec.Types) == 0 && len(spec.Ratings) == 0 &&
 		!spec.Untagged && !spec.Uncategorized && len(spec.Tags) == 1 {

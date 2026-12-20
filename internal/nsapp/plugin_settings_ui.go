@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"strings"
 
@@ -16,6 +17,100 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
+
+type pluginUIState struct {
+	tabSig        *nsgocore.Signal[string]
+	querySig      *nsgocore.Signal[string]
+	openMenuID    *nsgocore.Signal[string]
+	customOpenSig *nsgocore.Signal[bool]
+	customTabSig  *nsgocore.Signal[string]
+	customURLSig  *nsgocore.Signal[string]
+	customBusySig *nsgocore.Signal[bool]
+	customErrSig  *nsgocore.Signal[string]
+	toaster       *ui.Toaster
+}
+
+func (s *pluginUIState) toast(kind ui.ToastType, msg string) {
+	if s == nil || s.toaster == nil || msg == "" {
+		return
+	}
+	s.toaster.Show(ui.ToastContent{Type: kind, Title: msg})
+}
+
+func notifyPluginMessage(
+	uiState *pluginUIState,
+	dropStatus *nsgocore.Signal[pluginDropStatus],
+	isError bool,
+	msg string,
+) {
+	if msg == "" {
+		return
+	}
+	if uiState != nil && uiState.toaster != nil {
+		kind := ui.ToastSuccess
+		if isError {
+			kind = ui.ToastError
+		}
+		uiState.toast(kind, msg)
+		return
+	}
+	if dropStatus != nil {
+		dropStatus.Set(pluginDropStatus{isError: isError, message: msg})
+	}
+}
+
+func newPluginUIState(cx *nsgocore.Scope) *pluginUIState {
+	return &pluginUIState{
+		tabSig:        nsgocore.NewSignal(cx, "installed"),
+		querySig:      nsgocore.NewSignal(cx, ""),
+		openMenuID:    nsgocore.NewSignal(cx, ""),
+		customOpenSig: nsgocore.NewSignal(cx, false),
+		customTabSig:  nsgocore.NewSignal(cx, "local"),
+		customURLSig:  nsgocore.NewSignal(cx, ""),
+		customBusySig: nsgocore.NewSignal(cx, false),
+		customErrSig:  nsgocore.NewSignal(cx, ""),
+	}
+}
+
+func (s *pluginUIState) openCustomDialog() {
+	s.openMenuID.Set("")
+	s.customErrSig.Set("")
+	s.customOpenSig.Set(true)
+}
+
+func (s *pluginUIState) closeCustomDialog() {
+	s.customErrSig.Set("")
+	s.customOpenSig.Set(false)
+}
+
+type pluginIconPalette struct {
+	lightBg nsgocore.Color
+	lightFg nsgocore.Color
+	darkBg  nsgocore.Color
+	darkFg  nsgocore.Color
+}
+
+var pluginIconPalettes = []pluginIconPalette{
+	{lightBg: nsgocore.RGB(0xEFF6FF), lightFg: nsgocore.RGB(0x0078D6), darkBg: nsgocore.RGB(0x0078D6).Faded(0.18), darkFg: nsgocore.RGB(0x5CB3FF)},
+	{lightBg: nsgocore.RGB(0xECFDF5), lightFg: nsgocore.RGB(0x16A36A), darkBg: nsgocore.RGB(0x16A36A).Faded(0.18), darkFg: nsgocore.RGB(0x4ADE80)},
+	{lightBg: nsgocore.RGB(0xFDF2F8), lightFg: nsgocore.RGB(0xDB2777), darkBg: nsgocore.RGB(0xE13D82).Faded(0.18), darkFg: nsgocore.RGB(0xF472B6)},
+	{lightBg: nsgocore.RGB(0xF5F3FF), lightFg: nsgocore.RGB(0x7C3AED), darkBg: nsgocore.RGB(0x7C5CFA).Faded(0.20), darkFg: nsgocore.RGB(0xA78BFA)},
+	{lightBg: nsgocore.RGB(0xFFFBEB), lightFg: nsgocore.RGB(0xD97706), darkBg: nsgocore.RGB(0xF08A1A).Faded(0.18), darkFg: nsgocore.RGB(0xFBBF24)},
+	{lightBg: nsgocore.RGB(0xF0F9FF), lightFg: nsgocore.RGB(0x0284C7), darkBg: nsgocore.RGB(0x0EA5E9).Faded(0.18), darkFg: nsgocore.RGB(0x38BDF8)},
+}
+
+func paletteForPlugin(id string) pluginIconPalette {
+	switch id {
+	case "builtin.video":
+		return pluginIconPalettes[0]
+	case "official.audio-player":
+		return pluginIconPalettes[1]
+	default:
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(id))
+		return pluginIconPalettes[int(h.Sum32())%len(pluginIconPalettes)]
+	}
+}
 
 func pluginDeclaredGrants(m core.PluginManifest) []string {
 	var grants []string
@@ -34,11 +129,11 @@ func pluginDeclaredGrants(m core.PluginManifest) []string {
 func pluginGrantLabel(tr *i18n.Bundle, m core.PluginManifest, capability string) string {
 	switch capability {
 	case "network":
-		base := tr.T("settings.plugins.allowNetwork")
+		label := tr.T("settings.plugins.allowNetwork")
 		if len(m.Permissions.Network) > 0 {
-			return fmt.Sprintf("%s (%s)", base, strings.Join(m.Permissions.Network, ", "))
+			return fmt.Sprintf("%s (%s)", label, strings.Join(m.Permissions.Network, ", "))
 		}
-		return base
+		return label
 	case "assets.read":
 		return tr.T("settings.plugins.allowAssetRead")
 	case "assets.write":
@@ -85,12 +180,13 @@ func pluginSettingControls(
 				}
 				opts = append(opts, ui.Option[string]{Value: opt.Value, Label: lbl})
 			}
-			control = appui.Select(appui.SelectSpec[string]{
+			control = appui.StyledSelect(cx, appui.SelectSpec[string]{
 				TestID:      "plugin-setting-" + pluginID + "-" + s.Key,
 				Placeholder: s.Placeholder,
 				Value:       valSig.Get,
 				Options:     opts,
 				Width:       220,
+				Style:       nsgocore.Style{CornerRadius: 999},
 				OnChange: func(v string) {
 					valSig.Set(v)
 					host.pluginHost.SetSetting(pluginID, s.Key, v)
@@ -104,7 +200,8 @@ func pluginSettingControls(
 				TestID:      "plugin-setting-" + pluginID + "-" + s.Key,
 				Placeholder: s.Placeholder,
 				Value:       valSig.Get,
-				Width:       240,
+				Width:       230,
+				Style:       nsgocore.Style{CornerRadius: 999},
 				OnChange: func(v string) {
 					valSig.Set(v)
 					host.pluginHost.SetSetting(pluginID, s.Key, v)
@@ -113,21 +210,21 @@ func pluginSettingControls(
 		}
 
 		labelNodes := []nsgocore.Node{
-			ui.Text(label, 12, ui.Medium, colors.Text),
+			ui.Text(label, 13.5, ui.Medium, colors.Text),
 		}
 		if s.Help != "" {
-			labelNodes = append(labelNodes, ui.Text(s.Help, 11, ui.Regular, colors.Muted))
+			labelNodes = append(labelNodes, ui.Text(s.Help, 12, ui.Regular, colors.Muted))
 		}
 		children = append(children, nsgocore.View{
 			Style: nsgocore.Style{
 				Direction:      nsgocore.Row,
 				AlignItems:     nsgocore.AlignCenter,
 				JustifyContent: nsgocore.JustifySpaceBetween,
-				Gap:            8,
+				Gap:            12,
 			},
 			Children: []nsgocore.Node{
 				nsgocore.View{
-					Style:    nsgocore.Style{FlexGrow: 1, Gap: 2},
+					Style:    nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0), Gap: 2},
 					Children: labelNodes,
 				},
 				control,
@@ -174,8 +271,6 @@ func pluginPermissionControls(
 	return children
 }
 
-// renderPluginConfigPanel renders declared manifest.Settings controls and
-// manifest.Permissions UI grant toggles for a plugin.
 func renderPluginConfigPanel(
 	cx *nsgocore.Scope,
 	host *Host,
@@ -237,6 +332,35 @@ func lookupRuntimePlugin(host *Host, pluginID string) *plugin.Plugin {
 	return nil
 }
 
+func rescanPluginsAndSync(
+	host *Host,
+	svc *core.Service,
+	tr *i18n.Bundle,
+	pluginsSig *nsgocore.Signal[[]core.InstalledPlugin],
+	uiState *pluginUIState,
+	dropStatus *nsgocore.Signal[pluginDropStatus],
+	stateTick *nsgocore.Signal[int],
+) {
+	count := 0
+	if svc != nil {
+		if list, err := svc.ScanLocalPlugins(); err == nil {
+			count = len(list)
+			if pluginsSig != nil {
+				pluginsSig.Set(list)
+			}
+		}
+	}
+	if host != nil {
+		host.SyncPlugins()
+	}
+	if stateTick != nil {
+		stateTick.Set(stateTick.Get() + 1)
+	}
+	if tr != nil {
+		notifyPluginMessage(uiState, dropStatus, false, tr.Tf("settings.plugins.rescanDone", map[string]any{"count": count}))
+	}
+}
+
 func togglePluginEnabled(
 	host *Host,
 	svc *core.Service,
@@ -293,8 +417,7 @@ func performPluginUninstall(
 	}
 }
 
-func renderPluginIcon(cx *nsgocore.Scope, host *Host, runtimePl *plugin.Plugin, boxSize, iconSize nsgocore.Points) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
+func renderPluginIcon(cx *nsgocore.Scope, host *Host, pluginID string, runtimePl *plugin.Plugin, boxSize, iconSize, radius nsgocore.Points) nsgocore.Node {
 	var svgFn func() *nsgocore.SVG
 	if host != nil && runtimePl != nil && runtimePl.Manifest.Icon != "" && runtimePl.Dir != "" {
 		if loaded := host.loadPluginSVG(runtimePl.Dir, runtimePl.Manifest.Icon); loaded != nil {
@@ -302,25 +425,40 @@ func renderPluginIcon(cx *nsgocore.Scope, host *Host, runtimePl *plugin.Plugin, 
 		}
 	}
 	if svgFn == nil {
-		svgFn = icons.Sparkles
+		switch pluginID {
+		case "builtin.video":
+			svgFn = icons.Film
+		case "official.audio-player":
+			svgFn = icons.Music
+		default:
+			svgFn = icons.Sparkles
+		}
 	}
+	pal := paletteForPlugin(pluginID)
 
 	return nsgocore.View{
 		Style: nsgocore.Style{
 			Width:          nsgocore.Pt(boxSize),
 			Height:         nsgocore.Pt(boxSize),
-			CornerRadius:   8,
+			CornerRadius:   radius,
+			BorderCurve:    nsgocore.BorderCurveContinuous,
 			AlignItems:     nsgocore.AlignCenter,
 			JustifyContent: nsgocore.JustifyCenter,
 			FlexShrink:     nsgocore.NoShrink,
 		},
 		StyleFunc: func() nsgocore.Style {
-			return nsgocore.Style{
-				Background: ui.Alpha(colors.Accent(), 0.12),
+			if cx != nil && cx.Dark() {
+				return nsgocore.Style{Background: pal.darkBg}
 			}
+			return nsgocore.Style{Background: pal.lightBg}
 		},
 		Children: []nsgocore.Node{
-			ui.Icon(svgFn, iconSize, colors.Accent),
+			ui.Icon(svgFn, iconSize, func() nsgocore.Color {
+				if cx != nil && cx.Dark() {
+					return pal.darkFg
+				}
+				return pal.lightFg
+			}),
 		},
 	}
 }
@@ -336,6 +474,19 @@ func installDroppedPluginDirs(
 	tr *i18n.Bundle,
 	uris []string,
 	pluginsSig *nsgocore.Signal[[]core.InstalledPlugin],
+	dropStatus *nsgocore.Signal[pluginDropStatus],
+	stateTick *nsgocore.Signal[int],
+) {
+	installDroppedPluginDirsWithUI(host, svc, tr, uris, pluginsSig, nil, dropStatus, stateTick)
+}
+
+func installDroppedPluginDirsWithUI(
+	host *Host,
+	svc *core.Service,
+	tr *i18n.Bundle,
+	uris []string,
+	pluginsSig *nsgocore.Signal[[]core.InstalledPlugin],
+	uiState *pluginUIState,
 	dropStatus *nsgocore.Signal[pluginDropStatus],
 	stateTick *nsgocore.Signal[int],
 ) {
@@ -368,24 +519,39 @@ func installDroppedPluginDirs(
 		if stateTick != nil {
 			stateTick.Set(stateTick.Get() + 1)
 		}
-		if dropStatus != nil {
-			dropStatus.Set(pluginDropStatus{
-				message: tr.Tf("settings.plugins.dropInstallSuccess", map[string]any{
-					"name":    lastInstalled.Name,
-					"version": lastInstalled.Version,
-				}),
-			})
+		if tr != nil {
+			notifyPluginMessage(uiState, dropStatus, false, tr.Tf("settings.plugins.dropInstallSuccess", map[string]any{
+				"name":    lastInstalled.Name,
+				"version": lastInstalled.Version,
+			}))
 		}
 		return
 	}
-	if lastErr != nil && dropStatus != nil {
-		dropStatus.Set(pluginDropStatus{
-			isError: true,
-			message: tr.Tf("settings.plugins.dropInstallFailed", map[string]any{
-				"error": lastErr.Error(),
-			}),
-		})
+	if lastErr != nil && tr != nil {
+		notifyPluginMessage(uiState, dropStatus, true, tr.Tf("settings.plugins.dropInstallFailed", map[string]any{
+			"error": lastErr.Error(),
+		}))
 	}
+}
+
+func filterPluginsList(host *Host, list []core.InstalledPlugin, tab, query string) []core.InstalledPlugin {
+	q := strings.ToLower(strings.TrimSpace(query))
+	out := make([]core.InstalledPlugin, 0, len(list))
+	for _, p := range list {
+		if tab == "builtin" {
+			if !isBuiltinPlugin(p, lookupRuntimePlugin(host, p.ID)) {
+				continue
+			}
+		}
+		if q != "" {
+			hay := strings.ToLower(p.Name + " " + p.ID + " " + p.Description + " " + p.Author)
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 func renderPluginsSection(
@@ -399,9 +565,34 @@ func renderPluginsSection(
 	dropStatus *nsgocore.Signal[pluginDropStatus],
 	stateTick *nsgocore.Signal[int],
 ) nsgocore.Node {
+	uiState := newPluginUIState(cx)
+	return nsgocore.View{
+		Style: nsgocore.Style{Width: nsgocore.Pct(100)},
+		Children: []nsgocore.Node{
+			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				return renderPluginsSectionWithState(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, dropStatus, stateTick, uiState, true)
+			}),
+			renderCustomPluginDialog(cx, host, svc, tr, uiState, pluginsSig, dropStatus, stateTick),
+		},
+	}
+}
+
+func renderPluginsSectionWithState(
+	cx *nsgocore.Scope,
+	host *Host,
+	svc *core.Service,
+	tr *i18n.Bundle,
+	pluginsSig *nsgocore.Signal[[]core.InstalledPlugin],
+	selectedPluginID *nsgocore.Signal[string],
+	uninstallTarget *nsgocore.Signal[*core.InstalledPlugin],
+	dropStatus *nsgocore.Signal[pluginDropStatus],
+	stateTick *nsgocore.Signal[int],
+	uiState *pluginUIState,
+	showInlineBack bool,
+) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	dropBinding := appui.BindDropTarget(cx, func() bool { return svc != nil }, func(uris []string) {
-		installDroppedPluginDirs(host, svc, tr, uris, pluginsSig, dropStatus, stateTick)
+		installDroppedPluginDirsWithUI(host, svc, tr, uris, pluginsSig, uiState, dropStatus, stateTick)
 	})
 
 	if stateTick != nil {
@@ -414,36 +605,272 @@ func renderPluginsSection(
 		for _, pl := range list {
 			if pl.ID == selectedID {
 				p := pl
-				body = renderPluginDetail(cx, host, svc, tr, p, pluginsSig, selectedPluginID, uninstallTarget, stateTick)
+				body = renderPluginDetail(cx, host, svc, tr, p, pluginsSig, selectedPluginID, uninstallTarget, stateTick, showInlineBack)
 				break
 			}
 		}
 	}
+
 	if body == nil {
-		dropHint := appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-			TestID: "plugins-drop-hint",
-			Drop:   &dropBinding,
+		tabSwitcher := renderPluginsFloatingTabs(cx, tr, uiState)
+
+		searchPill := nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Width:        nsgocore.Pt(168),
+				Height:       nsgocore.Pt(34),
+				Padding:      nsgocore.Symmetric(0, 12),
+				Gap:          7,
+				CornerRadius: 999,
+				BorderWidth:  1,
+				FlexShrink:   nsgocore.Shrink(1),
+			},
+			StyleFunc: func() nsgocore.Style {
+				bg := colors.Background()
+				if cx != nil && cx.Dark() {
+					bg = ui.Mix(colors.Background(), colors.Text(), 0.04)
+				}
+				return nsgocore.Style{
+					Background:  bg,
+					BorderColor: settingsBorderColor(cx),
+				}
+			},
+			Children: []nsgocore.Node{
+				ui.Icon(icons.Search, 13, colors.Muted),
+				base.Input{
+					TestID:      "plugins-search",
+					Placeholder: tr.T("settings.plugins.searchPlaceholder"),
+					Value:       uiState.querySig.Get,
+					OnChange:    uiState.querySig.Set,
+					Style: nsgocore.Style{
+						FlexGrow:    1,
+						FlexShrink:  nsgocore.Shrink(1),
+						MinWidth:    nsgocore.Pt(0),
+						Height:      nsgocore.Pt(30),
+						FontSize:    12.5,
+						BorderWidth: 0,
+						Background:  nsgocore.Transparent,
+						Padding:     nsgocore.All(0),
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Color:            colors.Text(),
+							PlaceholderColor: colors.Muted(),
+							Background:       nsgocore.Transparent,
+							BorderColor:      nsgocore.Transparent,
+						}
+					},
+				},
+			},
+		}
+
+		refreshBtn := nsgocore.View{
+			TestID: "settings-rescan-plugins",
+			Label:  tr.T("settings.plugins.refresh"),
+			Role:   nsgocore.RoleButton,
+			OnPress: func(nsgocore.PressEvent) {
+				rescanPluginsAndSync(host, svc, tr, pluginsSig, uiState, dropStatus, stateTick)
+			},
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pt(34),
+				Height:         nsgocore.Pt(34),
+				CornerRadius:   999,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				FlexShrink:     nsgocore.NoShrink,
+				Cursor:         nsgocore.CursorPointer,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Background: ui.Alpha(colors.Text(), 0.065),
+					Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.11)},
+					Pressed:    &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.15)},
+				}
+			},
+			Children: []nsgocore.Node{
+				ui.Icon(icons.RefreshCw, 14, colors.Text),
+			},
+		}
+
+		customBtn := nsgocore.View{
+			TestID: "plugins-custom-btn",
+			Label:  tr.T("settings.plugins.customBtn"),
+			Role:   nsgocore.RoleButton,
+			OnPress: func(nsgocore.PressEvent) {
+				uiState.openCustomDialog()
+			},
+			Style: nsgocore.Style{
+				Direction:      nsgocore.Row,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				Height:         nsgocore.Pt(34),
+				Padding:        nsgocore.Symmetric(0, 13),
+				Gap:            5,
+				CornerRadius:   999,
+				FlexShrink:     nsgocore.NoShrink,
+				Cursor:         nsgocore.CursorPointer,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Background: ui.Alpha(colors.Text(), 0.065),
+					Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.11)},
+					Pressed:    &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.15)},
+				}
+			},
+			Children: []nsgocore.Node{
+				ui.Icon(icons.Plus, 13, colors.Text),
+				ui.Text(tr.T("settings.plugins.customBtn"), 12.5, ui.Medium, colors.Text),
+			},
+		}
+
+		headerActions := nsgocore.View{
 			Style: nsgocore.Style{
 				Direction:  nsgocore.Row,
 				AlignItems: nsgocore.AlignCenter,
-				Padding:    nsgocore.Symmetric(10, 12),
-				CornerRadius: 10,
 				Gap:        8,
+				FlexShrink: nsgocore.NoShrink,
 			},
 			Children: []nsgocore.Node{
-				ui.Icon(icons.FolderOpen, 15, colors.Accent),
-				ui.Text(tr.T("settings.plugins.dropToInstallHint"), 12, ui.Regular, colors.Muted),
+				searchPill,
+				ui.Tooltip{
+					Text:    tr.T("settings.plugins.refresh"),
+					Trigger: refreshBtn,
+				},
+				customBtn,
 			},
+		}
+
+		heroRow := nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:      nsgocore.Row,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifySpaceBetween,
+				Wrap:           nsgocore.Wrap,
+				Gap:            14,
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{Gap: 3, FlexGrow: 1, MinWidth: nsgocore.Pt(180)},
+					Children: []nsgocore.Node{
+						ui.Text(tr.T("settings.plugins.pageTitle"), 22, ui.Semibold, colors.Text),
+						ui.Text(tr.T("settings.plugins.pageSubtitle"), 12.5, ui.Regular, colors.Muted),
+					},
+				},
+				headerActions,
+			},
+		}
+
+		tabContent := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+			activeTab := uiState.tabSig.Get()
+			query := uiState.querySig.Get()
+			if activeTab == "discover" {
+				return renderPluginsDiscoverEmpty(cx, tr, uiState)
+			}
+			filtered := filterPluginsList(host, list, activeTab, query)
+			if len(list) == 0 && activeTab == "installed" && strings.TrimSpace(query) == "" {
+				return nsgocore.View{
+					TestID: "plugins-empty",
+					Style: nsgocore.Style{
+						Padding:        nsgocore.Symmetric(40, 16),
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifyCenter,
+						Gap:            8,
+					},
+					Children: []nsgocore.Node{
+						ui.Text(tr.T("settings.plugins.noPlugins"), 13.5, ui.Medium, colors.Muted),
+					},
+				}
+			}
+			if len(filtered) == 0 {
+				emptyMsg := tr.T("settings.plugins.noSearchMatch")
+				if strings.TrimSpace(query) == "" && activeTab == "builtin" {
+					emptyMsg = tr.T("settings.plugins.tabEmptyBuiltin")
+				}
+				return nsgocore.View{
+					TestID: "plugins-empty",
+					Style: nsgocore.Style{
+						Padding:        nsgocore.Symmetric(36, 16),
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifyCenter,
+					},
+					Children: []nsgocore.Node{
+						ui.Text(emptyMsg, 13, ui.Regular, colors.Muted),
+					},
+				}
+			}
+			sectionLabel := tr.T("settings.plugins.tabInstalled")
+			if activeTab == "builtin" {
+				sectionLabel = tr.T("settings.plugins.tabBuiltin")
+			}
+			return nsgocore.View{
+				Style: nsgocore.Style{Gap: 10, Width: nsgocore.Pct(100)},
+				Children: []nsgocore.Node{
+					nsgocore.View{
+						Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 8)},
+						Children: []nsgocore.Node{ui.Text(sectionLabel, 12.5, ui.Medium, colors.Muted)},
+					},
+					renderPluginMinimalGrid(cx, host, svc, tr, filtered, pluginsSig, selectedPluginID, uninstallTarget, stateTick, uiState),
+				},
+			}
 		})
-		grid := renderPluginGrid(cx, host, svc, tr, list, pluginsSig, selectedPluginID, uninstallTarget, stateTick)
+
+		footerBar := nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:      nsgocore.Row,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifySpaceBetween,
+				Wrap:           nsgocore.Wrap,
+				Gap:            12,
+				Padding:        nsgocore.Edges{Top: 14},
+				Margin:         nsgocore.Edges{Top: 8},
+				Borders:        nsgocore.Edges{Top: 1},
+			},
+			StyleFunc: func() nsgocore.Style {
+				border := settingsDividerColor(cx)
+				if dropBinding.Highlighted != nil && dropBinding.Highlighted() {
+					border = colors.Accent()
+				}
+				return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Top: border}}
+			},
+			Children: []nsgocore.Node{
+				ui.Text(tr.T("settings.plugins.dropShortHint"), 11.5, ui.Regular, colors.Muted),
+				nsgocore.View{
+					Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 12},
+					Children: []nsgocore.Node{
+						nsgocore.View{
+							TestID: "settings-open-plugins",
+							Label:  tr.T("settings.plugins.openFolder"),
+							Role:   nsgocore.RoleButton,
+							OnPress: func(nsgocore.PressEvent) {
+								if svc != nil {
+									_ = svc.OpenPluginsFolder()
+								}
+							},
+							Style: nsgocore.Style{
+								Direction:  nsgocore.Row,
+								AlignItems: nsgocore.AlignCenter,
+								Gap:        5,
+								Cursor:     nsgocore.CursorPointer,
+							},
+							Children: []nsgocore.Node{
+								ui.Icon(icons.FolderOpen, 13, colors.Muted),
+								ui.Text(tr.T("settings.plugins.openFolder"), 11.5, ui.Medium, colors.Muted),
+							},
+						},
+					},
+				},
+			},
+		}
+
 		body = nsgocore.View{
-			Style:    nsgocore.Style{Gap: 10, Width: nsgocore.Pct(100)},
-			Children: []nsgocore.Node{dropHint, grid},
+			Style:    nsgocore.Style{Gap: 22, Width: nsgocore.Pct(100)},
+			Children: []nsgocore.Node{tabSwitcher, heroRow, tabContent, footerBar},
 		}
 	}
 
 	var statusNode nsgocore.Node
-	if dropStatus != nil {
+	if dropStatus != nil && (uiState == nil || uiState.toaster == nil) {
 		if st := dropStatus.Get(); st.message != "" {
 			statusColor := colors.Accent
 			if st.isError {
@@ -451,7 +878,7 @@ func renderPluginsSection(
 			}
 			statusNode = nsgocore.View{
 				TestID: "plugins-drop-status",
-				Style:  nsgocore.Style{Padding: nsgocore.Symmetric(2, 2)},
+				Style:  nsgocore.Style{Padding: nsgocore.Symmetric(2, 4)},
 				Children: []nsgocore.Node{
 					ui.Text(st.message, 12, ui.Medium, statusColor),
 				},
@@ -470,12 +897,157 @@ func renderPluginsSection(
 		OnFileDragEnter: dropBinding.OnFileDragEnter,
 		OnFileDragLeave: dropBinding.OnFileDragLeave,
 		OnFileDrop:      dropBinding.OnFileDrop,
-		Style:           nsgocore.Style{Gap: 10, Width: nsgocore.Pct(100)},
+		Style:           nsgocore.Style{Gap: 12, Width: nsgocore.Pct(100)},
 		Children:        children,
 	}
 }
 
-func renderPluginGrid(
+func renderPluginsFloatingTabs(cx *nsgocore.Scope, tr *i18n.Bundle, uiState *pluginUIState) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	tabBtn := func(id, label string) nsgocore.Node {
+		isActive := func() bool { return uiState.tabSig.Get() == id }
+		return nsgocore.View{
+			TestID: "plugins-tab-" + id,
+			Label:  label,
+			Role:   nsgocore.RoleButton,
+			OnPress: func(nsgocore.PressEvent) {
+				uiState.openMenuID.Set("")
+				uiState.tabSig.Set(id)
+			},
+			Style: nsgocore.Style{
+				Height:         nsgocore.Pt(30),
+				Padding:        nsgocore.Symmetric(0, 16),
+				CornerRadius:   999,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				Cursor:         nsgocore.CursorPointer,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if isActive() {
+					bg := ui.Alpha(colors.Text(), 0.075)
+					if cx != nil && cx.Dark() {
+						bg = ui.Alpha(colors.Text(), 0.13)
+					}
+					return nsgocore.Style{Background: bg}
+				}
+				return nsgocore.Style{
+					Hover: &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.04)},
+				}
+			},
+			Children: []nsgocore.Node{
+				nsgocore.Text{
+					Content:  label,
+					MaxLines: 1,
+					Style:    nsgocore.Style{FontSize: 12.5},
+					StyleFunc: func() nsgocore.Style {
+						if isActive() {
+							return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Semibold}
+						}
+						return nsgocore.Style{Color: colors.Muted(), FontWeight: ui.Medium}
+					},
+				},
+			},
+		}
+	}
+
+	return nsgocore.View{
+		TestID: "plugins-tab-switcher",
+		Style: nsgocore.Style{
+			Width:          nsgocore.Pct(100),
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+		},
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style: nsgocore.Style{
+					Direction:    nsgocore.Row,
+					AlignItems:   nsgocore.AlignCenter,
+					Padding:      nsgocore.All(3),
+					Gap:          2,
+					CornerRadius: 999,
+					BorderWidth:  1,
+				},
+				StyleFunc: func() nsgocore.Style {
+					st := nsgocore.Style{
+						Background:  settingsCardBg(cx),
+						BorderColor: settingsBorderColor(cx),
+					}
+					if cx == nil || !cx.Dark() {
+						st.Background = colors.Background()
+						st.Shadows = []nsgocore.BoxShadow{
+							{Offset: nsgocore.Point{Y: 3}, Blur: 14, Color: ui.Black(0.06)},
+							{Offset: nsgocore.Point{Y: 1}, Blur: 2, Color: ui.Black(0.04)},
+						}
+					}
+					return st
+				},
+				Children: []nsgocore.Node{
+					tabBtn("discover", tr.T("settings.plugins.tabDiscover")),
+					tabBtn("installed", tr.T("settings.plugins.tabInstalled")),
+					tabBtn("builtin", tr.T("settings.plugins.tabBuiltin")),
+				},
+			},
+		},
+	}
+}
+
+func renderPluginsDiscoverEmpty(cx *nsgocore.Scope, tr *i18n.Bundle, uiState *pluginUIState) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	return nsgocore.View{
+		TestID: "plugins-discover-empty",
+		Style: nsgocore.Style{
+			Width:          nsgocore.Pct(100),
+			Padding:        nsgocore.Symmetric(56, 24),
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+			Gap:            10,
+		},
+		Children: []nsgocore.Node{
+			settingsIconBox(cx, icons.Sparkles, settingsCategoryColor("plugins"), 48, 22, 14),
+			ui.Text(tr.T("settings.plugins.discoverEmptyTitle"), 15, ui.Semibold, colors.Text),
+			nsgocore.Text{
+				Content: tr.T("settings.plugins.discoverEmptyDesc"),
+				Style: nsgocore.Style{
+					FontSize:   12.5,
+					LineHeight: 18,
+					TextAlign:  nsgocore.TextAlignCenter,
+					MaxWidth:   nsgocore.Pt(360),
+				},
+				StyleFunc: ui.Colored(colors.Muted),
+			},
+			nsgocore.View{
+				TestID: "plugins-discover-custom-btn",
+				Label:  tr.T("settings.plugins.customBtn"),
+				Role:   nsgocore.RoleButton,
+				OnPress: func(nsgocore.PressEvent) {
+					uiState.openCustomDialog()
+				},
+				Style: nsgocore.Style{
+					Direction:    nsgocore.Row,
+					AlignItems:   nsgocore.AlignCenter,
+					Gap:          5,
+					Height:       nsgocore.Pt(32),
+					Padding:      nsgocore.Symmetric(0, 14),
+					CornerRadius: 999,
+					Margin:       nsgocore.Edges{Top: 6},
+					Cursor:       nsgocore.CursorPointer,
+				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{
+						Background: ui.Alpha(colors.Text(), 0.07),
+						Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.12)},
+					}
+				},
+				Children: []nsgocore.Node{
+					ui.Icon(icons.Plus, 13, colors.Text),
+					ui.Text(tr.T("settings.plugins.customBtn"), 12.5, ui.Medium, colors.Text),
+				},
+			},
+		},
+	}
+}
+
+func renderPluginMinimalGrid(
 	cx *nsgocore.Scope,
 	host *Host,
 	svc *core.Service,
@@ -485,37 +1057,48 @@ func renderPluginGrid(
 	selectedPluginID *nsgocore.Signal[string],
 	uninstallTarget *nsgocore.Signal[*core.InstalledPlugin],
 	stateTick *nsgocore.Signal[int],
+	uiState *pluginUIState,
 ) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
-	if len(list) == 0 {
+	if appui.IsMobileScope(cx) {
+		items := make([]nsgocore.Node, 0, len(list))
+		for _, pl := range list {
+			items = append(items, renderPluginMinimalRow(cx, host, svc, tr, pl, pluginsSig, selectedPluginID, uninstallTarget, stateTick, uiState))
+		}
 		return nsgocore.View{
-			TestID: "plugins-empty",
-			Style:  nsgocore.Style{Padding: nsgocore.Symmetric(12, 0)},
-			Children: []nsgocore.Node{
-				ui.Text(tr.T("settings.plugins.noPlugins"), 12, ui.Regular, colors.Muted),
-			},
+			TestID:   "plugins-grid",
+			Style:    nsgocore.Style{Gap: 4, Width: nsgocore.Pct(100)},
+			Children: items,
 		}
 	}
 
-	cards := make([]nsgocore.Node, 0, len(list))
-	for _, pl := range list {
-		p := pl
-		cards = append(cards, renderPluginGridCard(cx, host, svc, tr, p, pluginsSig, selectedPluginID, uninstallTarget, stateTick))
+	rows := make([]nsgocore.Node, 0, (len(list)+1)/2)
+	for i := 0; i < len(list); i += 2 {
+		left := nsgocore.View{
+			Style:    nsgocore.Style{FlexGrow: 1, FlexBasis: nsgocore.Pt(0), MinWidth: nsgocore.Pt(0)},
+			Children: []nsgocore.Node{renderPluginMinimalRow(cx, host, svc, tr, list[i], pluginsSig, selectedPluginID, uninstallTarget, stateTick, uiState)},
+		}
+		var right nsgocore.Node
+		if i+1 < len(list) {
+			right = nsgocore.View{
+				Style:    nsgocore.Style{FlexGrow: 1, FlexBasis: nsgocore.Pt(0), MinWidth: nsgocore.Pt(0)},
+				Children: []nsgocore.Node{renderPluginMinimalRow(cx, host, svc, tr, list[i+1], pluginsSig, selectedPluginID, uninstallTarget, stateTick, uiState)},
+			}
+		} else {
+			right = nsgocore.View{Style: nsgocore.Style{FlexGrow: 1, FlexBasis: nsgocore.Pt(0), MinWidth: nsgocore.Pt(0)}}
+		}
+		rows = append(rows, nsgocore.View{
+			Style:    nsgocore.Style{Direction: nsgocore.Row, Gap: 12, Width: nsgocore.Pct(100)},
+			Children: []nsgocore.Node{left, right},
+		})
 	}
-
 	return nsgocore.View{
-		TestID: "plugins-grid",
-		Style: nsgocore.Style{
-			Direction: nsgocore.Row,
-			Wrap:      nsgocore.Wrap,
-			Gap:       10,
-			Width:     nsgocore.Pct(100),
-		},
-		Children: cards,
+		TestID:   "plugins-grid",
+		Style:    nsgocore.Style{Gap: 6, Width: nsgocore.Pct(100)},
+		Children: rows,
 	}
 }
 
-func renderPluginGridCard(
+func renderPluginMinimalRow(
 	cx *nsgocore.Scope,
 	host *Host,
 	svc *core.Service,
@@ -525,105 +1108,236 @@ func renderPluginGridCard(
 	selectedPluginID *nsgocore.Signal[string],
 	uninstallTarget *nsgocore.Signal[*core.InstalledPlugin],
 	stateTick *nsgocore.Signal[int],
+	uiState *pluginUIState,
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	runtimePl := lookupRuntimePlugin(host, p.ID)
-	badgeText, badgeVariant := pluginStatusBadge(tr, p, runtimePl)
 	canUninstall := canUninstallPlugin(p, runtimePl)
+	hasWindow := p.Enabled && runtimePl != nil && len(runtimePl.Manifest.UI.Windows) > 0
 
-	cardStyle := nsgocore.Style{
-		FlexGrow:       1,
-		FlexBasis:      nsgocore.Pt(230),
-		MinWidth:       nsgocore.Pt(210),
-		Padding:        nsgocore.All(12),
-		CornerRadius:   10,
-		Gap:            10,
-		JustifyContent: nsgocore.JustifySpaceBetween,
+	nameLine := []nsgocore.Node{
+		nsgocore.Text{
+			Content:   p.Name,
+			MaxLines:  1,
+			Style:     nsgocore.Style{FontSize: 14, FontWeight: ui.Medium, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
+			StyleFunc: ui.Colored(colors.Text),
+		},
 	}
-	if appui.IsMobileScope(cx) {
-		cardStyle.FlexBasis = nsgocore.Pct(100)
-		cardStyle.MinWidth = nsgocore.Pct(100)
+	if runtimePl != nil && len(runtimePl.Manifest.UI.Windows) > 0 {
+		nameLine = append(nameLine, ui.Icon(icons.Monitor, 12, colors.Muted))
 	}
 
-	topRow := nsgocore.View{
+	descText := strings.TrimSpace(p.Description)
+	if !p.Enabled {
+		prefix := tr.T("settings.plugins.disabled")
+		if descText != "" {
+			descText = prefix + " · " + descText
+		} else {
+			descText = prefix
+		}
+	}
+
+	textChildren := []nsgocore.Node{
+		nsgocore.View{
+			Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 5, MinWidth: nsgocore.Pt(0)},
+			Children: nameLine,
+		},
+	}
+	if descText != "" {
+		textChildren = append(textChildren, nsgocore.Text{
+			Content:   descText,
+			MaxLines:  1,
+			Style:     nsgocore.Style{FontSize: 12},
+			StyleFunc: ui.Colored(colors.Muted),
+		})
+	}
+
+	menuRow := func(testID, label string, icon func() *nsgocore.SVG, danger bool, onSelect func()) nsgocore.Node {
+		fg := colors.Text
+		if danger {
+			fg = colors.Danger
+		}
+		return nsgocore.View{
+			TestID: testID,
+			Label:  label,
+			Role:   nsgocore.RoleButton,
+			OnPress: func(nsgocore.PressEvent) {
+				uiState.openMenuID.Set("")
+				if onSelect != nil {
+					onSelect()
+				}
+			},
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Height:       nsgocore.Pt(31),
+				Padding:      nsgocore.Symmetric(0, 9),
+				CornerRadius: 7,
+				Gap:          8,
+				Cursor:       nsgocore.CursorPointer,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Hover: &nsgocore.Style{Background: colors.Hover()},
+				}
+			},
+			Children: []nsgocore.Node{
+				ui.Icon(icon, 14, fg),
+				nsgocore.Text{
+					Content:   label,
+					MaxLines:  1,
+					Style:     nsgocore.Style{FontSize: 12.5, FlexGrow: 1},
+					StyleFunc: ui.Colored(fg),
+				},
+			},
+		}
+	}
+
+	menuItems := []nsgocore.Node{
+		menuRow("plugin-card-detail-"+p.ID, tr.T("settings.plugins.settingsAndPermissions"), icons.Settings, false, func() {
+			selectedPluginID.Set(p.ID)
+		}),
+	}
+	if hasWindow && host != nil {
+		win := runtimePl.Manifest.UI.Windows[0]
+		menuItems = append(menuItems, menuRow("plugin-card-open-"+p.ID, tr.T("settings.plugins.openPluginWindow"), icons.ExternalLink, false, func() {
+			_ = host.OpenPluginWindow(p.ID, win.ID, nil)
+		}))
+	}
+	toggleLabel := tr.T("settings.plugins.enable")
+	if p.Enabled {
+		toggleLabel = tr.T("settings.plugins.disable")
+	}
+	menuItems = append(menuItems, menuRow("plugin-card-toggle-"+p.ID, toggleLabel, icons.SlidersHorizontal, false, func() {
+		togglePluginEnabled(host, svc, p.ID, !p.Enabled, pluginsSig, stateTick)
+	}))
+	if canUninstall && uninstallTarget != nil {
+		target := p
+		menuItems = append(menuItems,
+			appui.HairlineDivider(cx, nsgocore.Symmetric(4, 6)),
+			menuRow("plugin-card-uninstall-"+p.ID, tr.T("settings.plugins.uninstall"), icons.Trash, true, func() {
+				uninstallTarget.Set(&target)
+			}),
+		)
+	}
+
+	menuTr, menuOrigin, menuStart, menuEnd := overlayPopupMotion(cx, host, nil, nsgocore.PlaceBottom, nsgocore.AlignEnd)
+	isMenuOpen := func() bool { return uiState.openMenuID.Get() == p.ID }
+
+	morePopover := base.Popover{
+		TestID:    "plugin-card-more-" + p.ID,
+		Open:      isMenuOpen,
+		Placement: nsgocore.PlaceBottom,
+		Align:     nsgocore.AlignEnd,
+		Offset:    4,
+		Margin:    8,
+		OnOpenChange: func(v bool, _ base.Reason) {
+			if v {
+				uiState.openMenuID.Set(p.ID)
+			} else if uiState.openMenuID.Get() == p.ID {
+				uiState.openMenuID.Set("")
+			}
+		},
 		Style: nsgocore.Style{
-			Direction:      nsgocore.Row,
+			Width:          nsgocore.Pt(28),
+			Height:         nsgocore.Pt(28),
+			CornerRadius:   999,
 			AlignItems:     nsgocore.AlignCenter,
-			JustifyContent: nsgocore.JustifySpaceBetween,
-			Gap:            8,
+			JustifyContent: nsgocore.JustifyCenter,
+			FlexShrink:     nsgocore.NoShrink,
+			Cursor:         nsgocore.CursorPointer,
+		},
+		StyleFunc: func() nsgocore.Style {
+			if isMenuOpen() {
+				return nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.08)}
+			}
+			return nsgocore.Style{
+				Hover: &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.07)},
+			}
+		},
+		PopupStyle: nsgocore.Style{
+			Width:           nsgocore.Pt(176),
+			Padding:         nsgocore.All(5),
+			CornerRadius:    12,
+			BorderWidth:     1,
+			Gap:             1,
+			TransformOrigin: menuOrigin,
+			Transition:      menuTr,
+		},
+		PopupStyleFunc: func() nsgocore.Style {
+			t, o, _, _ := overlayPopupMotion(cx, host, nil, nsgocore.PlaceBottom, nsgocore.AlignEnd)
+			st := overlayPopupStyle(cx, host, nil, 12)
+			st.TransformOrigin = o
+			st.Transition = t
+			return st
+		},
+		StartingStyle: menuStart,
+		EndingStyle:   menuEnd,
+		Trigger: nsgocore.View{
+			Label: tr.T("settings.plugins.moreActions"),
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pt(28),
+				Height:         nsgocore.Pt(28),
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+			},
+			Children: []nsgocore.Node{
+				ui.Icon(icons.Ellipsis, 16, colors.Muted),
+			},
+		},
+		Children: menuItems,
+	}
+
+	return nsgocore.View{
+		Style: nsgocore.Style{
+			Direction:    nsgocore.Row,
+			AlignItems:   nsgocore.AlignCenter,
+			Gap:          6,
+			Padding:      nsgocore.Edges{Top: 9, Right: 6, Bottom: 9, Left: 8},
+			CornerRadius: 12,
+			BorderCurve:  nsgocore.BorderCurveContinuous,
+		},
+		StyleFunc: func() nsgocore.Style {
+			st := nsgocore.Style{
+				Hover: &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.042)},
+			}
+			if isMenuOpen() {
+				st.Background = ui.Alpha(colors.Text(), 0.048)
+			}
+			if !p.Enabled {
+				st.Opacity = nsgocore.Alpha(0.56)
+			}
+			return st
 		},
 		Children: []nsgocore.Node{
 			nsgocore.View{
+				TestID: "plugin-card-" + p.ID,
+				Label:  p.Name,
+				Role:   nsgocore.RoleButton,
+				OnPress: func(nsgocore.PressEvent) {
+					uiState.openMenuID.Set("")
+					selectedPluginID.Set(p.ID)
+				},
 				Style: nsgocore.Style{
 					Direction:  nsgocore.Row,
 					AlignItems: nsgocore.AlignCenter,
-					Gap:        10,
+					Gap:        12,
 					FlexGrow:   1,
+					FlexShrink: nsgocore.Shrink(1),
+					MinWidth:   nsgocore.Pt(0),
+					Cursor:     nsgocore.CursorPointer,
 				},
 				Children: []nsgocore.Node{
-					renderPluginIcon(cx, host, runtimePl, 34, 17),
+					renderPluginIcon(cx, host, p.ID, runtimePl, 40, 19, 11),
 					nsgocore.View{
-						Style: nsgocore.Style{FlexGrow: 1, Gap: 2},
-						Children: []nsgocore.Node{
-							ui.Text(p.Name, 13, ui.Semibold, colors.Text),
-							ui.Text("v"+p.Version, 11, ui.Regular, colors.Muted),
-						},
+						Style:    nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0), Gap: 2},
+						Children: textChildren,
 					},
 				},
 			},
-			appui.Switch("plugin-toggle-"+p.ID, func() bool { return p.Enabled }, func(v bool) {
-				togglePluginEnabled(host, svc, p.ID, v, pluginsSig, stateTick)
-			}),
+			morePopover,
 		},
 	}
-
-	var descNode nsgocore.Node
-	if strings.TrimSpace(p.Description) != "" {
-		descNode = ui.Text(p.Description, 12, ui.Regular, colors.Muted)
-	}
-
-	footerRight := make([]nsgocore.Node, 0, 1)
-	if canUninstall && uninstallTarget != nil {
-		target := p
-		footerRight = append(footerRight, appui.GhostIconButton(
-			"plugin-card-uninstall-"+p.ID,
-			icons.Trash,
-			tr.T("settings.plugins.uninstall"),
-			26,
-			func() { uninstallTarget.Set(&target) },
-		))
-	}
-
-	footerRow := nsgocore.View{
-		Style: nsgocore.Style{
-			Direction:      nsgocore.Row,
-			AlignItems:     nsgocore.AlignCenter,
-			JustifyContent: nsgocore.JustifySpaceBetween,
-			Gap:            8,
-		},
-		Children: []nsgocore.Node{
-			appui.Badge(badgeText, badgeVariant),
-			nsgocore.View{
-				Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
-				Children: footerRight,
-			},
-		},
-	}
-
-	children := []nsgocore.Node{topRow}
-	if descNode != nil {
-		children = append(children, descNode)
-	}
-	children = append(children, footerRow)
-
-	return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-		TestID:    "plugin-card-" + p.ID,
-		Label:     p.Name,
-		Hoverable: true,
-		OnPress:   func(nsgocore.PressEvent) { selectedPluginID.Set(p.ID) },
-		Style:     cardStyle,
-		Children:  children,
-	})
 }
 
 func renderPluginDetail(
@@ -636,119 +1350,191 @@ func renderPluginDetail(
 	selectedPluginID *nsgocore.Signal[string],
 	uninstallTarget *nsgocore.Signal[*core.InstalledPlugin],
 	stateTick *nsgocore.Signal[int],
+	showInlineBack bool,
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	runtimePl := lookupRuntimePlugin(host, p.ID)
-	badgeText, badgeVariant := pluginStatusBadge(tr, p, runtimePl)
 	canUninstall := canUninstallPlugin(p, runtimePl)
 
-	backBtn := appui.SmallButton(ui.ButtonGhost, "plugin-detail-back", tr.T("settings.plugins.backToList"), icons.ArrowLeft, func() {
-		selectedPluginID.Set("")
-	})
-
 	actionNodes := []nsgocore.Node{
-		appui.Switch("plugin-detail-toggle-"+p.ID, func() bool { return p.Enabled }, func(v bool) {
+		appSwitch(cx, host, nil, "plugin-detail-toggle-"+p.ID, func() bool { return p.Enabled }, func(v bool) {
 			togglePluginEnabled(host, svc, p.ID, v, pluginsSig, stateTick)
 		}),
 	}
-	if p.Enabled && runtimePl != nil && len(runtimePl.Manifest.UI.Windows) > 0 {
+	if p.Enabled && runtimePl != nil && len(runtimePl.Manifest.UI.Windows) > 0 && host != nil {
 		win := runtimePl.Manifest.UI.Windows[0]
 		btnLabel := win.Title
 		if btnLabel == "" {
 			btnLabel = tr.T("settings.plugins.openPluginWindow")
 		}
-		actionNodes = append(actionNodes, appui.SmallButton(ui.ButtonOutline, "settings-plugin-open-"+p.ID, btnLabel, icons.ExternalLink, func() {
-			_ = host.OpenPluginWindow(p.ID, win.ID, nil)
-		}))
-	}
-	if canUninstall && uninstallTarget != nil {
-		target := p
-		actionNodes = append(actionNodes, appui.SmallButton(ui.ButtonDanger, "plugin-detail-uninstall-"+p.ID, tr.T("settings.plugins.uninstall"), icons.Trash, func() {
-			uninstallTarget.Set(&target)
-		}))
+		actionNodes = append(actionNodes, nsgocore.View{
+			TestID: "settings-plugin-open-" + p.ID,
+			Label:  btnLabel,
+			Role:   nsgocore.RoleButton,
+			OnPress: func(nsgocore.PressEvent) {
+				_ = host.OpenPluginWindow(p.ID, win.ID, nil)
+			},
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Gap:          5,
+				Height:       nsgocore.Pt(32),
+				Padding:      nsgocore.Symmetric(0, 13),
+				CornerRadius: 999,
+				Cursor:       nsgocore.CursorPointer,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Background: ui.Alpha(colors.Text(), 0.065),
+					Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.11)},
+				}
+			},
+			Children: []nsgocore.Node{
+				ui.Text(btnLabel, 12.5, ui.Medium, colors.Text),
+			},
+		})
 	}
 
-	subtitleParts := []string{p.ID}
-	if strings.TrimSpace(p.Author) != "" {
-		subtitleParts = append([]string{p.Author}, subtitleParts...)
+	heroSub := strings.TrimSpace(p.Description)
+	if heroSub == "" {
+		heroSub = p.ID
 	}
 
-	heroHeader := nsgocore.View{
+	heroRow := nsgocore.View{
+		TestID: "plugin-detail-" + p.ID,
 		Style: nsgocore.Style{
 			Direction:      nsgocore.Row,
 			AlignItems:     nsgocore.AlignCenter,
 			JustifyContent: nsgocore.JustifySpaceBetween,
 			Wrap:           nsgocore.Wrap,
-			Gap:            10,
+			Gap:            14,
+			Padding:        nsgocore.Edges{Bottom: 22},
+			Borders:        nsgocore.Edges{Bottom: 1},
+		},
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Bottom: settingsDividerColor(cx)}}
 		},
 		Children: []nsgocore.Node{
 			nsgocore.View{
 				Style: nsgocore.Style{
 					Direction:  nsgocore.Row,
 					AlignItems: nsgocore.AlignCenter,
-					Gap:        12,
+					Gap:        14,
 					FlexGrow:   1,
+					FlexShrink: nsgocore.Shrink(1),
+					MinWidth:   nsgocore.Pt(200),
 				},
 				Children: []nsgocore.Node{
-					renderPluginIcon(cx, host, runtimePl, 44, 22),
+					renderPluginIcon(cx, host, p.ID, runtimePl, 52, 24, 14),
 					nsgocore.View{
-						Style: nsgocore.Style{FlexGrow: 1, Gap: 3},
+						Style: nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0), Gap: 3},
 						Children: []nsgocore.Node{
 							nsgocore.View{
-								Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Wrap: nsgocore.Wrap, Gap: 6},
+								Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 								Children: []nsgocore.Node{
-									ui.Text(p.Name, 15, ui.Semibold, colors.Text),
-									appui.Badge("v"+p.Version, ui.BadgeNeutral),
-									appui.Badge(badgeText, badgeVariant),
+									ui.Text(p.Name, 20, ui.Semibold, colors.Text),
+									nsgocore.Text{
+										Content:   "v" + p.Version,
+										Style:     nsgocore.Style{FontSize: 12, FontFamily: ui.Mono},
+										StyleFunc: ui.Colored(colors.Muted),
+									},
 								},
 							},
-							ui.Text(strings.Join(subtitleParts, " · "), 11, ui.Regular, colors.Muted),
+							ui.Text(heroSub, 12.5, ui.Regular, colors.Muted),
 						},
 					},
 				},
 			},
 			nsgocore.View{
-				Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Wrap: nsgocore.Wrap, Gap: 8},
+				Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 10, FlexShrink: nsgocore.NoShrink},
 				Children: actionNodes,
 			},
 		},
 	}
 
-	heroChildren := []nsgocore.Node{heroHeader}
-	if strings.TrimSpace(p.Description) != "" {
-		heroChildren = append(heroChildren, ui.Text(p.Description, 12, ui.Regular, colors.Muted))
+	sections := make([]nsgocore.Node, 0, 6)
+	if showInlineBack {
+		sections = append(sections, nsgocore.View{
+			Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter},
+			Children: []nsgocore.Node{
+				appui.SmallButton(ui.ButtonGhost, "plugin-detail-back", tr.T("settings.plugins.backToList"), icons.ArrowLeft, func() {
+					selectedPluginID.Set("")
+				}),
+			},
+		})
 	}
-	if !canUninstall {
-		heroChildren = append(heroChildren, ui.Text(tr.T("settings.plugins.bundledHint"), 11, ui.Regular, colors.Muted))
-	}
-
-	heroCard := appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-		TestID:   "plugin-detail-" + p.ID,
-		Style:    nsgocore.Style{Padding: nsgocore.All(14), CornerRadius: 10, Gap: 10},
-		Children: heroChildren,
-	})
-
-	overviewCard := renderPluginDetailOverviewCard(cx, host, tr, p, runtimePl)
-	permissionsCard := renderPluginDetailPermissionsCard(cx, host, tr, p, runtimePl, stateTick)
-
-	sections := []nsgocore.Node{
-		nsgocore.View{
-			Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter},
-			Children: []nsgocore.Node{backBtn},
-		},
-		heroCard,
-		overviewCard,
-		permissionsCard,
-	}
-
+	sections = append(sections, heroRow)
+	sections = append(sections, renderPluginDetailPermissionsCard(cx, host, tr, p, runtimePl, stateTick))
 	if settingsCard := renderPluginDetailSettingsCard(cx, host, tr, p, runtimePl, stateTick); settingsCard != nil {
 		sections = append(sections, settingsCard)
 	}
+	sections = append(sections, renderPluginDetailOverviewCard(cx, host, tr, p, runtimePl))
+
+	if canUninstall && uninstallTarget != nil {
+		target := p
+		sections = append(sections, nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:      nsgocore.Row,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifySpaceBetween,
+				Gap:            12,
+				Padding:        nsgocore.Edges{Top: 16},
+				Borders:        nsgocore.Edges{Top: 1},
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Top: settingsDividerColor(cx)}}
+			},
+			Children: []nsgocore.Node{
+				ui.Text(tr.T("settings.plugins.uninstallHint"), 12, ui.Regular, colors.Muted),
+				nsgocore.View{
+					TestID: "plugin-detail-uninstall-" + p.ID,
+					Label:  tr.T("settings.plugins.uninstall"),
+					Role:   nsgocore.RoleButton,
+					OnPress: func(nsgocore.PressEvent) {
+						uninstallTarget.Set(&target)
+					},
+					Style: nsgocore.Style{
+						Direction:    nsgocore.Row,
+						AlignItems:   nsgocore.AlignCenter,
+						Height:       nsgocore.Pt(30),
+						Padding:      nsgocore.Symmetric(0, 13),
+						CornerRadius: 999,
+						Cursor:       nsgocore.CursorPointer,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Background: colors.Danger().Faded(0.11),
+							Hover:      &nsgocore.Style{Background: colors.Danger().Faded(0.18)},
+						}
+					},
+					Children: []nsgocore.Node{
+						ui.Text(tr.T("settings.plugins.uninstall"), 12.5, ui.Medium, colors.Danger),
+					},
+				},
+			},
+		})
+	} else {
+		sections = append(sections, ui.Text(tr.T("settings.plugins.bundledHint"), 12, ui.Regular, colors.Muted))
+	}
 
 	return nsgocore.View{
-		TestID: "plugin-detail-view",
-		Style:  nsgocore.Style{Gap: 12, Width: nsgocore.Pct(100)},
+		TestID:   "plugin-detail-view",
+		Style:    nsgocore.Style{Gap: 24, Width: nsgocore.Pct(100), Padding: nsgocore.Edges{Top: 6, Left: 6, Right: 6, Bottom: 12}},
 		Children: sections,
+	}
+}
+
+func renderPluginBorderlessList(cx *nsgocore.Scope, rows []nsgocore.Node) nsgocore.Node {
+	children := make([]nsgocore.Node, 0, len(rows)*2)
+	for i, row := range rows {
+		if i > 0 {
+			children = append(children, settingsDivider(cx, 4))
+		}
+		children = append(children, row)
+	}
+	return nsgocore.View{
+		Style:    nsgocore.Style{Direction: nsgocore.Column},
+		Children: children,
 	}
 }
 
@@ -760,37 +1546,42 @@ func renderPluginDetailOverviewCard(
 	runtimePl *plugin.Plugin,
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	metaRow := func(label, value string) nsgocore.Node {
+	metaRow := func(label, value string, mono bool) nsgocore.Node {
+		valStyle := nsgocore.Style{FontSize: 13, FontWeight: ui.Regular}
+		if mono {
+			valStyle.FontFamily = ui.Mono
+			valStyle.FontSize = 12
+		}
 		return nsgocore.View{
 			Style: nsgocore.Style{
 				Direction:      nsgocore.Row,
 				AlignItems:     nsgocore.AlignCenter,
 				JustifyContent: nsgocore.JustifySpaceBetween,
+				MinHeight:      nsgocore.Pt(44),
+				Padding:        nsgocore.Symmetric(10, 4),
 				Gap:            12,
 			},
 			Children: []nsgocore.Node{
-				ui.Text(label, 12, ui.Regular, colors.Muted),
-				ui.Text(value, 12, ui.Medium, colors.Text),
+				ui.Text(label, 12.5, ui.Regular, colors.Muted),
+				nsgocore.Text{Content: value, Style: valStyle, StyleFunc: ui.Colored(colors.Text)},
 			},
 		}
 	}
 
 	rows := []nsgocore.Node{
-		ui.Text(tr.T("settings.plugins.overview"), 13, ui.Semibold, colors.Text),
-		metaRow(tr.T("settings.plugins.pluginId"), p.ID),
-		metaRow(tr.T("settings.plugins.version"), p.Version),
+		metaRow(tr.T("settings.plugins.pluginId"), p.ID, true),
+		metaRow(tr.T("settings.plugins.version"), p.Version, true),
 	}
 	if strings.TrimSpace(p.Author) != "" {
-		rows = append(rows, metaRow(tr.T("settings.plugins.author"), p.Author))
+		rows = append(rows, metaRow(tr.T("settings.plugins.author"), p.Author, false))
 	}
 	if strings.TrimSpace(p.Kind) != "" {
-		rows = append(rows, metaRow(tr.T("settings.plugins.kind"), p.Kind))
+		rows = append(rows, metaRow(tr.T("settings.plugins.kind"), p.Kind, false))
 	}
 	if len(p.Extensions) > 0 {
-		rows = append(rows, metaRow(tr.T("settings.plugins.supportedFormats"), strings.Join(p.Extensions, ", ")))
+		rows = append(rows, metaRow(tr.T("settings.plugins.supportedFormats"), strings.Join(p.Extensions, ", "), true))
 	}
 	if runtimePl != nil && len(runtimePl.Manifest.UI.Windows) > 0 {
-		winNodes := make([]nsgocore.Node, 0, len(runtimePl.Manifest.UI.Windows))
 		for _, w := range runtimePl.Manifest.UI.Windows {
 			win := w
 			title := win.Title
@@ -803,30 +1594,34 @@ func renderPluginDetailOverviewCard(
 					_ = host.OpenPluginWindow(p.ID, win.ID, nil)
 				})
 			}
-			winNodes = append(winNodes, nsgocore.View{
+			rows = append(rows, nsgocore.View{
 				Style: nsgocore.Style{
 					Direction:      nsgocore.Row,
 					AlignItems:     nsgocore.AlignCenter,
 					JustifyContent: nsgocore.JustifySpaceBetween,
+					MinHeight:      nsgocore.Pt(44),
+					Padding:        nsgocore.Symmetric(8, 4),
 					Gap:            8,
 				},
 				Children: []nsgocore.Node{
-					ui.Text(title, 12, ui.Regular, colors.Text),
+					ui.Text(tr.T("settings.plugins.uiWindowsTitle")+" · "+title, 12.5, ui.Regular, colors.Muted),
 					openBtn,
 				},
 			})
 		}
-		rows = append(rows,
-			ui.Text(tr.T("settings.plugins.uiWindowsTitle"), 12, ui.Medium, colors.Muted),
-		)
-		rows = append(rows, winNodes...)
 	}
 
-	return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-		TestID:   "plugin-detail-overview-" + p.ID,
-		Style:    nsgocore.Style{Padding: nsgocore.All(14), CornerRadius: 10, Gap: 8},
-		Children: rows,
-	})
+	return nsgocore.View{
+		TestID: "plugin-detail-overview-" + p.ID,
+		Style:  nsgocore.Style{Gap: 6},
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
+				Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.metaSection"), 12.5, ui.Medium, colors.Muted)},
+			},
+			renderPluginBorderlessList(cx, rows),
+		},
+	}
 }
 
 func renderPluginDetailPermissionsCard(
@@ -838,22 +1633,60 @@ func renderPluginDetailPermissionsCard(
 	stateTick *nsgocore.Signal[int],
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	children := []nsgocore.Node{
-		ui.Text(tr.T("settings.plugins.permissionsTitle"), 13, ui.Semibold, colors.Text),
-		ui.Text(tr.T("settings.plugins.permissionsDesc"), 11, ui.Regular, colors.Muted),
+	var rows []nsgocore.Node
+	if host != nil && host.pluginHost != nil && runtimePl != nil {
+		grants := pluginDeclaredGrants(runtimePl.Manifest)
+		pluginID := runtimePl.Manifest.ID
+		for _, capability := range grants {
+			capName := capability
+			label := pluginGrantLabel(tr, runtimePl.Manifest, capName)
+			rows = append(rows, nsgocore.View{
+				Style: nsgocore.Style{
+					Direction:      nsgocore.Row,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifySpaceBetween,
+					MinHeight:      nsgocore.Pt(46),
+					Padding:        nsgocore.Symmetric(10, 4),
+					Gap:            16,
+				},
+				Children: []nsgocore.Node{
+					nsgocore.View{
+						Style:    nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0), Gap: 2},
+						Children: []nsgocore.Node{ui.Text(label, 13.5, ui.Medium, colors.Text)},
+					},
+					appSwitch(cx, host, nil, "plugin-grant-"+pluginID+"-"+capName, func() bool {
+						if stateTick != nil {
+							_ = stateTick.Get()
+						}
+						return host.pluginHost.HasUIGrant(pluginID, capName)
+					}, func(allowed bool) {
+						host.pluginHost.SetUIGrant(pluginID, capName, allowed)
+						if stateTick != nil {
+							stateTick.Set(stateTick.Get() + 1)
+						}
+					}),
+				},
+			})
+		}
 	}
-	grantNodes := pluginPermissionControls(host, tr, runtimePl, stateTick)
-	if len(grantNodes) > 0 {
-		children = append(children, grantNodes...)
-	} else {
-		children = append(children, ui.Text(tr.T("settings.plugins.noPermissions"), 12, ui.Regular, colors.Muted))
+	if len(rows) == 0 {
+		rows = append(rows, nsgocore.View{
+			Style:    nsgocore.Style{Padding: nsgocore.Symmetric(10, 4)},
+			Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.noPermissions"), 12.5, ui.Regular, colors.Muted)},
+		})
 	}
 
-	return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-		TestID:   "plugin-detail-permissions-" + p.ID,
-		Style:    nsgocore.Style{Padding: nsgocore.All(14), CornerRadius: 10, Gap: 8},
-		Children: children,
-	})
+	return nsgocore.View{
+		TestID: "plugin-detail-permissions-" + p.ID,
+		Style:  nsgocore.Style{Gap: 6},
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
+				Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.permissionsTitle"), 12.5, ui.Medium, colors.Muted)},
+			},
+			renderPluginBorderlessList(cx, rows),
+		},
+	}
 }
 
 func renderPluginDetailSettingsCard(
@@ -869,14 +1702,312 @@ func renderPluginDetailSettingsCard(
 		return nil
 	}
 	colors := ui.ColorsOf(cx)
-	children := make([]nsgocore.Node, 0, len(settingsNodes)+1)
-	children = append(children, ui.Text(tr.T("settings.plugins.settingsTitle"), 13, ui.Semibold, colors.Text))
-	children = append(children, settingsNodes...)
+	rows := make([]nsgocore.Node, 0, len(settingsNodes))
+	for _, sn := range settingsNodes {
+		rows = append(rows, nsgocore.View{
+			Style:    nsgocore.Style{Padding: nsgocore.Symmetric(10, 4)},
+			Children: []nsgocore.Node{sn},
+		})
+	}
 
-	return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-		TestID:   "plugin-detail-settings-" + p.ID,
-		Style:    nsgocore.Style{Padding: nsgocore.All(14), CornerRadius: 10, Gap: 8},
-		Children: children,
+	return nsgocore.View{
+		TestID: "plugin-detail-settings-" + p.ID,
+		Style:  nsgocore.Style{Gap: 6},
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
+				Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.settingsTitle"), 12.5, ui.Medium, colors.Muted)},
+			},
+			renderPluginBorderlessList(cx, rows),
+		},
+	}
+}
+
+func renderCustomPluginDialog(
+	cx *nsgocore.Scope,
+	host *Host,
+	svc *core.Service,
+	tr *i18n.Bundle,
+	uiState *pluginUIState,
+	pluginsSig *nsgocore.Signal[[]core.InstalledPlugin],
+	dropStatus *nsgocore.Signal[pluginDropStatus],
+	stateTick *nsgocore.Signal[int],
+) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+
+	installFromURL := func() {
+		raw := strings.TrimSpace(uiState.customURLSig.Get())
+		if raw == "" || svc == nil || uiState.customBusySig.Get() {
+			return
+		}
+		uiState.customBusySig.Set(true)
+		uiState.customErrSig.Set("")
+		go func() {
+			installed, err := svc.InstallPluginFromURL(raw)
+			done := func() {
+				uiState.customBusySig.Set(false)
+				if err != nil {
+					uiState.customErrSig.Set(tr.Tf("settings.plugins.installFailed", map[string]any{"error": err.Error()}))
+					return
+				}
+				if host != nil {
+					host.SyncPlugins()
+				}
+				if next, listErr := svc.ListInstalledPlugins(); listErr == nil && pluginsSig != nil {
+					pluginsSig.Set(next)
+				}
+				if stateTick != nil {
+					stateTick.Set(stateTick.Get() + 1)
+				}
+				if installed != nil && tr != nil {
+					notifyPluginMessage(uiState, dropStatus, false, tr.Tf("settings.plugins.installSuccess", map[string]any{
+						"name":    installed.Name,
+						"version": installed.Version,
+					}))
+				}
+				uiState.customURLSig.Set("")
+				uiState.closeCustomDialog()
+			}
+			if host != nil {
+				host.Post(done)
+			} else {
+				done()
+			}
+		}()
+	}
+
+	tabItem := func(id, label string) nsgocore.Node {
+		active := func() bool { return uiState.customTabSig.Get() == id }
+		return nsgocore.View{
+			TestID: "custom-plugin-tab-" + id,
+			Label:  label,
+			Role:   nsgocore.RoleButton,
+			OnPress: func(nsgocore.PressEvent) {
+				uiState.customErrSig.Set("")
+				uiState.customTabSig.Set(id)
+			},
+			Style: nsgocore.Style{
+				FlexGrow:       1,
+				FlexBasis:      nsgocore.Pt(0),
+				Height:         nsgocore.Pt(30),
+				CornerRadius:   999,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				Cursor:         nsgocore.CursorPointer,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if active() {
+					return nsgocore.Style{
+						Background: settingsInnerBg(cx),
+					}
+				}
+				return nsgocore.Style{}
+			},
+			Children: []nsgocore.Node{
+				nsgocore.Text{
+					Content:  label,
+					MaxLines: 1,
+					Style:    nsgocore.Style{FontSize: 12.5},
+					StyleFunc: func() nsgocore.Style {
+						if active() {
+							return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Semibold}
+						}
+						return nsgocore.Style{Color: colors.Muted(), FontWeight: ui.Medium}
+					},
+				},
+			},
+		}
+	}
+
+	pluginsDir := ""
+	if svc != nil {
+		pluginsDir = svc.GetPluginsDir()
+	}
+
+	return appDialog(cx, host, nil, appui.DialogSpec{
+		TestID: "custom-plugin-dialog",
+		Open:   uiState.customOpenSig.Get,
+		OnOpenChange: func(v bool, _ base.Reason) {
+			if !v {
+				uiState.closeCustomDialog()
+			}
+		},
+		Title: tr.T("settings.plugins.customDialogTitle"),
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style: nsgocore.Style{
+					Direction:    nsgocore.Row,
+					Padding:      nsgocore.All(3),
+					Gap:          2,
+					CornerRadius: 999,
+				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.065)}
+				},
+				Children: []nsgocore.Node{
+					tabItem("local", tr.T("settings.plugins.customTabLocal")),
+					tabItem("url", tr.T("settings.plugins.customTabURL")),
+				},
+			},
+			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				if uiState.customTabSig.Get() == "url" {
+					return nsgocore.View{
+						Style: nsgocore.Style{Gap: 8},
+						Children: []nsgocore.Node{
+							ui.Text("manifest.json URL", 12, ui.Medium, colors.Muted),
+							appui.Input(appui.InputSpec{
+								TestID:      "custom-plugin-url-input",
+								Placeholder: tr.T("settings.plugins.customURLPlaceholder"),
+								Value:       uiState.customURLSig.Get,
+								OnChange:    uiState.customURLSig.Set,
+								OnSubmit:    func(string) { installFromURL() },
+								FullWidth:   true,
+								Style:       nsgocore.Style{CornerRadius: 10},
+							}),
+							ui.Text(tr.T("settings.plugins.customURLHelp"), 11.5, ui.Regular, colors.Muted),
+							nsgocore.Show{
+								When: func() bool { return uiState.customErrSig.Get() != "" },
+								Then: func(*nsgocore.Scope) nsgocore.Node {
+									return ui.Text(uiState.customErrSig.Get(), 11.5, ui.Medium, colors.Danger)
+								},
+							},
+						},
+					}
+				}
+
+				return nsgocore.View{
+					Style: nsgocore.Style{Gap: 10},
+					Children: []nsgocore.Node{
+						ui.Text(tr.T("settings.plugins.customLocalTitle"), 12, ui.Medium, colors.Muted),
+						nsgocore.View{
+							Style: nsgocore.Style{
+								MinHeight:      nsgocore.Pt(38),
+								Padding:        nsgocore.Symmetric(8, 12),
+								CornerRadius:   10,
+								BorderWidth:    1,
+								JustifyContent: nsgocore.JustifyCenter,
+							},
+							StyleFunc: func() nsgocore.Style {
+								return nsgocore.Style{
+									Background:  settingsCardBg(cx),
+									BorderColor: settingsBorderColor(cx),
+								}
+							},
+							Children: []nsgocore.Node{
+								nsgocore.Text{
+									Content:   pluginsDir,
+									MaxLines:  2,
+									Style:     nsgocore.Style{FontSize: 11.5, FontFamily: ui.Mono},
+									StyleFunc: ui.Colored(colors.Text),
+								},
+							},
+						},
+						ui.Text(tr.T("settings.plugins.customLocalDesc"), 11.5, ui.Regular, colors.Muted),
+						nsgocore.View{
+							Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 8, Padding: nsgocore.Edges{Top: 2}},
+							Children: []nsgocore.Node{
+								nsgocore.View{
+									TestID: "custom-plugin-open-dir",
+									Label:  tr.T("settings.plugins.openFolder"),
+									Role:   nsgocore.RoleButton,
+									OnPress: func(nsgocore.PressEvent) {
+										if svc != nil {
+											_ = svc.OpenPluginsFolder()
+										}
+									},
+									Style: nsgocore.Style{
+										Direction:    nsgocore.Row,
+										AlignItems:   nsgocore.AlignCenter,
+										Gap:          6,
+										Height:       nsgocore.Pt(32),
+										Padding:      nsgocore.Symmetric(0, 14),
+										CornerRadius: 999,
+										Cursor:       nsgocore.CursorPointer,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{
+											Background: ui.Alpha(colors.Text(), 0.08),
+											Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.13)},
+										}
+									},
+									Children: []nsgocore.Node{
+										ui.Icon(icons.FolderOpen, 13, colors.Text),
+										ui.Text(tr.T("settings.plugins.openFolder"), 12.5, ui.Medium, colors.Text),
+									},
+								},
+								nsgocore.View{
+									TestID: "custom-plugin-refresh",
+									Label:  tr.T("settings.plugins.refresh"),
+									Role:   nsgocore.RoleButton,
+									OnPress: func(nsgocore.PressEvent) {
+										rescanPluginsAndSync(host, svc, tr, pluginsSig, uiState, dropStatus, stateTick)
+									},
+									Style: nsgocore.Style{
+										Direction:    nsgocore.Row,
+										AlignItems:   nsgocore.AlignCenter,
+										Gap:          6,
+										Height:       nsgocore.Pt(32),
+										Padding:      nsgocore.Symmetric(0, 14),
+										CornerRadius: 999,
+										BorderWidth:  1,
+										Cursor:       nsgocore.CursorPointer,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{
+											BorderColor: settingsBorderColor(cx),
+											Hover:       &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.06)},
+										}
+									},
+									Children: []nsgocore.Node{
+										ui.Icon(icons.RefreshCw, 13, colors.Text),
+										ui.Text(tr.T("settings.plugins.refresh"), 12.5, ui.Medium, colors.Text),
+									},
+								},
+							},
+						},
+					},
+				}
+			}),
+			nsgocore.View{
+				Style: nsgocore.Style{
+					Gap:     4,
+					Padding: nsgocore.Edges{Top: 12},
+					Borders: nsgocore.Edges{Top: 1},
+				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Top: settingsDividerColor(cx)}}
+				},
+				Children: []nsgocore.Node{
+					ui.Text(tr.T("settings.plugins.customAboutTitle"), 12, ui.Semibold, colors.Text),
+					ui.Text(tr.T("settings.plugins.customAboutDesc"), 11.5, ui.Regular, colors.Muted),
+				},
+			},
+		},
+		Footer: []nsgocore.Node{
+			appui.Button(appui.ButtonSpec{
+				TestID:  "custom-plugin-close",
+				Text:    tr.T("common.close"),
+				Variant: ui.ButtonGhost,
+				OnPress: uiState.closeCustomDialog,
+			}),
+			nsgocore.Show{
+				When: func() bool { return uiState.customTabSig.Get() == "url" },
+				Then: func(*nsgocore.Scope) nsgocore.Node {
+					return appui.Button(appui.ButtonSpec{
+						TestID: "custom-plugin-install-submit",
+						TextFunc: func() string {
+							if uiState.customBusySig.Get() {
+								return tr.T("settings.plugins.installing")
+							}
+							return tr.T("settings.plugins.installAction")
+						},
+						Variant:  ui.ButtonPrimary,
+						Disabled: func() bool { return uiState.customBusySig.Get() || strings.TrimSpace(uiState.customURLSig.Get()) == "" },
+						OnPress:  installFromURL,
+					})
+				},
+			},
+		},
 	})
 }
 

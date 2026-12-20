@@ -6,7 +6,43 @@ import (
 	"github.com/owocc/bowerbird/shared/icons"
 )
 
-// Badge renders a compact status badge.
+type BadgeSpec struct {
+	TestID  string
+	Text    string
+	Variant nsui.BadgeVariant
+	Style   nsgocore.Style
+
+	UIStyle       func() UIStyle
+	MotionMode    func() MotionMode
+	ReducedMotion func() bool
+}
+
+func BadgeNode(cx *nsgocore.Scope, spec BadgeSpec) nsgocore.Node {
+	if IsNativeUIStyle(spec.UIStyle) {
+		return nsui.Badge{
+			TestID:  spec.TestID,
+			Text:    spec.Text,
+			Variant: spec.Variant,
+			Style:   spec.Style,
+		}
+	}
+	st := nsgocore.Style{
+		CornerRadius: 999,
+		FontSize:     AdaptivePoints(cx, 11, 12),
+		FontWeight:   nsui.Medium,
+		Padding:      nsgocore.Symmetric(AdaptivePoints(cx, 2, 3), AdaptivePoints(cx, 7, 8)),
+	}.Merge(spec.Style)
+	if spec.MotionMode != nil || spec.ReducedMotion != nil {
+		st.Transition = MotionTransition(cx, spec.MotionMode, spec.ReducedMotion, UnifiedHoverTransition)
+	}
+	return nsui.Badge{
+		TestID:  spec.TestID,
+		Text:    spec.Text,
+		Variant: spec.Variant,
+		Style:   st,
+	}
+}
+
 func Badge(text string, variant nsui.BadgeVariant) nsui.Badge {
 	var st nsgocore.Style
 	if IsMobile() {
@@ -20,8 +56,6 @@ func Badge(text string, variant nsui.BadgeVariant) nsui.Badge {
 	}
 }
 
-// Chip renders a capsule pill with an optional leading icon, active highlight,
-// press handler, and remove button, expanding touch targets on mobile.
 func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active func() bool, onPress func(), onRemove func(), testID string) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	isActive := func() bool { return active != nil && active() }
@@ -48,12 +82,15 @@ func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active fu
 
 	children := make([]nsgocore.Node, 0, 3)
 	if icon != nil {
-		children = append(children, nsui.Icon(icon, iconSize, fg))
+		children = append(children, nsgocore.View{
+			Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
+			Children: []nsgocore.Node{nsui.Icon(icon, iconSize, fg)},
+		})
 	}
 	children = append(children, nsgocore.Text{
 		Content:  label,
 		MaxLines: 1,
-		Style:    nsgocore.Style{FontSize: fontSize, FontWeight: nsui.Medium},
+		Style:    nsgocore.Style{FontSize: fontSize, FontWeight: nsui.Medium, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
 		StyleFunc: func() nsgocore.Style {
 			return nsgocore.Style{Color: fg()}
 		},
@@ -74,6 +111,7 @@ func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active fu
 				CornerRadius:   removeSize / 2,
 				AlignItems:     nsgocore.AlignCenter,
 				JustifyContent: nsgocore.JustifyCenter,
+				FlexShrink:     nsgocore.NoShrink,
 			},
 			Children: []nsgocore.Node{nsui.Icon(icons.X, removeIconSize, fg)},
 		})
@@ -87,6 +125,9 @@ func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active fu
 		CornerRadius: 999,
 		BorderWidth:  1,
 		BorderCurve:  nsgocore.BorderCurveContinuous,
+		MaxWidth:     nsgocore.Pct(100),
+		MinWidth:     nsgocore.Pt(0),
+		Overflow:     nsgocore.Hidden,
 	}
 	if minH > 0 {
 		st.MinHeight = nsgocore.Pt(minH)
@@ -114,12 +155,10 @@ func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active fu
 	}
 }
 
-// TagChip renders a tag capsule with optional selection toggle and remove button.
 func TagChip(cx *nsgocore.Scope, label string, active func() bool, onPress func(), onRemove func(), testID string) nsgocore.Node {
 	return Chip(cx, icons.Tag, label, active, onPress, onRemove, testID)
 }
 
-// FolderChip renders a folder capsule with optional selection toggle and remove button.
 func FolderChip(cx *nsgocore.Scope, label string, active func() bool, onPress func(), onRemove func(), testID string) nsgocore.Node {
 	return Chip(cx, icons.Folder, label, active, onPress, onRemove, testID)
 }

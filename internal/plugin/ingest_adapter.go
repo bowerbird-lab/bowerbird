@@ -7,13 +7,10 @@ import (
 	"bowerbird/pkg/ingest"
 )
 
-// IngestResolver adapts Host into an ingest.URLResolver for the post-drop
-// parsing pipeline.
 type IngestResolver struct {
 	Host *Host
 }
 
-// AsIngestResolver returns an ingest.URLResolver backed by h, or nil when h is nil.
 func (h *Host) AsIngestResolver() ingest.URLResolver {
 	if h == nil {
 		return nil
@@ -21,7 +18,6 @@ func (h *Host) AsIngestResolver() ingest.URLResolver {
 	return IngestResolver{Host: h}
 }
 
-// CanResolve reports whether an enabled plugin claims rawURL.
 func (r IngestResolver) CanResolve(rawURL string) bool {
 	if r.Host == nil {
 		return false
@@ -29,8 +25,6 @@ func (r IngestResolver) CanResolve(rawURL string) bool {
 	return r.Host.CanResolve(rawURL)
 }
 
-// Resolve runs the matching plugin's resolveUrl hook and translates its output
-// into ingest.URLResolution.
 func (r IngestResolver) Resolve(ctx context.Context, rawURL string) (*ingest.URLResolution, string, error) {
 	if r.Host == nil {
 		return nil, "", ErrNoURLResolver
@@ -67,7 +61,6 @@ func (r IngestResolver) Resolve(ctx context.Context, rawURL string) (*ingest.URL
 	return out, pluginID, nil
 }
 
-// IngestPluginHeaders returns saved plugin headers (such as Cookie) for pluginID.
 func (h *Host) IngestPluginHeaders(pluginID string) map[string]string {
 	if h == nil || strings.TrimSpace(pluginID) == "" {
 		return nil

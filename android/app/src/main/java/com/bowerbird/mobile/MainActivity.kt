@@ -21,11 +21,6 @@ import androidx.annotation.RequiresApi
 import dev.oneo.nsgo.NsgoView
 import java.util.concurrent.Executors
 
-/**
- * The Kotlin host around the NSGo client. It owns the process-level platform
- * capabilities (Keystore, NSD, QR scanner, FileProvider clipboard, MediaStore,
- * share intake, deep links) and runs one NsgoView.
- */
 class MainActivity : Activity() {
     private lateinit var app: NsgoView
     private lateinit var secure: SecurePrefs
@@ -70,11 +65,6 @@ class MainActivity : Activity() {
         intent?.data?.takeIf { it.scheme == "bowerbird" }?.let { app.send("openUrl", it.toString()) }
     }
 
-    /**
-     * Reads the platform's accent colour so the app's "follow system accent"
-     * setting can use the same idea as the desktop client. Empty when the OS
-     * does not expose one.
-     */
     private fun systemAccentHex(): String {
         if (Build.VERSION.SDK_INT < 31) return ""
         return runCatching {

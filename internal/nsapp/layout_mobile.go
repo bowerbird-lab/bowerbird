@@ -14,7 +14,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// mobileLayout implements uiLayout for Android and iOS targets.
 type mobileLayout struct{}
 
 func (mobileLayout) IsMobile() bool { return true }
@@ -42,6 +41,11 @@ func (mobileLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspace
 			},
 			renderMobilePageOverlay(cx, host, ws),
 			renderWorkspaceModals(cx, host, ws),
+			appui.ContextMenuHost(cx, ws.contextMenu, appui.ContextMenuHostOptions{
+				Glass:      func() bool { return liquidGlassEnabled(cx, host, ws) },
+				MotionMode: ws.MotionMode,
+				BackLabel:  func() string { return host.Translator().T("common.back") },
+			}),
 			ui.Toasts{Toaster: ws.toaster, Placement: ui.ToastBottomEnd},
 		},
 	}
@@ -240,6 +244,53 @@ func (mobileLayout) PreviewContainerStyle(cx *nsgocore.Scope, colors ui.Colors) 
 
 func (mobileLayout) SettingsOptions(_ *Host) (func() bool, bool) {
 	return func() bool { return true }, true
+}
+
+func (mobileLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Workspace, tr *i18n.Bundle, params settingsShellParams) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	narrowSettings, hideSettingsHeading := (mobileLayout{}).SettingsOptions(host)
+	children := make([]nsgocore.Node, 0, 2+len(params.Dialogs))
+	if params.Subpage != nil {
+		children = append(children, nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:   nsgocore.Row,
+				AlignItems:  nsgocore.AlignCenter,
+				Gap:         8,
+				Padding:     nsgocore.Edges{Top: 6, Right: 12, Bottom: 6, Left: 8},
+				BorderWidth: 0,
+			},
+			Children: []nsgocore.Node{
+				appui.GhostIconButton(
+					params.Subpage.BackTestID,
+					icons.ChevronLeft,
+					params.Subpage.BackLabel,
+					0,
+					params.Subpage.OnBack,
+				),
+				ui.Text(params.Subpage.Title, 14, ui.Semibold, colors.Text),
+			},
+		})
+	}
+	children = append(children, ui.Settings{
+		TestID:            "settings-surface",
+		Title:             tr.T("settings.title"),
+		SearchLabel:       tr.T("common.search"),
+		SearchPlaceholder: tr.T("settings.search"),
+		ResultsTitle:      tr.T("common.search"),
+		EmptyText:         tr.T("contextMenu.noResults"),
+		Categories:        params.Categories,
+		Category:          params.Category,
+		Query:             params.Query,
+		Narrow:            narrowSettings,
+		HideHeading:       hideSettingsHeading,
+	})
+	children = append(children, params.Dialogs...)
+	return nsgocore.View{
+		TestID:    "settings-view",
+		Style:     ui.FillRest,
+		StyleFunc: ui.Filled(colors.Background),
+		Children:  children,
+	}
 }
 
 func renderMobilePageOverlay(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {

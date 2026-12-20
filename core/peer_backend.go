@@ -326,7 +326,8 @@ func (b *peerBackend) LegacyList(p peerserver.LegacyListParams) (peerserver.Item
 		if end > total {
 			end = total
 		}
-		page = filtered[p.Offset:end]
+		page = append([]Item(nil), filtered[p.Offset:end]...)
+		mgr.filterActiveVariants(page)
 	}
 	return peerserver.ItemsResponse{
 		Total:  total,
@@ -358,7 +359,8 @@ func (b *peerBackend) CollectionItems(name string, offset, limit int) (peerserve
 			if end > total {
 				end = total
 			}
-			page = items[offset:end]
+			page = append([]Item(nil), items[offset:end]...)
+			mgr.filterActiveVariants(page)
 		}
 		return peerserver.ItemsResponse{
 			Total:  total,
@@ -520,7 +522,7 @@ func (b *peerBackend) ItemDetail(id string) (*peerserver.ItemDetail, error) {
 	if err != nil || it == nil {
 		return nil, err
 	}
-	d := itemToPeerDetail(*it)
+	d := itemToPeerDetail(mgr.activeVariantView(*it))
 	return &d, nil
 }
 

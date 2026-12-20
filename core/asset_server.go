@@ -13,13 +13,20 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+
+	"bowerbird/pkg/mcpserver"
 )
 
-// AssetServer serves thumbnails, original files, and download streams over local HTTP.
 type AssetServer struct {
-	port     int
-	listener net.Listener
-	manager  *LibraryManager
+	port        int
+	listener    net.Listener
+	manager     *LibraryManager
+	mcpServer   *mcpserver.Server
+	mcpMu       sync.Mutex
+	mcpListener net.Listener
+	mcpPort     int
+	mcpErr      string
 }
 
 func newAssetServer(manager *LibraryManager) *AssetServer {
@@ -38,7 +45,6 @@ func (s *AssetServer) start() {
 
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", targetPort))
 	if err != nil {
-		// Target port busy or unavailable, fall back to ephemeral port
 		listener, err = net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			log.Printf("[AssetServer] failed to listen: %v", err)
@@ -53,8 +59,11 @@ func (s *AssetServer) start() {
 	mux.HandleFunc("/asset/download/", s.handleDownloadRequest)
 	mux.HandleFunc("/asset/icon/", s.handleSystemIconRequest)
 	mux.HandleFunc("/asset/plugins/", s.handlePluginAssetRequest)
-	// Register REST Open API routes for browser extensions and external tools
 	s.registerAPIRoutes(mux)
+	s.mcpServer = mcpserver.New(newMCPBackend(s.manager))
+	mcpHandler := s.mcpServer.HTTPHandler()
+	mux.Handle("/mcp", mcpHandler)
+	mux.Handle("/mcp/", mcpHandler)
 
 	handler := s.corsMiddleware(mux)
 
@@ -64,14 +73,104 @@ func (s *AssetServer) start() {
 		}
 	}()
 	log.Printf("[AssetServer] running on http://127.0.0.1:%d", s.port)
+
+	mcpSettings := mcpserver.DefaultSettings()
+	if s.manager != nil && s.manager.userData != nil {
+		mcpSettings = s.manager.userData.GetMCPSettings()
+	}
+	if err := s.SyncMCPListener(mcpSettings); err != nil {
+		log.Printf("[MCPServer] failed to listen on fixed port %d: %v", mcpSettings.Port, err)
+	}
+}
+
+func resolveMCPListenPort(settings mcpserver.Settings) (int, bool) {
+	if envPort := strings.TrimSpace(os.Getenv("BOWERBIRD_MCP_PORT")); envPort != "" {
+		if envPort == "0" {
+			return 0, true
+		}
+		if p, err := strconv.Atoi(envPort); err == nil && p >= 1 && p <= 65535 {
+			return p, false
+		}
+	}
+	if strings.TrimSpace(os.Getenv("BOWERBIRD_API_PORT")) == "0" {
+		return 0, true
+	}
+	norm := mcpserver.NormalizeSettings(settings)
+	return norm.Port, false
+}
+
+func (s *AssetServer) SyncMCPListener(settings mcpserver.Settings) error {
+	if s == nil {
+		return nil
+	}
+	s.mcpMu.Lock()
+	defer s.mcpMu.Unlock()
+
+	if !settings.Enabled {
+		if s.mcpListener != nil {
+			_ = s.mcpListener.Close()
+			s.mcpListener = nil
+		}
+		s.mcpPort = 0
+		s.mcpErr = ""
+		return nil
+	}
+
+	targetPort, allowEphemeral := resolveMCPListenPort(settings)
+	if s.mcpListener != nil {
+		if (!allowEphemeral && s.mcpPort == targetPort) || (allowEphemeral && s.mcpPort > 0) {
+			s.mcpErr = ""
+			return nil
+		}
+	}
+
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", targetPort))
+	if err != nil {
+		if s.mcpListener == nil {
+			s.mcpErr = err.Error()
+			s.mcpPort = 0
+		}
+		return err
+	}
+
+	if s.mcpListener != nil {
+		_ = s.mcpListener.Close()
+	}
+
+	s.mcpListener = ln
+	s.mcpPort = ln.Addr().(*net.TCPAddr).Port
+	s.mcpErr = ""
+
+	mcpMux := http.NewServeMux()
+	mcpHandler := s.mcpServer.HTTPHandler()
+	mcpMux.Handle("/mcp", mcpHandler)
+	mcpMux.Handle("/mcp/", mcpHandler)
+	handler := s.corsMiddleware(mcpMux)
+
+	go func(activeLn net.Listener) {
+		if serveErr := http.Serve(activeLn, handler); serveErr != nil && !errors.Is(serveErr, net.ErrClosed) {
+			log.Printf("[MCPServer] serve error: %v", serveErr)
+		}
+	}(ln)
+	log.Printf("[MCPServer] running on http://127.0.0.1:%d/mcp", s.mcpPort)
+	return nil
+}
+
+func (s *AssetServer) GetMCPListenerStatus() (port int, running bool, errMsg string) {
+	if s == nil {
+		return 0, false, ""
+	}
+	s.mcpMu.Lock()
+	defer s.mcpMu.Unlock()
+	return s.mcpPort, s.mcpListener != nil, s.mcpErr
 }
 
 func (s *AssetServer) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, HEAD")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Requested-With, Range, Origin")
-		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Requested-With, Range, Origin, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, X-MCP-Token")
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type, Mcp-Session-Id")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -81,6 +180,13 @@ func (s *AssetServer) corsMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *AssetServer) Stop() error {
+	s.mcpMu.Lock()
+	if s.mcpListener != nil {
+		_ = s.mcpListener.Close()
+		s.mcpListener = nil
+		s.mcpPort = 0
+	}
+	s.mcpMu.Unlock()
 	if s.listener != nil {
 		return s.listener.Close()
 	}
@@ -231,7 +337,6 @@ func (s *AssetServer) handleSystemIconRequest(w http.ResponseWriter, r *http.Req
 	_, _ = w.Write(pngBytes)
 }
 
-// handlePluginAssetRequest serves files from <UserDataDir>/plugins/<pluginId>/<relative_file>.
 func (s *AssetServer) handlePluginAssetRequest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
@@ -258,7 +363,6 @@ func (s *AssetServer) handlePluginAssetRequest(w http.ResponseWriter, r *http.Re
 	pluginID := parts[0]
 	filePath := parts[1]
 
-	// Prevent path traversal
 	if strings.Contains(pluginID, "..") || strings.Contains(pluginID, "/") || strings.Contains(pluginID, "\\") {
 		http.Error(w, "invalid plugin id", http.StatusBadRequest)
 		return
@@ -298,7 +402,6 @@ func (s *AssetServer) handlePluginAssetRequest(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	// Determine proper Content-Type
 	ext := strings.ToLower(filepath.Ext(fullPath))
 	var contentType string
 	switch ext {

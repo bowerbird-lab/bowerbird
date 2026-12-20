@@ -25,7 +25,6 @@ const (
 	ScreenshotNameCustom  = "custom"
 )
 
-// ScreenshotSettings controls how captures are encoded, named, tagged and filed.
 type ScreenshotSettings struct {
 	Format        string `json:"format"`
 	Quality       int    `json:"quality"`

@@ -21,9 +21,6 @@ import (
 
 const maxPluginPreviewAssetBytes = 24 << 20
 
-// pluginAPIFetchShimJS intercepts same-origin POST/PUT/PATCH/DELETE fetch calls
-// to /_api/* inside isolated plugin WebViews and tunnels their request body over
-// window.nsgo.postMessage because nsgocore.WebSchemeRequest does not carry bodies.
 const pluginAPIFetchShimJS = `(function(){
   if (window.__bowerApiShimInstalled) return;
   window.__bowerApiShimInstalled = true;
@@ -245,8 +242,6 @@ func pluginPreviewAPI(host *Host, pl *plugin.Plugin, selected core.Item) http.Ha
 		if host.pluginHost.UIGranted(pluginID, "assets.read") {
 			return true
 		}
-		// Preview plugins explicitly declared kind:"preview" are granted read-only
-		// access to the single previewed item opened by the user.
 		return pl.Manifest.Kind == "preview" && host.pluginHost.IsEnabled(pluginID)
 	}
 	resolveSelected := func() (*core.Item, bool) {

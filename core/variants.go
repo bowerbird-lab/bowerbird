@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -47,9 +49,6 @@ func marshalVariantsJSON(variants []string) string {
 	return string(b)
 }
 
-// LinkVariants attaches one or more existing library items as variants of parentID.
-// Any file type can be linked (images, videos, audio, documents, etc.).
-// If parentID is itself a variant, the items are linked to its root primary item.
 func (m *LibraryManager) LinkVariants(parentID string, variantIDs []string) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -132,7 +131,6 @@ func (m *LibraryManager) LinkVariants(parentID string, variantIDs []string) (*It
 		return nil, err
 	}
 
-	// Remove moved variants from any previous parents.
 	for oldParentID, removedSet := range oldParentRemovals {
 		oldParent, opErr := m.GetItem(oldParentID)
 		if opErr != nil || oldParent == nil {
@@ -152,7 +150,6 @@ func (m *LibraryManager) LinkVariants(parentID string, variantIDs []string) (*It
 		})
 	}
 
-	// Clear Variants on flattened sources.
 	for _, src := range flattenSources {
 		_, _ = tx.Exec("UPDATE items SET variants_json = '', updated_at = ? WHERE id = ?", now, src.ID)
 		_ = m.updateItemMetadataVariants(active.Path, src.ID, nil, now)
@@ -162,12 +159,10 @@ func (m *LibraryManager) LinkVariants(parentID string, variantIDs []string) (*It
 		})
 	}
 
-	// Persist parent's updated Variants list.
 	if _, err := tx.Exec("UPDATE items SET variants_json = ?, variant_of = '', updated_at = ? WHERE id = ?", marshalVariantsJSON(nextVariants), now, parent.ID); err != nil {
 		_ = tx.Rollback()
 		return nil, err
 	}
-	// Sync folder memberships of newly linked pages/variants to match parent.
 	var parentFolders []string
 	if fRows, qErr := tx.Query("SELECT folder_id FROM item_folders WHERE item_id = ?", parent.ID); qErr == nil {
 		for fRows.Next() {
@@ -231,7 +226,6 @@ func (m *LibraryManager) LinkVariants(parentID string, variantIDs []string) (*It
 	return parent, nil
 }
 
-// UnlinkVariant detaches variantID from parentID so it becomes an independent item again.
 func (m *LibraryManager) UnlinkVariant(parentID string, variantID string) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -303,8 +297,6 @@ func (m *LibraryManager) UnlinkVariant(parentID string, variantID string) (*Item
 	return parent, nil
 }
 
-// SetPrimaryVariant promotes newPrimaryID (currently a variant of parentID) to become
-// the primary item of the variant group.
 func (m *LibraryManager) SetPrimaryVariant(parentID string, newPrimaryID string) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -409,9 +401,6 @@ func (m *LibraryManager) SetPrimaryVariant(parentID string, newPrimaryID string)
 	return newPrimary, nil
 }
 
-// NaturalLess implements natural alphanumeric comparison for strings (case-insensitive,
-// handling embedded integers of arbitrary length without integer overflow).
-// Operates directly on UTF-8 strings with an ASCII fast path and zero allocations.
 func NaturalLess(s1, s2 string) bool {
 	n1, n2 := len(s1), len(s2)
 	i, j := 0, 0
@@ -429,7 +418,6 @@ func NaturalLess(s1, s2 string) bool {
 				for j < n2 && s2[j] >= '0' && s2[j] <= '9' {
 					j++
 				}
-				// Trim leading ASCII '0'
 				t1 := start1
 				for t1 < i && s1[t1] == '0' {
 					t1++
@@ -445,13 +433,11 @@ func NaturalLess(s1, s2 string) bool {
 				if s1[t1:i] != s2[t2:j] {
 					return s1[t1:i] < s2[t2:j]
 				}
-				// Equal numeric value: fewer leading zeros comes first.
 				if (i - start1) != (j - start2) {
 					return (i - start1) < (j - start2)
 				}
 				continue
 			}
-			// ASCII lowercase fold
 			l1 := b1
 			if l1 >= 'A' && l1 <= 'Z' {
 				l1 += 'a' - 'A'
@@ -518,10 +504,6 @@ func NaturalLess(s1, s2 string) bool {
 	return i >= n1 && j < n2
 }
 
-// ReorderVariants reorders all items in the variant group of rootID (or parentID)
-// to match the given orderedIDs slice. The first item in orderedIDs becomes the
-// primary item (Cover). Any existing group items omitted from orderedIDs are
-// kept at the end in their previous relative order.
 func (m *LibraryManager) ReorderVariants(rootID string, orderedIDs []string) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
@@ -597,7 +579,6 @@ func (m *LibraryManager) ReorderVariants(rootID string, orderedIDs []string) (*I
 	var upserted []Item
 
 	if newPrimaryID == parent.ID {
-		// Primary remains the same; update variants list
 		if _, err := tx.Exec("UPDATE items SET variants_json = ?, updated_at = ? WHERE id = ?", marshalVariantsJSON(newVariants), now, parent.ID); err != nil {
 			_ = tx.Rollback()
 			return nil, err
@@ -617,7 +598,6 @@ func (m *LibraryManager) ReorderVariants(rootID string, orderedIDs []string) (*I
 			upserted = append(upserted, *up)
 		}
 	} else {
-		// New primary is promoted; old primary becomes a variant
 		if _, err := tx.Exec("UPDATE items SET variants_json = '', variant_of = ?, updated_at = ? WHERE id = ?", newPrimaryID, now, parent.ID); err != nil {
 			_ = tx.Rollback()
 			return nil, err
@@ -683,11 +663,148 @@ func (m *LibraryManager) ReorderVariants(rootID string, orderedIDs []string) (*I
 	return parent, nil
 }
 
-// GetVariantGroup resolves the root primary item and all active variant items for itemID.
+func filterItemActiveVariants(it *Item, isActive func(string) bool) {
+	if it == nil {
+		return
+	}
+	if it.InTrash {
+		it.Variants = nil
+		it.VariantOf = ""
+		return
+	}
+	if it.VariantOf != "" && !isActive(it.VariantOf) {
+		it.VariantOf = ""
+	}
+	if len(it.Variants) == 0 {
+		return
+	}
+	var filtered []string
+	changed := false
+	for i, vid := range it.Variants {
+		if isActive(vid) {
+			if changed {
+				filtered = append(filtered, vid)
+			}
+			continue
+		}
+		if !changed {
+			changed = true
+			if i > 0 {
+				filtered = make([]string, i, len(it.Variants)-1)
+				copy(filtered, it.Variants[:i])
+			}
+		}
+	}
+	if changed {
+		it.Variants = filtered
+	}
+}
+
+func (m *LibraryManager) filterActiveVariants(items []Item) {
+	m.filterActiveVariantsContext(context.Background(), items)
+}
+
+func (m *LibraryManager) filterActiveVariantsContext(ctx context.Context, items []Item) {
+	if len(items) == 0 {
+		return
+	}
+	m.mu.RLock()
+	db := m.db
+	m.mu.RUnlock()
+	m.filterActiveVariantsLocked(ctx, db, items)
+}
+
+func (m *LibraryManager) filterActiveVariantsLocked(ctx context.Context, db *sql.DB, items []Item) {
+	if len(items) == 0 {
+		return
+	}
+	var refs []string
+	var seen map[string]struct{}
+	for i := range items {
+		it := &items[i]
+		if it.InTrash {
+			it.Variants = nil
+			it.VariantOf = ""
+			continue
+		}
+		if it.VariantOf != "" {
+			if seen == nil {
+				seen = make(map[string]struct{})
+			}
+			if _, ok := seen[it.VariantOf]; !ok {
+				seen[it.VariantOf] = struct{}{}
+				refs = append(refs, it.VariantOf)
+			}
+		}
+		for _, vid := range it.Variants {
+			if vid == "" {
+				continue
+			}
+			if seen == nil {
+				seen = make(map[string]struct{})
+			}
+			if _, ok := seen[vid]; !ok {
+				seen[vid] = struct{}{}
+				refs = append(refs, vid)
+			}
+		}
+	}
+	if len(refs) == 0 || db == nil {
+		return
+	}
+	active := make(map[string]bool, len(refs))
+	const chunkSize = 500
+	for start := 0; start < len(refs); start += chunkSize {
+		end := min(start+chunkSize, len(refs))
+		chunk := refs[start:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		rows, err := db.QueryContext(ctx, "SELECT id FROM items WHERE id IN ("+strings.Join(placeholders, ",")+") AND COALESCE(in_trash,0)=0", args...)
+		if err != nil {
+			return
+		}
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil && id != "" {
+				active[id] = true
+			}
+		}
+		rows.Close()
+	}
+	isActive := func(id string) bool { return active[id] }
+	for i := range items {
+		filterItemActiveVariants(&items[i], isActive)
+	}
+}
+
+func (m *LibraryManager) activeVariantView(it Item) Item {
+	if it.InTrash {
+		it.Variants = nil
+		it.VariantOf = ""
+		return it
+	}
+	if len(it.Variants) == 0 && it.VariantOf == "" {
+		return it
+	}
+	items := []Item{it}
+	m.filterActiveVariants(items)
+	return items[0]
+}
+
 func (m *LibraryManager) GetVariantGroup(itemID string) (*Item, []Item, error) {
 	item, err := m.GetItem(itemID)
 	if err != nil || item == nil {
 		return nil, nil, errors.New("item not found")
+	}
+	if item.InTrash {
+		cp := *item
+		cp.Variants = nil
+		cp.VariantOf = ""
+		return &cp, nil, nil
 	}
 	primary := item
 	if item.VariantOf != "" {
@@ -696,22 +813,30 @@ func (m *LibraryManager) GetVariantGroup(itemID string) (*Item, []Item, error) {
 		}
 	}
 	if len(primary.Variants) == 0 {
-		return primary, nil, nil
+		cp := *primary
+		cp.VariantOf = ""
+		return &cp, nil, nil
 	}
 	variants := make([]Item, 0, len(primary.Variants))
+	activeIDs := make([]string, 0, len(primary.Variants))
 	for _, vid := range primary.Variants {
 		vIt, vErr := m.GetItem(vid)
 		if vErr != nil || vIt == nil || vIt.InTrash {
 			continue
 		}
 		variants = append(variants, *vIt)
+		activeIDs = append(activeIDs, vIt.ID)
 	}
-	return primary, variants, nil
+	primaryCopy := *primary
+	if len(activeIDs) > 0 {
+		primaryCopy.Variants = activeIDs
+	} else {
+		primaryCopy.Variants = nil
+	}
+	primaryCopy.VariantOf = ""
+	return &primaryCopy, variants, nil
 }
 
-// AddVariantFromFile imports any file on disk and links it as a variant of parentID.
-// If sourcePath already belongs to an item in the active library, that existing
-// item is linked as a variant instead of re-importing its payload.
 func (m *LibraryManager) AddVariantFromFile(parentID string, sourcePath string) (*Item, error) {
 	cleanPath := normalizeDropPath(sourcePath)
 	if cleanPath == "" {
@@ -752,8 +877,6 @@ func (m *LibraryManager) AddVariantFromFile(parentID string, sourcePath string) 
 	return m.GetItem(imported.ID)
 }
 
-// SaveVariantFromBytes imports arbitrary file bytes (any extension/type) and links the
-// resulting item as a variant of parentID.
 func (m *LibraryManager) SaveVariantFromBytes(parentID string, data []byte, filename string, opts ImportItemOptions) (*Item, error) {
 	if len(data) == 0 {
 		return nil, errors.New("variant file data is empty")
@@ -780,8 +903,6 @@ func (m *LibraryManager) SaveVariantFromBytes(parentID string, data []byte, file
 	return m.GetItem(imported.ID)
 }
 
-// cleanupItemVariantLinks removes deletedID from its parent's Variants list or
-// detaches its children if deletedID was a primary item.
 func (m *LibraryManager) cleanupItemVariantLinks(deletedID string) {
 	it, err := m.GetItem(deletedID)
 	if err != nil || it == nil {

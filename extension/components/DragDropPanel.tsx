@@ -98,7 +98,6 @@ export function DragDropPanel({
 
   return (
     <Card className="w-[300px] border-border/80 bg-card/95 backdrop-blur-xl shadow-2xl rounded-2xl overflow-hidden select-none animate-in fade-in slide-in-from-right-4 duration-200">
-      {/* Header */}
       <CardHeader className="p-3.5 pb-2.5 flex flex-row items-center justify-between space-y-0 border-b border-border/60 bg-muted/20">
         <div className="flex items-center gap-2">
           <div className="size-6 rounded-lg bg-primary flex items-center justify-center font-bold text-xs text-primary-foreground shadow-2xs">
@@ -132,7 +131,6 @@ export function DragDropPanel({
       </CardHeader>
 
       <CardContent className="p-3 flex flex-col gap-2.5">
-        {/* Offline Warning */}
         {!status.running && (
           <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-center flex flex-col items-center gap-1.5">
             <AlertCircle className="size-5 text-destructive" />
@@ -147,7 +145,6 @@ export function DragDropPanel({
 
         {status.running && (
           <>
-            {/* Primary Drop Target: Quick Save */}
             <div
               onDragOver={(e) => handleDragOver(e, "root")}
               onDragLeave={(e) => handleDragLeave(e, "root")}
@@ -198,7 +195,6 @@ export function DragDropPanel({
 
             <Separator className="my-0.5" />
 
-            {/* Folder Drop Slots */}
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between px-1">
                 <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">

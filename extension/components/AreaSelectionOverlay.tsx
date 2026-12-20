@@ -75,7 +75,6 @@ export function AreaSelectionOverlay({ onConfirm, onCancel }: AreaSelectionOverl
           {t("area.instruction")}
         </div>
       </div>
-      {/* Selection Box */}
       {startPos && currentPos && width > 4 && height > 4 && (
         <div
           style={{
@@ -87,14 +86,12 @@ export function AreaSelectionOverlay({ onConfirm, onCancel }: AreaSelectionOverl
           }}
           className="border-2 border-primary bg-primary/10 shadow-[0_0_0_9999px_rgba(0,0,0,0.5)] pointer-events-none"
         >
-          {/* Dimension Tag */}
           <div className="absolute -top-7 left-0 pointer-events-none">
             <Badge variant="indigo" className="font-mono text-[10px] px-2 py-0.5 shadow-sm">
               {Math.round(width)} × {Math.round(height)} px
             </Badge>
           </div>
 
-          {/* Floating Actions Toolbar */}
           {!isDragging && width > 20 && height > 20 && (
             <div
               ref={toolbarRef}

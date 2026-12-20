@@ -6,9 +6,6 @@ import (
 	"bowerbird/core"
 )
 
-// DragItemIDs returns the item IDs a drag anchored at anchorID carries: the
-// whole selection in gallery order when anchorID is part of a multi-selection,
-// otherwise just anchorID.
 func DragItemIDs(anchorID string, selectedIDs []string, items []core.Item) []string {
 	if anchorID == "" {
 		return nil

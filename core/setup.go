@@ -5,10 +5,8 @@ import (
 	"sync"
 )
 
-// setupWindowName is the stable identifier of the single library setup window.
 const setupWindowName = "setup"
 
-// LibraryLifecycle events broadcast whenever a library is mounted or unmounted.
 const (
 	LibraryOpenedEvent = "library-opened"
 	LibraryClosedEvent = "library-closed"
@@ -16,8 +14,6 @@ const (
 
 var setupWindowMu sync.Mutex
 
-// OpenSetupWindow opens the library setup UI in its own window. Only a single
-// instance is created; later calls simply reveal and focus the existing one.
 func (s *Service) OpenSetupWindow() error {
 	host := s.getHost()
 	if host == nil {
@@ -42,7 +38,6 @@ func (s *Service) OpenSetupWindow() error {
 	})
 }
 
-// CloseSetupWindow destroys or closes the library setup window if currently open.
 func (s *Service) CloseSetupWindow() error {
 	host := s.getHost()
 	if host == nil {

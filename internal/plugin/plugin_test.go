@@ -56,8 +56,6 @@ func TestNetworkIsDeniedWithoutPermission(t *testing.T) {
 	if err := h.call(p, "resolveUrl", map[string]any{}, &res); err != nil {
 		t.Fatal(err)
 	}
-	// moejs/webapi surfaces a denied fetch as a rejected promise (TypeError:
-	// fetch failed); the important part is that it never returned a URL.
 	if res.URL != "" || res.Name == "" {
 		t.Fatalf("expected a denied fetch, got %+v", res)
 	}
@@ -492,7 +490,6 @@ func TestInstalledJSONIsAuthoritativeForEnabledState(t *testing.T) {
 		}
 	}
 
-	// Simulate stale native-plugins.json claiming enabled=true while installed.json has enabled=false.
 	if err := os.WriteFile(filepath.Join(dir, "native-plugins.json"), []byte(`{"test.disabled-editor":{"enabled":true}}`), 0o644); err != nil {
 		t.Fatalf("write native-plugins.json: %v", err)
 	}

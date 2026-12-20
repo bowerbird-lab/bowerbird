@@ -3,14 +3,18 @@ package nsapp
 import (
 	"encoding/base64"
 	"encoding/json"
+	"image/color"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	"bowerbird/internal/plugin"
+	appui "bowerbird/pkg/ui"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -68,7 +72,6 @@ func TestPluginAssetSaveAndInspectorActions(t *testing.T) {
 	}
 	host := &Host{svc: svc, pluginHost: ph}
 
-	// Inspector action should match .png and skip .glb
 	pngActions := host.InspectorPluginActions(baseItem)
 	if len(pngActions) != 1 || pngActions[0].WindowID != "studio" {
 		t.Fatalf("unexpected png inspector actions: %+v", pngActions)
@@ -77,7 +80,6 @@ func TestPluginAssetSaveAndInspectorActions(t *testing.T) {
 		t.Fatalf("expected no actions for .glb, got %+v", glbActions)
 	}
 
-	// POST /_api/asset/save must be denied without assets.write grant
 	savePayload, _ := json.Marshal(map[string]string{
 		"mode":       "create",
 		"filename":   "out.png",
@@ -89,7 +91,6 @@ func TestPluginAssetSaveAndInspectorActions(t *testing.T) {
 		t.Fatalf("expected 403 without grant, got %+v", resp)
 	}
 
-	// Grant assets.write and test create + page + replace
 	if !ph.SetUIGrant("test.image-editor", "assets.write", true) {
 		t.Fatalf("SetUIGrant failed")
 	}
@@ -183,7 +184,6 @@ func TestDisabledPluginHidesInspectorButtonAndReactsToToggle(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("BOWERBIRD_USER_DATA_DIR", dataDir)
 
-	// Place an external plugin in <UserDataDir>/plugins before startup.
 	pDir := filepath.Join(dataDir, "plugins", "test.retouch")
 	if err := os.MkdirAll(filepath.Join(pDir, "ui"), 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
@@ -206,7 +206,6 @@ func TestDisabledPluginHidesInspectorButtonAndReactsToToggle(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(pDir, "ui", "index.html"), []byte("<h1>retouch</h1>"), 0o644); err != nil {
 		t.Fatalf("WriteFile index.html: %v", err)
 	}
-	// Pre-seed stale native-plugins.json with enabled=true while installed.json marks it disabled.
 	if err := os.WriteFile(filepath.Join(dataDir, "plugins", "native-plugins.json"), []byte(`{"test.retouch":{"enabled":true}}`), 0o644); err != nil {
 		t.Fatalf("WriteFile native-plugins.json: %v", err)
 	}
@@ -232,7 +231,6 @@ func TestDisabledPluginHidesInspectorButtonAndReactsToToggle(t *testing.T) {
 	host := NewTestHost(svc, dataDir)
 	mgr.SetHost(host)
 
-	// Newly discovered plugin defaults to disabled in installed.json and must not appear.
 	if actions := host.InspectorPluginActions(item); len(actions) != 0 {
 		t.Fatalf("expected 0 inspector actions when plugin is disabled, got %+v", actions)
 	}
@@ -254,14 +252,12 @@ func TestDisabledPluginHidesInspectorButtonAndReactsToToggle(t *testing.T) {
 		t.Fatalf("disabled plugin button must not render in inspector")
 	}
 
-	// Enabling via service emits plugin:changed -> Host syncs -> UI updates reactively.
 	if err := svc.SetPluginEnabled("test.retouch", true); err != nil {
 		t.Fatalf("SetPluginEnabled(true): %v", err)
 	}
 	app.Settle()
 	app.Find("id:inspector-plugin-test.retouch-edit")
 
-	// Disabling via service emits plugin:changed -> Host syncs -> button disappears immediately.
 	if err := svc.SetPluginEnabled("test.retouch", false); err != nil {
 		t.Fatalf("SetPluginEnabled(false): %v", err)
 	}
@@ -346,14 +342,24 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 		}
 	}, nsgotest.Size(800, 1200))
 
-	// 1. Grid view shows plugin cards, hides inline permissions/settings, and only shows uninstall for non-builtin plugins.
 	app.Find("id:plugins-grid")
+	app.Find("id:plugins-tab-discover")
+	app.Find("id:plugins-tab-installed")
+	app.Find("id:plugins-tab-builtin")
+	app.Find("id:settings-rescan-plugins")
+	app.Find("id:plugins-custom-btn")
 	app.Find("id:plugin-card-builtin.video")
 	app.Find("id:plugin-card-test.config-plugin")
-	app.Find("id:plugin-card-uninstall-test.config-plugin")
+	app.Press("id:plugin-card-more-builtin.video")
+	app.Settle()
 	if app.Exists("id:plugin-card-uninstall-builtin.video") {
 		t.Fatalf("builtin plugin must not expose uninstall button")
 	}
+	app.Press("id:plugin-card-more-test.config-plugin")
+	app.Settle()
+	app.Find("id:plugin-card-uninstall-test.config-plugin")
+	app.Press("id:plugin-card-more-test.config-plugin")
+	app.Settle()
 	if app.Exists("id:plugin-grant-test.config-plugin-network") {
 		t.Fatalf("permissions must not be rendered inline in plugin grid")
 	}
@@ -361,7 +367,29 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 		t.Fatalf("settings must not be rendered inline in plugin grid")
 	}
 
-	// 2. Clicking plugin card opens detail view where permissions and settings are managed.
+	app.Press("id:plugins-tab-discover")
+	app.Settle()
+	app.Find("id:plugins-discover-empty")
+	app.Press("id:plugins-tab-builtin")
+	app.Settle()
+	app.Find("id:plugin-card-builtin.video")
+	if app.Exists("id:plugin-card-test.config-plugin") {
+		t.Fatalf("non-builtin plugin must not appear in builtin tab")
+	}
+	app.Press("id:plugins-tab-installed")
+	app.Settle()
+
+	app.Press("id:plugins-custom-btn")
+	app.Settle()
+	app.Find("id:custom-plugin-dialog")
+	app.Find("id:custom-plugin-open-dir")
+	app.Find("id:custom-plugin-refresh")
+	app.Press("id:custom-plugin-tab-url")
+	app.Settle()
+	app.Find("id:custom-plugin-url-input")
+	app.Press("id:custom-plugin-close")
+	app.Settle()
+
 	app.Press("id:plugin-card-test.config-plugin")
 	app.Find("id:plugin-detail-view")
 	app.Find("id:plugin-detail-test.config-plugin")
@@ -378,7 +406,6 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 		}
 	}
 
-	// Enabling the plugin makes UIGranted true at runtime.
 	app.Press("id:plugin-detail-toggle-test.config-plugin")
 	for _, capName := range []string{"network", "assets.read", "assets.write"} {
 		if !host.pluginHost.UIGranted("test.config-plugin", capName) {
@@ -391,11 +418,9 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 		t.Fatalf("GetSetting(apiKey) = %q, want sk-detail-secret", got)
 	}
 
-	// 3. Back button returns to plugin grid.
 	app.Press("id:plugin-detail-back")
 	app.Find("id:plugins-grid")
 
-	// 4. Uninstall from detail view opens confirmation dialog, confirms, removes plugin, and returns to grid.
 	app.Press("id:plugin-card-test.config-plugin")
 	app.Find("id:plugin-detail-view")
 	app.Press("id:plugin-detail-uninstall-test.config-plugin")
@@ -453,7 +478,6 @@ func TestDropFolderInstallsPlugin(t *testing.T) {
 		}
 	}, nsgotest.Size(800, 800))
 
-	// Create a local dev plugin folder outside UserDataDir.
 	devDir := filepath.Join(t.TempDir(), "my-dev-plugin")
 	if err := os.MkdirAll(filepath.Join(devDir, "ui"), 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
@@ -475,7 +499,6 @@ func TestDropFolderInstallsPlugin(t *testing.T) {
 		t.Fatalf("WriteFile index.html: %v", err)
 	}
 
-	// Drop the folder via file:// URI onto the plugins drop zone.
 	app.DropFiles("id:plugins-drop-zone", "file://"+devDir)
 
 	app.Find("id:plugins-drop-status")
@@ -489,11 +512,665 @@ func TestDropFolderInstallsPlugin(t *testing.T) {
 		t.Fatalf("expected dropped dev plugin to be enabled by default")
 	}
 
-	// Dropping an invalid folder (no manifest) shows an error status.
 	badDir := filepath.Join(t.TempDir(), "not-a-plugin")
 	if err := os.MkdirAll(badDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll badDir: %v", err)
 	}
 	app.DropFiles("id:plugins-drop-zone", badDir)
 	app.Find("id:plugins-drop-status")
+}
+
+func TestPluginRefreshUsesToastInSettingsView(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	if _, err := mgr.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	ws := NewWorkspace(host, svc)
+	ws.DismissWelcome()
+
+	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 680))
+	settingsApp.Press("id:settings-nav-plugins")
+	settingsApp.Press("id:settings-rescan-plugins")
+
+	if settingsApp.Exists("id:plugins-drop-status") {
+		t.Fatal("expected plugins-drop-status not to render inline in SettingsView")
+	}
+	toast := settingsApp.Find("id:toast-1")
+	if toast == nil {
+		t.Fatal("expected toast-1 to appear after refreshing plugins")
+	}
+}
+
+func TestPluginWindowShellFollowsLayoutAndDragBar(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	if _, err := mgr.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	pDir := filepath.Join(dataDir, "plugins", "test.remote")
+	if err := os.MkdirAll(pDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifestJSON := `{
+		"id": "test.remote",
+		"name": "Remote Collector",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"windows": [{ "id": "browse", "title": "Browse", "url": "https://example.com/board", "interceptDownloads": true }]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatalf("WriteFile plugin.json: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	host.pluginHost.SetEnabled("test.remote", true)
+	pl, ok := host.pluginHost.Get("test.remote")
+	if !ok {
+		t.Fatal("expected plugin test.remote to load")
+	}
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		host.BindScope(cx)
+		sess := newPluginWindowSession(cx, host, pl, pluginWindowKey(pl.Manifest.ID), pl.Manifest.UI.Windows[0], core.Item{})
+		return renderPluginWindow(cx, host, pl, sess)
+	}, nsgotest.Size(1040, 700))
+
+	dragBar := app.FindMounted("id:plugin-window-drag-bar")
+	if dragBar.Props.WindowDrag != nsgocore.WindowDragOn {
+		t.Fatalf("drag bar WindowDrag = %v, want WindowDragOn", dragBar.Props.WindowDrag)
+	}
+	toggleBtn := app.FindMounted("id:plugin-window-toggle-sidebar")
+	if toggleBtn.Props.WindowDrag != nsgocore.WindowDragOff {
+		t.Fatalf("toggle button WindowDrag = %v, want WindowDragOff", toggleBtn.Props.WindowDrag)
+	}
+	app.Find("id:plugin-window-drag-bar")
+	app.Find("id:plugin-window-reload")
+	if app.Exists("id:plugin-window-origin-pill") {
+		t.Fatal("expected origin pill removed from top bar")
+	}
+	if app.Exists("id:plugin-window-external") {
+		t.Fatal("expected external browser button removed from top bar")
+	}
+	if app.Exists("id:plugin-window-action-bar") {
+		t.Fatal("expected bottom action bar removed")
+	}
+	if app.Exists("id:plugin-window-library-chip") {
+		t.Fatal("expected library chip removed with bottom action bar")
+	}
+	if app.Exists("id:plugin-window-intercept-toggle") {
+		t.Fatal("expected intercept toggle removed from bottom bar")
+	}
+
+	if app.Exists("id:plugin-window-framed-card") {
+		t.Fatal("expected no framed card in plain layout")
+	}
+
+	app.Post(func() {
+		p := host.prefs.Get()
+		p.ShellLayout = ShellLayoutFramed
+		p.ExperimentalInsetUI = false
+		host.prefs.Set(p)
+	})
+	app.Settle()
+	app.Find("id:plugin-window-framed-card")
+
+	app.Post(func() {
+		p := host.prefs.Get()
+		p.ShellLayout = ShellLayoutInset
+		p.ExperimentalInsetUI = true
+		host.prefs.Set(p)
+	})
+	app.Settle()
+	if app.Exists("id:plugin-window-framed-card") {
+		t.Fatal("expected no framed card in inset layout")
+	}
+	sheet := app.FindMounted("id:plugin-window-sheet")
+	if sheet.Style.CornerRadius != pluginWindowSheetRadius {
+		t.Fatalf("inset sheet CornerRadius = %v, want %v", sheet.Style.CornerRadius, pluginWindowSheetRadius)
+	}
+}
+
+func TestPluginWindowMergesTabsPinsAndCollapsesRail(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	if _, err := mgr.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	pDir := filepath.Join(dataDir, "plugins", "test.collector")
+	if err := os.MkdirAll(pDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifestJSON := `{
+		"id": "test.collector",
+		"name": "Collector",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"windows": [
+				{ "id": "home", "title": "Discover", "url": "https://example.com/discover", "interceptDownloads": true },
+				{ "id": "inbox", "title": "Inbox", "url": "https://example.com/inbox", "interceptDownloads": true }
+			]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatalf("WriteFile plugin.json: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	host.pluginHost.SetEnabled("test.collector", true)
+	pl, ok := host.pluginHost.Get("test.collector")
+	if !ok {
+		t.Fatal("expected plugin test.collector to load")
+	}
+
+	var sess *pluginWindowSession
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		host.BindScope(cx)
+		sess = newPluginWindowSession(cx, host, pl, pluginWindowKey(pl.Manifest.ID), pl.Manifest.UI.Windows[0], core.Item{})
+		return renderPluginWindow(cx, host, pl, sess)
+	}, nsgotest.Size(1040, 700))
+
+	app.Find("id:plugin-window-sidebar")
+	app.Find("id:plugin-tab-tab-1")
+	if app.Exists("id:plugin-tabs-pinned") {
+		t.Fatal("expected no pinned section initially")
+	}
+	if app.Exists("id:plugin-window-new-tab") {
+		t.Fatal("expected new tab button removed from sidebar")
+	}
+	if app.Exists("id:plugin-window-settings") {
+		t.Fatal("expected settings button removed from sidebar footer")
+	}
+
+	app.Post(func() { sess.addTab(sess.scope(), pl.Manifest.UI.Windows[1], core.Item{}) })
+	app.Settle()
+	app.Find("id:plugin-tab-tab-2")
+	if got := len(sess.tabs.Get()); got != 2 {
+		t.Fatalf("tabs len = %d, want 2", got)
+	}
+	if got := sess.activeTabID.Get(); got != "tab-2" {
+		t.Fatalf("activeTabID = %q, want tab-2", got)
+	}
+
+	app.Post(func() { sess.togglePinTab("tab-1") })
+	app.Settle()
+	app.Find("id:plugin-tabs-pinned")
+
+	app.Press("id:plugin-window-toggle-sidebar")
+	app.Advance(appui.PanelSlideDuration)
+	app.Settle()
+	if got := app.Find("id:plugin-window-sidebar-slot").Bounds().Size.Width; got != pluginWindowRailWidth {
+		t.Fatalf("collapsed slot width = %v, want %v", got, pluginWindowRailWidth)
+	}
+	for _, mode := range []struct {
+		layout string
+		inset  bool
+	}{
+		{ShellLayoutPlain, false},
+		{ShellLayoutFramed, false},
+		{ShellLayoutInset, true},
+	} {
+		m := mode
+		app.Post(func() {
+			p := host.prefs.Get()
+			p.ShellLayout = m.layout
+			p.ExperimentalInsetUI = m.inset
+			host.prefs.Set(p)
+		})
+		app.Settle()
+		row := app.Find("id:plugin-tab-tab-2")
+		icon := app.Find("id:plugin-tab-icon-tab-2")
+		rb := row.Bounds()
+		ib := icon.Bounds()
+		leftIn := ib.Origin.X - rb.Origin.X
+		rightIn := (rb.Origin.X + rb.Size.Width) - (ib.Origin.X + ib.Size.Width)
+		if leftIn != rightIn {
+			t.Fatalf("%s collapsed icon padding asymmetric: left=%v right=%v (row=%+v icon=%+v)", m.layout, leftIn, rightIn, rb, ib)
+		}
+		if rb.Size.Width != rb.Size.Height {
+			t.Fatalf("%s collapsed tab row not square: %+v", m.layout, rb.Size)
+		}
+		if m.layout == ShellLayoutInset {
+			sheet := app.Find("id:plugin-window-sheet").Bounds()
+			leftOut := rb.Origin.X
+			rightOut := sheet.Origin.X - (rb.Origin.X + rb.Size.Width)
+			if leftOut != rightOut {
+				t.Fatalf("inset outer gap asymmetric: left=%v right=%v (row=%+v sheet=%+v)", leftOut, rightOut, rb, sheet)
+			}
+		}
+	}
+	app.Post(func() {
+		p := host.prefs.Get()
+		p.ShellLayout = ShellLayoutPlain
+		p.ExperimentalInsetUI = false
+		host.prefs.Set(p)
+	})
+	app.Settle()
+	app.Find("id:plugin-tab-tab-1")
+	app.Find("id:plugin-tab-icon-tab-1")
+	app.Find("id:plugin-tab-tab-2")
+	app.Find("id:plugin-tab-icon-tab-2")
+	if app.Exists("id:plugin-rail-new-tab") {
+		t.Fatal("expected new tab button removed from collapsed rail")
+	}
+	if app.Exists("id:plugin-window-settings") {
+		t.Fatal("expected settings button removed from collapsed rail")
+	}
+
+	app.Post(func() { sess.addTab(sess.scope(), pl.Manifest.UI.Windows[0], core.Item{}) })
+	app.Settle()
+	app.Find("id:plugin-tab-tab-3")
+	app.Find("id:plugin-tab-icon-tab-3")
+	if got := len(sess.tabs.Get()); got != 3 {
+		t.Fatalf("tabs len after add = %d, want 3", got)
+	}
+
+	app.Press("id:plugin-window-toggle-sidebar")
+	app.Advance(appui.PanelSlideDuration)
+	app.Settle()
+	app.Find("id:plugin-window-sidebar")
+	app.Press("id:plugin-tab-close-tab-3")
+	app.Settle()
+	if got := len(sess.tabs.Get()); got != 2 {
+		t.Fatalf("tabs len after close = %d, want 2", got)
+	}
+	if got := sess.activeTabID.Get(); got != "tab-2" {
+		t.Fatalf("activeTabID after closing tab-3 = %q, want tab-2", got)
+	}
+}
+
+func TestPluginWindowSidebarMotionAndDragResize(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	if _, err := mgr.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	pDir := filepath.Join(dataDir, "plugins", "test.resize")
+	if err := os.MkdirAll(pDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifestJSON := `{
+		"id": "test.resize",
+		"name": "Resize Plugin",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"windows": [{ "id": "main", "title": "Main", "url": "https://example.com/app" }]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatalf("WriteFile plugin.json: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	host.pluginHost.SetEnabled("test.resize", true)
+	pl, ok := host.pluginHost.Get("test.resize")
+	if !ok {
+		t.Fatal("expected plugin test.resize to load")
+	}
+
+	var sess *pluginWindowSession
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		host.BindScope(cx)
+		sess = newPluginWindowSession(cx, host, pl, pluginWindowKey(pl.Manifest.ID), pl.Manifest.UI.Windows[0], core.Item{})
+		return renderPluginWindow(cx, host, pl, sess)
+	}, nsgotest.Size(1040, 700))
+
+	handle := app.FindMounted("id:plugin-window-sidebar-resize")
+	if handle.Style.Cursor != nsgocore.CursorColResize {
+		t.Fatalf("resize handle cursor = %v, want CursorColResize", handle.Style.Cursor)
+	}
+	if got := sess.sidebarWidth.Get(); got != pluginWindowSidebarWidth {
+		t.Fatalf("initial sidebarWidth = %v, want %v", got, pluginWindowSidebarWidth)
+	}
+
+	app.Post(func() {
+		p := host.prefs.Get()
+		p.MotionMode = MotionEnabled
+		host.prefs.Set(p)
+	})
+	app.Settle()
+
+	app.Press("id:plugin-window-toggle-sidebar")
+	app.Advance(appui.PanelSlideDuration / 2)
+	app.Settle()
+	midW := app.Find("id:plugin-window-sidebar-slot").Bounds().Size.Width
+	if midW <= pluginWindowRailWidth || midW >= pluginWindowSidebarWidth {
+		t.Fatalf("mid-animation slot width with MotionEnabled = %v, want between %v and %v", midW, pluginWindowRailWidth, pluginWindowSidebarWidth)
+	}
+	app.Advance(time.Millisecond + appui.PanelSlideDuration)
+	app.Settle()
+	if got := app.Find("id:plugin-window-sidebar-slot").Bounds().Size.Width; got != pluginWindowRailWidth {
+		t.Fatalf("collapsed slot width after MotionEnabled = %v, want %v", got, pluginWindowRailWidth)
+	}
+
+	app.Press("id:plugin-window-toggle-sidebar")
+	app.Advance(time.Millisecond + appui.PanelSlideDuration)
+	app.Settle()
+
+	app.Post(func() {
+		p := host.prefs.Get()
+		p.MotionMode = MotionReduced
+		host.prefs.Set(p)
+	})
+	app.Settle()
+
+	app.Press("id:plugin-window-toggle-sidebar")
+	app.Settle()
+	slot := app.Find("id:plugin-window-sidebar-slot")
+	if got := slot.Bounds().Size.Width; got != pluginWindowRailWidth {
+		t.Fatalf("collapsed slot width with MotionReduced = %v, want %v", got, pluginWindowRailWidth)
+	}
+
+	app.Press("id:plugin-window-toggle-sidebar")
+	app.Settle()
+	slot = app.Find("id:plugin-window-sidebar-slot")
+	if got := slot.Bounds().Size.Width; got != pluginWindowSidebarWidth {
+		t.Fatalf("expanded slot width with MotionReduced = %v, want %v", got, pluginWindowSidebarWidth)
+	}
+
+	app.Post(func() {
+		sess.sidebarWidth.Set(clampPluginSidebarWidth(500))
+		host.UpdatePrefs(func(p *Prefs) {
+			p.PluginSidebarWidth = float64(sess.sidebarWidth.Get())
+		})
+	})
+	app.Settle()
+	if got := sess.sidebarWidth.Get(); got != pluginWindowSidebarMaxWidth {
+		t.Fatalf("clamped max sidebarWidth = %v, want %v", got, pluginWindowSidebarMaxWidth)
+	}
+	if got := host.prefs.Get().PluginSidebarWidth; got != float64(pluginWindowSidebarMaxWidth) {
+		t.Fatalf("persisted PluginSidebarWidth = %v, want %v", got, pluginWindowSidebarMaxWidth)
+	}
+
+	app.Post(func() {
+		sess.sidebarWidth.Set(clampPluginSidebarWidth(80))
+		host.UpdatePrefs(func(p *Prefs) {
+			p.PluginSidebarWidth = float64(sess.sidebarWidth.Get())
+		})
+	})
+	app.Settle()
+	if got := sess.sidebarWidth.Get(); got != pluginWindowSidebarMinWidth {
+		t.Fatalf("clamped min sidebarWidth = %v, want %v", got, pluginWindowSidebarMinWidth)
+	}
+
+	app.Drag("id:plugin-window-sidebar-resize", nsgocore.Point{X: 90, Y: 0})
+	app.Settle()
+	if got := sess.sidebarWidth.Get(); got != pluginWindowSidebarMinWidth+90 {
+		t.Fatalf("dragged sidebarWidth = %v, want %v", got, pluginWindowSidebarMinWidth+90)
+	}
+}
+
+func TestPluginWindowRemoteVsLocalChromeAndActionBar(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	if _, err := mgr.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	pDir := filepath.Join(dataDir, "plugins", "test.local")
+	if err := os.MkdirAll(filepath.Join(pDir, "ui"), 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifestJSON := `{
+		"id": "test.local",
+		"name": "Local Palette",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"windows": [{ "id": "palette", "title": "Palette", "entry": "ui/index.html" }]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatalf("WriteFile plugin.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(pDir, "ui", "index.html"), []byte("<h1>palette</h1>"), 0o644); err != nil {
+		t.Fatalf("WriteFile index.html: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	host.pluginHost.SetEnabled("test.local", true)
+	pl, ok := host.pluginHost.Get("test.local")
+	if !ok {
+		t.Fatal("expected plugin test.local to load")
+	}
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		host.BindScope(cx)
+		sess := newPluginWindowSession(cx, host, pl, pluginWindowKey(pl.Manifest.ID), pl.Manifest.UI.Windows[0], core.Item{})
+		return renderPluginWindow(cx, host, pl, sess)
+	}, nsgotest.Size(1040, 700))
+
+	app.Find("id:plugin-window-reload")
+	if app.Exists("id:plugin-window-origin-pill") {
+		t.Fatal("expected origin pill removed for local entry plugin")
+	}
+	if app.Exists("id:plugin-window-back") {
+		t.Fatal("expected back button hidden for local entry plugin")
+	}
+	if app.Exists("id:plugin-window-forward") {
+		t.Fatal("expected forward button hidden for local entry plugin")
+	}
+	if app.Exists("id:plugin-window-external") {
+		t.Fatal("expected external link button hidden for local entry plugin")
+	}
+	if app.Exists("id:plugin-window-action-bar") {
+		t.Fatal("expected bottom action bar removed")
+	}
+}
+
+func TestPluginWindowWebViewNotRemountedOnUnrelatedPrefsChange(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	if _, err := mgr.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	pDir := filepath.Join(dataDir, "plugins", "test.remote")
+	if err := os.MkdirAll(pDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifestJSON := `{
+		"id": "test.remote",
+		"name": "Remote Collector",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"windows": [{ "id": "browse", "title": "Browse", "url": "https://example.com/board" }]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatalf("WriteFile plugin.json: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	host.pluginHost.SetEnabled("test.remote", true)
+	pl, ok := host.pluginHost.Get("test.remote")
+	if !ok {
+		t.Fatal("expected plugin test.remote to load")
+	}
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		host.BindScope(cx)
+		sess := newPluginWindowSession(cx, host, pl, pluginWindowKey(pl.Manifest.ID), pl.Manifest.UI.Windows[0], core.Item{})
+		return renderPluginWindow(cx, host, pl, sess)
+	}, nsgotest.Size(1040, 700))
+
+	initialWebID := app.FindMounted("id:plugin-window-webview").ID
+	initialSheetID := app.FindMounted("id:plugin-window-sheet").ID
+	initialSidebarID := app.FindMounted("id:plugin-window-sidebar").ID
+
+	host.UpdatePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen })
+	app.Settle()
+
+	if got := app.FindMounted("id:plugin-window-webview").ID; got != initialWebID {
+		t.Fatalf("plugin-window-webview remounted on SidebarOpen toggle: got node %d, want %d", got, initialWebID)
+	}
+	if got := app.FindMounted("id:plugin-window-sheet").ID; got != initialSheetID {
+		t.Fatalf("plugin-window-sheet remounted on SidebarOpen toggle: got node %d, want %d", got, initialSheetID)
+	}
+	if got := app.FindMounted("id:plugin-window-sidebar").ID; got != initialSidebarID {
+		t.Fatalf("plugin-window-sidebar remounted on SidebarOpen toggle: got node %d, want %d", got, initialSidebarID)
+	}
+
+	host.UpdatePrefs(func(p *Prefs) {
+		p.InspectorOpen = !p.InspectorOpen
+		p.SidebarWidth = 280
+		p.RowHeight = 260
+	})
+	app.Settle()
+
+	if got := app.FindMounted("id:plugin-window-webview").ID; got != initialWebID {
+		t.Fatalf("plugin-window-webview remounted on unrelated prefs update: got node %d, want %d", got, initialWebID)
+	}
+
+	host.UpdatePrefs(func(p *Prefs) {
+		p.ShellLayout = ShellLayoutInset
+		p.ExperimentalInsetUI = true
+	})
+	app.Settle()
+
+	if got := app.FindMounted("id:plugin-window-webview").ID; got != initialWebID {
+		t.Fatalf("plugin-window-webview remounted when switching plain to inset: got node %d, want %d", got, initialWebID)
+	}
+}
+
+func TestPluginWindowDownloadTargetsActiveFolder(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	if _, err := mgr.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	folderA, err := svc.CreateFolder("Folder A", "")
+	if err != nil {
+		t.Fatalf("CreateFolder A: %v", err)
+	}
+	folderB, err := svc.CreateFolder("Folder B", "")
+	if err != nil {
+		t.Fatalf("CreateFolder B: %v", err)
+	}
+	pDir := filepath.Join(dataDir, "plugins", "test.remote")
+	if err := os.MkdirAll(pDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifestJSON := `{
+		"id": "test.remote",
+		"name": "Remote Collector",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"windows": [{ "id": "browse", "title": "Browse", "url": "https://example.com/board", "interceptDownloads": true }]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatalf("WriteFile plugin.json: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	host.pluginHost.SetEnabled("test.remote", true)
+	pl, ok := host.pluginHost.Get("test.remote")
+	if !ok {
+		t.Fatal("expected plugin test.remote to load")
+	}
+
+	ws := host.ensureMainWorkspace()
+	var sess *pluginWindowSession
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		host.BindScope(cx)
+		ws.Bind(cx)
+		sess = newPluginWindowSession(cx, host, pl, pluginWindowKey(pl.Manifest.ID), pl.Manifest.UI.Windows[0], core.Item{})
+		return nsgocore.View{}
+	}, nsgotest.Size(800, 600))
+
+	tabID := sess.activeTabID.Get()
+	waitForItems := func(want int) []core.Item {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Settle()
+			items, err := svc.GetItems("", "newest")
+			if err == nil && len(items) >= want {
+				return items
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		items, _ := svc.GetItems("", "newest")
+		t.Fatalf("GetItems count = %d, want %d", len(items), want)
+		return nil
+	}
+
+	imgDir := t.TempDir()
+	pRoot := writeTestPNG(t, imgDir, "root-dl.png", 24, 24, color.RGBA{200, 80, 60, 255})
+	pFolderA := writeTestPNG(t, imgDir, "folder-a-dl.png", 24, 24, color.RGBA{60, 180, 90, 255})
+	pTrash := writeTestPNG(t, imgDir, "trash-view-dl.png", 24, 24, color.RGBA{90, 120, 220, 255})
+
+	app.Post(func() {
+		ws.Navigate(NavAll, "")
+		handlePluginWindowDownload(host, sess, tabID, nsgocore.WebDownload{
+			State: nsgocore.WebDownloadFinished,
+			Path:  pRoot,
+		})
+	})
+	items := waitForItems(1)
+	if len(items[0].Folders) != 0 {
+		t.Fatalf("root download folders = %v, want empty", items[0].Folders)
+	}
+
+	app.Post(func() {
+		ws.Navigate(NavFolder, folderA.ID)
+		handlePluginWindowDownload(host, sess, tabID, nsgocore.WebDownload{
+			State: nsgocore.WebDownloadFinished,
+			Path:  pFolderA,
+		})
+	})
+	items = waitForItems(2)
+	var itemA *core.Item
+	for i := range items {
+		if items[i].Name == "folder-a-dl" {
+			itemA = &items[i]
+			break
+		}
+	}
+	if itemA == nil || !slices.Contains(itemA.Folders, folderA.ID) {
+		t.Fatalf("folder download item = %+v, want folders containing %s", itemA, folderA.ID)
+	}
+
+	app.Post(func() {
+		ws.Navigate(NavFolder, folderB.ID)
+		handlePluginWindowDownload(host, sess, tabID, nsgocore.WebDownload{
+			State: nsgocore.WebDownloadFinished,
+			Path:  pFolderA,
+		})
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Settle()
+		full, err := svc.GetItem(itemA.ID)
+		if err == nil && full != nil && slices.Contains(full.Folders, folderB.ID) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	fullA, err := svc.GetItem(itemA.ID)
+	if err != nil || fullA == nil || !slices.Contains(fullA.Folders, folderA.ID) || !slices.Contains(fullA.Folders, folderB.ID) {
+		t.Fatalf("duplicate download item folders = %+v, want both %s and %s", fullA, folderA.ID, folderB.ID)
+	}
+
+	app.Post(func() {
+		ws.Navigate(NavTrash, "")
+		handlePluginWindowDownload(host, sess, tabID, nsgocore.WebDownload{
+			State: nsgocore.WebDownloadFinished,
+			Path:  pTrash,
+		})
+	})
+	items = waitForItems(3)
+	var itemTrash *core.Item
+	for i := range items {
+		if items[i].Name == "trash-view-dl" {
+			itemTrash = &items[i]
+			break
+		}
+	}
+	if itemTrash == nil || len(itemTrash.Folders) != 0 {
+		t.Fatalf("download while viewing trash = %+v, want saved to root with no folders", itemTrash)
+	}
 }

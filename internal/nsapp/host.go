@@ -23,21 +23,21 @@ import (
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/mobile"
 	"bowerbird/pkg/thumb"
+	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
+	sharedtheme "github.com/owocc/bowerbird/shared/theme"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// HostAssets holds embedded icons passed from cmd/bowerbird.
 type HostAssets struct {
 	TrayIcon []byte
 	AppIcon  []byte
 }
 
-// Host implements core.Host on top of NSGo desktop APIs and manages shared
-// reactive state across all open Bowerbird desktop windows.
 type Host struct {
 	app         *nsgocore.Scope
 	mgr         *core.LibraryManager
@@ -61,13 +61,16 @@ type Host struct {
 	quitting     atomic.Bool
 	nextExtraSeq atomic.Int64
 
-	mu             sync.RWMutex
-	mainWin        *desktop.Window
-	mainWS         *Workspace
-	keyedWins      map[string]*desktop.Window
-	winScopes      map[string]*nsgocore.Scope
-	tray           *desktop.Tray
-	hotkeys        []*desktop.HotKey
+	mu               sync.RWMutex
+	mainWin          *desktop.Window
+	mainWS           *Workspace
+	workspaces       map[string]*Workspace
+	activeWSKey      string
+	keyedWins        map[string]*desktop.Window
+	winScopes        map[string]*nsgocore.Scope
+	pluginWins       map[string]*pluginWindowSession
+	tray             *desktop.Tray
+	hotkeys          []*desktop.HotKey
 	listeners        map[uint64]func(name string, payload any)
 	nextListenerID   uint64
 	liteTimer        *time.Timer
@@ -78,7 +81,6 @@ type Host struct {
 	pluginSVGCache   map[string]*nsgocore.SVG
 }
 
-// NewHost builds the production desktop core.Host attached to the NSGo app scope.
 func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, assets HostAssets) *Host {
 	userDataDir := core.UserDataDir()
 	h := newHostBase(mgr, svc, userDataDir, assets, false)
@@ -106,17 +108,14 @@ func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, a
 	return h
 }
 
-// isMobileRuntime reports whether the process is running on Android or iOS.
 func isMobileRuntime() bool {
 	return runtime.GOOS == "android" || runtime.GOOS == "ios"
 }
 
-// IsMobile reports whether the host is running on a mobile platform.
 func (h *Host) IsMobile() bool {
 	return isMobileRuntime() || (h != nil && h.peerEnv.HasHost)
 }
 
-// PeerEnv returns the platform capabilities (discovery, scanner, secure store, share intake).
 func (h *Host) PeerEnv() connect.Env {
 	if h == nil {
 		return connect.Env{}
@@ -124,7 +123,6 @@ func (h *Host) PeerEnv() connect.Env {
 	return h.peerEnv
 }
 
-// PeerStore returns the persisted multi-peer connection store.
 func (h *Host) PeerStore() *connect.PeerStore {
 	if h == nil {
 		return nil
@@ -132,8 +130,6 @@ func (h *Host) PeerStore() *connect.PeerStore {
 	return h.peerStore
 }
 
-// NewTestHost creates a Host suitable for headless nsgotest suites without an OS
-// desktop window loop (uses synchronous workspace loading for determinism).
 func NewTestHost(svc *core.Service, userDataDir string) *Host {
 	var mgr *core.LibraryManager
 	if svc != nil {
@@ -157,8 +153,6 @@ func NewTestHost(svc *core.Service, userDataDir string) *Host {
 	return h
 }
 
-// PluginVersion returns the reactive plugin state version so views (Inspector,
-// Preview, Settings) re-render immediately when plugins are enabled or disabled.
 func (h *Host) PluginVersion() int {
 	if h == nil || h.pluginVer == nil {
 		return 0
@@ -166,7 +160,6 @@ func (h *Host) PluginVersion() int {
 	return h.pluginVer.Get()
 }
 
-// BumpPluginVersion invalidates reactive plugin views on the engine goroutine.
 func (h *Host) BumpPluginVersion() {
 	if h == nil {
 		return
@@ -178,8 +171,6 @@ func (h *Host) BumpPluginVersion() {
 	})
 }
 
-// SyncPlugins reconciles pluginHost with core.PluginManager's installed.json,
-// closes open windows for any newly disabled plugins, and bumps pluginVer.
 func (h *Host) SyncPlugins() {
 	if h == nil || h.pluginHost == nil {
 		return
@@ -209,8 +200,8 @@ func (h *Host) closeDisabledPluginWindows() {
 		if !ok {
 			continue
 		}
-		pluginID, _, hasSep := strings.Cut(rest, ":")
-		if !hasSep || pluginID == "" {
+		pluginID, _, _ := strings.Cut(rest, ":")
+		if pluginID == "" {
 			continue
 		}
 		if h.pluginHost.IsEnabled(pluginID) {
@@ -221,6 +212,7 @@ func (h *Host) closeDisabledPluginWindows() {
 		}
 		delete(h.keyedWins, k)
 		delete(h.winScopes, k)
+		delete(h.pluginWins, pluginID)
 	}
 	h.mu.Unlock()
 	if len(toClose) == 0 {
@@ -235,14 +227,10 @@ func (h *Host) closeDisabledPluginWindows() {
 	})
 }
 
-// NativeFeature reports whether the native preview or feature plugin with id
-// is enabled. When no plugin host is attached it defaults to enabled.
 func (h *Host) NativeFeature(id string) bool {
 	return h == nil || h.pluginHost == nil || h.pluginHost.IsEnabled(id)
 }
 
-// MatchPreviewWebView returns the highest-priority enabled WebView preview
-// plugin matching item, or nil when native rendering should handle it.
 func (h *Host) MatchPreviewWebView(item core.Item) *plugin.Plugin {
 	if h == nil || h.pluginHost == nil {
 		return nil
@@ -258,8 +246,6 @@ func (h *Host) MatchPreviewWebView(item core.Item) *plugin.Plugin {
 	return pl
 }
 
-// ResolveFileIcon resolves the FileIconStyle for a file extension and media kind,
-// checking enabled plugin formatIcons overrides before falling back to defaults.
 func (h *Host) ResolveFileIcon(ext, mediaKind string) thumb.FileIconStyle {
 	style := thumb.DefaultFileIconStyle(ext, mediaKind)
 	if h == nil || h.pluginHost == nil {
@@ -338,14 +324,14 @@ func newHostBase(mgr *core.LibraryManager, svc *core.Service, userDataDir string
 		themes:      LoadThemeCatalog(userDataDir),
 		peerStore:   pStore,
 		prefsCache:  prefs,
+		workspaces:  make(map[string]*Workspace),
 		keyedWins:   make(map[string]*desktop.Window),
 		winScopes:   make(map[string]*nsgocore.Scope),
+		pluginWins:  make(map[string]*pluginWindowSession),
 		listeners:   make(map[uint64]func(name string, payload any)),
 	}
 }
 
-// Post dispatches fn onto the NSGo engine goroutine, or runs it inline in
-// synchronous test mode / when already on the engine goroutine.
 func (h *Host) Post(fn func()) {
 	if fn == nil {
 		return
@@ -357,7 +343,6 @@ func (h *Host) Post(fn func()) {
 	h.app.Post(fn)
 }
 
-// BindScope initializes shared reactive signals on cx if not already bound.
 func (h *Host) BindScope(cx *nsgocore.Scope) {
 	if cx == nil || h.prefs != nil {
 		return
@@ -384,15 +369,11 @@ func (h *Host) resolveInitialAppearance() nsgocore.Appearance {
 	return toNSGoAppearance(h.svc.GetTheme())
 }
 
-// Start configures application lifetime, menus, tray, URL/file handlers,
-// global hotkeys and opens the initial main window.
 func (h *Host) Start() {
 	if h.app == nil {
 		return
 	}
 	if isMobileRuntime() {
-		// On mobile, the PeerServer defaults to off unless explicitly enabled
-		// by the user, and UI renders directly into the single mobile surface.
 		h.Subscribe(func(name string, _ any) {
 			if name == core.LanguageChangedEvent && h.langVer != nil {
 				h.langVer.Set(h.langVer.Get() + 1)
@@ -449,7 +430,6 @@ func (h *Host) Start() {
 	h.OpenMainWindow()
 }
 
-// Translator returns an i18n bundle configured for the persisted language.
 func (h *Host) Translator() *i18n.Bundle {
 	lang := "system"
 	if h.svc != nil {
@@ -460,7 +440,6 @@ func (h *Host) Translator() *i18n.Bundle {
 	return i18n.New(lang)
 }
 
-// PrefsSnapshot returns the current appearance/layout preferences.
 func (h *Host) PrefsSnapshot() Prefs {
 	if h.prefs != nil && h.onEngineGoroutine() {
 		return h.prefs.Get()
@@ -470,14 +449,29 @@ func (h *Host) PrefsSnapshot() Prefs {
 	return h.prefsCache
 }
 
+func (h *Host) UIStyle() appui.UIStyle {
+	if h != nil && h.PrefsSnapshot().UIStyleMode == UIStyleNative {
+		return appui.UIStyleNative
+	}
+	return appui.UIStyleDefault
+}
+
+func (h *Host) MotionMode() appui.MotionMode {
+	if h == nil {
+		return appui.MotionDefault
+	}
+	return appui.MotionMode(h.PrefsSnapshot().MotionMode)
+}
+
 const prefsSaveDebounce = 250 * time.Millisecond
 
 func themePrefsChanged(a, b Prefs) bool {
 	return a.LightTheme != b.LightTheme ||
 		a.DarkTheme != b.DarkTheme ||
 		a.SystemAccent != b.SystemAccent ||
-		a.LiquidGlass != b.LiquidGlass ||
-		a.ExperimentalInsetUI != b.ExperimentalInsetUI
+		a.UIStyleMode != b.UIStyleMode ||
+		a.ExperimentalInsetUI != b.ExperimentalInsetUI ||
+		a.ShellLayout != b.ShellLayout
 }
 
 func (h *Host) schedulePrefsSave() {
@@ -514,8 +508,6 @@ func (h *Host) flushPrefsSave() {
 	}
 }
 
-// UpdatePrefs atomically updates Prefs, saves native-ui.json, and bumps
-// theme version when visual tokens change.
 func (h *Host) UpdatePrefs(fn func(*Prefs)) {
 	apply := func() {
 		prev := h.prefsCache
@@ -553,7 +545,7 @@ func (h *Host) UpdatePrefs(fn func(*Prefs)) {
 }
 
 func windowSupportsMaterial(key string) bool {
-	return key == "main" || strings.HasPrefix(key, "main-")
+	return key == "main" || strings.HasPrefix(key, "main-") || key == "settings" || strings.HasPrefix(key, "plugin:")
 }
 
 func (h *Host) windowMaterialFor(key string) desktop.WindowMaterial {
@@ -585,7 +577,6 @@ func (h *Host) syncWindowMaterials() {
 	}
 }
 
-// ApplyThemeToScope applies the active theme and appearance signals to cx.
 func (h *Host) ApplyThemeToScope(cx *nsgocore.Scope) {
 	if cx == nil {
 		return
@@ -599,7 +590,77 @@ func (h *Host) ApplyThemeToScope(cx *nsgocore.Scope) {
 	cx.SetAppearance(h.appearance.Get())
 }
 
-// Subscribe registers an event listener invoked on the NSGo engine goroutine.
+func (h *Host) ThemesDir() string {
+	if h == nil || h.svc == nil {
+		return ""
+	}
+	dir := strings.TrimSpace(h.svc.GetUserDataDir())
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "themes")
+}
+
+func (h *Host) ReloadThemes() {
+	if h == nil {
+		return
+	}
+	userDataDir := ""
+	if h.svc != nil {
+		userDataDir = h.svc.GetUserDataDir()
+	}
+	h.themes = LoadThemeCatalog(userDataDir)
+	if h.themeVer != nil {
+		h.themeVer.Set(h.themeVer.Get() + 1)
+	}
+}
+
+func (h *Host) OpenThemesFolder() error {
+	if h == nil || h.svc == nil {
+		return fmt.Errorf("service unavailable")
+	}
+	dir := h.ThemesDir()
+	if dir == "" {
+		return fmt.Errorf("themes directory unavailable")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return h.svc.OpenFolder(dir)
+}
+
+func (h *Host) SaveTheme(t *sharedtheme.Theme) error {
+	if h == nil {
+		return fmt.Errorf("host unavailable")
+	}
+	if err := sharedtheme.Save(h.ThemesDir(), t); err != nil {
+		return err
+	}
+	h.ReloadThemes()
+	return nil
+}
+
+func (h *Host) DuplicateTheme(source *sharedtheme.Theme) (*sharedtheme.Theme, error) {
+	if h == nil {
+		return nil, fmt.Errorf("host unavailable")
+	}
+	if source == nil {
+		return nil, fmt.Errorf("source theme is nil")
+	}
+	var existing map[string]*sharedtheme.Theme
+	if h.themes != nil {
+		existing = h.themes.ByID
+	}
+	cp := source.Clone()
+	cp.ID = sharedtheme.NextCopyID(source.ID, existing)
+	cp.Builtin = false
+	if err := sharedtheme.Save(h.ThemesDir(), cp); err != nil {
+		return nil, err
+	}
+	h.ReloadThemes()
+	return cp, nil
+}
+
 func (h *Host) Subscribe(fn func(name string, payload any)) func() {
 	h.mu.Lock()
 	h.nextListenerID++
@@ -613,7 +674,6 @@ func (h *Host) Subscribe(fn func(name string, payload any)) func() {
 	}
 }
 
-// Emit implements core.Host.
 func (h *Host) Emit(name string, payload any) {
 	dispatch := func() {
 		h.mu.RLock()
@@ -633,7 +693,6 @@ func (h *Host) Emit(name string, payload any) {
 	dispatch()
 }
 
-// OpenWindow implements core.Host.
 func (h *Host) OpenWindow(spec core.WindowSpec) error {
 	if h.IsMobile() {
 		switch spec.Name {
@@ -666,10 +725,10 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 			height = 640
 		}
 		opts := desktop.WindowOptions{
-			Key:    spec.Name,
-			Title:  spec.Title,
-			Width:  nsgocore.Points(width),
-			Height: nsgocore.Points(height),
+			Key:      spec.Name,
+			Title:    spec.Title,
+			Width:    nsgocore.Points(width),
+			Height:   nsgocore.Points(height),
 			Material: mat,
 			Constraints: desktop.WindowConstraints{
 				MinWidth:  nsgocore.Points(spec.MinWidth),
@@ -722,7 +781,6 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 	return openErr
 }
 
-// FocusWindow implements core.Host.
 func (h *Host) FocusWindow(name string) bool {
 	if h.app == nil {
 		return false
@@ -740,7 +798,6 @@ func (h *Host) FocusWindow(name string) bool {
 	return true
 }
 
-// CloseWindow implements core.Host.
 func (h *Host) CloseWindow(name string) {
 	if h.IsMobile() {
 		h.RunOnMain(func() {
@@ -764,7 +821,6 @@ func (h *Host) CloseWindow(name string) {
 	})
 }
 
-// OpenMainWindow implements core.Host.
 func (h *Host) OpenMainWindow() {
 	if h.app == nil || isMobileRuntime() {
 		return
@@ -782,11 +838,13 @@ func (h *Host) OpenMainWindow() {
 		ws := h.ensureMainWorkspace()
 		mat := h.windowMaterialFor("main")
 		win := desktop.OpenWindow(h.app, desktop.WindowOptions{
-			Key:      "main",
-			Title:    "Bowerbird",
-			Width:    1280,
-			Height:   800,
-			Material: mat,
+			Key:            "main",
+			Title:          "Bowerbird",
+			Width:          1280,
+			Height:         800,
+			Material:       mat,
+			TitleBar:       desktop.TitleBarHidden,
+			TitleBarHeight: ui.HeaderHeight,
 			Constraints: desktop.WindowConstraints{
 				MinWidth:  900,
 				MinHeight: 600,
@@ -818,12 +876,10 @@ func (h *Host) OpenMainWindow() {
 	})
 }
 
-// FocusMainWindow implements core.Host.
 func (h *Host) FocusMainWindow() {
 	h.OpenMainWindow()
 }
 
-// ToggleMainWindow implements core.Host.
 func (h *Host) ToggleMainWindow() {
 	if h.app == nil {
 		return
@@ -847,7 +903,6 @@ func (h *Host) ToggleMainWindow() {
 	})
 }
 
-// CloseMainWindow implements core.Host.
 func (h *Host) CloseMainWindow() {
 	if h.app == nil {
 		return
@@ -865,7 +920,6 @@ func (h *Host) CloseMainWindow() {
 	})
 }
 
-// OpenNewMainWindow implements core.Host.
 func (h *Host) OpenNewMainWindow(libraryPath string) {
 	if h.app == nil {
 		return
@@ -882,14 +936,20 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 		targetSvc = h.svc
 	}
 	ws := NewWorkspace(h, targetSvc)
+	h.mu.Lock()
+	h.workspaces[winKey] = ws
+	h.activeWSKey = winKey
+	h.mu.Unlock()
 	h.RunOnMain(func() {
 		mat := h.windowMaterialFor(winKey)
 		win := desktop.OpenWindow(h.app, desktop.WindowOptions{
-			Key:      winKey,
-			Title:    "Bowerbird",
-			Width:    1280,
-			Height:   800,
-			Material: mat,
+			Key:            winKey,
+			Title:          "Bowerbird",
+			Width:          1280,
+			Height:         800,
+			Material:       mat,
+			TitleBar:       desktop.TitleBarHidden,
+			TitleBarHeight: ui.HeaderHeight,
 			Constraints: desktop.WindowConstraints{
 				MinWidth:  900,
 				MinHeight: 600,
@@ -903,6 +963,10 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 				h.mu.Lock()
 				delete(h.keyedWins, winKey)
 				delete(h.winScopes, winKey)
+				delete(h.workspaces, winKey)
+				if h.activeWSKey == winKey {
+					h.activeWSKey = "main"
+				}
 				h.mu.Unlock()
 				if targetSvc != nil && targetSvc != h.svc {
 					targetSvc.ReleaseWindow()
@@ -912,9 +976,6 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 	})
 }
 
-// OpenDirectory implements core.Host. To prevent engine-goroutine deadlocks, it
-// returns an explicit error if invoked synchronously on the engine goroutine
-// (UI actions call cx.PickDirectories directly).
 func (h *Host) OpenDirectory(title string) (string, error) {
 	if h.app == nil {
 		return "", fmt.Errorf("nsapp host has no running NSGo app")
@@ -948,7 +1009,6 @@ func (h *Host) OpenDirectory(title string) (string, error) {
 	return res.path, res.err
 }
 
-// ShowAbout implements core.Host.
 func (h *Host) ShowAbout() {
 	_ = h.OpenWindow(core.WindowSpec{
 		Name:      "about",
@@ -962,7 +1022,6 @@ func (h *Host) ShowAbout() {
 	})
 }
 
-// Quit implements core.Host.
 func (h *Host) Quit() {
 	h.quitting.Store(true)
 	h.flushPrefsSave()
@@ -973,7 +1032,6 @@ func (h *Host) Quit() {
 	}
 }
 
-// RunOnMain implements core.Host.
 func (h *Host) RunOnMain(fn func()) {
 	if fn == nil {
 		return
@@ -990,10 +1048,8 @@ func (h *Host) RunOnMain(fn func()) {
 	<-done
 }
 
-// NativeWindowHandle implements core.Host.
 func (h *Host) NativeWindowHandle() uintptr { return 0 }
 
-// WriteFilesToClipboard implements core.Host.
 func (h *Host) WriteFilesToClipboard(paths []string) error {
 	if len(paths) == 0 {
 		return fmt.Errorf("no files to copy")
@@ -1029,7 +1085,6 @@ func (h *Host) WriteFilesToClipboard(paths []string) error {
 	return h.WriteTextToClipboard(strings.Join(paths, "\n"))
 }
 
-// WriteTextToClipboard implements core.Host.
 func (h *Host) WriteTextToClipboard(text string) error {
 	scope := h.pickScope()
 	if scope == nil {
@@ -1041,7 +1096,6 @@ func (h *Host) WriteTextToClipboard(text string) error {
 	return nil
 }
 
-// ApplyTheme implements core.Host.
 func (h *Host) ApplyTheme(theme string) {
 	appMode := toNSGoAppearance(theme)
 	apply := func() {
@@ -1059,7 +1113,6 @@ func (h *Host) ApplyTheme(theme string) {
 	apply()
 }
 
-// ApplyVibrancy implements core.Host.
 func (h *Host) ApplyVibrancy(enabled bool) {
 	apply := func() {
 		if h.vibrancy != nil {
@@ -1077,7 +1130,6 @@ func (h *Host) ApplyVibrancy(enabled bool) {
 	apply()
 }
 
-// EnterLightweightMode implements core.Host.
 func (h *Host) EnterLightweightMode() {
 	if h.app == nil {
 		return
@@ -1110,7 +1162,6 @@ func (h *Host) EnterLightweightMode() {
 	})
 }
 
-// CancelLightweightIdle implements core.Host.
 func (h *Host) CancelLightweightIdle() {
 	h.mu.Lock()
 	if h.liteTimer != nil {
@@ -1153,6 +1204,13 @@ func (h *Host) ensureMainWorkspace() *Workspace {
 	defer h.mu.Unlock()
 	if h.mainWS == nil {
 		h.mainWS = NewWorkspace(h, h.svc)
+	}
+	if h.workspaces == nil {
+		h.workspaces = make(map[string]*Workspace)
+	}
+	h.workspaces["main"] = h.mainWS
+	if h.activeWSKey == "" {
+		h.activeWSKey = "main"
 	}
 	return h.mainWS
 }

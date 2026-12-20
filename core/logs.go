@@ -18,7 +18,7 @@ import (
 const (
 	logsWindowName   = "logs"
 	appLogFileName   = "app.log"
-	appLogMaxBytes   = 4 << 20 // 4 MiB cap before truncating on startup
+	appLogMaxBytes   = 4 << 20
 	maxBufferedLogs  = 1000
 	maxLogTextBytes  = 4 << 10
 	maxLogLabelBytes = 64
@@ -26,12 +26,11 @@ const (
 	LogsClearedEvent = "app-logs-cleared"
 )
 
-// LogEntry represents a single structured diagnostic log event.
 type LogEntry struct {
 	ID         int64  `json:"id"`
 	Timestamp  string `json:"timestamp"`
-	Level      string `json:"level"`    // "info" | "warn" | "error" | "perf"
-	Category   string `json:"category"` // "core" | "perf" | "ui" | "drag" | "asset" | "menu" | "plugin"
+	Level      string `json:"level"`
+	Category   string `json:"category"`
 	Message    string `json:"message"`
 	Detail     string `json:"detail,omitempty"`
 	DurationMs int64  `json:"durationMs,omitempty"`
@@ -47,8 +46,6 @@ var (
 	logHost   Host
 )
 
-// SetLogHost wires the desktop shell so new logs can be broadcast live to the
-// Logs window.
 func SetLogHost(host Host) {
 	logHostMu.Lock()
 	logHost = host
@@ -64,7 +61,6 @@ func emitLogEvent(name string, payload any) {
 	}
 }
 
-// AppLogFilePath returns the absolute path of the persistent app.log file.
 func AppLogFilePath() string {
 	return filepath.Join(UserDataDir(), appLogFileName)
 }
@@ -73,7 +69,6 @@ func appLogFileLocked() string {
 	return filepath.Join(UserDataDir(), appLogFileName)
 }
 
-// StartAppLogSession writes a startup delimiter to app.log and records an initial info entry.
 func StartAppLogSession(context string) string {
 	path := AppLogFilePath()
 	writeAppLogRaw("")
@@ -108,8 +103,6 @@ func writeAppLogLineLocked(line string) {
 	_, _ = f.WriteString(line + "\n")
 }
 
-// boundedLogText owns its storage so trimming or truncating a large input cannot
-// leave the original allocation retained by a short log field.
 func boundedLogText(value string, limit int) string {
 	value = strings.TrimSpace(value)
 	if len(value) > limit {
@@ -122,8 +115,6 @@ func boundedLogText(value string, limit int) string {
 	return strings.Clone(value)
 }
 
-// RecordLog records a structured log entry in memory, writes it to app.log,
-// prints to standard logger, and emits a Wails event for live inspection.
 func RecordLog(level, category, message, detail string, durationMs int64) LogEntry {
 	lvl := strings.ToLower(boundedLogText(level, maxLogLabelBytes))
 	if lvl == "" {
@@ -164,7 +155,6 @@ func RecordLog(level, category, message, detail string, durationMs int64) LogEnt
 
 	logMu.Lock()
 	if len(logEntries) >= maxBufferedLogs {
-		// Drop oldest 20% to avoid shifting on every append
 		dropCount := maxBufferedLogs / 5
 		if dropCount < 1 {
 			dropCount = 1
@@ -182,7 +172,6 @@ func RecordLog(level, category, message, detail string, durationMs int64) LogEnt
 	return entry
 }
 
-// GetLogs returns a snapshot of buffered log entries in chronological order.
 func GetLogsSnapshot() []LogEntry {
 	logMu.RLock()
 	defer logMu.RUnlock()
@@ -191,7 +180,6 @@ func GetLogsSnapshot() []LogEntry {
 	return out
 }
 
-// ClearLogsBuffer clears in-memory logs and truncates app.log on disk.
 func ClearLogsBuffer() {
 	logMu.Lock()
 	clear(logEntries[:cap(logEntries)])
@@ -203,34 +191,25 @@ func ClearLogsBuffer() {
 	emitLogEvent(LogsClearedEvent, "")
 }
 
-// -----------------------------------------------------------------------------
-// Service RPC methods for Logs Window
-// -----------------------------------------------------------------------------
-
-// GetLogs returns all buffered diagnostic log entries.
 func (s *Service) GetLogs() []LogEntry {
 	return GetLogsSnapshot()
 }
 
-// ClearLogs clears both the in-memory log buffer and the on-disk log file.
 func (s *Service) ClearLogs() error {
 	ClearLogsBuffer()
 	RecordLog("info", "core", "Logs cleared by user", "", 0)
 	return nil
 }
 
-// GetLogFilePath returns the absolute path of the on-disk app.log file.
 func (s *Service) GetLogFilePath() string {
 	return AppLogFilePath()
 }
 
-// AppendFrontendLog records a log or performance metric emitted by the frontend UI.
 func (s *Service) AppendFrontendLog(level string, category string, message string, detail string, durationMs int64) error {
 	RecordLog(level, category, message, detail, durationMs)
 	return nil
 }
 
-// RevealLogFile reveals the persistent app.log file in Finder / Explorer.
 func (s *Service) RevealLogFile() error {
 	path := AppLogFilePath()
 	if _, err := os.Stat(path); err != nil {
@@ -246,8 +225,6 @@ func (s *Service) RevealLogFile() error {
 	}
 }
 
-// OpenLogsWindow opens the diagnostic Logs UI in its own window. Only a single
-// instance is created; later calls simply reveal and focus the existing one.
 func (s *Service) OpenLogsWindow() error {
 	host := s.getHost()
 	if host == nil {

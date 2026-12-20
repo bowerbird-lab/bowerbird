@@ -14,8 +14,6 @@ import (
 
 var hsjEntryMagic = []byte("8E9E23DF")
 
-// ReadHSJ reads a Huashijie (.hsj) archive and decodes its primary preview image
-// along with pixel dimensions.
 func ReadHSJ(path string) (image.Image, int, int, error) {
 	zr, err := zip.OpenReader(path)
 	if err != nil {
@@ -43,7 +41,6 @@ func ReadHSJ(path string) (image.Image, int, int, error) {
 	}
 	defer rc.Close()
 
-	// Cap read at 64 MiB to guard against malformed archives while covering large canvases.
 	const maxEntryBytes = 64 << 20
 	data, err := io.ReadAll(io.LimitReader(rc, maxEntryBytes))
 	if err != nil {
@@ -52,8 +49,6 @@ func ReadHSJ(path string) (image.Image, int, int, error) {
 	return DecodeHSJEntry(data)
 }
 
-// DecodeHSJEntry extracts and decodes the embedded JPEG/PNG preview from a
-// single .hsj entry payload.
 func DecodeHSJEntry(data []byte) (image.Image, int, int, error) {
 	payload := data
 	if len(data) >= 36 && bytes.Equal(data[:8], hsjEntryMagic) {
@@ -69,8 +64,8 @@ func DecodeHSJEntry(data []byte) (image.Image, int, int, error) {
 	}
 
 	for _, sig := range [][]byte{
-		{0xff, 0xd8, 0xff},                   // JPEG
-		{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a}, // PNG
+		{0xff, 0xd8, 0xff},
+		{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a},
 	} {
 		if idx := bytes.Index(payload, sig); idx >= 0 {
 			img, _, err := image.Decode(bytes.NewReader(payload[idx:]))

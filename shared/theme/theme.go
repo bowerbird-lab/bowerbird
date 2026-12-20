@@ -1,5 +1,3 @@
-// Package theme loads and validates Bowerbird JSON colour themes for both
-// desktop and mobile NSGo clients.
 package theme
 
 import (
@@ -17,7 +15,6 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// Appearance is the light or dark mode a theme describes.
 type Appearance string
 
 const (
@@ -25,8 +22,6 @@ const (
 	Dark  Appearance = "dark"
 )
 
-// BuiltinIDs are reserved for the embedded defaults. User files with these IDs
-// are ignored so the shipped palette can never be replaced or damaged.
 var BuiltinIDs = map[string]bool{
 	"default-light": true,
 	"default-dark":  true,
@@ -34,23 +29,20 @@ var BuiltinIDs = map[string]bool{
 	"midnight-dark": true,
 }
 
-// DefaultIDs are the embedded defaults for each appearance.
 const (
 	DefaultLight = "default-light"
 	DefaultDark  = "default-dark"
 )
 
-// DefaultButtonRadius is the default button corner radius when unset in mobile contexts.
-const DefaultButtonRadius float32 = 999
+const DefaultButtonRadius float32 = 8
 
-// Colors holds every colour token the app paints with. Values are CSS-like
-// #rgb, #rrggbb and #rrggbbaa strings.
 type Colors struct {
 	Window     string `json:"window"`
 	Background string `json:"background"`
 	Sidebar    string `json:"sidebar"`
 	Surface    string `json:"surface"`
 	SurfaceAlt string `json:"surfaceAlt"`
+	InputBg    string `json:"inputBg,omitempty"`
 	Text       string `json:"text"`
 	TextMuted  string `json:"textMuted"`
 	TextFaint  string `json:"textFaint"`
@@ -72,7 +64,6 @@ type Colors struct {
 	Success    string `json:"success"`
 }
 
-// Material holds the parameters of the system blur material and optional radius tokens.
 type Material struct {
 	SidebarOpacity float32  `json:"sidebarOpacity"`
 	HeaderTint     string   `json:"headerTint"`
@@ -82,7 +73,6 @@ type Material struct {
 	MenuRadius     float32  `json:"menuRadius,omitempty"`
 }
 
-// Theme is one colour variant, loaded from one JSON file.
 type Theme struct {
 	ID         string     `json:"-"`
 	Appearance Appearance `json:"-"`
@@ -91,8 +81,6 @@ type Theme struct {
 	Material   Material   `json:"material"`
 }
 
-// ButtonRadius returns the configured button corner radius, falling back to
-// DefaultButtonRadius (full-round) when unset.
 func (t *Theme) ButtonRadius() float32 {
 	if t != nil && t.Material.ButtonRadius != nil && *t.Material.ButtonRadius >= 0 {
 		return *t.Material.ButtonRadius
@@ -100,7 +88,6 @@ func (t *Theme) ButtonRadius() float32 {
 	return DefaultButtonRadius
 }
 
-// FormatButtonRadius formats r as a token string for core.Theme.Tokens.
 func FormatButtonRadius(r float32) string {
 	return strconv.FormatFloat(float64(r), 'f', -1, 32)
 }
@@ -108,12 +95,10 @@ func FormatButtonRadius(r float32) string {
 //go:embed presets/*.json
 var presets embed.FS
 
-// IDFor returns the file stem used as a theme's ID, without the .json suffix.
 func IDFor(path string) string {
 	return strings.TrimSuffix(filepath.Base(path), ".json")
 }
 
-// AppearanceFor derives the appearance from an ID's -light / -dark suffix.
 func AppearanceFor(id string) (Appearance, error) {
 	switch {
 	case strings.HasSuffix(id, "-light"):
@@ -125,7 +110,6 @@ func AppearanceFor(id string) (Appearance, error) {
 	}
 }
 
-// DefaultID returns the embedded default for appearance.
 func DefaultID(appearance Appearance) string {
 	if appearance == Dark {
 		return DefaultDark
@@ -133,8 +117,6 @@ func DefaultID(appearance Appearance) string {
 	return DefaultLight
 }
 
-// Default returns the embedded theme for appearance, used as a last-resort
-// palette when the theme index is empty.
 func Default(appearance Appearance) *Theme {
 	id := DefaultID(appearance)
 	raw, err := presets.ReadFile("presets/" + id + ".json")
@@ -149,7 +131,6 @@ func Default(appearance Appearance) *Theme {
 	return t
 }
 
-// Builtins returns the embedded default themes.
 func Builtins() ([]*Theme, error) {
 	entries, err := presets.ReadDir("presets")
 	if err != nil {
@@ -175,8 +156,6 @@ func Builtins() ([]*Theme, error) {
 	return out, nil
 }
 
-// Parse reads one theme file. The ID decides the appearance and must end with
-// -light or -dark.
 func Parse(id string, raw []byte) (*Theme, error) {
 	appearance, err := AppearanceFor(id)
 	if err != nil {
@@ -190,9 +169,6 @@ func Parse(id string, raw []byte) (*Theme, error) {
 	return &t, nil
 }
 
-// Load returns the built-in themes followed by the valid user themes in dir.
-// Missing colour tokens in a user theme fall back to the matching built-in
-// variant, and invalid files are skipped rather than taking the UI down.
 func Load(dir string) []*Theme {
 	builtins, err := Builtins()
 	if err != nil {
@@ -242,8 +218,6 @@ func Load(dir string) []*Theme {
 	return out
 }
 
-// Merge fills tokens missing from t with the values of base, so hand-written
-// themes only need the colours they want to change.
 func Merge(base, t *Theme) *Theme {
 	if base == nil || t == nil {
 		return t
@@ -254,6 +228,7 @@ func Merge(base, t *Theme) *Theme {
 	c.Sidebar = or(c.Sidebar, b.Sidebar)
 	c.Surface = or(c.Surface, b.Surface)
 	c.SurfaceAlt = or(c.SurfaceAlt, b.SurfaceAlt)
+	c.InputBg = or(c.InputBg, b.InputBg)
 	c.Text = or(c.Text, b.Text)
 	c.TextMuted = or(c.TextMuted, b.TextMuted)
 	c.TextFaint = or(c.TextFaint, b.TextFaint)
@@ -308,7 +283,6 @@ func sortThemes(themes []*Theme) {
 	})
 }
 
-// ParseColor parses a theme colour token, accepting #rgb, #rrggbb and #rrggbbaa.
 func ParseColor(s string) (core.Color, error) {
 	s = strings.TrimSpace(s)
 	switch {
@@ -323,7 +297,6 @@ func ParseColor(s string) (core.Color, error) {
 	return core.ParseColor(s)
 }
 
-// MustColor parses a theme colour token and falls back to 0 when invalid.
 func MustColor(s string) core.Color {
 	c, err := ParseColor(s)
 	if err != nil {
@@ -332,7 +305,6 @@ func MustColor(s string) core.Color {
 	return c
 }
 
-// FormatColor writes a colour as #rrggbb, or #rrggbbaa when translucent.
 func FormatColor(c core.Color) string {
 	r, g, b, a := c.Components()
 	if a >= 0.999 {
@@ -341,7 +313,6 @@ func FormatColor(c core.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x%02x", uint8(r*255+0.5), uint8(g*255+0.5), uint8(b*255+0.5), uint8(a*255+0.5))
 }
 
-// Validate reports the first colour token that cannot be parsed.
 func (t *Theme) Validate() error {
 	for name, value := range map[string]string{
 		"window": t.Colors.Window, "background": t.Colors.Background,
@@ -361,13 +332,92 @@ func (t *Theme) Validate() error {
 			return fmt.Errorf("theme %q: %s: %w", t.ID, name, err)
 		}
 	}
+	if t.Colors.InputBg != "" {
+		if _, err := ParseColor(t.Colors.InputBg); err != nil {
+			return fmt.Errorf("theme %q: inputBg: %w", t.ID, err)
+		}
+	}
 	if _, err := ParseColor(t.Material.HeaderTint); err != nil {
 		return fmt.Errorf("theme %q: headerTint: %w", t.ID, err)
 	}
 	return nil
 }
 
-// AccentText returns black or white, whichever reads best on accent.
+func (t *Theme) Clone() *Theme {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	if t.Material.ButtonRadius != nil {
+		r := *t.Material.ButtonRadius
+		cp.Material.ButtonRadius = &r
+	}
+	return &cp
+}
+
+func NextCopyID(baseID string, existing map[string]*Theme) string {
+	appearance, err := AppearanceFor(baseID)
+	if err != nil {
+		appearance = Light
+	}
+	suffix := "-" + string(appearance)
+	stem := strings.TrimSuffix(baseID, suffix)
+	if stem == "" {
+		stem = "theme"
+	}
+	for i := 1; ; i++ {
+		candidate := stem + "-copy" + suffix
+		if i > 1 {
+			candidate = fmt.Sprintf("%s-copy-%d%s", stem, i, suffix)
+		}
+		if BuiltinIDs[candidate] {
+			continue
+		}
+		if existing == nil || existing[candidate] == nil {
+			return candidate
+		}
+	}
+}
+
+func Save(dir string, t *Theme) error {
+	if t == nil {
+		return fmt.Errorf("theme is nil")
+	}
+	id := strings.TrimSpace(t.ID)
+	if id == "" {
+		return fmt.Errorf("theme ID is empty")
+	}
+	if BuiltinIDs[id] {
+		return fmt.Errorf("theme %q is built-in and read-only", id)
+	}
+	appearance, err := AppearanceFor(id)
+	if err != nil {
+		return err
+	}
+	t.ID = id
+	t.Appearance = appearance
+	if err := t.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(dir) == "" {
+		return fmt.Errorf("themes directory is empty")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(t, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	path := filepath.Join(dir, id+".json")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 func AccentText(accent core.Color) core.Color {
 	channel := func(v float64) float64 {
 		if v <= 0.03928 {
@@ -383,8 +433,6 @@ func AccentText(accent core.Color) core.Color {
 	return core.RGB(0xffffff)
 }
 
-// PaletteForTheme maps a Bowerbird Theme onto an NSGo core.Palette, keeping
-// all semantic roles available to both ui.* components and custom views.
 func PaletteForTheme(t *Theme, accent core.Color) core.Palette {
 	if t == nil {
 		t = Default(Light)
@@ -417,13 +465,18 @@ func PaletteForTheme(t *Theme, accent core.Color) core.Palette {
 		Focus:          accentColor.Faded(0.55),
 		Scrollbar:      MustColor(c.TextFaint),
 	}
+	inputBg := bg
+	if c.InputBg != "" {
+		inputBg = MustColor(c.InputBg)
+	}
 	p.Colors = map[string]core.Color{
 		"window":      MustColor(c.Window),
 		"sidebar":     MustColor(c.Sidebar),
 		"surfaceAlt":  MustColor(c.SurfaceAlt),
+		"inputBg":     inputBg,
 		"inset":       MustColor(c.SurfaceAlt),
 		"raised":      MustColor(c.Surface),
-		"field":       MustColor(c.SurfaceAlt),
+		"field":       inputBg,
 		"fieldBorder": MustColor(c.Border),
 		"line":        MustColor(c.Border),
 		"faint":       MustColor(c.TextFaint),
@@ -450,9 +503,6 @@ func PaletteForTheme(t *Theme, accent core.Color) core.Palette {
 	return p
 }
 
-// BuildCoreTheme maps light/dark Bowerbird themes onto an NSGo *core.Theme,
-// preserving DefaultTheme fallback tokens for any ui/shadcn roles not explicitly
-// overridden.
 func BuildCoreTheme(light, dark *Theme, accent core.Color) *core.Theme {
 	if light == nil {
 		light = Default(Light)
@@ -484,8 +534,6 @@ func BuildCoreTheme(light, dark *Theme, accent core.Color) *core.Theme {
 	return base
 }
 
-// RoleColor reads a Bowerbird named colour role from cx.Palette(), falling back
-// to Background if the role is absent.
 func RoleColor(cx *core.Scope, name string) core.Color {
 	p := cx.Palette()
 	if c, ok := p.Color(name); ok {

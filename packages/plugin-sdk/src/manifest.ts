@@ -20,12 +20,6 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string");
 }
 
-/**
- * Validates a `plugin.json` object against the native plugin schema.
- *
- * This function is safe to use in tests and tooling. The desktop host performs
- * the same validation in Go before a plugin is loaded.
- */
 export function validatePluginManifest(manifest: unknown): ManifestValidationResult {
   const errors: string[] = [];
   if (!manifest || typeof manifest !== "object") {
@@ -248,7 +242,6 @@ function normalizeList(values?: string[], lower = false): string[] {
     .filter(Boolean);
 }
 
-/** Applies runtime defaults without changing hook implementations. */
 export function normalizePluginManifest(manifest: PluginManifest): PluginManifest {
   const preview = manifest.preview;
   const normalized: PluginManifest = {
@@ -290,7 +283,6 @@ export function normalizePluginManifest(manifest: PluginManifest): PluginManifes
   return normalized;
 }
 
-/** Convenience helper for tooling that wants a normalized renderer id. */
 export function nativeRenderer(manifest: PluginManifest): NativeRenderer | undefined {
   return manifest.native ?? manifest.preview?.renderer;
 }

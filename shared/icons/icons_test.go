@@ -14,9 +14,9 @@ func TestAllEmbeddedSVGsParse(t *testing.T) {
 		t.Fatal("Names() returned no embedded SVG icons")
 	}
 
-	entries, err := fs.ReadDir(FS, "svg")
+	entries, err := fs.ReadDir(FS, "svg/outline")
 	if err != nil {
-		t.Fatalf("ReadDir(svg): %v", err)
+		t.Fatalf("ReadDir(svg/outline): %v", err)
 	}
 	var svgCount int
 	for _, entry := range entries {
@@ -94,13 +94,16 @@ func TestTypedAccessorsAndCaching(t *testing.T) {
 		{"panel-right", PanelRight},
 		{"pencil", Pencil},
 		{"plus", Plus},
+		{"puzzle-piece", PuzzlePiece},
 		{"refresh-cw", RefreshCw},
 		{"rotate-ccw", RotateCcw},
 		{"scan-qr-code", ScanQrCode},
 		{"search", Search},
 		{"settings", Settings},
 		{"share-2", Share2},
+		{"sidebar-left", SidebarLeft},
 		{"sidebar-outline", SidebarOutline},
+		{"sidebar-right", SidebarRight},
 		{"sliders-horizontal", SlidersHorizontal},
 		{"sparkles", Sparkles},
 		{"star", Star},
@@ -165,6 +168,44 @@ func TestLibraryIconAndChoices(t *testing.T) {
 	for alias, want := range aliases {
 		if LibraryIcon(alias)() != want() {
 			t.Errorf("LibraryIcon(%q) != expected icon", alias)
+		}
+	}
+}
+
+func TestAllEmbeddedSVGsUseCurrentColor(t *testing.T) {
+	tint := core.RGB(0xFF0000)
+	for _, name := range Names() {
+		raw, ok := Raw(name)
+		if !ok {
+			t.Fatalf("Raw(%q) failed", name)
+		}
+		src := string(raw)
+		if !strings.Contains(src, "currentColor") {
+			t.Errorf("%s.svg does not use currentColor", name)
+		}
+		if strings.Contains(src, `fill="#`) || strings.Contains(src, `stroke="#`) {
+			t.Errorf("%s.svg contains hardcoded hex color", name)
+		}
+		img, err := core.RasterizeSVG(Load(name), 24, 24, tint)
+		if err != nil {
+			t.Fatalf("RasterizeSVG(%q): %v", name, err)
+		}
+		tinted := false
+		for i := 0; i < len(img.Pix); i += 4 {
+			r, g, b, a := img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3]
+			if a == 0 {
+				continue
+			}
+			if r > 0 {
+				tinted = true
+			}
+			if g > 0 || b > 0 || (a > 16 && r == 0) {
+				t.Errorf("%s.svg rendered untinted pixel rgba(%d,%d,%d,%d)", name, r, g, b, a)
+				break
+			}
+		}
+		if !tinted {
+			t.Errorf("%s.svg rendered no tinted pixels", name)
 		}
 	}
 }

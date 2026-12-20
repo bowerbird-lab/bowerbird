@@ -36,11 +36,6 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Offline QR scanner built on Camera2 + ZXing core. Supports runtime CAMERA
- * permission handling with retry/settings fallback, torch toggle, and front/back
- * camera switching without requiring Google Play Services.
- */
 class QrScanActivity : Activity() {
     private lateinit var textureView: TextureView
     private lateinit var statusText: TextView
@@ -89,7 +84,6 @@ class QrScanActivity : Activity() {
             )
         )
 
-        // Viewfinder frame
         val frame = View(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             foreground = android.graphics.drawable.GradientDrawable().apply {
@@ -104,7 +98,6 @@ class QrScanActivity : Activity() {
             FrameLayout.LayoutParams(boxSize, boxSize, Gravity.CENTER)
         )
 
-        // Top bar
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -151,7 +144,6 @@ class QrScanActivity : Activity() {
             )
         )
 
-        // Bottom hint
         statusText = TextView(this).apply {
             text = "将电脑端显示的配对二维码放入框内"
             textSize = 14f
@@ -169,7 +161,6 @@ class QrScanActivity : Activity() {
             )
         )
 
-        // Error / permission overlay
         errorBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER

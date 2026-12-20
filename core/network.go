@@ -20,13 +20,11 @@ const (
 	NetworkSettingsChangedEvent = "network-settings-changed"
 )
 
-// NetworkSettings stores user-configured proxy settings.
 type NetworkSettings struct {
-	ProxyMode   string `json:"proxyMode"`             // "system" | "direct" | "custom"
-	CustomProxy string `json:"customProxy,omitempty"` // e.g. "http://127.0.0.1:7890" or "socks5://127.0.0.1:1080"
+	ProxyMode   string `json:"proxyMode"`
+	CustomProxy string `json:"customProxy,omitempty"`
 }
 
-// NetworkTestResult holds the diagnostic outcome of a connectivity check.
 type NetworkTestResult struct {
 	Success     bool   `json:"success"`
 	StatusCode  int    `json:"statusCode,omitempty"`
@@ -35,8 +33,6 @@ type NetworkTestResult struct {
 	Error       string `json:"error,omitempty"`
 }
 
-// NormalizeProxyURL cleans and standardizes a proxy URL string.
-// If scheme is omitted, http:// is assumed.
 func NormalizeProxyURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -55,7 +51,6 @@ func NormalizeProxyURL(raw string) (string, error) {
 	scheme := strings.ToLower(parsed.Scheme)
 	switch scheme {
 	case "http", "https", "socks5", "socks5h":
-		// supported
 	default:
 		return "", fmt.Errorf("unsupported proxy scheme %q (expected http, https, or socks5)", scheme)
 	}
@@ -67,7 +62,6 @@ func NormalizeProxyURL(raw string) (string, error) {
 	return parsed.String(), nil
 }
 
-// IsValidProxyMode checks whether the mode is recognized.
 func IsValidProxyMode(mode string) bool {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case ProxyModeSystem, ProxyModeDirect, ProxyModeCustom, "":
@@ -77,7 +71,6 @@ func IsValidProxyMode(mode string) bool {
 	}
 }
 
-// ProxyFunc creates an http.Transport.Proxy function based on the given NetworkSettings.
 func (s NetworkSettings) ProxyFunc() func(*http.Request) (*url.URL, error) {
 	mode := strings.ToLower(strings.TrimSpace(s.ProxyMode))
 	if mode == "" {
@@ -86,7 +79,6 @@ func (s NetworkSettings) ProxyFunc() func(*http.Request) (*url.URL, error) {
 
 	switch mode {
 	case ProxyModeDirect:
-		// Direct mode: explicitly bypass all proxies
 		return func(*http.Request) (*url.URL, error) {
 			return nil, nil
 		}
@@ -109,12 +101,10 @@ func (s NetworkSettings) ProxyFunc() func(*http.Request) (*url.URL, error) {
 	case ProxyModeSystem:
 		fallthrough
 	default:
-		// System mode: consult OS system proxy first, falling back to environment variables
 		return systemProxyFunc()
 	}
 }
 
-// CreateProxyTransport creates a standard http.Transport using the provided network settings.
 func CreateProxyTransport(settings NetworkSettings) *http.Transport {
 	return &http.Transport{
 		Proxy: settings.ProxyFunc(),
@@ -130,7 +120,6 @@ func CreateProxyTransport(settings NetworkSettings) *http.Transport {
 	}
 }
 
-// ResolveActiveProxy determines the proxy URL (if any) that would be used for targetURL.
 func ResolveActiveProxy(settings NetworkSettings, targetURL string) (string, error) {
 	parsedTarget, err := url.Parse(targetURL)
 	if err != nil {
@@ -152,7 +141,6 @@ func ResolveActiveProxy(settings NetworkSettings, targetURL string) (string, err
 	return proxyURL.String(), nil
 }
 
-// TestNetworkConnectivity tests connection to targetURL using the specified NetworkSettings.
 func TestNetworkConnectivity(settings NetworkSettings, targetURL string, timeout time.Duration) NetworkTestResult {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -213,7 +201,6 @@ func TestNetworkConnectivity(settings NetworkSettings, targetURL string, timeout
 	}
 }
 
-// OS system proxy caching to avoid subprocess/registry overhead on every request
 var (
 	sysProxyMu       sync.RWMutex
 	sysProxyLastScan time.Time
@@ -247,7 +234,7 @@ func (c *osProxyConfig) isBypassed(host string) bool {
 			continue
 		}
 		if strings.HasPrefix(exc, "*.") {
-			suffix := exc[1:] // e.g. ".local"
+			suffix := exc[1:]
 			if strings.HasSuffix(hostname, suffix) {
 				return true
 			}
@@ -258,7 +245,6 @@ func (c *osProxyConfig) isBypassed(host string) bool {
 		} else if exc == hostname {
 			return true
 		} else if strings.Contains(exc, "/") {
-			// CIDR
 			if _, ipNet, err := net.ParseCIDR(exc); err == nil {
 				if ip := net.ParseIP(hostname); ip != nil && ipNet.Contains(ip) {
 					return true
@@ -271,12 +257,10 @@ func (c *osProxyConfig) isBypassed(host string) bool {
 
 func systemProxyFunc() func(*http.Request) (*url.URL, error) {
 	return func(req *http.Request) (*url.URL, error) {
-		// 1. First check environment variables (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY)
 		if envURL, err := http.ProxyFromEnvironment(req); err == nil && envURL != nil {
 			return envURL, nil
 		}
 
-		// 2. Query OS-level system proxy with a 5-second TTL cache
 		cfg := getCachedOSProxyConfig()
 		if cfg == nil {
 			return nil, nil
@@ -325,7 +309,6 @@ func getCachedOSProxyConfig() *osProxyConfig {
 	sysProxyMu.Lock()
 	defer sysProxyMu.Unlock()
 
-	// Recheck under lock
 	if time.Since(sysProxyLastScan) < 5*time.Second && sysProxyCached != nil {
 		return sysProxyCached
 	}
