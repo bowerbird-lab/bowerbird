@@ -2166,34 +2166,31 @@ func (m *LibraryManager) prepareSingleFileImport(job importJob) preparedImportRe
 	}
 	m.populateItemPaths(&item, active.Path, port)
 
-	itemCopy := item
-	go func() {
-		metaBytes, _ := json.Marshal(ItemMetadata{
-			ID:            itemCopy.ID,
-			Hex:           itemCopy.Hex,
-			Name:          itemCopy.Name,
-			Extension:     itemCopy.Extension,
-			Filename:      itemCopy.Filename,
-			Size:          itemCopy.Size,
-			MimeType:      itemCopy.MimeType,
-			Width:         itemCopy.Width,
-			Height:        itemCopy.Height,
-			HasThumbnail:  itemCopy.HasThumbnail,
-			DominantColor: itemCopy.DominantColor,
-			Palette:       itemCopy.Palette,
-			Meta:          itemCopy.Meta,
-			Note:          itemCopy.Note,
-			URL:           itemCopy.URL,
-			Rating:        itemCopy.Rating,
-			Prompt:        itemCopy.Prompt,
-			Tags:          itemCopy.Tags,
-			Folders:       itemCopy.Folders,
-			CreatedAt:     itemCopy.CreatedAt,
-			ImportedAt:    itemCopy.ImportedAt,
-			UpdatedAt:     itemCopy.UpdatedAt,
-		})
-		_ = os.WriteFile(filepath.Join(itemDir, "metadata.json"), metaBytes, 0644)
-	}()
+	metaBytes, _ := json.Marshal(ItemMetadata{
+		ID:            item.ID,
+		Hex:           item.Hex,
+		Name:          item.Name,
+		Extension:     item.Extension,
+		Filename:      item.Filename,
+		Size:          item.Size,
+		MimeType:      item.MimeType,
+		Width:         item.Width,
+		Height:        item.Height,
+		HasThumbnail:  item.HasThumbnail,
+		DominantColor: item.DominantColor,
+		Palette:       item.Palette,
+		Meta:          item.Meta,
+		Note:          item.Note,
+		URL:           item.URL,
+		Rating:        item.Rating,
+		Prompt:        item.Prompt,
+		Tags:          item.Tags,
+		Folders:       item.Folders,
+		CreatedAt:     item.CreatedAt,
+		ImportedAt:    item.ImportedAt,
+		UpdatedAt:     item.UpdatedAt,
+	})
+	_ = os.WriteFile(filepath.Join(itemDir, "metadata.json"), metaBytes, 0644)
 
 	hasThumbInt := 0
 	if hasThumbnail {
@@ -2483,34 +2480,31 @@ func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data
 	}
 	m.populateItemPaths(&item, active.Path, port)
 
-	itemCopy := item
-	go func() {
-		metaBytes, _ := json.MarshalIndent(ItemMetadata{
-			ID:            itemCopy.ID,
-			Hex:           itemCopy.Hex,
-			Name:          itemCopy.Name,
-			Extension:     itemCopy.Extension,
-			Filename:      itemCopy.Filename,
-			Size:          itemCopy.Size,
-			MimeType:      itemCopy.MimeType,
-			Width:         itemCopy.Width,
-			Height:        itemCopy.Height,
-			HasThumbnail:  itemCopy.HasThumbnail,
-			DominantColor: itemCopy.DominantColor,
-			Palette:       itemCopy.Palette,
-			Meta:          itemCopy.Meta,
-			Note:          itemCopy.Note,
-			URL:           itemCopy.URL,
-			Rating:        itemCopy.Rating,
-			Prompt:        itemCopy.Prompt,
-			Tags:          itemCopy.Tags,
-			Folders:       itemCopy.Folders,
-			CreatedAt:     itemCopy.CreatedAt,
-			ImportedAt:    itemCopy.ImportedAt,
-			UpdatedAt:     itemCopy.UpdatedAt,
-		}, "", "  ")
-		_ = os.WriteFile(filepath.Join(itemDir, "metadata.json"), metaBytes, 0644)
-	}()
+	metaBytes, _ := json.MarshalIndent(ItemMetadata{
+		ID:            item.ID,
+		Hex:           item.Hex,
+		Name:          item.Name,
+		Extension:     item.Extension,
+		Filename:      item.Filename,
+		Size:          item.Size,
+		MimeType:      item.MimeType,
+		Width:         item.Width,
+		Height:        item.Height,
+		HasThumbnail:  item.HasThumbnail,
+		DominantColor: item.DominantColor,
+		Palette:       item.Palette,
+		Meta:          item.Meta,
+		Note:          item.Note,
+		URL:           item.URL,
+		Rating:        item.Rating,
+		Prompt:        item.Prompt,
+		Tags:          item.Tags,
+		Folders:       item.Folders,
+		CreatedAt:     item.CreatedAt,
+		ImportedAt:    item.ImportedAt,
+		UpdatedAt:     item.UpdatedAt,
+	}, "", "  ")
+	_ = os.WriteFile(filepath.Join(itemDir, "metadata.json"), metaBytes, 0644)
 
 	hasThumbInt := 0
 	if hasThumbnail {
