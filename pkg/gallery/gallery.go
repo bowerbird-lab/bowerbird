@@ -301,115 +301,117 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	var hasPrevPlan bool
 	cx.Effect(func() {
 		cur := planMemo.Get()
-		if !hasPrevPlan {
-			prevPlan = cur
-			hasPrevPlan = true
-			return
-		}
+		cx.Untrack(func() {
+			if !hasPrevPlan {
+				prevPlan = cur
+				hasPrevPlan = true
+				return
+			}
 
-		sameDataset := prevPlan.itemCount > 0 && cur.itemCount == prevPlan.itemCount && cur.firstID == prevPlan.firstID
-		geometryChanged := cur.lp.rowHeight != prevPlan.lp.rowHeight ||
-			cur.cw != prevPlan.cw ||
-			cur.lp.layoutMode != prevPlan.lp.layoutMode ||
-			cur.lp.showNames != prevPlan.lp.showNames
+			sameDataset := cur.itemCount == prevPlan.itemCount && cur.firstID == prevPlan.firstID
+			geometryChanged := cur.lp.rowHeight != prevPlan.lp.rowHeight ||
+				cur.cw != prevPlan.cw ||
+				cur.lp.layoutMode != prevPlan.lp.layoutMode ||
+				cur.lp.showNames != prevPlan.lp.showNames
 
-		if !sameDataset || !geometryChanged {
-			if !sameDataset {
+			if !sameDataset || !geometryChanged || cur.itemCount == 0 {
+				if !sameDataset {
+					cancelCrossZoom()
+					crossZoomGhost.Set(nil)
+					crossZoomPhase.Set(crossZoomIdle)
+					clear(prefetchedPaths)
+					prefetchedFirstID = cur.firstID
+					if cur.itemCount == 0 || cur.firstID != prevPlan.firstID {
+						cancelPagesTimers()
+						pagesExpanded.Set(false)
+						activePagesID.Set("")
+					}
+					if cur.itemCount == 0 {
+						scrollY = 0
+						maxScrollY = 0
+						syncBandNow(0)
+						scrollRef.ScrollTo(nsgocore.Point{Y: 0}, false)
+					} else {
+						nextTotalH := canvasHeaderHSig.Get() + float64(cur.padY*2+cur.plan.TotalHeight)
+						nextMax := max(0.0, nextTotalH-currentViewportH())
+						maxScrollY = nextMax
+						if scrollY > nextMax {
+							scrollY = nextMax
+							syncBandNow(scrollY)
+							scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(scrollY)}, false)
+						}
+					}
+				}
+				prevPlan = cur
+				return
+			}
+
+			if spec.ConsumeZoomAnimate != nil {
+				_ = spec.ConsumeZoomAnimate()
+			}
+			modeOrNamesChanged := cur.lp.layoutMode != prevPlan.lp.layoutMode || cur.lp.showNames != prevPlan.lp.showNames
+			gridZoomChanged := cur.lp.layoutMode == ModeGrid && prevPlan.lp.layoutMode == ModeGrid &&
+				math.Abs(cur.lp.rowHeight-prevPlan.lp.rowHeight) >= 1 && cur.cols != prevPlan.cols
+			justifiedZoomChanged := cur.lp.layoutMode == ModeJustified && prevPlan.lp.layoutMode == ModeJustified &&
+				math.Abs(cur.lp.rowHeight-prevPlan.lp.rowHeight) >= 8
+			transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
+
+			vpH := currentViewportH()
+			focusY := vpH * 0.35
+			if pinchActive && pinchFocusY >= headerH {
+				focusY = clampFloat(pinchFocusY-headerH, 0, vpH, focusY)
+			}
+			prevScrollY := scrollY
+			nextY, nextMax, scrollChanged := computeFocalAnchorScrollY(prevPlan, cur, scrollY, vpH, focusY, canvasHeaderHSig.Get())
+			if scrollChanged {
+				maxScrollY = nextMax
+				scrollY = nextY
+				syncBandNow(nextY)
+				scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+			}
+
+			var crossZoomRatio float64
+			if gridZoomChanged && prevPlan.cols > 0 && cur.cols > 0 {
+				crossZoomRatio = float64(prevPlan.cols) / float64(cur.cols)
+			} else if justifiedZoomChanged && prevPlan.lp.rowHeight > 0 && cur.lp.rowHeight > 0 {
+				crossZoomRatio = cur.lp.rowHeight / prevPlan.lp.rowHeight
+			}
+
+			if crossZoomRatio > 0 && transitionsEnabled && !spec.SyncMode {
+				cancelCrossZoom()
+				if ghost := buildCrossZoomGhost(prevPlan, prevScrollY, scrollY, vpH, focusY, canvasHeaderHSig.Get(), crossZoomRatio, 1.0, spec.ImagePathAt); ghost != nil {
+					gen := crossZoomGen
+					crossZoomGhost.Set(ghost)
+					crossZoomPhase.Set(crossZoomStart)
+					crossZoomStartTimer = time.AfterFunc(8*time.Millisecond, func() {
+						spec.PostUI(func() {
+							if !disposed && gen == crossZoomGen {
+								crossZoomStartTimer = nil
+								crossZoomPhase.Set(crossZoomEnd)
+							}
+						})
+					})
+					crossZoomEndTimer = time.AfterFunc(crossZoomDuration+48*time.Millisecond, func() {
+						spec.PostUI(func() {
+							if !disposed && gen == crossZoomGen {
+								crossZoomEndTimer = nil
+								crossZoomGhost.Set(nil)
+								crossZoomPhase.Set(crossZoomIdle)
+							}
+						})
+					})
+				} else {
+					crossZoomGhost.Set(nil)
+					crossZoomPhase.Set(crossZoomIdle)
+				}
+			} else if modeOrNamesChanged {
 				cancelCrossZoom()
 				crossZoomGhost.Set(nil)
 				crossZoomPhase.Set(crossZoomIdle)
-				clear(prefetchedPaths)
-				prefetchedFirstID = cur.firstID
-				if cur.itemCount == 0 || cur.firstID != prevPlan.firstID {
-					cancelPagesTimers()
-					pagesExpanded.Set(false)
-					activePagesID.Set("")
-				}
-				if cur.itemCount == 0 {
-					scrollY = 0
-					maxScrollY = 0
-					syncBandNow(0)
-					scrollRef.ScrollTo(nsgocore.Point{Y: 0}, false)
-				} else {
-					nextTotalH := canvasHeaderHSig.Get() + float64(cur.padY*2+cur.plan.TotalHeight)
-					nextMax := max(0.0, nextTotalH-currentViewportH())
-					maxScrollY = nextMax
-					if scrollY > nextMax {
-						scrollY = nextMax
-						syncBandNow(scrollY)
-						scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(scrollY)}, false)
-					}
-				}
 			}
+
 			prevPlan = cur
-			return
-		}
-
-		if spec.ConsumeZoomAnimate != nil {
-			_ = spec.ConsumeZoomAnimate()
-		}
-		modeOrNamesChanged := cur.lp.layoutMode != prevPlan.lp.layoutMode || cur.lp.showNames != prevPlan.lp.showNames
-		gridZoomChanged := cur.lp.layoutMode == ModeGrid && prevPlan.lp.layoutMode == ModeGrid &&
-			math.Abs(cur.lp.rowHeight-prevPlan.lp.rowHeight) >= 1 && cur.cols != prevPlan.cols
-		justifiedZoomChanged := cur.lp.layoutMode == ModeJustified && prevPlan.lp.layoutMode == ModeJustified &&
-			math.Abs(cur.lp.rowHeight-prevPlan.lp.rowHeight) >= 8
-		transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
-
-		vpH := currentViewportH()
-		focusY := vpH * 0.35
-		if pinchActive && pinchFocusY >= headerH {
-			focusY = clampFloat(pinchFocusY-headerH, 0, vpH, focusY)
-		}
-		prevScrollY := scrollY
-		nextY, nextMax, scrollChanged := computeFocalAnchorScrollY(prevPlan, cur, scrollY, vpH, focusY, canvasHeaderHSig.Get())
-		if scrollChanged {
-			maxScrollY = nextMax
-			scrollY = nextY
-			syncBandNow(nextY)
-			scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
-		}
-
-		var crossZoomRatio float64
-		if gridZoomChanged && prevPlan.cols > 0 && cur.cols > 0 {
-			crossZoomRatio = float64(prevPlan.cols) / float64(cur.cols)
-		} else if justifiedZoomChanged && prevPlan.lp.rowHeight > 0 && cur.lp.rowHeight > 0 {
-			crossZoomRatio = cur.lp.rowHeight / prevPlan.lp.rowHeight
-		}
-
-		if crossZoomRatio > 0 && transitionsEnabled && !spec.SyncMode {
-			cancelCrossZoom()
-			if ghost := buildCrossZoomGhost(prevPlan, prevScrollY, scrollY, vpH, focusY, canvasHeaderHSig.Get(), crossZoomRatio, 1.0, spec.ImagePathAt); ghost != nil {
-				gen := crossZoomGen
-				crossZoomGhost.Set(ghost)
-				crossZoomPhase.Set(crossZoomStart)
-				crossZoomStartTimer = time.AfterFunc(8*time.Millisecond, func() {
-					spec.PostUI(func() {
-						if !disposed && gen == crossZoomGen {
-							crossZoomStartTimer = nil
-							crossZoomPhase.Set(crossZoomEnd)
-						}
-					})
-				})
-				crossZoomEndTimer = time.AfterFunc(crossZoomDuration+48*time.Millisecond, func() {
-					spec.PostUI(func() {
-						if !disposed && gen == crossZoomGen {
-							crossZoomEndTimer = nil
-							crossZoomGhost.Set(nil)
-							crossZoomPhase.Set(crossZoomIdle)
-						}
-					})
-				})
-			} else {
-				crossZoomGhost.Set(nil)
-				crossZoomPhase.Set(crossZoomIdle)
-			}
-		} else if modeOrNamesChanged {
-			cancelCrossZoom()
-			crossZoomGhost.Set(nil)
-			crossZoomPhase.Set(crossZoomIdle)
-		}
-
-		prevPlan = cur
+		})
 	})
 
 	visibleSlotsMemo := nsgocore.NewMemoFunc(cx, func() []visibleSlotItem {

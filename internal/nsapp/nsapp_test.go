@@ -2355,3 +2355,79 @@ func TestWorkspace_PreviewFilmstripScopedToCollection(t *testing.T) {
 		t.Fatal("expected variant preview filmstrip to show only 3 pages")
 	}
 }
+
+func TestFolderOnlyCanvasScrollsToBottom(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "FolderOnlyScroll"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	parent, err := svc.CreateFolder("Parent", "")
+	if err != nil {
+		t.Fatalf("CreateFolder parent: %v", err)
+	}
+	for i := range 30 {
+		if _, err := svc.CreateFolder(fmt.Sprintf("Sub %02d", i), parent.ID); err != nil {
+			t.Fatalf("CreateFolder sub %d: %v", i, err)
+		}
+	}
+	other, err := svc.CreateFolder("Other", "")
+	if err != nil {
+		t.Fatalf("CreateFolder other: %v", err)
+	}
+	sampleDir := t.TempDir()
+	imgPath := writeTestPNG(t, sampleDir, "sample.png", 200, 200, color.RGBA{R: 120, G: 160, B: 220, A: 255})
+	imported, err := svc.ImportFiles([]string{imgPath})
+	if err != nil || len(imported) != 1 {
+		t.Fatalf("ImportFiles: len=%d err=%v", len(imported), err)
+	}
+	if err := svc.AddItemToFolder(imported[0].ID, other.ID); err != nil {
+		t.Fatalf("AddItemToFolder: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	host.UpdatePrefs(func(p *Prefs) {
+		p.FolderDisplayMode = FolderDisplayCanvas
+	})
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(900, 520),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	ws.Navigate(NavFolder, other.ID)
+	app.Settle()
+
+	ws.Navigate(NavFolder, parent.ID)
+	app.Settle()
+
+	list := app.Find("id:gallery-list")
+	maxY := list.Content.Height - list.Bounds().Size.Height
+	if maxY <= 1000 {
+		t.Fatalf("expected tall subfolder canvas, got content=%+v bounds=%+v", list.Content, list.Bounds())
+	}
+
+	for _, delta := range []nsgocore.Points{800, 800, 1200, 3000} {
+		prevY := app.Find("id:gallery-list").Offset.Y
+		app.Scroll("id:gallery-list", delta)
+		got := app.Find("id:gallery-list").Offset.Y
+		if got <= prevY && prevY < maxY-1 {
+			t.Fatalf("scroll did not advance: prev=%v after delta=%v got=%v (maxY=%v)", prevY, delta, got, maxY)
+		}
+	}
+
+	atBottom := app.Find("id:gallery-list")
+	if atBottom.Offset.Y < maxY-2 {
+		t.Fatalf("expected gallery-list to reach bottom (~%v), got %v", maxY, atBottom.Offset.Y)
+	}
+
+	app.Resize(860, 520)
+	afterResize := app.Find("id:gallery-list")
+	if afterResize.Offset.Y == 0 {
+		t.Fatalf("expected resize on folder-only canvas not to bounce scroll back to 0")
+	}
+}
