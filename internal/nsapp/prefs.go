@@ -32,6 +32,9 @@ const (
 	FolderStyleSimple  = "simple"
 	FolderStyleRefined = "refined"
 
+	VariantStyleCover   = "cover"
+	VariantStyleCollage = "collage"
+
 	UIStyleDefault = "default"
 	UIStyleNative  = "native"
 
@@ -106,6 +109,7 @@ type Prefs struct {
 	ShowExt              bool     `json:"showExt"`
 	LayoutMode           string   `json:"layoutMode"`
 	VariantDisplayMode   string   `json:"variantDisplayMode"`
+	VariantStyleMode     string   `json:"variantStyleMode,omitempty"`
 	FolderDisplayMode    string   `json:"folderDisplayMode"`
 	FolderStyleMode      string   `json:"folderStyleMode"`
 	UIStyleMode          string   `json:"uiStyleMode"`
@@ -146,6 +150,7 @@ func DefaultPrefs() Prefs {
 		ShowExt:              true,
 		LayoutMode:           "justified",
 		VariantDisplayMode:   "stacked",
+		VariantStyleMode:     VariantStyleCover,
 		FolderDisplayMode:    FolderDisplayStrip,
 		FolderStyleMode:      FolderStyleSimple,
 		UIStyleMode:          UIStyleDefault,
@@ -183,6 +188,9 @@ func NormalizePrefs(p Prefs) Prefs {
 	}
 	if p.VariantDisplayMode != "stacked" && p.VariantDisplayMode != "flat" {
 		p.VariantDisplayMode = "stacked"
+	}
+	if p.VariantStyleMode != VariantStyleCover && p.VariantStyleMode != VariantStyleCollage {
+		p.VariantStyleMode = VariantStyleCover
 	}
 	if p.FolderDisplayMode != FolderDisplayStrip && p.FolderDisplayMode != FolderDisplayCanvas && p.FolderDisplayMode != FolderDisplayHidden {
 		p.FolderDisplayMode = FolderDisplayStrip

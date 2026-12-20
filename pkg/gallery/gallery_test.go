@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	appui "bowerbird/pkg/ui"
+
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -848,5 +850,169 @@ func TestGalleryPagesOverlayLeftRightAndDrag(t *testing.T) {
 	app.Key("right")
 	if appKeyEvents != 1 {
 		t.Fatalf("expected right key to reach app handler after overlay close, got %d", appKeyEvents)
+	}
+}
+
+func TestGalleryItemDropOverShrinkAnimation(t *testing.T) {
+	if got := dropOverTransform(true, true, 0.92).Scale; got != 0.92 {
+		t.Fatalf("dropOverTransform(true, true) = %v, want 0.92", got)
+	}
+	if got := dropOverTransform(true, false, 0.92).Scale; got != 1 {
+		t.Fatalf("dropOverTransform(true, false) = %v, want 1", got)
+	}
+	if got := dropOverTransform(false, true, 0.92).Scale; got != 1 {
+		t.Fatalf("dropOverTransform(false, true) = %v, want 1", got)
+	}
+	if got := dropOverTransition(true).Properties; got&nsgocore.TransitionTransform == 0 {
+		t.Fatalf("expected TransitionTransform when motion is enabled, got %v", got)
+	}
+	if got := dropOverTransition(false).Properties; got&nsgocore.TransitionTransform != 0 {
+		t.Fatalf("expected no TransitionTransform when motion is disabled, got %v", got)
+	}
+
+	items := []Item{
+		{ID: "item-a", Name: "A", Width: 600, Height: 600},
+		{ID: "item-b", Name: "B", Width: 600, Height: 600},
+	}
+
+	var motionMode *nsgocore.Signal[appui.MotionMode]
+	var transitionsOn *nsgocore.Signal[bool]
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		motionMode = nsgocore.NewSignal(cx, appui.MotionEnabled)
+		transitionsOn = nsgocore.NewSignal(cx, true)
+		return Render(cx, Spec{
+			LayoutMode:        func() string { return ModeGrid },
+			RowHeight:         func() float64 { return 180 },
+			EnableTransitions: transitionsOn.Get,
+			MotionMode:        motionMode.Get,
+			Count:             func() int { return len(items) },
+			IDAt:              func(i int) string { return items[i].ID },
+			DimsAt:            func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:            func(i int, _ string) Item { return items[i] },
+			SyncMode:          true,
+		})
+	}, nsgotest.Size(800, 600), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
+
+	thumbB := app.FindMounted("id:gallery-thumb-item-b")
+	if thumbB.Style.Transition.Properties&nsgocore.TransitionTransform == 0 {
+		t.Fatalf("expected TransitionTransform on gallery thumb with motion enabled, got %v", thumbB.Style.Transition.Properties)
+	}
+
+	app.Post(func() { motionMode.Set(appui.MotionReduced) })
+	app.Settle()
+	if got := app.FindMounted("id:gallery-thumb-item-b").Style.Transition.Properties; got&nsgocore.TransitionTransform != 0 {
+		t.Fatalf("expected TransitionTransform disabled under MotionReduced, got %v", got)
+	}
+
+	app.Post(func() {
+		motionMode.Set(appui.MotionEnabled)
+		transitionsOn.Set(false)
+	})
+	app.Settle()
+	if got := app.FindMounted("id:gallery-thumb-item-b").Style.Transition.Properties; got&nsgocore.TransitionTransform != 0 {
+		t.Fatalf("expected TransitionTransform disabled when EnableTransitions=false, got %v", got)
+	}
+}
+
+func TestGalleryVariantStyleCollageAndMaxThreePages(t *testing.T) {
+	five := []Item{
+		{ID: "p0"}, {ID: "p1"}, {ID: "p2"}, {ID: "p3"}, {ID: "p4"},
+	}
+	if got := len(collagePreviewItems(five)); got != 3 {
+		t.Fatalf("collagePreviewItems len = %d, want 3", got)
+	}
+
+	rest0 := collageCardTransform(0, 3, false, false, true)
+	hover2 := collageCardTransform(2, 3, true, false, true)
+	drop2 := collageCardTransform(2, 3, false, true, true)
+	if hover2.TranslateX <= collageCardTransform(2, 3, false, false, true).TranslateX {
+		t.Fatalf("expected back collage card to fan outward on hover")
+	}
+	if drop2.Scale >= collageCardTransform(2, 3, false, false, true).Scale {
+		t.Fatalf("expected back collage card to tuck smaller on drop-over")
+	}
+	if rest0.Scale >= 1 {
+		t.Fatalf("expected front collage card slightly inset at rest, got %v", rest0.Scale)
+	}
+
+	cover := Item{ID: "cover-1", Name: "Cover", Width: 600, Height: 800, VariantCount: 4}
+	pages := []Item{
+		cover,
+		{ID: "p1", Name: "P1", Width: 600, Height: 800, VariantOf: "cover-1"},
+		{ID: "p2", Name: "P2", Width: 600, Height: 800, VariantOf: "cover-1"},
+		{ID: "p3", Name: "P3", Width: 600, Height: 800, VariantOf: "cover-1"},
+		{ID: "p4", Name: "P4", Width: 600, Height: 800, VariantOf: "cover-1"},
+	}
+	items := []Item{cover}
+
+	var variantStyle *nsgocore.Signal[string]
+	var selectedIDs *nsgocore.Signal[[]string]
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		variantStyle = nsgocore.NewSignal(cx, VariantStyleCollage)
+		selectedIDs = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
+		return Render(cx, Spec{
+			LayoutMode:        func() string { return ModeGrid },
+			VariantStyle:      variantStyle.Get,
+			RowHeight:         func() float64 { return 180 },
+			EnableTransitions: func() bool { return true },
+			Count:             func() int { return len(items) },
+			IDAt:              func(i int) string { return items[i].ID },
+			DimsAt:            func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:            func(i int, _ string) Item { return items[i] },
+			SelectedIDs:       selectedIDs.Get,
+			IsSelected:        func(id string) bool { return slices.Contains(selectedIDs.Get(), id) },
+			VariantPagesAt: func(id string) []Item {
+				if id == "cover-1" {
+					return pages
+				}
+				return nil
+			},
+			SyncMode: true,
+		})
+	}, nsgotest.Size(800, 600), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
+
+	collage := app.FindMounted("id:gallery-collage-cover-1")
+	if collage.Style.Background != nsgocore.Transparent || collage.Style.BorderColor != nsgocore.Transparent {
+		t.Fatalf("expected transparent collage container, got bg=%v border=%v", collage.Style.Background, collage.Style.BorderColor)
+	}
+	if app.Exists("id:gallery-thumb-ring-cover-1") {
+		t.Fatal("expected no rectangular selection ring on collage item")
+	}
+	if app.Exists("id:gallery-drop-halo-cover-1") {
+		t.Fatal("expected no rectangular drop halo on collage item")
+	}
+	app.Find("id:gallery-collage-card-cover-1-0")
+	app.Find("id:gallery-collage-card-cover-1-1")
+	app.Find("id:gallery-collage-card-cover-1-2")
+	if app.Exists("id:gallery-collage-card-cover-1-3") {
+		t.Fatal("expected collage to display at most 3 thumbnails")
+	}
+	if got := app.FindMounted("id:gallery-collage-outline-cover-1-0").Style.Opacity; got != 0 {
+		t.Fatalf("unselected collage outline opacity = %v, want 0", got)
+	}
+
+	app.Post(func() { selectedIDs.Set([]string{"cover-1"}) })
+	app.Settle()
+	for idx := range 3 {
+		if got := app.FindMounted(fmt.Sprintf("id:gallery-collage-outline-cover-1-%d", idx)).Style.Opacity; got != 1 {
+			t.Fatalf("selected collage outline %d opacity = %v, want 1", idx, got)
+		}
+	}
+	if len(collage.Children) != 6 {
+		t.Fatalf("collage children len = %d, want 6 (3 outlines behind 3 cards)", len(collage.Children))
+	}
+	for i := range 3 {
+		if collage.Children[i].Props.TestID[:24] != "gallery-collage-outline-" {
+			t.Fatalf("child %d = %q, expected outline behind cards", i, collage.Children[i].Props.TestID)
+		}
+		if collage.Children[i+3].Props.TestID[:21] != "gallery-collage-card-" {
+			t.Fatalf("child %d = %q, expected card in front of outlines", i+3, collage.Children[i+3].Props.TestID)
+		}
+	}
+
+	app.Post(func() { variantStyle.Set(VariantStyleCover) })
+	app.Settle()
+	if app.Exists("id:gallery-collage-cover-1") {
+		t.Fatal("expected collage hidden when VariantStyle is cover")
 	}
 }

@@ -2,6 +2,7 @@ package gallery
 
 import (
 	"bowerbird/pkg/thumb"
+	appui "bowerbird/pkg/ui"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
@@ -10,6 +11,9 @@ const (
 	ModeJustified = "justified"
 	ModeGrid      = "grid"
 	ModeList      = "list"
+
+	VariantStyleCover   = "cover"
+	VariantStyleCollage = "collage"
 
 	DefaultMinRowHeight float64 = 90
 	DefaultMaxRowHeight float64 = 420
@@ -58,10 +62,12 @@ func ClampRowHeight(v float64, bounds ZoomBounds) float64 {
 
 type Spec struct {
 	LayoutMode        func() string
+	VariantStyle      func() string
 	RowHeight         func() float64
 	ZoomBounds        ZoomBounds
 	ShowNames         func() bool
 	EnableTransitions func() bool
+	MotionMode        func() appui.MotionMode
 	ImageCacheLimitMB func() int
 	DefaultWidth      nsgocore.Points
 
@@ -93,6 +99,7 @@ type Spec struct {
 	CanDismissOverlay    func() bool
 	OnDragStart         func(id string)
 	CanDropOnItem       func() bool
+	CanDropTarget       func(targetID string) bool
 	OnDropOnItem        func(targetID string, uris []string)
 
 	OnItemContextMenu       func(item Item, pos nsgocore.Point)

@@ -268,6 +268,23 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					}),
 				},
 				ui.SettingsItem{
+					ID:          "variant-style",
+					Title:       tr.T("settings.appearance.variantStyle"),
+					Description: tr.T("settings.appearance.variantStyleDescription"),
+					Keywords:    []string{"page group", "variant", "collage", "stack", "cover", "animation", "页面组", "样式", "拼图", "叠放", "封面", "动画"},
+					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+						TestID: "settings-variant-style",
+						Value:  func() string { return host.prefs.Get().VariantStyleMode },
+						Options: []ui.Option[string]{
+							{Value: VariantStyleCover, Label: tr.T("settings.appearance.variantStyleCover")},
+							{Value: VariantStyleCollage, Label: tr.T("settings.appearance.variantStyleCollage")},
+						},
+						OnChange: func(v string) {
+							updateSettingsPrefs(host, ws, func(p *Prefs) { p.VariantStyleMode = v })
+						},
+					}),
+				},
+				ui.SettingsItem{
 					ID:          "folder-display",
 					Title:       tr.T("settings.appearance.folderDisplay"),
 					Description: tr.T("settings.appearance.folderDisplayDescription"),

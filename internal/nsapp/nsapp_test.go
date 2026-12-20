@@ -173,6 +173,9 @@ func TestPrefsRoundTrip(t *testing.T) {
 	if norm := NormalizePrefs(Prefs{FolderStyleMode: "bogus"}); norm.FolderStyleMode != FolderStyleSimple {
 		t.Fatalf("NormalizePrefs bogus FolderStyleMode = %q, want %q", norm.FolderStyleMode, FolderStyleSimple)
 	}
+	if norm := NormalizePrefs(Prefs{VariantStyleMode: "bogus"}); norm.VariantStyleMode != VariantStyleCover {
+		t.Fatalf("NormalizePrefs bogus VariantStyleMode = %q, want %q", norm.VariantStyleMode, VariantStyleCover)
+	}
 }
 
 func TestSetupView_NoLibrary(t *testing.T) {
@@ -1828,6 +1831,16 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 	if persisted := LoadPrefs(dataDir); persisted.FolderStyleMode != FolderStyleRefined {
 		t.Fatalf("persisted FolderStyleMode = %q, want %q", persisted.FolderStyleMode, FolderStyleRefined)
 	}
+
+	settingsApp.Press("id:settings-variant-style")
+	settingsApp.Press("text:" + host.Translator().T("settings.appearance.variantStyleCollage"))
+	mainApp.Settle()
+	if got := ws.prefs.Get().VariantStyleMode; got != VariantStyleCollage {
+		t.Fatalf("VariantStyleMode = %q, want %q", got, VariantStyleCollage)
+	}
+	if persisted := LoadPrefs(dataDir); persisted.VariantStyleMode != VariantStyleCollage {
+		t.Fatalf("persisted VariantStyleMode = %q, want %q", persisted.VariantStyleMode, VariantStyleCollage)
+	}
 	mainApp.Find("id:subfolder-refined-visual-" + childRich.ID)
 	mainApp.Find("id:subfolder-refined-visual-" + childEmpty.ID)
 
@@ -2252,9 +2265,26 @@ func TestWorkspace_PreviewFilmstripScopedToCollection(t *testing.T) {
 	app.Settle()
 	app.Find("id:preview-filmstrip-0")
 	app.Find("id:preview-filmstrip-1")
+	if app.Exists("id:preview-filmstrip-2") {
+		t.Fatal("expected direct preview of cover from main gallery to show all 2 workspace items, not collection pages")
+	}
+	app.Key("right")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != singleID {
+		t.Fatalf("after right key on direct cover preview: current=%q, want %q", got, singleID)
+	}
+	app.Press("id:preview-close")
+	app.Settle()
+
+	app.Press("id:gallery-variant-toggle-" + coverID)
+	app.Settle()
+	app.Key("space")
+	app.Settle()
+	app.Find("id:preview-filmstrip-0")
+	app.Find("id:preview-filmstrip-1")
 	app.Find("id:preview-filmstrip-2")
 	if app.Exists("id:preview-filmstrip-3") {
-		t.Fatal("expected collection filmstrip to show only 3 pages")
+		t.Fatal("expected collection filmstrip to show only 3 pages when opened from pages overlay")
 	}
 	if got := app.Find("id:preview-filmstrip-0").Props.Label; got != "01-cover" {
 		t.Fatalf("filmstrip[0] label = %q, want 01-cover", got)

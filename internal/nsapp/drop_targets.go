@@ -399,6 +399,9 @@ func (w *Workspace) finishIngestUI(out ingest.Output, res core.CommitIngestResul
 		w.Toast(ui.ToastError, commitErr.Error())
 		return
 	}
+	if commitErr == nil && len(res.ImportedItems) == 0 && len(res.CreatedFolders) == 0 && res.InternalHandled == 0 && len(out.Errors) == 0 {
+		return
+	}
 
 	w.RefreshAll()
 

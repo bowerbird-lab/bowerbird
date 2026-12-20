@@ -341,6 +341,20 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 			ws.ClosePreview()
 			return
 		}
+		if ws.pagesOverlayCoverID != "" {
+			if sel := ws.selectedIDs.Get(); len(sel) > 0 {
+				if pages := ws.variantPagesForCover(ws.pagesOverlayCoverID); len(pages) > 0 {
+					for _, p := range pages {
+						if p.ID == sel[0] {
+							ws.OpenPreview(sel[0])
+							return
+						}
+					}
+				}
+			}
+			ws.OpenPreview(ws.pagesOverlayCoverID)
+			return
+		}
 		if sel := ws.selectedIDs.Get(); len(sel) > 0 {
 			ws.OpenPreview(sel[0])
 		}

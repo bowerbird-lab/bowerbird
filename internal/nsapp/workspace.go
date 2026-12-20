@@ -132,11 +132,12 @@ type Workspace struct {
 	variantGroupSort    map[string]variantGroupSortState
 	pagesOverlayCoverID string
 
-	previewOpen      *nsgocore.Signal[bool]
-	previewIndex     *nsgocore.Signal[int]
-	previewZoom      *nsgocore.Signal[float64]
-	previewVariantID *nsgocore.Signal[string]
-	previewCtrl      *preview.Controller
+	previewOpen             *nsgocore.Signal[bool]
+	previewIndex            *nsgocore.Signal[int]
+	previewZoom             *nsgocore.Signal[float64]
+	previewVariantID        *nsgocore.Signal[string]
+	previewCollectionScoped *nsgocore.Signal[bool]
+	previewCtrl             *preview.Controller
 
 	createFolderOpen    *nsgocore.Signal[bool]
 	createFolderParent  *nsgocore.Signal[string]
@@ -300,6 +301,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.previewIndex = nsgocore.NewSignal(cx, 0)
 	w.previewZoom = nsgocore.NewSignal(cx, 1.0)
 	w.previewVariantID = nsgocore.NewSignal(cx, "")
+	w.previewCollectionScoped = nsgocore.NewSignal(cx, false)
 
 	w.createFolderOpen = nsgocore.NewSignal(cx, false)
 	w.createFolderParent = nsgocore.NewSignal(cx, "")
@@ -439,6 +441,9 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
+	}
+	if w.previewCollectionScoped != nil {
+		w.previewCollectionScoped.Set(false)
 	}
 	if !w.restoring {
 		w.recordHistory()
@@ -803,6 +808,9 @@ func (w *Workspace) clearLibraryState() {
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
+	}
+	if w.previewCollectionScoped != nil {
+		w.previewCollectionScoped.Set(false)
 	}
 	w.filters.Set(applogic.Filters{})
 	w.searchQuery.Set("")
@@ -1597,6 +1605,10 @@ func (w *Workspace) OpenPreview(id string) {
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set(variantID)
 	}
+	if w.previewCollectionScoped != nil {
+		scoped := variantID != "" || (w.pagesOverlayCoverID != "" && w.pagesOverlayCoverID == items[idx].ID)
+		w.previewCollectionScoped.Set(scoped)
+	}
 	w.previewIndex.Set(idx)
 	w.previewZoom.Set(1.0)
 	if ctrl := w.previewController(); ctrl != nil {
@@ -1619,6 +1631,9 @@ func (w *Workspace) ClosePreview() {
 	}
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
+	}
+	if w.previewCollectionScoped != nil {
+		w.previewCollectionScoped.Set(false)
 	}
 }
 
@@ -1647,6 +1662,9 @@ func (w *Workspace) JumpPreview(index int) {
 	it := w.ItemAt(index)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
+	}
+	if w.previewCollectionScoped != nil {
+		w.previewCollectionScoped.Set(false)
 	}
 	w.previewIndex.Set(index)
 	w.previewZoom.Set(1.0)

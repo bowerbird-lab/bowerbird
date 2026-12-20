@@ -151,6 +151,51 @@ func TestWorkspace_DropIntoPagesTargets(t *testing.T) {
 	}
 }
 
+func TestWorkspace_DropItemOntoSelfDoesNothingAndShowsNoToast(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "SelfDropLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	imgDir := t.TempDir()
+	p1 := writeTestPNG(t, imgDir, "solo.png", 32, 32, color.RGBA{120, 140, 180, 255})
+	imported, err := svc.ImportFiles([]string{p1})
+	if err != nil || len(imported) != 1 {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	itemID := imported[0].ID
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1180, 760))
+	app.Press("id:gallery-item-" + itemID)
+
+	dest := ingest.PagesDestination(itemID)
+	out := ingest.Output{
+		InternalIDs: []string{itemID},
+		Destination: dest,
+	}
+	res, err := svc.CommitIngest(context.Background(), out, core.CommitIngestOptions{})
+	if err != nil {
+		t.Fatalf("CommitIngest self drop: %v", err)
+	}
+	if res.InternalHandled != 0 {
+		t.Fatalf("InternalHandled = %d, want 0 for self drop", res.InternalHandled)
+	}
+	ws.finishIngestUI(out, res, err)
+	app.Settle()
+
+	if app.Exists("id:toast-1") {
+		t.Fatal("expected no toast when dropping item onto itself")
+	}
+	_, variants, err := svc.GetVariantGroup(itemID)
+	if err != nil || len(variants) != 0 {
+		t.Fatalf("variants after self drop = %d, err=%v, want 0", len(variants), err)
+	}
+}
+
 func TestWorkspace_HandleWebDropURLHTMLDataAndFallback(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	libParent := t.TempDir()

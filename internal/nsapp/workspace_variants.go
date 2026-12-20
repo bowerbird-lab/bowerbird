@@ -96,6 +96,9 @@ func (w *Workspace) CurrentPreviewCollectionPages() []core.Item {
 	if w == nil || w.variantPrimary == nil || w.variantItems == nil {
 		return nil
 	}
+	if w.previewCollectionScoped != nil && !w.previewCollectionScoped.Get() {
+		return nil
+	}
 	vp := w.variantPrimary.Get()
 	vList := w.variantItems.Get()
 	if vp == nil || len(vList) == 0 {
@@ -166,6 +169,9 @@ func (w *Workspace) SelectOrPreviewVariant(v core.Item) {
 	if w.previewOpen != nil && w.previewOpen.Get() {
 		if w.previewVariantID != nil {
 			w.previewVariantID.Set(vCopy.ID)
+		}
+		if w.previewCollectionScoped != nil {
+			w.previewCollectionScoped.Set(true)
 		}
 		if w.previewZoom != nil {
 			w.previewZoom.Set(1.0)

@@ -87,10 +87,19 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 
 		case ingest.DestPages:
 			if dest.ParentItemID != "" {
-				if _, err := m.LinkVariants(dest.ParentItemID, out.InternalIDs); err != nil {
+				variants := make([]string, 0, len(out.InternalIDs))
+				for _, id := range out.InternalIDs {
+					if id != "" && id != dest.ParentItemID {
+						variants = append(variants, id)
+					}
+				}
+				if len(variants) == 0 {
+					break
+				}
+				if _, err := m.LinkVariants(dest.ParentItemID, variants); err != nil {
 					result.Errors = append(result.Errors, err)
 				} else {
-					result.InternalHandled = len(out.InternalIDs)
+					result.InternalHandled = len(variants)
 				}
 			}
 
