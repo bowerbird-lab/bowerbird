@@ -229,6 +229,9 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			}
 			return tr.T("variants.expand")
 		},
+		OnPagesOverlayChange: func(coverID string) {
+			ws.pagesOverlayCoverID = coverID
+		},
 		CanDismissOverlay: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
 		OnDragStart:   func(id string) { ws.StartItemDrag(id) },
 		CanDropOnItem: func() bool { return ws.nav.Get() != NavTrash },

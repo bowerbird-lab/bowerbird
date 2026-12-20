@@ -126,10 +126,11 @@ type Workspace struct {
 	selectedLookup   map[string]bool
 	selectedAnchor   *nsgocore.Signal[int]
 	activeItem       *nsgocore.Signal[*core.Item]
-	variantPrimary   *nsgocore.Signal[*core.Item]
-	variantItems     *nsgocore.Signal[[]core.Item]
-	variantGroupID   string
-	variantGroupSort map[string]variantGroupSortState
+	variantPrimary      *nsgocore.Signal[*core.Item]
+	variantItems        *nsgocore.Signal[[]core.Item]
+	variantGroupID      string
+	variantGroupSort    map[string]variantGroupSortState
+	pagesOverlayCoverID string
 
 	previewOpen      *nsgocore.Signal[bool]
 	previewIndex     *nsgocore.Signal[int]
@@ -434,6 +435,7 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	w.variantItems.Set(nil)
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
+	w.pagesOverlayCoverID = ""
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
@@ -797,6 +799,7 @@ func (w *Workspace) clearLibraryState() {
 	w.variantItems.Set(nil)
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
+	w.pagesOverlayCoverID = ""
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
@@ -1146,7 +1149,54 @@ func (w *Workspace) SetSelection(ids []string) {
 	}
 }
 
+func (w *Workspace) variantPagesForCover(coverID string) []core.Item {
+	if w == nil || w.svc == nil || coverID == "" {
+		return nil
+	}
+	primary, variants, err := w.svc.GetVariantGroup(coverID)
+	if err != nil || primary == nil || len(variants) == 0 {
+		return nil
+	}
+	out := make([]core.Item, 0, 1+len(variants))
+	out = append(out, *primary)
+	out = append(out, variants...)
+	return out
+}
+
+func (w *Workspace) StepPagesOverlaySelection(coverID string, delta int) bool {
+	pages := w.variantPagesForCover(coverID)
+	if len(pages) <= 1 {
+		return false
+	}
+	sel := w.selectedIDs.Get()
+	curIdx := -1
+	for i := range pages {
+		if slices.Contains(sel, pages[i].ID) {
+			curIdx = i
+			break
+		}
+	}
+	next := 0
+	if curIdx >= 0 {
+		next = (curIdx + delta) % len(pages)
+		if next < 0 {
+			next += len(pages)
+		}
+	}
+	w.SelectItem(pages[next].ID, false)
+	return true
+}
+
 func (w *Workspace) DragItemIDs(anchorID string) []string {
+	if w.pagesOverlayCoverID != "" {
+		if pages := w.variantPagesForCover(w.pagesOverlayCoverID); len(pages) > 0 {
+			for _, p := range pages {
+				if p.ID == anchorID {
+					return applogic.DragItemIDs(anchorID, w.selectedIDs.Get(), pages)
+				}
+			}
+		}
+	}
 	return applogic.DragItemIDs(anchorID, w.selectedIDs.Get(), w.items.Get())
 }
 
@@ -1573,6 +1623,9 @@ func (w *Workspace) ClosePreview() {
 }
 
 func (w *Workspace) StepPreview(delta int) {
+	if len(w.CurrentPreviewCollectionPages()) > 1 && w.StepPreviewPage(delta) {
+		return
+	}
 	items := w.items.Get()
 	if len(items) == 0 {
 		return
@@ -1649,6 +1702,11 @@ func (w *Workspace) PreviewSetZoom(zoom float64) {
 }
 
 func (w *Workspace) MoveSelection(delta int) {
+	if w.pagesOverlayCoverID != "" && (w.previewOpen == nil || !w.previewOpen.Get()) {
+		if w.StepPagesOverlaySelection(w.pagesOverlayCoverID, delta) {
+			return
+		}
+	}
 	items := w.items.Get()
 	if len(items) == 0 {
 		return

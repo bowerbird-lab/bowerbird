@@ -2121,3 +2121,207 @@ func TestSettingsThemesMenuAndEditor(t *testing.T) {
 		t.Fatal("expected secondary editor page to close after pressing back")
 	}
 }
+
+func TestWorkspace_PagesOverlayLeftRightAndDragIDs(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "PagesOverlayNav"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	sampleDir := t.TempDir()
+	p1 := writeTestPNG(t, sampleDir, "01-cover.png", 64, 64, color.RGBA{R: 200, G: 60, B: 60, A: 255})
+	p2 := writeTestPNG(t, sampleDir, "02-page.png", 64, 64, color.RGBA{R: 60, G: 200, B: 60, A: 255})
+	p3 := writeTestPNG(t, sampleDir, "03-page.png", 64, 64, color.RGBA{R: 60, G: 60, B: 200, A: 255})
+	p4 := writeTestPNG(t, sampleDir, "04-other.png", 64, 64, color.RGBA{R: 200, G: 200, B: 60, A: 255})
+	imported, err := svc.ImportFiles([]string{p1, p2, p3, p4})
+	if err != nil {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	idByFile := make(map[string]string, len(imported))
+	for _, it := range imported {
+		idByFile[it.Filename] = it.ID
+	}
+	coverID := idByFile["01-cover.png"]
+	page2ID := idByFile["02-page.png"]
+	page3ID := idByFile["03-page.png"]
+	otherID := idByFile["04-other.png"]
+
+	if _, err := svc.LinkVariants(coverID, []string{page2ID, page3ID}); err != nil {
+		t.Fatalf("LinkVariants: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 820),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	ws.SelectItem(coverID, false)
+	app.Settle()
+	app.Press("id:gallery-variant-toggle-" + coverID)
+	app.Find("id:gallery-pages-overlay-" + coverID)
+	if ws.pagesOverlayCoverID != coverID {
+		t.Fatalf("pagesOverlayCoverID = %q, want %q", ws.pagesOverlayCoverID, coverID)
+	}
+
+	ws.MoveSelection(1)
+	if got := ws.selectedIDs.Get(); len(got) != 1 || got[0] != page2ID {
+		t.Fatalf("after MoveSelection(1): selected=%v, want [%s]", got, page2ID)
+	}
+	ws.MoveSelection(1)
+	if got := ws.selectedIDs.Get(); len(got) != 1 || got[0] != page3ID {
+		t.Fatalf("after 2nd MoveSelection(1): selected=%v, want [%s]", got, page3ID)
+	}
+	ws.MoveSelection(1)
+	if got := ws.selectedIDs.Get(); len(got) != 1 || got[0] != coverID {
+		t.Fatalf("after wrap MoveSelection(1): selected=%v, want [%s]", got, coverID)
+	}
+	ws.MoveSelection(-1)
+	if got := ws.selectedIDs.Get(); len(got) != 1 || got[0] != page3ID {
+		t.Fatalf("after wrap MoveSelection(-1): selected=%v, want [%s]", got, page3ID)
+	}
+
+	if got := ws.DragItemIDs(page2ID); len(got) != 1 || got[0] != page2ID {
+		t.Fatalf("DragItemIDs(page2) = %v, want [%s]", got, page2ID)
+	}
+	ws.SetSelection([]string{coverID, page2ID})
+	if got := ws.DragItemIDs(page2ID); len(got) != 2 || got[0] != coverID || got[1] != page2ID {
+		t.Fatalf("multi DragItemIDs(page2) = %v, want [%s %s]", got, coverID, page2ID)
+	}
+
+	app.Press("id:gallery-pages-close")
+	if ws.pagesOverlayCoverID != "" {
+		t.Fatalf("expected pagesOverlayCoverID cleared after close, got %q", ws.pagesOverlayCoverID)
+	}
+	ws.SelectItem(coverID, false)
+	delta := 1
+	if items := ws.items.Get(); len(items) == 2 && items[1].ID == coverID {
+		delta = -1
+	}
+	ws.MoveSelection(delta)
+	if got := ws.selectedIDs.Get(); len(got) != 1 || got[0] != otherID {
+		t.Fatalf("after overlay close MoveSelection(%d): selected=%v, want [%s]", delta, got, otherID)
+	}
+}
+
+func TestWorkspace_PreviewFilmstripScopedToCollection(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "FilmstripCollection"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	sampleDir := t.TempDir()
+	p1 := writeTestPNG(t, sampleDir, "01-cover.png", 64, 64, color.RGBA{R: 200, G: 60, B: 60, A: 255})
+	p2 := writeTestPNG(t, sampleDir, "02-page.png", 64, 64, color.RGBA{R: 60, G: 200, B: 60, A: 255})
+	p3 := writeTestPNG(t, sampleDir, "03-page.png", 64, 64, color.RGBA{R: 60, G: 60, B: 200, A: 255})
+	p4 := writeTestPNG(t, sampleDir, "04-single.png", 64, 64, color.RGBA{R: 200, G: 200, B: 60, A: 255})
+	imported, err := svc.ImportFiles([]string{p1, p2, p3, p4})
+	if err != nil {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	idByFile := make(map[string]string, len(imported))
+	for _, it := range imported {
+		idByFile[it.Filename] = it.ID
+	}
+	coverID := idByFile["01-cover.png"]
+	page2ID := idByFile["02-page.png"]
+	page3ID := idByFile["03-page.png"]
+	singleID := idByFile["04-single.png"]
+
+	if _, err := svc.LinkVariants(coverID, []string{page2ID, page3ID}); err != nil {
+		t.Fatalf("LinkVariants: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 820),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	ws.OpenPreview(coverID)
+	app.Settle()
+	app.Find("id:preview-filmstrip-0")
+	app.Find("id:preview-filmstrip-1")
+	app.Find("id:preview-filmstrip-2")
+	if app.Exists("id:preview-filmstrip-3") {
+		t.Fatal("expected collection filmstrip to show only 3 pages")
+	}
+	if got := app.Find("id:preview-filmstrip-0").Props.Label; got != "01-cover" {
+		t.Fatalf("filmstrip[0] label = %q, want 01-cover", got)
+	}
+	if got := app.Find("id:preview-filmstrip-1").Props.Label; got != "02-page" {
+		t.Fatalf("filmstrip[1] label = %q, want 02-page", got)
+	}
+	if got := app.Find("id:preview-filmstrip-2").Props.Label; got != "03-page" {
+		t.Fatalf("filmstrip[2] label = %q, want 03-page", got)
+	}
+
+	app.Press("id:preview-filmstrip-2")
+	if got := ws.CurrentPreviewItem().ID; got != page3ID {
+		t.Fatalf("after clicking filmstrip[2]: current=%q, want %q", got, page3ID)
+	}
+	app.Press("id:preview-filmstrip-next")
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after filmstrip next wrap: current=%q, want %q", got, coverID)
+	}
+	app.Press("id:preview-filmstrip-prev")
+	if got := ws.CurrentPreviewItem().ID; got != page3ID {
+		t.Fatalf("after filmstrip prev wrap: current=%q, want %q", got, page3ID)
+	}
+
+	app.Key("right")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after right key wrap in collection: current=%q, want %q", got, coverID)
+	}
+	app.Key("right")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != page2ID {
+		t.Fatalf("after right key in collection: current=%q, want %q", got, page2ID)
+	}
+	app.Key("left")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after left key in collection: current=%q, want %q", got, coverID)
+	}
+	app.Press("id:preview-prev")
+	if got := ws.CurrentPreviewItem().ID; got != page3ID {
+		t.Fatalf("after header preview-prev wrap in collection: current=%q, want %q", got, page3ID)
+	}
+	app.Press("id:preview-next")
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after header preview-next wrap in collection: current=%q, want %q", got, coverID)
+	}
+
+	ws.OpenPreview(singleID)
+	app.Settle()
+	app.Find("id:preview-filmstrip-0")
+	app.Find("id:preview-filmstrip-1")
+	if app.Exists("id:preview-filmstrip-2") {
+		t.Fatal("expected single-item filmstrip to show only 2 workspace items")
+	}
+	app.Key("right")
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != coverID {
+		t.Fatalf("after right key on single item: current=%q, want %q", got, coverID)
+	}
+
+	ws.OpenPreview(page2ID)
+	app.Settle()
+	app.Find("id:preview-filmstrip-0")
+	app.Find("id:preview-filmstrip-1")
+	app.Find("id:preview-filmstrip-2")
+	if app.Exists("id:preview-filmstrip-3") {
+		t.Fatal("expected variant preview filmstrip to show only 3 pages")
+	}
+}

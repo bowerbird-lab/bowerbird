@@ -3,6 +3,7 @@ package gallery
 import (
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -755,5 +756,97 @@ func TestGalleryPagesOverlayFixedSizeScrollableAndLocksBackground(t *testing.T) 
 	}
 	if app.Find("id:gallery-list").Scroll.Behavior.NoScroll {
 		t.Fatal("expected background gallery scroll unlocked after close button")
+	}
+}
+
+func TestGalleryPagesOverlayLeftRightAndDrag(t *testing.T) {
+	cover := Item{ID: "cover-1", Name: "Cover", Width: 600, Height: 800, VariantCount: 2}
+	page2 := Item{ID: "page-2", Name: "Page 2", Width: 600, Height: 800, VariantOf: "cover-1"}
+	page3 := Item{ID: "page-3", Name: "Page 3", Width: 600, Height: 800, VariantOf: "cover-1"}
+	other := Item{ID: "other-1", Name: "Other", Width: 800, Height: 600}
+	items := []Item{cover, other}
+
+	var overlayIDs []string
+	var draggedIDs []string
+	var appKeyEvents int
+
+	var selected *nsgocore.Signal[[]string]
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		selected = nsgocore.NewSignalFunc[[]string](cx, []string{"cover-1"}, nil)
+		cx.OnKey("left", func() { appKeyEvents++ })
+		cx.OnKey("right", func() { appKeyEvents++ })
+		return Render(cx, Spec{
+			LayoutMode:        func() string { return ModeGrid },
+			RowHeight:         func() float64 { return 180 },
+			EnableTransitions: func() bool { return false },
+			Count:             func() int { return len(items) },
+			IDAt:              func(i int) string { return items[i].ID },
+			DimsAt:            func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:            func(i int, _ string) Item { return items[i] },
+			SelectedIDs:       selected.Get,
+			IsSelected:        func(id string) bool { return slices.Contains(selected.Get(), id) },
+			SelectItem: func(id string, _, _ bool) {
+				selected.Set([]string{id})
+			},
+			VariantPagesAt: func(id string) []Item {
+				if id == "cover-1" {
+					return []Item{cover, page2, page3}
+				}
+				return nil
+			},
+			OnPagesOverlayChange: func(coverID string) {
+				overlayIDs = append(overlayIDs, coverID)
+			},
+			OnDragStart: func(id string) {
+				draggedIDs = append(draggedIDs, id)
+			},
+			SyncMode: true,
+		})
+	}, nsgotest.Size(900, 680), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}))
+
+	app.Press("id:gallery-variant-toggle-cover-1")
+	app.Find("id:gallery-pages-overlay-cover-1")
+	if !slices.Equal(overlayIDs, []string{"cover-1"}) {
+		t.Fatalf("overlayIDs after open = %v, want [cover-1]", overlayIDs)
+	}
+
+	app.Key("right")
+	if !slices.Equal(selected.Get(), []string{"page-2"}) || appKeyEvents != 0 {
+		t.Fatalf("after 1st right: selected=%v appKeyEvents=%d, want [page-2] and 0", selected.Get(), appKeyEvents)
+	}
+	app.Key("right")
+	if !slices.Equal(selected.Get(), []string{"page-3"}) || appKeyEvents != 0 {
+		t.Fatalf("after 2nd right: selected=%v appKeyEvents=%d, want [page-3] and 0", selected.Get(), appKeyEvents)
+	}
+	app.Key("right")
+	if !slices.Equal(selected.Get(), []string{"cover-1"}) || appKeyEvents != 0 {
+		t.Fatalf("after wrap right: selected=%v appKeyEvents=%d, want [cover-1] and 0", selected.Get(), appKeyEvents)
+	}
+	app.Key("left")
+	if !slices.Equal(selected.Get(), []string{"page-3"}) || appKeyEvents != 0 {
+		t.Fatalf("after wrap left: selected=%v appKeyEvents=%d, want [page-3] and 0", selected.Get(), appKeyEvents)
+	}
+	app.Key("left")
+	if !slices.Equal(selected.Get(), []string{"page-2"}) || appKeyEvents != 0 {
+		t.Fatalf("after 2nd left: selected=%v appKeyEvents=%d, want [page-2] and 0", selected.Get(), appKeyEvents)
+	}
+
+	app.Drag("id:gallery-pages-cover-cover-1", nsgocore.Point{X: 40, Y: 20})
+	app.Drag("id:gallery-item-page-2", nsgocore.Point{X: 40, Y: 20})
+	app.Drag("id:gallery-item-page-3", nsgocore.Point{X: 40, Y: 20})
+	if !slices.Equal(draggedIDs, []string{"cover-1", "page-2", "page-3"}) {
+		t.Fatalf("draggedIDs = %v, want [cover-1 page-2 page-3]", draggedIDs)
+	}
+
+	app.Press("id:gallery-pages-close")
+	if app.Exists("id:gallery-pages-overlay-cover-1") {
+		t.Fatal("expected overlay closed")
+	}
+	if !slices.Equal(overlayIDs, []string{"cover-1", ""}) {
+		t.Fatalf("overlayIDs after close = %v, want [cover-1 \"\"]", overlayIDs)
+	}
+	app.Key("right")
+	if appKeyEvents != 1 {
+		t.Fatalf("expected right key to reach app handler after overlay close, got %d", appKeyEvents)
 	}
 }

@@ -544,8 +544,11 @@ func (m *LibraryManager) WorkspaceIndexContext(ctx context.Context, spec QuerySp
 		page.Total++
 		page.TotalSize += item.Size
 	})
-	if err == nil && isNameSortOrder(sortOrder) {
-		sortItemsByName(page.Items, normalizeSortOrder(sortOrder) == "name_desc")
+	if err == nil {
+		m.filterActiveVariantsContext(ctx, page.Items)
+		if isNameSortOrder(sortOrder) {
+			sortItemsByName(page.Items, normalizeSortOrder(sortOrder) == "name_desc")
+		}
 	}
 	return page, err
 }
@@ -593,7 +596,11 @@ func (m *LibraryManager) workspaceItems(ids []string, cards bool) ([]Item, error
 		m.populateItemPaths(&item, activePath, port)
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	m.filterActiveVariantsLocked(context.Background(), m.db, items)
+	return items, nil
 }
 
 func (m *LibraryManager) diskQueryPage(spec QuerySpec, sortOrder string, offset, limit int, scope []string, unrated bool) (QueryPage, error) {

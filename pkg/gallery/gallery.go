@@ -143,6 +143,20 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	activePagesID := nsgocore.NewSignal(cx, "")
 	pagesExpanded := nsgocore.NewSignal(cx, false)
 	activePagesOrigin := nsgocore.NewSignal(cx, pagesOverlayOrigin{})
+	var lastNotifiedPagesID string
+	notifyPagesOverlay := func(id string) {
+		if spec.OnPagesOverlayChange == nil || id == lastNotifiedPagesID {
+			return
+		}
+		lastNotifiedPagesID = id
+		spec.OnPagesOverlayChange(id)
+	}
+	cx.Effect(func() {
+		notifyPagesOverlay(activePagesID.Get())
+	})
+	cx.Cleanup(func() {
+		notifyPagesOverlay("")
+	})
 	var captureCoverOrigin func(string) pagesOverlayOrigin
 	openPagesOverlay := func(id string) {
 		cancelPagesTimers()
@@ -837,9 +851,22 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		Focusable: func() bool { return true },
 		Style:     ui.FillRest,
 		OnKeyDown: func(ev nsgocore.KeyEvent) bool {
-			if (ev.Key == "escape" || ev.Key == "Escape") && activePagesID.Get() != "" && (spec.CanDismissOverlay == nil || spec.CanDismissOverlay()) {
+			coverID := activePagesID.Get()
+			if coverID == "" || (spec.CanDismissOverlay != nil && !spec.CanDismissOverlay()) {
+				return false
+			}
+			switch ev.Key {
+			case "escape", "Escape":
 				closePagesOverlay()
 				return true
+			case "left", "Left", "ArrowLeft":
+				if !ev.Modifiers.Platform && !ev.Modifiers.Control && !ev.Modifiers.Alt && !ev.Modifiers.Shift {
+					return stepPagesOverlaySelection(&spec, coverID, -1)
+				}
+			case "right", "Right", "ArrowRight":
+				if !ev.Modifiers.Platform && !ev.Modifiers.Control && !ev.Modifiers.Alt && !ev.Modifiers.Shift {
+					return stepPagesOverlaySelection(&spec, coverID, 1)
+				}
 			}
 			return false
 		},

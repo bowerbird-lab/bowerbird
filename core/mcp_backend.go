@@ -537,7 +537,7 @@ func (b *mcpBackend) GetItems(_ context.Context, library string, itemIDs []strin
 	}
 	defer release()
 
-	items := make([]mcpserver.ItemDetail, 0, len(itemIDs))
+	raw := make([]Item, 0, len(itemIDs))
 	var missing []string
 	for _, id := range itemIDs {
 		it, err := mgr.GetItem(id)
@@ -545,7 +545,12 @@ func (b *mcpBackend) GetItems(_ context.Context, library string, itemIDs []strin
 			missing = append(missing, id)
 			continue
 		}
-		items = append(items, toMCPItemDetail(*it))
+		raw = append(raw, *it)
+	}
+	mgr.filterActiveVariants(raw)
+	items := make([]mcpserver.ItemDetail, len(raw))
+	for i := range raw {
+		items[i] = toMCPItemDetail(raw[i])
 	}
 	return items, missing, nil
 }
@@ -834,7 +839,7 @@ func (b *mcpBackend) RenameItem(_ context.Context, library string, itemID string
 		return nil, err
 	}
 	b.notifyMutation(mgr, "items-updated")
-	summary := toMCPItemSummary(*updated)
+	summary := toMCPItemSummary(mgr.activeVariantView(*updated))
 	return &summary, nil
 }
 
@@ -908,7 +913,7 @@ func (b *mcpBackend) UpdateItemMetadata(_ context.Context, library string, itemI
 	if patch.Favorite != nil {
 		b.notifyMutation(mgr, "tags-updated")
 	}
-	detail := toMCPItemDetail(*updated)
+	detail := toMCPItemDetail(mgr.activeVariantView(*updated))
 	return &detail, nil
 }
 
@@ -1040,7 +1045,7 @@ func (b *mcpBackend) ImportItem(_ context.Context, params mcpserver.ImportItemPa
 	if len(opts.FolderIDs) > 0 || parentID != "" {
 		b.notifyMutation(mgr, "folders-updated")
 	}
-	detail := toMCPItemDetail(*imported)
+	detail := toMCPItemDetail(mgr.activeVariantView(*imported))
 	return &detail, nil
 }
 
@@ -1056,7 +1061,7 @@ func (b *mcpBackend) LinkVariants(_ context.Context, library string, parentID st
 		return nil, err
 	}
 	b.notifyMutation(mgr, "items-updated")
-	detail := toMCPItemDetail(*updated)
+	detail := toMCPItemDetail(mgr.activeVariantView(*updated))
 	return &detail, nil
 }
 
@@ -1072,7 +1077,7 @@ func (b *mcpBackend) UnlinkVariant(_ context.Context, library string, parentID s
 		return nil, err
 	}
 	b.notifyMutation(mgr, "items-updated")
-	detail := toMCPItemDetail(*updated)
+	detail := toMCPItemDetail(mgr.activeVariantView(*updated))
 	return &detail, nil
 }
 
@@ -1088,7 +1093,7 @@ func (b *mcpBackend) SetPrimaryVariant(_ context.Context, library string, parent
 		return nil, err
 	}
 	b.notifyMutation(mgr, "items-updated")
-	detail := toMCPItemDetail(*updated)
+	detail := toMCPItemDetail(mgr.activeVariantView(*updated))
 	return &detail, nil
 }
 

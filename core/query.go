@@ -261,6 +261,16 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 	nameSort := isNameSortOrder(order)
 	n := len(m.itemsDesc)
 
+	isActive := func(id string) bool {
+		ref, exists := m.itemsByID[id]
+		return exists && !ref.InTrash
+	}
+	filterPage := func() {
+		for i := range page.Items {
+			filterItemActiveVariants(&page.Items[i], isActive)
+		}
+	}
+
 	if !nameSort && !onlyUnrated && len(folderScope) == 0 && simpleWorkspaceQuery(spec) {
 		page.Total = n
 		page.TotalSize = idx.totalSize
@@ -274,6 +284,7 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 					page.Items[i] = m.itemsDesc[n-1-offset-i]
 				}
 			}
+			filterPage()
 		}
 		return page, nil
 	}
@@ -296,6 +307,7 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 					page.Items[i] = m.itemsDesc[candList[mLen-1-offset-i]]
 				}
 			}
+			filterPage()
 		}
 		return page, nil
 	}
@@ -364,6 +376,7 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 			end := min(offset+limit, len(matchedItems))
 			page.Items = make([]Item, end-offset)
 			copy(page.Items, matchedItems[offset:end])
+			filterPage()
 		}
 		return page, nil
 	}
@@ -398,6 +411,7 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 			}
 			matched++
 		}
+		filterPage()
 		return page, nil
 	}
 
@@ -427,6 +441,7 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 		}
 		matched++
 	}
+	filterPage()
 	return page, nil
 }
 

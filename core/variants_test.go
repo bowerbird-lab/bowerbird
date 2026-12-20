@@ -327,3 +327,212 @@ func TestVariantFolderSync(t *testing.T) {
 		t.Fatalf("added page folders = %v, want [%s]", added.Folders, f2.ID)
 	}
 }
+
+func TestVariantTrashExcludesFromCountsAndRestores(t *testing.T) {
+	tmp := t.TempDir()
+	mgr := &LibraryManager{}
+	if _, err := mgr.CreateLibrary(tmp, "VariantTrashTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	defer mgr.CloseLibrary()
+
+	p1 := filepath.Join(tmp, "p1.png")
+	p2 := filepath.Join(tmp, "p2.png")
+	p3 := filepath.Join(tmp, "p3.png")
+	for i, p := range []string{p1, p2, p3} {
+		if err := os.WriteFile(p, makeSolidPNG(t, 16, 16, color.RGBA{R: uint8(60 + i*50), G: 80, B: 120, A: 255}), 0o644); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+
+	imported, err := mgr.ImportFiles([]string{p1, p2, p3})
+	if err != nil || len(imported) != 3 {
+		t.Fatalf("ImportFiles = %d, %v", len(imported), err)
+	}
+	aID, bID, cID := imported[0].ID, imported[1].ID, imported[2].ID
+
+	if _, err := mgr.LinkVariants(aID, []string{bID, cID}); err != nil {
+		t.Fatalf("LinkVariants: %v", err)
+	}
+
+	indexByID := func(trash bool) map[string]Item {
+		t.Helper()
+		page, err := mgr.WorkspaceIndexContext(context.Background(), QuerySpec{}, "desc", nil, false, trash)
+		if err != nil {
+			t.Fatalf("WorkspaceIndexContext(trash=%v): %v", trash, err)
+		}
+		m := make(map[string]Item, len(page.Items))
+		for _, it := range page.Items {
+			m[it.ID] = it
+		}
+		return m
+	}
+
+	queryByID := func() map[string]Item {
+		t.Helper()
+		page, err := mgr.QueryPage(QuerySpec{}, "desc", 0, 100, nil, false)
+		if err != nil {
+			t.Fatalf("QueryPage: %v", err)
+		}
+		m := make(map[string]Item, len(page.Items))
+		for _, it := range page.Items {
+			m[it.ID] = it
+		}
+		return m
+	}
+
+	cardsByID := func(ids ...string) map[string]Item {
+		t.Helper()
+		items, err := mgr.WorkspaceItems(ids)
+		if err != nil {
+			t.Fatalf("WorkspaceItems: %v", err)
+		}
+		m := make(map[string]Item, len(items))
+		for _, it := range items {
+			m[it.ID] = it
+		}
+		return m
+	}
+
+	assertVariants := func(label string, it Item, wantVariants []string, wantOf string) {
+		t.Helper()
+		if it.VariantOf != wantOf {
+			t.Fatalf("%s: VariantOf = %q, want %q", label, it.VariantOf, wantOf)
+		}
+		if len(it.Variants) != len(wantVariants) {
+			t.Fatalf("%s: Variants = %v, want %v", label, it.Variants, wantVariants)
+		}
+		for i := range wantVariants {
+			if it.Variants[i] != wantVariants[i] {
+				t.Fatalf("%s: Variants = %v, want %v", label, it.Variants, wantVariants)
+			}
+		}
+	}
+
+	active := indexByID(false)
+	assertVariants("initial active index A", active[aID], []string{bID, cID}, "")
+	assertVariants("initial active index B", active[bID], nil, aID)
+	assertVariants("initial active index C", active[cID], nil, aID)
+
+	if err := mgr.MoveToTrash(cID); err != nil {
+		t.Fatalf("MoveToTrash C: %v", err)
+	}
+	assertVariants("after trash C index A", indexByID(false)[aID], []string{bID}, "")
+	assertVariants("after trash C cards A", cardsByID(aID)[aID], []string{bID}, "")
+	assertVariants("after trash C query A", queryByID()[aID], []string{bID}, "")
+	assertVariants("after trash C trash index C", indexByID(true)[cID], nil, "")
+	if gp, gvars, err := mgr.GetVariantGroup(aID); err != nil || len(gvars) != 1 || gvars[0].ID != bID || len(gp.Variants) != 1 {
+		t.Fatalf("after trash C GetVariantGroup(A) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+	if gp, gvars, err := mgr.GetVariantGroup(cID); err != nil || len(gvars) != 0 || len(gp.Variants) != 0 || gp.VariantOf != "" {
+		t.Fatalf("after trash C GetVariantGroup(C) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+
+	if err := mgr.MoveToTrash(bID); err != nil {
+		t.Fatalf("MoveToTrash B: %v", err)
+	}
+	assertVariants("after trash B+C index A", indexByID(false)[aID], nil, "")
+	assertVariants("after trash B+C cards A", cardsByID(aID)[aID], nil, "")
+	assertVariants("after trash B+C query A", queryByID()[aID], nil, "")
+	if gp, gvars, err := mgr.GetVariantGroup(aID); err != nil || len(gvars) != 0 || len(gp.Variants) != 0 {
+		t.Fatalf("after trash B+C GetVariantGroup(A) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+
+	if err := mgr.MoveToTrash(aID); err != nil {
+		t.Fatalf("MoveToTrash A: %v", err)
+	}
+	trashAll := indexByID(true)
+	assertVariants("all trashed A", trashAll[aID], nil, "")
+	assertVariants("all trashed B", trashAll[bID], nil, "")
+	assertVariants("all trashed C", trashAll[cID], nil, "")
+	cardsAll := cardsByID(aID, bID, cID)
+	assertVariants("all trashed card A", cardsAll[aID], nil, "")
+	assertVariants("all trashed card B", cardsAll[bID], nil, "")
+	assertVariants("all trashed card C", cardsAll[cID], nil, "")
+	for _, id := range []string{aID, bID, cID} {
+		if gp, gvars, err := mgr.GetVariantGroup(id); err != nil || len(gvars) != 0 || len(gp.Variants) != 0 || gp.VariantOf != "" {
+			t.Fatalf("all trashed GetVariantGroup(%s) = (%+v, %+v, %v)", id, gp, gvars, err)
+		}
+	}
+
+	if err := mgr.RestoreFromTrash(aID); err != nil {
+		t.Fatalf("RestoreFromTrash A: %v", err)
+	}
+	assertVariants("restore A only index A", indexByID(false)[aID], nil, "")
+	if err := mgr.RestoreFromTrash(bID); err != nil {
+		t.Fatalf("RestoreFromTrash B: %v", err)
+	}
+	assertVariants("restore A+B index A", indexByID(false)[aID], []string{bID}, "")
+	if err := mgr.RestoreFromTrash(cID); err != nil {
+		t.Fatalf("RestoreFromTrash C: %v", err)
+	}
+	assertVariants("restore all index A", indexByID(false)[aID], []string{bID, cID}, "")
+
+	if err := mgr.MoveToTrash(aID); err != nil {
+		t.Fatalf("MoveToTrash cover A: %v", err)
+	}
+	assertVariants("cover trashed trash index A", indexByID(true)[aID], nil, "")
+	activeAfterCoverTrash := indexByID(false)
+	assertVariants("cover trashed active B", activeAfterCoverTrash[bID], nil, "")
+	assertVariants("cover trashed active C", activeAfterCoverTrash[cID], nil, "")
+	queryAfterCoverTrash := queryByID()
+	assertVariants("cover trashed query B", queryAfterCoverTrash[bID], nil, "")
+	assertVariants("cover trashed query C", queryAfterCoverTrash[cID], nil, "")
+	if gp, gvars, err := mgr.GetVariantGroup(aID); err != nil || len(gvars) != 0 || len(gp.Variants) != 0 {
+		t.Fatalf("cover trashed GetVariantGroup(A) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+	if gp, gvars, err := mgr.GetVariantGroup(bID); err != nil || len(gvars) != 0 || gp.VariantOf != "" {
+		t.Fatalf("cover trashed GetVariantGroup(B) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+
+	if err := mgr.RestoreFromTrash(aID); err != nil {
+		t.Fatalf("RestoreFromTrash cover A: %v", err)
+	}
+	assertVariants("cover restored index A", indexByID(false)[aID], []string{bID, cID}, "")
+	if gp, gvars, err := mgr.GetVariantGroup(aID); err != nil || len(gvars) != 2 || len(gp.Variants) != 2 {
+		t.Fatalf("cover restored GetVariantGroup(A) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+}
+
+func TestVariantReorderPreservesTrashedMember(t *testing.T) {
+	tmp := t.TempDir()
+	mgr := &LibraryManager{}
+	if _, err := mgr.CreateLibrary(tmp, "VariantReorderTrashTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	defer mgr.CloseLibrary()
+
+	paths := make([]string, 3)
+	for i := range 3 {
+		p := filepath.Join(tmp, fmt.Sprintf("r%d.png", i+1))
+		if err := os.WriteFile(p, makeSolidPNG(t, 16, 16, color.RGBA{R: uint8(40 + i*60), G: 90, B: 140, A: 255}), 0o644); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+		paths[i] = p
+	}
+	imported, err := mgr.ImportFiles(paths)
+	if err != nil || len(imported) != 3 {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	aID, bID, cID := imported[0].ID, imported[1].ID, imported[2].ID
+	if _, err := mgr.LinkVariants(aID, []string{bID, cID}); err != nil {
+		t.Fatalf("LinkVariants: %v", err)
+	}
+	if err := mgr.MoveToTrash(bID); err != nil {
+		t.Fatalf("MoveToTrash B: %v", err)
+	}
+	if _, err := mgr.ReorderVariants(aID, []string{cID, aID}); err != nil {
+		t.Fatalf("ReorderVariants: %v", err)
+	}
+	gp, gvars, err := mgr.GetVariantGroup(cID)
+	if err != nil || gp.ID != cID || len(gvars) != 1 || gvars[0].ID != aID {
+		t.Fatalf("before restore B: GetVariantGroup(C) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+	if err := mgr.RestoreFromTrash(bID); err != nil {
+		t.Fatalf("RestoreFromTrash B: %v", err)
+	}
+	gp, gvars, err = mgr.GetVariantGroup(cID)
+	if err != nil || gp.ID != cID || len(gvars) != 2 || gvars[0].ID != aID || gvars[1].ID != bID {
+		t.Fatalf("after restore B: GetVariantGroup(C) = (%+v, %+v, %v)", gp, gvars, err)
+	}
+}

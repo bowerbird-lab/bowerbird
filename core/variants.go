@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -661,10 +663,148 @@ func (m *LibraryManager) ReorderVariants(rootID string, orderedIDs []string) (*I
 	return parent, nil
 }
 
+func filterItemActiveVariants(it *Item, isActive func(string) bool) {
+	if it == nil {
+		return
+	}
+	if it.InTrash {
+		it.Variants = nil
+		it.VariantOf = ""
+		return
+	}
+	if it.VariantOf != "" && !isActive(it.VariantOf) {
+		it.VariantOf = ""
+	}
+	if len(it.Variants) == 0 {
+		return
+	}
+	var filtered []string
+	changed := false
+	for i, vid := range it.Variants {
+		if isActive(vid) {
+			if changed {
+				filtered = append(filtered, vid)
+			}
+			continue
+		}
+		if !changed {
+			changed = true
+			if i > 0 {
+				filtered = make([]string, i, len(it.Variants)-1)
+				copy(filtered, it.Variants[:i])
+			}
+		}
+	}
+	if changed {
+		it.Variants = filtered
+	}
+}
+
+func (m *LibraryManager) filterActiveVariants(items []Item) {
+	m.filterActiveVariantsContext(context.Background(), items)
+}
+
+func (m *LibraryManager) filterActiveVariantsContext(ctx context.Context, items []Item) {
+	if len(items) == 0 {
+		return
+	}
+	m.mu.RLock()
+	db := m.db
+	m.mu.RUnlock()
+	m.filterActiveVariantsLocked(ctx, db, items)
+}
+
+func (m *LibraryManager) filterActiveVariantsLocked(ctx context.Context, db *sql.DB, items []Item) {
+	if len(items) == 0 {
+		return
+	}
+	var refs []string
+	var seen map[string]struct{}
+	for i := range items {
+		it := &items[i]
+		if it.InTrash {
+			it.Variants = nil
+			it.VariantOf = ""
+			continue
+		}
+		if it.VariantOf != "" {
+			if seen == nil {
+				seen = make(map[string]struct{})
+			}
+			if _, ok := seen[it.VariantOf]; !ok {
+				seen[it.VariantOf] = struct{}{}
+				refs = append(refs, it.VariantOf)
+			}
+		}
+		for _, vid := range it.Variants {
+			if vid == "" {
+				continue
+			}
+			if seen == nil {
+				seen = make(map[string]struct{})
+			}
+			if _, ok := seen[vid]; !ok {
+				seen[vid] = struct{}{}
+				refs = append(refs, vid)
+			}
+		}
+	}
+	if len(refs) == 0 || db == nil {
+		return
+	}
+	active := make(map[string]bool, len(refs))
+	const chunkSize = 500
+	for start := 0; start < len(refs); start += chunkSize {
+		end := min(start+chunkSize, len(refs))
+		chunk := refs[start:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		rows, err := db.QueryContext(ctx, "SELECT id FROM items WHERE id IN ("+strings.Join(placeholders, ",")+") AND COALESCE(in_trash,0)=0", args...)
+		if err != nil {
+			return
+		}
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil && id != "" {
+				active[id] = true
+			}
+		}
+		rows.Close()
+	}
+	isActive := func(id string) bool { return active[id] }
+	for i := range items {
+		filterItemActiveVariants(&items[i], isActive)
+	}
+}
+
+func (m *LibraryManager) activeVariantView(it Item) Item {
+	if it.InTrash {
+		it.Variants = nil
+		it.VariantOf = ""
+		return it
+	}
+	if len(it.Variants) == 0 && it.VariantOf == "" {
+		return it
+	}
+	items := []Item{it}
+	m.filterActiveVariants(items)
+	return items[0]
+}
+
 func (m *LibraryManager) GetVariantGroup(itemID string) (*Item, []Item, error) {
 	item, err := m.GetItem(itemID)
 	if err != nil || item == nil {
 		return nil, nil, errors.New("item not found")
+	}
+	if item.InTrash {
+		cp := *item
+		cp.Variants = nil
+		cp.VariantOf = ""
+		return &cp, nil, nil
 	}
 	primary := item
 	if item.VariantOf != "" {
@@ -673,17 +813,28 @@ func (m *LibraryManager) GetVariantGroup(itemID string) (*Item, []Item, error) {
 		}
 	}
 	if len(primary.Variants) == 0 {
-		return primary, nil, nil
+		cp := *primary
+		cp.VariantOf = ""
+		return &cp, nil, nil
 	}
 	variants := make([]Item, 0, len(primary.Variants))
+	activeIDs := make([]string, 0, len(primary.Variants))
 	for _, vid := range primary.Variants {
 		vIt, vErr := m.GetItem(vid)
 		if vErr != nil || vIt == nil || vIt.InTrash {
 			continue
 		}
 		variants = append(variants, *vIt)
+		activeIDs = append(activeIDs, vIt.ID)
 	}
-	return primary, variants, nil
+	primaryCopy := *primary
+	if len(activeIDs) > 0 {
+		primaryCopy.Variants = activeIDs
+	} else {
+		primaryCopy.Variants = nil
+	}
+	primaryCopy.VariantOf = ""
+	return &primaryCopy, variants, nil
 }
 
 func (m *LibraryManager) AddVariantFromFile(parentID string, sourcePath string) (*Item, error) {

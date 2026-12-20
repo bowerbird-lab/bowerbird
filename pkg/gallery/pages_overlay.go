@@ -3,6 +3,7 @@ package gallery
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"bowerbird/pkg/thumb"
@@ -76,6 +77,70 @@ func layoutPagesCanvas(cardWidths []float64, cardH, canvasW, padX, topPad, botto
 	return out, y + cardH + bottomPad
 }
 
+func orderedOverlayPages(spec *Spec, coverID string) (*Item, []Item) {
+	if spec == nil || spec.VariantPagesAt == nil || coverID == "" {
+		return nil, nil
+	}
+	allPages := spec.VariantPagesAt(coverID)
+	var coverItem *Item
+	orderedPages := make([]Item, 0, len(allPages))
+	for i := range allPages {
+		if allPages[i].ID == coverID {
+			cp := allPages[i]
+			coverItem = &cp
+			orderedPages = append(orderedPages, cp)
+			break
+		}
+	}
+	for i := range allPages {
+		if allPages[i].ID != "" && allPages[i].ID != coverID {
+			orderedPages = append(orderedPages, allPages[i])
+		}
+	}
+	if len(orderedPages) == 0 || (coverItem != nil && len(orderedPages) <= 1) {
+		return nil, nil
+	}
+	return coverItem, orderedPages
+}
+
+func stepPagesOverlaySelection(spec *Spec, coverID string, delta int) bool {
+	if spec == nil || spec.SelectItem == nil || coverID == "" {
+		return false
+	}
+	_, ordered := orderedOverlayPages(spec, coverID)
+	if len(ordered) <= 1 {
+		return false
+	}
+	var sel []string
+	if spec.SelectedIDs != nil {
+		sel = spec.SelectedIDs()
+	}
+	curIdx := -1
+	for i := range ordered {
+		if slices.Contains(sel, ordered[i].ID) {
+			curIdx = i
+			break
+		}
+	}
+	if curIdx < 0 && spec.IsSelected != nil {
+		for i := range ordered {
+			if spec.IsSelected(ordered[i].ID) {
+				curIdx = i
+				break
+			}
+		}
+	}
+	next := 0
+	if curIdx >= 0 {
+		next = (curIdx + delta) % len(ordered)
+		if next < 0 {
+			next += len(ordered)
+		}
+	}
+	spec.SelectItem(ordered[next].ID, false, false)
+	return true
+}
+
 func renderPagesOverlay(
 	cx *nsgocore.Scope,
 	spec *Spec,
@@ -96,23 +161,8 @@ func renderPagesOverlay(
 		return nil
 	}
 
-	allPages := spec.VariantPagesAt(coverID)
-	var coverItem *Item
-	orderedPages := make([]Item, 0, len(allPages))
-	for i := range allPages {
-		if allPages[i].ID == coverID {
-			cp := allPages[i]
-			coverItem = &cp
-			orderedPages = append(orderedPages, cp)
-			break
-		}
-	}
-	for i := range allPages {
-		if allPages[i].ID != "" && allPages[i].ID != coverID {
-			orderedPages = append(orderedPages, allPages[i])
-		}
-	}
-	if len(orderedPages) == 0 || (coverItem != nil && len(orderedPages) <= 1) {
+	coverItem, orderedPages := orderedOverlayPages(spec, coverID)
+	if len(orderedPages) == 0 {
 		return nil
 	}
 
@@ -380,6 +430,7 @@ func renderOverlayCoverCard(
 		startScale = float32(clampFloat(origin.h/pos.h, 0.55, 1.5, 1.0))
 	}
 
+	var dragStarted bool
 	return nsgocore.View{
 		TestID:  "gallery-pages-cover-" + cover.ID,
 		Label:   cover.Name,
@@ -423,7 +474,21 @@ func renderOverlayCoverCard(
 			}
 			return st
 		},
+		OnPan: func(ev nsgocore.PanEvent) {
+			if ev.Phase == nsgocore.GestureBegan {
+				dragStarted = true
+				if spec.OnDragStart != nil {
+					spec.OnDragStart(cover.ID)
+				}
+			} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
+				dragStarted = false
+			}
+		},
 		OnPress: func(ev nsgocore.PressEvent) {
+			if dragStarted {
+				dragStarted = false
+				return
+			}
 			if focusGallery != nil {
 				focusGallery()
 			}
@@ -495,6 +560,7 @@ func renderOverlayPageCard(
 	startDY := clampFloat((origin.y+origin.h/2)-(pos.y+pos.h/2), -360, 360, 0)
 	dur := time.Duration(200+min(index, 8)*18) * time.Millisecond
 
+	var dragStarted bool
 	return nsgocore.View{
 		TestID:  "gallery-item-" + pageID,
 		Label:   page.Name,
@@ -539,7 +605,21 @@ func renderOverlayPageCard(
 			}
 			return st
 		},
+		OnPan: func(ev nsgocore.PanEvent) {
+			if ev.Phase == nsgocore.GestureBegan {
+				dragStarted = true
+				if spec.OnDragStart != nil {
+					spec.OnDragStart(pageID)
+				}
+			} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
+				dragStarted = false
+			}
+		},
 		OnPress: func(ev nsgocore.PressEvent) {
+			if dragStarted {
+				dragStarted = false
+				return
+			}
 			if focusGallery != nil {
 				focusGallery()
 			}

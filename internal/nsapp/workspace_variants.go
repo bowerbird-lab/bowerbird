@@ -92,6 +92,47 @@ func (w *Workspace) EnsureVariantGroupLoaded(item core.Item) (*core.Item, []core
 	return w.variantPrimary.Get(), w.variantItems.Get()
 }
 
+func (w *Workspace) CurrentPreviewCollectionPages() []core.Item {
+	if w == nil || w.variantPrimary == nil || w.variantItems == nil {
+		return nil
+	}
+	vp := w.variantPrimary.Get()
+	vList := w.variantItems.Get()
+	if vp == nil || len(vList) == 0 {
+		return nil
+	}
+	curID := ""
+	if w.previewVariantID != nil {
+		curID = w.previewVariantID.Get()
+	}
+	if curID == "" {
+		items := w.items.Get()
+		idx := w.previewIndex.Get()
+		if idx >= 0 && idx < len(items) {
+			curID = items[idx].ID
+		}
+	}
+	if curID == "" {
+		return nil
+	}
+	matched := vp.ID == curID
+	if !matched {
+		for i := range vList {
+			if vList[i].ID == curID {
+				matched = true
+				break
+			}
+		}
+	}
+	if !matched {
+		return nil
+	}
+	all := make([]core.Item, 0, 1+len(vList))
+	all = append(all, *vp)
+	all = append(all, vList...)
+	return all
+}
+
 func (w *Workspace) PreviewPagesForItem(item core.Item) []core.Item {
 	if len(item.Variants) == 0 && item.VariantOf == "" {
 		return nil
