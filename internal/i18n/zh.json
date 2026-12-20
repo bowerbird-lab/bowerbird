@@ -4,6 +4,28 @@
     "noActiveLibrary": "未选择资源库",
     "openSetup": "创建或打开资源库"
   },
+  "pluginWindow": {
+    "localPlugin": "本地插件",
+    "pinned": "固定",
+    "openPages": "已打开",
+    "newPage": "新建页面",
+    "mergedCount": "已合并 {{count}} 个页面",
+    "interceptDownloads": "自动拦截下载",
+    "importedCount": "已导入 {{count}} 项",
+    "ready": "就绪",
+    "loading": "加载中…",
+    "back": "后退",
+    "forward": "前进",
+    "reload": "重新加载",
+    "openInBrowser": "在浏览器中打开",
+    "moreActions": "更多操作",
+    "toggleSidebar": "切换标签边栏",
+    "pinTab": "固定页面",
+    "unpinTab": "取消固定",
+    "closeTab": "关闭页面",
+    "pluginSettings": "插件设置",
+    "noLibrary": "未打开资源库"
+  },
   "appMenu": {
     "about": "关于 Bowerbird",
     "capture": "截图",

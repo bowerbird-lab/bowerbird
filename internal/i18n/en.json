@@ -4,6 +4,28 @@
     "noActiveLibrary": "No active library",
     "openSetup": "Set up or open a library"
   },
+  "pluginWindow": {
+    "localPlugin": "Local plugin",
+    "pinned": "Pinned",
+    "openPages": "Open pages",
+    "newPage": "New page",
+    "mergedCount": "Merged {{count}} views",
+    "interceptDownloads": "Intercept downloads",
+    "importedCount": "Imported {{count}}",
+    "ready": "Ready",
+    "loading": "Loading…",
+    "back": "Back",
+    "forward": "Forward",
+    "reload": "Reload",
+    "openInBrowser": "Open in browser",
+    "moreActions": "More actions",
+    "toggleSidebar": "Toggle tabs sidebar",
+    "pinTab": "Pin page",
+    "unpinTab": "Unpin page",
+    "closeTab": "Close page",
+    "pluginSettings": "Plugin settings",
+    "noLibrary": "No library"
+  },
   "appMenu": {
     "about": "About Bowerbird",
     "capture": "Capture",

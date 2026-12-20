@@ -100,6 +100,7 @@ type Prefs struct {
 	InspectorOpen        bool     `json:"inspectorOpen"`
 	SidebarOpen          bool     `json:"sidebarOpen"`
 	SidebarWidth         float64  `json:"sidebarWidth"`
+	PluginSidebarWidth   float64  `json:"pluginSidebarWidth,omitempty"`
 	InspectorWidth       float64  `json:"inspectorWidth"`
 	ShowNames            bool     `json:"showNames"`
 	ShowExt              bool     `json:"showExt"`
@@ -139,6 +140,7 @@ func DefaultPrefs() Prefs {
 		InspectorOpen:        true,
 		SidebarOpen:          true,
 		SidebarWidth:         defaultSidebarW,
+		PluginSidebarWidth:   196,
 		InspectorWidth:       defaultInspectorW,
 		ShowNames:            true,
 		ShowExt:              true,
@@ -173,6 +175,7 @@ func NormalizePrefs(p Prefs) Prefs {
 		p.DarkTheme = sharedtheme.DefaultDark
 	}
 	p.SidebarWidth = clampFloat(p.SidebarWidth, minSidebarW, maxSidebarW, defaultSidebarW)
+	p.PluginSidebarWidth = clampFloat(p.PluginSidebarWidth, 148, 340, 196)
 	p.InspectorWidth = clampFloat(p.InspectorWidth, minInspectorW, maxInspectorW, defaultInspectorW)
 	p.RowHeight = clampFloat(p.RowHeight, minGalleryRowHeight, maxGalleryRowHeight, defaultRowHeight)
 	if p.LayoutMode != "justified" && p.LayoutMode != "grid" && p.LayoutMode != "list" {

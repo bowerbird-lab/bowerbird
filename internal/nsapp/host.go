@@ -68,6 +68,7 @@ type Host struct {
 	activeWSKey      string
 	keyedWins        map[string]*desktop.Window
 	winScopes        map[string]*nsgocore.Scope
+	pluginWins       map[string]*pluginWindowSession
 	tray             *desktop.Tray
 	hotkeys          []*desktop.HotKey
 	listeners        map[uint64]func(name string, payload any)
@@ -199,8 +200,8 @@ func (h *Host) closeDisabledPluginWindows() {
 		if !ok {
 			continue
 		}
-		pluginID, _, hasSep := strings.Cut(rest, ":")
-		if !hasSep || pluginID == "" {
+		pluginID, _, _ := strings.Cut(rest, ":")
+		if pluginID == "" {
 			continue
 		}
 		if h.pluginHost.IsEnabled(pluginID) {
@@ -211,6 +212,7 @@ func (h *Host) closeDisabledPluginWindows() {
 		}
 		delete(h.keyedWins, k)
 		delete(h.winScopes, k)
+		delete(h.pluginWins, pluginID)
 	}
 	h.mu.Unlock()
 	if len(toClose) == 0 {
@@ -325,6 +327,7 @@ func newHostBase(mgr *core.LibraryManager, svc *core.Service, userDataDir string
 		workspaces:  make(map[string]*Workspace),
 		keyedWins:   make(map[string]*desktop.Window),
 		winScopes:   make(map[string]*nsgocore.Scope),
+		pluginWins:  make(map[string]*pluginWindowSession),
 		listeners:   make(map[uint64]func(name string, payload any)),
 	}
 }
@@ -542,7 +545,7 @@ func (h *Host) UpdatePrefs(fn func(*Prefs)) {
 }
 
 func windowSupportsMaterial(key string) bool {
-	return key == "main" || strings.HasPrefix(key, "main-") || key == "settings"
+	return key == "main" || strings.HasPrefix(key, "main-") || key == "settings" || strings.HasPrefix(key, "plugin:")
 }
 
 func (h *Host) windowMaterialFor(key string) desktop.WindowMaterial {
