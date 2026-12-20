@@ -84,6 +84,9 @@ func NewLibraryManager() *LibraryManager {
 	if err := mgr.mobileServer.Start(); err != nil {
 		log.Printf("[Core] failed to start mobile server: %v", err)
 	}
+	if _, err := SyncBundledSkill(); err != nil {
+		log.Printf("[Core] failed to sync bundled MCP skill: %v", err)
+	}
 
 	if store != nil {
 		savedPath := store.GetActiveLibraryPath()

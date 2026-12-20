@@ -9,7 +9,11 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"bowerbird/pkg/mcpserver"
 )
+
+type MCPSettings = mcpserver.Settings
 
 type UserData struct {
 	ActiveLibraryPath      string              `json:"activeLibraryPath"`
@@ -21,6 +25,7 @@ type UserData struct {
 	VibrancyEnabled        *bool               `json:"vibrancyEnabled,omitempty"`
 	Network                NetworkSettings     `json:"network,omitempty"`
 	Mobile                 *MobileSettings     `json:"mobile,omitempty"`
+	MCP                    *MCPSettings        `json:"mcp,omitempty"`
 	Shortcuts              *ShortcutSettings   `json:"shortcuts,omitempty"`
 	Screenshot             *ScreenshotSettings `json:"screenshot,omitempty"`
 	DropZone               *DropZoneSettings   `json:"dropZone,omitempty"`
@@ -502,6 +507,24 @@ func (s *UserDataStore) SetDropZoneSettings(settings DropZoneSettings) error {
 	defer s.mu.Unlock()
 	norm := NormalizeDropZoneSettings(settings)
 	s.data.DropZone = &norm
+	s.data.UpdatedAt = time.Now().Unix()
+	return s.saveLocked()
+}
+
+func (s *UserDataStore) GetMCPSettings() MCPSettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.data.MCP == nil {
+		return mcpserver.DefaultSettings()
+	}
+	return *s.data.MCP
+}
+
+func (s *UserDataStore) SetMCPSettings(settings MCPSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cp := settings
+	s.data.MCP = &cp
 	s.data.UpdatedAt = time.Now().Unix()
 	return s.saveLocked()
 }

@@ -1,12 +1,19 @@
 package main
 
 import (
+	"context"
 	_ "embed"
+	"flag"
+	"fmt"
 	"log"
+	"os"
+	"os/signal"
 	"runtime"
+	"syscall"
 
 	"bowerbird/core"
 	"bowerbird/internal/nsapp"
+	"bowerbird/pkg/mcpserver"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/nsgo-dev/nsgo"
@@ -19,7 +26,40 @@ var trayIconPNG []byte
 //go:embed assets/app-icon-rounded.png
 var appIconPNG []byte
 
+func maybeRunMCPStdio() bool {
+	if len(os.Args) < 2 {
+		return false
+	}
+	switch os.Args[1] {
+	case "--mcp-stdio", "mcp-stdio", "mcp":
+	default:
+		return false
+	}
+
+	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
+	fs.SetOutput(os.Stderr)
+	endpoint := fs.String("endpoint", "", "Bowerbird MCP HTTP endpoint URL")
+	token := fs.String("token", "", "Optional bearer token for Bowerbird MCP")
+	_ = fs.Parse(os.Args[2:])
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := mcpserver.RunStdioBridge(ctx, mcpserver.StdioBridgeConfig{
+		Endpoint: *endpoint,
+		Token:    *token,
+	}); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "bowerbird mcp bridge error: %v\n", err)
+		os.Exit(1)
+	}
+	return true
+}
+
 func main() {
+	if maybeRunMCPStdio() {
+		return
+	}
+
 	sessionName := "nsgo-desktop"
 	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		sessionName = "nsgo-mobile"

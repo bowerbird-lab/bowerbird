@@ -16,6 +16,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"bowerbird/pkg/mcpserver"
+	"bowerbird/skills"
 )
 
 type Service struct {
@@ -1240,4 +1243,103 @@ func (s *Service) SetMobileURLImporter(fn func(rawURL, folderID string) ([]Item,
 	if server := s.mgr.GetMobileServer(); server != nil {
 		server.SetURLImporter(fn)
 	}
+}
+
+func (s *Service) GetMCPSettings() MCPSettings {
+	root := s.root()
+	if root == nil || root.userData == nil {
+		return mcpserver.DefaultSettings()
+	}
+	return root.userData.GetMCPSettings()
+}
+
+func (s *Service) SetMCPSettings(settings MCPSettings) error {
+	root := s.root()
+	if root == nil || root.userData == nil {
+		return ErrCoreNotInitialized
+	}
+	if err := root.userData.SetMCPSettings(settings); err != nil {
+		return err
+	}
+	s.emit(MCPSettingsChangedEvent, settings)
+	return nil
+}
+
+func (s *Service) GetMCPStatus() MCPStatus {
+	settings := s.GetMCPSettings()
+	port := s.GetAPIServerPort()
+	if port <= 0 {
+		port = 41595
+	}
+	return MCPStatus{
+		Enabled:      settings.Enabled,
+		AllowWrite:   settings.AllowWrite,
+		RequireToken: settings.RequireToken,
+		HasToken:     strings.TrimSpace(settings.Token) != "",
+		Token:        settings.Token,
+		Port:         port,
+		EndpointURL:  fmt.Sprintf("http://127.0.0.1:%d/mcp", port),
+		SkillPath:    BundledSkillPath(),
+		SkillURI:     skills.DefaultSkillURI,
+	}
+}
+
+func (s *Service) GenerateMCPToken() (string, error) {
+	root := s.root()
+	if root == nil || root.userData == nil {
+		return "", ErrCoreNotInitialized
+	}
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	token := "bb_mcp_" + hex.EncodeToString(buf)
+	settings := root.userData.GetMCPSettings()
+	settings.Token = token
+	settings.RequireToken = true
+	if err := root.userData.SetMCPSettings(settings); err != nil {
+		return "", err
+	}
+	s.emit(MCPSettingsChangedEvent, settings)
+	return token, nil
+}
+
+func (s *Service) ClearMCPToken() error {
+	root := s.root()
+	if root == nil || root.userData == nil {
+		return ErrCoreNotInitialized
+	}
+	settings := root.userData.GetMCPSettings()
+	settings.Token = ""
+	settings.RequireToken = false
+	if err := root.userData.SetMCPSettings(settings); err != nil {
+		return err
+	}
+	s.emit(MCPSettingsChangedEvent, settings)
+	return nil
+}
+
+func (s *Service) GetBundledSkillPath() string {
+	path, err := SyncBundledSkill()
+	if err != nil {
+		return BundledSkillPath()
+	}
+	return path
+}
+
+func (s *Service) GetBundledSkillMarkdown() string {
+	return BundledSkillMarkdown()
+}
+
+func (s *Service) ListSkillInstallTargets() []SkillInstallTarget {
+	return ListSkillInstallTargets()
+}
+
+func (s *Service) InstallSkillToTarget(targetID string) (string, error) {
+	return InstallSkillToTarget(targetID)
+}
+
+func (s *Service) OpenSkillsFolder() error {
+	_, _ = SyncBundledSkill()
+	return s.OpenFolder(BundledSkillDir())
 }

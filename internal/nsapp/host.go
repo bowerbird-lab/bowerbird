@@ -64,6 +64,8 @@ type Host struct {
 	mu               sync.RWMutex
 	mainWin          *desktop.Window
 	mainWS           *Workspace
+	workspaces       map[string]*Workspace
+	activeWSKey      string
 	keyedWins        map[string]*desktop.Window
 	winScopes        map[string]*nsgocore.Scope
 	tray             *desktop.Tray
@@ -320,6 +322,7 @@ func newHostBase(mgr *core.LibraryManager, svc *core.Service, userDataDir string
 		themes:      LoadThemeCatalog(userDataDir),
 		peerStore:   pStore,
 		prefsCache:  prefs,
+		workspaces:  make(map[string]*Workspace),
 		keyedWins:   make(map[string]*desktop.Window),
 		winScopes:   make(map[string]*nsgocore.Scope),
 		listeners:   make(map[uint64]func(name string, payload any)),
@@ -930,6 +933,10 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 		targetSvc = h.svc
 	}
 	ws := NewWorkspace(h, targetSvc)
+	h.mu.Lock()
+	h.workspaces[winKey] = ws
+	h.activeWSKey = winKey
+	h.mu.Unlock()
 	h.RunOnMain(func() {
 		mat := h.windowMaterialFor(winKey)
 		win := desktop.OpenWindow(h.app, desktop.WindowOptions{
@@ -953,6 +960,10 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 				h.mu.Lock()
 				delete(h.keyedWins, winKey)
 				delete(h.winScopes, winKey)
+				delete(h.workspaces, winKey)
+				if h.activeWSKey == winKey {
+					h.activeWSKey = "main"
+				}
 				h.mu.Unlock()
 				if targetSvc != nil && targetSvc != h.svc {
 					targetSvc.ReleaseWindow()
@@ -1190,6 +1201,13 @@ func (h *Host) ensureMainWorkspace() *Workspace {
 	defer h.mu.Unlock()
 	if h.mainWS == nil {
 		h.mainWS = NewWorkspace(h, h.svc)
+	}
+	if h.workspaces == nil {
+		h.workspaces = make(map[string]*Workspace)
+	}
+	h.workspaces["main"] = h.mainWS
+	if h.activeWSKey == "" {
+		h.activeWSKey = "main"
 	}
 	return h.mainWS
 }

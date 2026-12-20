@@ -13,12 +13,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"bowerbird/pkg/mcpserver"
 )
 
 type AssetServer struct {
-	port     int
-	listener net.Listener
-	manager  *LibraryManager
+	port      int
+	listener  net.Listener
+	manager   *LibraryManager
+	mcpServer *mcpserver.Server
 }
 
 func newAssetServer(manager *LibraryManager) *AssetServer {
@@ -52,6 +55,10 @@ func (s *AssetServer) start() {
 	mux.HandleFunc("/asset/icon/", s.handleSystemIconRequest)
 	mux.HandleFunc("/asset/plugins/", s.handlePluginAssetRequest)
 	s.registerAPIRoutes(mux)
+	s.mcpServer = mcpserver.New(newMCPBackend(s.manager))
+	mcpHandler := s.mcpServer.HTTPHandler()
+	mux.Handle("/mcp", mcpHandler)
+	mux.Handle("/mcp/", mcpHandler)
 
 	handler := s.corsMiddleware(mux)
 
@@ -67,8 +74,8 @@ func (s *AssetServer) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, HEAD")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Requested-With, Range, Origin")
-		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Requested-With, Range, Origin, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, X-MCP-Token")
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type, Mcp-Session-Id")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

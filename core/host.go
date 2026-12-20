@@ -1,5 +1,12 @@
 package core
 
+import "bowerbird/pkg/mcpserver"
+
+type WorkspaceStateProvider interface {
+	GetWorkspaceContext(includeItems bool) (*mcpserver.WorkspaceContext, error)
+	SetWorkspaceView(update mcpserver.WorkspaceViewUpdate) (*mcpserver.WorkspaceContext, error)
+}
+
 type WindowSpec struct {
 	Name            string
 	Title           string
@@ -49,6 +56,12 @@ type Host interface {
 func AttachHost(s *Service, h Host) {
 	if s != nil {
 		s.host = h
+		if s.mgr != nil {
+			s.mgr.SetHost(h)
+		}
+		if s.rootMgr != nil && s.rootMgr != s.mgr {
+			s.rootMgr.SetHost(h)
+		}
 	}
 }
 

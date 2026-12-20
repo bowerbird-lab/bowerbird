@@ -1,0 +1,138 @@
+package nsapp
+
+import (
+	"encoding/json"
+	"image/color"
+	"strings"
+	"testing"
+
+	"bowerbird/core"
+	"bowerbird/pkg/mcpserver"
+
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+func TestHostWorkspaceMCPBridge(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "BridgeLib"); err != nil {
+		t.Fatalf("create library: %v", err)
+	}
+	folder, err := svc.CreateFolder("UI Kit", "")
+	if err != nil {
+		t.Fatalf("create folder: %v", err)
+	}
+	sampleDir := t.TempDir()
+	imgPath := writeTestPNG(t, sampleDir, "sample.png", 64, 64, color.RGBA{R: 80, G: 140, B: 220, A: 255})
+	imported, err := svc.ImportFiles([]string{imgPath})
+	if err != nil || len(imported) != 1 {
+		t.Fatalf("import sample: %v", err)
+	}
+	item := imported[0]
+	if err := svc.AddItemToFolder(item.ID, folder.ID); err != nil {
+		t.Fatalf("add item to folder: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+
+	ws := NewWorkspace(host, svc)
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	ws.RefreshAll()
+	app.Settle()
+
+	ws.SetSelection([]string{item.ID})
+	app.Settle()
+
+	ctxSnap, err := host.GetWorkspaceContext(true)
+	if err != nil {
+		t.Fatalf("GetWorkspaceContext: %v", err)
+	}
+	if ctxSnap.Library == nil || ctxSnap.Library.Name != "BridgeLib" {
+		t.Fatalf("unexpected library in context: %+v", ctxSnap.Library)
+	}
+	if len(ctxSnap.SelectedIDs) != 1 || ctxSnap.SelectedIDs[0] != item.ID {
+		t.Fatalf("unexpected selectedIDs: %v", ctxSnap.SelectedIDs)
+	}
+	if len(ctxSnap.SelectedItems) != 1 || ctxSnap.SelectedItems[0].ID != item.ID {
+		t.Fatalf("expected included selected item summary, got %+v", ctxSnap.SelectedItems)
+	}
+
+	q := "sample"
+	updated, err := host.SetWorkspaceView(mcpserver.WorkspaceViewUpdate{
+		FolderID:      folder.ID,
+		SearchQuery:   &q,
+		SelectItemIDs: []string{item.ID},
+	})
+	app.Settle()
+	if err != nil {
+		t.Fatalf("SetWorkspaceView: %v", err)
+	}
+	if updated.Nav != NavFolder || updated.FolderID != folder.ID || updated.FolderName != "UI Kit" {
+		t.Fatalf("expected folder navigation, got %+v", updated)
+	}
+	if updated.SearchQuery != "sample" {
+		t.Fatalf("expected search query 'sample', got %q", updated.SearchQuery)
+	}
+	if len(updated.SelectedIDs) != 1 || updated.SelectedIDs[0] != item.ID {
+		t.Fatalf("expected selected item %s, got %v", item.ID, updated.SelectedIDs)
+	}
+
+	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 720))
+	settingsApp.Settle()
+
+	settingsApp.Press("id:settings-nav-mcp")
+	settingsApp.Settle()
+	settingsApp.Find("id:settings-mcp-snippet-main-http")
+	settingsApp.Find("id:settings-mcp-copy-main-http")
+	settingsApp.Find("id:settings-mcp-agent-other")
+
+	settingsApp.Press("id:settings-mcp-tab-stdio")
+	settingsApp.Settle()
+	settingsApp.Find("id:settings-mcp-snippet-main-stdio")
+
+	settingsApp.Press("id:settings-mcp-agent-other")
+	settingsApp.Settle()
+	settingsApp.Find("id:settings-mcp-agent-back")
+	settingsApp.Find("id:settings-mcp-snippet-agent-other-http")
+	settingsApp.Find("id:settings-mcp-snippet-agent-other-stdio")
+	settingsApp.Find("id:settings-mcp-copy-prompt-1")
+
+	settingsApp.Press("id:settings-mcp-agent-back")
+	settingsApp.Settle()
+	settingsApp.Find("id:settings-mcp-agent-claude-code")
+}
+
+func TestMCPSnippetBuilders(t *testing.T) {
+	noToken := core.MCPStatus{
+		EndpointURL: "http://127.0.0.1:41595/mcp",
+	}
+	wantPlain := "{\n  \"mcpServers\": {\n    \"bowerbird\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:41595/mcp\"\n    }\n  }\n}"
+	if got := buildMCPHTTPConfigJSON(noToken); got != wantPlain {
+		t.Fatalf("HTTP JSON mismatch:\ngot:\n%s\nwant:\n%s", got, wantPlain)
+	}
+
+	st := core.MCPStatus{
+		EndpointURL:  "http://127.0.0.1:41595/mcp",
+		RequireToken: true,
+		Token:        "bb_mcp_test",
+	}
+
+	full := buildMCPHTTPConfigJSON(st)
+	var fullDoc map[string]any
+	if err := json.Unmarshal([]byte(full), &fullDoc); err != nil {
+		t.Fatalf("HTTP config is not valid JSON: %v\n%s", err, full)
+	}
+	if !strings.Contains(full, `"type": "http"`) || !strings.Contains(full, "Bearer bb_mcp_test") {
+		t.Fatalf("unexpected HTTP config: %s", full)
+	}
+
+	stdio := buildMCPStdioConfigJSON(st)
+	var stdioDoc map[string]any
+	if err := json.Unmarshal([]byte(stdio), &stdioDoc); err != nil {
+		t.Fatalf("stdio config is not valid JSON: %v\n%s", err, stdio)
+	}
+	if !strings.Contains(stdio, `"mcpServers"`) || !strings.Contains(stdio, `"--mcp-stdio"`) || !strings.Contains(stdio, `"BOWERBIRD_MCP_TOKEN"`) {
+		t.Fatalf("unexpected stdio config: %s", stdio)
+	}
+}

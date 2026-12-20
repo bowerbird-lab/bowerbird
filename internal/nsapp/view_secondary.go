@@ -144,11 +144,15 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		conflictID := nsgocore.NewSignal(cx, "")
 		captureRef := &nsgocore.Ref{}
 		themeState := newThemeSettingsState(cx, host)
+		mcpState := newMCPSettingsState(cx)
 
 		cx.Effect(func() {
 			if categorySig.Get() != "themes" && themeState.editingPage.Get() {
 				themeState.activePicker.Set("")
 				themeState.editingPage.Set(false)
+			}
+			if categorySig.Get() != "mcp" && mcpState.selectedAgent.Get() != "" {
+				mcpState.selectedAgent.Set("")
 			}
 		})
 
@@ -586,6 +590,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					},
 				},
 				renderMobileSettingsCategory(cx, host, ws, tr),
+				renderMCPSettingsCategory(cx, host, ws, tr, mcpState),
 				{
 					ID:    "data",
 					Title: tr.T("settings.nav.data"),
@@ -628,6 +633,15 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					OnBack: func() {
 						themeState.activePicker.Set("")
 						themeState.editingPage.Set(false)
+					},
+				}
+			} else if categorySig.Get() == "mcp" && mcpState.selectedAgent.Get() != "" {
+				subpage = &settingsSubpage{
+					Title:      mcpState.activeAgentTitle(tr),
+					BackTestID: "settings-mcp-agent-back",
+					BackLabel:  tr.T("common.back"),
+					OnBack: func() {
+						mcpState.selectedAgent.Set("")
 					},
 				}
 			}

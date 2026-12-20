@@ -237,6 +237,15 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 		if w.host.mainWS == nil {
 			w.host.mainWS = w
 		}
+		if w.host.workspaces == nil {
+			w.host.workspaces = make(map[string]*Workspace)
+		}
+		if _, exists := w.host.workspaces["main"]; !exists {
+			w.host.workspaces["main"] = w.host.mainWS
+		}
+		if w.host.activeWSKey == "" {
+			w.host.activeWSKey = "main"
+		}
 		w.host.mu.Unlock()
 	}
 	p := DefaultPrefs()
