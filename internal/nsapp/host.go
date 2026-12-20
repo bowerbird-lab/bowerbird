@@ -77,8 +77,10 @@ type Host struct {
 	prefsCache       Prefs
 	prefsSaveTimer   *time.Timer
 	prefsSavePending bool
-	pluginSVGMu      sync.RWMutex
-	pluginSVGCache   map[string]*nsgocore.SVG
+	pluginSVGMu             sync.RWMutex
+	pluginSVGCache          map[string]*nsgocore.SVG
+	pendingSettingsCategory string
+	pendingSettingsPluginID string
 }
 
 func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, assets HostAssets) *Host {
@@ -229,6 +231,36 @@ func (h *Host) closeDisabledPluginWindows() {
 
 func (h *Host) NativeFeature(id string) bool {
 	return h == nil || h.pluginHost == nil || h.pluginHost.IsEnabled(id)
+}
+
+func (h *Host) OpenPluginSettings(pluginID string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.pendingSettingsCategory = "plugins"
+	h.pendingSettingsPluginID = pluginID
+	h.mu.Unlock()
+	if h.svc != nil {
+		_ = h.svc.OpenSettingsWindow()
+	}
+	h.Emit("settings:navigate", map[string]string{
+		"category": "plugins",
+		"pluginId": pluginID,
+	})
+}
+
+func (h *Host) ConsumePendingSettingsRoute() (string, string) {
+	if h == nil {
+		return "", ""
+	}
+	h.mu.Lock()
+	cat := h.pendingSettingsCategory
+	pid := h.pendingSettingsPluginID
+	h.pendingSettingsCategory = ""
+	h.pendingSettingsPluginID = ""
+	h.mu.Unlock()
+	return cat, pid
 }
 
 func (h *Host) MatchPreviewWebView(item core.Item) *plugin.Plugin {

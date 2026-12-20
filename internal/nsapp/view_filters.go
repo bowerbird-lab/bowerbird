@@ -2,11 +2,13 @@ package nsapp
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	"bowerbird/pkg/aisearch"
 	"bowerbird/pkg/applogic"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
@@ -1030,6 +1032,195 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 		return filterBtn
 	})
 
+	aiRefChip := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		if !ws.AISearchActive() {
+			return nil
+		}
+		var label, thumbPath string
+		if ws.aiRefItem != nil {
+			if ref := ws.aiRefItem.Get(); ref != nil {
+				label = ref.Name
+				if label == "" {
+					label = ref.Filename
+				}
+				thumbPath = ws.ItemImagePathCached(*ref)
+			}
+		}
+		if label == "" && ws.aiRefImagePath != nil {
+			if p := strings.TrimSpace(ws.aiRefImagePath.Get()); p != "" {
+				label = filepath.Base(p)
+				thumbPath = p
+			}
+		}
+		if label == "" {
+			return nil
+		}
+		var previewNode nsgocore.Node
+		if thumbPath != "" {
+			previewNode = nsgocore.Image{
+				Source:     nsgocore.Src(thumbPath),
+				ResizeMode: nsgocore.Cover,
+				Style: nsgocore.Style{
+					Width:        nsgocore.Pt(18),
+					Height:       nsgocore.Pt(18),
+					CornerRadius: 4,
+					FlexShrink:   nsgocore.NoShrink,
+				},
+			}
+		} else {
+			previewNode = ui.Icon(icons.Image, 13, colors.Accent)
+		}
+		return nsgocore.View{
+			TestID: "header-ai-ref-chip",
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Height:       nsgocore.Pt(24),
+				MaxWidth:     nsgocore.Pt(180),
+				Padding:      nsgocore.Edges{Left: 4, Right: 4},
+				CornerRadius: 6,
+				BorderWidth:  1,
+				Gap:          5,
+				FlexShrink:   nsgocore.NoShrink,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Background:  colors.Accent().Faded(0.12),
+					BorderColor: colors.Accent().Faded(0.32),
+				}
+			},
+			Children: []nsgocore.Node{
+				previewNode,
+				nsgocore.Text{
+					Content:   label,
+					MaxLines:  1,
+					Style:     nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
+					StyleFunc: ui.Colored(colors.Text),
+				},
+				nsgocore.View{
+					TestID:  "header-ai-ref-clear",
+					Role:    nsgocore.RoleButton,
+					OnPress: func(nsgocore.PressEvent) { ws.ClearAIRef() },
+					Style: nsgocore.Style{
+						Width:          nsgocore.Pt(16),
+						Height:         nsgocore.Pt(16),
+						CornerRadius:   8,
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifyCenter,
+						FlexShrink:     nsgocore.NoShrink,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{Hover: &nsgocore.Style{Background: colors.Hover()}}
+					},
+					Children: []nsgocore.Node{
+						ui.Icon(icons.X, 11, colors.Muted),
+					},
+				},
+			},
+		}
+	})
+
+	aiControls := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		if !ws.AISearchAvailable() {
+			return nil
+		}
+		return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+			active := ws.AISearchActive()
+			nodes := make([]nsgocore.Node, 0, 3)
+			if active {
+				nodes = append(nodes,
+					appui.StyledSelect(cx, appui.SelectSpec[string]{
+						TestID: "header-ai-strictness",
+						Value:  ws.AIStrictness,
+						Options: []ui.Option[string]{
+							{Value: core.AISearchStrictnessRelaxed, Label: tr.T("aiSearch.strictnessRelaxed")},
+							{Value: core.AISearchStrictnessBalanced, Label: tr.T("aiSearch.strictnessBalanced")},
+							{Value: core.AISearchStrictnessStrict, Label: tr.T("aiSearch.strictnessStrict")},
+						},
+						Width: 82,
+						Style: nsgocore.Style{Height: nsgocore.Pt(26), CornerRadius: 7},
+						OnChange: func(v string) {
+							ws.SetAIStrictness(v)
+						},
+					}),
+					appui.GhostIconButton(
+						"header-ai-pick-image",
+						icons.ImagePlus,
+						tr.T("aiSearch.attachRefImage"),
+						26,
+						func() {
+							cx.PickFiles(nsgocore.PickFilesOptions{
+								Title:    tr.T("aiSearch.attachRefImage"),
+								Multiple: false,
+							}, func(files []nsgocore.File, err error) {
+								if err != nil || len(files) == 0 {
+									return
+								}
+								if p := strings.TrimSpace(files[0].Path); p != "" {
+									ws.SetAIRefImagePath(p)
+								}
+							})
+						},
+					),
+				)
+			}
+			nodes = append(nodes, nsgocore.View{
+				TestID:  "header-ai-search-toggle",
+				Label:   tr.T("aiSearch.toggleTooltip"),
+				Role:    nsgocore.RoleButton,
+				OnPress: func(nsgocore.PressEvent) { ws.ToggleAISearchMode() },
+				Style: nsgocore.Style{
+					Direction:      nsgocore.Row,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifyCenter,
+					Height:         nsgocore.Pt(26),
+					Padding:        nsgocore.Symmetric(0, 8),
+					CornerRadius:   7,
+					BorderWidth:    1,
+					Gap:            4,
+					FlexShrink:     nsgocore.NoShrink,
+					Cursor:         nsgocore.CursorPointer,
+				},
+				StyleFunc: func() nsgocore.Style {
+					if active {
+						return nsgocore.Style{
+							Background:  colors.Accent().Faded(0.16),
+							BorderColor: colors.Accent().Faded(0.45),
+						}
+					}
+					return nsgocore.Style{
+						Background:  nsgocore.Transparent,
+						BorderColor: colors.Border(),
+						Hover:       &nsgocore.Style{Background: colors.Hover()},
+					}
+				},
+				Children: []nsgocore.Node{
+					ui.Icon(icons.Sparkles, 13, func() nsgocore.Color {
+						if active {
+							return colors.Accent()
+						}
+						return colors.Muted()
+					}),
+					nsgocore.Text{
+						Content:  "AI",
+						MaxLines: 1,
+						Style:    nsgocore.Style{FontSize: 11.5, FontWeight: ui.Semibold},
+						StyleFunc: func() nsgocore.Style {
+							if active {
+								return nsgocore.Style{Color: colors.Accent()}
+							}
+							return nsgocore.Style{Color: colors.Muted()}
+						},
+					},
+				},
+			})
+			return nsgocore.View{
+				Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4, FlexShrink: nsgocore.NoShrink},
+				Children: nodes,
+			}
+		})
+	})
+
 	searchSlot := nsgocore.View{
 		Style: nsgocore.Style{
 			FlexGrow:   1,
@@ -1040,21 +1231,38 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 			Gap:        8,
 		},
 		Children: []nsgocore.Node{
-			nsgocore.View{
-				Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
-				Children: []nsgocore.Node{ui.Icon(icons.Search, 15, colors.Muted)},
-			},
+			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				iconFn := icons.Search
+				colFn := colors.Muted
+				if ws.AISearchActive() {
+					iconFn = icons.Sparkles
+					colFn = colors.Accent
+				}
+				return nsgocore.View{
+					Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
+					Children: []nsgocore.Node{ui.Icon(iconFn, 15, colFn)},
+				}
+			}),
+			aiRefChip,
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+				placeholder := tr.T("header.searchPlaceholder")
+				if ws.AISearchActive() {
+					if ws.hasAIRef() {
+						placeholder = tr.T("aiSearch.composedPlaceholder")
+					} else {
+						placeholder = tr.T("aiSearch.searchPlaceholder")
+					}
+				}
 				return nsgocore.View{
 					Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0), Height: nsgocore.Pct(100), JustifyContent: nsgocore.JustifyCenter},
 					Children: []nsgocore.Node{
 						base.Input{
 							TestID:      "header-search",
 							Ref:         ws.searchRef,
-							Placeholder: tr.T("header.searchPlaceholder"),
+							Placeholder: placeholder,
 							Value:       ws.searchQuery.Get,
 							OnChange:    ws.SetSearch,
-							OnSubmit:    ws.SetSearch,
+							OnSubmit:    ws.SubmitSearch,
 							Style: nsgocore.Style{
 								Width:       nsgocore.Pct(100),
 								Height:      nsgocore.Pt(appui.PanelHeaderHeight - 1),
@@ -1083,15 +1291,16 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 				Then: func(*nsgocore.Scope) nsgocore.Node {
 					return langDynamic(host, func(_ *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 						return appui.GhostIconButton("header-clear-search", icons.X, tr.T("header.clearFilters"), 24, func() {
-							ws.SetSearch("")
+							ws.SubmitSearch("")
 						})
 					})
 				},
 			},
+			aiControls,
 		},
 	}
 
-	return chromeBar(cx, host, ws, appui.ChromeBarSpec{
+	bar := chromeBar(cx, host, ws, appui.ChromeBarSpec{
 		TestID: "filter-bar",
 		Style: nsgocore.Style{
 			Direction:  nsgocore.Row,
@@ -1107,6 +1316,136 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 		StandardEdges: nsgocore.Edges{Bottom: 1},
 		Children:      []nsgocore.Node{searchSlot, filterButtonSlot},
 	})
+
+	aiStatusStrip := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		if !ws.AISearchActive() || ws.svc == nil || ws.aiStatus == nil {
+			return nil
+		}
+		st := ws.aiStatus.Get()
+		noMatch := ws.shouldRunAISearch() && st.Loaded && st.IndexedCount > 0 && !st.IndexModelMismatch && ws.aiLastMatched != nil && ws.aiLastMatched.Get() == 0
+		needsStrip := !st.Loaded || st.Downloading || st.Loading || st.Indexing || st.IndexModelMismatch || (st.TotalImages > 0 && st.IndexedCount < st.TotalImages) || st.LastError != "" || noMatch
+		if !needsStrip {
+			return nil
+		}
+		return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+			var msg string
+			var actions []nsgocore.Node
+			switch {
+			case st.Downloading:
+				msg = tr.Tf("aiSearch.bannerDownloading", map[string]any{
+					"percent": int(st.DownloadProgress * 100),
+					"done":    formatAISizeMB(st.DownloadBytes),
+					"total":   formatAISizeMB(st.DownloadTotal),
+				})
+				actions = append(actions, appui.SmallButton(ui.ButtonOutline, "ai-strip-cancel-dl", tr.T("common.cancel"), icons.X, func() {
+					ws.svc.CancelAIModelDownload()
+				}))
+			case !st.Downloaded:
+				msg = tr.Tf("aiSearch.bannerNotDownloaded", map[string]any{"size": formatAISizeMB(st.ExpectedBytes)})
+				actions = append(actions, appui.SmallButton(ui.ButtonPrimary, "ai-strip-download", tr.T("aiSearch.downloadShortBtn"), icons.Download, func() {
+					mirror := aisearch.DefaultMirrorBaseURL
+					if host != nil && host.pluginHost != nil {
+						if saved := host.pluginHost.GetSetting(core.AISearchPluginID, "mirror"); saved != "" {
+							mirror = saved
+						}
+					}
+					_ = ws.svc.DownloadAIModel(mirror)
+				}))
+			case st.Loading:
+				msg = tr.T("aiSearch.statusLoading")
+			case !st.Loaded:
+				msg = tr.T("aiSearch.bannerNeedLoad")
+				actions = append(actions, appui.SmallButton(ui.ButtonPrimary, "ai-strip-load", tr.T("aiSearch.loadModelBtn"), icons.Sparkles, func() {
+					go func() {
+						_ = ws.svc.LoadAIModel()
+					}()
+				}))
+			case st.Indexing:
+				msg = tr.Tf("aiSearch.indexingProgress", map[string]any{
+					"done":  st.IndexProcessed,
+					"total": st.IndexTotal,
+				})
+				actions = append(actions, appui.SmallButton(ui.ButtonOutline, "ai-strip-stop-idx", tr.T("aiSearch.stopIndexBtn"), icons.X, func() {
+					ws.svc.CancelLibraryAIIndex()
+				}))
+			case st.IndexModelMismatch:
+				msg = tr.Tf("aiSearch.bannerModelMismatch", map[string]any{
+					"indexModel":  st.IndexModelID,
+					"activeModel": st.ModelID,
+				})
+				actions = append(actions, appui.SmallButton(ui.ButtonPrimary, "ai-strip-rebuild", tr.T("aiSearch.rebuildIndexBtn"), icons.RefreshCw, func() {
+					_ = ws.svc.RebuildLibraryAIIndex()
+				}))
+			case st.TotalImages > 0 && st.IndexedCount < st.TotalImages:
+				msg = tr.Tf("aiSearch.indexedCount", map[string]any{
+					"indexed": st.IndexedCount,
+					"total":   st.TotalImages,
+				})
+				actions = append(actions, appui.SmallButton(ui.ButtonOutline, "ai-strip-index", tr.T("aiSearch.buildIndexBtn"), icons.RefreshCw, func() {
+					_ = ws.svc.StartLibraryAIIndex()
+				}))
+			case noMatch:
+				topPct := 0
+				if ws.aiLastTopScore != nil {
+					topPct = int(ws.aiLastTopScore.Get() * 100)
+				}
+				msg = tr.Tf("aiSearch.noMatchAboveThreshold", map[string]any{"top": topPct})
+				if ws.AIStrictness() != core.AISearchStrictnessRelaxed {
+					actions = append(actions, appui.SmallButton(ui.ButtonOutline, "ai-strip-relax", tr.T("aiSearch.switchRelaxedBtn"), icons.SlidersHorizontal, func() {
+						ws.SetAIStrictness(core.AISearchStrictnessRelaxed)
+					}))
+				}
+			default:
+				msg = st.LastError
+			}
+			if host != nil {
+				actions = append(actions, appui.SmallButton(ui.ButtonGhost, "ai-strip-settings", tr.T("aiSearch.managePluginBtn"), icons.Settings, func() {
+					host.OpenPluginSettings(core.AISearchPluginID)
+				}))
+			}
+			return nsgocore.View{
+				TestID: "ai-search-status-strip",
+				Style: nsgocore.Style{
+					Direction:      nsgocore.Row,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifySpaceBetween,
+					Padding:        nsgocore.Symmetric(6, 12),
+					Borders:        nsgocore.Edges{Bottom: 1},
+					Gap:            8,
+					FlexShrink:     nsgocore.NoShrink,
+				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{
+						Background:   colors.Inset(),
+						BorderColors: nsgocore.EdgeColors{Bottom: colors.Border()},
+					}
+				},
+				Children: []nsgocore.Node{
+					nsgocore.View{
+						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6, FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
+						Children: []nsgocore.Node{
+							ui.Icon(icons.Sparkles, 13, colors.Accent),
+							nsgocore.Text{
+								Content:   msg,
+								MaxLines:  1,
+								Style:     nsgocore.Style{FontSize: 12, FlexShrink: nsgocore.Shrink(1)},
+								StyleFunc: ui.Colored(colors.Muted),
+							},
+						},
+					},
+					nsgocore.View{
+						Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6, FlexShrink: nsgocore.NoShrink},
+						Children: actions,
+					},
+				},
+			}
+		})
+	})
+
+	return nsgocore.View{
+		Style:    nsgocore.Style{Direction: nsgocore.Column, FlexShrink: nsgocore.NoShrink},
+		Children: []nsgocore.Node{bar, aiStatusStrip},
+	}
 }
 
 func activeFilterCount(f applogic.Filters) int {

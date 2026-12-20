@@ -6,13 +6,19 @@ import (
 	"bufio"
 	"bytes"
 	"net/url"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 )
 
+// macOS GUI apps launched from Finder/Spotlight may not include /usr/sbin in PATH.
 func queryOSProxyConfig() *osProxyConfig {
-	out, err := exec.Command("scutil", "--proxy").Output()
+	scutilBin := "/usr/sbin/scutil"
+	if _, err := os.Stat(scutilBin); err != nil {
+		scutilBin = "scutil"
+	}
+	out, err := exec.Command(scutilBin, "--proxy").Output()
 	if err != nil || len(out) == 0 {
 		return nil
 	}

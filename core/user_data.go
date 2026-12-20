@@ -21,6 +21,9 @@ type UserData struct {
 	Theme                  string              `json:"theme,omitempty"`
 	Language               string              `json:"language,omitempty"`
 	ImportMode             string              `json:"importMode,omitempty"`
+	AIModelID              string              `json:"aiModelId,omitempty"`
+	AIModelDir             string              `json:"aiModelDir,omitempty"`
+	AIIndexConcurrency     int                 `json:"aiIndexConcurrency,omitempty"`
 	LightweightModeEnabled bool                `json:"lightweightModeEnabled,omitempty"`
 	VibrancyEnabled        *bool               `json:"vibrancyEnabled,omitempty"`
 	Network                NetworkSettings     `json:"network,omitempty"`
@@ -156,6 +159,48 @@ func (s *UserDataStore) GetTheme() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.data.Theme
+}
+
+func (s *UserDataStore) GetAIModelID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data.AIModelID
+}
+
+func (s *UserDataStore) SetAIModelID(modelID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.AIModelID = modelID
+	s.data.UpdatedAt = time.Now().Unix()
+	return s.saveLocked()
+}
+
+func (s *UserDataStore) GetAIModelDir() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data.AIModelDir
+}
+
+func (s *UserDataStore) SetAIModelDir(dir string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.AIModelDir = dir
+	s.data.UpdatedAt = time.Now().Unix()
+	return s.saveLocked()
+}
+
+func (s *UserDataStore) GetAIIndexConcurrency() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data.AIIndexConcurrency
+}
+
+func (s *UserDataStore) SetAIIndexConcurrency(n int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.AIIndexConcurrency = n
+	s.data.UpdatedAt = time.Now().Unix()
+	return s.saveLocked()
 }
 
 func (s *UserDataStore) SetTheme(theme string) error {

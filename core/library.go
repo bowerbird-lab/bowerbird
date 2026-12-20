@@ -41,8 +41,10 @@ type LibraryManager struct {
 	host         Host
 	activeLib    *LibraryInfo
 	db           *sql.DB
+	vecDB        *sql.DB
 	userData     *UserDataStore
 	pluginMgr    *PluginManager
+	aiSearch     *AISearchEngine
 	assetServer  *AssetServer
 	mobileServer *MobileServer
 	pool         *LibraryPool
@@ -76,8 +78,24 @@ func NewLibraryManager() *LibraryManager {
 	}
 	mgr.userData = store
 	mgr.pluginMgr = NewPluginManager()
-	if store != nil && mgr.pluginMgr != nil {
-		mgr.pluginMgr.UpdateNetworkSettings(store.GetNetworkSettings())
+	savedAIModelDir := ""
+	savedAIModelID := ""
+	savedAIConcurrency := 0
+	if store != nil {
+		savedAIModelDir = store.GetAIModelDir()
+		savedAIModelID = store.GetAIModelID()
+		savedAIConcurrency = store.GetAIIndexConcurrency()
+	}
+	mgr.aiSearch = NewAISearchEngineWithModel(savedAIModelID, savedAIModelDir)
+	mgr.aiSearch.SetInitialIndexConcurrency(savedAIConcurrency)
+	if store != nil {
+		ns := store.GetNetworkSettings()
+		if mgr.pluginMgr != nil {
+			mgr.pluginMgr.UpdateNetworkSettings(ns)
+		}
+		if mgr.aiSearch != nil {
+			mgr.aiSearch.UpdateNetworkSettings(ns)
+		}
 	}
 	mgr.assetServer = newAssetServer(mgr)
 	mgr.mobileServer = newMobileServer(mgr)
@@ -120,6 +138,7 @@ func (m *LibraryManager) newChildManager() *LibraryManager {
 		host:         h,
 		userData:     m.userData,
 		pluginMgr:    m.pluginMgr,
+		aiSearch:     m.aiSearch,
 		assetServer:  m.assetServer,
 		mobileServer: m.mobileServer,
 		pool:         m.pool,
@@ -129,6 +148,10 @@ func (m *LibraryManager) newChildManager() *LibraryManager {
 func (m *LibraryManager) closeDBOnly() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.vecDB != nil {
+		_ = m.vecDB.Close()
+		m.vecDB = nil
+	}
 	if m.db != nil {
 		_ = m.db.Close()
 		m.db = nil
@@ -143,6 +166,13 @@ func (m *LibraryManager) SetHost(h Host) {
 	m.mu.Unlock()
 	if m.pluginMgr != nil {
 		m.pluginMgr.SetHost(h)
+	}
+	if m.aiSearch != nil {
+		m.aiSearch.SetEmitter(func(name string, payload any) {
+			if h != nil {
+				h.Emit(name, payload)
+			}
+		})
 	}
 }
 
@@ -177,6 +207,9 @@ func (m *LibraryManager) SetNetworkSettings(settings NetworkSettings) error {
 	}
 	if m.pluginMgr != nil {
 		m.pluginMgr.UpdateNetworkSettings(settings)
+	}
+	if m.aiSearch != nil {
+		m.aiSearch.UpdateNetworkSettings(settings)
 	}
 	return nil
 }
@@ -302,6 +335,10 @@ func (m *LibraryManager) CreateLibrary(parentDir string, libName string) (*Libra
 	_, _ = db.Exec(`INSERT OR REPLACE INTO library_meta (key, value) VALUES ('hex_index_initialized', '1')`)
 
 	m.mu.Lock()
+	if m.vecDB != nil {
+		_ = m.vecDB.Close()
+		m.vecDB = nil
+	}
 	if m.db != nil {
 		_ = m.db.Close()
 	}
@@ -369,6 +406,10 @@ func (m *LibraryManager) openLibraryInternal(libraryPath string, persistUserData
 	_ = db.QueryRow("SELECT COUNT(*) FROM items").Scan(&count)
 
 	m.mu.Lock()
+	if m.vecDB != nil {
+		_ = m.vecDB.Close()
+		m.vecDB = nil
+	}
 	if m.db != nil {
 		_ = m.db.Close()
 	}
@@ -510,6 +551,10 @@ func (m *LibraryManager) CloseLibrary() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if m.vecDB != nil {
+		_ = m.vecDB.Close()
+		m.vecDB = nil
+	}
 	if m.db != nil {
 		_ = m.db.Close()
 		m.db = nil
@@ -1546,6 +1591,9 @@ func (m *LibraryManager) commitImportBatch(batch []preparedImportResult, emitDes
 	}
 	if len(batchItems) > 0 {
 		m.upsertItemsInCache(batchItems, "")
+		if m.aiSearch != nil {
+			m.aiSearch.EnqueueItems(m, batchItems)
+		}
 	}
 	cacheMs := time.Since(tCacheStart).Milliseconds()
 
@@ -1876,9 +1924,10 @@ func (m *LibraryManager) findDuplicateByHex(db *sql.DB, contentHex string) (*Ite
 const sqliteDSNOptions = "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-64000)&_pragma=temp_store(MEMORY)"
 
 const (
-	libraryManifestName = "library.json"
-	libraryDBName       = "index.db"
-	itemMetadataName    = "metadata.json"
+	libraryManifestName  = "library.json"
+	libraryDBName        = "index.db"
+	libraryVectorsDBName = "vectors.db"
+	itemMetadataName     = "metadata.json"
 )
 
 const LibraryIconCustom = "custom"
@@ -1905,7 +1954,10 @@ func pathIsWithin(base, target string) bool {
 func isLibraryBookkeeping(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
 	switch base {
-	case libraryManifestName, libraryDBName, libraryDBName + "-wal", libraryDBName + "-shm", itemMetadataName, LibraryIconFile:
+	case libraryManifestName,
+		libraryDBName, libraryDBName + "-wal", libraryDBName + "-shm",
+		libraryVectorsDBName, libraryVectorsDBName + "-wal", libraryVectorsDBName + "-shm",
+		itemMetadataName, LibraryIconFile:
 		return true
 	}
 	return false
@@ -3096,6 +3148,7 @@ func (m *LibraryManager) DeleteItem(id string) error {
 
 	_, _ = db.Exec("DELETE FROM item_folders WHERE item_id = ?", id)
 	_, err := db.Exec("DELETE FROM items WHERE id = ?", id)
+	m.deleteItemEmbeddingsIfPresent(id)
 	m.removeCachedItem(id)
 	m.notifyItemsUpdated()
 	return err
@@ -4237,6 +4290,7 @@ func (m *LibraryManager) EmptyTrash() error {
 		_, _ = tx.Exec("DELETE FROM items WHERE in_trash = 1")
 		_ = tx.Commit()
 	}
+	m.deleteItemEmbeddingsIfPresent(ids...)
 
 	m.cacheMu.Lock()
 	if m.cacheLoaded {

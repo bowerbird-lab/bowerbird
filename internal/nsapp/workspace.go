@@ -96,6 +96,16 @@ type Workspace struct {
 	filters             *nsgocore.Signal[applogic.Filters]
 	expandedVariants    *nsgocore.Signal[map[string]bool]
 
+	aiSearchEnabled *nsgocore.Signal[bool]
+	aiRefItem       *nsgocore.Signal[*core.Item]
+	aiRefImagePath  *nsgocore.Signal[string]
+	aiStrictness    *nsgocore.Signal[string]
+	aiScores        *nsgocore.Signal[map[string]float32]
+	aiLastTopScore  *nsgocore.Signal[float32]
+	aiLastMatched   *nsgocore.Signal[int]
+	aiStatus        *nsgocore.Signal[core.AISearchStatus]
+	aiSearchTimer   *time.Timer
+
 	library        *nsgocore.Signal[*core.LibraryInfo]
 	remoteClient   *connect.Client
 	remotePeer     *connect.PeerRecord
@@ -273,6 +283,39 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.sortOrder = nsgocore.NewSignal(cx, p.SortOrder)
 	w.filters = nsgocore.NewSignalFunc(cx, applogic.Filters{}, nil)
 	w.expandedVariants = nsgocore.NewSignalFunc(cx, map[string]bool{}, nil)
+
+	w.aiSearchEnabled = nsgocore.NewSignal(cx, false)
+	w.aiRefItem = nsgocore.NewSignalFunc[*core.Item](cx, nil, nil)
+	w.aiRefImagePath = nsgocore.NewSignal(cx, "")
+	w.aiStrictness = nsgocore.NewSignal(cx, core.AISearchStrictnessBalanced)
+	w.aiScores = nsgocore.NewSignalFunc[map[string]float32](cx, nil, nil)
+	w.aiLastTopScore = nsgocore.NewSignal(cx, float32(0))
+	w.aiLastMatched = nsgocore.NewSignal(cx, -1)
+	initialAI := core.AISearchStatus{}
+	if w.svc != nil {
+		initialAI = w.svc.GetAISearchStatus()
+	}
+	w.aiStatus = nsgocore.NewSignalFunc(cx, initialAI, nil)
+	if w.host != nil {
+		unsubAI := w.host.Subscribe(func(name string, payload any) {
+			if name == core.AISearchStatusChangedEvent {
+				if st, ok := payload.(core.AISearchStatus); ok {
+					w.postUI(func() { w.aiStatus.Set(st) })
+					return
+				}
+				if w.svc != nil {
+					w.postUI(func() { w.aiStatus.Set(w.svc.GetAISearchStatus()) })
+				}
+			}
+		})
+		cx.Cleanup(unsubAI)
+	}
+	cx.Cleanup(func() {
+		if w.aiSearchTimer != nil {
+			w.aiSearchTimer.Stop()
+			w.aiSearchTimer = nil
+		}
+	})
 
 	w.library = nsgocore.NewSignal[*core.LibraryInfo](cx, nil)
 	w.recentLibs = nsgocore.NewSignalFunc[[]core.LibraryRef](cx, nil, nil)
@@ -483,8 +526,184 @@ func (w *Workspace) SetNav(target string) {
 	}
 }
 
+func (w *Workspace) AISearchAvailable() bool {
+	if w == nil || w.remoteClient != nil {
+		return false
+	}
+	if w.host != nil {
+		_ = w.host.PluginVersion()
+		return w.host.NativeFeature(core.AISearchPluginID)
+	}
+	return true
+}
+
+func (w *Workspace) AISearchActive() bool {
+	return w != nil && w.aiSearchEnabled != nil && w.aiSearchEnabled.Get() && w.AISearchAvailable()
+}
+
+func (w *Workspace) RefreshAIStatus() {
+	if w == nil || w.svc == nil || w.aiStatus == nil {
+		return
+	}
+	w.aiStatus.Set(w.svc.GetAISearchStatus())
+}
+
+func (w *Workspace) ToggleAISearchMode() {
+	if w == nil || w.aiSearchEnabled == nil {
+		return
+	}
+	next := !w.aiSearchEnabled.Get()
+	w.aiSearchEnabled.Set(next)
+	if !next {
+		if w.aiRefItem != nil {
+			w.aiRefItem.Set(nil)
+		}
+		if w.aiRefImagePath != nil {
+			w.aiRefImagePath.Set("")
+		}
+		if w.aiScores != nil {
+			w.aiScores.Set(nil)
+		}
+		w.RefreshWorkspace()
+		return
+	}
+	w.RefreshAIStatus()
+	if w.searchRef != nil {
+		w.searchRef.Focus()
+	}
+	if strings.TrimSpace(w.searchQuery.Get()) != "" || w.hasAIRef() {
+		w.RefreshWorkspace()
+	}
+}
+
+func (w *Workspace) StartAIComposedSearch(item core.Item) {
+	if w == nil || w.aiSearchEnabled == nil {
+		return
+	}
+	if item.FilePath == "" && w.svc != nil {
+		if full, err := w.svc.GetItem(item.ID); err == nil && full != nil {
+			item = *full
+		}
+	}
+	itCopy := item
+	w.aiSearchEnabled.Set(true)
+	w.aiRefItem.Set(&itCopy)
+	w.aiRefImagePath.Set("")
+	w.RefreshAIStatus()
+	if w.searchRef != nil {
+		w.searchRef.Focus()
+	}
+	w.RefreshWorkspace()
+}
+
+func (w *Workspace) SetAIRefImagePath(path string) {
+	if w == nil || w.aiSearchEnabled == nil {
+		return
+	}
+	w.aiSearchEnabled.Set(true)
+	w.aiRefItem.Set(nil)
+	w.aiRefImagePath.Set(strings.TrimSpace(path))
+	w.RefreshAIStatus()
+	if w.searchRef != nil {
+		w.searchRef.Focus()
+	}
+	w.RefreshWorkspace()
+}
+
+func (w *Workspace) ClearAIRef() {
+	if w == nil {
+		return
+	}
+	if w.aiRefItem != nil {
+		w.aiRefItem.Set(nil)
+	}
+	if w.aiRefImagePath != nil {
+		w.aiRefImagePath.Set("")
+	}
+	if w.aiScores != nil {
+		w.aiScores.Set(nil)
+	}
+	w.RefreshWorkspace()
+}
+
+func (w *Workspace) hasAIRef() bool {
+	if w == nil {
+		return false
+	}
+	if w.aiRefItem != nil && w.aiRefItem.Get() != nil {
+		return true
+	}
+	return w.aiRefImagePath != nil && strings.TrimSpace(w.aiRefImagePath.Get()) != ""
+}
+
+func (w *Workspace) shouldRunAISearch() bool {
+	if !w.AISearchActive() || w.nav.Get() == NavTrash || w.remoteClient != nil {
+		return false
+	}
+	return strings.TrimSpace(w.searchQuery.Get()) != "" || w.hasAIRef()
+}
+
+func (w *Workspace) SetAIStrictness(strictness string) {
+	if w == nil || w.aiStrictness == nil {
+		return
+	}
+	w.aiStrictness.Set(strictness)
+	if w.shouldRunAISearch() {
+		w.RefreshWorkspace()
+	}
+}
+
+func (w *Workspace) AIStrictness() string {
+	if w == nil || w.aiStrictness == nil {
+		return core.AISearchStrictnessBalanced
+	}
+	return w.aiStrictness.Get()
+}
+
+func (w *Workspace) buildAISearchRequest() core.AISearchRequest {
+	req := core.AISearchRequest{
+		Text:        strings.TrimSpace(w.searchQuery.Get()),
+		FilterQuery: applogic.BuildQueryString(w.nav.Get(), "", w.filters.Get()),
+		FolderScope: w.FolderScopeIDs(),
+		OnlyUnrated: w.filters.Get().Unrated,
+		Limit:       200,
+		Strictness:  w.AIStrictness(),
+	}
+	if w.aiRefItem != nil {
+		if ref := w.aiRefItem.Get(); ref != nil {
+			req.ReferenceItemID = ref.ID
+		}
+	}
+	if w.aiRefImagePath != nil {
+		req.ReferenceImagePath = strings.TrimSpace(w.aiRefImagePath.Get())
+	}
+	return req
+}
+
 func (w *Workspace) SetSearch(q string) {
 	w.searchQuery.Set(q)
+	if w.aiSearchTimer != nil {
+		w.aiSearchTimer.Stop()
+		w.aiSearchTimer = nil
+	}
+	if w.AISearchActive() && !w.syncLoad {
+		w.aiSearchTimer = time.AfterFunc(260*time.Millisecond, func() {
+			w.postUI(func() {
+				w.aiSearchTimer = nil
+				w.RefreshWorkspace()
+			})
+		})
+		return
+	}
+	w.RefreshWorkspace()
+}
+
+func (w *Workspace) SubmitSearch(q string) {
+	w.searchQuery.Set(q)
+	if w.aiSearchTimer != nil {
+		w.aiSearchTimer.Stop()
+		w.aiSearchTimer = nil
+	}
 	w.RefreshWorkspace()
 }
 
@@ -501,6 +720,15 @@ func (w *Workspace) SetFilters(fn func(*applogic.Filters)) {
 func (w *Workspace) ClearFilters() {
 	w.searchQuery.Set("")
 	w.filters.Set(applogic.Filters{})
+	if w.aiRefItem != nil {
+		w.aiRefItem.Set(nil)
+	}
+	if w.aiRefImagePath != nil {
+		w.aiRefImagePath.Set("")
+	}
+	if w.aiScores != nil {
+		w.aiScores.Set(nil)
+	}
 	w.recordHistory()
 	w.RefreshWorkspace()
 }
@@ -759,6 +987,11 @@ func (w *Workspace) RefreshWorkspace() {
 	w.loading.Set(true)
 
 	req := w.buildRequest(ctx)
+	runAI := w.shouldRunAISearch()
+	var aiReq core.AISearchRequest
+	if runAI {
+		aiReq = w.buildAISearchRequest()
+	}
 	curNav := w.nav.Get()
 	curFolder := w.folderID.Get()
 	if w.remoteClient != nil {
@@ -769,10 +1002,44 @@ func (w *Workspace) RefreshWorkspace() {
 
 	run := func() {
 		previews := fetchFolderPreviews(w.svc, idx, curNav, curFolder, req.Sort)
+		if runAI {
+			aiRes, aiErr := w.svc.AISearchWorkspace(aiReq)
+			st := w.svc.GetAISearchStatus()
+			apply := func() {
+				if seq != w.loadSeq {
+					return
+				}
+				w.aiStatus.Set(st)
+				w.folderPreviews.Set(previews)
+				if aiErr != nil {
+					w.loading.Set(false)
+					w.Toast(ui.ToastError, aiErr.Error())
+					return
+				}
+				grouped, totalSize := applogic.ApplyVariantGrouping(aiRes.Items, req.Expanded, req.VariantMode)
+				w.aiScores.Set(aiRes.Scores)
+				if w.aiLastTopScore != nil {
+					w.aiLastTopScore.Set(aiRes.TopScore)
+				}
+				if w.aiLastMatched != nil {
+					w.aiLastMatched.Set(len(grouped))
+				}
+				w.setItemsResult(grouped, len(grouped), totalSize)
+				w.loading.Set(false)
+			}
+			w.postUI(apply)
+			return
+		}
 		items, total, totalSize, active, fetchErr := applogic.FetchWorkspace(w.svc, req)
 		apply := func() {
 			if seq != w.loadSeq {
 				return
+			}
+			if w.aiScores != nil {
+				w.aiScores.Set(nil)
+			}
+			if w.aiLastMatched != nil {
+				w.aiLastMatched.Set(-1)
 			}
 			w.folderPreviews.Set(previews)
 			w.setItemsResult(items, total, totalSize)
@@ -814,6 +1081,18 @@ func (w *Workspace) clearLibraryState() {
 	}
 	w.filters.Set(applogic.Filters{})
 	w.searchQuery.Set("")
+	if w.aiSearchEnabled != nil {
+		w.aiSearchEnabled.Set(false)
+	}
+	if w.aiRefItem != nil {
+		w.aiRefItem.Set(nil)
+	}
+	if w.aiRefImagePath != nil {
+		w.aiRefImagePath.Set("")
+	}
+	if w.aiScores != nil {
+		w.aiScores.Set(nil)
+	}
 	w.nav.Set(NavAll)
 	w.folderID.Set("")
 	w.history.Clear()

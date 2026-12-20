@@ -15,7 +15,10 @@ import (
 
 func isRescanBookkeepingFile(name string) bool {
 	switch strings.ToLower(name) {
-	case itemMetadataName, "thumbnail.png", "thumbnail.jpg", libraryManifestName, libraryDBName, libraryDBName + "-wal", libraryDBName + "-shm", LibraryIconFile:
+	case itemMetadataName, "thumbnail.png", "thumbnail.jpg", libraryManifestName,
+		libraryDBName, libraryDBName + "-wal", libraryDBName + "-shm",
+		libraryVectorsDBName, libraryVectorsDBName + "-wal", libraryVectorsDBName + "-shm",
+		LibraryIconFile:
 		return true
 	default:
 		return false

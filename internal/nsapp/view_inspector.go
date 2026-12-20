@@ -105,6 +105,11 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 					ws.OpenPreview(curItem.ID)
 				}),
 			)
+			if ws.AISearchAvailable() && (curItem.HasThumbnail || MediaKind(curItem) == "image") {
+				moreItems = append(moreItems, menuRow("inspector-more-ai-similar", tr.T("aiSearch.findSimilarMenu"), icons.Sparkles, false, func() {
+					ws.StartAIComposedSearch(curItem)
+				}))
+			}
 			if desktop.CanQuickLook(cx) && curItem.FilePath != "" {
 				moreItems = append(moreItems, menuRow("inspector-more-quicklook", tr.T("inspector.quickPreview"), icons.Eye, false, func() {
 					desktop.QuickLook(cx, []string{curItem.FilePath}, 0)

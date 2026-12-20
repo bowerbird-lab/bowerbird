@@ -116,10 +116,14 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		bindHostTheme(cx, host)
 
 		svc := host.svc
-		categorySig := nsgocore.NewSignal(cx, "appearance")
+		initCat, initPlugin := host.ConsumePendingSettingsRoute()
+		if initCat == "" {
+			initCat = "appearance"
+		}
+		categorySig := nsgocore.NewSignal(cx, initCat)
 		querySig := nsgocore.NewSignal(cx, "")
 		sidebarOpenSig := nsgocore.NewSignal(cx, true)
-		historySig := nsgocore.NewSignalFunc(cx, []string{"appearance"}, nil)
+		historySig := nsgocore.NewSignalFunc(cx, []string{initCat}, nil)
 		historyIdxSig := nsgocore.NewSignal(cx, 0)
 
 		selectCategory := func(id string) {
@@ -157,12 +161,16 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		importModeSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetImportMode(), core.ImportModeCopy))
 		vibrancySig := nsgocore.NewSignal(cx, svc.GetVibrancyEnabled())
 		lightweightSig := nsgocore.NewSignal(cx, svc.GetLightweightModeEnabled())
-		pluginsSig := nsgocore.NewSignalFunc[[]core.InstalledPlugin](cx, nil, nil)
-		if list, err := svc.ListInstalledPlugins(); err == nil {
-			pluginsSig.Set(list)
+		initialNet := svc.GetNetworkSettings()
+		if strings.TrimSpace(initialNet.ProxyMode) == "" {
+			initialNet.ProxyMode = core.ProxyModeSystem
 		}
+		proxyModeSig := nsgocore.NewSignal(cx, initialNet.ProxyMode)
+		customProxySig := nsgocore.NewSignal(cx, initialNet.CustomProxy)
+		proxyErrSig := nsgocore.NewSignal(cx, "")
+		pluginsSig := nsgocore.NewSignalFunc[[]core.InstalledPlugin](cx, loadDisplayPlugins(host, svc), nil)
 		pluginStateTick := nsgocore.NewSignal(cx, 0)
-		selectedPluginID := nsgocore.NewSignal(cx, "")
+		selectedPluginID := nsgocore.NewSignal(cx, initPlugin)
 		uninstallTarget := nsgocore.NewSignalFunc[*core.InstalledPlugin](cx, nil, nil)
 		dropStatus := nsgocore.NewSignal(cx, pluginDropStatus{})
 
@@ -204,17 +212,37 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			}
 		})
 
-		unsub := host.Subscribe(func(name string, _ any) {
+		unsub := host.Subscribe(func(name string, payload any) {
 			if name == core.ShortcutsChangedEvent && svc != nil {
 				shortcutsSig.Set(svc.GetShortcutSettings())
 			}
+			if name == core.NetworkSettingsChangedEvent && svc != nil {
+				host.Post(func() {
+					ns := svc.GetNetworkSettings()
+					if strings.TrimSpace(ns.ProxyMode) == "" {
+						ns.ProxyMode = core.ProxyModeSystem
+					}
+					proxyModeSig.Set(ns.ProxyMode)
+					customProxySig.Set(ns.CustomProxy)
+				})
+			}
 			if name == "plugin:changed" && svc != nil {
 				host.Post(func() {
-					if list, err := svc.ListInstalledPlugins(); err == nil {
-						pluginsSig.Set(list)
-					}
+					pluginsSig.Set(loadDisplayPlugins(host, svc))
 					pluginStateTick.Set(pluginStateTick.Get() + 1)
 				})
+			}
+			if name == "settings:navigate" {
+				if route, ok := payload.(map[string]string); ok {
+					host.Post(func() {
+						if cat := route["category"]; cat != "" {
+							selectCategory(cat)
+						}
+						if pid := route["pluginId"]; pid != "" {
+							selectedPluginID.Set(pid)
+						}
+					})
+				}
 			}
 		})
 		cx.Cleanup(unsub)
@@ -456,6 +484,91 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Control: appSwitch(cx, host, ws, "settings-lightweight-mode", lightweightSig.Get, func(v bool) {
 										lightweightSig.Set(v)
 										_ = svc.SetLightweightModeEnabled(v)
+									}),
+								},
+							},
+						},
+						{
+							ID:    "network-group",
+							Title: tr.T("settings.network.title"),
+							Items: []ui.SettingsItem{
+								{
+									ID:          "proxy-mode",
+									Title:       tr.T("settings.network.proxyMode"),
+									Description: tr.T("settings.network.proxyModeDesc"),
+									Keywords:    []string{"network", "proxy", "system", "direct", "custom", "代理", "网络", "直连", "系统代理"},
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+										TestID: "settings-proxy-mode",
+										Value:  proxyModeSig.Get,
+										Options: []ui.Option[string]{
+											{Value: core.ProxyModeSystem, Label: tr.T("settings.network.modeSystem")},
+											{Value: core.ProxyModeDirect, Label: tr.T("settings.network.modeDirect")},
+											{Value: core.ProxyModeCustom, Label: tr.T("settings.network.modeCustom")},
+										},
+										OnChange: func(v string) {
+											proxyModeSig.Set(v)
+											proxyErrSig.Set("")
+											if v == core.ProxyModeCustom && strings.TrimSpace(customProxySig.Get()) == "" {
+												return
+											}
+											if err := svc.SetNetworkSettings(core.NetworkSettings{
+												ProxyMode:   v,
+												CustomProxy: customProxySig.Get(),
+											}); err != nil {
+												proxyErrSig.Set(err.Error())
+											}
+										},
+									}),
+								},
+								{
+									ID:      "proxy-detail",
+									Title:   tr.T("settings.network.customProxyLabel"),
+									Stacked: true,
+									Content: nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+										colors := ui.ColorsOf(cx)
+										mode := proxyModeSig.Get()
+										active := svc.ResolveActiveProxyForURL("https://huggingface.co")
+										statusLine := fmt.Sprintf("%s: %s", tr.T("settings.network.activeProxy"), active)
+										if active == "direct" {
+											statusLine = fmt.Sprintf("%s: %s", tr.T("settings.network.activeProxy"), tr.T("settings.network.direct"))
+										}
+										children := []nsgocore.Node{
+											ui.Text(statusLine, 12, ui.Regular, colors.Muted),
+										}
+										if mode == core.ProxyModeCustom {
+											children = append(children, nsgocore.View{
+												Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
+												Children: []nsgocore.Node{
+													appui.Input(appui.InputSpec{
+														TestID:      "settings-custom-proxy-input",
+														Placeholder: tr.T("settings.network.customProxyPlaceholder"),
+														Value:       customProxySig.Get,
+														Width:       260,
+														OnChange: func(v string) {
+															customProxySig.Set(v)
+															proxyErrSig.Set("")
+														},
+													}),
+													appui.SmallButton(ui.ButtonPrimary, "settings-custom-proxy-apply", tr.T("settings.mobile.applyPort"), icons.Check, func() {
+														if err := svc.SetNetworkSettings(core.NetworkSettings{
+															ProxyMode:   core.ProxyModeCustom,
+															CustomProxy: customProxySig.Get(),
+														}); err != nil {
+															proxyErrSig.Set(err.Error())
+															return
+														}
+														proxyErrSig.Set("")
+													}),
+												},
+											})
+										}
+										if errMsg := proxyErrSig.Get(); errMsg != "" {
+											children = append(children, ui.Text(errMsg, 12, ui.Regular, colors.Danger))
+										}
+										return nsgocore.View{
+											Style:    nsgocore.Style{Gap: 6},
+											Children: children,
+										}
 									}),
 								},
 							},

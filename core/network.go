@@ -298,6 +298,13 @@ func systemProxyFunc() func(*http.Request) (*url.URL, error) {
 	}
 }
 
+func InvalidateOSProxyCache() {
+	sysProxyMu.Lock()
+	sysProxyLastScan = time.Time{}
+	sysProxyCached = nil
+	sysProxyMu.Unlock()
+}
+
 func getCachedOSProxyConfig() *osProxyConfig {
 	sysProxyMu.RLock()
 	if time.Since(sysProxyLastScan) < 5*time.Second && sysProxyCached != nil {

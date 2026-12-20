@@ -1136,6 +1136,13 @@ func itemContextMenu(ws *Workspace, tr *i18n.Bundle, item core.Item) []desktop.M
 			OnSelect: func() { ws.OpenPreview(item.ID) },
 		},
 	}
+	if ws.AISearchAvailable() && (item.HasThumbnail || MediaKind(item) == "image") {
+		target := item
+		items = append(items, desktop.MenuItem{
+			Label:    tr.T("aiSearch.findSimilarMenu"),
+			OnSelect: func() { ws.StartAIComposedSearch(target) },
+		})
+	}
 	if ws.scope != nil && desktop.CanQuickLook(ws.scope) && item.FilePath != "" {
 		items = append(items, desktop.MenuItem{
 			Label:    "Quick Look",

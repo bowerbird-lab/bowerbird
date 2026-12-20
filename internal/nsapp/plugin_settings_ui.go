@@ -105,6 +105,8 @@ func paletteForPlugin(id string) pluginIconPalette {
 		return pluginIconPalettes[0]
 	case "official.audio-player":
 		return pluginIconPalettes[1]
+	case core.AISearchPluginID:
+		return pluginIconPalettes[3]
 	default:
 		h := fnv.New32a()
 		_, _ = h.Write([]byte(id))
@@ -332,6 +334,44 @@ func lookupRuntimePlugin(host *Host, pluginID string) *plugin.Plugin {
 	return nil
 }
 
+func loadDisplayPlugins(host *Host, svc *core.Service) []core.InstalledPlugin {
+	var out []core.InstalledPlugin
+	seen := map[string]bool{}
+	if svc != nil {
+		if list, err := svc.ListInstalledPlugins(); err == nil {
+			for _, p := range list {
+				if p.ID == "" || seen[p.ID] {
+					continue
+				}
+				seen[p.ID] = true
+				out = append(out, p)
+			}
+		}
+	}
+	if host != nil && host.pluginHost != nil {
+		for _, pl := range host.pluginHost.Plugins() {
+			if pl == nil || !pl.Manifest.Builtin || seen[pl.Manifest.ID] {
+				continue
+			}
+			seen[pl.Manifest.ID] = true
+			out = append(out, core.InstalledPlugin{
+				ID:           pl.Manifest.ID,
+				Name:         pl.Manifest.Name,
+				Version:      pl.Manifest.Version,
+				Description:  pl.Manifest.Description,
+				Author:       pl.Manifest.Author,
+				Kind:         pl.Manifest.Kind,
+				Priority:     pl.Manifest.Priority,
+				Extensions:   pl.Manifest.Extensions,
+				MimePrefixes: pl.Manifest.MimePrefixes,
+				SupportsZoom: pl.Manifest.SupportsZoom,
+				Enabled:      pl.Enabled,
+			})
+		}
+	}
+	return out
+}
+
 func rescanPluginsAndSync(
 	host *Host,
 	svc *core.Service,
@@ -345,13 +385,13 @@ func rescanPluginsAndSync(
 	if svc != nil {
 		if list, err := svc.ScanLocalPlugins(); err == nil {
 			count = len(list)
-			if pluginsSig != nil {
-				pluginsSig.Set(list)
-			}
 		}
 	}
 	if host != nil {
 		host.SyncPlugins()
+	}
+	if pluginsSig != nil {
+		pluginsSig.Set(loadDisplayPlugins(host, svc))
 	}
 	if stateTick != nil {
 		stateTick.Set(stateTick.Get() + 1)
@@ -370,17 +410,20 @@ func togglePluginEnabled(
 	stateTick *nsgocore.Signal[int],
 ) {
 	if svc != nil {
-		_ = svc.SetPluginEnabled(pluginID, enabled)
+		if err := svc.SetPluginEnabled(pluginID, enabled); err != nil && host != nil && host.pluginHost != nil {
+			host.pluginHost.SetEnabled(pluginID, enabled)
+		}
+		if pluginID == core.AISearchPluginID && !enabled {
+			_ = svc.UnloadAIModel()
+		}
 	} else if host != nil && host.pluginHost != nil {
 		host.pluginHost.SetEnabled(pluginID, enabled)
 	}
 	if host != nil {
 		host.SyncPlugins()
 	}
-	if svc != nil && pluginsSig != nil {
-		if next, err := svc.ListInstalledPlugins(); err == nil {
-			pluginsSig.Set(next)
-		}
+	if pluginsSig != nil {
+		pluginsSig.Set(loadDisplayPlugins(host, svc))
 	}
 	if stateTick != nil {
 		stateTick.Set(stateTick.Get() + 1)
@@ -1464,6 +1507,11 @@ func renderPluginDetail(
 		})
 	}
 	sections = append(sections, heroRow)
+	if p.ID == core.AISearchPluginID {
+		if aiCard := renderAISearchPluginCard(cx, host, svc, tr); aiCard != nil {
+			sections = append(sections, aiCard)
+		}
+	}
 	sections = append(sections, renderPluginDetailPermissionsCard(cx, host, tr, p, runtimePl, stateTick))
 	if settingsCard := renderPluginDetailSettingsCard(cx, host, tr, p, runtimePl, stateTick); settingsCard != nil {
 		sections = append(sections, settingsCard)

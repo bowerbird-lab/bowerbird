@@ -32,5 +32,20 @@ func OfficialManifests() []Manifest {
 			Capabilities: []string{"preview"},
 			Builtin:      true,
 		},
+		{
+			ID:           "builtin.ai-search",
+			Name:         "AI Search",
+			Version:      "1.0.0",
+			Kind:         "action",
+			Native:       "ai-search",
+			Priority:     80,
+			Description:  "Local multimodal AI image search powered by BAAI/BGE-VL-base and SQLite sqlite-vec. Supports text, similar-image, and composed image+text retrieval.",
+			Author:       "Bowerbird Team",
+			License:      "MIT",
+			Extensions:   []string{"jpg", "jpeg", "png", "webp", "gif", "bmp"},
+			MimePrefixes: []string{"image/"},
+			Capabilities: []string{"search"},
+			Builtin:      true,
+		},
 	}
 }
