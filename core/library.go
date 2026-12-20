@@ -3973,20 +3973,18 @@ func (m *LibraryManager) MoveToTrash(id string) error {
 
 	_, _ = db.Exec("DELETE FROM item_folders WHERE item_id = ?", id)
 	activePath := active.Path
-	go func() {
-		metaPath := filepath.Join(activePath, "items", id, "metadata.json")
-		if data, readErr := os.ReadFile(metaPath); readErr == nil {
-			var meta ItemMetadata
-			if json.Unmarshal(data, &meta) == nil {
-				meta.InTrash = true
-				meta.TrashedAt = now
-				meta.TrashedFolders = currentFolders
-				if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
-					_ = os.WriteFile(metaPath, updated, 0644)
-				}
+	metaPath := filepath.Join(activePath, "items", id, "metadata.json")
+	if data, readErr := os.ReadFile(metaPath); readErr == nil {
+		var meta ItemMetadata
+		if json.Unmarshal(data, &meta) == nil {
+			meta.InTrash = true
+			meta.TrashedAt = now
+			meta.TrashedFolders = currentFolders
+			if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
+				_ = os.WriteFile(metaPath, updated, 0644)
 			}
 		}
-	}()
+	}
 	m.mutateCachedItem(id, func(it *Item) {
 		it.InTrash = true
 		it.TrashedAt = now
@@ -4114,22 +4112,20 @@ func (m *LibraryManager) BatchMoveToTrash(ids []string) error {
 	m.cacheMu.Unlock()
 
 	activePath := active.Path
-	go func() {
-		for _, id := range ids {
-			metaPath := filepath.Join(activePath, "items", id, "metadata.json")
-			if data, readErr := os.ReadFile(metaPath); readErr == nil {
-				var meta ItemMetadata
-				if json.Unmarshal(data, &meta) == nil {
-					meta.InTrash = true
-					meta.TrashedAt = now
-					meta.TrashedFolders = foldersByItem[id]
-					if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
-						_ = os.WriteFile(metaPath, updated, 0644)
-					}
+	for _, id := range ids {
+		metaPath := filepath.Join(activePath, "items", id, "metadata.json")
+		if data, readErr := os.ReadFile(metaPath); readErr == nil {
+			var meta ItemMetadata
+			if json.Unmarshal(data, &meta) == nil {
+				meta.InTrash = true
+				meta.TrashedAt = now
+				meta.TrashedFolders = foldersByItem[id]
+				if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
+					_ = os.WriteFile(metaPath, updated, 0644)
 				}
 			}
 		}
-	}()
+	}
 
 	RecordLog("perf", "core", "Backend BatchMoveToTrash executed", fmt.Sprintf("count=%d", len(ids)), time.Since(tBatchStart).Milliseconds())
 	m.notifyItemsUpdated()
@@ -4172,20 +4168,18 @@ func (m *LibraryManager) RestoreFromTrash(id string) error {
 	}
 
 	activePath := active.Path
-	go func() {
-		metaPath := filepath.Join(activePath, "items", id, "metadata.json")
-		if data, readErr := os.ReadFile(metaPath); readErr == nil {
-			var meta ItemMetadata
-			if json.Unmarshal(data, &meta) == nil {
-				meta.InTrash = false
-				meta.TrashedAt = 0
-				meta.TrashedFolders = nil
-				if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
-					_ = os.WriteFile(metaPath, updated, 0644)
-				}
+	metaPath := filepath.Join(activePath, "items", id, "metadata.json")
+	if data, readErr := os.ReadFile(metaPath); readErr == nil {
+		var meta ItemMetadata
+		if json.Unmarshal(data, &meta) == nil {
+			meta.InTrash = false
+			meta.TrashedAt = 0
+			meta.TrashedFolders = nil
+			if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
+				_ = os.WriteFile(metaPath, updated, 0644)
 			}
 		}
-	}()
+	}
 	m.mutateCachedItem(id, func(it *Item) {
 		it.InTrash = false
 		it.TrashedAt = 0
@@ -4794,19 +4788,17 @@ func (m *LibraryManager) AddTagToItem(itemID string, tag string) error {
 
 	activePath := active.Path
 	tagsCopy := append([]string{}, existingTags...)
-	go func() {
-		metaPath := filepath.Join(activePath, "items", itemID, "metadata.json")
-		if data, readErr := os.ReadFile(metaPath); readErr == nil {
-			var meta ItemMetadata
-			if json.Unmarshal(data, &meta) == nil {
-				meta.Tags = tagsCopy
-				meta.UpdatedAt = now
-				if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
-					_ = os.WriteFile(metaPath, updated, 0644)
-				}
+	metaPath := filepath.Join(activePath, "items", itemID, "metadata.json")
+	if data, readErr := os.ReadFile(metaPath); readErr == nil {
+		var meta ItemMetadata
+		if json.Unmarshal(data, &meta) == nil {
+			meta.Tags = tagsCopy
+			meta.UpdatedAt = now
+			if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
+				_ = os.WriteFile(metaPath, updated, 0644)
 			}
 		}
-	}()
+	}
 	m.mutateCachedItem(itemID, func(it *Item) {
 		it.Tags = existingTags
 		it.UpdatedAt = now
@@ -4851,19 +4843,17 @@ func (m *LibraryManager) RemoveTagFromItem(itemID string, tag string) error {
 
 	activePath := active.Path
 	tagsCopy := append([]string{}, newTags...)
-	go func() {
-		metaPath := filepath.Join(activePath, "items", itemID, "metadata.json")
-		if data, readErr := os.ReadFile(metaPath); readErr == nil {
-			var meta ItemMetadata
-			if json.Unmarshal(data, &meta) == nil {
-				meta.Tags = tagsCopy
-				meta.UpdatedAt = now
-				if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
-					_ = os.WriteFile(metaPath, updated, 0644)
-				}
+	metaPath := filepath.Join(activePath, "items", itemID, "metadata.json")
+	if data, readErr := os.ReadFile(metaPath); readErr == nil {
+		var meta ItemMetadata
+		if json.Unmarshal(data, &meta) == nil {
+			meta.Tags = tagsCopy
+			meta.UpdatedAt = now
+			if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
+				_ = os.WriteFile(metaPath, updated, 0644)
 			}
 		}
-	}()
+	}
 	m.mutateCachedItem(itemID, func(it *Item) {
 		if newTags == nil {
 			it.Tags = []string{}
@@ -4909,19 +4899,17 @@ func (m *LibraryManager) SetItemTags(itemID string, tags []string) error {
 
 	activePath := active.Path
 	tagsCopy := append([]string{}, cleanTags...)
-	go func() {
-		metaPath := filepath.Join(activePath, "items", itemID, "metadata.json")
-		if data, readErr := os.ReadFile(metaPath); readErr == nil {
-			var meta ItemMetadata
-			if json.Unmarshal(data, &meta) == nil {
-				meta.Tags = tagsCopy
-				meta.UpdatedAt = now
-				if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
-					_ = os.WriteFile(metaPath, updated, 0644)
-				}
+	metaPath := filepath.Join(activePath, "items", itemID, "metadata.json")
+	if data, readErr := os.ReadFile(metaPath); readErr == nil {
+		var meta ItemMetadata
+		if json.Unmarshal(data, &meta) == nil {
+			meta.Tags = tagsCopy
+			meta.UpdatedAt = now
+			if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
+				_ = os.WriteFile(metaPath, updated, 0644)
 			}
 		}
-	}()
+	}
 	m.mutateCachedItem(itemID, func(it *Item) {
 		it.Tags = cleanTags
 		it.UpdatedAt = now
