@@ -339,18 +339,52 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 	}, nsgotest.Size(800, 1200))
 
 	app.Find("id:plugins-grid")
+	app.Find("id:plugins-tab-discover")
+	app.Find("id:plugins-tab-installed")
+	app.Find("id:plugins-tab-builtin")
+	app.Find("id:settings-rescan-plugins")
+	app.Find("id:plugins-custom-btn")
 	app.Find("id:plugin-card-builtin.video")
 	app.Find("id:plugin-card-test.config-plugin")
-	app.Find("id:plugin-card-uninstall-test.config-plugin")
+	app.Press("id:plugin-card-more-builtin.video")
+	app.Settle()
 	if app.Exists("id:plugin-card-uninstall-builtin.video") {
 		t.Fatalf("builtin plugin must not expose uninstall button")
 	}
+	app.Press("id:plugin-card-more-test.config-plugin")
+	app.Settle()
+	app.Find("id:plugin-card-uninstall-test.config-plugin")
+	app.Press("id:plugin-card-more-test.config-plugin")
+	app.Settle()
 	if app.Exists("id:plugin-grant-test.config-plugin-network") {
 		t.Fatalf("permissions must not be rendered inline in plugin grid")
 	}
 	if app.Exists("id:plugin-setting-test.config-plugin-apiKey") {
 		t.Fatalf("settings must not be rendered inline in plugin grid")
 	}
+
+	app.Press("id:plugins-tab-discover")
+	app.Settle()
+	app.Find("id:plugins-discover-empty")
+	app.Press("id:plugins-tab-builtin")
+	app.Settle()
+	app.Find("id:plugin-card-builtin.video")
+	if app.Exists("id:plugin-card-test.config-plugin") {
+		t.Fatalf("non-builtin plugin must not appear in builtin tab")
+	}
+	app.Press("id:plugins-tab-installed")
+	app.Settle()
+
+	app.Press("id:plugins-custom-btn")
+	app.Settle()
+	app.Find("id:custom-plugin-dialog")
+	app.Find("id:custom-plugin-open-dir")
+	app.Find("id:custom-plugin-refresh")
+	app.Press("id:custom-plugin-tab-url")
+	app.Settle()
+	app.Find("id:custom-plugin-url-input")
+	app.Press("id:custom-plugin-close")
+	app.Settle()
 
 	app.Press("id:plugin-card-test.config-plugin")
 	app.Find("id:plugin-detail-view")
@@ -480,4 +514,27 @@ func TestDropFolderInstallsPlugin(t *testing.T) {
 	}
 	app.DropFiles("id:plugins-drop-zone", badDir)
 	app.Find("id:plugins-drop-status")
+}
+
+func TestPluginRefreshUsesToastInSettingsView(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	if _, err := mgr.CreateLibrary(filepath.Join(dataDir, "lib"), "Test"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	mgr.SetHost(host)
+	ws := NewWorkspace(host, svc)
+	ws.DismissWelcome()
+
+	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 680))
+	settingsApp.Press("id:settings-nav-plugins")
+	settingsApp.Press("id:settings-rescan-plugins")
+
+	if settingsApp.Exists("id:plugins-drop-status") {
+		t.Fatal("expected plugins-drop-status not to render inline in SettingsView")
+	}
+	toast := settingsApp.Find("id:toast-1")
+	if toast == nil {
+		t.Fatal("expected toast-1 to appear after refreshing plugins")
+	}
 }

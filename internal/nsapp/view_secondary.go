@@ -177,6 +177,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		captureRef := &nsgocore.Ref{}
 		themeState := newThemeSettingsState(cx, host)
 		mcpState := newMCPSettingsState(cx)
+		settingsToaster := ui.NewToaster(cx)
+		pluginUI := newPluginUIState(cx)
+		pluginUI.toaster = settingsToaster
 
 		cx.Effect(func() {
 			cat := categorySig.Get()
@@ -189,6 +192,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			}
 			if cat != "plugins" && selectedPluginID.Get() != "" {
 				selectedPluginID.Set("")
+			}
+			if cat != "plugins" && pluginUI.openMenuID.Get() != "" {
+				pluginUI.openMenuID.Set("")
 			}
 		})
 
@@ -601,28 +607,16 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					Icon:  icons.Sparkles,
 					Groups: []ui.SettingsGroup{
 						{
-							ID:    "plugin-list",
-							Title: tr.T("settings.plugins.title"),
-							Actions: []nsgocore.Node{
-								appui.SmallButton(ui.ButtonOutline, "settings-open-plugins", tr.T("settings.plugins.openFolder"), icons.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
-								appui.SmallButton(ui.ButtonGhost, "settings-rescan-plugins", tr.T("settings.plugins.refresh"), icons.RefreshCw, func() {
-									if list, err := svc.ScanLocalPlugins(); err == nil {
-										pluginsSig.Set(list)
-									}
-									if host != nil {
-										host.SyncPlugins()
-									}
-									pluginStateTick.Set(pluginStateTick.Get() + 1)
-								}),
-							},
+							ID: "plugin-list",
 							Items: []ui.SettingsItem{
 								{
 									ID:          "plugins-installed",
 									Title:       tr.T("settings.plugins.title"),
 									Description: tr.T("settings.plugins.description"),
+									Keywords:    []string{"plugin", "plugins", "extension", "install", "插件", "安装", "自定义", "刷新"},
 									Stacked:     true,
 									Content: nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-										return renderPluginsSectionMode(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, dropStatus, pluginStateTick, false)
+										return renderPluginsSectionWithState(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, dropStatus, pluginStateTick, pluginUI, false)
 									}),
 								},
 							},
@@ -677,6 +671,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 
 			recorderDialog := renderShortcutRecorderDialog(cx, host, ws, tr, svc, shortcutsSig, editShortcutID, draftAccel, conflictID, captureRef)
 			uninstallDialog := renderPluginUninstallDialog(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, pluginStateTick)
+			customPluginDialog := renderCustomPluginDialog(cx, host, svc, tr, pluginUI, pluginsSig, dropStatus, pluginStateTick)
 
 			var subpage *settingsSubpage
 			if categorySig.Get() == "themes" && themeState.editingPage.Get() {
@@ -747,7 +742,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					_ = mcpState.revSig.Get()
 					return svc != nil && svc.GetMCPStatus().Enabled
 				},
-				Dialogs: []nsgocore.Node{recorderDialog, uninstallDialog},
+				Dialogs: []nsgocore.Node{recorderDialog, uninstallDialog, customPluginDialog, ui.Toasts{Toaster: settingsToaster, Placement: ui.ToastBottomEnd}},
 			})
 		})
 	}
