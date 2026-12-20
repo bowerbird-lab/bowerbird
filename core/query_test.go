@@ -544,6 +544,7 @@ func TestMobileMutationNotifications(t *testing.T) {
 		t.Fatalf("ws dial: %v", err)
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "done")
+	waitWSReady(t, conn)
 
 	readEvent := func(want string) {
 		t.Helper()
@@ -604,6 +605,25 @@ func TestMobileMutationNotifications(t *testing.T) {
 	}
 }
 
+func waitWSReady(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"ping"}`)); err != nil {
+		t.Fatalf("ws ping: %v", err)
+	}
+	for {
+		_, msg, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("ws pong: %v", err)
+		}
+		var ev map[string]any
+		if json.Unmarshal(msg, &ev) == nil && ev["type"] == "pong" {
+			return
+		}
+	}
+}
+
 func TestImportFromBase64NotifiesMobile(t *testing.T) {
 	s := setupMobileTestServer(t)
 	wsURL := fmt.Sprintf("ws://127.0.0.1:%d/api/v1/ws?token=%s", s.mgr.GetMobileServer().GetPort(), s.token)
@@ -612,6 +632,7 @@ func TestImportFromBase64NotifiesMobile(t *testing.T) {
 		t.Fatalf("ws dial: %v", err)
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "done")
+	waitWSReady(t, conn)
 
 	s.importPNG(t, "base64", 2, 2, color.RGBA{G: 255, A: 255}, ImportItemOptions{Name: "Base64 Import"})
 
