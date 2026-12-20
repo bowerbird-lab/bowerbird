@@ -512,17 +512,30 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 	searchBox := nsgocore.View{
 		Style: nsgocore.Style{Padding: nsgocore.Edges{Top: searchPadTop, Right: 10, Bottom: 8, Left: 10}},
 		Children: []nsgocore.Node{
-			appui.Input(appui.InputSpec{
-				TestID:      "settings-search",
-				Placeholder: tr.T("settings.search"),
-				Value:       params.Query.Get,
-				OnChange:    params.Query.Set,
-				FullWidth:   true,
-			}),
+			settingsNavSearch(cx, "settings-search", tr.T("settings.search"), params.Query.Get, params.Query.Set),
 		},
 	}
 
-	settingsSidebar := buildSettingsSidebar(cx, params.Categories, params.Category, params.Query)
+	settingsSidebar := buildSettingsSidebar(cx, params.Categories, params.Category, params.Query, params.OnSelectNav, params.MCPRunning)
+	sidebarFooter := []nsgocore.Node{buildSettingsSidebarFooter(cx, host)}
+
+	backTestID := "settings-nav-back"
+	backLabel := tr.T("common.back")
+	canBack := params.CanGoBack
+	onBack := params.OnGoBack
+	if params.Subpage != nil {
+		if params.Subpage.BackTestID != "" {
+			backTestID = params.Subpage.BackTestID
+		}
+		if params.Subpage.BackLabel != "" {
+			backLabel = params.Subpage.BackLabel
+		}
+		canBack = func() bool { return true }
+		onBack = params.Subpage.OnBack
+	}
+
+	historyPill := settingsHistoryPill(cx, canBack, params.CanGoForward, backTestID, backLabel, tr.T("common.forward"), onBack, params.OnGoForward)
+
 	headerTitle := ui.Textf(func() string {
 		if strings.TrimSpace(params.Query.Get()) != "" {
 			return tr.T("common.search")
@@ -534,19 +547,18 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 			return params.Categories[idx].Title
 		}
 		return tr.T("settings.title")
-	}, 13, ui.Semibold, colors.Text)
+	}, 16, ui.Semibold, colors.Text)
 
-	headerContent := make([]nsgocore.Node, 0, 2)
-	if params.Subpage != nil {
-		headerContent = append(headerContent, appui.GhostIconButton(
-			params.Subpage.BackTestID,
-			icons.ChevronLeft,
-			params.Subpage.BackLabel,
-			0,
-			params.Subpage.OnBack,
-		))
+	headerContent := []nsgocore.Node{historyPill}
+	if params.Subpage != nil && params.Subpage.ParentTitle != "" && strings.TrimSpace(params.Query.Get()) == "" {
+		headerContent = append(headerContent, ui.Text(params.Subpage.ParentTitle+" /", 12.5, ui.Medium, colors.Muted))
 	}
 	headerContent = append(headerContent, headerTitle)
+
+	var headerActions []nsgocore.Node
+	if params.HeaderTrailing != nil {
+		headerActions = append(headerActions, params.HeaderTrailing)
+	}
 
 	contentNode := renderDesktopSettingsContent(cx, params.Categories, params.Category, params.Query, tr.T("contextMenu.noResults"))
 
@@ -555,7 +567,8 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 		InsetUI:             insetUI,
 		ShellLayout:         shellLayout,
 		Sidebar:             []nsgocore.Node{searchBox, settingsSidebar},
-		Header:              appui.HeaderSlot{Content: headerContent},
+		SidebarFooter:       sidebarFooter,
+		Header:              appui.HeaderSlot{Content: headerContent, Actions: headerActions},
 		Content:             []nsgocore.Node{contentNode},
 		SidebarOpen:         params.SidebarOpen.Get,
 		OnToggleSidebar:     func() { params.SidebarOpen.Set(!params.SidebarOpen.Get()) },
@@ -581,6 +594,51 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 	}
 }
 
+func buildSettingsSidebarFooter(cx *nsgocore.Scope, host *Host) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	var iconNode nsgocore.Node
+	if host != nil && len(host.assets.AppIcon) > 0 {
+		iconNode = nsgocore.Image{
+			Source: nsgocore.ImageSource{Data: host.assets.AppIcon},
+			Style: nsgocore.Style{
+				Width:        nsgocore.Pt(16),
+				Height:       nsgocore.Pt(16),
+				CornerRadius: 4,
+				FlexShrink:   nsgocore.NoShrink,
+			},
+		}
+	} else {
+		iconNode = ui.Icon(icons.Sparkles, 14, colors.Accent)
+	}
+	return nsgocore.View{
+		Style: nsgocore.Style{
+			Direction:      nsgocore.Row,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifySpaceBetween,
+			Padding:        nsgocore.Symmetric(10, 14),
+			Borders:        nsgocore.Edges{Top: 1},
+		},
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Top: settingsDividerColor(cx)}}
+		},
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+				Children: []nsgocore.Node{
+					iconNode,
+					ui.Text("Bowerbird", 11.5, ui.Medium, colors.Muted),
+				},
+			},
+			nsgocore.Text{
+				Content: settingsAppVersion,
+				MaxLines: 1,
+				Style:   nsgocore.Style{FontSize: 10.5, FontFamily: ui.Mono},
+				StyleFunc: ui.Colored(colors.Faint),
+			},
+		},
+	}
+}
+
 func selectedSettingsCategoryIndex(categories []ui.SettingsCategory, id string) int {
 	for i, c := range categories {
 		if c.ID == id {
@@ -593,57 +651,125 @@ func selectedSettingsCategoryIndex(categories []ui.SettingsCategory, id string) 
 	return 0
 }
 
-func buildSettingsSidebar(cx *nsgocore.Scope, categories []ui.SettingsCategory, categorySig, querySig *nsgocore.Signal[string]) nsgocore.Node {
+func buildSettingsSidebar(
+	cx *nsgocore.Scope,
+	categories []ui.SettingsCategory,
+	categorySig, querySig *nsgocore.Signal[string],
+	onSelect func(string),
+	mcpRunning func() bool,
+) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	var sections []ui.SidebarSection
-	for i, c := range categories {
-		if i == 0 || c.Section != categories[i-1].Section {
-			sections = append(sections, ui.SidebarSection{Title: c.Section})
-		}
-		last := &sections[len(sections)-1]
-		if c.Placeholder != nil {
-			last.Note = c.Placeholder
+	items := make([]nsgocore.Node, 0, len(categories))
+	for _, c := range categories {
+		cat := c
+		if cat.Placeholder != nil {
 			continue
 		}
-		label := ui.Text(c.Title, 13, ui.Regular, colors.Text)
-		label.MaxLines = 1
-		label.Style.FlexGrow = 1
-		label.Style.FlexShrink = nsgocore.Shrink(1)
-		var content nsgocore.Node = label
-		if c.Icon != nil {
-			content = nsgocore.View{
+		isActive := func() bool {
+			return selectedSettingsCategoryIndex(categories, categorySig.Get()) >= 0 &&
+				categories[selectedSettingsCategoryIndex(categories, categorySig.Get())].ID == cat.ID
+		}
+		badgeBg := settingsCategoryColor(cat.ID)
+		rowChildren := make([]nsgocore.Node, 0, 3)
+		if cat.Icon != nil {
+			rowChildren = append(rowChildren, nsgocore.View{
 				Style: nsgocore.Style{
-					Direction:  nsgocore.Row,
-					AlignItems: nsgocore.AlignCenter,
-					Gap:        8,
-					FlexGrow:   1,
-					FlexShrink: nsgocore.Shrink(1),
-					MinWidth:   nsgocore.Pt(0),
+					Width:          nsgocore.Pt(21),
+					Height:         nsgocore.Pt(21),
+					CornerRadius:   6,
+					BorderCurve:    nsgocore.BorderCurveContinuous,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifyCenter,
+					FlexShrink:     nsgocore.NoShrink,
+				},
+				StyleFunc: func() nsgocore.Style {
+					if isActive() {
+						return nsgocore.Style{Background: ui.Alpha(colors.OnAccent(), 0.22)}
+					}
+					return nsgocore.Style{Background: badgeBg}
 				},
 				Children: []nsgocore.Node{
-					ui.Icon(c.Icon, 16, colors.Text),
-					label,
+					ui.Icon(cat.Icon, 12, func() nsgocore.Color {
+						if isActive() {
+							return colors.OnAccent()
+						}
+						return nsgocore.RGB(0xFFFFFF)
+					}),
 				},
-			}
+			})
 		}
-		last.Items = append(last.Items, ui.SidebarItem{
-			ID:      c.ID,
-			Text:    c.Title,
-			Content: content,
-			TestID:  "settings-nav-" + c.ID,
+		rowChildren = append(rowChildren, nsgocore.Text{
+			Content:  cat.Title,
+			MaxLines: 1,
+			Style:    nsgocore.Style{FontSize: 13, FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
+			StyleFunc: func() nsgocore.Style {
+				if isActive() {
+					return nsgocore.Style{Color: colors.OnAccent(), FontWeight: ui.Medium}
+				}
+				return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Regular}
+			},
+		})
+		if cat.ID == "mcp" && mcpRunning != nil {
+			rowChildren = append(rowChildren, nsgocore.Show{
+				When: mcpRunning,
+				Then: func(*nsgocore.Scope) nsgocore.Node {
+					return nsgocore.View{
+						Style: nsgocore.Style{
+							Width:        nsgocore.Pt(6),
+							Height:       nsgocore.Pt(6),
+							CornerRadius: 3,
+							FlexShrink:   nsgocore.NoShrink,
+						},
+						StyleFunc: func() nsgocore.Style {
+							if isActive() {
+								return nsgocore.Style{Background: colors.OnAccent()}
+							}
+							return nsgocore.Style{Background: settingsSuccessColor(cx)}
+						},
+					}
+				},
+			})
+		}
+
+		items = append(items, nsgocore.View{
+			TestID: "settings-nav-" + cat.ID,
+			Label:  cat.Title,
+			Role:   nsgocore.RoleButton,
+			OnPress: func(nsgocore.PressEvent) {
+				if onSelect != nil {
+					onSelect(cat.ID)
+				} else {
+					categorySig.Set(cat.ID)
+				}
+				querySig.Set("")
+			},
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Gap:          9,
+				Height:       nsgocore.Pt(settingsNavItemHeight),
+				Padding:      nsgocore.Symmetric(0, 8),
+				CornerRadius: 8,
+				BorderCurve:  nsgocore.BorderCurveContinuous,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if isActive() {
+					return nsgocore.Style{Background: colors.AccentFill()}
+				}
+				return nsgocore.Style{
+					Hover: &nsgocore.Style{Background: colors.Hover()},
+				}
+			},
+			Children: rowChildren,
 		})
 	}
-	return ui.Sidebar{
-		Sections: sections,
-		OnSelect: func(id string) {
-			categorySig.Set(id)
-			querySig.Set("")
-		},
-		Selected: func() string {
-			if idx := selectedSettingsCategoryIndex(categories, categorySig.Get()); idx >= 0 {
-				return categories[idx].ID
-			}
-			return ""
+	return nsgocore.Scroll{
+		Style: ui.FillRest,
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style:    nsgocore.Style{Padding: nsgocore.Edges{Top: 2, Right: 10, Bottom: 10, Left: 10}, Gap: 2},
+				Children: items,
+			},
 		},
 	}
 }
@@ -658,86 +784,154 @@ func renderDesktopSettingsContent(
 	return nsgocore.Scroll{
 		Style: ui.FillRest,
 		Children: []nsgocore.Node{
-			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-				query := strings.TrimSpace(querySig.Get())
-				searching := query != ""
-				results := ui.SearchSettings(categories, query)
-				selected := selectedSettingsCategoryIndex(categories, categorySig.Get())
+			nsgocore.View{
+				Style: nsgocore.Style{
+					Width:      nsgocore.Pct(100),
+					AlignItems: nsgocore.AlignCenter,
+				},
+				Children: []nsgocore.Node{
+					nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+						query := strings.TrimSpace(querySig.Get())
+						searching := query != ""
+						results := ui.SearchSettings(categories, query)
+						selected := selectedSettingsCategoryIndex(categories, categorySig.Get())
 
-				var nodes []nsgocore.Node
-				lastCategory, lastGroup := -1, -1
-				for _, r := range results {
-					if !searching && r.Category != selected {
-						continue
-					}
-					category := categories[r.Category]
-					group := category.Groups[r.Group]
-					item := group.Items[r.Item]
-					newGroup := r.Category != lastCategory || r.Group != lastGroup
+						type groupBucket struct {
+							category ui.SettingsCategory
+							group    ui.SettingsGroup
+							items    []ui.SettingsItem
+						}
+						var buckets []groupBucket
+						for _, r := range results {
+							if !searching && r.Category != selected {
+								continue
+							}
+							cat := categories[r.Category]
+							grp := cat.Groups[r.Group]
+							item := grp.Items[r.Item]
+							if len(buckets) == 0 || buckets[len(buckets)-1].category.ID != cat.ID || buckets[len(buckets)-1].group.ID != grp.ID {
+								buckets = append(buckets, groupBucket{category: cat, group: grp})
+							}
+							buckets[len(buckets)-1].items = append(buckets[len(buckets)-1].items, item)
+						}
 
-					if r.Category != lastCategory {
-						if searching && len(categories) > 1 {
-							title := ui.Text(category.Title, 13, ui.Bold, colors.Text)
-							title.Role = nsgocore.RoleHeader
-							nodes = append(nodes, title)
+						var sections []nsgocore.Node
+						lastCatID := ""
+						for _, b := range buckets {
+							if b.category.ID != lastCatID {
+								if searching && len(categories) > 1 {
+									title := ui.Text(b.category.Title, 13.5, ui.Semibold, colors.Muted)
+									title.Role = nsgocore.RoleHeader
+									title.Style.Padding = nsgocore.Edges{Left: 4, Top: 4}
+									sections = append(sections, title)
+								}
+								if b.category.Description != "" {
+									desc := ui.Text(b.category.Description, 12.5, ui.Regular, colors.Muted)
+									desc.Style.Padding = nsgocore.Symmetric(0, 4)
+									sections = append(sections, desc)
+								}
+								lastCatID = b.category.ID
+							}
+
+							var secChildren []nsgocore.Node
+							if b.group.Title != "" || len(b.group.Actions) > 0 {
+								title := ui.Text(b.group.Title, 13, ui.Semibold, colors.Text)
+								title.Style.FlexGrow = 1
+								title.Style.FlexShrink = nsgocore.Shrink(1)
+								headRow := nsgocore.View{
+									Style: nsgocore.Style{
+										Direction:  nsgocore.Row,
+										AlignItems: nsgocore.AlignCenter,
+										Gap:        8,
+										Padding:    nsgocore.Symmetric(0, 4),
+									},
+									Children: append([]nsgocore.Node{title}, b.group.Actions...),
+								}
+								secChildren = append(secChildren, headRow)
+							}
+
+							compact := b.category.ID == "shortcuts"
+							var cardRows []nsgocore.Node
+							flushCard := func() {
+								if len(cardRows) == 0 {
+									return
+								}
+								secChildren = append(secChildren, settingsCardRows(cx, cardRows))
+								cardRows = nil
+							}
+
+							for _, item := range b.items {
+								testID := "settings-" + b.category.ID + "-" + item.ID
+								if item.Content != nil {
+									if isBareSettingsItem(b.category.ID, item.ID) {
+										flushCard()
+										secChildren = append(secChildren, nsgocore.View{TestID: testID, Children: []nsgocore.Node{item.Content}})
+									} else {
+										wrapped := nsgocore.View{
+											TestID: testID,
+											Style: nsgocore.Style{
+												Padding: nsgocore.Symmetric(settingsRowPadY, settingsRowPadX),
+											},
+											Children: []nsgocore.Node{item.Content},
+										}
+										cardRows = append(cardRows, wrapped)
+									}
+								} else {
+									cardRows = append(cardRows, renderDesktopSettingsRow(cx, item, testID, compact))
+								}
+							}
+							flushCard()
+
+							sections = append(sections, nsgocore.View{
+								Style:    nsgocore.Style{Gap: 8},
+								Children: secChildren,
+							})
 						}
-						if category.Description != "" {
-							nodes = append(nodes, ui.Text(category.Description, 13, ui.Regular, colors.Muted))
+
+						if len(sections) == 0 {
+							sections = append(sections, nsgocore.View{
+								Style:    nsgocore.Style{Padding: nsgocore.All(16), AlignItems: nsgocore.AlignCenter},
+								Children: []nsgocore.Node{ui.Text(emptyText, 13, ui.Regular, colors.Muted)},
+							})
 						}
-					}
-					if newGroup && (group.Title != "" || group.Actions != nil) {
-						title := ui.Text(group.Title, 13, ui.Regular, colors.Text)
-						title.Style.FlexGrow = 1
-						title.Style.FlexShrink = nsgocore.Shrink(1)
-						heading := nsgocore.View{
+
+						return nsgocore.View{
 							Style: nsgocore.Style{
-								Direction:  nsgocore.Row,
-								AlignItems: nsgocore.AlignCenter,
-								Gap:        12,
-								Padding:    nsgocore.Edges{Bottom: 12},
-								Borders:    nsgocore.Edges{Bottom: 1},
+								Width:    nsgocore.Pct(100),
+								MaxWidth: nsgocore.Pt(settingsContentMaxW),
+								Padding:  nsgocore.Edges{Top: 6, Right: 24, Bottom: 28, Left: 24},
+								Gap:      20,
 							},
-							StyleFunc: func() nsgocore.Style {
-								return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Bottom: colors.Border()}}
-							},
-							Children: append([]nsgocore.Node{title}, group.Actions...),
+							Children: sections,
 						}
-						nodes = append(nodes, heading)
-					}
-					lastCategory, lastGroup = r.Category, r.Group
-
-					testID := "settings-" + category.ID + "-" + item.ID
-					if item.Content != nil {
-						nodes = append(nodes, nsgocore.View{TestID: testID, Children: []nsgocore.Node{item.Content}})
-					} else {
-						nodes = append(nodes, renderDesktopSettingsRow(cx, item, testID))
-					}
-				}
-				if len(nodes) == 0 {
-					nodes = append(nodes, ui.Text(emptyText, 13, ui.Regular, colors.Muted))
-				}
-				return nsgocore.View{
-					Style:    nsgocore.Style{Padding: nsgocore.All(20), Gap: 20},
-					Children: nodes,
-				}
-			}),
+					}),
+				},
+			},
 		},
 	}
 }
 
-func renderDesktopSettingsRow(cx *nsgocore.Scope, item ui.SettingsItem, testID string) nsgocore.Node {
+func renderDesktopSettingsRow(cx *nsgocore.Scope, item ui.SettingsItem, testID string, compact bool) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
+	titleSize := nsgocore.Points(13.5)
+	minH := settingsRowMinHeight
+	padY := settingsRowPadY
+	if compact {
+		titleSize = 13
+		minH = settingsRowCompactH
+		padY = 8
+	}
 	var texts []nsgocore.Node
 	if item.Title != "" {
-		texts = append(texts, ui.Text(item.Title, 13, ui.Regular, colors.Text))
+		texts = append(texts, ui.Text(item.Title, titleSize, ui.Medium, colors.Text))
 	}
 	if item.Description != "" {
-		desc := ui.Text(item.Description, 11.375, ui.Regular, colors.Muted)
+		desc := ui.Text(item.Description, 11.5, ui.Regular, colors.Muted)
 		desc.Style.LineHeight = 16
 		texts = append(texts, desc)
 	}
 	var textNode nsgocore.Node = nsgocore.View{
-		Style:    nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0), Gap: 4},
+		Style:    nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0), Gap: 2},
 		Children: texts,
 	}
 	if item.Leading != nil {
@@ -753,7 +947,11 @@ func renderDesktopSettingsRow(cx *nsgocore.Scope, item ui.SettingsItem, testID s
 	if item.Control != nil {
 		children = append(children, nsgocore.View{Style: nsgocore.Style{FlexShrink: nsgocore.NoShrink}, Children: []nsgocore.Node{item.Control}})
 	}
-	style := nsgocore.Style{Gap: 12}
+	style := nsgocore.Style{
+		MinHeight: nsgocore.Pt(minH),
+		Padding:   nsgocore.Symmetric(padY, settingsRowPadX),
+		Gap:       14,
+	}
 	if !item.Stacked {
 		style.Direction = nsgocore.Row
 		style.AlignItems = nsgocore.AlignCenter

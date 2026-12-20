@@ -119,6 +119,38 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		categorySig := nsgocore.NewSignal(cx, "appearance")
 		querySig := nsgocore.NewSignal(cx, "")
 		sidebarOpenSig := nsgocore.NewSignal(cx, true)
+		historySig := nsgocore.NewSignalFunc(cx, []string{"appearance"}, nil)
+		historyIdxSig := nsgocore.NewSignal(cx, 0)
+
+		selectCategory := func(id string) {
+			cur := categorySig.Get()
+			if cur == id {
+				return
+			}
+			hist := historySig.Get()
+			idx := historyIdxSig.Get()
+			if idx < len(hist)-1 {
+				hist = append([]string(nil), hist[:idx+1]...)
+			} else {
+				hist = append([]string(nil), hist...)
+			}
+			hist = append(hist, id)
+			historySig.Set(hist)
+			historyIdxSig.Set(len(hist) - 1)
+			categorySig.Set(id)
+		}
+		canGoBack := func() bool { return historyIdxSig.Get() > 0 }
+		canGoForward := func() bool { return historyIdxSig.Get() < len(historySig.Get())-1 }
+		goHistory := func(delta int) {
+			hist := historySig.Get()
+			next := historyIdxSig.Get() + delta
+			if next < 0 || next >= len(hist) {
+				return
+			}
+			historyIdxSig.Set(next)
+			categorySig.Set(hist[next])
+			querySig.Set("")
+		}
 
 		themeModeSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetTheme(), core.ThemeSystem))
 		langSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetLanguage(), "system"))
@@ -147,12 +179,16 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		mcpState := newMCPSettingsState(cx)
 
 		cx.Effect(func() {
-			if categorySig.Get() != "themes" && themeState.editingPage.Get() {
+			cat := categorySig.Get()
+			if cat != "themes" && themeState.editingPage.Get() {
 				themeState.activePicker.Set("")
 				themeState.editingPage.Set(false)
 			}
-			if categorySig.Get() != "mcp" && mcpState.selectedAgent.Get() != "" {
+			if cat != "mcp" && mcpState.selectedAgent.Get() != "" {
 				mcpState.selectedAgent.Set("")
+			}
+			if cat != "plugins" && selectedPluginID.Get() != "" {
+				selectedPluginID.Set("")
 			}
 		})
 
@@ -199,8 +235,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					}),
 				},
 				{
-					ID:    "vibrancy",
-					Title: tr.T("settings.vibrancy.enable"),
+					ID:          "vibrancy",
+					Title:       tr.T("settings.vibrancy.enable"),
+					Description: tr.T("settings.vibrancy.enableDescription"),
 					Control: appSwitch(cx, host, ws, "settings-vibrancy", vibrancySig.Get, func(v bool) {
 						vibrancySig.Set(v)
 						_ = svc.SetVibrancyEnabled(v)
@@ -351,8 +388,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 							Title: tr.T("settings.general"),
 							Items: []ui.SettingsItem{
 								{
-									ID:    "import-mode",
-									Title: tr.T("settings.importMode.title"),
+									ID:          "import-mode",
+									Title:       tr.T("settings.importMode.title"),
+									Description: tr.T("settings.importMode.description"),
 									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
 										TestID: "settings-import-mode",
 										Value:  importModeSig.Get,
@@ -381,15 +419,17 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									}),
 								},
 								{
-									ID:    "record-import-url",
-									Title: tr.T("settings.recordURL.title"),
+									ID:          "record-import-url",
+									Title:       tr.T("settings.recordURL.title"),
+									Description: tr.T("settings.recordURL.description"),
 									Control: appSwitch(cx, host, ws, "settings-record-url", func() bool { return host.prefs.Get().RecordImportURL }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.RecordImportURL = v })
 									}),
 								},
 								{
-									ID:    "lightweight-mode",
-									Title: tr.T("settings.lightweight.enable"),
+									ID:          "lightweight-mode",
+									Title:       tr.T("settings.lightweight.enable"),
+									Description: tr.T("settings.lightweight.description"),
 									Control: appSwitch(cx, host, ws, "settings-lightweight-mode", lightweightSig.Get, func(v bool) {
 										lightweightSig.Set(v)
 										_ = svc.SetLightweightModeEnabled(v)
@@ -582,7 +622,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Description: tr.T("settings.plugins.description"),
 									Stacked:     true,
 									Content: nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-										return renderPluginsSection(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, dropStatus, pluginStateTick)
+										return renderPluginsSectionMode(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, dropStatus, pluginStateTick, false)
 									}),
 								},
 							},
@@ -601,14 +641,28 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 							Title: tr.T("settings.data.title"),
 							Items: []ui.SettingsItem{
 								{
-									ID:      "open-user-data",
-									Title:   tr.T("settings.data.appDataFolderTitle"),
-									Control: appui.OutlineButton("settings-open-userdata", tr.T("settings.data.openAppDataFolder"), icons.FolderOpen, func() { _ = svc.OpenUserDataFolder() }),
+									ID:       "open-user-data",
+									Title:    tr.T("settings.data.appDataFolderTitle"),
+									Keywords: []string{"data", "storage", "folder", "app", "数据", "目录"},
+									Content: settingsActionRow(
+										cx,
+										tr.T("settings.data.appDataFolderTitle"),
+										tr.T("settings.data.appDataFolderDesc"),
+										svc.GetUserDataDir(),
+										appui.OutlineButton("settings-open-userdata", tr.T("settings.data.openAppDataFolder"), icons.FolderOpen, func() { _ = svc.OpenUserDataFolder() }),
+									),
 								},
 								{
-									ID:      "open-plugins-data",
-									Title:   tr.T("settings.data.pluginsFolderTitle"),
-									Control: appui.OutlineButton("settings-open-plugins-data", tr.T("settings.data.openPluginsFolder"), icons.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
+									ID:       "open-plugins-data",
+									Title:    tr.T("settings.data.pluginsFolderTitle"),
+									Keywords: []string{"plugins", "folder", "storage", "插件", "目录"},
+									Content: settingsActionRow(
+										cx,
+										tr.T("settings.data.pluginsFolderTitle"),
+										tr.T("settings.data.pluginsFolderDesc"),
+										svc.GetPluginsDir(),
+										appui.OutlineButton("settings-open-plugins-data", tr.T("settings.data.openPluginsFolder"), icons.FolderOpen, func() { _ = svc.OpenPluginsFolder() }),
+									),
 								},
 								{
 									ID:      "open-logs-window",
@@ -627,9 +681,10 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			var subpage *settingsSubpage
 			if categorySig.Get() == "themes" && themeState.editingPage.Get() {
 				subpage = &settingsSubpage{
-					Title:      tr.T("settings.themes.editTheme"),
-					BackTestID: "settings-theme-editor-back",
-					BackLabel:  tr.T("common.back"),
+					ParentTitle: tr.T("settings.nav.themes"),
+					Title:       tr.T("settings.themes.editTheme"),
+					BackTestID:  "settings-theme-editor-back",
+					BackLabel:   tr.T("common.back"),
 					OnBack: func() {
 						themeState.activePicker.Set("")
 						themeState.editingPage.Set(false)
@@ -637,22 +692,62 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				}
 			} else if categorySig.Get() == "mcp" && mcpState.selectedAgent.Get() != "" {
 				subpage = &settingsSubpage{
-					Title:      mcpState.activeAgentTitle(tr),
-					BackTestID: "settings-mcp-agent-back",
-					BackLabel:  tr.T("common.back"),
+					ParentTitle: tr.T("settings.nav.mcp"),
+					Title:       mcpState.activeAgentTitle(tr),
+					BackTestID:  "settings-mcp-agent-back",
+					BackLabel:   tr.T("common.back"),
 					OnBack: func() {
 						mcpState.selectedAgent.Set("")
 					},
 				}
+			} else if categorySig.Get() == "plugins" && selectedPluginID.Get() != "" {
+				title := selectedPluginID.Get()
+				for _, pl := range pluginsSig.Get() {
+					if pl.ID == title && pl.Name != "" {
+						title = pl.Name
+						break
+					}
+				}
+				subpage = &settingsSubpage{
+					ParentTitle: tr.T("settings.nav.plugins"),
+					Title:       title,
+					BackTestID:  "plugin-detail-back",
+					BackLabel:   tr.T("settings.plugins.backToList"),
+					OnBack: func() {
+						selectedPluginID.Set("")
+					},
+				}
+			}
+
+			var headerTrailing nsgocore.Node
+			if categorySig.Get() == "mcp" && strings.TrimSpace(querySig.Get()) == "" && mcpState.selectedAgent.Get() == "" && svc != nil {
+				headerTrailing = nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+					_ = mcpState.revSig.Get()
+					st := svc.GetMCPStatus()
+					if st.Enabled {
+						return settingsStatusPill(cx, tr.Tf("settings.mcp.statusRunning", map[string]any{"port": st.Port}), true)
+					}
+					return settingsStatusPill(cx, tr.T("settings.mcp.statusStopped"), false)
+				})
 			}
 
 			return layoutFor(host).RenderSettingsView(cx, host, ws, tr, settingsShellParams{
-				Categories:  categories,
-				Category:    categorySig,
-				Query:       querySig,
-				SidebarOpen: sidebarOpenSig,
-				Subpage:     subpage,
-				Dialogs:     []nsgocore.Node{recorderDialog, uninstallDialog},
+				Categories:     categories,
+				Category:       categorySig,
+				Query:          querySig,
+				SidebarOpen:    sidebarOpenSig,
+				Subpage:        subpage,
+				HeaderTrailing: headerTrailing,
+				CanGoBack:      canGoBack,
+				CanGoForward:   canGoForward,
+				OnGoBack:       func() { goHistory(-1) },
+				OnGoForward:    func() { goHistory(1) },
+				OnSelectNav:    selectCategory,
+				MCPRunning: func() bool {
+					_ = mcpState.revSig.Get()
+					return svc != nil && svc.GetMCPStatus().Enabled
+				},
+				Dialogs: []nsgocore.Node{recorderDialog, uninstallDialog},
 			})
 		})
 	}
@@ -797,9 +892,11 @@ func buildShortcutSettingsGroups(
 					disp = tr.T("settings.shortcuts.unset")
 				}
 				if d.Fixed {
-					return appui.Badge(disp, ui.BadgeNeutral)
+					return settingsKeycapBadge(cx, disp)
 				}
-				return appui.SmallButton(ui.ButtonOutline, "shortcut-edit-"+d.ID, disp, nil, func() {
+				return settingsKeycapButton(cx, "shortcut-edit-"+d.ID, disp, func() bool {
+					return editID.Get() == d.ID
+				}, func() {
 					curAccel := shortcutsSig.Get().Accelerator(d.ID)
 					draftAccel.Set(curAccel)
 					conflictID.Set("")

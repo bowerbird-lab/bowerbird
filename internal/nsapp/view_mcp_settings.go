@@ -147,32 +147,7 @@ func renderMCPCopyIconButton(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, st
 }
 
 func renderMCPInsetCard(cx *nsgocore.Scope, rows []nsgocore.Node) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
-	children := make([]nsgocore.Node, 0, len(rows)*2)
-	for i, row := range rows {
-		if i > 0 {
-			children = append(children, nsgocore.View{
-				Style: nsgocore.Style{
-					Height:     nsgocore.Pt(1),
-					Background: colors.Border(),
-				},
-			})
-		}
-		children = append(children, row)
-	}
-	return nsgocore.View{
-		Style: nsgocore.Style{
-			CornerRadius: 10,
-			BorderWidth:  1,
-		},
-		StyleFunc: func() nsgocore.Style {
-			return nsgocore.Style{
-				Background:  colors.Inset(),
-				BorderColor: colors.Border(),
-			}
-		},
-		Children: children,
-	}
+	return settingsCardRows(cx, rows)
 }
 
 func renderMCPLocalAddressRow(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, state *mcpSettingsState, keyPrefix string, endpoint string) nsgocore.Node {
@@ -284,6 +259,23 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 			{
 				ID:    "mcp-quick-connect",
 				Title: tr.T("settings.mcp.connectGroup"),
+				Actions: []nsgocore.Node{
+					appui.SegmentedControlNode(cx, appui.SegmentedSpec{
+						TestID:      "settings-mcp-snippet-mode",
+						ActiveValue: state.snippetMode.Get,
+						OnChange:    state.snippetMode.Set,
+						Options: []appui.SegmentedOption{
+							{Value: "http", TestID: "settings-mcp-tab-http", Label: tr.T("settings.mcp.snippetTabHttp")},
+							{Value: "stdio", TestID: "settings-mcp-tab-stdio", Label: tr.T("settings.mcp.snippetTabStdio")},
+						},
+						UIStyle: func() appui.UIStyle {
+							if host != nil {
+								return host.UIStyle()
+							}
+							return appui.UIStyleDefault
+						},
+					}),
+				},
 				Items: []ui.SettingsItem{
 					{
 						ID:       "mcp-quick-json",
@@ -310,45 +302,17 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 								copyKey = "main-http"
 							}
 
-							statusBadge := appui.Badge(tr.Tf("settings.mcp.statusRunning", map[string]any{"port": st.Port}), ui.BadgeAccent)
-							if !st.Enabled {
-								statusBadge = appui.Badge(tr.T("settings.mcp.statusStopped"), ui.BadgeNeutral)
-							}
-
 							return nsgocore.View{
-								Style: nsgocore.Style{Gap: 10},
+								Style: nsgocore.Style{Gap: 8},
 								Children: []nsgocore.Node{
-									nsgocore.View{
-										Style: nsgocore.Style{
-											Direction:      nsgocore.Row,
-											AlignItems:     nsgocore.AlignCenter,
-											JustifyContent: nsgocore.JustifySpaceBetween,
-											Gap:            8,
-										},
-										Children: []nsgocore.Node{
-											statusBadge,
-											appui.SegmentedControlNode(cx, appui.SegmentedSpec{
-												TestID:      "settings-mcp-snippet-mode",
-												ActiveValue: state.snippetMode.Get,
-												OnChange:    state.snippetMode.Set,
-												Options: []appui.SegmentedOption{
-													{Value: "http", TestID: "settings-mcp-tab-http", Label: tr.T("settings.mcp.snippetTabHttp")},
-													{Value: "stdio", TestID: "settings-mcp-tab-stdio", Label: tr.T("settings.mcp.snippetTabStdio")},
-												},
-												UIStyle: func() appui.UIStyle {
-													if host != nil {
-														return host.UIStyle()
-													}
-													return appui.UIStyleDefault
-												},
-											}),
-										},
-									},
 									renderMCPInsetCard(cx, []nsgocore.Node{
 										renderMCPLocalAddressRow(cx, host, tr, state, "main", st.EndpointURL),
 										renderMCPCodeSnippetRow(cx, host, tr, state, copyKey, tr.T("settings.mcp.copyJson"), snippet),
 									}),
-									ui.Text(hint, 12, ui.Regular, colors.Muted),
+									nsgocore.View{
+										Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
+										Children: []nsgocore.Node{ui.Text(hint, 11.5, ui.Regular, colors.Muted)},
+									},
 								},
 							}
 						}),
@@ -416,14 +380,18 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 														Width:          nsgocore.Pt(28),
 														Height:         nsgocore.Pt(28),
 														CornerRadius:   7,
+														BorderWidth:    1,
 														AlignItems:     nsgocore.AlignCenter,
 														JustifyContent: nsgocore.JustifyCenter,
 													},
 													StyleFunc: func() nsgocore.Style {
-														return nsgocore.Style{Background: colors.Surface()}
+														return nsgocore.Style{
+															Background:  settingsInnerBg(cx),
+															BorderColor: settingsBorderColor(cx),
+														}
 													},
 													Children: []nsgocore.Node{
-														ui.Icon(a.Icon, 15, colors.Text),
+														ui.Icon(a.Icon, 14, colors.Text),
 													},
 												},
 												nsgocore.View{

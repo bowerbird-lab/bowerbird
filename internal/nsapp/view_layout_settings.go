@@ -49,20 +49,29 @@ func renderShellLayoutPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 
 		preview := nsgocore.View{
 			Style: nsgocore.Style{
-				Height:       nsgocore.Pt(104),
-				CornerRadius: 8,
+				Height:       nsgocore.Pt(102),
+				CornerRadius: 9,
+				BorderCurve:  nsgocore.BorderCurveContinuous,
 				Overflow:     nsgocore.Hidden,
 				BorderWidth:  1.5,
 			},
 			StyleFunc: func() nsgocore.Style {
-				border := colors.Border()
-				if isSelected() {
-					border = colors.Accent()
+				border := settingsBorderColor(cx)
+				bg := settingsInnerBg(cx)
+				if o.ID != ShellLayoutPlain {
+					bg = ui.Mix(colors.Background(), colors.Text(), 0.06)
 				}
-				return nsgocore.Style{
-					Background:  colors.Inset(),
+				st := nsgocore.Style{
+					Background:  bg,
 					BorderColor: border,
 				}
+				if isSelected() {
+					st.BorderColor = colors.Accent()
+					st.Shadows = []nsgocore.BoxShadow{
+						{Spread: 2, Color: colors.Accent().Faded(0.16)},
+					}
+				}
+				return st
 			},
 			Children: []nsgocore.Node{
 				renderShellLayoutWireframe(cx, o.ID),
@@ -132,10 +141,25 @@ func renderShellLayoutPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 	return nsgocore.View{
 		TestID: "settings-shell-layout-picker",
 		Style: nsgocore.Style{
-			Direction: nsgocore.Row,
+			Direction: nsgocore.Column,
 			Gap:       12,
 		},
-		Children: cards,
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style: nsgocore.Style{Gap: 2},
+				Children: []nsgocore.Node{
+					ui.Text(tr.T("settings.shellLayout.title"), 13.5, ui.Medium, colors.Text),
+					ui.Text(tr.T("settings.shellLayout.description"), 11.5, ui.Regular, colors.Muted),
+				},
+			},
+			nsgocore.View{
+				Style: nsgocore.Style{
+					Direction: nsgocore.Row,
+					Gap:       12,
+				},
+				Children: cards,
+			},
+		},
 	}
 }
 

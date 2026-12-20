@@ -117,6 +117,43 @@ func themeInfoTooltip(cx *nsgocore.Scope, testID, text string) nsgocore.Node {
 	}
 }
 
+func themeMiniSwatches(cx *nsgocore.Scope, host *Host, themeID func() string) nsgocore.Node {
+	return nsgocore.Dynamic(func(_ *nsgocore.Scope) nsgocore.Node {
+		if host == nil || host.themes == nil {
+			return nil
+		}
+		_ = host.themeVer.Get()
+		t := host.themes.ByID[themeID()]
+		if t == nil {
+			return nil
+		}
+		dot := func(raw string, fallback nsgocore.Color) nsgocore.Node {
+			c := fallback
+			if parsed, err := sharedtheme.ParseColor(raw); err == nil {
+				c = parsed
+			}
+			return nsgocore.View{
+				Style: nsgocore.Style{
+					Width:        nsgocore.Pt(10),
+					Height:       nsgocore.Pt(10),
+					CornerRadius: 3,
+					BorderWidth:  1,
+					Background:   c,
+					BorderColor:  settingsBorderColor(cx),
+				},
+			}
+		}
+		return nsgocore.View{
+			Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 3},
+			Children: []nsgocore.Node{
+				dot(t.Colors.Background, nsgocore.RGB(0xFFFFFF)),
+				dot(t.Colors.Sidebar, nsgocore.RGB(0xF5F5F7)),
+				dot(t.Colors.Accent, nsgocore.RGB(0x0078D6)),
+			},
+		}
+	})
+}
+
 func themeSettingRow(cx *nsgocore.Scope, label string, infoNode, control nsgocore.Node) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	return nsgocore.View{
@@ -212,31 +249,43 @@ func buildThemesSettingsCategory(
 						ID:       "light-theme",
 						Title:    tr.T("settings.themes.light"),
 						Keywords: []string{"theme", "light", "palette", "主题", "浅色"},
-						Control: nsgocore.Dynamic(func(_ *nsgocore.Scope) nsgocore.Node {
-							return appui.StyledSelect(cx, appui.SelectSpec[string]{
-								TestID:  "settings-light-theme",
-								Options: lightOpts(),
-								Value:   func() string { return host.prefs.Get().LightTheme },
-								OnChange: func(v string) {
-									updateSettingsPrefs(host, ws, func(p *Prefs) { p.LightTheme = v })
-								},
-							})
-						}),
+						Control: nsgocore.View{
+							Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
+							Children: []nsgocore.Node{
+								themeMiniSwatches(cx, host, func() string { return host.prefs.Get().LightTheme }),
+								nsgocore.Dynamic(func(_ *nsgocore.Scope) nsgocore.Node {
+									return appui.StyledSelect(cx, appui.SelectSpec[string]{
+										TestID:  "settings-light-theme",
+										Options: lightOpts(),
+										Value:   func() string { return host.prefs.Get().LightTheme },
+										OnChange: func(v string) {
+											updateSettingsPrefs(host, ws, func(p *Prefs) { p.LightTheme = v })
+										},
+									})
+								}),
+							},
+						},
 					},
 					{
 						ID:       "dark-theme",
 						Title:    tr.T("settings.themes.dark"),
 						Keywords: []string{"theme", "dark", "palette", "主题", "深色"},
-						Control: nsgocore.Dynamic(func(_ *nsgocore.Scope) nsgocore.Node {
-							return appui.StyledSelect(cx, appui.SelectSpec[string]{
-								TestID:  "settings-dark-theme",
-								Options: darkOpts(),
-								Value:   func() string { return host.prefs.Get().DarkTheme },
-								OnChange: func(v string) {
-									updateSettingsPrefs(host, ws, func(p *Prefs) { p.DarkTheme = v })
-								},
-							})
-						}),
+						Control: nsgocore.View{
+							Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
+							Children: []nsgocore.Node{
+								themeMiniSwatches(cx, host, func() string { return host.prefs.Get().DarkTheme }),
+								nsgocore.Dynamic(func(_ *nsgocore.Scope) nsgocore.Node {
+									return appui.StyledSelect(cx, appui.SelectSpec[string]{
+										TestID:  "settings-dark-theme",
+										Options: darkOpts(),
+										Value:   func() string { return host.prefs.Get().DarkTheme },
+										OnChange: func(v string) {
+											updateSettingsPrefs(host, ws, func(p *Prefs) { p.DarkTheme = v })
+										},
+									})
+								}),
+							},
+						},
 					},
 					{
 						ID:       "system-accent",
@@ -261,15 +310,21 @@ func buildThemesSettingsCategory(
 						ID:       "theme-files-actions",
 						Title:    tr.T("settings.themes.files"),
 						Keywords: []string{"json", "folder", "reload", "theme", "主题", "文件", "文件夹", tr.T("settings.themes.filesHint")},
-						Content: themeSettingRow(
+						Content: settingsActionRow(
 							cx,
 							tr.T("settings.themes.files"),
-							themeInfoTooltip(cx, "settings-themes-files-info", tr.T("settings.themes.filesHint")),
+							"",
+							func() string {
+								if host != nil {
+									return host.ThemesDir()
+								}
+								return ""
+							}(),
 							nsgocore.View{
 								Style: nsgocore.Style{
 									Direction:  nsgocore.Row,
 									AlignItems: nsgocore.AlignCenter,
-									Gap:        8,
+									Gap:        6,
 								},
 								Children: []nsgocore.Node{
 									appui.SmallButton(ui.ButtonOutline, "settings-themes-open-folder", tr.T("settings.themes.openFolder"), icons.FolderOpen, func() {
@@ -298,14 +353,44 @@ func buildThemesSettingsCategory(
 						ID:       "theme-editor-entry",
 						Title:    tr.T("settings.themes.editTheme"),
 						Keywords: []string{"color", "edit", "customize", "accent", "material", "颜色", "编辑", "自定义", tr.T("settings.themes.editHint")},
-						Content: themeSettingRow(
-							cx,
-							tr.T("settings.themes.editTheme"),
-							themeInfoTooltip(cx, "settings-theme-editor-info", tr.T("settings.themes.editHint")),
-							appui.OutlineButton("settings-theme-open-editor", tr.T("settings.themes.editTheme"), icons.Palette, func() {
-								state.editingPage.Set(true)
-							}),
-						),
+						Content: nsgocore.View{
+							Style: nsgocore.Style{
+								Direction:      nsgocore.Row,
+								AlignItems:     nsgocore.AlignCenter,
+								JustifyContent: nsgocore.JustifySpaceBetween,
+								Gap:            12,
+							},
+							Children: []nsgocore.Node{
+								nsgocore.View{
+									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 12, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+									Children: []nsgocore.Node{
+										settingsIconBox(cx, icons.Palette, settingsCategoryColor("themes"), 34, 17, 9),
+										nsgocore.View{
+											Style: nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0), Gap: 2},
+											Children: []nsgocore.Node{
+												nsgocore.View{
+													Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+													Children: []nsgocore.Node{
+														ui.Text(tr.T("settings.themes.editTheme"), 13.5, ui.Medium, ui.ColorsOf(cx).Text),
+														themeInfoTooltip(cx, "settings-theme-editor-info", tr.T("settings.themes.editHint")),
+													},
+												},
+												ui.Text(tr.T("settings.themes.editHint"), 11.5, ui.Regular, ui.ColorsOf(cx).Muted),
+											},
+										},
+									},
+								},
+								nsgocore.View{
+									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8, FlexShrink: nsgocore.NoShrink},
+									Children: []nsgocore.Node{
+										appui.OutlineButton("settings-theme-open-editor", tr.T("settings.themes.editTheme"), nil, func() {
+											state.editingPage.Set(true)
+										}),
+										ui.Icon(icons.ChevronRight, 14, ui.ColorsOf(cx).Muted),
+									},
+								},
+							},
+						},
 					},
 				},
 			},
@@ -507,29 +592,22 @@ func renderThemeEditor(
 	children = append(children,
 		previewNode,
 		nsgocore.View{
-			TestID: "settings-theme-swatch-grid",
-			Style: nsgocore.Style{
-				Direction: nsgocore.Row,
-				Wrap:      nsgocore.Wrap,
-				Gap:       8,
-				Padding:   nsgocore.Edges{Top: 4},
+			Style: nsgocore.Style{Gap: 8},
+			Children: []nsgocore.Node{
+				ui.Text(tr.T("settings.themes.edit"), 13, ui.Semibold, colors.Text),
+				settingsCard(cx, nsgocore.View{
+					TestID: "settings-theme-swatch-grid",
+					Style: nsgocore.Style{
+						Direction: nsgocore.Row,
+						Wrap:      nsgocore.Wrap,
+						Gap:       8,
+						Padding:   nsgocore.All(14),
+					},
+					Children: swatches,
+				}),
 			},
-			Children: swatches,
 		},
-		nsgocore.View{
-			Style: nsgocore.Style{
-				Height:     nsgocore.Pt(1),
-				Background: colors.Border(),
-			},
-		},
-		nsgocore.View{
-			Style: nsgocore.Style{
-				Direction: nsgocore.Column,
-				Gap:       6,
-				Padding:   nsgocore.Edges{Top: 4},
-			},
-			Children: materialRows,
-		},
+		settingsCardRows(cx, materialRows),
 	)
 
 	return nsgocore.View{
@@ -1098,10 +1176,11 @@ func renderThemeFloatRow(
 			AlignItems:     nsgocore.AlignCenter,
 			JustifyContent: nsgocore.JustifySpaceBetween,
 			Gap:            12,
-			MinHeight:      nsgocore.Pt(28),
+			MinHeight:      nsgocore.Pt(46),
+			Padding:        nsgocore.Symmetric(10, settingsRowPadX),
 		},
 		Children: []nsgocore.Node{
-			ui.Text(label, 13, ui.Regular, colors.Text),
+			ui.Text(label, 13.5, ui.Medium, colors.Text),
 			rightNode,
 		},
 	}

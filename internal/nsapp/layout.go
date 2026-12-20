@@ -14,19 +14,27 @@ import (
 )
 
 type settingsSubpage struct {
-	Title      string
-	BackTestID string
-	BackLabel  string
-	OnBack     func()
+	ParentTitle string
+	Title       string
+	BackTestID  string
+	BackLabel   string
+	OnBack      func()
 }
 
 type settingsShellParams struct {
-	Categories  []ui.SettingsCategory
-	Category    *nsgocore.Signal[string]
-	Query       *nsgocore.Signal[string]
-	SidebarOpen *nsgocore.Signal[bool]
-	Subpage     *settingsSubpage
-	Dialogs     []nsgocore.Node
+	Categories     []ui.SettingsCategory
+	Category       *nsgocore.Signal[string]
+	Query          *nsgocore.Signal[string]
+	SidebarOpen    *nsgocore.Signal[bool]
+	Subpage        *settingsSubpage
+	HeaderTrailing nsgocore.Node
+	CanGoBack      func() bool
+	CanGoForward   func() bool
+	OnGoBack       func()
+	OnGoForward    func()
+	OnSelectNav    func(id string)
+	MCPRunning     func() bool
+	Dialogs        []nsgocore.Node
 }
 
 type uiLayout interface {

@@ -397,6 +397,21 @@ func renderPluginsSection(
 	dropStatus *nsgocore.Signal[pluginDropStatus],
 	stateTick *nsgocore.Signal[int],
 ) nsgocore.Node {
+	return renderPluginsSectionMode(cx, host, svc, tr, pluginsSig, selectedPluginID, uninstallTarget, dropStatus, stateTick, true)
+}
+
+func renderPluginsSectionMode(
+	cx *nsgocore.Scope,
+	host *Host,
+	svc *core.Service,
+	tr *i18n.Bundle,
+	pluginsSig *nsgocore.Signal[[]core.InstalledPlugin],
+	selectedPluginID *nsgocore.Signal[string],
+	uninstallTarget *nsgocore.Signal[*core.InstalledPlugin],
+	dropStatus *nsgocore.Signal[pluginDropStatus],
+	stateTick *nsgocore.Signal[int],
+	showInlineBack bool,
+) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	dropBinding := appui.BindDropTarget(cx, func() bool { return svc != nil }, func(uris []string) {
 		installDroppedPluginDirs(host, svc, tr, uris, pluginsSig, dropStatus, stateTick)
@@ -412,7 +427,7 @@ func renderPluginsSection(
 		for _, pl := range list {
 			if pl.ID == selectedID {
 				p := pl
-				body = renderPluginDetail(cx, host, svc, tr, p, pluginsSig, selectedPluginID, uninstallTarget, stateTick)
+				body = renderPluginDetail(cx, host, svc, tr, p, pluginsSig, selectedPluginID, uninstallTarget, stateTick, showInlineBack)
 				break
 			}
 		}
@@ -424,9 +439,15 @@ func renderPluginsSection(
 			Style: nsgocore.Style{
 				Direction:    nsgocore.Row,
 				AlignItems:   nsgocore.AlignCenter,
-				Padding:      nsgocore.Symmetric(10, 12),
-				CornerRadius: 10,
-				Gap:          8,
+				Padding:      nsgocore.Symmetric(11, 14),
+				CornerRadius: settingsCardRadius,
+				Gap:          10,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Background:  settingsCardBg(cx),
+					BorderColor: colors.Accent().Faded(0.35),
+				}
 			},
 			Children: []nsgocore.Node{
 				ui.Icon(icons.FolderOpen, 15, colors.Accent),
@@ -435,7 +456,7 @@ func renderPluginsSection(
 		})
 		grid := renderPluginGrid(cx, host, svc, tr, list, pluginsSig, selectedPluginID, uninstallTarget, stateTick)
 		body = nsgocore.View{
-			Style:    nsgocore.Style{Gap: 10, Width: nsgocore.Pct(100)},
+			Style:    nsgocore.Style{Gap: 14, Width: nsgocore.Pct(100)},
 			Children: []nsgocore.Node{dropHint, grid},
 		}
 	}
@@ -531,10 +552,11 @@ func renderPluginGridCard(
 
 	cardStyle := nsgocore.Style{
 		FlexGrow:       1,
-		FlexBasis:      nsgocore.Pt(230),
-		MinWidth:       nsgocore.Pt(210),
-		Padding:        nsgocore.All(12),
-		CornerRadius:   10,
+		FlexBasis:      nsgocore.Pt(240),
+		MinWidth:       nsgocore.Pt(220),
+		Padding:        nsgocore.All(14),
+		CornerRadius:   settingsCardRadius,
+		BorderCurve:    nsgocore.BorderCurveContinuous,
 		Gap:            10,
 		JustifyContent: nsgocore.JustifySpaceBetween,
 	}
@@ -620,7 +642,13 @@ func renderPluginGridCard(
 		Hoverable: true,
 		OnPress:   func(nsgocore.PressEvent) { selectedPluginID.Set(p.ID) },
 		Style:     cardStyle,
-		Children:  children,
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{
+				Background:  settingsCardBg(cx),
+				BorderColor: settingsBorderColor(cx),
+			}
+		},
+		Children: children,
 	})
 }
 
@@ -634,15 +662,12 @@ func renderPluginDetail(
 	selectedPluginID *nsgocore.Signal[string],
 	uninstallTarget *nsgocore.Signal[*core.InstalledPlugin],
 	stateTick *nsgocore.Signal[int],
+	showInlineBack bool,
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	runtimePl := lookupRuntimePlugin(host, p.ID)
 	badgeText, badgeVariant := pluginStatusBadge(tr, p, runtimePl)
 	canUninstall := canUninstallPlugin(p, runtimePl)
-
-	backBtn := appui.SmallButton(ui.ButtonGhost, "plugin-detail-back", tr.T("settings.plugins.backToList"), icons.ArrowLeft, func() {
-		selectedPluginID.Set("")
-	})
 
 	actionNodes := []nsgocore.Node{
 		appSwitch(cx, host, nil, "plugin-detail-toggle-"+p.ID, func() bool { return p.Enabled }, func(v bool) {
@@ -720,24 +745,39 @@ func renderPluginDetail(
 		heroChildren = append(heroChildren, ui.Text(tr.T("settings.plugins.bundledHint"), 11, ui.Regular, colors.Muted))
 	}
 
-	heroCard := appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-		TestID:   "plugin-detail-" + p.ID,
-		Style:    nsgocore.Style{Padding: nsgocore.All(14), CornerRadius: 10, Gap: 10},
+	heroCard := nsgocore.View{
+		TestID: "plugin-detail-" + p.ID,
+		Style: nsgocore.Style{
+			Padding:      nsgocore.All(16),
+			CornerRadius: settingsCardRadius,
+			BorderWidth:  1,
+			BorderCurve:  nsgocore.BorderCurveContinuous,
+			Gap:          12,
+		},
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{
+				Background:  settingsCardBg(cx),
+				BorderColor: settingsBorderColor(cx),
+			}
+		},
 		Children: heroChildren,
-	})
+	}
 
 	overviewCard := renderPluginDetailOverviewCard(cx, host, tr, p, runtimePl)
 	permissionsCard := renderPluginDetailPermissionsCard(cx, host, tr, p, runtimePl, stateTick)
 
-	sections := []nsgocore.Node{
-		nsgocore.View{
-			Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter},
-			Children: []nsgocore.Node{backBtn},
-		},
-		heroCard,
-		overviewCard,
-		permissionsCard,
+	sections := make([]nsgocore.Node, 0, 5)
+	if showInlineBack {
+		sections = append(sections, nsgocore.View{
+			Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter},
+			Children: []nsgocore.Node{
+				appui.SmallButton(ui.ButtonGhost, "plugin-detail-back", tr.T("settings.plugins.backToList"), icons.ArrowLeft, func() {
+					selectedPluginID.Set("")
+				}),
+			},
+		})
 	}
+	sections = append(sections, heroCard, overviewCard, permissionsCard)
 
 	if settingsCard := renderPluginDetailSettingsCard(cx, host, tr, p, runtimePl, stateTick); settingsCard != nil {
 		sections = append(sections, settingsCard)
@@ -745,7 +785,7 @@ func renderPluginDetail(
 
 	return nsgocore.View{
 		TestID:   "plugin-detail-view",
-		Style:    nsgocore.Style{Gap: 12, Width: nsgocore.Pct(100)},
+		Style:    nsgocore.Style{Gap: 18, Width: nsgocore.Pct(100)},
 		Children: sections,
 	}
 }
@@ -758,37 +798,41 @@ func renderPluginDetailOverviewCard(
 	runtimePl *plugin.Plugin,
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	metaRow := func(label, value string) nsgocore.Node {
+	metaRow := func(label, value string, mono bool) nsgocore.Node {
+		valStyle := nsgocore.Style{FontSize: 12.5, FontWeight: ui.Medium}
+		if mono {
+			valStyle.FontFamily = ui.Mono
+		}
 		return nsgocore.View{
 			Style: nsgocore.Style{
 				Direction:      nsgocore.Row,
 				AlignItems:     nsgocore.AlignCenter,
 				JustifyContent: nsgocore.JustifySpaceBetween,
+				MinHeight:      nsgocore.Pt(44),
+				Padding:        nsgocore.Symmetric(10, settingsRowPadX),
 				Gap:            12,
 			},
 			Children: []nsgocore.Node{
-				ui.Text(label, 12, ui.Regular, colors.Muted),
-				ui.Text(value, 12, ui.Medium, colors.Text),
+				ui.Text(label, 12.5, ui.Regular, colors.Muted),
+				nsgocore.Text{Content: value, Style: valStyle, StyleFunc: ui.Colored(colors.Text)},
 			},
 		}
 	}
 
 	rows := []nsgocore.Node{
-		ui.Text(tr.T("settings.plugins.overview"), 13, ui.Semibold, colors.Text),
-		metaRow(tr.T("settings.plugins.pluginId"), p.ID),
-		metaRow(tr.T("settings.plugins.version"), p.Version),
+		metaRow(tr.T("settings.plugins.pluginId"), p.ID, true),
+		metaRow(tr.T("settings.plugins.version"), p.Version, true),
 	}
 	if strings.TrimSpace(p.Author) != "" {
-		rows = append(rows, metaRow(tr.T("settings.plugins.author"), p.Author))
+		rows = append(rows, metaRow(tr.T("settings.plugins.author"), p.Author, false))
 	}
 	if strings.TrimSpace(p.Kind) != "" {
-		rows = append(rows, metaRow(tr.T("settings.plugins.kind"), p.Kind))
+		rows = append(rows, metaRow(tr.T("settings.plugins.kind"), p.Kind, false))
 	}
 	if len(p.Extensions) > 0 {
-		rows = append(rows, metaRow(tr.T("settings.plugins.supportedFormats"), strings.Join(p.Extensions, ", ")))
+		rows = append(rows, metaRow(tr.T("settings.plugins.supportedFormats"), strings.Join(p.Extensions, ", "), true))
 	}
 	if runtimePl != nil && len(runtimePl.Manifest.UI.Windows) > 0 {
-		winNodes := make([]nsgocore.Node, 0, len(runtimePl.Manifest.UI.Windows))
 		for _, w := range runtimePl.Manifest.UI.Windows {
 			win := w
 			title := win.Title
@@ -801,30 +845,34 @@ func renderPluginDetailOverviewCard(
 					_ = host.OpenPluginWindow(p.ID, win.ID, nil)
 				})
 			}
-			winNodes = append(winNodes, nsgocore.View{
+			rows = append(rows, nsgocore.View{
 				Style: nsgocore.Style{
 					Direction:      nsgocore.Row,
 					AlignItems:     nsgocore.AlignCenter,
 					JustifyContent: nsgocore.JustifySpaceBetween,
+					MinHeight:      nsgocore.Pt(44),
+					Padding:        nsgocore.Symmetric(8, settingsRowPadX),
 					Gap:            8,
 				},
 				Children: []nsgocore.Node{
-					ui.Text(title, 12, ui.Regular, colors.Text),
+					ui.Text(tr.T("settings.plugins.uiWindowsTitle")+" · "+title, 12.5, ui.Regular, colors.Muted),
 					openBtn,
 				},
 			})
 		}
-		rows = append(rows,
-			ui.Text(tr.T("settings.plugins.uiWindowsTitle"), 12, ui.Medium, colors.Muted),
-		)
-		rows = append(rows, winNodes...)
 	}
 
-	return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-		TestID:   "plugin-detail-overview-" + p.ID,
-		Style:    nsgocore.Style{Padding: nsgocore.All(14), CornerRadius: 10, Gap: 8},
-		Children: rows,
-	})
+	return nsgocore.View{
+		TestID: "plugin-detail-overview-" + p.ID,
+		Style:  nsgocore.Style{Gap: 8},
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
+				Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.overview"), 13, ui.Semibold, colors.Text)},
+			},
+			settingsCardRows(cx, rows),
+		},
+	}
 }
 
 func renderPluginDetailPermissionsCard(
@@ -836,22 +884,33 @@ func renderPluginDetailPermissionsCard(
 	stateTick *nsgocore.Signal[int],
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	children := []nsgocore.Node{
-		ui.Text(tr.T("settings.plugins.permissionsTitle"), 13, ui.Semibold, colors.Text),
-		ui.Text(tr.T("settings.plugins.permissionsDesc"), 11, ui.Regular, colors.Muted),
-	}
 	grantNodes := pluginPermissionControls(host, tr, runtimePl, stateTick)
+	rows := make([]nsgocore.Node, 0, max(1, len(grantNodes)))
 	if len(grantNodes) > 0 {
-		children = append(children, grantNodes...)
+		for _, g := range grantNodes {
+			rows = append(rows, nsgocore.View{
+				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(10, settingsRowPadX)},
+				Children: []nsgocore.Node{g},
+			})
+		}
 	} else {
-		children = append(children, ui.Text(tr.T("settings.plugins.noPermissions"), 12, ui.Regular, colors.Muted))
+		rows = append(rows, nsgocore.View{
+			Style:    nsgocore.Style{Padding: nsgocore.Symmetric(12, settingsRowPadX)},
+			Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.noPermissions"), 12.5, ui.Regular, colors.Muted)},
+		})
 	}
 
-	return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-		TestID:   "plugin-detail-permissions-" + p.ID,
-		Style:    nsgocore.Style{Padding: nsgocore.All(14), CornerRadius: 10, Gap: 8},
-		Children: children,
-	})
+	return nsgocore.View{
+		TestID: "plugin-detail-permissions-" + p.ID,
+		Style:  nsgocore.Style{Gap: 8},
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4), Gap: 2},
+				Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.permissionsTitle"), 13, ui.Semibold, colors.Text)},
+			},
+			settingsCardRows(cx, rows),
+		},
+	}
 }
 
 func renderPluginDetailSettingsCard(
@@ -867,15 +926,25 @@ func renderPluginDetailSettingsCard(
 		return nil
 	}
 	colors := ui.ColorsOf(cx)
-	children := make([]nsgocore.Node, 0, len(settingsNodes)+1)
-	children = append(children, ui.Text(tr.T("settings.plugins.settingsTitle"), 13, ui.Semibold, colors.Text))
-	children = append(children, settingsNodes...)
+	rows := make([]nsgocore.Node, 0, len(settingsNodes))
+	for _, sn := range settingsNodes {
+		rows = append(rows, nsgocore.View{
+			Style:    nsgocore.Style{Padding: nsgocore.Symmetric(10, settingsRowPadX)},
+			Children: []nsgocore.Node{sn},
+		})
+	}
 
-	return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-		TestID:   "plugin-detail-settings-" + p.ID,
-		Style:    nsgocore.Style{Padding: nsgocore.All(14), CornerRadius: 10, Gap: 8},
-		Children: children,
-	})
+	return nsgocore.View{
+		TestID: "plugin-detail-settings-" + p.ID,
+		Style:  nsgocore.Style{Gap: 8},
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
+				Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.settingsTitle"), 13, ui.Semibold, colors.Text)},
+			},
+			settingsCardRows(cx, rows),
+		},
+	}
 }
 
 func renderPluginUninstallDialog(
