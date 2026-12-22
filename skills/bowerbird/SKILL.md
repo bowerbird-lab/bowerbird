@@ -39,6 +39,7 @@ Bowerbird is a local visual asset and media library. Its MCP server exposes **at
 ### 2. Search & Inspection
 - `search_items` — Search and filter items with pagination (`offset`, `limit`, `sort`: `desc` | `asc` | `name_asc` | `name_desc`). Returns lightweight summaries to save tokens.
   - Supports Bowerbird's raw `query` syntax **and/or** structured filters: `text`, `tags`, `folder_id`, `include_subfolders`, `types`, `color`, `orientation`, `size`, `rating`, `unrated`, `untagged`, `uncategorized`, `has`, `no`, `in_trash`.
+- `get_random_items` — Draw 1–20 distinct random items from a library (optional `library`, `count`, `exclude_ids`, plus the same query/structured filters as `search_items`). Returns full `ItemDetail[]` and `totalCandidates`; call `get_item_image` to visually inspect any drawn item.
 - `get_items` — Batch-fetch full metadata for 1–100 `item_ids` (supports raw IDs or `<libraryId>:<itemId>` even across libraries; returns full `note`, `url`, `prompt`, `palette`, `meta`/EXIF, `filePath`, `libraryId`, `qualifiedId`, `versions`, `variants`).
 - `get_item_image` — Return an item's image as multimodal `ImageContent`. Defaults to `kind="thumbnail"` (fast, compact); pass `kind="original"` only when you need fine text or pixel-level detail.
 - `get_variant_group` — Inspect the primary item and all linked variants for an `item_id`.

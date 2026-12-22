@@ -18,6 +18,7 @@ Use atomic tools in combination to inspect open windows and libraries, search as
 - When the user mentions "selected", "these", "current folder", or "what I'm looking at", call get_workspace_context (optionally with window_key) first.
 - Item IDs may be passed as raw IDs or library-qualified "<libraryId>:<itemId>" references (copied directly from Bowerbird). Qualified IDs automatically route tool calls to the right library.
 - Before creating new tags or folders, call list_tags and list_folders to match the user's existing taxonomy.
+- Use get_random_items to draw one or more distinct random items from a library (optionally filtered by query, tags, folder, types, color, orientation, size, or rating) for inspiration or creative prompts.
 - Prefer batch operations (get_items, update_item_tags, update_item_folders, batch_update_items, import_items) and kind="thumbnail" for get_item_image.
 - Use import_item for a single asset or import_items for multiple assets (with shared defaults and optional group_as_collection=true) from file_path, url, or base64.
 - Collections / Page Groups (集合 / 页面组) map to variant group tools: get_variant_group, set_variant_group, link_variants, unlink_variant, set_primary_variant (cover / 封面), and reorder_variants.

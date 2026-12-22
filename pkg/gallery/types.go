@@ -90,20 +90,24 @@ type Spec struct {
 	SetSelection func(ids []string)
 	ClearSelect  func()
 
-	SingleClickActivate bool
-	OnActivate          func(id string)
-	OnToggleVariants    func(id string)
-	VariantToggleLabel  func(expanded bool) string
+	SingleClickActivate  bool
+	OnActivate           func(id string)
+	OnToggleVariants     func(id string)
+	VariantToggleLabel   func(expanded bool) string
 	VariantPagesAt       func(id string) []Item
 	OnPagesOverlayChange func(coverID string)
 	CanDismissOverlay    func() bool
-	OnDragStart         func(id string)
-	CanDropOnItem       func() bool
-	CanDropTarget       func(targetID string) bool
-	OnDropOnItem        func(targetID string, uris []string)
+	OnDragStart          func(id string)
+	CanDropOnItem        func() bool
+	CanDropTarget        func(targetID string) bool
+	OnDropOnItem         func(targetID string, uris []string)
 
 	OnItemContextMenu       func(item Item, pos nsgocore.Point)
 	OnBackgroundContextMenu func(pos nsgocore.Point)
+
+	ShuffleRequest    func() *ShuffleRequest
+	OnShuffleMidpoint func(reqID uint64)
+	OnShuffleComplete func(reqID uint64)
 
 	Header       func(cx *nsgocore.Scope) nsgocore.Node
 	CanvasHeader func(cx *nsgocore.Scope) nsgocore.Node

@@ -636,6 +636,42 @@ func TestMCPBatchImportUpdateAndQualifiedIDs(t *testing.T) {
 		t.Fatalf("unexpected updated beta: %+v", updRes.Results[1].Item)
 	}
 
+	randAlpha, err := backend.GetRandomItems(ctx, mcpserver.RandomItemsParams{
+		Library: libAID,
+		Count:   2,
+	})
+	if err != nil {
+		t.Fatalf("GetRandomItems alpha: %v", err)
+	}
+	if randAlpha.LibraryID != libAID || randAlpha.TotalCandidates < 2 || len(randAlpha.Items) != 2 {
+		t.Fatalf("unexpected randAlpha: %+v", randAlpha)
+	}
+	if randAlpha.Items[0].ID == randAlpha.Items[1].ID {
+		t.Fatalf("expected distinct random items, got %+v", randAlpha.Items)
+	}
+
+	randFiltered, err := backend.GetRandomItems(ctx, mcpserver.RandomItemsParams{
+		Library:    libAID,
+		Count:      5,
+		ExcludeIDs: []string{randAlpha.Items[0].QualifiedID},
+	})
+	if err != nil {
+		t.Fatalf("GetRandomItems exclude: %v", err)
+	}
+	if randFiltered.TotalCandidates != randAlpha.TotalCandidates-1 {
+		t.Fatalf("expected exclude to reduce candidates by 1, got %d vs %d", randFiltered.TotalCandidates, randAlpha.TotalCandidates)
+	}
+	for _, it := range randFiltered.Items {
+		if it.ID == randAlpha.Items[0].ID {
+			t.Fatalf("excluded item %s was returned", it.ID)
+		}
+	}
+
+	randBeta, err := svc.GetRandomItemFromLibrary(libBID, RandomItemsOptions{})
+	if err != nil || randBeta == nil || randBeta.ID != betaItem.ID {
+		t.Fatalf("GetRandomItemFromLibrary beta = %+v, err=%v; want %s", randBeta, err, betaItem.ID)
+	}
+
 	if _, err := os.Stat(libAPath); err != nil {
 		t.Fatalf("expected LibAlpha path to exist: %v", err)
 	}

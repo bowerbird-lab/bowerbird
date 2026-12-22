@@ -14,6 +14,7 @@ import (
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/applogic"
 	"bowerbird/pkg/connect"
+	"bowerbird/pkg/gallery"
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/mcpserver"
 	"bowerbird/pkg/preview"
@@ -145,10 +146,10 @@ type Workspace struct {
 	thumbPathMu    sync.RWMutex
 	thumbPathCache map[string]string
 
-	selectedIDs      *nsgocore.Signal[[]string]
-	selectedLookup   map[string]bool
-	selectedAnchor   *nsgocore.Signal[int]
-	activeItem       *nsgocore.Signal[*core.Item]
+	selectedIDs         *nsgocore.Signal[[]string]
+	selectedLookup      map[string]bool
+	selectedAnchor      *nsgocore.Signal[int]
+	activeItem          *nsgocore.Signal[*core.Item]
 	variantPrimary      *nsgocore.Signal[*core.Item]
 	variantItems        *nsgocore.Signal[[]core.Item]
 	variantGroupID      string
@@ -184,6 +185,21 @@ type Workspace struct {
 
 	draggingItemIDs  []string
 	dragPreviewCache *drag.PreviewCache
+
+	shuffleDialOpen    *nsgocore.Signal[bool]
+	shuffleSpinning    *nsgocore.Signal[bool]
+	shuffleSpinDur     time.Duration
+	shuffleActive      *nsgocore.Signal[bool]
+	shuffleMode        *nsgocore.Signal[gallery.ShuffleMode]
+	shuffleCount       *nsgocore.Signal[int]
+	shuffleReq         *nsgocore.Signal[*gallery.ShuffleRequest]
+	shuffleWinnerItems *nsgocore.Signal[[]core.Item]
+	shuffleResultMode  *nsgocore.Signal[string]
+	shuffleSeq         uint64
+	shufflePending     *pendingShuffleCommit
+	shuffleBackupItems []core.Item
+	shuffleSFX         *shuffleSFX
+	shuffleStopTicks   func()
 }
 
 func NewWorkspace(host *Host, svc *core.Service) *Workspace {
@@ -358,6 +374,21 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.previewZoom = nsgocore.NewSignal(cx, 1.0)
 	w.previewVariantID = nsgocore.NewSignal(cx, "")
 	w.previewCollectionScoped = nsgocore.NewSignal(cx, false)
+
+	w.shuffleDialOpen = nsgocore.NewSignal(cx, false)
+	w.shuffleSpinning = nsgocore.NewSignal(cx, false)
+	w.shuffleActive = nsgocore.NewSignal(cx, false)
+	w.shuffleMode = nsgocore.NewSignal(cx, gallery.ShuffleModeSlots)
+	w.shuffleCount = nsgocore.NewSignal(cx, 1)
+	w.shuffleReq = nsgocore.NewSignalFunc[*gallery.ShuffleRequest](cx, nil, nil)
+	w.shuffleWinnerItems = nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil)
+	w.shuffleResultMode = nsgocore.NewSignal(cx, shuffleResultFilter)
+	if !w.syncLoad {
+		w.shuffleSFX = newShuffleSFX(cx)
+	}
+	cx.Cleanup(func() {
+		w.cancelShuffleTickAudio()
+	})
 
 	w.createFolderOpen = nsgocore.NewSignal(cx, false)
 	w.createFolderParent = nsgocore.NewSignal(cx, "")
@@ -680,6 +711,15 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
 	w.pagesOverlayCoverID = ""
+	w.shuffleBackupItems = nil
+	w.shufflePending = nil
+	w.cancelShuffleTickAudio()
+	if w.shuffleWinnerItems != nil {
+		w.shuffleWinnerItems.Set(nil)
+	}
+	if w.shuffleActive != nil {
+		w.shuffleActive.Set(false)
+	}
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
@@ -1414,6 +1454,15 @@ func (w *Workspace) clearLibraryState() {
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
 	w.pagesOverlayCoverID = ""
+	w.shuffleBackupItems = nil
+	w.shufflePending = nil
+	w.cancelShuffleTickAudio()
+	if w.shuffleWinnerItems != nil {
+		w.shuffleWinnerItems.Set(nil)
+	}
+	if w.shuffleActive != nil {
+		w.shuffleActive.Set(false)
+	}
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")

@@ -44,6 +44,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			OnFileDrop:      contentDrop.OnFileDrop,
 			Children: []nsgocore.Node{
 				renderFilterBar(cx, host, ws),
+				renderShuffleResultBar(cx, host, ws),
 				nsgocore.View{
 					Style: ui.FillRest,
 					Children: []nsgocore.Node{
@@ -73,22 +74,28 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 		if host != nil && host.IsMobile() {
 			sidebarFooter = renderSidebarFooter(cx, host, ws)
 		}
-		return workspaceFrame(cx, ws, workspaceFrameSpec{
-			TestID:        "workspace-shell",
-			InsetUI:       shellLayoutMemo.Get() == appui.ShellLayoutInset,
-			ShellLayout:   shellLayoutMemo.Get(),
-			Rail:          renderSideRail(cx, host, ws),
-			Sidebar:       renderSidebar(cx, host, ws),
-			SidebarFooter: sidebarFooter,
-			Header:        headerSlot.Content,
-			Actions:       headerSlot.Actions,
-			Content:       []nsgocore.Node{contentPane},
-			Right:         renderInspector(cx, host, ws),
-			BottomBar:     layoutFor(host).RenderBottomBar(cx, host, ws),
-			ShowBottomBar: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
-			ToggleLabel:   tr.T("common.toggleSidebar"),
-			RightLabel:    tr.T("inspector.title"),
-		})
+		return nsgocore.View{
+			Style: ui.FillRest,
+			Children: []nsgocore.Node{
+				workspaceFrame(cx, ws, workspaceFrameSpec{
+					TestID:        "workspace-shell",
+					InsetUI:       shellLayoutMemo.Get() == appui.ShellLayoutInset,
+					ShellLayout:   shellLayoutMemo.Get(),
+					Rail:          renderSideRail(cx, host, ws),
+					Sidebar:       renderSidebar(cx, host, ws),
+					SidebarFooter: sidebarFooter,
+					Header:        headerSlot.Content,
+					Actions:       headerSlot.Actions,
+					Content:       []nsgocore.Node{contentPane},
+					Right:         renderInspector(cx, host, ws),
+					BottomBar:     layoutFor(host).RenderBottomBar(cx, host, ws),
+					ShowBottomBar: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
+					ToggleLabel:   tr.T("common.toggleSidebar"),
+					RightLabel:    tr.T("inspector.title"),
+				}),
+				renderShuffleDialOverlay(cx, host, ws),
+			},
+		}
 	})
 }
 
@@ -362,6 +369,14 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 	on(settings.Accelerator(core.ShortcutDismiss), func() {
 		if ws.previewOpen.Get() {
 			ws.ClosePreview()
+			return
+		}
+		if ws.shuffleWinnerItems != nil && len(ws.shuffleWinnerItems.Get()) > 0 {
+			ws.DismissShuffleWinners()
+			return
+		}
+		if ws.shuffleDialOpen != nil && ws.shuffleDialOpen.Get() {
+			ws.CloseShuffleDial()
 			return
 		}
 		ws.ClearSelection()

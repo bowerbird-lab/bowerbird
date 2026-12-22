@@ -482,7 +482,9 @@
       "motionDescription": "Control popup and interface transition animations.",
       "motionDefault": "Default",
       "motionEnabled": "Enabled",
-      "motionReduced": "Reduced"
+      "motionReduced": "Reduced",
+      "shuffleRoulette": "Shuffle roulette dial",
+      "shuffleRouletteDescription": "Show a button in the sidebar to open the tactile dial and run animated gallery shuffle draws."
     },
     "vibrancy": {
       "title": "Material settings",
@@ -1149,6 +1151,20 @@
   },
   "sidebar": {
     "all": "All",
+    "shuffleDial": "Shuffle Dial",
+    "shuffleDialHint": "Click the dial to shuffle & draw",
+    "shuffleSpin": "Spin",
+    "shuffleModeAuto": "Auto",
+    "shuffleModeConveyor": "Conveyor",
+    "shuffleModeSlots": "Slots",
+    "shuffleModeVortex": "Vortex",
+    "shufflePickedOne": "Picked: {{name}}",
+    "shufflePickedMany": "Picked {{count}} items",
+    "shuffleOpenPreview": "Open preview",
+    "shuffleFilterOnly": "Only picked",
+    "shufflePinFirst": "Pinned first",
+    "shuffleReset": "Reset order",
+    "shuffledStatus": "shuffled",
     "allTags": "All Tags",
     "togglePanels": "Collapse or Expand Panels ({{shortcut}})",
     "createLibrary": {

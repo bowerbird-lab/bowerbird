@@ -262,6 +262,15 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			ws.PopupMenu(viewContextMenu(ws, host.Translator()), pos)
 		},
 
+		ShuffleRequest: func() *gallery.ShuffleRequest {
+			if ws.shuffleReq == nil {
+				return nil
+			}
+			return ws.shuffleReq.Get()
+		},
+		OnShuffleMidpoint: ws.HandleShuffleMidpoint,
+		OnShuffleComplete: ws.HandleShuffleComplete,
+
 		Header: func(cx *nsgocore.Scope) nsgocore.Node {
 			return renderSubfolderStrip(cx, host, ws)
 		},

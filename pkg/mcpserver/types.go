@@ -12,6 +12,7 @@ const (
 	MaxImportBytes      = 50 * 1024 * 1024
 	DefaultPageLimit    = 50
 	MaxPageLimit        = 200
+	MaxRandomItems      = 20
 	MaxBatchItemFetch   = 100
 	MaxBatchImportItems = 50
 	MaxBatchUpdateItems = 200
@@ -208,6 +209,34 @@ type SearchResult struct {
 	Items     []ItemSummary `json:"items"`
 }
 
+type RandomItemsParams struct {
+	Library           string
+	Count             int
+	Query             string
+	Text              string
+	Tags              []string
+	FolderID          string
+	IncludeSubfolders bool
+	Types             []string
+	Color             string
+	Orientation       string
+	Size              string
+	Rating            *int
+	Unrated           bool
+	Untagged          bool
+	Uncategorized     bool
+	Has               []string
+	No                []string
+	InTrash           bool
+	ExcludeIDs        []string
+}
+
+type RandomItemsResult struct {
+	LibraryID       string       `json:"libraryId,omitempty"`
+	TotalCandidates int          `json:"totalCandidates"`
+	Items           []ItemDetail `json:"items"`
+}
+
 type ItemImage struct {
 	Data     []byte
 	MimeType string
@@ -391,6 +420,7 @@ type Backend interface {
 	ListFolders(ctx context.Context, library string) ([]FolderInfo, error)
 	ListTags(ctx context.Context, library string, query string) ([]TagInfo, error)
 	SearchItems(ctx context.Context, params SearchParams) (*SearchResult, error)
+	GetRandomItems(ctx context.Context, params RandomItemsParams) (*RandomItemsResult, error)
 	GetItems(ctx context.Context, library string, itemIDs []string) ([]ItemDetail, []string, error)
 	GetItemImage(ctx context.Context, library string, itemID string, kind string) (*ItemImage, error)
 	GetVariantGroup(ctx context.Context, library string, itemID string) (*VariantGroup, error)

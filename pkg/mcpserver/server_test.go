@@ -130,6 +130,14 @@ func (f *fakeBackend) SearchItems(_ context.Context, p SearchParams) (*SearchRes
 	}, nil
 }
 
+func (f *fakeBackend) GetRandomItems(_ context.Context, p RandomItemsParams) (*RandomItemsResult, error) {
+	return &RandomItemsResult{
+		LibraryID:       p.Library,
+		TotalCandidates: 1,
+		Items:           []ItemDetail{{ID: "item1", Name: "Hero", Tags: []string{"ui"}, Folders: []string{"f1"}}},
+	}, nil
+}
+
 func (f *fakeBackend) GetItems(_ context.Context, _ string, ids []string) ([]ItemDetail, []string, error) {
 	var items []ItemDetail
 	var missing []string

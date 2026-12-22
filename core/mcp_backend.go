@@ -72,10 +72,24 @@ func (b *mcpBackend) resolveManager(library string) (*LibraryManager, func(), er
 	if b == nil || b.manager == nil {
 		return nil, noop, mcpserver.ErrNoActiveLibrary
 	}
+	return resolveLibraryManager(b.manager, b.manager, b.WorkspaceBridge(), library)
+}
+
+func resolveLibraryManager(preferred, root *LibraryManager, bridge mcpserver.WorkspaceBridge, library string) (*LibraryManager, func(), error) {
+	noop := func() {}
+	if root == nil && preferred == nil {
+		return nil, noop, mcpserver.ErrNoActiveLibrary
+	}
+	if root == nil {
+		root = preferred
+	}
+	if preferred == nil {
+		preferred = root
+	}
 
 	req := strings.TrimSpace(library)
 	if req == "" {
-		if bridge := b.WorkspaceBridge(); bridge != nil {
+		if bridge != nil {
 			if ctxSnap, err := bridge.GetWorkspaceContext(false); err == nil && ctxSnap != nil && ctxSnap.Library != nil && ctxSnap.Library.Path != "" {
 				req = ctxSnap.Library.Path
 			}
@@ -83,10 +97,13 @@ func (b *mcpBackend) resolveManager(library string) (*LibraryManager, func(), er
 	}
 
 	if req == "" {
-		if b.manager.GetActiveLibrary() != nil {
-			return b.manager, noop, nil
+		if preferred.GetActiveLibrary() != nil {
+			return preferred, noop, nil
 		}
-		if pool := b.manager.Pool(); pool != nil {
+		if root.GetActiveLibrary() != nil {
+			return root, noop, nil
+		}
+		if pool := root.Pool(); pool != nil {
 			if active := pool.AnyActive(); active != nil {
 				return active, noop, nil
 			}
@@ -95,9 +112,14 @@ func (b *mcpBackend) resolveManager(library string) (*LibraryManager, func(), er
 	}
 
 	cleanReq := filepath.Clean(req)
-	if active := b.manager.GetActiveLibrary(); active != nil {
-		if active.ID == req || filepath.Clean(active.Path) == cleanReq {
-			return b.manager, noop, nil
+	if active := preferred.GetActiveLibrary(); active != nil {
+		if active.ID == req || filepath.Clean(active.Path) == cleanReq || strings.EqualFold(active.Name, req) {
+			return preferred, noop, nil
+		}
+	}
+	if active := root.GetActiveLibrary(); active != nil {
+		if active.ID == req || filepath.Clean(active.Path) == cleanReq || strings.EqualFold(active.Name, req) {
+			return root, noop, nil
 		}
 	}
 
@@ -109,7 +131,7 @@ func (b *mcpBackend) resolveManager(library string) (*LibraryManager, func(), er
 	}
 
 	if targetPath == "" {
-		if bridge := b.WorkspaceBridge(); bridge != nil {
+		if bridge != nil {
 			if wins, wErr := bridge.ListWindows(); wErr == nil {
 				for _, w := range wins {
 					if w.Library == nil || w.Library.Path == "" {
@@ -124,8 +146,8 @@ func (b *mcpBackend) resolveManager(library string) (*LibraryManager, func(), er
 		}
 	}
 
-	if targetPath == "" && b.manager.userData != nil {
-		for _, p := range b.manager.userData.GetRecentLibraries() {
+	if targetPath == "" && root.userData != nil {
+		for _, p := range root.userData.GetRecentLibraries() {
 			if filepath.Clean(p) == cleanReq {
 				targetPath = p
 				break
@@ -141,7 +163,7 @@ func (b *mcpBackend) resolveManager(library string) (*LibraryManager, func(), er
 		return nil, noop, fmt.Errorf("%w: %s", mcpserver.ErrLibraryNotFound, req)
 	}
 
-	if pool := b.manager.Pool(); pool != nil {
+	if pool := root.Pool(); pool != nil {
 		acquired, err := pool.Acquire(targetPath)
 		if err != nil {
 			return nil, noop, err
@@ -539,6 +561,47 @@ func (b *mcpBackend) SearchItems(_ context.Context, params mcpserver.SearchParam
 		Offset:    page.Offset,
 		Limit:     page.Limit,
 		Items:     toMCPItemSummariesWithLib(page.Items, libID),
+	}, nil
+}
+
+func (b *mcpBackend) GetRandomItems(ctx context.Context, params mcpserver.RandomItemsParams) (*mcpserver.RandomItemsResult, error) {
+	mgr, release, err := b.resolveManager(params.Library)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	res, err := mgr.RandomItemsContext(ctx, RandomItemsOptions{
+		Count:             params.Count,
+		Query:             params.Query,
+		Text:              params.Text,
+		Tags:              params.Tags,
+		FolderID:          params.FolderID,
+		IncludeSubfolders: params.IncludeSubfolders,
+		Types:             params.Types,
+		Color:             params.Color,
+		Orientation:       params.Orientation,
+		Size:              params.Size,
+		Rating:            params.Rating,
+		Unrated:           params.Unrated,
+		Untagged:          params.Untagged,
+		Uncategorized:     params.Uncategorized,
+		Has:               params.Has,
+		No:                params.No,
+		InTrash:           params.InTrash,
+		ExcludeIDs:        params.ExcludeIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]mcpserver.ItemDetail, 0, len(res.Items))
+	for _, it := range res.Items {
+		items = append(items, toMCPItemDetailWithLib(it, res.LibraryID))
+	}
+	return &mcpserver.RandomItemsResult{
+		LibraryID:       res.LibraryID,
+		TotalCandidates: res.TotalCandidates,
+		Items:           items,
 	}, nil
 }
 

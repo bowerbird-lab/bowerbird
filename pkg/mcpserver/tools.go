@@ -114,6 +114,28 @@ type searchItemsInput struct {
 	Limit             int      `json:"limit,omitempty" jsonschema:"Maximum items to return (default 50, max 200)."`
 }
 
+type getRandomItemsInput struct {
+	Library           string   `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path. Defaults to the active library."`
+	Count             int      `json:"count,omitempty" jsonschema:"Number of distinct random items to draw (default 1, max 20)."`
+	Query             string   `json:"query,omitempty" jsonschema:"Optional raw Bowerbird search query (tag:, folder:, type:, color:#RRGGBB, orientation:, size:, rating:, has:, no:, is:untagged, is:uncategorized)."`
+	Text              string   `json:"text,omitempty" jsonschema:"Optional free-text filter matching name, filename, note, URL, prompt, and tags."`
+	Tags              []string `json:"tags,omitempty" jsonschema:"Filter items that have all specified tag names."`
+	FolderID          string   `json:"folder_id,omitempty" jsonschema:"Filter items belonging to this folder ID."`
+	IncludeSubfolders bool     `json:"include_subfolders,omitempty" jsonschema:"When folder_id is set, include items in descendant folders as well."`
+	Types             []string `json:"types,omitempty" jsonschema:"Filter by media category (e.g. image, video, audio, document, archive) or file extension (png, jpg, webp, ...)."`
+	Color             string   `json:"color,omitempty" jsonschema:"Filter by perceptual color similarity using a #RRGGBB hex value."`
+	Orientation       string   `json:"orientation,omitempty" jsonschema:"Filter by aspect orientation: landscape, portrait, or square."`
+	Size              string   `json:"size,omitempty" jsonschema:"Filter by file size bucket: small (<1MB), medium (1-10MB), or large (>10MB)."`
+	Rating            *int     `json:"rating,omitempty" jsonschema:"Filter by exact star rating (1 to 5)."`
+	Unrated           bool     `json:"unrated,omitempty" jsonschema:"Filter items with no star rating (rating == 0)."`
+	Untagged          bool     `json:"untagged,omitempty" jsonschema:"Filter items with no tags."`
+	Uncategorized     bool     `json:"uncategorized,omitempty" jsonschema:"Filter items not in any folder."`
+	Has               []string `json:"has,omitempty" jsonschema:"Require non-empty fields: url, note, prompt, tag, or folder."`
+	No                []string `json:"no,omitempty" jsonschema:"Require empty fields: url, note, prompt, tag, or folder."`
+	InTrash           bool     `json:"in_trash,omitempty" jsonschema:"When true, draw from Trash instead of active library items."`
+	ExcludeIDs        []string `json:"exclude_ids,omitempty" jsonschema:"Optional item IDs (raw or <libraryId>:<itemId>) to exclude so repeated draws do not duplicate."`
+}
+
 type getItemsInput struct {
 	Library string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path. Defaults to the active library."`
 	ItemIDs []string `json:"item_ids" jsonschema:"List of item IDs to fetch full metadata for (1 to 100)."`
@@ -462,6 +484,54 @@ func (s *Server) registerTools() {
 		}
 		if res.Items == nil {
 			res.Items = []ItemSummary{}
+		}
+		return nil, res, nil
+	})
+
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "get_random_items",
+		Description: "Draw one or more distinct random items from a library (optionally filtered by query, tags, folder, types, color, orientation, size, or rating) and return their full metadata. Pass library to pick from a specific library; call get_item_image on a returned ID to view the image.",
+		Annotations: &mcp.ToolAnnotations{
+			Title:           "Get Random Items",
+			ReadOnlyHint:    true,
+			DestructiveHint: boolPtr(false),
+			IdempotentHint:  false,
+			OpenWorldHint:   boolPtr(false),
+		},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getRandomItemsInput) (*mcp.CallToolResult, *RandomItemsResult, error) {
+		count := in.Count
+		if count <= 0 {
+			count = 1
+		}
+		if count > MaxRandomItems {
+			count = MaxRandomItems
+		}
+		res, err := s.backend.GetRandomItems(ctx, RandomItemsParams{
+			Library:           in.Library,
+			Count:             count,
+			Query:             in.Query,
+			Text:              in.Text,
+			Tags:              in.Tags,
+			FolderID:          in.FolderID,
+			IncludeSubfolders: in.IncludeSubfolders,
+			Types:             in.Types,
+			Color:             in.Color,
+			Orientation:       in.Orientation,
+			Size:              in.Size,
+			Rating:            in.Rating,
+			Unrated:           in.Unrated,
+			Untagged:          in.Untagged,
+			Uncategorized:     in.Uncategorized,
+			Has:               in.Has,
+			No:                in.No,
+			InTrash:           in.InTrash,
+			ExcludeIDs:        cleanNonEmpty(in.ExcludeIDs),
+		})
+		if err != nil {
+			return toolError(err), nil, nil
+		}
+		if res.Items == nil {
+			res.Items = []ItemDetail{}
 		}
 		return nil, res, nil
 	})
