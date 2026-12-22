@@ -3,7 +3,9 @@ package core
 import "bowerbird/pkg/mcpserver"
 
 type WorkspaceStateProvider interface {
+	ListWindows() ([]mcpserver.WindowInfo, error)
 	GetWorkspaceContext(includeItems bool) (*mcpserver.WorkspaceContext, error)
+	GetWindowContext(windowKey string, includeItems bool) (*mcpserver.WorkspaceContext, error)
 	SetWorkspaceView(update mcpserver.WorkspaceViewUpdate) (*mcpserver.WorkspaceContext, error)
 }
 

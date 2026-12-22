@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
 	"bowerbird/pkg/mcpserver"
 )
@@ -106,6 +108,22 @@ func (b *mcpBackend) resolveManager(library string) (*LibraryManager, func(), er
 		}
 	}
 
+	if targetPath == "" {
+		if bridge := b.WorkspaceBridge(); bridge != nil {
+			if wins, wErr := bridge.ListWindows(); wErr == nil {
+				for _, w := range wins {
+					if w.Library == nil || w.Library.Path == "" {
+						continue
+					}
+					if w.Library.ID == req || filepath.Clean(w.Library.Path) == cleanReq || strings.EqualFold(w.Library.Name, req) {
+						targetPath = filepath.Clean(w.Library.Path)
+						break
+					}
+				}
+			}
+		}
+	}
+
 	if targetPath == "" && b.manager.userData != nil {
 		for _, p := range b.manager.userData.GetRecentLibraries() {
 			if filepath.Clean(p) == cleanReq {
@@ -160,6 +178,80 @@ func (b *mcpBackend) notifyMutation(mgr *LibraryManager, event string) {
 	}
 }
 
+func managerLibraryID(mgr *LibraryManager) string {
+	if mgr == nil {
+		return ""
+	}
+	if active := mgr.GetActiveLibrary(); active != nil {
+		return active.ID
+	}
+	return ""
+}
+
+type itemRefGroup struct {
+	library string
+	ids     []string
+}
+
+func groupItemRefs(explicitLibrary string, rawIDs []string) ([]itemRefGroup, error) {
+	groups := make([]itemRefGroup, 0, 1)
+	indexByLib := make(map[string]int, 1)
+	for _, raw := range rawIDs {
+		lib, id, err := mcpserver.ResolveItemRef(explicitLibrary, raw)
+		if err != nil {
+			return nil, err
+		}
+		if id == "" {
+			continue
+		}
+		if idx, ok := indexByLib[lib]; ok {
+			if !slices.Contains(groups[idx].ids, id) {
+				groups[idx].ids = append(groups[idx].ids, id)
+			}
+			continue
+		}
+		indexByLib[lib] = len(groups)
+		groups = append(groups, itemRefGroup{library: lib, ids: []string{id}})
+	}
+	return groups, nil
+}
+
+func sameLibraryItemRefs(explicitLibrary string, rawIDs []string) (string, []string, error) {
+	resolvedLib := strings.TrimSpace(explicitLibrary)
+	ids := make([]string, 0, len(rawIDs))
+	for _, raw := range rawIDs {
+		refLib, id, err := mcpserver.ResolveItemRef(resolvedLib, raw)
+		if err != nil {
+			return "", nil, err
+		}
+		if id == "" {
+			continue
+		}
+		if resolvedLib == "" {
+			resolvedLib = refLib
+		} else if refLib != "" && refLib != resolvedLib {
+			return "", nil, fmt.Errorf("%w: %s vs %s", mcpserver.ErrLibraryMismatch, refLib, resolvedLib)
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return resolvedLib, ids, nil
+}
+
+func (b *mcpBackend) resolveItemManager(explicitLibrary string, rawItemID string) (*LibraryManager, string, func(), error) {
+	noop := func() {}
+	lib, id, err := mcpserver.ResolveItemRef(explicitLibrary, rawItemID)
+	if err != nil {
+		return nil, "", noop, err
+	}
+	mgr, release, err := b.resolveManager(lib)
+	if err != nil {
+		return nil, "", noop, err
+	}
+	return mgr, id, release, nil
+}
+
 func (b *mcpBackend) ListLibraries(_ context.Context) ([]mcpserver.LibraryInfo, error) {
 	if b == nil || b.manager == nil {
 		return []mcpserver.LibraryInfo{}, nil
@@ -167,9 +259,31 @@ func (b *mcpBackend) ListLibraries(_ context.Context) ([]mcpserver.LibraryInfo, 
 
 	activePath := ""
 	var activeLib *LibraryInfo
+	windowKeysByPath := make(map[string][]string)
+	openLibByPath := make(map[string]*mcpserver.LibraryInfo)
 	if bridge := b.WorkspaceBridge(); bridge != nil {
-		if snap, err := bridge.GetWorkspaceContext(false); err == nil && snap != nil && snap.Library != nil && snap.Library.Path != "" {
-			activePath = filepath.Clean(snap.Library.Path)
+		if wins, err := bridge.ListWindows(); err == nil {
+			for _, w := range wins {
+				if w.Library == nil || w.Library.Path == "" {
+					continue
+				}
+				clean := filepath.Clean(w.Library.Path)
+				if !slices.Contains(windowKeysByPath[clean], w.WindowKey) {
+					windowKeysByPath[clean] = append(windowKeysByPath[clean], w.WindowKey)
+				}
+				if _, ok := openLibByPath[clean]; !ok {
+					cp := *w.Library
+					openLibByPath[clean] = &cp
+				}
+				if w.Focused && activePath == "" {
+					activePath = clean
+				}
+			}
+		}
+		if activePath == "" {
+			if snap, err := bridge.GetWorkspaceContext(false); err == nil && snap != nil && snap.Library != nil && snap.Library.Path != "" {
+				activePath = filepath.Clean(snap.Library.Path)
+			}
 		}
 	}
 	if active := b.manager.GetActiveLibrary(); active != nil {
@@ -194,6 +308,9 @@ func (b *mcpBackend) ListLibraries(_ context.Context) ([]mcpserver.LibraryInfo, 
 		paths = append(paths, clean)
 	}
 	addPath(activePath)
+	for p := range openLibByPath {
+		addPath(p)
+	}
 	if activeLib != nil {
 		addPath(activeLib.Path)
 	}
@@ -211,6 +328,14 @@ func (b *mcpBackend) ListLibraries(_ context.Context) ([]mcpserver.LibraryInfo, 
 			info = activeLib
 		} else if meta := readLibraryManifestFile(p); meta != nil {
 			info = meta
+		} else if openLib, ok := openLibByPath[p]; ok {
+			info = &LibraryInfo{
+				ID:        openLib.ID,
+				Name:      openLib.Name,
+				Path:      p,
+				Icon:      openLib.Icon,
+				ItemCount: openLib.ItemCount,
+			}
 		} else if _, err := os.Stat(p); err == nil {
 			info = &LibraryInfo{
 				ID:   filepath.Base(p),
@@ -225,12 +350,13 @@ func (b *mcpBackend) ListLibraries(_ context.Context) ([]mcpserver.LibraryInfo, 
 			name = strings.TrimSuffix(filepath.Base(p), ".library")
 		}
 		out = append(out, mcpserver.LibraryInfo{
-			ID:        info.ID,
-			Name:      name,
-			Path:      p,
-			Icon:      info.Icon,
-			ItemCount: info.ItemCount,
-			IsActive:  isActive,
+			ID:         info.ID,
+			Name:       name,
+			Path:       p,
+			Icon:       info.Icon,
+			ItemCount:  info.ItemCount,
+			IsActive:   isActive,
+			WindowKeys: windowKeysByPath[p],
 		})
 	}
 	return out, nil
@@ -354,6 +480,7 @@ func (b *mcpBackend) SearchItems(_ context.Context, params mcpserver.SearchParam
 		sortOrder = "desc"
 	}
 
+	libID := managerLibraryID(mgr)
 	if params.InTrash {
 		items, err := mgr.GetTrashItems("", sortOrder)
 		if err != nil {
@@ -398,7 +525,7 @@ func (b *mcpBackend) SearchItems(_ context.Context, params mcpserver.SearchParam
 			TotalSize: totalSize,
 			Offset:    params.Offset,
 			Limit:     params.Limit,
-			Items:     toMCPItemSummaries(filtered[offset:end]),
+			Items:     toMCPItemSummariesWithLib(filtered[offset:end], libID),
 		}, nil
 	}
 
@@ -411,7 +538,7 @@ func (b *mcpBackend) SearchItems(_ context.Context, params mcpserver.SearchParam
 		TotalSize: page.TotalSize,
 		Offset:    page.Offset,
 		Limit:     page.Limit,
-		Items:     toMCPItemSummaries(page.Items),
+		Items:     toMCPItemSummariesWithLib(page.Items, libID),
 	}, nil
 }
 
@@ -541,38 +668,48 @@ func collectFolderSubtreeIDs(folders []Folder, targetID string) []string {
 }
 
 func (b *mcpBackend) GetItems(_ context.Context, library string, itemIDs []string) ([]mcpserver.ItemDetail, []string, error) {
-	mgr, release, err := b.resolveManager(library)
+	groups, err := groupItemRefs(library, itemIDs)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer release()
-
-	raw := make([]Item, 0, len(itemIDs))
+	items := make([]mcpserver.ItemDetail, 0, len(itemIDs))
 	var missing []string
-	for _, id := range itemIDs {
-		it, err := mgr.GetItem(id)
-		if err != nil || it == nil {
-			missing = append(missing, id)
-			continue
+	for _, grp := range groups {
+		mgr, release, err := b.resolveManager(grp.library)
+		if err != nil {
+			return nil, nil, err
 		}
-		raw = append(raw, *it)
-	}
-	mgr.filterActiveVariants(raw)
-	items := make([]mcpserver.ItemDetail, len(raw))
-	for i := range raw {
-		items[i] = toMCPItemDetail(raw[i])
+		libID := managerLibraryID(mgr)
+		raw := make([]Item, 0, len(grp.ids))
+		for _, id := range grp.ids {
+			it, err := mgr.GetItem(id)
+			if err != nil || it == nil {
+				if grp.library != "" {
+					missing = append(missing, mcpserver.FormatQualifiedID(grp.library, id))
+				} else {
+					missing = append(missing, id)
+				}
+				continue
+			}
+			raw = append(raw, *it)
+		}
+		mgr.filterActiveVariants(raw)
+		for i := range raw {
+			items = append(items, toMCPItemDetailWithLib(raw[i], libID))
+		}
+		release()
 	}
 	return items, missing, nil
 }
 
 func (b *mcpBackend) GetItemImage(_ context.Context, library string, itemID string, kind string) (*mcpserver.ItemImage, error) {
-	mgr, release, err := b.resolveManager(library)
+	mgr, resolvedID, release, err := b.resolveItemManager(library, itemID)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
-	it, err := mgr.GetItem(itemID)
+	it, err := mgr.GetItem(resolvedID)
 	if err != nil || it == nil {
 		return nil, fmt.Errorf("%w: %s", mcpserver.ErrItemNotFound, itemID)
 	}
@@ -638,23 +775,24 @@ func (b *mcpBackend) GetItemImage(_ context.Context, library string, itemID stri
 }
 
 func (b *mcpBackend) GetVariantGroup(_ context.Context, library string, itemID string) (*mcpserver.VariantGroup, error) {
-	mgr, release, err := b.resolveManager(library)
+	mgr, resolvedID, release, err := b.resolveItemManager(library, itemID)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
-	primary, variants, err := mgr.GetVariantGroup(itemID)
+	primary, variants, err := mgr.GetVariantGroup(resolvedID)
 	if err != nil {
 		return nil, err
 	}
 	if primary == nil {
 		return nil, fmt.Errorf("%w: %s", mcpserver.ErrItemNotFound, itemID)
 	}
-	primarySummary := toMCPItemSummary(*primary)
+	libID := managerLibraryID(mgr)
+	primarySummary := toMCPItemSummaryWithLib(*primary, libID)
 	return &mcpserver.VariantGroup{
 		Primary:  &primarySummary,
-		Variants: toMCPItemSummaries(variants),
+		Variants: toMCPItemSummariesWithLib(variants, libID),
 	}, nil
 }
 
@@ -692,40 +830,49 @@ func (b *mcpBackend) DeleteTag(_ context.Context, library string, name string) e
 }
 
 func (b *mcpBackend) UpdateItemTags(_ context.Context, library string, itemIDs []string, mode string, tags []string) (int, error) {
-	mgr, release, err := b.resolveManager(library)
+	groups, err := groupItemRefs(library, itemIDs)
 	if err != nil {
 		return 0, err
 	}
-	defer release()
-
 	updated := 0
-	for _, id := range itemIDs {
-		switch mode {
-		case "set":
-			if err := mgr.SetItemTags(id, tags); err != nil {
-				return updated, err
-			}
-			updated++
-		case "add":
-			for _, tag := range tags {
-				if err := mgr.AddTagToItem(id, tag); err != nil {
-					return updated, err
-				}
-			}
-			updated++
-		case "remove":
-			for _, tag := range tags {
-				if err := mgr.RemoveTagFromItem(id, tag); err != nil {
-					return updated, err
-				}
-			}
-			updated++
-		default:
-			return updated, fmt.Errorf("invalid mode: %s", mode)
+	for _, grp := range groups {
+		mgr, release, err := b.resolveManager(grp.library)
+		if err != nil {
+			return updated, err
 		}
+		for _, id := range grp.ids {
+			switch mode {
+			case "set":
+				if err := mgr.SetItemTags(id, tags); err != nil {
+					release()
+					return updated, err
+				}
+				updated++
+			case "add":
+				for _, tag := range tags {
+					if err := mgr.AddTagToItem(id, tag); err != nil {
+						release()
+						return updated, err
+					}
+				}
+				updated++
+			case "remove":
+				for _, tag := range tags {
+					if err := mgr.RemoveTagFromItem(id, tag); err != nil {
+						release()
+						return updated, err
+					}
+				}
+				updated++
+			default:
+				release()
+				return updated, fmt.Errorf("invalid mode: %s", mode)
+			}
+		}
+		b.notifyMutation(mgr, "tags-updated")
+		b.notifyMutation(mgr, "items-updated")
+		release()
 	}
-	b.notifyMutation(mgr, "tags-updated")
-	b.notifyMutation(mgr, "items-updated")
 	return updated, nil
 }
 
@@ -793,74 +940,84 @@ func (b *mcpBackend) DeleteFolder(_ context.Context, library string, folderID st
 }
 
 func (b *mcpBackend) UpdateItemFolders(_ context.Context, library string, itemIDs []string, mode string, folderIDs []string, fromFolderID string, toFolderID string) (int, error) {
-	mgr, release, err := b.resolveManager(library)
+	groups, err := groupItemRefs(library, itemIDs)
 	if err != nil {
 		return 0, err
 	}
-	defer release()
-
 	updated := 0
-	switch mode {
-	case "remove":
-		if err := mgr.BatchRemoveItemsFromFolders(itemIDs, folderIDs); err != nil {
-			return 0, err
+	for _, grp := range groups {
+		mgr, release, err := b.resolveManager(grp.library)
+		if err != nil {
+			return updated, err
 		}
-		updated = len(itemIDs)
-	case "set":
-		for _, id := range itemIDs {
-			if err := mgr.SetItemFolders(id, folderIDs); err != nil {
+		switch mode {
+		case "remove":
+			if err := mgr.BatchRemoveItemsFromFolders(grp.ids, folderIDs); err != nil {
+				release()
 				return updated, err
 			}
-			updated++
-		}
-	case "add":
-		for _, id := range itemIDs {
-			for _, fid := range folderIDs {
-				if err := mgr.AddItemToFolder(id, fid); err != nil {
+			updated += len(grp.ids)
+		case "set":
+			for _, id := range grp.ids {
+				if err := mgr.SetItemFolders(id, folderIDs); err != nil {
+					release()
 					return updated, err
 				}
+				updated++
 			}
-			updated++
-		}
-	case "move":
-		for _, id := range itemIDs {
-			if err := mgr.MoveItemToFolder(id, fromFolderID, toFolderID); err != nil {
-				return updated, err
+		case "add":
+			for _, id := range grp.ids {
+				for _, fid := range folderIDs {
+					if err := mgr.AddItemToFolder(id, fid); err != nil {
+						release()
+						return updated, err
+					}
+				}
+				updated++
 			}
-			updated++
+		case "move":
+			for _, id := range grp.ids {
+				if err := mgr.MoveItemToFolder(id, fromFolderID, toFolderID); err != nil {
+					release()
+					return updated, err
+				}
+				updated++
+			}
+		default:
+			release()
+			return updated, fmt.Errorf("invalid mode: %s", mode)
 		}
-	default:
-		return 0, fmt.Errorf("invalid mode: %s", mode)
+		b.notifyMutation(mgr, "folders-updated")
+		b.notifyMutation(mgr, "items-updated")
+		release()
 	}
-	b.notifyMutation(mgr, "folders-updated")
-	b.notifyMutation(mgr, "items-updated")
 	return updated, nil
 }
 
 func (b *mcpBackend) RenameItem(_ context.Context, library string, itemID string, newName string) (*mcpserver.ItemSummary, error) {
-	mgr, release, err := b.resolveManager(library)
+	mgr, resolvedID, release, err := b.resolveItemManager(library, itemID)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
-	updated, err := mgr.RenameItem(itemID, newName)
+	updated, err := mgr.RenameItem(resolvedID, newName)
 	if err != nil {
 		return nil, err
 	}
 	b.notifyMutation(mgr, "items-updated")
-	summary := toMCPItemSummary(mgr.activeVariantView(*updated))
+	summary := toMCPItemSummaryWithLib(mgr.activeVariantView(*updated), managerLibraryID(mgr))
 	return &summary, nil
 }
 
 func (b *mcpBackend) UpdateItemMetadata(_ context.Context, library string, itemID string, patch mcpserver.MetadataPatch) (*mcpserver.ItemDetail, error) {
-	mgr, release, err := b.resolveManager(library)
+	mgr, resolvedID, release, err := b.resolveItemManager(library, itemID)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
-	existing, err := mgr.GetItem(itemID)
+	existing, err := mgr.GetItem(resolvedID)
 	if err != nil || existing == nil {
 		return nil, fmt.Errorf("%w: %s", mcpserver.ErrItemNotFound, itemID)
 	}
@@ -888,9 +1045,9 @@ func (b *mcpBackend) UpdateItemMetadata(_ context.Context, library string, itemI
 		detailsChanged = true
 	}
 
-	var updated *Item = existing
+	updated := existing
 	if detailsChanged {
-		u, err := mgr.UpdateItemDetails(itemID, note, rawURL, rating, prompt)
+		u, err := mgr.UpdateItemDetails(resolvedID, note, rawURL, rating, prompt)
 		if err != nil {
 			return nil, err
 		}
@@ -898,23 +1055,17 @@ func (b *mcpBackend) UpdateItemMetadata(_ context.Context, library string, itemI
 	}
 
 	if patch.Favorite != nil {
-		isFav := false
-		for _, t := range updated.Tags {
-			if t == FavoriteTagName {
-				isFav = true
-				break
-			}
-		}
+		isFav := slices.Contains(updated.Tags, FavoriteTagName)
 		if *patch.Favorite && !isFav {
-			if err := mgr.AddTagToItem(itemID, FavoriteTagName); err != nil {
+			if err := mgr.AddTagToItem(resolvedID, FavoriteTagName); err != nil {
 				return nil, err
 			}
 		} else if !*patch.Favorite && isFav {
-			if err := mgr.RemoveTagFromItem(itemID, FavoriteTagName); err != nil {
+			if err := mgr.RemoveTagFromItem(resolvedID, FavoriteTagName); err != nil {
 				return nil, err
 			}
 		}
-		if refreshed, err := mgr.GetItem(itemID); err == nil && refreshed != nil {
+		if refreshed, err := mgr.GetItem(resolvedID); err == nil && refreshed != nil {
 			updated = refreshed
 		}
 	}
@@ -923,8 +1074,235 @@ func (b *mcpBackend) UpdateItemMetadata(_ context.Context, library string, itemI
 	if patch.Favorite != nil {
 		b.notifyMutation(mgr, "tags-updated")
 	}
-	detail := toMCPItemDetail(mgr.activeVariantView(*updated))
+	detail := toMCPItemDetailWithLib(mgr.activeVariantView(*updated), managerLibraryID(mgr))
 	return &detail, nil
+}
+
+type mcpMutateFlags struct {
+	items   bool
+	tags    bool
+	folders bool
+}
+
+func (b *mcpBackend) notifyMutatedPaths(mutated map[string]mcpMutateFlags) {
+	for libPath, flags := range mutated {
+		mgr, release, err := b.resolveManager(libPath)
+		if err != nil {
+			continue
+		}
+		if flags.items {
+			b.notifyMutation(mgr, "items-updated")
+		}
+		if flags.tags {
+			b.notifyMutation(mgr, "tags-updated")
+		}
+		if flags.folders {
+			b.notifyMutation(mgr, "folders-updated")
+		}
+		release()
+	}
+}
+
+func (b *mcpBackend) BatchUpdateItems(_ context.Context, params mcpserver.BatchUpdateItemsParams) (*mcpserver.BatchUpdateItemsResult, error) {
+	results := make([]mcpserver.BatchUpdateItemResult, len(params.Updates))
+	type openEntry struct {
+		mgr     *LibraryManager
+		release func()
+		libPath string
+	}
+	openMgrs := make(map[string]*openEntry)
+	defer func() {
+		for _, e := range openMgrs {
+			e.release()
+		}
+	}()
+	mutated := make(map[string]mcpMutateFlags)
+	successCount := 0
+	failedCount := 0
+
+	for i, patch := range params.Updates {
+		res := mcpserver.BatchUpdateItemResult{
+			Index:  i,
+			ItemID: patch.ItemID,
+		}
+		libKey, itemID, err := mcpserver.ResolveItemRef(params.Library, patch.ItemID)
+		if err != nil {
+			res.Error = err.Error()
+			results[i] = res
+			failedCount++
+			continue
+		}
+		if itemID == "" {
+			res.Error = "item_id is required"
+			results[i] = res
+			failedCount++
+			continue
+		}
+		entry, ok := openMgrs[libKey]
+		if !ok {
+			mgr, release, rErr := b.resolveManager(libKey)
+			if rErr != nil {
+				res.Error = rErr.Error()
+				results[i] = res
+				failedCount++
+				continue
+			}
+			entry = &openEntry{
+				mgr:     mgr,
+				release: release,
+				libPath: mgr.GetActiveLibraryPath(),
+			}
+			openMgrs[libKey] = entry
+		}
+		mgr := entry.mgr
+		detail, flags, uErr := applyBatchUpdateToItem(mgr, itemID, patch)
+		if uErr != nil {
+			res.Error = uErr.Error()
+			results[i] = res
+			failedCount++
+			continue
+		}
+		mf := mutated[entry.libPath]
+		mf.items = mf.items || flags.items
+		mf.tags = mf.tags || flags.tags
+		mf.folders = mf.folders || flags.folders
+		mutated[entry.libPath] = mf
+
+		res.OK = true
+		res.Item = detail
+		results[i] = res
+		successCount++
+	}
+
+	b.notifyMutatedPaths(mutated)
+	return &mcpserver.BatchUpdateItemsResult{
+		Total:   len(params.Updates),
+		Success: successCount,
+		Failed:  failedCount,
+		Results: results,
+	}, nil
+}
+
+func applyBatchUpdateToItem(mgr *LibraryManager, itemID string, patch mcpserver.BatchUpdateItemPatch) (*mcpserver.ItemDetail, mcpMutateFlags, error) {
+	var flags mcpMutateFlags
+	existing, err := mgr.GetItem(itemID)
+	if err != nil || existing == nil {
+		return nil, flags, fmt.Errorf("%w: %s", mcpserver.ErrItemNotFound, itemID)
+	}
+	updated := existing
+
+	if patch.Name != nil {
+		newName := strings.TrimSpace(*patch.Name)
+		if newName == "" {
+			return nil, flags, errors.New("name must not be empty")
+		}
+		renamed, err := mgr.RenameItem(itemID, newName)
+		if err != nil {
+			return nil, flags, err
+		}
+		updated = renamed
+		flags.items = true
+	}
+
+	note := updated.Note
+	rawURL := updated.URL
+	rating := updated.Rating
+	prompt := updated.Prompt
+	detailsChanged := false
+	if patch.Note != nil {
+		note = *patch.Note
+		detailsChanged = true
+	}
+	if patch.URL != nil {
+		rawURL = *patch.URL
+		detailsChanged = true
+	}
+	if patch.Rating != nil {
+		rating = *patch.Rating
+		detailsChanged = true
+	}
+	if patch.Prompt != nil {
+		prompt = *patch.Prompt
+		detailsChanged = true
+	}
+	if detailsChanged {
+		u, err := mgr.UpdateItemDetails(itemID, note, rawURL, rating, prompt)
+		if err != nil {
+			return nil, flags, err
+		}
+		updated = u
+		flags.items = true
+	}
+
+	if patch.HasSetTags {
+		if err := mgr.SetItemTags(itemID, patch.SetTags); err != nil {
+			return nil, flags, err
+		}
+		flags.items = true
+		flags.tags = true
+	}
+	for _, tag := range patch.AddTags {
+		if err := mgr.AddTagToItem(itemID, tag); err != nil {
+			return nil, flags, err
+		}
+		flags.items = true
+		flags.tags = true
+	}
+	for _, tag := range patch.RemoveTags {
+		if err := mgr.RemoveTagFromItem(itemID, tag); err != nil {
+			return nil, flags, err
+		}
+		flags.items = true
+		flags.tags = true
+	}
+
+	if patch.Favorite != nil {
+		if refreshed, err := mgr.GetItem(itemID); err == nil && refreshed != nil {
+			updated = refreshed
+		}
+		isFav := slices.Contains(updated.Tags, FavoriteTagName)
+		if *patch.Favorite && !isFav {
+			if err := mgr.AddTagToItem(itemID, FavoriteTagName); err != nil {
+				return nil, flags, err
+			}
+			flags.items = true
+			flags.tags = true
+		} else if !*patch.Favorite && isFav {
+			if err := mgr.RemoveTagFromItem(itemID, FavoriteTagName); err != nil {
+				return nil, flags, err
+			}
+			flags.items = true
+			flags.tags = true
+		}
+	}
+
+	if patch.HasSetFolders {
+		if err := mgr.SetItemFolders(itemID, patch.SetFolderIDs); err != nil {
+			return nil, flags, err
+		}
+		flags.items = true
+		flags.folders = true
+	}
+	for _, fid := range patch.AddFolderIDs {
+		if err := mgr.AddItemToFolder(itemID, fid); err != nil {
+			return nil, flags, err
+		}
+		flags.items = true
+		flags.folders = true
+	}
+	if len(patch.RemoveFolderID) > 0 {
+		if err := mgr.BatchRemoveItemsFromFolders([]string{itemID}, patch.RemoveFolderID); err != nil {
+			return nil, flags, err
+		}
+		flags.items = true
+		flags.folders = true
+	}
+
+	if refreshed, err := mgr.GetItem(itemID); err == nil && refreshed != nil {
+		updated = refreshed
+	}
+	detail := toMCPItemDetailWithLib(mgr.activeVariantView(*updated), managerLibraryID(mgr))
+	return &detail, flags, nil
 }
 
 func decodeMCPBase64Payload(raw string) ([]byte, error) {
@@ -968,44 +1346,56 @@ func decodeMCPBase64Payload(raw string) ([]byte, error) {
 }
 
 func (b *mcpBackend) ImportItem(ctx context.Context, params mcpserver.ImportItemParams) (*mcpserver.ItemDetail, error) {
+	detail, libPath, flags, err := b.importSingleItem(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	b.notifyMutatedPaths(map[string]mcpMutateFlags{libPath: flags})
+	return detail, nil
+}
+
+func (b *mcpBackend) importSingleItem(ctx context.Context, params mcpserver.ImportItemParams) (*mcpserver.ItemDetail, string, mcpMutateFlags, error) {
+	var flags mcpMutateFlags
 	if b != nil && b.importSem != nil {
 		select {
 		case b.importSem <- struct{}{}:
 			defer func() { <-b.importSem }()
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, "", flags, ctx.Err()
 		}
 	}
 
-	mgr, release, err := b.resolveManager(params.Library)
+	targetLib := strings.TrimSpace(params.Library)
+	parentRaw := strings.TrimSpace(params.ParentID)
+	parentID := ""
+	if parentRaw != "" {
+		resolvedLib, resolvedParent, err := mcpserver.ResolveItemRef(targetLib, parentRaw)
+		if err != nil {
+			return nil, "", flags, err
+		}
+		targetLib = resolvedLib
+		parentID = resolvedParent
+	}
+
+	mgr, release, err := b.resolveManager(targetLib)
 	if err != nil {
-		return nil, err
+		return nil, "", flags, err
 	}
 	defer release()
 
-	parentID := strings.TrimSpace(params.ParentID)
 	if parentID != "" {
 		parent, pErr := mgr.GetItem(parentID)
 		if pErr != nil || parent == nil {
-			return nil, fmt.Errorf("%w: parent_id %s", mcpserver.ErrItemNotFound, parentID)
+			return nil, "", flags, fmt.Errorf("%w: parent_id %s", mcpserver.ErrItemNotFound, params.ParentID)
 		}
 		if parent.InTrash {
-			return nil, errors.New("cannot attach imported item to a trashed parent item")
+			return nil, "", flags, errors.New("cannot attach imported item to a trashed parent item")
 		}
 	}
 
 	tags := append([]string(nil), params.Tags...)
-	if params.Favorite {
-		hasFav := false
-		for _, t := range tags {
-			if t == FavoriteTagName {
-				hasFav = true
-				break
-			}
-		}
-		if !hasFav {
-			tags = append(tags, FavoriteTagName)
-		}
+	if params.Favorite && !slices.Contains(tags, FavoriteTagName) {
+		tags = append(tags, FavoriteTagName)
 	}
 
 	opts := ImportItemOptions{
@@ -1033,7 +1423,7 @@ func (b *mcpBackend) ImportItem(ctx context.Context, params mcpserver.ImportItem
 		decoded, decErr := decodeMCPBase64Payload(params.Base64)
 		params.Base64 = ""
 		if decErr != nil {
-			return nil, decErr
+			return nil, "", flags, decErr
 		}
 		filename := strings.TrimSpace(params.Filename)
 		if filename != "" {
@@ -1045,91 +1435,303 @@ func (b *mcpBackend) ImportItem(ctx context.Context, params mcpserver.ImportItem
 		imported, err = mgr.ImportFromBytesWithOptions(filename, decoded, opts)
 		decoded = nil
 	default:
-		return nil, errors.New("one of file_path, url, or base64 is required")
+		return nil, "", flags, errors.New("one of file_path, url, or base64 is required")
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", flags, err
 	}
 	if imported == nil {
-		return nil, errors.New("import did not produce an item")
+		return nil, "", flags, errors.New("import did not produce an item")
 	}
 
 	if parentID != "" && parentID != imported.ID {
 		if _, linkErr := mgr.LinkVariants(parentID, []string{imported.ID}); linkErr != nil {
-			return nil, linkErr
+			return nil, "", flags, linkErr
 		}
 		if refreshed, gErr := mgr.GetItem(imported.ID); gErr == nil && refreshed != nil {
 			imported = refreshed
 		}
 	}
 
-	b.notifyMutation(mgr, "items-updated")
-	if len(tags) > 0 {
-		b.notifyMutation(mgr, "tags-updated")
+	flags.items = true
+	flags.tags = len(tags) > 0
+	flags.folders = len(opts.FolderIDs) > 0 || parentID != ""
+	detail := toMCPItemDetailWithLib(mgr.activeVariantView(*imported), managerLibraryID(mgr))
+	return &detail, mgr.GetActiveLibraryPath(), flags, nil
+}
+
+func mergeUniqueStrings(a, b []string) []string {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
 	}
-	if len(opts.FolderIDs) > 0 || parentID != "" {
-		b.notifyMutation(mgr, "folders-updated")
+	out := make([]string, 0, len(a)+len(b))
+	seen := make(map[string]struct{}, len(a)+len(b))
+	for _, s := range a {
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
 	}
-	detail := toMCPItemDetail(mgr.activeVariantView(*imported))
-	return &detail, nil
+	for _, s := range b {
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (b *mcpBackend) ImportItems(ctx context.Context, params mcpserver.BatchImportParams) (*mcpserver.BatchImportResult, error) {
+	total := len(params.Items)
+	results := make([]mcpserver.BatchImportItemResult, total)
+	itemLibPaths := make([]string, total)
+	itemHasParent := make([]bool, total)
+
+	var (
+		mu      sync.Mutex
+		wg      sync.WaitGroup
+		mutated = make(map[string]mcpMutateFlags)
+	)
+
+	def := params.Defaults
+	for i := range params.Items {
+		item := params.Items[i]
+		params.Items[i].Base64 = ""
+
+		if item.Library == "" {
+			item.Library = def.Library
+		}
+		if item.Note == "" {
+			item.Note = def.Note
+		}
+		if item.SourceURL == "" {
+			item.SourceURL = def.SourceURL
+		}
+		if item.Prompt == "" {
+			item.Prompt = def.Prompt
+		}
+		if !item.Favorite && def.Favorite {
+			item.Favorite = true
+		}
+		item.Tags = mergeUniqueStrings(def.Tags, item.Tags)
+		item.FolderIDs = mergeUniqueStrings(def.FolderIDs, item.FolderIDs)
+		if item.ParentID == "" {
+			item.ParentID = def.ParentID
+		}
+		itemHasParent[i] = strings.TrimSpace(item.ParentID) != ""
+
+		wg.Add(1)
+		go func(idx int, p mcpserver.ImportItemParams) {
+			defer wg.Done()
+			res := mcpserver.BatchImportItemResult{Index: idx}
+			srcCount := 0
+			if strings.TrimSpace(p.FilePath) != "" {
+				srcCount++
+			}
+			if strings.TrimSpace(p.URL) != "" {
+				srcCount++
+			}
+			if strings.TrimSpace(p.Base64) != "" {
+				srcCount++
+			}
+			if srcCount != 1 {
+				res.Error = "exactly one of file_path, url, or base64 is required"
+				results[idx] = res
+				return
+			}
+			detail, libPath, flags, err := b.importSingleItem(ctx, p)
+			if err != nil {
+				res.Error = err.Error()
+				results[idx] = res
+				return
+			}
+			res.OK = true
+			res.Item = detail
+			results[idx] = res
+			itemLibPaths[idx] = libPath
+
+			mu.Lock()
+			mf := mutated[libPath]
+			mf.items = mf.items || flags.items
+			mf.tags = mf.tags || flags.tags
+			mf.folders = mf.folders || flags.folders
+			mutated[libPath] = mf
+			mu.Unlock()
+		}(i, item)
+	}
+	wg.Wait()
+
+	if params.GroupAsCollection {
+		groupedByLib := make(map[string][]int)
+		var libOrder []string
+		for i, r := range results {
+			if !r.OK || r.Item == nil || itemHasParent[i] || itemLibPaths[i] == "" {
+				continue
+			}
+			lp := itemLibPaths[i]
+			if _, ok := groupedByLib[lp]; !ok {
+				libOrder = append(libOrder, lp)
+			}
+			groupedByLib[lp] = append(groupedByLib[lp], i)
+		}
+		for _, lp := range libOrder {
+			idxs := groupedByLib[lp]
+			if len(idxs) < 2 {
+				continue
+			}
+			mgr, release, err := b.resolveManager(lp)
+			if err != nil {
+				continue
+			}
+			libID := managerLibraryID(mgr)
+			orderedIDs := make([]string, 0, len(idxs))
+			seen := make(map[string]bool, len(idxs))
+			for _, idx := range idxs {
+				id := results[idx].Item.ID
+				if !seen[id] {
+					seen[id] = true
+					orderedIDs = append(orderedIDs, id)
+				}
+			}
+			if len(orderedIDs) >= 2 {
+				coverID := orderedIDs[0]
+				if _, lErr := mgr.LinkVariants(coverID, orderedIDs[1:]); lErr == nil {
+					_, _ = mgr.ReorderVariants(coverID, orderedIDs)
+					mf := mutated[lp]
+					mf.items = true
+					mf.folders = true
+					mutated[lp] = mf
+					for _, idx := range idxs {
+						if refreshed, gErr := mgr.GetItem(results[idx].Item.ID); gErr == nil && refreshed != nil {
+							d := toMCPItemDetailWithLib(mgr.activeVariantView(*refreshed), libID)
+							results[idx].Item = &d
+						}
+					}
+				}
+			}
+			release()
+		}
+	}
+
+	b.notifyMutatedPaths(mutated)
+
+	successCount := 0
+	failedCount := 0
+	for _, r := range results {
+		if r.OK {
+			successCount++
+		} else {
+			failedCount++
+		}
+	}
+	return &mcpserver.BatchImportResult{
+		Total:   total,
+		Success: successCount,
+		Failed:  failedCount,
+		Results: results,
+	}, nil
 }
 
 func (b *mcpBackend) LinkVariants(_ context.Context, library string, parentID string, variantIDs []string) (*mcpserver.ItemDetail, error) {
-	mgr, release, err := b.resolveManager(library)
+	refs := append([]string{parentID}, variantIDs...)
+	resolvedLib, resolvedIDs, err := sameLibraryItemRefs(library, refs)
+	if err != nil {
+		return nil, err
+	}
+	if len(resolvedIDs) < 2 {
+		return nil, errors.New("parent_id and at least one variant_id are required")
+	}
+	mgr, release, err := b.resolveManager(resolvedLib)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
-	updated, err := mgr.LinkVariants(parentID, variantIDs)
+	updated, err := mgr.LinkVariants(resolvedIDs[0], resolvedIDs[1:])
 	if err != nil {
 		return nil, err
 	}
 	b.notifyMutation(mgr, "items-updated")
-	detail := toMCPItemDetail(mgr.activeVariantView(*updated))
+	detail := toMCPItemDetailWithLib(mgr.activeVariantView(*updated), managerLibraryID(mgr))
 	return &detail, nil
 }
 
 func (b *mcpBackend) UnlinkVariant(_ context.Context, library string, parentID string, variantID string) (*mcpserver.ItemDetail, error) {
-	mgr, release, err := b.resolveManager(library)
+	resolvedLib, resolvedIDs, err := sameLibraryItemRefs(library, []string{parentID, variantID})
+	if err != nil {
+		return nil, err
+	}
+	if len(resolvedIDs) < 2 {
+		return nil, errors.New("parent_id and variant_id must be distinct")
+	}
+	mgr, release, err := b.resolveManager(resolvedLib)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
-	updated, err := mgr.UnlinkVariant(parentID, variantID)
+	updated, err := mgr.UnlinkVariant(resolvedIDs[0], resolvedIDs[1])
 	if err != nil {
 		return nil, err
 	}
 	b.notifyMutation(mgr, "items-updated")
-	detail := toMCPItemDetail(mgr.activeVariantView(*updated))
+	detail := toMCPItemDetailWithLib(mgr.activeVariantView(*updated), managerLibraryID(mgr))
 	return &detail, nil
 }
 
 func (b *mcpBackend) SetPrimaryVariant(_ context.Context, library string, parentID string, newPrimaryID string) (*mcpserver.ItemDetail, error) {
-	mgr, release, err := b.resolveManager(library)
+	resolvedLib, resolvedIDs, err := sameLibraryItemRefs(library, []string{parentID, newPrimaryID})
+	if err != nil {
+		return nil, err
+	}
+	if len(resolvedIDs) < 2 {
+		return nil, errors.New("parent_id and new_primary_id must be distinct")
+	}
+	mgr, release, err := b.resolveManager(resolvedLib)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
-	updated, err := mgr.SetPrimaryVariant(parentID, newPrimaryID)
+	updated, err := mgr.SetPrimaryVariant(resolvedIDs[0], resolvedIDs[1])
 	if err != nil {
 		return nil, err
 	}
 	b.notifyMutation(mgr, "items-updated")
-	detail := toMCPItemDetail(mgr.activeVariantView(*updated))
+	detail := toMCPItemDetailWithLib(mgr.activeVariantView(*updated), managerLibraryID(mgr))
 	return &detail, nil
 }
 
 func (b *mcpBackend) ReorderVariants(_ context.Context, library string, itemID string, orderedIDs []string) (*mcpserver.VariantGroup, error) {
-	mgr, release, err := b.resolveManager(library)
+	refs := append([]string{itemID}, orderedIDs...)
+	resolvedLib, resolvedIDs, err := sameLibraryItemRefs(library, refs)
+	if err != nil {
+		return nil, err
+	}
+	_, anchorID := mcpserver.ParseItemRef(itemID)
+	orderedResolved := make([]string, 0, len(orderedIDs))
+	for _, raw := range orderedIDs {
+		_, id := mcpserver.ParseItemRef(raw)
+		if id != "" && !slices.Contains(orderedResolved, id) {
+			orderedResolved = append(orderedResolved, id)
+		}
+	}
+	if len(resolvedIDs) == 0 || len(orderedResolved) == 0 {
+		return nil, errors.New("item_id and ordered_ids are required")
+	}
+	mgr, release, err := b.resolveManager(resolvedLib)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
-	updated, err := mgr.ReorderVariants(itemID, orderedIDs)
+	updated, err := mgr.ReorderVariants(anchorID, orderedResolved)
 	if err != nil {
 		return nil, err
 	}
@@ -1142,32 +1744,30 @@ func (b *mcpBackend) ReorderVariants(_ context.Context, library string, itemID s
 	if primary == nil {
 		return nil, fmt.Errorf("%w: %s", mcpserver.ErrItemNotFound, itemID)
 	}
-	primarySummary := toMCPItemSummary(*primary)
+	libID := managerLibraryID(mgr)
+	primarySummary := toMCPItemSummaryWithLib(*primary, libID)
 	return &mcpserver.VariantGroup{
 		Primary:  &primarySummary,
-		Variants: toMCPItemSummaries(variants),
+		Variants: toMCPItemSummariesWithLib(variants, libID),
 	}, nil
 }
 
 func (b *mcpBackend) SetVariantGroup(_ context.Context, library string, itemIDs []string, coverID string, replace bool) (*mcpserver.VariantGroup, error) {
-	mgr, release, err := b.resolveManager(library)
+	refs := slices.Clone(itemIDs)
+	if coverID != "" {
+		refs = append([]string{coverID}, refs...)
+	}
+	resolvedLib, resolvedIDs, err := sameLibraryItemRefs(library, refs)
+	if err != nil {
+		return nil, err
+	}
+	mgr, release, err := b.resolveManager(resolvedLib)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
-	finalOrder := make([]string, 0, len(itemIDs)+1)
-	seen := make(map[string]bool, len(itemIDs)+1)
-	if coverID != "" {
-		finalOrder = append(finalOrder, coverID)
-		seen[coverID] = true
-	}
-	for _, id := range itemIDs {
-		if !seen[id] {
-			seen[id] = true
-			finalOrder = append(finalOrder, id)
-		}
-	}
+	finalOrder := resolvedIDs
 	if len(finalOrder) < 2 {
 		return nil, errors.New("at least 2 distinct items are required to form a collection")
 	}
@@ -1226,39 +1826,56 @@ func (b *mcpBackend) SetVariantGroup(_ context.Context, library string, itemIDs 
 	if primary == nil {
 		return nil, fmt.Errorf("%w: %s", mcpserver.ErrItemNotFound, desiredCover)
 	}
-	primarySummary := toMCPItemSummary(*primary)
+	libID := managerLibraryID(mgr)
+	primarySummary := toMCPItemSummaryWithLib(*primary, libID)
 	return &mcpserver.VariantGroup{
 		Primary:  &primarySummary,
-		Variants: toMCPItemSummaries(variants),
+		Variants: toMCPItemSummariesWithLib(variants, libID),
 	}, nil
 }
 
 func (b *mcpBackend) TrashItems(_ context.Context, library string, itemIDs []string) (int, error) {
-	mgr, release, err := b.resolveManager(library)
+	groups, err := groupItemRefs(library, itemIDs)
 	if err != nil {
 		return 0, err
 	}
-	defer release()
-
-	if err := mgr.BatchMoveToTrash(itemIDs); err != nil {
-		return 0, err
+	total := 0
+	for _, grp := range groups {
+		mgr, release, err := b.resolveManager(grp.library)
+		if err != nil {
+			return total, err
+		}
+		if err := mgr.BatchMoveToTrash(grp.ids); err != nil {
+			release()
+			return total, err
+		}
+		total += len(grp.ids)
+		b.notifyMutation(mgr, "items-updated")
+		release()
 	}
-	b.notifyMutation(mgr, "items-updated")
-	return len(itemIDs), nil
+	return total, nil
 }
 
 func (b *mcpBackend) RestoreItems(_ context.Context, library string, itemIDs []string) (int, error) {
-	mgr, release, err := b.resolveManager(library)
+	groups, err := groupItemRefs(library, itemIDs)
 	if err != nil {
 		return 0, err
 	}
-	defer release()
-
-	if err := mgr.BatchRestoreFromTrash(itemIDs); err != nil {
-		return 0, err
+	total := 0
+	for _, grp := range groups {
+		mgr, release, err := b.resolveManager(grp.library)
+		if err != nil {
+			return total, err
+		}
+		if err := mgr.BatchRestoreFromTrash(grp.ids); err != nil {
+			release()
+			return total, err
+		}
+		total += len(grp.ids)
+		b.notifyMutation(mgr, "items-updated")
+		release()
 	}
-	b.notifyMutation(mgr, "items-updated")
-	return len(itemIDs), nil
+	return total, nil
 }
 
 func toMCPFolders(src []Folder) []mcpserver.FolderInfo {
@@ -1277,6 +1894,10 @@ func toMCPFolders(src []Folder) []mcpserver.FolderInfo {
 }
 
 func toMCPItemSummary(it Item) mcpserver.ItemSummary {
+	return toMCPItemSummaryWithLib(it, "")
+}
+
+func toMCPItemSummaryWithLib(it Item, libraryID string) mcpserver.ItemSummary {
 	tags := it.Tags
 	if tags == nil {
 		tags = []string{}
@@ -1285,8 +1906,14 @@ func toMCPItemSummary(it Item) mcpserver.ItemSummary {
 	if folders == nil {
 		folders = []string{}
 	}
+	qualifiedID := ""
+	if libraryID != "" {
+		qualifiedID = mcpserver.FormatQualifiedID(libraryID, it.ID)
+	}
 	return mcpserver.ItemSummary{
 		ID:            it.ID,
+		LibraryID:     libraryID,
+		QualifiedID:   qualifiedID,
 		Name:          it.Name,
 		Filename:      it.Filename,
 		Extension:     it.Extension,
@@ -1310,15 +1937,15 @@ func toMCPItemSummary(it Item) mcpserver.ItemSummary {
 	}
 }
 
-func toMCPItemSummaries(src []Item) []mcpserver.ItemSummary {
+func toMCPItemSummariesWithLib(src []Item, libraryID string) []mcpserver.ItemSummary {
 	out := make([]mcpserver.ItemSummary, 0, len(src))
 	for _, it := range src {
-		out = append(out, toMCPItemSummary(it))
+		out = append(out, toMCPItemSummaryWithLib(it, libraryID))
 	}
 	return out
 }
 
-func toMCPItemDetail(it Item) mcpserver.ItemDetail {
+func toMCPItemDetailWithLib(it Item, libraryID string) mcpserver.ItemDetail {
 	tags := it.Tags
 	if tags == nil {
 		tags = []string{}
@@ -1362,8 +1989,14 @@ func toMCPItemDetail(it Item) mcpserver.ItemDetail {
 			})
 		}
 	}
+	qualifiedID := ""
+	if libraryID != "" {
+		qualifiedID = mcpserver.FormatQualifiedID(libraryID, it.ID)
+	}
 	return mcpserver.ItemDetail{
 		ID:            it.ID,
+		LibraryID:     libraryID,
+		QualifiedID:   qualifiedID,
 		Hex:           it.Hex,
 		Name:          it.Name,
 		Filename:      it.Filename,
@@ -1404,4 +2037,8 @@ func truncateText(s string, maxRunes int) string {
 
 func ToMCPItemSummary(it Item) mcpserver.ItemSummary {
 	return toMCPItemSummary(it)
+}
+
+func ToMCPItemSummaryWithLibrary(it Item, libraryID string) mcpserver.ItemSummary {
+	return toMCPItemSummaryWithLib(it, libraryID)
 }

@@ -123,6 +123,9 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 						ws.Toast(ui.ToastInfo, tr.T("inspector.copied"))
 					}
 				}),
+				menuRow("inspector-more-copy-id", tr.T("inspector.copyId"), icons.Copy, false, func() {
+					ws.CopyItemIDs([]string{curItem.ID}, tr)
+				}),
 			)
 			if strings.TrimSpace(curItem.URL) != "" {
 				u := strings.TrimSpace(curItem.URL)
@@ -806,6 +809,32 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			libraryMetaRow(cx, tr.T("sidebar.folders"), fmt.Sprintf("%d", len(ws.FolderIndex().Options))),
 			libraryMetaRow(cx, tr.T("sidebar.tags"), fmt.Sprintf("%d", len(ws.tags.Get()))),
 			libraryMetaRow(cx, tr.T("inspector.createdAt"), formatUnixDate(lib.CreatedAt)),
+			inspectorKVRow(cx, "ID", nsgocore.View{
+				TestID: "inspector-library-id",
+				Style: nsgocore.Style{
+					Direction:  nsgocore.Row,
+					AlignItems: nsgocore.AlignCenter,
+					Gap:        4,
+					MinWidth:   nsgocore.Pt(0),
+					FlexShrink: nsgocore.Shrink(1),
+				},
+				Children: []nsgocore.Node{
+					nsgocore.Text{
+						Content:   lib.ID,
+						MaxLines:  1,
+						Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono, FlexShrink: nsgocore.Shrink(1)},
+						StyleFunc: ui.Colored(colors.Muted),
+					},
+					appui.GhostIconButton("inspector-library-copy-id", icons.Copy, tr.T("inspector.copyId"), 20, func() {
+						if ws.svc != nil {
+							_ = ws.svc.WriteClipboardText(lib.ID)
+						} else if ws.host != nil {
+							_ = ws.host.WriteTextToClipboard(lib.ID)
+						}
+						ws.Toast(ui.ToastInfo, tr.T("inspector.idCopied"))
+					}),
+				},
+			}),
 			appui.HairlineDivider(cx, nsgocore.Edges{}),
 			pathRow,
 		},
@@ -969,6 +998,12 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			ws.RefreshAll()
 		},
 	}))
+
+	children = append(children,
+		appui.FullWidthButton(ui.ButtonOutline, "inspector-multi-copy-ids", tr.Tf("contextMenu.copyIds", map[string]any{"count": len(sel)}), icons.Copy, func() {
+			ws.CopyItemIDs(sel, tr)
+		}),
+	)
 
 	if ws.nav.Get() == NavTrash {
 		children = append(children,
@@ -1482,6 +1517,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		))
 	}
 
+	copyIDValue := ws.ItemCopyID(item.ID)
 	children = append(children,
 		inspectorCardSection(
 			cx,
@@ -1500,6 +1536,27 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 						ws.RefreshWorkspace()
 					}
 				}, 5, "inspector-rating")),
+				inspectorKVRow(cx, "ID", nsgocore.View{
+					TestID: "inspector-item-id",
+					Style: nsgocore.Style{
+						Direction:  nsgocore.Row,
+						AlignItems: nsgocore.AlignCenter,
+						Gap:        4,
+						MinWidth:   nsgocore.Pt(0),
+						FlexShrink: nsgocore.Shrink(1),
+					},
+					Children: []nsgocore.Node{
+						nsgocore.Text{
+							Content:   copyIDValue,
+							MaxLines:  1,
+							Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono, FlexShrink: nsgocore.Shrink(1)},
+							StyleFunc: ui.Colored(colors.Muted),
+						},
+						appui.GhostIconButton("inspector-copy-id", icons.Copy, tr.T("inspector.copyId"), 20, func() {
+							ws.CopyItemIDs([]string{item.ID}, tr)
+						}),
+					},
+				}),
 				inspectorKVRow(cx, tr.T("inspector.format"), ui.Text(extLabel, 11.5, ui.Medium, colors.Text)),
 				inspectorKVRow(cx, tr.T("inspector.dimensions"), ui.Text(dimLabel, 11.5, ui.Medium, colors.Text)),
 				inspectorKVRow(cx, tr.T("inspector.size"), ui.Text(appui.FormatBytes(item.Size), 11.5, ui.Medium, colors.Text)),

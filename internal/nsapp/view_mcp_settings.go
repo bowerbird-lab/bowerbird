@@ -952,6 +952,8 @@ func renderMCPAgentSubpageCategory(
 						renderMCPPromptRow(cx, host, tr, state, "prompt-1", tr.T("settings.mcp.prompt1")),
 						renderMCPPromptRow(cx, host, tr, state, "prompt-2", tr.T("settings.mcp.prompt2")),
 						renderMCPPromptRow(cx, host, tr, state, "prompt-3", tr.T("settings.mcp.prompt3")),
+						renderMCPPromptRow(cx, host, tr, state, "prompt-4", tr.T("settings.mcp.prompt4")),
+						renderMCPPromptRow(cx, host, tr, state, "prompt-5", tr.T("settings.mcp.prompt5")),
 					})
 				}),
 			},

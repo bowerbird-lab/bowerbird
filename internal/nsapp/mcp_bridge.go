@@ -1,13 +1,46 @@
 package nsapp
 
 import (
+	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
 	"bowerbird/core"
 	"bowerbird/pkg/applogic"
 	"bowerbird/pkg/mcpserver"
 )
+
+func (h *Host) MainWindowCount() int {
+	if h == nil {
+		return 0
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	count := 0
+	for _, ws := range h.workspaces {
+		if ws != nil && ws.bound {
+			count++
+		}
+	}
+	return count
+}
+
+func (h *Host) workspaceByKey(windowKey string) (string, *Workspace) {
+	if h == nil {
+		return "", nil
+	}
+	key := strings.TrimSpace(windowKey)
+	if key == "" {
+		return h.activeWorkspace()
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if ws := h.workspaces[key]; ws != nil && ws.bound {
+		return key, ws
+	}
+	return "", nil
+}
 
 func (h *Host) activeWorkspace() (string, *Workspace) {
 	if h == nil {
@@ -31,10 +64,101 @@ func (h *Host) activeWorkspace() (string, *Workspace) {
 	return "", nil
 }
 
+func (h *Host) ListWindows() ([]mcpserver.WindowInfo, error) {
+	if h == nil {
+		return []mcpserver.WindowInfo{}, nil
+	}
+	activeKey, _ := h.activeWorkspace()
+
+	type wsEntry struct {
+		key     string
+		ws      *Workspace
+		visible bool
+	}
+
+	h.mu.RLock()
+	entries := make([]wsEntry, 0, len(h.workspaces))
+	for k, ws := range h.workspaces {
+		if ws == nil || !ws.bound {
+			continue
+		}
+		visible := true
+		if win := h.keyedWins[k]; win != nil {
+			visible = !win.Closed() && win.Visible()
+		}
+		entries = append(entries, wsEntry{
+			key:     k,
+			ws:      ws,
+			visible: visible,
+		})
+	}
+	h.mu.RUnlock()
+
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].key == "main" {
+			return true
+		}
+		if entries[j].key == "main" {
+			return false
+		}
+		return entries[i].key < entries[j].key
+	})
+
+	if len(entries) == 0 {
+		return []mcpserver.WindowInfo{}, nil
+	}
+
+	out := make([]mcpserver.WindowInfo, 0, len(entries))
+	h.RunOnMain(func() {
+		for _, e := range entries {
+			snap := e.ws.snapshotMCPContext(e.key, false)
+			if snap == nil {
+				continue
+			}
+			title := "Bowerbird"
+			if snap.Library != nil && strings.TrimSpace(snap.Library.Name) != "" {
+				title = snap.Library.Name + " — Bowerbird"
+			}
+			out = append(out, mcpserver.WindowInfo{
+				WindowKey:     e.key,
+				Title:         title,
+				Focused:       e.key == activeKey,
+				Visible:       e.visible,
+				Library:       snap.Library,
+				Nav:           snap.Nav,
+				FolderID:      snap.FolderID,
+				FolderName:    snap.FolderName,
+				SearchQuery:   snap.SearchQuery,
+				TotalVisible:  snap.TotalVisible,
+				SelectedCount: len(snap.SelectedIDs),
+				SelectedIDs:   snap.SelectedIDs,
+				PreviewOpen:   snap.PreviewOpen,
+				PreviewItemID: snap.PreviewItemID,
+			})
+		}
+	})
+	return out, nil
+}
+
 func (h *Host) GetWorkspaceContext(includeItems bool) (*mcpserver.WorkspaceContext, error) {
-	winKey, ws := h.activeWorkspace()
-	if ws == nil {
-		return nil, mcpserver.ErrWorkspaceInactive
+	return h.GetWindowContext("", includeItems)
+}
+
+func (h *Host) GetWindowContext(windowKey string, includeItems bool) (*mcpserver.WorkspaceContext, error) {
+	var (
+		winKey string
+		ws     *Workspace
+	)
+	if strings.TrimSpace(windowKey) != "" {
+		winKey, ws = h.workspaceByKey(windowKey)
+		if ws == nil {
+			return nil, fmt.Errorf("%w: %s", mcpserver.ErrWindowNotFound, strings.TrimSpace(windowKey))
+		}
+	} else {
+		winKey, ws = h.activeWorkspace()
+		if ws == nil {
+			return nil, mcpserver.ErrWorkspaceInactive
+		}
 	}
 
 	var snap *mcpserver.WorkspaceContext
@@ -48,9 +172,20 @@ func (h *Host) GetWorkspaceContext(includeItems bool) (*mcpserver.WorkspaceConte
 }
 
 func (h *Host) SetWorkspaceView(update mcpserver.WorkspaceViewUpdate) (*mcpserver.WorkspaceContext, error) {
-	winKey, ws := h.activeWorkspace()
-	if ws == nil {
-		return nil, mcpserver.ErrWorkspaceInactive
+	var (
+		winKey string
+		ws     *Workspace
+	)
+	if strings.TrimSpace(update.WindowKey) != "" {
+		winKey, ws = h.workspaceByKey(update.WindowKey)
+		if ws == nil {
+			return nil, fmt.Errorf("%w: %s", mcpserver.ErrWindowNotFound, strings.TrimSpace(update.WindowKey))
+		}
+	} else {
+		winKey, ws = h.activeWorkspace()
+		if ws == nil {
+			return nil, mcpserver.ErrWorkspaceInactive
+		}
 	}
 
 	var snap *mcpserver.WorkspaceContext
@@ -91,14 +226,17 @@ func (w *Workspace) snapshotMCPContext(winKey string, includeItems bool) *mcpser
 	}
 
 	var libInfo *mcpserver.LibraryInfo
+	libID := ""
 	if lib := w.library.Get(); lib != nil {
+		libID = lib.ID
 		libInfo = &mcpserver.LibraryInfo{
-			ID:        lib.ID,
-			Name:      lib.Name,
-			Path:      lib.Path,
-			Icon:      lib.Icon,
-			ItemCount: lib.ItemCount,
-			IsActive:  true,
+			ID:         lib.ID,
+			Name:       lib.Name,
+			Path:       lib.Path,
+			Icon:       lib.Icon,
+			ItemCount:  lib.ItemCount,
+			IsActive:   true,
+			WindowKeys: []string{winKey},
 		}
 	}
 
@@ -178,12 +316,12 @@ func (w *Workspace) snapshotMCPContext(winKey string, includeItems bool) *mcpser
 		for _, id := range selectedIDs {
 			if w.svc != nil {
 				if it, err := w.svc.GetItem(id); err == nil && it != nil {
-					summaries = append(summaries, core.ToMCPItemSummary(*it))
+					summaries = append(summaries, core.ToMCPItemSummaryWithLibrary(*it, libID))
 					continue
 				}
 			}
 			if it, ok := byID[id]; ok {
-				summaries = append(summaries, core.ToMCPItemSummary(it))
+				summaries = append(summaries, core.ToMCPItemSummaryWithLibrary(it, libID))
 			}
 		}
 		ctxSnap.SelectedItems = summaries

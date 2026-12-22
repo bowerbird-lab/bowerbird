@@ -513,3 +513,130 @@ func TestMCPImportSourcesCollectionsAndFixedPort(t *testing.T) {
 		t.Fatalf("expected port %d available after closing listener, got %+v", busyPort, afterClose)
 	}
 }
+
+func TestMCPBatchImportUpdateAndQualifiedIDs(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", filepath.Join(tmp, "userdata"))
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+	t.Setenv("BOWERBIRD_MCP_PORT", "0")
+
+	mgr := NewLibraryManager()
+	t.Cleanup(func() {
+		if mgr.assetServer != nil {
+			_ = mgr.assetServer.Stop()
+		}
+		if mgr.mobileServer != nil {
+			_ = mgr.mobileServer.Stop()
+		}
+		_ = mgr.CloseLibrary()
+	})
+
+	host := &mcpRecordingHost{}
+	svc := NewService(mgr)
+	AttachManager(svc, mgr)
+	AttachHost(svc, host)
+
+	libA, err := svc.CreateLibrary(tmp, "LibAlpha")
+	if err != nil {
+		t.Fatalf("create LibAlpha: %v", err)
+	}
+	libAPath := libA.Path
+	libAID := libA.ID
+	alphaItem, err := svc.ImportFromBase64WithOptions("alpha.png", makeTestPNGBase64(t, 24, 24, color.RGBA{R: 255, G: 0, B: 0, A: 255}), ImportItemOptions{
+		Name: "Alpha",
+	})
+	if err != nil {
+		t.Fatalf("import alpha: %v", err)
+	}
+
+	libB, err := svc.CreateLibrary(tmp, "LibBeta")
+	if err != nil {
+		t.Fatalf("create LibBeta: %v", err)
+	}
+	libBID := libB.ID
+	betaItem, err := svc.ImportFromBase64WithOptions("beta.png", makeTestPNGBase64(t, 24, 24, color.RGBA{R: 0, G: 0, B: 255, A: 255}), ImportItemOptions{
+		Name: "Beta",
+	})
+	if err != nil {
+		t.Fatalf("import beta: %v", err)
+	}
+
+	backend := newMCPBackend(mgr)
+	ctx := context.Background()
+
+	qAlpha := mcpserver.FormatQualifiedID(libAID, alphaItem.ID)
+	qBeta := mcpserver.FormatQualifiedID(libBID, betaItem.ID)
+
+	items, missing, err := backend.GetItems(ctx, "", []string{qAlpha, qBeta, "nonexistent_id"})
+	if err != nil {
+		t.Fatalf("GetItems cross-library: %v", err)
+	}
+	if len(items) != 2 || len(missing) != 1 {
+		t.Fatalf("expected 2 items + 1 missing, got items=%d missing=%v", len(items), missing)
+	}
+	if items[0].LibraryID != libAID || items[0].QualifiedID != qAlpha {
+		t.Fatalf("unexpected alpha ref: %+v", items[0])
+	}
+	if items[1].LibraryID != libBID || items[1].QualifiedID != qBeta {
+		t.Fatalf("unexpected beta ref: %+v", items[1])
+	}
+
+	localImg := filepath.Join(tmp, "local_batch.png")
+	rawPNG, _ := base64.StdEncoding.DecodeString(makeTestPNGBase64(t, 32, 32, color.RGBA{R: 20, G: 200, B: 100, A: 255}))
+	if err := os.WriteFile(localImg, rawPNG, 0o644); err != nil {
+		t.Fatalf("write local_batch.png: %v", err)
+	}
+
+	batchRes, err := backend.ImportItems(ctx, mcpserver.BatchImportParams{
+		Defaults: mcpserver.BatchImportDefaults{
+			Library: libAID,
+			Tags:    []string{"batch"},
+		},
+		GroupAsCollection: true,
+		Items: []mcpserver.ImportItemParams{
+			{Base64: makeTestPNGBase64(t, 20, 20, color.RGBA{R: 200, G: 100, B: 20, A: 255}), Filename: "b1.png", Name: "Batch 1"},
+			{FilePath: localImg, Name: "Batch 2"},
+			{Name: "Invalid Entry"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ImportItems: %v", err)
+	}
+	if batchRes.Total != 3 || batchRes.Success != 2 || batchRes.Failed != 1 {
+		t.Fatalf("unexpected BatchImportResult: %+v", batchRes)
+	}
+	if !batchRes.Results[0].OK || !batchRes.Results[1].OK || batchRes.Results[2].OK {
+		t.Fatalf("unexpected per-item ok flags: %+v", batchRes.Results)
+	}
+	if len(batchRes.Results[0].Item.Variants) != 1 || batchRes.Results[0].Item.Variants[0] != batchRes.Results[1].Item.ID {
+		t.Fatalf("expected group_as_collection to link batch items, got %+v", batchRes.Results[0].Item)
+	}
+
+	newAlphaName := "Alpha Updated"
+	newNote := "cross-lib note"
+	newRating := 5
+	fav := true
+	updRes, err := backend.BatchUpdateItems(ctx, mcpserver.BatchUpdateItemsParams{
+		Updates: []mcpserver.BatchUpdateItemPatch{
+			{ItemID: qAlpha, Name: &newAlphaName, Note: &newNote, AddTags: []string{"edited"}},
+			{ItemID: qBeta, Rating: &newRating, Favorite: &fav},
+			{ItemID: qBeta + "_missing"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("BatchUpdateItems: %v", err)
+	}
+	if updRes.Total != 3 || updRes.Success != 2 || updRes.Failed != 1 {
+		t.Fatalf("unexpected BatchUpdateItemsResult: %+v", updRes)
+	}
+	if updRes.Results[0].Item.Name != "Alpha Updated" || updRes.Results[0].Item.Note != "cross-lib note" || !slices.Contains(updRes.Results[0].Item.Tags, "edited") {
+		t.Fatalf("unexpected updated alpha: %+v", updRes.Results[0].Item)
+	}
+	if updRes.Results[1].Item.Rating != 5 || !slices.Contains(updRes.Results[1].Item.Tags, FavoriteTagName) {
+		t.Fatalf("unexpected updated beta: %+v", updRes.Results[1].Item)
+	}
+
+	if _, err := os.Stat(libAPath); err != nil {
+		t.Fatalf("expected LibAlpha path to exist: %v", err)
+	}
+}

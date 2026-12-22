@@ -66,7 +66,12 @@ type getSkillOutput struct {
 }
 
 type getWorkspaceContextInput struct {
-	IncludeItems bool `json:"include_items,omitempty" jsonschema:"When true, include lightweight summaries for currently selected items."`
+	WindowKey    string `json:"window_key,omitempty" jsonschema:"Optional window key returned by list_windows (e.g. main, main-1). Defaults to the active/focused window."`
+	IncludeItems bool   `json:"include_items,omitempty" jsonschema:"When true, include lightweight summaries for currently selected items."`
+}
+
+type listWindowsOutput struct {
+	Windows []WindowInfo `json:"windows"`
 }
 
 type listLibrariesOutput struct {
@@ -216,7 +221,42 @@ type importItemInput struct {
 	Tags      []string          `json:"tags,omitempty" jsonschema:"Optional tags to attach to the imported item."`
 	FolderIDs []string          `json:"folder_ids,omitempty" jsonschema:"Optional folder IDs to place the imported item into."`
 	Headers   map[string]string `json:"headers,omitempty" jsonschema:"Optional HTTP request headers when importing from url."`
-	ParentID  string            `json:"parent_id,omitempty" jsonschema:"Optional existing item ID to attach this imported item to as a page in its collection / page group."`
+	ParentID  string            `json:"parent_id,omitempty" jsonschema:"Optional existing item ID (raw or <libraryId>:<itemId>) to attach this imported item to as a page in its collection / page group."`
+}
+
+type importItemsInput struct {
+	Library           string            `json:"library,omitempty" jsonschema:"Optional default target library ID or directory path for all items in the batch."`
+	Tags              []string          `json:"tags,omitempty" jsonschema:"Optional default tags merged onto every imported item."`
+	FolderIDs         []string          `json:"folder_ids,omitempty" jsonschema:"Optional default folder IDs merged onto every imported item."`
+	SourceURL         string            `json:"source_url,omitempty" jsonschema:"Optional default source URL used when an item omits source_url."`
+	Note              string            `json:"note,omitempty" jsonschema:"Optional default note used when an item omits note."`
+	Prompt            string            `json:"prompt,omitempty" jsonschema:"Optional default AI generation prompt used when an item omits prompt."`
+	Rating            *int              `json:"rating,omitempty" jsonschema:"Optional default star rating (0 to 5) used when an item omits rating."`
+	Favorite          bool              `json:"favorite,omitempty" jsonschema:"When true, mark imported items as favorite unless overridden."`
+	ParentID          string            `json:"parent_id,omitempty" jsonschema:"Optional existing item ID (raw or <libraryId>:<itemId>) to attach all imported items to as pages."`
+	GroupAsCollection bool              `json:"group_as_collection,omitempty" jsonschema:"When true and at least 2 items succeed in the same library (with no parent_id), link them into a collection / page group with the first succeeded item as cover."`
+	Items             []importItemInput `json:"items" jsonschema:"List of assets to import (1 to 50). Each item must specify exactly one of file_path, url, or base64."`
+}
+
+type batchUpdateItemEntry struct {
+	ItemID          string   `json:"item_id" jsonschema:"Target item ID (raw or library-qualified <libraryId>:<itemId>)."`
+	Name            *string  `json:"name,omitempty" jsonschema:"Optional new display name."`
+	Note            *string  `json:"note,omitempty" jsonschema:"Optional note text. Omit to keep existing note."`
+	URL             *string  `json:"url,omitempty" jsonschema:"Optional source URL. Omit to keep existing URL."`
+	Rating          *int     `json:"rating,omitempty" jsonschema:"Optional star rating from 0 to 5. Omit to keep existing rating."`
+	Prompt          *string  `json:"prompt,omitempty" jsonschema:"Optional AI generation prompt. Omit to keep existing prompt."`
+	Favorite        *bool    `json:"favorite,omitempty" jsonschema:"Optional favorite state. Omit to leave unchanged."`
+	AddTags         []string `json:"add_tags,omitempty" jsonschema:"Optional tags to add."`
+	RemoveTags      []string `json:"remove_tags,omitempty" jsonschema:"Optional tags to remove."`
+	SetTags         []string `json:"set_tags,omitempty" jsonschema:"Optional full replacement tag list (ignored if omitted)."`
+	AddFolderIDs    []string `json:"add_folder_ids,omitempty" jsonschema:"Optional folder IDs to add."`
+	RemoveFolderIDs []string `json:"remove_folder_ids,omitempty" jsonschema:"Optional folder IDs to remove."`
+	SetFolderIDs    []string `json:"set_folder_ids,omitempty" jsonschema:"Optional full replacement folder ID list (ignored if omitted)."`
+}
+
+type batchUpdateItemsInput struct {
+	Library string                 `json:"library,omitempty" jsonschema:"Optional default library ID or directory path. Qualified item IDs (<libraryId>:<itemId>) automatically route to their library."`
+	Updates []batchUpdateItemEntry `json:"updates" jsonschema:"List of per-item update patches (1 to 200)."`
 }
 
 type linkVariantsInput struct {
@@ -256,12 +296,13 @@ type itemIDsInput struct {
 }
 
 type setWorkspaceViewInput struct {
+	WindowKey         string   `json:"window_key,omitempty" jsonschema:"Optional window key returned by list_windows (e.g. main, main-1). Defaults to the active/focused window."`
 	Nav               string   `json:"nav,omitempty" jsonschema:"Sidebar view to navigate to: all, recent, untagged, uncategorized, tags, trash, or folder."`
 	FolderID          string   `json:"folder_id,omitempty" jsonschema:"Folder ID to open (automatically navigates to folder view)."`
 	SearchQuery       *string  `json:"search_query,omitempty" jsonschema:"Optional search bar query string to set. Pass empty string to clear search."`
-	SelectItemIDs     []string `json:"select_item_ids,omitempty" jsonschema:"Optional item IDs to select in the active desktop window."`
+	SelectItemIDs     []string `json:"select_item_ids,omitempty" jsonschema:"Optional item IDs (raw or <libraryId>:<itemId>) to select in the desktop window."`
 	ClearSelection    bool     `json:"clear_selection,omitempty" jsonschema:"When true, clear the current selection."`
-	OpenPreviewItemID string   `json:"open_preview_item_id,omitempty" jsonschema:"Optional item ID to open in the preview viewer."`
+	OpenPreviewItemID string   `json:"open_preview_item_id,omitempty" jsonschema:"Optional item ID (raw or <libraryId>:<itemId>) to open in the preview viewer."`
 	ClosePreview      bool     `json:"close_preview,omitempty" jsonschema:"When true, close the preview viewer."`
 }
 
@@ -280,14 +321,41 @@ func (s *Server) registerTools() {
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "list_windows",
+		Description: "List all open Bowerbird desktop windows along with each window's key, focus/visibility state, loaded library, current view, folder, search query, and selected item IDs.",
+		Annotations: readOnlyAnnotations("List Windows"),
+	}, func(_ context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, listWindowsOutput, error) {
+		if s.backend == nil || s.backend.WorkspaceBridge() == nil {
+			return toolError(ErrWorkspaceInactive), listWindowsOutput{}, nil
+		}
+		wins, err := s.backend.WorkspaceBridge().ListWindows()
+		if err != nil {
+			return toolError(err), listWindowsOutput{}, nil
+		}
+		if wins == nil {
+			wins = []WindowInfo{}
+		}
+		return nil, listWindowsOutput{Windows: wins}, nil
+	})
+
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_workspace_context",
-		Description: "Read the live state of the focused Bowerbird desktop window: active library, current sidebar view, folder, search query, filters, preview state, and currently selected items.",
+		Description: "Read the live state of a Bowerbird desktop window (active/focused window by default, or pass window_key from list_windows): active library, current sidebar view, folder, search query, filters, preview state, and currently selected items.",
 		Annotations: readOnlyAnnotations("Get Workspace Context"),
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in getWorkspaceContextInput) (*mcp.CallToolResult, *WorkspaceContext, error) {
 		if s.backend == nil || s.backend.WorkspaceBridge() == nil {
 			return toolError(ErrWorkspaceInactive), nil, nil
 		}
-		ctxSnap, err := s.backend.WorkspaceBridge().GetWorkspaceContext(in.IncludeItems)
+		winKey := strings.TrimSpace(in.WindowKey)
+		var (
+			ctxSnap *WorkspaceContext
+			err     error
+		)
+		if winKey != "" {
+			ctxSnap, err = s.backend.WorkspaceBridge().GetWindowContext(winKey, in.IncludeItems)
+		} else {
+			ctxSnap, err = s.backend.WorkspaceBridge().GetWorkspaceContext(in.IncludeItems)
+		}
 		if err != nil {
 			return toolError(err), nil, nil
 		}
@@ -400,7 +468,7 @@ func (s *Server) registerTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_items",
-		Description: "Batch-fetch full metadata (note, URL, prompt, palette, EXIF, versions, variants, file path) for one or more item IDs.",
+		Description: "Batch-fetch full metadata (note, URL, prompt, palette, EXIF, versions, variants, file path, libraryId, qualifiedId) for one or more item IDs. Supports raw IDs and library-qualified <libraryId>:<itemId> references (even across libraries).",
 		Annotations: readOnlyAnnotations("Get Item Details"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getItemsInput) (*mcp.CallToolResult, getItemsOutput, error) {
 		ids := cleanNonEmpty(in.ItemIDs)
@@ -753,6 +821,131 @@ func (s *Server) registerTools() {
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "import_items",
+		Description: "Batch-import up to 50 images or media assets into Bowerbird in one call (bounded concurrency, partial success with per-item results). Supports shared defaults (library, tags, folder_ids, note, prompt, rating, favorite, parent_id) and optional group_as_collection=true to link imported items into a collection / page group. Prefer file_path or url for large batches.",
+		Annotations: writeAnnotations("Batch Import Items", false, false),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in importItemsInput) (*mcp.CallToolResult, *BatchImportResult, error) {
+		if err := s.requireWrite(); err != nil {
+			return toolError(err), nil, nil
+		}
+		if len(in.Items) == 0 {
+			return toolError(errors.New("items must contain at least one entry")), nil, nil
+		}
+		if len(in.Items) > MaxBatchImportItems {
+			return toolError(fmt.Errorf("items exceeds maximum batch size of %d", MaxBatchImportItems)), nil, nil
+		}
+		defaultRating := 0
+		if in.Rating != nil {
+			if *in.Rating < 0 || *in.Rating > 5 {
+				return toolError(errors.New("rating must be between 0 and 5")), nil, nil
+			}
+			defaultRating = *in.Rating
+		}
+		items := make([]ImportItemParams, len(in.Items))
+		for i := range in.Items {
+			it := &in.Items[i]
+			rating := defaultRating
+			if it.Rating != nil {
+				if *it.Rating < 0 || *it.Rating > 5 {
+					return toolError(fmt.Errorf("item[%d]: rating must be between 0 and 5", i)), nil, nil
+				}
+				rating = *it.Rating
+			}
+			items[i] = ImportItemParams{
+				Library:   strings.TrimSpace(it.Library),
+				FilePath:  strings.TrimSpace(it.FilePath),
+				URL:       strings.TrimSpace(it.URL),
+				Base64:    strings.TrimSpace(it.Base64),
+				Filename:  strings.TrimSpace(it.Filename),
+				Name:      strings.TrimSpace(it.Name),
+				Note:      it.Note,
+				SourceURL: strings.TrimSpace(it.SourceURL),
+				Prompt:    it.Prompt,
+				Rating:    rating,
+				Favorite:  it.Favorite,
+				Tags:      cleanNonEmpty(it.Tags),
+				FolderIDs: cleanNonEmpty(it.FolderIDs),
+				Headers:   it.Headers,
+				ParentID:  strings.TrimSpace(it.ParentID),
+			}
+			it.Base64 = ""
+		}
+		res, err := s.backend.ImportItems(ctx, BatchImportParams{
+			Defaults: BatchImportDefaults{
+				Library:   strings.TrimSpace(in.Library),
+				Note:      in.Note,
+				SourceURL: strings.TrimSpace(in.SourceURL),
+				Prompt:    in.Prompt,
+				Rating:    defaultRating,
+				Favorite:  in.Favorite,
+				Tags:      cleanNonEmpty(in.Tags),
+				FolderIDs: cleanNonEmpty(in.FolderIDs),
+				ParentID:  strings.TrimSpace(in.ParentID),
+			},
+			Items:             items,
+			GroupAsCollection: in.GroupAsCollection,
+		})
+		for i := range items {
+			items[i].Base64 = ""
+		}
+		if err != nil {
+			return toolError(err), nil, nil
+		}
+		return nil, res, nil
+	})
+
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "batch_update_items",
+		Description: "Batch-update up to 200 items with distinct per-item patches (name, note, url, rating, prompt, favorite, add/remove/set tags, add/remove/set folder_ids) in a single call. Supports raw IDs and library-qualified <libraryId>:<itemId> references (even across libraries).",
+		Annotations: writeAnnotations("Batch Update Items", false, true),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in batchUpdateItemsInput) (*mcp.CallToolResult, *BatchUpdateItemsResult, error) {
+		if err := s.requireWrite(); err != nil {
+			return toolError(err), nil, nil
+		}
+		if len(in.Updates) == 0 {
+			return toolError(errors.New("updates must contain at least one entry")), nil, nil
+		}
+		if len(in.Updates) > MaxBatchUpdateItems {
+			return toolError(fmt.Errorf("updates exceeds maximum batch size of %d", MaxBatchUpdateItems)), nil, nil
+		}
+		patches := make([]BatchUpdateItemPatch, len(in.Updates))
+		for i, u := range in.Updates {
+			id := strings.TrimSpace(u.ItemID)
+			if id == "" {
+				return toolError(fmt.Errorf("updates[%d]: item_id is required", i)), nil, nil
+			}
+			if u.Rating != nil && (*u.Rating < 0 || *u.Rating > 5) {
+				return toolError(fmt.Errorf("updates[%d]: rating must be between 0 and 5", i)), nil, nil
+			}
+			patches[i] = BatchUpdateItemPatch{
+				ItemID:         id,
+				Name:           u.Name,
+				Note:           u.Note,
+				URL:            u.URL,
+				Rating:         u.Rating,
+				Prompt:         u.Prompt,
+				Favorite:       u.Favorite,
+				AddTags:        cleanNonEmpty(u.AddTags),
+				RemoveTags:     cleanNonEmpty(u.RemoveTags),
+				SetTags:        cleanNonEmpty(u.SetTags),
+				HasSetTags:     u.SetTags != nil,
+				AddFolderIDs:   cleanNonEmpty(u.AddFolderIDs),
+				RemoveFolderID: cleanNonEmpty(u.RemoveFolderIDs),
+				SetFolderIDs:   cleanNonEmpty(u.SetFolderIDs),
+				HasSetFolders:  u.SetFolderIDs != nil,
+			}
+		}
+		res, err := s.backend.BatchUpdateItems(ctx, BatchUpdateItemsParams{
+			Library: strings.TrimSpace(in.Library),
+			Updates: patches,
+		})
+		if err != nil {
+			return toolError(err), nil, nil
+		}
+		return nil, res, nil
+	})
+
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "link_variants",
 		Description: "Attach one or more items as pages/members of a collection (page group / variant stack) under a cover primary item.",
 		Annotations: writeAnnotations("Link Variants", false, true),
@@ -897,19 +1090,31 @@ func (s *Server) registerTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "set_workspace_view",
-		Description: "Navigate the active Bowerbird desktop window (view, folder, search query, selection, or preview) so the user can visually inspect items.",
+		Description: "Navigate a Bowerbird desktop window (active window by default, or pass window_key from list_windows) to a view, folder, search query, selection, or preview so the user can visually inspect items.",
 		Annotations: writeAnnotations("Set Workspace View", false, true),
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in setWorkspaceViewInput) (*mcp.CallToolResult, *WorkspaceContext, error) {
 		if s.backend == nil || s.backend.WorkspaceBridge() == nil {
 			return toolError(ErrWorkspaceInactive), nil, nil
 		}
+		selectIDs := make([]string, 0, len(in.SelectItemIDs))
+		for _, raw := range cleanNonEmpty(in.SelectItemIDs) {
+			_, id := ParseItemRef(raw)
+			if id != "" {
+				selectIDs = append(selectIDs, id)
+			}
+		}
+		previewID := strings.TrimSpace(in.OpenPreviewItemID)
+		if previewID != "" {
+			_, previewID = ParseItemRef(previewID)
+		}
 		ctxSnap, err := s.backend.WorkspaceBridge().SetWorkspaceView(WorkspaceViewUpdate{
+			WindowKey:         strings.TrimSpace(in.WindowKey),
 			Nav:               strings.TrimSpace(in.Nav),
 			FolderID:          strings.TrimSpace(in.FolderID),
 			SearchQuery:       in.SearchQuery,
-			SelectItemIDs:     cleanNonEmpty(in.SelectItemIDs),
+			SelectItemIDs:     selectIDs,
 			ClearSelection:    in.ClearSelection,
-			OpenPreviewItemID: strings.TrimSpace(in.OpenPreviewItemID),
+			OpenPreviewItemID: previewID,
 			ClosePreview:      in.ClosePreview,
 		})
 		if err != nil {

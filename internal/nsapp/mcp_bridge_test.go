@@ -121,6 +121,55 @@ func TestHostWorkspaceMCPBridge(t *testing.T) {
 	if !svc.GetMCPStatus().AllowTrash {
 		t.Fatalf("expected AllowTrash to become true after confirming warning dialog")
 	}
+
+	wins, err := host.ListWindows()
+	if err != nil {
+		t.Fatalf("ListWindows: %v", err)
+	}
+	if len(wins) != 1 || wins[0].WindowKey != "main" || wins[0].Library == nil || wins[0].Library.Name != "BridgeLib" {
+		t.Fatalf("unexpected ListWindows result: %+v", wins)
+	}
+	if got := ws.ItemCopyID(item.ID); got != item.ID {
+		t.Fatalf("expected plain ID with 1 window, got %q", got)
+	}
+
+	ws2 := NewWorkspace(host, svc)
+	app2 := nsgotest.Start(t, MainView(host, ws2), nsgotest.Size(1024, 720))
+	ws2.RefreshAll()
+	app2.Settle()
+	host.mu.Lock()
+	host.workspaces["main-1"] = ws2
+	host.mu.Unlock()
+	t.Cleanup(func() {
+		host.mu.Lock()
+		delete(host.workspaces, "main-1")
+		host.mu.Unlock()
+	})
+	wins2, err := host.ListWindows()
+	if err != nil {
+		t.Fatalf("ListWindows (2): %v", err)
+	}
+	if len(wins2) != 2 || wins2[1].WindowKey != "main-1" {
+		t.Fatalf("expected 2 open windows, got %+v", wins2)
+	}
+	wantQualified := mcpserver.FormatQualifiedID(ctxSnap.Library.ID, item.ID)
+	if got := ws.ItemCopyID(item.ID); got != wantQualified {
+		t.Fatalf("expected qualified ID %q with 2 windows, got %q", wantQualified, got)
+	}
+
+	menu := itemContextMenu(ws, host.Translator(), item)
+	foundCopyID := false
+	for _, entry := range menu {
+		if entry.Label == host.Translator().T("contextMenu.copyId") {
+			foundCopyID = true
+			break
+		}
+	}
+	if !foundCopyID {
+		t.Fatalf("expected Copy ID entry in item context menu")
+	}
+	app.Find("id:inspector-item-id")
+	app.Find("id:inspector-copy-id")
 }
 
 func TestMCPSnippetBuilders(t *testing.T) {

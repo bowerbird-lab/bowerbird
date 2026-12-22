@@ -15,6 +15,7 @@ import (
 	"bowerbird/pkg/applogic"
 	"bowerbird/pkg/connect"
 	"bowerbird/pkg/ingest"
+	"bowerbird/pkg/mcpserver"
 	"bowerbird/pkg/preview"
 	appui "bowerbird/pkg/ui"
 
@@ -591,6 +592,50 @@ func (w *Workspace) MotionMode() appui.MotionMode {
 
 func (w *Workspace) ReducedMotion() bool {
 	return w.MotionMode() == appui.MotionReduced
+}
+
+func (w *Workspace) ItemCopyID(itemID string) string {
+	id := strings.TrimSpace(itemID)
+	if id == "" {
+		return ""
+	}
+	if w != nil && w.host != nil && w.host.MainWindowCount() > 1 {
+		if lib := w.library.Get(); lib != nil && strings.TrimSpace(lib.ID) != "" {
+			return mcpserver.FormatQualifiedID(lib.ID, id)
+		}
+	}
+	return id
+}
+
+func (w *Workspace) CopyItemIDs(itemIDs []string, tr *i18n.Bundle) {
+	if w == nil || len(itemIDs) == 0 {
+		return
+	}
+	formatted := make([]string, 0, len(itemIDs))
+	for _, raw := range itemIDs {
+		if id := w.ItemCopyID(raw); id != "" {
+			formatted = append(formatted, id)
+		}
+	}
+	if len(formatted) == 0 {
+		return
+	}
+	text := strings.Join(formatted, "\n")
+	if w.svc != nil {
+		_ = w.svc.WriteClipboardText(text)
+	} else if w.host != nil {
+		_ = w.host.WriteTextToClipboard(text)
+	}
+	if tr == nil && w.host != nil {
+		tr = w.host.Translator()
+	}
+	if tr != nil {
+		if len(formatted) > 1 {
+			w.Toast(ui.ToastInfo, tr.Tf("inspector.idsCopied", map[string]any{"count": len(formatted)}))
+		} else {
+			w.Toast(ui.ToastInfo, tr.T("inspector.idCopied"))
+		}
+	}
 }
 
 func (w *Workspace) PopupMenu(items []desktop.MenuItem, at nsgocore.Point) {

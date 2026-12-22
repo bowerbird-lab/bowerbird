@@ -15,10 +15,45 @@ import (
 
 type fakeBridge struct {
 	ctx     WorkspaceContext
+	windows []WindowInfo
 	lastUpd WorkspaceViewUpdate
 }
 
+func (f *fakeBridge) ListWindows() ([]WindowInfo, error) {
+	if len(f.windows) > 0 {
+		out := make([]WindowInfo, len(f.windows))
+		copy(out, f.windows)
+		return out, nil
+	}
+	return []WindowInfo{{
+		WindowKey:     f.ctx.WindowKey,
+		Focused:       true,
+		Visible:       true,
+		Library:       f.ctx.Library,
+		Nav:           f.ctx.Nav,
+		SelectedCount: len(f.ctx.SelectedIDs),
+		SelectedIDs:   f.ctx.SelectedIDs,
+	}}, nil
+}
+
 func (f *fakeBridge) GetWorkspaceContext(includeItems bool) (*WorkspaceContext, error) {
+	return f.GetWindowContext("", includeItems)
+}
+
+func (f *fakeBridge) GetWindowContext(windowKey string, includeItems bool) (*WorkspaceContext, error) {
+	if windowKey != "" && windowKey != f.ctx.WindowKey {
+		for _, w := range f.windows {
+			if w.WindowKey == windowKey {
+				return &WorkspaceContext{
+					WindowKey:   w.WindowKey,
+					Library:     w.Library,
+					Nav:         w.Nav,
+					SelectedIDs: w.SelectedIDs,
+				}, nil
+			}
+		}
+		return nil, ErrWindowNotFound
+	}
 	cp := f.ctx
 	if includeItems && len(cp.SelectedIDs) > 0 {
 		cp.SelectedItems = []ItemSummary{{ID: cp.SelectedIDs[0], Name: "Hero"}}
@@ -45,15 +80,17 @@ func (f *fakeBridge) SetWorkspaceView(update WorkspaceViewUpdate) (*WorkspaceCon
 }
 
 type fakeBackend struct {
-	settings      Settings
-	bridge        *fakeBridge
-	lastTagMode   string
-	lastPatch     MetadataPatch
-	lastImport    ImportItemParams
-	lastReorder   []string
-	lastSetGroup  []string
-	lastSetCover  string
-	lastSetRepl   bool
+	settings        Settings
+	bridge          *fakeBridge
+	lastTagMode     string
+	lastPatch       MetadataPatch
+	lastImport      ImportItemParams
+	lastBatchImport BatchImportParams
+	lastBatchUpdate BatchUpdateItemsParams
+	lastReorder     []string
+	lastSetGroup    []string
+	lastSetCover    string
+	lastSetRepl     bool
 }
 
 func (f *fakeBackend) GetSettings() Settings { return f.settings }
@@ -170,6 +207,46 @@ func (f *fakeBackend) ImportItem(_ context.Context, params ImportItemParams) (*I
 	}, nil
 }
 
+func (f *fakeBackend) ImportItems(_ context.Context, params BatchImportParams) (*BatchImportResult, error) {
+	f.lastBatchImport = params
+	results := make([]BatchImportItemResult, len(params.Items))
+	for i, it := range params.Items {
+		results[i] = BatchImportItemResult{
+			Index: i,
+			OK:    true,
+			Item: &ItemDetail{
+				ID:     "imp_batch",
+				Name:   it.Name,
+				Prompt: it.Prompt,
+				Tags:   append(params.Defaults.Tags, it.Tags...),
+			},
+		}
+	}
+	return &BatchImportResult{
+		Total:   len(params.Items),
+		Success: len(params.Items),
+		Results: results,
+	}, nil
+}
+
+func (f *fakeBackend) BatchUpdateItems(_ context.Context, params BatchUpdateItemsParams) (*BatchUpdateItemsResult, error) {
+	f.lastBatchUpdate = params
+	results := make([]BatchUpdateItemResult, len(params.Updates))
+	for i, u := range params.Updates {
+		results[i] = BatchUpdateItemResult{
+			Index:  i,
+			ItemID: u.ItemID,
+			OK:     true,
+			Item:   &ItemDetail{ID: u.ItemID},
+		}
+	}
+	return &BatchUpdateItemsResult{
+		Total:   len(params.Updates),
+		Success: len(params.Updates),
+		Results: results,
+	}, nil
+}
+
 func (f *fakeBackend) LinkVariants(_ context.Context, _ string, parentID string, variants []string) (*ItemDetail, error) {
 	return &ItemDetail{ID: parentID, Variants: variants}, nil
 }
@@ -247,6 +324,10 @@ func TestMCPServerSkillToolsAndAuth(t *testing.T) {
 				Nav:         "all",
 				SelectedIDs: []string{"item1"},
 			},
+			windows: []WindowInfo{
+				{WindowKey: "main", Focused: true, Visible: true, Library: &LibraryInfo{ID: "lib1", Name: "Main"}, Nav: "all", SelectedIDs: []string{"item1"}},
+				{WindowKey: "main-1", Focused: false, Visible: true, Library: &LibraryInfo{ID: "lib2", Name: "Ref"}, Nav: "recent"},
+			},
 		},
 	}
 	srv := New(backend)
@@ -288,6 +369,62 @@ func TestMCPServerSkillToolsAndAuth(t *testing.T) {
 	}
 	if len(wsCtx.SelectedIDs) != 1 || wsCtx.SelectedIDs[0] != "item1" || len(wsCtx.SelectedItems) != 1 {
 		t.Fatalf("unexpected workspace context: %+v", wsCtx)
+	}
+
+	winListRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_windows",
+		Arguments: map[string]any{},
+	})
+	if err != nil || winListRes.IsError {
+		t.Fatalf("list_windows failed: err=%v res=%+v", err, winListRes)
+	}
+	var winList listWindowsOutput
+	if err := json.Unmarshal([]byte(winListRes.Content[0].(*mcp.TextContent).Text), &winList); err != nil {
+		t.Fatalf("unmarshal list_windows: %v", err)
+	}
+	if len(winList.Windows) != 2 || winList.Windows[1].WindowKey != "main-1" || winList.Windows[1].Library.ID != "lib2" {
+		t.Fatalf("unexpected windows list: %+v", winList)
+	}
+
+	wsWin2Res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_workspace_context",
+		Arguments: map[string]any{"window_key": "main-1"},
+	})
+	if err != nil || wsWin2Res.IsError {
+		t.Fatalf("get_workspace_context(main-1) failed: err=%v res=%+v", err, wsWin2Res)
+	}
+	var wsCtx2 WorkspaceContext
+	_ = json.Unmarshal([]byte(wsWin2Res.Content[0].(*mcp.TextContent).Text), &wsCtx2)
+	if wsCtx2.WindowKey != "main-1" || wsCtx2.Library == nil || wsCtx2.Library.ID != "lib2" {
+		t.Fatalf("unexpected targeted window context: %+v", wsCtx2)
+	}
+
+	batchImpRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "import_items",
+		Arguments: map[string]any{
+			"tags":                []string{"batch"},
+			"group_as_collection": true,
+			"items": []map[string]any{
+				{"file_path": "/a.png", "name": "A"},
+				{"url": "https://example.com/b.png", "name": "B"},
+			},
+		},
+	})
+	if err != nil || batchImpRes.IsError || !backend.lastBatchImport.GroupAsCollection || len(backend.lastBatchImport.Items) != 2 {
+		t.Fatalf("import_items failed: err=%v res=%+v last=%+v", err, batchImpRes, backend.lastBatchImport)
+	}
+
+	batchUpdRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "batch_update_items",
+		Arguments: map[string]any{
+			"updates": []map[string]any{
+				{"item_id": "lib1:item1", "name": "Renamed", "add_tags": []string{"hero"}},
+				{"item_id": "lib2:item2", "rating": 4, "note": "ref"},
+			},
+		},
+	})
+	if err != nil || batchUpdRes.IsError || len(backend.lastBatchUpdate.Updates) != 2 || backend.lastBatchUpdate.Updates[0].ItemID != "lib1:item1" {
+		t.Fatalf("batch_update_items failed: err=%v res=%+v last=%+v", err, batchUpdRes, backend.lastBatchUpdate)
 	}
 
 	imgRes, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -457,5 +594,35 @@ func TestStdioBridgePump(t *testing.T) {
 	cancel()
 	if err := <-pumpDone; err != nil {
 		t.Fatalf("pump error: %v", err)
+	}
+}
+
+func TestQualifiedIDHelpers(t *testing.T) {
+	if got := FormatQualifiedID("lib_123", "abc456"); got != "lib_123:abc456" {
+		t.Fatalf("FormatQualifiedID = %q", got)
+	}
+	if got := FormatQualifiedID("", "abc456"); got != "abc456" {
+		t.Fatalf("FormatQualifiedID empty lib = %q", got)
+	}
+
+	lib, id := ParseItemRef("lib_123:abc456")
+	if lib != "lib_123" || id != "abc456" {
+		t.Fatalf("ParseItemRef qualified = (%q, %q)", lib, id)
+	}
+	lib, id = ParseItemRef("abc456")
+	if lib != "" || id != "abc456" {
+		t.Fatalf("ParseItemRef raw = (%q, %q)", lib, id)
+	}
+	lib, id = ParseItemRef("C:\\tmp\\a.png")
+	if lib != "" || id != "C:\\tmp\\a.png" {
+		t.Fatalf("ParseItemRef windows path = (%q, %q)", lib, id)
+	}
+
+	rLib, rID, err := ResolveItemRef("", "lib_123:abc456")
+	if err != nil || rLib != "lib_123" || rID != "abc456" {
+		t.Fatalf("ResolveItemRef auto-route = (%q, %q, %v)", rLib, rID, err)
+	}
+	if _, _, err := ResolveItemRef("lib_other", "lib_123:abc456"); err == nil {
+		t.Fatalf("expected mismatch error when explicit library conflicts with qualified ID")
 	}
 }

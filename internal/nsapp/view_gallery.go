@@ -1105,6 +1105,11 @@ func itemContextMenu(ws *Workspace, tr *i18n.Bundle, item core.Item) []desktop.M
 		sel = []string{item.ID}
 	}
 
+	copyIDLabel := tr.T("contextMenu.copyId")
+	if len(sel) > 1 {
+		copyIDLabel = tr.Tf("contextMenu.copyIds", map[string]any{"count": len(sel)})
+	}
+
 	if item.InTrash || ws.nav.Get() == NavTrash {
 		items := []desktop.MenuItem{
 			{
@@ -1113,6 +1118,12 @@ func itemContextMenu(ws *Workspace, tr *i18n.Bundle, item core.Item) []desktop.M
 					_ = ws.svc.BatchRestoreFromTrash(sel)
 					ws.ClearSelection()
 					ws.RefreshAll()
+				},
+			},
+			{
+				Label: copyIDLabel,
+				OnSelect: func() {
+					ws.CopyItemIDs(sel, tr)
 				},
 			},
 			{
@@ -1165,6 +1176,12 @@ func itemContextMenu(ws *Workspace, tr *i18n.Bundle, item core.Item) []desktop.M
 					_ = ws.svc.WriteClipboardText(item.FilePath)
 					ws.Toast(ui.ToastInfo, tr.T("common.copied"))
 				}
+			},
+		},
+		desktop.MenuItem{
+			Label: copyIDLabel,
+			OnSelect: func() {
+				ws.CopyItemIDs(sel, tr)
 			},
 		},
 		desktop.MenuItem{

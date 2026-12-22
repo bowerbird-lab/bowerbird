@@ -221,6 +221,10 @@ func pageItemContextMenu(ws *Workspace, tr *i18n.Bundle, primaryID string, all [
 	items = append(items,
 		desktop.MenuItem{Separator: true},
 		desktop.MenuItem{
+			Label:    tr.T("contextMenu.copyId"),
+			OnSelect: func() { ws.CopyItemIDs([]string{v.ID}, tr) },
+		},
+		desktop.MenuItem{
 			Label:    tr.T("variants.addFile"),
 			OnSelect: func() { ws.PickAndAddVariantFile(primaryID) },
 		},

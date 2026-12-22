@@ -6,13 +6,15 @@ import (
 )
 
 const (
-	Version           = "1.1.0"
-	DefaultMCPPort    = 41596
-	MaxImageBytes     = 8 * 1024 * 1024
-	MaxImportBytes    = 50 * 1024 * 1024
-	DefaultPageLimit  = 50
-	MaxPageLimit      = 200
-	MaxBatchItemFetch = 100
+	Version             = "1.2.0"
+	DefaultMCPPort      = 41596
+	MaxImageBytes       = 8 * 1024 * 1024
+	MaxImportBytes      = 50 * 1024 * 1024
+	DefaultPageLimit    = 50
+	MaxPageLimit        = 200
+	MaxBatchItemFetch   = 100
+	MaxBatchImportItems = 50
+	MaxBatchUpdateItems = 200
 )
 
 var (
@@ -20,8 +22,10 @@ var (
 	ErrTrashDisabled     = errors.New("MCP move-to-trash permission is disabled; enable Move to Trash permission in Bowerbird Settings -> MCP")
 	ErrNoActiveLibrary   = errors.New("no active library is open in Bowerbird")
 	ErrLibraryNotFound   = errors.New("requested library was not found")
+	ErrLibraryMismatch   = errors.New("item reference library does not match library parameter")
 	ErrItemNotFound      = errors.New("item not found")
 	ErrFolderNotFound    = errors.New("folder not found")
+	ErrWindowNotFound    = errors.New("requested window was not found")
 	ErrWorkspaceInactive = errors.New("no active desktop workspace window is available")
 )
 
@@ -52,12 +56,13 @@ func NormalizeSettings(s Settings) Settings {
 }
 
 type LibraryInfo struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Path      string `json:"path"`
-	Icon      string `json:"icon,omitempty"`
-	ItemCount int64  `json:"itemCount"`
-	IsActive  bool   `json:"isActive"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Path       string   `json:"path"`
+	Icon       string   `json:"icon,omitempty"`
+	ItemCount  int64    `json:"itemCount"`
+	IsActive   bool     `json:"isActive"`
+	WindowKeys []string `json:"windowKeys,omitempty"`
 }
 
 type FolderInfo struct {
@@ -105,6 +110,8 @@ type ItemVersion struct {
 
 type ItemSummary struct {
 	ID            string   `json:"id"`
+	LibraryID     string   `json:"libraryId,omitempty"`
+	QualifiedID   string   `json:"qualifiedId,omitempty"`
 	Name          string   `json:"name"`
 	Filename      string   `json:"filename"`
 	Extension     string   `json:"extension"`
@@ -129,6 +136,8 @@ type ItemSummary struct {
 
 type ItemDetail struct {
 	ID            string        `json:"id"`
+	LibraryID     string        `json:"libraryId,omitempty"`
+	QualifiedID   string        `json:"qualifiedId,omitempty"`
 	Hex           string        `json:"hex,omitempty"`
 	Name          string        `json:"name"`
 	Filename      string        `json:"filename"`
@@ -234,6 +243,93 @@ type ImportItemParams struct {
 	ParentID  string
 }
 
+type BatchImportDefaults struct {
+	Library   string
+	Note      string
+	SourceURL string
+	Prompt    string
+	Rating    int
+	Favorite  bool
+	Tags      []string
+	FolderIDs []string
+	ParentID  string
+}
+
+type BatchImportParams struct {
+	Defaults          BatchImportDefaults
+	Items             []ImportItemParams
+	GroupAsCollection bool
+}
+
+type BatchImportItemResult struct {
+	Index int         `json:"index"`
+	OK    bool        `json:"ok"`
+	Item  *ItemDetail `json:"item,omitempty"`
+	Error string      `json:"error,omitempty"`
+}
+
+type BatchImportResult struct {
+	Total   int                     `json:"total"`
+	Success int                     `json:"success"`
+	Failed  int                     `json:"failed"`
+	Results []BatchImportItemResult `json:"results"`
+}
+
+type BatchUpdateItemPatch struct {
+	ItemID         string
+	Name           *string
+	Note           *string
+	URL            *string
+	Rating         *int
+	Prompt         *string
+	Favorite       *bool
+	AddTags        []string
+	RemoveTags     []string
+	SetTags        []string
+	HasSetTags     bool
+	AddFolderIDs   []string
+	RemoveFolderID []string
+	SetFolderIDs   []string
+	HasSetFolders  bool
+}
+
+type BatchUpdateItemsParams struct {
+	Library string
+	Updates []BatchUpdateItemPatch
+}
+
+type BatchUpdateItemResult struct {
+	Index  int         `json:"index"`
+	ItemID string      `json:"itemId"`
+	OK     bool        `json:"ok"`
+	Item   *ItemDetail `json:"item,omitempty"`
+	Error  string      `json:"error,omitempty"`
+}
+
+type BatchUpdateItemsResult struct {
+	Total   int                     `json:"total"`
+	Success int                     `json:"success"`
+	Failed  int                     `json:"failed"`
+	Results []BatchUpdateItemResult `json:"results"`
+}
+
+type WindowInfo struct {
+	WindowKey     string       `json:"windowKey"`
+	Title         string       `json:"title,omitempty"`
+	Focused       bool         `json:"focused"`
+	Visible       bool         `json:"visible"`
+	Library       *LibraryInfo `json:"library,omitempty"`
+	Nav           string       `json:"nav,omitempty"`
+	FolderID      string       `json:"folderId,omitempty"`
+	FolderName    string       `json:"folderName,omitempty"`
+	SearchQuery   string       `json:"searchQuery,omitempty"`
+	TotalVisible  int          `json:"totalVisible,omitempty"`
+	SelectedCount int          `json:"selectedCount"`
+	SelectedIDs   []string     `json:"selectedIds,omitempty"`
+	PreviewOpen   bool         `json:"previewOpen"`
+	PreviewItemID string       `json:"previewItemId,omitempty"`
+}
+
 type VariantGroup struct {
 	Primary  *ItemSummary  `json:"primary"`
 	Variants []ItemSummary `json:"variants"`
@@ -271,6 +367,7 @@ type WorkspaceContext struct {
 }
 
 type WorkspaceViewUpdate struct {
+	WindowKey         string
 	Nav               string
 	FolderID          string
 	SearchQuery       *string
@@ -281,7 +378,9 @@ type WorkspaceViewUpdate struct {
 }
 
 type WorkspaceBridge interface {
+	ListWindows() ([]WindowInfo, error)
 	GetWorkspaceContext(includeItems bool) (*WorkspaceContext, error)
+	GetWindowContext(windowKey string, includeItems bool) (*WorkspaceContext, error)
 	SetWorkspaceView(update WorkspaceViewUpdate) (*WorkspaceContext, error)
 }
 
@@ -308,7 +407,9 @@ type Backend interface {
 
 	RenameItem(ctx context.Context, library string, itemID string, newName string) (*ItemSummary, error)
 	UpdateItemMetadata(ctx context.Context, library string, itemID string, patch MetadataPatch) (*ItemDetail, error)
+	BatchUpdateItems(ctx context.Context, params BatchUpdateItemsParams) (*BatchUpdateItemsResult, error)
 	ImportItem(ctx context.Context, params ImportItemParams) (*ItemDetail, error)
+	ImportItems(ctx context.Context, params BatchImportParams) (*BatchImportResult, error)
 
 	LinkVariants(ctx context.Context, library string, parentID string, variantIDs []string) (*ItemDetail, error)
 	UnlinkVariant(ctx context.Context, library string, parentID string, variantID string) (*ItemDetail, error)
