@@ -58,8 +58,47 @@ type LibraryManager struct {
 	searchIndex  map[string]string
 	loadMu       sync.Mutex
 
-	itemLocks sync.Map
+	itemLocksMu sync.Mutex
+	itemLocks   map[string]*keyedMutex
 }
+
+type keyedMutex struct {
+	mu   sync.Mutex
+	refs int
+}
+
+type itemLockHandle struct {
+	mgr      *LibraryManager
+	key      string
+	entry    *keyedMutex
+	unlocked bool
+}
+
+func (h *itemLockHandle) Unlock() {
+	if h == nil || h.unlocked {
+		return
+	}
+	h.unlocked = true
+	h.entry.mu.Unlock()
+	h.mgr.itemLocksMu.Lock()
+	h.entry.refs--
+	if h.entry.refs <= 0 && h.mgr.itemLocks[h.key] == h.entry {
+		delete(h.mgr.itemLocks, h.key)
+	}
+	h.mgr.itemLocksMu.Unlock()
+}
+
+const (
+	maxImageDecodePixels = 100_000_000
+	maxConcurrentDecodes = 2
+	maxConcurrentImports = 4
+	maxURLImportBytes    = 256 << 20
+)
+
+var (
+	imageDecodeSem  = make(chan struct{}, maxConcurrentDecodes)
+	singleImportSem = make(chan struct{}, maxConcurrentImports)
+)
 
 var ioCopyBufPool = sync.Pool{
 	New: func() any {
@@ -626,11 +665,20 @@ func buildItemSearchKey(item *Item) string {
 	return strings.ToLower(item.Name + "\x00" + strings.Join(item.Tags, ",") + "\x00" + item.Extension + "\x00" + item.Hex + "\x00" + item.Note + "\x00" + item.Prompt)
 }
 
-func (m *LibraryManager) acquireItemLock(hexID string) *sync.Mutex {
-	val, _ := m.itemLocks.LoadOrStore(hexID, &sync.Mutex{})
-	mtx := val.(*sync.Mutex)
-	mtx.Lock()
-	return mtx
+func (m *LibraryManager) acquireItemLock(hexID string) *itemLockHandle {
+	m.itemLocksMu.Lock()
+	if m.itemLocks == nil {
+		m.itemLocks = make(map[string]*keyedMutex)
+	}
+	entry, ok := m.itemLocks[hexID]
+	if !ok {
+		entry = &keyedMutex{}
+		m.itemLocks[hexID] = entry
+	}
+	entry.refs++
+	m.itemLocksMu.Unlock()
+	entry.mu.Lock()
+	return &itemLockHandle{mgr: m, key: hexID, entry: entry}
 }
 
 func (m *LibraryManager) ensureCacheLoaded() error {
@@ -1921,7 +1969,7 @@ func (m *LibraryManager) findDuplicateByHex(db *sql.DB, contentHex string) (*Ite
 	return nil, nil
 }
 
-const sqliteDSNOptions = "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-64000)&_pragma=temp_store(MEMORY)"
+const sqliteDSNOptions = "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-16000)&_pragma=temp_store(MEMORY)"
 
 const (
 	libraryManifestName  = "library.json"
@@ -1968,7 +2016,8 @@ func openLibraryDB(dbPath string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxIdleConns(1)
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(2)
 	db.SetConnMaxIdleTime(30 * time.Second)
 	return db, nil
 }
@@ -2290,6 +2339,9 @@ func (m *LibraryManager) ImportSingleFileWithTagsAndFolder(srcPath string, tags 
 }
 
 func (m *LibraryManager) ImportSingleFileWithOptions(srcPath string, opts ImportItemOptions, preserveSource bool) (*Item, error) {
+	singleImportSem <- struct{}{}
+	defer func() { <-singleImportSem }()
+
 	cleanPath := normalizeDropPath(srcPath)
 	if cleanPath == "" {
 		return nil, errors.New("file path is empty")
@@ -2378,6 +2430,31 @@ func (m *LibraryManager) ImportFromBase64(filename string, base64Data string) (*
 }
 
 func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data string, opts ImportItemOptions) (*Item, error) {
+	singleImportSem <- struct{}{}
+	defer func() { <-singleImportSem }()
+
+	idx := strings.Index(base64Data, ",")
+	pureData := base64Data
+	if idx != -1 {
+		pureData = base64Data[idx+1:]
+	}
+	base64Data = ""
+
+	data, err := base64.StdEncoding.DecodeString(pureData)
+	pureData = ""
+	if err != nil {
+		return nil, fmt.Errorf("invalid base64 payload: %w", err)
+	}
+	return m.importFromBytesUnlocked(filename, data, opts)
+}
+
+func (m *LibraryManager) ImportFromBytesWithOptions(filename string, data []byte, opts ImportItemOptions) (*Item, error) {
+	singleImportSem <- struct{}{}
+	defer func() { <-singleImportSem }()
+	return m.importFromBytesUnlocked(filename, data, opts)
+}
+
+func (m *LibraryManager) importFromBytesUnlocked(filename string, data []byte, opts ImportItemOptions) (*Item, error) {
 	m.mu.RLock()
 	active := m.activeLib
 	db := m.db
@@ -2388,23 +2465,13 @@ func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data
 		return nil, errors.New("no active library")
 	}
 
-	idx := strings.Index(base64Data, ",")
-	pureData := base64Data
-	if idx != -1 {
-		pureData = base64Data[idx+1:]
-	}
-
-	data, err := base64.StdEncoding.DecodeString(pureData)
-	if err != nil {
-		return nil, fmt.Errorf("invalid base64 payload: %w", err)
-	}
-
 	contentHex := ComputeBytesSHA256(data)
 	itemLock := m.acquireItemLock("hex:" + contentHex)
 	defer itemLock.Unlock()
 
 	existing, err := m.findDuplicateByHex(db, contentHex)
 	if err == nil && existing != nil && itemPayloadPresent(existing) {
+		data = nil
 		for _, fID := range opts.FolderIDs {
 			if fID != "" {
 				_ = m.AddItemToFolder(existing.ID, fID)
@@ -2470,9 +2537,11 @@ func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data
 	cleanFilename = fmt.Sprintf("%s.%s", nameWithoutExt, ext)
 
 	destPath := filepath.Join(itemDir, cleanFilename)
+	dataSize := int64(len(data))
 	if err := os.WriteFile(destPath, data, 0644); err != nil {
 		return nil, err
 	}
+	data = nil
 
 	now := time.Now().Unix()
 	itemName := nameWithoutExt
@@ -2512,7 +2581,7 @@ func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data
 		Name:          itemName,
 		Extension:     ext,
 		Filename:      cleanFilename,
-		Size:          int64(len(data)),
+		Size:          dataSize,
 		MimeType:      mimeType,
 		Width:         width,
 		Height:        height,
@@ -2605,10 +2674,13 @@ func (m *LibraryManager) ImportFromBase64WithOptions(filename string, base64Data
 	}
 
 	for _, t := range cleanTags {
-		_, _ = db.Exec("INSERT OR IGNORE INTO tags (name, created_at, color) VALUES (?, ?, '')", t, now)
+		_, _ = db.Exec("INSERT OR IGNORE INTO tags (name, created_at, color) VALUES (?, ?, ?)", t, now, "")
 	}
 
 	m.upsertItemsInCache([]Item{item}, "")
+	if m.aiSearch != nil {
+		m.aiSearch.EnqueueItems(m, []Item{item})
+	}
 	m.emit("library-items-upserted", []Item{item})
 	m.notifyItemsUpdated()
 	m.emit("library-item-imported", item)
@@ -2633,6 +2705,9 @@ func (m *LibraryManager) ImportFromURLWithOptions(rawURL string, opts ImportItem
 	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
 		return nil, fmt.Errorf("unsupported or invalid URL: %s", rawURL)
 	}
+
+	singleImportSem <- struct{}{}
+	defer func() { <-singleImportSem }()
 
 	req, err := http.NewRequest("GET", trimmed, nil)
 	if err != nil {
@@ -2701,13 +2776,23 @@ func (m *LibraryManager) ImportFromURLWithOptions(rawURL string, opts ImportItem
 		opts.URL = trimmed
 	}
 
-	b64 := base64.StdEncoding.EncodeToString(data)
-	return m.ImportFromBase64WithOptions(finalFilename, b64, opts)
+	return m.importFromBytesUnlocked(finalFilename, data, opts)
 }
 
 func readBodyWithProgress(r io.Reader, total int64, onProgress func(received, total int64)) ([]byte, error) {
+	if total > maxURLImportBytes {
+		return nil, fmt.Errorf("network resource size %d bytes exceeds limit of %d bytes", total, maxURLImportBytes)
+	}
+	limited := io.LimitReader(r, maxURLImportBytes+1)
 	if onProgress == nil {
-		return io.ReadAll(r)
+		data, err := io.ReadAll(limited)
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(data)) > maxURLImportBytes {
+			return nil, fmt.Errorf("network resource exceeds limit of %d bytes", maxURLImportBytes)
+		}
+		return data, nil
 	}
 	var buf bytes.Buffer
 	if total > 0 && total <= 64<<20 {
@@ -2718,10 +2803,13 @@ func readBodyWithProgress(r io.Reader, total int64, onProgress func(received, to
 	lastEmit := time.Time{}
 	onProgress(0, total)
 	for {
-		n, err := r.Read(chunk)
+		n, err := limited.Read(chunk)
 		if n > 0 {
-			buf.Write(chunk[:n])
 			received += int64(n)
+			if received > maxURLImportBytes {
+				return nil, fmt.Errorf("network resource exceeds limit of %d bytes", maxURLImportBytes)
+			}
+			buf.Write(chunk[:n])
 			now := time.Now()
 			if lastEmit.IsZero() || now.Sub(lastEmit) >= 40*time.Millisecond {
 				lastEmit = now
@@ -2818,11 +2906,23 @@ func ResolveThumbnailPath(itemDir string) string {
 
 func (m *LibraryManager) processImageThumbnail(mediaPath string, itemDir string, ext string) (int, int, bool, string, []string, *ImageMeta) {
 	if IsImageExtension(ext) {
+		imageDecodeSem <- struct{}{}
+		defer func() { <-imageDecodeSem }()
+
 		file, err := os.Open(mediaPath)
 		if err != nil {
 			return 0, 0, false, "", []string{}, nil
 		}
 		defer file.Close()
+
+		if cfg, _, cfgErr := image.DecodeConfig(file); cfgErr == nil && cfg.Width > 0 && cfg.Height > 0 {
+			if int64(cfg.Width)*int64(cfg.Height) > maxImageDecodePixels {
+				return cfg.Width, cfg.Height, false, "", []string{}, nil
+			}
+		}
+		if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil {
+			return 0, 0, false, "", []string{}, nil
+		}
 
 		img, _, err := image.Decode(file)
 		if err != nil {
@@ -2833,6 +2933,9 @@ func (m *LibraryManager) processImageThumbnail(mediaPath string, itemDir string,
 	}
 
 	if IsVideoExtension(ext) {
+		imageDecodeSem <- struct{}{}
+		defer func() { <-imageDecodeSem }()
+
 		existingThumbPath := filepath.Join(itemDir, "thumbnail.jpg")
 		if tf, err := os.Open(existingThumbPath); err == nil {
 			img, _, decErr := image.Decode(tf)

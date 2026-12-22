@@ -55,6 +55,8 @@ func (s *Server) MCPServer() *mcp.Server {
 	return s.mcpServer
 }
 
+const maxMCPRequestBodyBytes = 72 << 20
+
 func (s *Server) HTTPHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		settings := DefaultSettings()
@@ -71,6 +73,9 @@ func (s *Server) HTTPHandler() http.Handler {
 				writeHTTPError(w, http.StatusUnauthorized, "UNAUTHORIZED", "valid bearer token is required")
 				return
 			}
+		}
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, maxMCPRequestBodyBytes)
 		}
 		s.httpHandler.ServeHTTP(w, r)
 	})

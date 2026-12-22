@@ -725,7 +725,7 @@ func (s *Server) registerTools() {
 			}
 			rating = *in.Rating
 		}
-		imported, err := s.backend.ImportItem(ctx, ImportItemParams{
+		params := ImportItemParams{
 			Library:   in.Library,
 			FilePath:  filePath,
 			URL:       rawURL,
@@ -741,7 +741,11 @@ func (s *Server) registerTools() {
 			FolderIDs: cleanNonEmpty(in.FolderIDs),
 			Headers:   in.Headers,
 			ParentID:  strings.TrimSpace(in.ParentID),
-		})
+		}
+		in.Base64 = ""
+		b64 = ""
+		imported, err := s.backend.ImportItem(ctx, params)
+		params.Base64 = ""
 		if err != nil {
 			return toolError(err), nil, nil
 		}

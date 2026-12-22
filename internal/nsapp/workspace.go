@@ -57,6 +57,11 @@ type PreviewOverlay interface {
 	OverlayLayer(cx *nsgocore.Scope, ctx PreviewOverlayContext, vp func() preview.ViewportState) nsgocore.Node
 }
 
+const (
+	workspaceRefreshDebounce = 120 * time.Millisecond
+	workspaceRefreshMaxWait  = 450 * time.Millisecond
+)
+
 type Workspace struct {
 	host *Host
 	svc  *core.Service
@@ -77,9 +82,16 @@ type Workspace struct {
 	folderIdx   *applogic.FolderIndex
 	thumbQueue  *applogic.ThumbBackfillQueue
 
-	loadCancel context.CancelFunc
-	loadSeq    int64
-	restoring  bool
+	loadCancel      context.CancelFunc
+	loadSeq         int64
+	restoring       bool
+	refreshMu       sync.Mutex
+	refreshDisposed bool
+	refreshTimer    *time.Timer
+	refreshFirstAt  time.Time
+	refreshInFlight bool
+	refreshDirty    bool
+	refreshForceNow bool
 
 	prefs               *nsgocore.Signal[Prefs]
 	mobileSidebarOpen   *nsgocore.Signal[bool]
@@ -379,8 +391,10 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	if w.host != nil {
 		unsub := w.host.Subscribe(func(name string, payload any) {
 			switch name {
-			case core.LibraryOpenedEvent, core.LibraryClosedEvent, "library-updated", "items-updated", "folders-updated", "tags-updated":
+			case core.LibraryOpenedEvent, core.LibraryClosedEvent:
 				w.RefreshAll()
+			case "library-updated", "items-updated", "folders-updated", "tags-updated":
+				w.ScheduleRefreshAll()
 			case "import-started", "import-progress", "import-completed", "import-error":
 				w.handleHostImportEvent(name, payload)
 			}
@@ -393,6 +407,13 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 			w.rowHeightSaveTimer.Stop()
 			w.rowHeightSaveTimer = nil
 		}
+		w.refreshMu.Lock()
+		w.refreshDisposed = true
+		if w.refreshTimer != nil {
+			w.refreshTimer.Stop()
+			w.refreshTimer = nil
+		}
+		w.refreshMu.Unlock()
 		if w.loadCancel != nil {
 			w.loadCancel()
 		}
@@ -875,10 +896,108 @@ func (w *Workspace) RefreshTags() {
 	}()
 }
 
+func (w *Workspace) ScheduleRefreshAll() {
+	if w == nil || w.svc == nil || !w.bound {
+		return
+	}
+	if w.syncLoad {
+		w.RefreshAll()
+		return
+	}
+	w.refreshMu.Lock()
+	if w.refreshDisposed {
+		w.refreshMu.Unlock()
+		return
+	}
+	if w.refreshInFlight {
+		w.refreshDirty = true
+		w.refreshMu.Unlock()
+		return
+	}
+	now := time.Now()
+	if w.refreshFirstAt.IsZero() {
+		w.refreshFirstAt = now
+	}
+	elapsed := now.Sub(w.refreshFirstAt)
+	if elapsed >= workspaceRefreshMaxWait {
+		if w.refreshTimer != nil {
+			w.refreshTimer.Stop()
+			w.refreshTimer = nil
+		}
+		w.refreshFirstAt = time.Time{}
+		w.refreshMu.Unlock()
+		w.RefreshAll()
+		return
+	}
+	delay := workspaceRefreshDebounce
+	if remaining := workspaceRefreshMaxWait - elapsed; remaining < delay {
+		delay = remaining
+	}
+	if w.refreshTimer != nil {
+		w.refreshTimer.Stop()
+	}
+	w.refreshTimer = time.AfterFunc(delay, func() {
+		w.postUI(func() {
+			w.refreshMu.Lock()
+			if w.refreshDisposed {
+				w.refreshMu.Unlock()
+				return
+			}
+			w.refreshTimer = nil
+			w.refreshFirstAt = time.Time{}
+			w.refreshMu.Unlock()
+			w.RefreshAll()
+		})
+	})
+	w.refreshMu.Unlock()
+}
+
+func (w *Workspace) completeRefreshInFlight() {
+	w.refreshMu.Lock()
+	w.refreshInFlight = false
+	disposed := w.refreshDisposed
+	dirty := w.refreshDirty
+	forceNow := w.refreshForceNow
+	w.refreshDirty = false
+	w.refreshForceNow = false
+	w.refreshMu.Unlock()
+	if disposed || !dirty {
+		return
+	}
+	if forceNow {
+		w.RefreshAll()
+	} else {
+		w.ScheduleRefreshAll()
+	}
+}
+
 func (w *Workspace) RefreshAll() {
 	if w.svc == nil || !w.bound {
 		return
 	}
+	w.refreshMu.Lock()
+	if w.refreshDisposed {
+		w.refreshMu.Unlock()
+		return
+	}
+	if w.refreshTimer != nil {
+		w.refreshTimer.Stop()
+		w.refreshTimer = nil
+	}
+	w.refreshFirstAt = time.Time{}
+	if !w.syncLoad && w.remoteClient == nil && w.refreshInFlight {
+		w.refreshDirty = true
+		w.refreshForceNow = true
+		w.refreshMu.Unlock()
+		if w.loadCancel != nil {
+			w.loadCancel()
+		}
+		return
+	}
+	if !w.syncLoad && w.remoteClient == nil {
+		w.refreshInFlight = true
+	}
+	w.refreshMu.Unlock()
 	if w.loadCancel != nil {
 		w.loadCancel()
 	}
@@ -898,6 +1017,14 @@ func (w *Workspace) RefreshAll() {
 	}
 
 	run := func() {
+		finishCancelled := func() {
+			w.postUI(w.completeRefreshInFlight)
+		}
+
+		if ctx.Err() != nil {
+			finishCancelled()
+			return
+		}
 		lib, _ := w.svc.GetActiveLibrary()
 		recentLibs := w.svc.GetRecentLibraryRefs()
 		var (
@@ -915,22 +1042,53 @@ func (w *Workspace) RefreshAll() {
 			fetchErr  error
 		)
 		if lib != nil {
+			if ctx.Err() != nil {
+				finishCancelled()
+				return
+			}
 			folders, _ = w.svc.GetFolders()
 			folderIdx = applogic.NewFolderIndex(folders)
+			if ctx.Err() != nil {
+				finishCancelled()
+				return
+			}
 			tags, _ = w.svc.GetTags()
+			if ctx.Err() != nil {
+				finishCancelled()
+				return
+			}
 			if st, err := w.svc.GetWorkspaceStats(req.Sort); err == nil && st != nil {
 				stats = *st
+			}
+			if ctx.Err() != nil {
+				finishCancelled()
+				return
 			}
 			trashCnt, _ = w.svc.GetTrashCount()
 			if rids, err := w.svc.GetRecentlyUsedIDs(); err == nil {
 				recentCnt = len(rids)
 			}
+			if ctx.Err() != nil {
+				finishCancelled()
+				return
+			}
 			previews = fetchFolderPreviews(w.svc, folderIdx, curNav, curFolder, req.Sort)
+			if ctx.Err() != nil {
+				finishCancelled()
+				return
+			}
 			items, total, totalSize, active, fetchErr = applogic.FetchWorkspace(w.svc, req)
 		}
 
 		apply := func() {
-			if seq != w.loadSeq {
+			w.refreshMu.Lock()
+			disposed := w.refreshDisposed
+			w.refreshMu.Unlock()
+			if disposed {
+				return
+			}
+			if seq != w.loadSeq || ctx.Err() != nil {
+				w.completeRefreshInFlight()
 				return
 			}
 			libChanged := (prevLib == nil) != (lib == nil) || (prevLib != nil && lib != nil && prevLib.ID != lib.ID)
@@ -958,6 +1116,7 @@ func (w *Workspace) RefreshAll() {
 			if fetchErr != nil {
 				w.Toast(ui.ToastError, fetchErr.Error())
 			}
+			w.completeRefreshInFlight()
 		}
 		w.postUI(apply)
 	}

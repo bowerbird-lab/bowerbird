@@ -102,6 +102,12 @@ type AISearchResult struct {
 	TopScore         float32            `json:"topScore"`
 }
 
+type aiEnqueueTask struct {
+	mgr     *LibraryManager
+	libPath string
+	item    Item
+}
+
 type AISearchEngine struct {
 	mu               sync.RWMutex
 	activeSpec       aisearch.ModelSpec
@@ -129,6 +135,11 @@ type AISearchEngine struct {
 	cachedIdxDim     int
 	httpClient       *http.Client
 	emitFn           func(name string, payload any)
+
+	enqueueMu      sync.Mutex
+	enqueueQueue   []aiEnqueueTask
+	enqueueQueued  map[string]struct{}
+	enqueueRunning bool
 }
 
 func DefaultAIModelDir() string {
@@ -658,6 +669,7 @@ func (e *AISearchEngine) LoadModel(mgr *LibraryManager) error {
 
 func (e *AISearchEngine) UnloadModel(mgr *LibraryManager) error {
 	e.CancelIndexing(mgr)
+	e.clearEnqueueQueue()
 	e.mu.Lock()
 	if e.model != nil {
 		_ = e.model.Close()
@@ -672,6 +684,7 @@ func (e *AISearchEngine) UnloadModel(mgr *LibraryManager) error {
 func (e *AISearchEngine) DeleteModel(mgr *LibraryManager) error {
 	e.CancelDownload(mgr)
 	e.CancelIndexing(mgr)
+	e.clearEnqueueQueue()
 	e.mu.Lock()
 	if e.model != nil {
 		_ = e.model.Close()
@@ -770,12 +783,118 @@ func (e *AISearchEngine) CancelIndexing(mgr *LibraryManager) {
 	e.emitStatus(mgr)
 }
 
+func (e *AISearchEngine) clearEnqueueQueue() {
+	if e == nil {
+		return
+	}
+	e.enqueueMu.Lock()
+	clear(e.enqueueQueue)
+	e.enqueueQueue = nil
+	e.enqueueQueued = nil
+	e.enqueueMu.Unlock()
+}
+
 func (e *AISearchEngine) EnqueueItems(mgr *LibraryManager, items []Item) {
 	if e == nil || mgr == nil || len(items) == 0 {
 		return
 	}
-	model := e.currentModel()
-	if model == nil {
+	if e.currentModel() == nil {
+		return
+	}
+	libPath := mgr.GetActiveLibraryPath()
+	if libPath == "" {
+		return
+	}
+
+	const maxEnqueuePending = 4096
+
+	e.enqueueMu.Lock()
+	if e.enqueueQueued == nil {
+		e.enqueueQueued = make(map[string]struct{})
+	}
+	added := 0
+	for _, it := range items {
+		if it.InTrash || !isAIIndexableItem(it) || it.ID == "" {
+			continue
+		}
+		if len(e.enqueueQueue) >= maxEnqueuePending {
+			break
+		}
+		key := libPath + "\x00" + it.ID
+		if _, exists := e.enqueueQueued[key]; exists {
+			continue
+		}
+		e.enqueueQueued[key] = struct{}{}
+		e.enqueueQueue = append(e.enqueueQueue, aiEnqueueTask{
+			mgr:     mgr,
+			libPath: libPath,
+			item:    it,
+		})
+		added++
+	}
+	shouldStart := added > 0 && !e.enqueueRunning
+	if shouldStart {
+		e.enqueueRunning = true
+	}
+	e.enqueueMu.Unlock()
+
+	if shouldStart {
+		go e.drainEnqueueQueue()
+	}
+}
+
+func (e *AISearchEngine) drainEnqueueQueue() {
+	for {
+		model := e.currentModel()
+		if model == nil {
+			e.enqueueMu.Lock()
+			clear(e.enqueueQueue)
+			e.enqueueQueue = nil
+			e.enqueueQueued = nil
+			e.enqueueRunning = false
+			e.enqueueMu.Unlock()
+			return
+		}
+
+		e.enqueueMu.Lock()
+		if len(e.enqueueQueue) == 0 {
+			e.enqueueRunning = false
+			e.enqueueMu.Unlock()
+			return
+		}
+		targetMgr := e.enqueueQueue[0].mgr
+		targetPath := e.enqueueQueue[0].libPath
+		batch := make([]Item, 0, min(32, len(e.enqueueQueue)))
+		rest := e.enqueueQueue[:0]
+		for _, task := range e.enqueueQueue {
+			if len(batch) < 32 && task.mgr == targetMgr && task.libPath == targetPath {
+				batch = append(batch, task.item)
+				delete(e.enqueueQueued, task.libPath+"\x00"+task.item.ID)
+			} else {
+				rest = append(rest, task)
+			}
+		}
+		for i := len(rest); i < len(e.enqueueQueue); i++ {
+			e.enqueueQueue[i] = aiEnqueueTask{}
+		}
+		e.enqueueQueue = rest
+		if len(e.enqueueQueue) == 0 {
+			e.enqueueQueue = nil
+		}
+		e.enqueueMu.Unlock()
+
+		e.indexEnqueuedBatch(targetMgr, targetPath, model, batch)
+	}
+}
+
+func (e *AISearchEngine) indexEnqueuedBatch(mgr *LibraryManager, libPath string, model aisearch.Embedder, candidates []Item) {
+	if mgr == nil || model == nil || len(candidates) == 0 {
+		return
+	}
+	mgr.mu.RLock()
+	active := mgr.activeLib
+	mgr.mu.RUnlock()
+	if active == nil || active.Path != libPath {
 		return
 	}
 	spec := e.ActiveModelSpec()
@@ -783,80 +902,63 @@ func (e *AISearchEngine) EnqueueItems(mgr *LibraryManager, items []Item) {
 	if dim <= 0 {
 		dim = spec.Dim
 	}
-	candidates := make([]Item, 0, len(items))
-	for _, it := range items {
-		if !it.InTrash && isAIIndexableItem(it) {
-			candidates = append(candidates, it)
+	if existingDB := mgr.openExistingVectorDB(); existingDB != nil {
+		boundID, _ := readVectorDBBinding(existingDB)
+		if boundID != "" && boundID != spec.ID {
+			return
 		}
 	}
-	if len(candidates) == 0 {
+	vdb, err := mgr.ensureVectorDBForModel(spec.ID, dim)
+	if err != nil || vdb == nil {
 		return
 	}
-	go func() {
-		mgr.mu.RLock()
-		active := mgr.activeLib
-		mgr.mu.RUnlock()
-		if active == nil {
-			return
-		}
-		if existingDB := mgr.openExistingVectorDB(); existingDB != nil {
-			boundID, _ := readVectorDBBinding(existingDB)
-			if boundID != "" && boundID != spec.ID {
-				return
-			}
-		}
-		vdb, err := mgr.ensureVectorDBForModel(spec.ID, dim)
-		if err != nil || vdb == nil {
-			return
-		}
-		workers := min(e.effectiveConcurrency(), len(candidates))
-		if workers < 1 {
-			workers = 1
-		}
-		jobs := make(chan Item, len(candidates))
-		for _, it := range candidates {
-			jobs <- it
-		}
-		close(jobs)
-		results := make(chan pendingEmbedding, min(len(candidates), workers*2))
-		var wg sync.WaitGroup
-		for w := 0; w < workers; w++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for it := range jobs {
-					if e.currentModel() == nil {
-						return
-					}
-					imgPath := resolveItemAIImagePath(active.Path, it)
-					if imgPath == "" {
-						continue
-					}
-					vec, encErr := model.EncodeImageFile(imgPath)
-					if encErr != nil {
-						continue
-					}
-					results <- pendingEmbedding{itemID: it.ID, contentHex: it.Hex, vec: vec}
-				}
-			}()
-		}
+	workers := min(e.effectiveConcurrency(), len(candidates))
+	if workers < 1 {
+		workers = 1
+	}
+	jobs := make(chan Item, len(candidates))
+	for _, it := range candidates {
+		jobs <- it
+	}
+	close(jobs)
+	results := make(chan pendingEmbedding, min(len(candidates), workers*2))
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
 		go func() {
-			wg.Wait()
-			close(results)
-		}()
-		batch := make([]pendingEmbedding, 0, 16)
-		for rec := range results {
-			batch = append(batch, rec)
-			if len(batch) >= 16 {
-				_ = upsertItemEmbeddingsBatch(vdb, spec.ID, batch)
-				batch = batch[:0]
+			defer wg.Done()
+			for it := range jobs {
+				if e.currentModel() != model {
+					return
+				}
+				imgPath := resolveItemAIImagePath(active.Path, it)
+				if imgPath == "" {
+					continue
+				}
+				vec, encErr := model.EncodeImageFile(imgPath)
+				if encErr != nil {
+					continue
+				}
+				results <- pendingEmbedding{itemID: it.ID, contentHex: it.Hex, vec: vec}
 			}
-		}
-		if len(batch) > 0 {
-			_ = upsertItemEmbeddingsBatch(vdb, spec.ID, batch)
-		}
-		e.emitStatus(mgr)
+		}()
+	}
+	go func() {
+		wg.Wait()
+		close(results)
 	}()
+	batch := make([]pendingEmbedding, 0, 16)
+	for rec := range results {
+		batch = append(batch, rec)
+		if len(batch) >= 16 {
+			_ = upsertItemEmbeddingsBatch(vdb, spec.ID, batch)
+			batch = batch[:0]
+		}
+	}
+	if len(batch) > 0 {
+		_ = upsertItemEmbeddingsBatch(vdb, spec.ID, batch)
+	}
+	e.emitStatus(mgr)
 }
 
 func (e *AISearchEngine) runLibraryIndexing(

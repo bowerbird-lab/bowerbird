@@ -2,10 +2,12 @@ package nsapp
 
 import (
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/pkg/mcpserver"
@@ -220,5 +222,77 @@ func TestMCPSettingsPortConflictFlow(t *testing.T) {
 	st := svc.GetMCPStatus()
 	if !st.Running || st.Port == busyPort || st.Port <= 0 {
 		t.Fatalf("expected MCP switched to available fixed port, got %+v", st)
+	}
+}
+
+func TestWorkspaceRefreshCoalescesMutationBurst(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "CoalesceLib"); err != nil {
+		t.Fatalf("create library: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+
+	ws := NewWorkspace(host, svc)
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1024, 720))
+	ws.RefreshAll()
+	app.Settle()
+
+	var startSeq int64
+	app.Post(func() {
+		host.app = ws.scope
+		ws.syncLoad = false
+		host.syncLoad = false
+		startSeq = ws.loadSeq
+	})
+	app.Settle()
+
+	sampleDir := t.TempDir()
+	for i := 0; i < 15; i++ {
+		imgPath := writeTestPNG(t, sampleDir, fmt.Sprintf("img_%02d.png", i), 32, 32, color.RGBA{R: uint8(20 + i*10), G: 100, B: 180, A: 255})
+		if _, err := svc.ImportFiles([]string{imgPath}); err != nil {
+			t.Fatalf("import %d: %v", i, err)
+		}
+		host.Emit("items-updated", nil)
+		host.Emit("tags-updated", nil)
+		host.Emit("folders-updated", nil)
+	}
+
+	var gotTotal int
+	var gotRefreshes int64
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		var done bool
+		app.Post(func() {
+			gotTotal = ws.totalCount.Get()
+			gotRefreshes = ws.loadSeq - startSeq
+			ws.refreshMu.Lock()
+			inFlight := ws.refreshInFlight
+			dirty := ws.refreshDirty
+			hasTimer := ws.refreshTimer != nil
+			ws.refreshMu.Unlock()
+			done = gotTotal == 15 && !ws.loading.Get() && !inFlight && !dirty && !hasTimer
+		})
+		app.Settle()
+		if done {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	app.Post(func() {
+		ws.syncLoad = true
+		host.syncLoad = true
+		host.app = nil
+	})
+	app.Settle()
+
+	if gotTotal != 15 {
+		t.Fatalf("expected 15 items after coalesced burst, got %d", gotTotal)
+	}
+	if gotRefreshes > 5 {
+		t.Fatalf("expected 45 burst mutation events to coalesce into <= 5 refreshes, got %d", gotRefreshes)
 	}
 }

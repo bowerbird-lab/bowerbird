@@ -319,8 +319,12 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 					cancelCrossZoom()
 					crossZoomGhost.Set(nil)
 					crossZoomPhase.Set(crossZoomIdle)
-					clear(prefetchedPaths)
-					prefetchedFirstID = cur.firstID
+					if cur.itemCount == 0 {
+						clear(prefetchedPaths)
+						prefetchedFirstID = ""
+					} else {
+						prefetchedFirstID = cur.firstID
+					}
 					if cur.itemCount == 0 || cur.firstID != prevPlan.firstID {
 						cancelPagesTimers()
 						pagesExpanded.Set(false)
@@ -483,7 +487,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			return
 		}
 		if ps.firstID != prefetchedFirstID {
-			clear(prefetchedPaths)
 			prefetchedFirstID = ps.firstID
 		}
 		if spec.OnPrefetchRange != nil {

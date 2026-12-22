@@ -30,12 +30,18 @@ type MCPStatus struct {
 	SkillURI     string `json:"skillUri"`
 }
 
+const maxConcurrentMCPImports = 4
+
 type mcpBackend struct {
-	manager *LibraryManager
+	manager   *LibraryManager
+	importSem chan struct{}
 }
 
 func newMCPBackend(manager *LibraryManager) *mcpBackend {
-	return &mcpBackend{manager: manager}
+	return &mcpBackend{
+		manager:   manager,
+		importSem: make(chan struct{}, maxConcurrentMCPImports),
+	}
 }
 
 func (b *mcpBackend) GetSettings() mcpserver.Settings {
@@ -142,11 +148,15 @@ func readLibraryManifestFile(libPath string) *LibraryInfo {
 }
 
 func (b *mcpBackend) notifyMutation(mgr *LibraryManager, event string) {
+	var emittedHost Host
 	if mgr != nil {
+		emittedHost = mgr.Host()
 		mgr.emit(event, nil)
 	}
 	if b != nil && b.manager != nil && b.manager != mgr {
-		b.manager.emit(event, nil)
+		if b.manager.Host() != emittedHost {
+			b.manager.emit(event, nil)
+		}
 	}
 }
 
@@ -917,43 +927,56 @@ func (b *mcpBackend) UpdateItemMetadata(_ context.Context, library string, itemI
 	return &detail, nil
 }
 
-func normalizeMCPBase64Payload(raw string) (string, int, error) {
+func decodeMCPBase64Payload(raw string) ([]byte, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", 0, errors.New("base64 payload is empty")
+		return nil, errors.New("base64 payload is empty")
 	}
-	prefix := ""
 	payload := trimmed
 	if idx := strings.Index(trimmed, ","); idx != -1 && strings.HasPrefix(strings.ToLower(trimmed[:idx]), "data:") {
-		prefix = trimmed[:idx+1]
 		payload = trimmed[idx+1:]
 	}
-	payload = strings.Map(func(r rune) rune {
-		switch r {
-		case ' ', '\t', '\r', '\n':
-			return -1
-		default:
-			return r
-		}
-	}, payload)
+	maxEncodedLen := (mcpserver.MaxImportBytes/3+2)*4 + 1024*1024
+	if len(payload) > maxEncodedLen {
+		return nil, fmt.Errorf("base64 payload exceeds limit of %d bytes", mcpserver.MaxImportBytes)
+	}
+	hasSpace := strings.ContainsAny(payload, " \t\r\n")
+	if hasSpace {
+		payload = strings.Map(func(r rune) rune {
+			switch r {
+			case ' ', '\t', '\r', '\n':
+				return -1
+			default:
+				return r
+			}
+		}, payload)
+	}
 	decoded, err := base64.StdEncoding.DecodeString(payload)
 	if err != nil {
 		decoded, err = base64.RawStdEncoding.DecodeString(payload)
 		if err != nil {
-			return "", 0, fmt.Errorf("invalid base64 payload: %w", err)
+			return nil, fmt.Errorf("invalid base64 payload: %w", err)
 		}
-		payload = base64.StdEncoding.EncodeToString(decoded)
 	}
 	if len(decoded) == 0 {
-		return "", 0, errors.New("decoded base64 payload is empty")
+		return nil, errors.New("decoded base64 payload is empty")
 	}
 	if len(decoded) > mcpserver.MaxImportBytes {
-		return "", 0, fmt.Errorf("base64 payload size %d bytes exceeds limit of %d bytes", len(decoded), mcpserver.MaxImportBytes)
+		return nil, fmt.Errorf("base64 payload size %d bytes exceeds limit of %d bytes", len(decoded), mcpserver.MaxImportBytes)
 	}
-	return prefix + payload, len(decoded), nil
+	return decoded, nil
 }
 
-func (b *mcpBackend) ImportItem(_ context.Context, params mcpserver.ImportItemParams) (*mcpserver.ItemDetail, error) {
+func (b *mcpBackend) ImportItem(ctx context.Context, params mcpserver.ImportItemParams) (*mcpserver.ItemDetail, error) {
+	if b != nil && b.importSem != nil {
+		select {
+		case b.importSem <- struct{}{}:
+			defer func() { <-b.importSem }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
 	mgr, release, err := b.resolveManager(params.Library)
 	if err != nil {
 		return nil, err
@@ -1007,7 +1030,8 @@ func (b *mcpBackend) ImportItem(_ context.Context, params mcpserver.ImportItemPa
 		}
 		imported, err = mgr.ImportFromURLWithOptions(rawURL, opts)
 	case strings.TrimSpace(params.Base64) != "":
-		cleanPayload, _, decErr := normalizeMCPBase64Payload(params.Base64)
+		decoded, decErr := decodeMCPBase64Payload(params.Base64)
+		params.Base64 = ""
 		if decErr != nil {
 			return nil, decErr
 		}
@@ -1018,7 +1042,8 @@ func (b *mcpBackend) ImportItem(_ context.Context, params mcpserver.ImportItemPa
 				filename = ""
 			}
 		}
-		imported, err = mgr.ImportFromBase64WithOptions(filename, cleanPayload, opts)
+		imported, err = mgr.ImportFromBytesWithOptions(filename, decoded, opts)
+		decoded = nil
 	default:
 		return nil, errors.New("one of file_path, url, or base64 is required")
 	}

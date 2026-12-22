@@ -211,6 +211,28 @@ func computeTopColors(items []Item, isAsc bool) []string {
 }
 
 func (m *LibraryManager) acquireDerivedRLock() (*memDerivedIndex, bool) {
+	for range 8 {
+		m.cacheMu.RLock()
+		if !m.cacheLoaded {
+			return nil, false
+		}
+		if m.derived.matchesSnapshot(m.cacheGen, m.itemsDesc) {
+			return m.derived, true
+		}
+		m.cacheMu.RUnlock()
+
+		m.cacheMu.Lock()
+		if !m.cacheLoaded {
+			m.cacheMu.Unlock()
+			m.cacheMu.RLock()
+			return nil, false
+		}
+		if !m.derived.matchesSnapshot(m.cacheGen, m.itemsDesc) {
+			m.derived = buildMemDerivedIndex(m.cacheGen, m.itemsDesc)
+		}
+		m.cacheMu.Unlock()
+	}
+
 	m.cacheMu.RLock()
 	if !m.cacheLoaded {
 		return nil, false
@@ -218,27 +240,7 @@ func (m *LibraryManager) acquireDerivedRLock() (*memDerivedIndex, bool) {
 	if m.derived.matchesSnapshot(m.cacheGen, m.itemsDesc) {
 		return m.derived, true
 	}
-	m.cacheMu.RUnlock()
-
-	m.cacheMu.Lock()
-	if !m.cacheLoaded {
-		m.cacheMu.Unlock()
-		m.cacheMu.RLock()
-		return nil, false
-	}
-	if !m.derived.matchesSnapshot(m.cacheGen, m.itemsDesc) {
-		m.derived = buildMemDerivedIndex(m.cacheGen, m.itemsDesc)
-	}
-	m.cacheMu.Unlock()
-
-	m.cacheMu.RLock()
-	if !m.cacheLoaded {
-		return nil, false
-	}
-	if !m.derived.matchesSnapshot(m.cacheGen, m.itemsDesc) {
-		return buildMemDerivedIndex(m.cacheGen, m.itemsDesc), true
-	}
-	return m.derived, true
+	return buildMemDerivedIndex(m.cacheGen, m.itemsDesc), true
 }
 
 type compiledQuery struct {

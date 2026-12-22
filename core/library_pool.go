@@ -9,6 +9,7 @@ type LibraryPool struct {
 	mu      sync.Mutex
 	root    *LibraryManager
 	entries map[string]*libraryPoolEntry
+	opening map[string]*poolOpenCall
 }
 
 type libraryPoolEntry struct {
@@ -16,10 +17,16 @@ type libraryPoolEntry struct {
 	refs int
 }
 
+type poolOpenCall struct {
+	done chan struct{}
+	err  error
+}
+
 func newLibraryPool(root *LibraryManager) *LibraryPool {
 	return &LibraryPool{
 		root:    root,
 		entries: make(map[string]*libraryPoolEntry),
+		opening: make(map[string]*poolOpenCall),
 	}
 }
 
@@ -49,37 +56,59 @@ func (p *LibraryPool) RegisterInitial(mgr *LibraryManager) {
 
 func (p *LibraryPool) Acquire(libraryPath string) (*LibraryManager, error) {
 	clean := filepath.Clean(libraryPath)
-	p.mu.Lock()
-	if entry, ok := p.entries[clean]; ok && entry.mgr != nil {
-		if active := entry.mgr.GetActiveLibrary(); active != nil && filepath.Clean(active.Path) == clean {
-			entry.refs++
-			mgr := entry.mgr
-			p.mu.Unlock()
-			return mgr, nil
+	for {
+		p.mu.Lock()
+		if entry, ok := p.entries[clean]; ok && entry.mgr != nil {
+			if active := entry.mgr.GetActiveLibrary(); active != nil && filepath.Clean(active.Path) == clean {
+				entry.refs++
+				mgr := entry.mgr
+				p.mu.Unlock()
+				return mgr, nil
+			}
+			delete(p.entries, clean)
 		}
-		delete(p.entries, clean)
-	}
-	p.mu.Unlock()
-
-	sub := p.root.newChildManager()
-	if _, err := sub.openLibraryInternal(clean, false); err != nil {
-		return nil, err
-	}
-
-	p.mu.Lock()
-	if entry, ok := p.entries[clean]; ok && entry.mgr != nil {
-		if active := entry.mgr.GetActiveLibrary(); active != nil && filepath.Clean(active.Path) == clean {
-			entry.refs++
-			winner := entry.mgr
+		if wait, ok := p.opening[clean]; ok {
 			p.mu.Unlock()
-			sub.closeDBOnly()
-			return winner, nil
+			<-wait.done
+			if wait.err != nil {
+				return nil, wait.err
+			}
+			continue
 		}
-		delete(p.entries, clean)
+		call := &poolOpenCall{done: make(chan struct{})}
+		if p.opening == nil {
+			p.opening = make(map[string]*poolOpenCall)
+		}
+		p.opening[clean] = call
+		p.mu.Unlock()
+
+		sub := p.root.newChildManager()
+		_, err := sub.openLibraryInternal(clean, false)
+
+		p.mu.Lock()
+		delete(p.opening, clean)
+		if err != nil {
+			call.err = err
+			close(call.done)
+			p.mu.Unlock()
+			return nil, err
+		}
+		if entry, ok := p.entries[clean]; ok && entry.mgr != nil {
+			if active := entry.mgr.GetActiveLibrary(); active != nil && filepath.Clean(active.Path) == clean {
+				entry.refs++
+				winner := entry.mgr
+				close(call.done)
+				p.mu.Unlock()
+				sub.closeDBOnly()
+				return winner, nil
+			}
+			delete(p.entries, clean)
+		}
+		p.entries[clean] = &libraryPoolEntry{mgr: sub, refs: 1}
+		close(call.done)
+		p.mu.Unlock()
+		return sub, nil
 	}
-	p.entries[clean] = &libraryPoolEntry{mgr: sub, refs: 1}
-	p.mu.Unlock()
-	return sub, nil
 }
 
 func (p *LibraryPool) Release(mgr *LibraryManager) {
