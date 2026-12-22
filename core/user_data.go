@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +18,7 @@ type MCPSettings = mcpserver.Settings
 
 type UserData struct {
 	ActiveLibraryPath      string              `json:"activeLibraryPath"`
+	OpenLibraries          []string            `json:"openLibraries,omitempty"`
 	RecentLibraries        []string            `json:"recentLibraries"`
 	Theme                  string              `json:"theme,omitempty"`
 	Language               string              `json:"language,omitempty"`
@@ -25,6 +27,7 @@ type UserData struct {
 	AIModelDir             string              `json:"aiModelDir,omitempty"`
 	AIIndexConcurrency     int                 `json:"aiIndexConcurrency,omitempty"`
 	LightweightModeEnabled bool                `json:"lightweightModeEnabled,omitempty"`
+	RestoreLastWindows     bool                `json:"restoreLastWindows,omitempty"`
 	VibrancyEnabled        *bool               `json:"vibrancyEnabled,omitempty"`
 	Network                NetworkSettings     `json:"network,omitempty"`
 	Mobile                 *MobileSettings     `json:"mobile,omitempty"`
@@ -120,6 +123,44 @@ func (s *UserDataStore) ClearActiveLibraryPath() error {
 	defer s.mu.Unlock()
 
 	s.data.ActiveLibraryPath = ""
+	s.data.OpenLibraries = nil
+	s.data.UpdatedAt = time.Now().Unix()
+	return s.saveLocked()
+}
+
+func (s *UserDataStore) GetOpenLibraries() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	out := make([]string, len(s.data.OpenLibraries))
+	copy(out, s.data.OpenLibraries)
+	return out
+}
+
+func (s *UserDataStore) SetOpenLibraries(paths []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	cleaned := make([]string, 0, len(paths))
+	seen := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		norm := filepath.Clean(trimmed)
+		if seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		cleaned = append(cleaned, norm)
+	}
+	s.data.OpenLibraries = cleaned
+	if len(cleaned) > 0 {
+		s.data.ActiveLibraryPath = cleaned[0]
+	} else {
+		s.data.ActiveLibraryPath = ""
+	}
 	s.data.UpdatedAt = time.Now().Unix()
 	return s.saveLocked()
 }
@@ -256,6 +297,21 @@ func (s *UserDataStore) SetLightweightModeEnabled(enabled bool) error {
 	defer s.mu.Unlock()
 
 	s.data.LightweightModeEnabled = enabled
+	s.data.UpdatedAt = time.Now().Unix()
+	return s.saveLocked()
+}
+
+func (s *UserDataStore) GetRestoreLastWindows() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data.RestoreLastWindows
+}
+
+func (s *UserDataStore) SetRestoreLastWindows(enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.data.RestoreLastWindows = enabled
 	s.data.UpdatedAt = time.Now().Unix()
 	return s.saveLocked()
 }

@@ -516,6 +516,10 @@
       "description": "开启后，关闭窗口一分钟将停止 WebView 进程，仅保留核心 Go 进程（托盘、截图、API）。也可从菜单栏/托盘立即进入轻量模式。",
       "enable": "启用轻量模式"
     },
+    "restoreWindows": {
+      "title": "恢复上次窗口",
+      "description": "开启后，重启时打开退出前仍开启的所有素材库窗口；关闭后，仅打开上次最后聚焦窗口所在的素材库。"
+    },
     "language": {
       "title": "界面语言",
       "description": "设置 Bowerbird 的显示语言，支持跟随系统或自定义。",

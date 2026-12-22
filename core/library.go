@@ -146,16 +146,26 @@ func NewLibraryManager() *LibraryManager {
 	}
 
 	if store != nil {
-		savedPath := store.GetActiveLibraryPath()
-		if savedPath != "" {
-			if _, statErr := os.Stat(savedPath); statErr == nil {
-				if _, openErr := mgr.OpenLibrary(savedPath); openErr != nil {
-					log.Printf("[Core] failed to restore saved library %s: %v", savedPath, openErr)
-				} else {
-					mgr.pool.RegisterInitial(mgr)
-					log.Printf("[Core] successfully restored library: %s", savedPath)
-				}
+		candidates := store.GetOpenLibraries()
+		if len(candidates) == 0 {
+			if savedPath := store.GetActiveLibraryPath(); savedPath != "" {
+				candidates = []string{savedPath}
 			}
+		}
+		for _, savedPath := range candidates {
+			if savedPath == "" {
+				continue
+			}
+			if _, statErr := os.Stat(filepath.Join(savedPath, "library.json")); statErr != nil {
+				continue
+			}
+			if _, openErr := mgr.openLibraryInternal(savedPath, false); openErr != nil {
+				log.Printf("[Core] failed to restore saved library %s: %v", savedPath, openErr)
+				continue
+			}
+			mgr.pool.RegisterInitial(mgr)
+			log.Printf("[Core] successfully restored library: %s", savedPath)
+			break
 		}
 	}
 
@@ -200,6 +210,16 @@ func (m *LibraryManager) closeDBOnly() {
 	m.itemLocksMu.Lock()
 	m.itemLocks = nil
 	m.itemLocksMu.Unlock()
+}
+
+func (m *LibraryManager) Shutdown() {
+	if m == nil {
+		return
+	}
+	if m.pool != nil {
+		m.pool.CloseAll()
+	}
+	m.closeDBOnly()
 }
 
 func (m *LibraryManager) ShrinkDBMemory() {

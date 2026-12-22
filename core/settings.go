@@ -129,6 +129,8 @@ func (s *Service) SetImportMode(mode string) error {
 
 const LightweightModeChangedEvent = "lightweight-mode-changed"
 
+const RestoreLastWindowsChangedEvent = "restore-last-windows-changed"
+
 const VibrancyChangedEvent = "vibrancy-changed"
 
 func (s *Service) GetVibrancyEnabled() bool {
@@ -170,6 +172,23 @@ func (s *Service) SetLightweightModeEnabled(enabled bool) error {
 		}
 	}
 	s.emit(LightweightModeChangedEvent, enabled)
+	return nil
+}
+
+func (s *Service) GetRestoreLastWindows() bool {
+	if s.mgr == nil || s.mgr.userData == nil {
+		return false
+	}
+	return s.mgr.userData.GetRestoreLastWindows()
+}
+
+func (s *Service) SetRestoreLastWindows(enabled bool) error {
+	if s.mgr != nil && s.mgr.userData != nil {
+		if err := s.mgr.userData.SetRestoreLastWindows(enabled); err != nil {
+			return err
+		}
+	}
+	s.emit(RestoreLastWindowsChangedEvent, enabled)
 	return nil
 }
 

@@ -195,6 +195,24 @@ func (p *LibraryPool) ShrinkMemory() {
 	}
 }
 
+func (p *LibraryPool) CloseAll() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	mgrs := make([]*LibraryManager, 0, len(p.entries))
+	for key, entry := range p.entries {
+		if entry != nil && entry.mgr != nil {
+			mgrs = append(mgrs, entry.mgr)
+		}
+		delete(p.entries, key)
+	}
+	p.mu.Unlock()
+	for _, mgr := range mgrs {
+		mgr.closeDBOnly()
+	}
+}
+
 func (p *LibraryPool) AnyActive() *LibraryManager {
 	if p == nil {
 		return nil

@@ -516,6 +516,10 @@
       "description": "When enabled, closing the window starts a one-minute timer. After that, webview processes are stopped and only the core Go process (tray, capture, API) stays running. You can also enter this mode immediately from the menu bar / tray.",
       "enable": "Enable lightweight mode"
     },
+    "restoreWindows": {
+      "title": "Restore previous windows",
+      "description": "When enabled, reopening Bowerbird restores all library windows that were open when you quit. When disabled, only the library from the last focused window opens."
+    },
     "language": {
       "title": "Language",
       "description": "Choose the display language for Bowerbird.",

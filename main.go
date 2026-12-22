@@ -68,11 +68,7 @@ func main() {
 	log.Printf("[NSGo] log file: %s", logPath)
 
 	mgr := core.NewLibraryManager()
-	defer func() {
-		if err := mgr.CloseLibrary(); err != nil {
-			log.Printf("[NSGo] library manager close error: %v", err)
-		}
-	}()
+	defer mgr.Shutdown()
 
 	svc := core.NewService(mgr)
 	core.AttachManager(svc, mgr)

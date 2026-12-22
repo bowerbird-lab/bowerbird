@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"runtime"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,15 +60,17 @@ type Host struct {
 	langVer    *nsgocore.Signal[int]
 	pluginVer  *nsgocore.Signal[int]
 
-	engineGID    atomic.Uint64
-	quitting     atomic.Bool
-	nextExtraSeq atomic.Int64
+	engineGID     atomic.Uint64
+	quitting      atomic.Bool
+	openLibsSaved atomic.Bool
+	nextExtraSeq  atomic.Int64
 
 	mu               sync.RWMutex
 	mainWin          *desktop.Window
 	mainWS           *Workspace
 	workspaces       map[string]*Workspace
 	activeWSKey      string
+	lastFocusedWSKey string
 	keyedWins        map[string]*desktop.Window
 	winScopes        map[string]*nsgocore.Scope
 	pluginWins       map[string]*pluginWindowSession
@@ -437,6 +440,7 @@ func (h *Host) Start() {
 	desktop.OnReopen(h.app, func() { h.FocusMainWindow() })
 	desktop.OnQuitRequest(h.app, func(*desktop.QuitRequest) {
 		h.quitting.Store(true)
+		h.recordOpenLibraries()
 		h.cancelPendingMemoryReclaim()
 		h.flushPrefsSave()
 	})
@@ -474,6 +478,7 @@ func (h *Host) Start() {
 	})
 
 	h.OpenMainWindow()
+	h.restoreSecondaryLibraryWindows()
 }
 
 func (h *Host) Translator() *i18n.Bundle {
@@ -850,6 +855,9 @@ func (h *Host) FocusWindow(name string) bool {
 	h.RunOnMain(func() {
 		w.Show()
 		w.Focus()
+		if isMainWindowKey(name) {
+			h.markWindowFocused(name)
+		}
 	})
 	return true
 }
@@ -889,6 +897,7 @@ func (h *Host) OpenMainWindow() {
 		if w != nil && !w.Closed() {
 			w.Show()
 			w.Focus()
+			h.markWindowFocused("main")
 			return
 		}
 		ws := h.ensureMainWorkspace()
@@ -911,6 +920,8 @@ func (h *Host) OpenMainWindow() {
 			h.mu.Lock()
 			h.mainWin = win
 			h.keyedWins["main"] = win
+			h.activeWSKey = "main"
+			h.lastFocusedWSKey = "main"
 			h.mu.Unlock()
 			if wsc := win.Scope(); wsc != nil {
 				wsc.Run(func() {
@@ -939,6 +950,9 @@ func (h *Host) OpenMainWindow() {
 								delete(h.workspaces, "main")
 							}
 						}
+						if h.lastFocusedWSKey == "main" {
+							h.lastFocusedWSKey = ""
+						}
 						h.mu.Unlock()
 						ws.Dispose()
 						h.ScheduleMemoryReclaim(true)
@@ -951,6 +965,7 @@ func (h *Host) OpenMainWindow() {
 
 func (h *Host) FocusMainWindow() {
 	h.OpenMainWindow()
+	h.restoreSecondaryLibraryWindows()
 }
 
 func (h *Host) ToggleMainWindow() {
@@ -1024,6 +1039,7 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 	h.mu.Lock()
 	h.workspaces[winKey] = ws
 	h.activeWSKey = winKey
+	h.lastFocusedWSKey = winKey
 	h.mu.Unlock()
 	h.RunOnMain(func() {
 		mat := h.windowMaterialFor(winKey)
@@ -1053,6 +1069,9 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 				}
 				if h.activeWSKey == winKey {
 					h.activeWSKey = "main"
+				}
+				if h.lastFocusedWSKey == winKey {
+					h.lastFocusedWSKey = ""
 				}
 				h.mu.Unlock()
 				ws.Dispose()
@@ -1124,14 +1143,215 @@ func (h *Host) ShowAbout() {
 }
 
 func (h *Host) Quit() {
-	h.quitting.Store(true)
-	h.cancelPendingMemoryReclaim()
-	h.flushPrefsSave()
 	if h.app != nil {
 		h.RunOnMain(func() {
+			h.quitting.Store(true)
+			h.recordOpenLibraries()
+			h.cancelPendingMemoryReclaim()
+			h.flushPrefsSave()
 			h.app.Quit()
 		})
+		return
 	}
+	h.quitting.Store(true)
+	h.recordOpenLibraries()
+	h.cancelPendingMemoryReclaim()
+	h.flushPrefsSave()
+}
+
+func (h *Host) recordOpenLibraries() {
+	if h == nil || h.mgr == nil {
+		return
+	}
+	store := h.mgr.GetUserDataStore()
+	if store == nil {
+		return
+	}
+	if !h.openLibsSaved.CompareAndSwap(false, true) {
+		return
+	}
+	paths := h.collectOpenLibraryPaths()
+	if len(paths) == 0 {
+		return
+	}
+	if err := store.SetOpenLibraries(paths); err != nil {
+		log.Printf("[NSGo] save open libraries failed: %v", err)
+	}
+}
+
+func (h *Host) collectOpenLibraryPaths() []string {
+	if h == nil {
+		return nil
+	}
+	type entry struct {
+		key string
+		ws  *Workspace
+		win *desktop.Window
+	}
+	h.mu.RLock()
+	lastFocusedKey := h.lastFocusedWSKey
+	entries := make([]entry, 0, len(h.workspaces))
+	for key, ws := range h.workspaces {
+		if ws == nil {
+			continue
+		}
+		entries = append(entries, entry{
+			key: key,
+			ws:  ws,
+			win: h.keyedWins[key],
+		})
+	}
+	h.mu.RUnlock()
+
+	keys := make([]string, len(entries))
+	byKey := make(map[string]entry, len(entries))
+	for i, e := range entries {
+		keys[i] = e.key
+		byKey[e.key] = e
+	}
+	sortMainWindowKeys(keys)
+
+	addUnique := func(dst []string, seen map[string]bool, p string) []string {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			return dst
+		}
+		clean := filepath.Clean(trimmed)
+		if seen[clean] {
+			return dst
+		}
+		seen[clean] = true
+		return append(dst, clean)
+	}
+
+	moveToFront := func(paths []string, target string) []string {
+		if target == "" || len(paths) <= 1 {
+			return paths
+		}
+		idx := -1
+		for i, p := range paths {
+			if p == target {
+				idx = i
+				break
+			}
+		}
+		if idx <= 0 {
+			return paths
+		}
+		out := make([]string, 0, len(paths))
+		out = append(out, paths[idx])
+		out = append(out, paths[:idx]...)
+		out = append(out, paths[idx+1:]...)
+		return out
+	}
+
+	var visiblePaths []string
+	visibleSeen := make(map[string]bool)
+	visibleFocusedPath := ""
+	var hiddenPaths []string
+	hiddenSeen := make(map[string]bool)
+	hiddenFocusedPath := ""
+
+	for _, key := range keys {
+		e := byKey[key]
+		if e.ws.isDisposed() || e.ws.svc == nil {
+			continue
+		}
+		if e.win != nil && e.win.Closed() {
+			continue
+		}
+		lib, err := e.ws.svc.GetActiveLibrary()
+		if err != nil || lib == nil || lib.Path == "" {
+			continue
+		}
+		clean := filepath.Clean(strings.TrimSpace(lib.Path))
+		if e.win != nil && !e.win.Visible() {
+			if key == lastFocusedKey {
+				hiddenFocusedPath = clean
+			}
+			hiddenPaths = addUnique(hiddenPaths, hiddenSeen, clean)
+			continue
+		}
+		if key == lastFocusedKey {
+			visibleFocusedPath = clean
+		}
+		visiblePaths = addUnique(visiblePaths, visibleSeen, clean)
+	}
+
+	if len(visiblePaths) > 0 {
+		return moveToFront(visiblePaths, visibleFocusedPath)
+	}
+	return moveToFront(hiddenPaths, hiddenFocusedPath)
+}
+
+func (h *Host) restoreSecondaryLibraryWindows() {
+	if h == nil || h.app == nil || h.mgr == nil || isMobileRuntime() {
+		return
+	}
+	store := h.mgr.GetUserDataStore()
+	if store == nil || !store.GetRestoreLastWindows() {
+		return
+	}
+	mainClean := ""
+	if h.svc != nil {
+		if active, err := h.svc.GetActiveLibrary(); err == nil && active != nil && active.Path != "" {
+			mainClean = filepath.Clean(active.Path)
+		}
+	}
+	if mainClean == "" {
+		if activePath := h.mgr.GetActiveLibraryPath(); activePath != "" {
+			mainClean = filepath.Clean(activePath)
+		}
+	}
+	seen := make(map[string]bool)
+	if mainClean != "" {
+		seen[mainClean] = true
+	}
+	restored := false
+	for _, p := range store.GetOpenLibraries() {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		if seen[clean] {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(clean, "library.json")); err != nil {
+			continue
+		}
+		seen[clean] = true
+		h.OpenNewMainWindow(clean)
+		restored = true
+	}
+	if restored {
+		h.FocusWindow("main")
+	}
+}
+
+func sortMainWindowKeys(keys []string) {
+	sort.Slice(keys, func(i, j int) bool {
+		ki, kj := keys[i], keys[j]
+		if ki == kj {
+			return false
+		}
+		if ki == "main" {
+			return true
+		}
+		if kj == "main" {
+			return false
+		}
+		si, oki := strings.CutPrefix(ki, "main-")
+		sj, okj := strings.CutPrefix(kj, "main-")
+		if oki && okj {
+			ni, erri := strconv.Atoi(si)
+			nj, errj := strconv.Atoi(sj)
+			if erri == nil && errj == nil {
+				return ni < nj
+			}
+		}
+		return ki < kj
+	})
 }
 
 func (h *Host) RunOnMain(fn func()) {
@@ -1441,6 +1661,20 @@ func (h *Host) scheduleLightweightIdleIfEnabled() {
 	h.mu.Unlock()
 }
 
+func isMainWindowKey(key string) bool {
+	return key == "main" || strings.HasPrefix(key, "main-")
+}
+
+func (h *Host) markWindowFocused(key string) {
+	if h == nil || !isMainWindowKey(key) {
+		return
+	}
+	h.mu.Lock()
+	h.activeWSKey = key
+	h.lastFocusedWSKey = key
+	h.mu.Unlock()
+}
+
 func (h *Host) wrapWindow(key string, fn func(*nsgocore.Scope) nsgocore.Node) func(*nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		h.mu.Lock()
@@ -1455,6 +1689,18 @@ func (h *Host) wrapWindow(key string, fn func(*nsgocore.Scope) nsgocore.Node) fu
 		})
 		h.ApplyThemeToScope(cx)
 		cx.Effect(func() { h.ApplyThemeToScope(cx) })
+		if isMainWindowKey(key) {
+			first := true
+			prevLifecycle := nsgocore.LifecycleActive
+			cx.Effect(func() {
+				cur := cx.Env().Lifecycle()
+				if !first && cur == nsgocore.LifecycleActive && prevLifecycle != nsgocore.LifecycleActive {
+					h.markWindowFocused(key)
+				}
+				first = false
+				prevLifecycle = cur
+			})
+		}
 		if key == "main" {
 			h.buildAppMenu(cx)
 		}

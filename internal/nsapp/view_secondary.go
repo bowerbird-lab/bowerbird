@@ -161,6 +161,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		importModeSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetImportMode(), core.ImportModeCopy))
 		vibrancySig := nsgocore.NewSignal(cx, svc.GetVibrancyEnabled())
 		lightweightSig := nsgocore.NewSignal(cx, svc.GetLightweightModeEnabled())
+		restoreLastWindowsSig := nsgocore.NewSignal(cx, svc.GetRestoreLastWindows())
 		initialNet := svc.GetNetworkSettings()
 		if strings.TrimSpace(initialNet.ProxyMode) == "" {
 			initialNet.ProxyMode = core.ProxyModeSystem
@@ -484,6 +485,15 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Control: appSwitch(cx, host, ws, "settings-lightweight-mode", lightweightSig.Get, func(v bool) {
 										lightweightSig.Set(v)
 										_ = svc.SetLightweightModeEnabled(v)
+									}),
+								},
+								{
+									ID:          "restore-last-windows",
+									Title:       tr.T("settings.restoreWindows.title"),
+									Description: tr.T("settings.restoreWindows.description"),
+									Control: appSwitch(cx, host, ws, "settings-restore-last-windows", restoreLastWindowsSig.Get, func(v bool) {
+										restoreLastWindowsSig.Set(v)
+										_ = svc.SetRestoreLastWindows(v)
 									}),
 								},
 							},
