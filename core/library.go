@@ -197,6 +197,25 @@ func (m *LibraryManager) closeDBOnly() {
 	}
 	m.activeLib = nil
 	m.invalidateCache()
+	m.itemLocksMu.Lock()
+	m.itemLocks = nil
+	m.itemLocksMu.Unlock()
+}
+
+func (m *LibraryManager) ShrinkDBMemory() {
+	if m == nil {
+		return
+	}
+	m.mu.RLock()
+	db := m.db
+	vecDB := m.vecDB
+	m.mu.RUnlock()
+	if db != nil {
+		_, _ = db.Exec("PRAGMA shrink_memory")
+	}
+	if vecDB != nil {
+		_, _ = vecDB.Exec("PRAGMA shrink_memory")
+	}
 }
 
 func (m *LibraryManager) SetHost(h Host) {
@@ -600,6 +619,9 @@ func (m *LibraryManager) CloseLibrary() error {
 	}
 	m.activeLib = nil
 	m.invalidateCache()
+	m.itemLocksMu.Lock()
+	m.itemLocks = nil
+	m.itemLocksMu.Unlock()
 	if m.userData != nil {
 		_ = m.userData.ClearActiveLibraryPath()
 	}

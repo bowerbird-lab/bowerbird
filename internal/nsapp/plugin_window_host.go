@@ -444,15 +444,22 @@ func (h *Host) OpenPluginWindow(pluginID, windowID string, item *core.Item) erro
 			h.mu.Lock()
 			h.keyedWins[winKey] = w
 			h.mu.Unlock()
-			w.OnClosing(h.app, func(*desktop.WindowClosing) {
-				h.mu.Lock()
-				delete(h.keyedWins, winKey)
-				delete(h.winScopes, winKey)
-				if h.pluginWins[pluginID] == sess {
-					delete(h.pluginWins, pluginID)
-				}
-				h.mu.Unlock()
-			})
+			if wsc := w.Scope(); wsc != nil {
+				wsc.Run(func() {
+					wsc.Cleanup(func() {
+						h.mu.Lock()
+						if h.keyedWins[winKey] == w {
+							delete(h.keyedWins, winKey)
+						}
+						delete(h.winScopes, winKey)
+						if h.pluginWins[pluginID] == sess {
+							delete(h.pluginWins, pluginID)
+						}
+						h.mu.Unlock()
+						h.ScheduleMemoryReclaim(false)
+					})
+				})
+			}
 		}
 	})
 	return nil

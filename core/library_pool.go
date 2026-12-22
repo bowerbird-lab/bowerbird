@@ -112,15 +112,21 @@ func (p *LibraryPool) Acquire(libraryPath string) (*LibraryManager, error) {
 }
 
 func (p *LibraryPool) Release(mgr *LibraryManager) {
+	p.release(mgr)
+}
+
+func (p *LibraryPool) release(mgr *LibraryManager) (bool, bool) {
 	if p == nil || mgr == nil {
-		return
+		return false, false
 	}
 	p.mu.Lock()
 	var toClose *LibraryManager
+	found := false
 	for key, entry := range p.entries {
 		if entry.mgr != mgr {
 			continue
 		}
+		found = true
 		entry.refs--
 		if entry.refs <= 0 {
 			delete(p.entries, key)
@@ -131,6 +137,61 @@ func (p *LibraryPool) Release(mgr *LibraryManager) {
 	p.mu.Unlock()
 	if toClose != nil {
 		toClose.closeDBOnly()
+		return true, true
+	}
+	return found, false
+}
+
+func (p *LibraryPool) RefCount(libraryPath string) int {
+	if p == nil || libraryPath == "" {
+		return 0
+	}
+	clean := filepath.Clean(libraryPath)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if entry, ok := p.entries[clean]; ok && entry != nil {
+		return entry.refs
+	}
+	return 0
+}
+
+func (p *LibraryPool) RefCountOf(mgr *LibraryManager) int {
+	if p == nil || mgr == nil {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, entry := range p.entries {
+		if entry != nil && entry.mgr == mgr {
+			return entry.refs
+		}
+	}
+	return 0
+}
+
+func (p *LibraryPool) ActiveCount() int {
+	if p == nil {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.entries)
+}
+
+func (p *LibraryPool) ShrinkMemory() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	mgrs := make([]*LibraryManager, 0, len(p.entries))
+	for _, entry := range p.entries {
+		if entry != nil && entry.mgr != nil {
+			mgrs = append(mgrs, entry.mgr)
+		}
+	}
+	p.mu.Unlock()
+	for _, mgr := range mgrs {
+		mgr.ShrinkDBMemory()
 	}
 }
 

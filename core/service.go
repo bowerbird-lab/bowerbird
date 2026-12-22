@@ -110,7 +110,7 @@ func (s *Service) CreateLibrary(parentDir string, libName string) (*LibraryInfo,
 	if root == nil {
 		return nil, ErrCoreNotInitialized
 	}
-	if s.windowScoped && root.pool != nil {
+	if root.pool != nil && (s.windowScoped || s.acquired || root.pool.RefCountOf(s.mgr) > 1) {
 		tempMgr := root.newChildManager()
 		info, err := tempMgr.CreateLibrary(parentDir, libName)
 		if err != nil {
@@ -146,9 +146,9 @@ func (s *Service) OpenLibrary(libraryPath string) (*LibraryInfo, error) {
 		wasAcquired := s.acquired
 		s.mgr = newMgr
 		s.acquired = true
-		if wasAcquired && oldMgr != nil && oldMgr != newMgr {
+		if wasAcquired && oldMgr != nil {
 			pool.Release(oldMgr)
-		} else if !s.windowScoped && oldMgr != nil && oldMgr != newMgr {
+		} else if !s.windowScoped && oldMgr != nil {
 			pool.Release(oldMgr)
 		}
 		if root.userData != nil {
@@ -209,14 +209,40 @@ func (s *Service) CloseLibrary() error {
 	if s.mgr == nil {
 		return nil
 	}
+	root := s.root()
+	if root != nil && root.pool != nil {
+		oldMgr := s.mgr
+		if released, _ := root.pool.release(oldMgr); released {
+			s.acquired = false
+			if s.windowScoped {
+				s.mgr = nil
+			} else {
+				s.mgr = root
+				if root.userData != nil {
+					_ = root.userData.ClearActiveLibraryPath()
+				}
+			}
+			s.emit(LibraryClosedEvent, "")
+			if !s.windowScoped {
+				_ = s.OpenSetupWindow()
+				if h := s.getHost(); h != nil {
+					h.CloseMainWindow()
+				}
+			}
+			return nil
+		}
+	}
 	err := s.mgr.CloseLibrary()
 	if err != nil {
 		return WrapAppError(ErrCodeCloseLibraryFailed, err)
 	}
+	s.acquired = false
 	s.emit(LibraryClosedEvent, "")
-	_ = s.OpenSetupWindow()
-	if h := s.getHost(); h != nil {
-		h.CloseMainWindow()
+	if !s.windowScoped {
+		_ = s.OpenSetupWindow()
+		if h := s.getHost(); h != nil {
+			h.CloseMainWindow()
+		}
 	}
 	return nil
 }
@@ -312,10 +338,15 @@ func (s *Service) GetItem(id string) (*Item, error) {
 }
 
 func (s *Service) ShrinkDBMemory() {
-	if s == nil || s.mgr == nil || s.mgr.db == nil {
+	if s == nil {
 		return
 	}
-	_, _ = s.mgr.db.Exec("PRAGMA shrink_memory")
+	if root := s.root(); root != nil && root.pool != nil {
+		root.pool.ShrinkMemory()
+	}
+	if s.mgr != nil {
+		s.mgr.ShrinkDBMemory()
+	}
 }
 
 func (s *Service) ImportFiles(sourcePaths []string) ([]Item, error) {

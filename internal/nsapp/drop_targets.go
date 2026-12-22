@@ -437,6 +437,59 @@ func (w *Workspace) RegisterMobileURLImporter() {
 	if w == nil || w.svc == nil {
 		return
 	}
+	if h := w.host; h != nil {
+		w.svc.SetMobileURLImporter(func(rawURL, folderID string) ([]core.Item, error) {
+			dest := ingest.FolderDestination(folderID)
+			recordURL := h.PrefsSnapshot().RecordImportURL
+			var (
+				pipeline *ingest.Pipeline
+				svc      *core.Service
+			)
+			if _, activeWS := h.activeWorkspace(); activeWS != nil && activeWS.svc != nil && !activeWS.isDisposed() {
+				pipeline = activeWS.IngestPipeline()
+				svc = activeWS.svc
+			} else {
+				svc = h.svc
+				var opts []ingest.Option
+				if h.pluginHost != nil {
+					opts = append(opts,
+						ingest.WithURLResolver(h.pluginHost.AsIngestResolver()),
+						ingest.WithPluginHeaders(h.pluginHost.IngestPluginHeaders),
+					)
+				}
+				pipeline = ingest.NewPipeline(opts...)
+			}
+			if svc == nil {
+				return nil, core.ErrCoreNotInitialized
+			}
+			out, err := pipeline.Parse(context.Background(), ingest.Input{
+				URIs: []string{rawURL},
+				Options: ingest.ParseOptions{
+					ExpandDirectories: ingest.BoolPtr(false),
+					RecordSourceURL:   ingest.BoolPtr(recordURL),
+					ResolveURLs:       ingest.BoolPtr(true),
+				},
+				Destination: &dest,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if len(out.Errors) > 0 && !out.HasWork() {
+				if out.Errors[0].Err != nil {
+					return nil, out.Errors[0].Err
+				}
+				return nil, core.ErrCoreNotInitialized
+			}
+			res, err := svc.CommitIngest(context.Background(), out, core.CommitIngestOptions{
+				SuppressEvents: true,
+			})
+			if err != nil && len(res.ImportedItems) == 0 {
+				return nil, err
+			}
+			return res.ImportedItems, nil
+		})
+		return
+	}
 	w.svc.SetMobileURLImporter(func(rawURL, folderID string) ([]core.Item, error) {
 		dest := ingest.FolderDestination(folderID)
 		recordURL := true

@@ -3,6 +3,7 @@ package nsapp
 import (
 	"fmt"
 	"log"
+	"math"
 	"mime"
 	"net/url"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,6 +83,12 @@ type Host struct {
 	pluginSVGCache          map[string]*nsgocore.SVG
 	pendingSettingsCategory string
 	pendingSettingsPluginID string
+
+	reclaimMu         sync.Mutex
+	reclaimTimer      *time.Timer
+	reclaimTrimImages bool
+	reclaimInFlight   bool
+	reclaimPending    bool
 }
 
 func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, assets HostAssets) *Host {
@@ -405,6 +413,11 @@ func (h *Host) Start() {
 	if h.app == nil {
 		return
 	}
+	h.syncMemoryLimit(h.PrefsSnapshot())
+	h.app.OnMemoryPressure(func(_ nsgocore.MemoryPressure) {
+		h.shrinkAllDBMemory()
+		h.clearWorkspaceEphemeralCaches()
+	})
 	if isMobileRuntime() {
 		h.Subscribe(func(name string, _ any) {
 			if name == core.LanguageChangedEvent && h.langVer != nil {
@@ -424,6 +437,7 @@ func (h *Host) Start() {
 	desktop.OnReopen(h.app, func() { h.FocusMainWindow() })
 	desktop.OnQuitRequest(h.app, func(*desktop.QuitRequest) {
 		h.quitting.Store(true)
+		h.cancelPendingMemoryReclaim()
 		h.flushPrefsSave()
 	})
 	desktop.OnOpenLinks(h.app, func(links []string) {
@@ -567,6 +581,9 @@ func (h *Host) UpdatePrefs(fn func(*Prefs)) {
 		}
 		if h.themeVer != nil && themePrefsChanged(prev, cur) {
 			h.themeVer.Set(h.themeVer.Get() + 1)
+		}
+		if prev.PerfMemoryReclaim != cur.PerfMemoryReclaim || prev.PerfMemoryLimitMB != cur.PerfMemoryLimitMB {
+			h.syncMemoryLimit(cur)
 		}
 	}
 	if h.app != nil && !h.onEngineGoroutine() {
@@ -802,12 +819,19 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 			h.mu.Lock()
 			h.keyedWins[spec.Name] = w
 			h.mu.Unlock()
-			w.OnClosing(h.app, func(*desktop.WindowClosing) {
-				h.mu.Lock()
-				delete(h.keyedWins, spec.Name)
-				delete(h.winScopes, spec.Name)
-				h.mu.Unlock()
-			})
+			if wsc := w.Scope(); wsc != nil {
+				wsc.Run(func() {
+					wsc.Cleanup(func() {
+						h.mu.Lock()
+						if h.keyedWins[spec.Name] == w {
+							delete(h.keyedWins, spec.Name)
+						}
+						delete(h.winScopes, spec.Name)
+						h.mu.Unlock()
+						h.ScheduleMemoryReclaim(false)
+					})
+				})
+			}
 		}
 	})
 	return openErr
@@ -888,22 +912,39 @@ func (h *Host) OpenMainWindow() {
 			h.mainWin = win
 			h.keyedWins["main"] = win
 			h.mu.Unlock()
-			win.OnClosing(h.app, func(c *desktop.WindowClosing) {
-				if h.quitting.Load() {
-					return
-				}
-				if runtime.GOOS == "darwin" {
-					c.Cancel()
-					win.Hide()
-					h.scheduleLightweightIdleIfEnabled()
-				} else {
-					h.mu.Lock()
-					h.mainWin = nil
-					delete(h.keyedWins, "main")
-					delete(h.winScopes, "main")
-					h.mu.Unlock()
-				}
-			})
+			if wsc := win.Scope(); wsc != nil {
+				wsc.Run(func() {
+					win.OnClosing(wsc, func(c *desktop.WindowClosing) {
+						if h.quitting.Load() {
+							return
+						}
+						if runtime.GOOS == "darwin" {
+							c.Cancel()
+							win.Hide()
+							h.scheduleLightweightIdleIfEnabled()
+						}
+					})
+					wsc.Cleanup(func() {
+						h.mu.Lock()
+						if h.mainWin == win {
+							h.mainWin = nil
+						}
+						if h.keyedWins["main"] == win {
+							delete(h.keyedWins, "main")
+						}
+						delete(h.winScopes, "main")
+						if h.mainWS == ws {
+							h.mainWS = nil
+							if h.workspaces["main"] == ws {
+								delete(h.workspaces, "main")
+							}
+						}
+						h.mu.Unlock()
+						ws.Dispose()
+						h.ScheduleMemoryReclaim(true)
+					})
+				})
+			}
 		}
 	})
 }
@@ -940,12 +981,12 @@ func (h *Host) CloseMainWindow() {
 		return
 	}
 	h.RunOnMain(func() {
-		h.mu.RLock()
+		h.mu.Lock()
 		w := h.mainWin
 		h.mainWin = nil
 		delete(h.keyedWins, "main")
 		delete(h.winScopes, "main")
-		h.mu.RUnlock()
+		h.mu.Unlock()
 		if w != nil && !w.Closed() {
 			w.Close()
 		}
@@ -961,6 +1002,18 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 	var targetSvc *core.Service
 	if h.mgr != nil {
 		targetSvc = core.NewWindowService(h.mgr, h)
+		if libraryPath == "" {
+			if _, activeWS := h.activeWorkspace(); activeWS != nil && activeWS.svc != nil {
+				if active, err := activeWS.svc.GetActiveLibrary(); err == nil && active != nil {
+					libraryPath = active.Path
+				}
+			}
+			if libraryPath == "" && h.svc != nil {
+				if active, err := h.svc.GetActiveLibrary(); err == nil && active != nil {
+					libraryPath = active.Path
+				}
+			}
+		}
 		if libraryPath != "" {
 			_, _ = targetSvc.OpenLibrary(libraryPath)
 		}
@@ -987,22 +1040,38 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 				MinHeight: 600,
 			},
 		}, h.wrapWindow(winKey, MainView(h, ws)))
-		if win != nil {
-			h.mu.Lock()
-			h.keyedWins[winKey] = win
-			h.mu.Unlock()
-			win.OnClosing(h.app, func(*desktop.WindowClosing) {
+		var releaseOnce sync.Once
+		release := func() {
+			releaseOnce.Do(func() {
 				h.mu.Lock()
-				delete(h.keyedWins, winKey)
+				if h.keyedWins[winKey] == win {
+					delete(h.keyedWins, winKey)
+				}
 				delete(h.winScopes, winKey)
-				delete(h.workspaces, winKey)
+				if h.workspaces[winKey] == ws {
+					delete(h.workspaces, winKey)
+				}
 				if h.activeWSKey == winKey {
 					h.activeWSKey = "main"
 				}
 				h.mu.Unlock()
+				ws.Dispose()
 				if targetSvc != nil && targetSvc != h.svc {
 					targetSvc.ReleaseWindow()
 				}
+				h.ScheduleMemoryReclaim(true)
+			})
+		}
+		if win == nil {
+			release()
+			return
+		}
+		h.mu.Lock()
+		h.keyedWins[winKey] = win
+		h.mu.Unlock()
+		if wsc := win.Scope(); wsc != nil {
+			wsc.Run(func() {
+				wsc.Cleanup(release)
 			})
 		}
 	})
@@ -1056,6 +1125,7 @@ func (h *Host) ShowAbout() {
 
 func (h *Host) Quit() {
 	h.quitting.Store(true)
+	h.cancelPendingMemoryReclaim()
 	h.flushPrefsSave()
 	if h.app != nil {
 		h.RunOnMain(func() {
@@ -1188,10 +1258,164 @@ func (h *Host) EnterLightweightMode() {
 				w.Close()
 			}
 		}
-		if h.svc != nil {
-			h.svc.ShrinkDBMemory()
-		}
+		h.shrinkAllDBMemory()
+		h.ScheduleMemoryReclaim(true)
 	})
+}
+
+const windowCloseReclaimDelay = 200 * time.Millisecond
+
+func (h *Host) syncMemoryLimit(p Prefs) {
+	if h == nil || h.app == nil || h.syncLoad {
+		return
+	}
+	if p.PerfMemoryReclaim && p.PerfMemoryLimitMB > 0 {
+		debug.SetMemoryLimit(int64(p.PerfMemoryLimitMB) << 20)
+		return
+	}
+	debug.SetMemoryLimit(math.MaxInt64)
+}
+
+func (h *Host) cancelPendingMemoryReclaim() {
+	if h == nil {
+		return
+	}
+	h.reclaimMu.Lock()
+	if h.reclaimTimer != nil {
+		h.reclaimTimer.Stop()
+		h.reclaimTimer = nil
+	}
+	h.reclaimPending = false
+	h.reclaimTrimImages = false
+	h.reclaimMu.Unlock()
+}
+
+func (h *Host) shrinkAllDBMemory() {
+	if h == nil {
+		return
+	}
+	if h.mgr != nil {
+		if pool := h.mgr.Pool(); pool != nil {
+			pool.ShrinkMemory()
+		}
+		h.mgr.ShrinkDBMemory()
+	}
+	if h.svc != nil {
+		h.svc.ShrinkDBMemory()
+	}
+}
+
+func (h *Host) clearWorkspaceEphemeralCaches() {
+	if h == nil {
+		return
+	}
+	h.mu.RLock()
+	wss := make([]*Workspace, 0, len(h.workspaces))
+	for _, ws := range h.workspaces {
+		if ws != nil {
+			wss = append(wss, ws)
+		}
+	}
+	h.mu.RUnlock()
+	for _, ws := range wss {
+		ws.ClearEphemeralCaches()
+	}
+}
+
+func (h *Host) trimImageCaches() {
+	if h == nil || h.quitting.Load() {
+		return
+	}
+	sc := h.pickScope()
+	if sc == nil || sc.Disposed() {
+		sc = h.app
+	}
+	if sc == nil || sc.Disposed() {
+		return
+	}
+	mb := h.PrefsSnapshot().PerfThumbCacheMB
+	if mb <= 0 {
+		mb = 128
+	}
+	sc.Run(func() {
+		sc.SetImageCacheLimit(0)
+		sc.SetImageCacheLimit(int64(mb) << 20)
+	})
+}
+
+func (h *Host) ScheduleMemoryReclaim(trimImageCache bool) {
+	if h == nil || h.quitting.Load() {
+		return
+	}
+	if h.syncLoad {
+		if trimImageCache {
+			h.trimImageCaches()
+		}
+		h.shrinkAllDBMemory()
+		runtime.GC()
+		debug.FreeOSMemory()
+		return
+	}
+	h.reclaimMu.Lock()
+	if trimImageCache {
+		h.reclaimTrimImages = true
+	}
+	if h.reclaimTimer != nil {
+		h.reclaimTimer.Stop()
+	}
+	h.reclaimTimer = time.AfterFunc(windowCloseReclaimDelay, h.runScheduledMemoryReclaim)
+	h.reclaimMu.Unlock()
+}
+
+func (h *Host) runScheduledMemoryReclaim() {
+	if h == nil || h.quitting.Load() {
+		return
+	}
+	h.reclaimMu.Lock()
+	h.reclaimTimer = nil
+	if h.reclaimInFlight {
+		h.reclaimPending = true
+		h.reclaimMu.Unlock()
+		return
+	}
+	h.reclaimInFlight = true
+	trimImages := h.reclaimTrimImages
+	h.reclaimTrimImages = false
+	h.reclaimPending = false
+	h.reclaimMu.Unlock()
+
+	for {
+		if h.quitting.Load() {
+			break
+		}
+		if trimImages && h.app != nil {
+			h.Post(h.trimImageCaches)
+			time.Sleep(50 * time.Millisecond)
+		}
+		if h.quitting.Load() {
+			break
+		}
+		h.shrinkAllDBMemory()
+		runtime.GC()
+		debug.FreeOSMemory()
+
+		h.reclaimMu.Lock()
+		if !h.reclaimPending || h.quitting.Load() {
+			h.reclaimInFlight = false
+			h.reclaimPending = false
+			h.reclaimMu.Unlock()
+			return
+		}
+		trimImages = h.reclaimTrimImages
+		h.reclaimTrimImages = false
+		h.reclaimPending = false
+		h.reclaimMu.Unlock()
+	}
+
+	h.reclaimMu.Lock()
+	h.reclaimInFlight = false
+	h.reclaimPending = false
+	h.reclaimMu.Unlock()
 }
 
 func (h *Host) CancelLightweightIdle() {
@@ -1222,6 +1446,13 @@ func (h *Host) wrapWindow(key string, fn func(*nsgocore.Scope) nsgocore.Node) fu
 		h.mu.Lock()
 		h.winScopes[key] = cx
 		h.mu.Unlock()
+		cx.Cleanup(func() {
+			h.mu.Lock()
+			if h.winScopes[key] == cx {
+				delete(h.winScopes, key)
+			}
+			h.mu.Unlock()
+		})
 		h.ApplyThemeToScope(cx)
 		cx.Effect(func() { h.ApplyThemeToScope(cx) })
 		if key == "main" {

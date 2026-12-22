@@ -46,6 +46,11 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			pagesCloseTimer = nil
 		}
 	}
+	var prevPlan planState
+	var hasPrevPlan bool
+	var prefetchedFirstID string
+	prefetchedPaths := make(map[string]struct{}, 256)
+	var marqueeBase []string
 	cx.Cleanup(func() {
 		disposed = true
 		cancelCrossZoom()
@@ -58,6 +63,12 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			scrollCoalesceTimer.Stop()
 			scrollCoalesceTimer = nil
 		}
+		prevPlan = planState{}
+		hasPrevPlan = false
+		prefetchedFirstID = ""
+		clear(prefetchedPaths)
+		prefetchedPaths = nil
+		marqueeBase = nil
 		if spec.FlushRowHeight != nil {
 			spec.FlushRowHeight()
 		}
@@ -230,8 +241,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	var containerH float64
 	var lastScrollAt time.Time
 	var lastScrollY float64
-	var prefetchedFirstID string
-	prefetchedPaths := make(map[string]struct{}, 256)
 
 	var pinchActive bool
 	var pinchBaseRowH float64
@@ -243,7 +252,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	var marqueeCurX float64
 	var marqueeCurY float64
 	var marqueeAdditive bool
-	var marqueeBase []string
 
 	currentViewportH := func() float64 {
 		if containerH-headerH > 120 {
@@ -297,8 +305,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		syncBandNow(y)
 	}
 
-	var prevPlan planState
-	var hasPrevPlan bool
 	cx.Effect(func() {
 		cur := planMemo.Get()
 		cx.Untrack(func() {
@@ -474,6 +480,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	}
 
 	cx.Effect(func() {
+		if disposed {
+			return
+		}
 		ps := planMemo.Get()
 		if ps.itemCount == 0 || len(ps.plan.Slots) == 0 {
 			return

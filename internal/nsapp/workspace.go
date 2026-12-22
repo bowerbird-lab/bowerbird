@@ -391,7 +391,15 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	if w.host != nil {
 		unsub := w.host.Subscribe(func(name string, payload any) {
 			switch name {
-			case core.LibraryOpenedEvent, core.LibraryClosedEvent:
+			case core.LibraryOpenedEvent:
+				if w.shouldRefreshForLibraryOpened() {
+					w.RefreshAll()
+				} else if w.svc != nil && w.recentLibs != nil && !w.isDisposed() {
+					recent := w.svc.GetRecentLibraryRefs()
+					w.recentLibs.Set(recent)
+					w.syncLibraryOrder(recent, w.library.Get())
+				}
+			case core.LibraryClosedEvent:
 				w.RefreshAll()
 			case "library-updated", "items-updated", "folders-updated", "tags-updated":
 				w.ScheduleRefreshAll()
@@ -403,23 +411,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	}
 
 	cx.Cleanup(func() {
-		if w.rowHeightSaveTimer != nil {
-			w.rowHeightSaveTimer.Stop()
-			w.rowHeightSaveTimer = nil
-		}
-		w.refreshMu.Lock()
-		w.refreshDisposed = true
-		if w.refreshTimer != nil {
-			w.refreshTimer.Stop()
-			w.refreshTimer = nil
-		}
-		w.refreshMu.Unlock()
-		if w.loadCancel != nil {
-			w.loadCancel()
-		}
-		if w.thumbQueue != nil {
-			w.thumbQueue.Reset()
-		}
+		w.Dispose()
 	})
 
 	w.history.Record(applogic.HistoryEntry{
@@ -429,6 +421,147 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.RegisterMobileURLImporter()
 	w.restoreActiveRemotePeer()
 	w.RefreshAll()
+}
+
+func (w *Workspace) isDisposed() bool {
+	if w == nil {
+		return true
+	}
+	w.refreshMu.Lock()
+	disposed := w.refreshDisposed
+	w.refreshMu.Unlock()
+	return disposed
+}
+
+func (w *Workspace) shouldRefreshForLibraryOpened() bool {
+	if w == nil || w.svc == nil || w.isDisposed() {
+		return false
+	}
+	cur := w.library.Get()
+	if cur == nil {
+		return true
+	}
+	active, err := w.svc.GetActiveLibrary()
+	if err != nil || active == nil {
+		return true
+	}
+	return cur.ID != active.ID || cur.Path != active.Path || cur.Name != active.Name || cur.Icon != active.Icon
+}
+
+func (w *Workspace) ClearEphemeralCaches() {
+	if w == nil {
+		return
+	}
+	w.thumbPathMu.Lock()
+	w.thumbPathCache = nil
+	w.thumbPathMu.Unlock()
+	w.itemIndexMu.Lock()
+	w.itemIndexByID = nil
+	w.itemIndexMu.Unlock()
+	w.mu.Lock()
+	w.dragPreviewCache = nil
+	w.mu.Unlock()
+}
+
+func (w *Workspace) Dispose() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	if w.rowHeightSaveTimer != nil {
+		w.rowHeightSaveTimer.Stop()
+		w.rowHeightSaveTimer = nil
+	}
+	if w.aiSearchTimer != nil {
+		w.aiSearchTimer.Stop()
+		w.aiSearchTimer = nil
+	}
+	w.dragPreviewCache = nil
+	w.previewCtrl = nil
+	w.draggingItemIDs = nil
+	w.extensions = nil
+	w.overlays = nil
+	w.ingestMW = nil
+	w.bound = false
+	w.scope = nil
+	w.mu.Unlock()
+
+	w.refreshMu.Lock()
+	w.refreshDisposed = true
+	if w.refreshTimer != nil {
+		w.refreshTimer.Stop()
+		w.refreshTimer = nil
+	}
+	w.refreshInFlight = false
+	w.refreshDirty = false
+	w.refreshForceNow = false
+	w.refreshMu.Unlock()
+
+	if w.loadCancel != nil {
+		w.loadCancel()
+		w.loadCancel = nil
+	}
+	w.loadSeq++
+	if w.thumbQueue != nil {
+		w.thumbQueue.Reset()
+	}
+	if w.pageCache != nil {
+		w.pageCache.Reset(false)
+	}
+	if w.history != nil {
+		w.history.Clear()
+	}
+	w.folderIdx = applogic.NewFolderIndex(nil)
+	w.selectedLookup = nil
+	w.variantGroupID = ""
+	w.variantGroupSort = nil
+	w.pagesOverlayCoverID = ""
+
+	w.thumbPathMu.Lock()
+	w.thumbPathCache = nil
+	w.thumbPathMu.Unlock()
+	w.itemIndexMu.Lock()
+	w.itemIndexByID = nil
+	w.itemIndexMu.Unlock()
+
+	if w.host == nil || w.host.onEngineGoroutine() {
+		if w.items != nil {
+			w.items.Set(nil)
+		}
+		if w.folders != nil {
+			w.folders.Set(nil)
+		}
+		if w.folderPreviews != nil {
+			w.folderPreviews.Set(nil)
+		}
+		if w.tags != nil {
+			w.tags.Set(nil)
+		}
+		if w.recentLibs != nil {
+			w.recentLibs.Set(nil)
+		}
+		if w.selectedIDs != nil {
+			w.selectedIDs.Set(nil)
+		}
+		if w.activeItem != nil {
+			w.activeItem.Set(nil)
+		}
+		if w.variantPrimary != nil {
+			w.variantPrimary.Set(nil)
+		}
+		if w.variantItems != nil {
+			w.variantItems.Set(nil)
+		}
+		if w.aiRefItem != nil {
+			w.aiRefItem.Set(nil)
+		}
+		if w.aiScores != nil {
+			w.aiScores.Set(nil)
+		}
+		if w.library != nil {
+			w.library.Set(nil)
+		}
+	}
 }
 
 func (w *Workspace) postUI(fn func()) {
@@ -891,7 +1024,12 @@ func (w *Workspace) RefreshTags() {
 	go func() {
 		tags, err := w.svc.GetTags()
 		if err == nil {
-			w.postUI(func() { w.tags.Set(tags) })
+			w.postUI(func() {
+				if w.isDisposed() {
+					return
+				}
+				w.tags.Set(tags)
+			})
 		}
 	}()
 }
@@ -1165,7 +1303,7 @@ func (w *Workspace) RefreshWorkspace() {
 			aiRes, aiErr := w.svc.AISearchWorkspace(aiReq)
 			st := w.svc.GetAISearchStatus()
 			apply := func() {
-				if seq != w.loadSeq {
+				if w.isDisposed() || seq != w.loadSeq {
 					return
 				}
 				w.aiStatus.Set(st)
@@ -1191,7 +1329,7 @@ func (w *Workspace) RefreshWorkspace() {
 		}
 		items, total, totalSize, active, fetchErr := applogic.FetchWorkspace(w.svc, req)
 		apply := func() {
-			if seq != w.loadSeq {
+			if w.isDisposed() || seq != w.loadSeq {
 				return
 			}
 			if w.aiScores != nil {
@@ -1359,7 +1497,7 @@ func (w *Workspace) requestItemPage(page int, items []core.Item) {
 	run := func() {
 		cards, err := w.svc.GetWorkspaceCards(ids)
 		apply := func() {
-			stillCurrent := seq == w.loadSeq
+			stillCurrent := !w.isDisposed() && seq == w.loadSeq
 			w.pageCache.CompletePending(page, stillCurrent)
 			if !stillCurrent || err != nil {
 				return
@@ -1384,7 +1522,7 @@ func (w *Workspace) requestItemPage(page int, items []core.Item) {
 }
 
 func (w *Workspace) applyThumbnailUpdate(updated *core.Item) {
-	if updated == nil {
+	if updated == nil || w.isDisposed() {
 		return
 	}
 	if updated.ItemPath != "" {
@@ -2391,6 +2529,9 @@ func (w *Workspace) SwitchLibrary(path string) {
 	w.clearLibraryState()
 	w.CloseMobileSidebar()
 	w.RefreshAll()
+	if w.host != nil {
+		w.host.ScheduleMemoryReclaim(true)
+	}
 }
 
 func (w *Workspace) IsSidebarOpen() bool {

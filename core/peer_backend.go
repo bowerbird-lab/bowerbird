@@ -217,8 +217,16 @@ func (b *peerBackend) SwitchLibrary(id, path string) error {
 	}
 	if b.manager != nil && b.manager.GetActiveLibraryPath() == targetPath {
 		b.mobileLibMu.Lock()
+		oldMgr := b.mobileMgr
 		b.mobileMgr = nil
 		b.mobileLibMu.Unlock()
+		if oldMgr != nil {
+			if pool := b.manager.Pool(); pool != nil {
+				pool.Release(oldMgr)
+			} else {
+				oldMgr.closeDBOnly()
+			}
+		}
 		return nil
 	}
 	var targetMgr *LibraryManager
@@ -241,8 +249,16 @@ func (b *peerBackend) SwitchLibrary(id, path string) error {
 		return ErrCoreNotInitialized
 	}
 	b.mobileLibMu.Lock()
+	oldMgr := b.mobileMgr
 	b.mobileMgr = targetMgr
 	b.mobileLibMu.Unlock()
+	if oldMgr != nil {
+		if b.manager != nil && b.manager.Pool() != nil {
+			b.manager.Pool().Release(oldMgr)
+		} else {
+			oldMgr.closeDBOnly()
+		}
+	}
 	return nil
 }
 
