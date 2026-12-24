@@ -376,6 +376,9 @@ func renderGestureLayer(
 					return
 				}
 
+				if marqueePending || marqueeActive {
+					return
+				}
 				hit := st.scene.HitTestScreen(float64(ev.Position.X), float64(ev.Position.Y), st.cam)
 				if hit != nil {
 					if mode == ModeFreeform {

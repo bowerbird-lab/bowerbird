@@ -397,6 +397,14 @@ func activeSubfolders(host *Host, ws *Workspace) ([]core.Folder, *i18n.Bundle, m
 	return children, host.Translator(), ws.folderPreviews.Get(), true
 }
 
+func activateFolderCard(ws *Workspace, id string, ev nsgocore.PressEvent) {
+	if ev.Clicks >= 2 || ev.Keyboard || (ws.host != nil && ws.host.IsMobile()) {
+		ws.Navigate(NavFolder, id)
+		return
+	}
+	ws.SelectFolder(id)
+}
+
 func subfolderItemCount(c core.Folder, pv core.FolderPreview) int {
 	if pv.Total > 0 {
 		return pv.Total
@@ -415,7 +423,10 @@ func subfolderCardBox(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, c core
 		Label:     c.Name,
 		Hoverable: true,
 		Drop:      &cardDrop,
-		OnPress:   func(nsgocore.PressEvent) { ws.Navigate(NavFolder, c.ID) },
+		Highlighted: func() bool {
+			return cardDrop.Highlighted() || ws.IsFolderSelected(c.ID)
+		},
+		OnPress: func(ev nsgocore.PressEvent) { activateFolderCard(ws, c.ID, ev) },
 		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 			ws.PopupMenu(folderContextMenu(ws, tr, c), ev.PagePosition)
 		},
@@ -1002,7 +1013,7 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 		StyleFunc: func() nsgocore.Style {
 			bg := nsgocore.Transparent
 			border := nsgocore.Transparent
-			if cardDrop.Highlighted() {
+			if cardDrop.Highlighted() || ws.IsFolderSelected(c.ID) {
 				bg = colors.Accent().Faded(0.14)
 				border = colors.Accent()
 			} else if hovered.Get() {
@@ -1022,7 +1033,7 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 		},
 		OnMouseEnter:    func(nsgocore.MouseEvent) { hovered.Set(true) },
 		OnMouseLeave:    func(nsgocore.MouseEvent) { hovered.Set(false) },
-		OnPress:         func(nsgocore.PressEvent) { ws.Navigate(NavFolder, c.ID) },
+		OnPress:         func(ev nsgocore.PressEvent) { activateFolderCard(ws, c.ID, ev) },
 		OnFileDragEnter: cardDrop.OnFileDragEnter,
 		OnFileDragLeave: cardDrop.OnFileDragLeave,
 		OnFileDrop:      cardDrop.OnFileDrop,

@@ -72,6 +72,13 @@ func TestWorkspace_DropIntoOpenFolderAndSubfolders(t *testing.T) {
 
 	app.DropFiles("id:subfolder-card-"+subFolder.ID, pInSubCard)
 	app.Press("id:subfolder-card-" + subFolder.ID)
+	if got := ws.selectedFolderID.Get(); got != subFolder.ID {
+		t.Fatalf("single click selectedFolderID = %q, want %q", got, subFolder.ID)
+	}
+	if got := ws.folderID.Get(); got == subFolder.ID {
+		t.Fatalf("single click must not open folder")
+	}
+	app.DoublePress("id:subfolder-card-" + subFolder.ID)
 	subItems := ws.items.Get()
 	if len(subItems) != 1 || subItems[0].Name != "in-subcard" {
 		t.Fatalf("subfolder card drop items = %+v, want [in-subcard]", subItems)

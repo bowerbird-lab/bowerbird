@@ -1172,7 +1172,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 							CornerRadius: 3,
 							BorderWidth:  1,
 							BorderColor:  colors.Accent().Faded(0.85),
-							Background:   colors.Accent().Faded(0.18),
+							Background:   colors.Accent().Faded(0.10),
 						}
 					},
 				}

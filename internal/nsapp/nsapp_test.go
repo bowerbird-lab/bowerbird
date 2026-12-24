@@ -1865,7 +1865,7 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 		t.Fatalf("expected folder card width to update after resize (remained %v)", wBeforeResize)
 	}
 
-	mainApp.Press("id:subfolder-card-" + childRich.ID)
+	mainApp.DoublePress("id:subfolder-card-" + childRich.ID)
 	if got := ws.folderID.Get(); got != childRich.ID {
 		t.Fatalf("after clicking canvas folder card, folderID = %q, want %q", got, childRich.ID)
 	}

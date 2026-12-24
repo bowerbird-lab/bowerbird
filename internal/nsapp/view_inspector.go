@@ -237,6 +237,12 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 				langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 					sel := ws.selectedIDs.Get()
 					if len(sel) == 0 {
+						if fid := ws.selectedFolderID.Get(); fid != "" {
+							_ = ws.folders.Get()
+							if folder, ok := ws.FolderIndex().ByID[fid]; ok {
+								return renderInspectorFolder(cx, ws, tr, folder)
+							}
+						}
 						return renderInspectorEmpty(cx, host, ws, tr)
 					}
 					if len(sel) > 1 {
@@ -837,6 +843,73 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			}),
 			appui.HairlineDivider(cx, nsgocore.Edges{}),
 			pathRow,
+		},
+	}
+}
+
+func renderInspectorFolder(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, folder core.Folder) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	idx := ws.FolderIndex()
+	count := subfolderItemCount(folder, ws.folderPreviews.Get()[folder.ID])
+	path := idx.PathOf(folder.ID)
+	if path == "" {
+		path = folder.Name
+	}
+	return nsgocore.View{
+		TestID: "inspector-folder-info",
+		Style:  nsgocore.Style{Gap: 10},
+		Children: []nsgocore.Node{
+			nsgocore.View{
+				Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 10},
+				Children: []nsgocore.Node{
+					nsgocore.View{
+						Style: nsgocore.Style{
+							Width:          nsgocore.Pt(40),
+							Height:         nsgocore.Pt(40),
+							CornerRadius:   10,
+							AlignItems:     nsgocore.AlignCenter,
+							JustifyContent: nsgocore.JustifyCenter,
+							FlexShrink:     nsgocore.NoShrink,
+						},
+						StyleFunc: ui.Filled(colors.Inset),
+						Children:  []nsgocore.Node{ui.Icon(icons.Folder, 20, colors.Accent)},
+					},
+					nsgocore.Text{
+						Content:   folder.Name,
+						MaxLines:  2,
+						Style:     nsgocore.Style{FontSize: 15, FontWeight: ui.Semibold, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+						StyleFunc: ui.Colored(colors.Text),
+					},
+				},
+			},
+			appui.HairlineDivider(cx, nsgocore.Edges{}),
+			libraryMetaRow(cx, tr.T("inspector.folderItems"), fmt.Sprintf("%d", count)),
+			libraryMetaRow(cx, tr.T("inspector.folderSubfolders"), fmt.Sprintf("%d", len(idx.Children[folder.ID]))),
+			libraryMetaRow(cx, tr.T("inspector.createdAt"), formatUnixDate(folder.CreatedAt)),
+			inspectorKVRow(cx, tr.T("inspector.folderPath"), nsgocore.Text{
+				Content:   path,
+				MaxLines:  2,
+				Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, TextAlign: nsgocore.TextAlignEnd, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
+				StyleFunc: ui.Colored(colors.Text),
+			}),
+			inspectorKVRow(cx, "ID", nsgocore.View{
+				Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4, MinWidth: nsgocore.Pt(0), FlexShrink: nsgocore.Shrink(1)},
+				Children: []nsgocore.Node{
+					nsgocore.Text{
+						Content:   folder.ID,
+						MaxLines:  1,
+						Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono, FlexShrink: nsgocore.Shrink(1)},
+						StyleFunc: ui.Colored(colors.Muted),
+					},
+					appui.GhostIconButton("inspector-folder-copy-id", icons.Copy, tr.T("inspector.copyId"), 20, func() {
+						_ = ws.svc.WriteClipboardText(folder.ID)
+						ws.Toast(ui.ToastInfo, tr.T("inspector.idCopied"))
+					}),
+				},
+			}),
+			appui.FullWidthButton(ui.ButtonOutline, "inspector-folder-open", tr.T("inspector.folderOpen"), icons.FolderOpen, func() {
+				ws.Navigate(NavFolder, folder.ID)
+			}),
 		},
 	}
 }

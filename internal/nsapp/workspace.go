@@ -156,6 +156,7 @@ type Workspace struct {
 	thumbPathCache map[string]string
 
 	selectedIDs      *nsgocore.Signal[[]string]
+	selectedFolderID *nsgocore.Signal[string]
 	selectedLookup   map[string]bool
 	selectedAnchor   *nsgocore.Signal[int]
 	activeItem       *nsgocore.Signal[*core.Item]
@@ -367,6 +368,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.historyVer = nsgocore.NewSignal(cx, 0)
 
 	w.selectedIDs = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
+	w.selectedFolderID = nsgocore.NewSignal(cx, "")
 	w.selectedAnchor = nsgocore.NewSignal(cx, -1)
 	w.activeItem = nsgocore.NewSignal[*core.Item](cx, nil)
 	w.variantPrimary = nsgocore.NewSignal[*core.Item](cx, nil)
@@ -691,6 +693,7 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	}
 	w.nav.Set(nav)
 	w.folderID.Set(folderID)
+	w.selectedFolderID.Set("")
 	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
 	w.activeItem.Set(nil)
@@ -1958,6 +1961,9 @@ func (w *Workspace) setSelectedIDs(ids []string) {
 		}
 		return
 	}
+	if w.selectedFolderID != nil {
+		w.selectedFolderID.Set("")
+	}
 	lookup := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		lookup[id] = true
@@ -2058,7 +2064,19 @@ func (w *Workspace) SelectAll() {
 	}
 }
 
+func (w *Workspace) SelectFolder(id string) {
+	w.ClearSelection()
+	w.selectedFolderID.Set(id)
+}
+
+func (w *Workspace) IsFolderSelected(id string) bool {
+	return id != "" && w.selectedFolderID != nil && w.selectedFolderID.Get() == id
+}
+
 func (w *Workspace) ClearSelection() {
+	if w.selectedFolderID != nil {
+		w.selectedFolderID.Set("")
+	}
 	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
 	w.activeItem.Set(nil)

@@ -218,10 +218,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		if (d > aa) {
 			discard;
 		}
-		let edge = 1.0 - smoothstep(-1.0 - aa, -1.0 + aa, d);
+		let edge = smoothstep(-1.5 - aa, -1.5 + aa, d);
 		let borderMask = (1.0 - smoothstep(-aa, aa, d)) * edge;
 		let fillMask = 1.0 - smoothstep(-aa, aa, d);
-		let fillA = fillMask * 0.16 * alpha;
+		let fillA = fillMask * 0.10 * alpha;
 		let borderA = borderMask * 0.85 * alpha;
 		let outA = clamp(max(fillA, borderA), 0.0, 1.0);
 		if (outA <= 0.002) {
