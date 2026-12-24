@@ -170,7 +170,7 @@ func renderGestureLayer(
 	}
 
 	motionOn := func() bool {
-		return spec.EnableTransitions == nil || spec.EnableTransitions()
+		return animationsEnabled(cx, spec)
 	}
 
 	touchEnabled := func() bool {
@@ -283,7 +283,7 @@ func renderGestureLayer(
 			}
 			if modeMemo.Get() == ModeFreeform && ev.Clicks >= 2 {
 				if minX, minY, maxX, maxY, ok := st.scene.WorldBounds(); ok {
-					st.cam.FitWorldBounds(minX, minY, maxX, maxY, 60, true)
+					st.cam.FitWorldBounds(minX, minY, maxX, maxY, 60, motionOn())
 				}
 			}
 			st.markDirty()

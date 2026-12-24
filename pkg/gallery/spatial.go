@@ -8,20 +8,25 @@ type worldRect struct {
 	x, y, w, h float32
 }
 
-type cellKey struct {
-	cx, cy int32
+func packCellKey(cx, cy int32) uint64 {
+	return (uint64(uint32(cx)) << 32) | uint64(uint32(cy))
 }
 
 type spatialGrid struct {
 	rects      []worldRect
-	cells      map[cellKey][]int
+	cells      map[uint64][]int
 	queryMarks []uint32
 	queryGen   uint32
+	hasBounds  bool
+	minCX      int32
+	minCY      int32
+	maxCX      int32
+	maxCY      int32
 }
 
 func newSpatialGrid() spatialGrid {
 	return spatialGrid{
-		cells: make(map[cellKey][]int, 64),
+		cells: make(map[uint64][]int, 64),
 	}
 }
 
@@ -36,7 +41,27 @@ func cellRange(r worldRect) (x0, y0, x1, y1 int32) {
 
 func (g *spatialGrid) ensureInit() {
 	if g.cells == nil {
-		g.cells = make(map[cellKey][]int, 64)
+		g.cells = make(map[uint64][]int, 64)
+	}
+}
+
+func (g *spatialGrid) expandBounds(x0, y0, x1, y1 int32) {
+	if !g.hasBounds {
+		g.hasBounds = true
+		g.minCX, g.minCY, g.maxCX, g.maxCY = x0, y0, x1, y1
+		return
+	}
+	if x0 < g.minCX {
+		g.minCX = x0
+	}
+	if y0 < g.minCY {
+		g.minCY = y0
+	}
+	if x1 > g.maxCX {
+		g.maxCX = x1
+	}
+	if y1 > g.maxCY {
+		g.maxCY = y1
 	}
 }
 
@@ -62,11 +87,13 @@ func (g *spatialGrid) Rebuild(rects []worldRect) {
 	} else {
 		g.queryMarks = g.queryMarks[:len(rects)]
 	}
+	g.hasBounds = false
 	for i, r := range g.rects {
 		x0, y0, x1, y1 := cellRange(r)
+		g.expandBounds(x0, y0, x1, y1)
 		for cy := y0; cy <= y1; cy++ {
 			for cx := x0; cx <= x1; cx++ {
-				k := cellKey{cx: cx, cy: cy}
+				k := packCellKey(cx, cy)
 				g.cells[k] = append(g.cells[k], i)
 			}
 		}
@@ -87,7 +114,7 @@ func (g *spatialGrid) Update(idx int, next worldRect) {
 	}
 	for cy := oy0; cy <= oy1; cy++ {
 		for cx := ox0; cx <= ox1; cx++ {
-			k := cellKey{cx: cx, cy: cy}
+			k := packCellKey(cx, cy)
 			bucket := g.cells[k]
 			for i := 0; i < len(bucket); i++ {
 				if bucket[i] == idx {
@@ -99,16 +126,37 @@ func (g *spatialGrid) Update(idx int, next worldRect) {
 			}
 		}
 	}
+	g.expandBounds(nx0, ny0, nx1, ny1)
 	for cy := ny0; cy <= ny1; cy++ {
 		for cx := nx0; cx <= nx1; cx++ {
-			k := cellKey{cx: cx, cy: cy}
+			k := packCellKey(cx, cy)
 			g.cells[k] = append(g.cells[k], idx)
 		}
 	}
 }
 
 func (g *spatialGrid) QueryRect(minX, minY, maxX, maxY float32, dst []int) []int {
-	if len(g.rects) == 0 || maxX < minX || maxY < minY {
+	if len(g.rects) == 0 || !g.hasBounds || maxX < minX || maxY < minY {
+		return dst
+	}
+	inv := float64(1.0 / spatialCellSize)
+	x0 := int32(math.Floor(float64(minX) * inv))
+	y0 := int32(math.Floor(float64(minY) * inv))
+	x1 := int32(math.Floor(float64(maxX) * inv))
+	y1 := int32(math.Floor(float64(maxY) * inv))
+	if x0 < g.minCX {
+		x0 = g.minCX
+	}
+	if y0 < g.minCY {
+		y0 = g.minCY
+	}
+	if x1 > g.maxCX {
+		x1 = g.maxCX
+	}
+	if y1 > g.maxCY {
+		y1 = g.maxCY
+	}
+	if x1 < x0 || y1 < y0 {
 		return dst
 	}
 	g.queryGen++
@@ -117,15 +165,10 @@ func (g *spatialGrid) QueryRect(minX, minY, maxX, maxY float32, dst []int) []int
 		g.queryGen = 1
 	}
 	gen := g.queryGen
-	inv := float64(1.0 / spatialCellSize)
-	x0 := int32(math.Floor(float64(minX) * inv))
-	y0 := int32(math.Floor(float64(minY) * inv))
-	x1 := int32(math.Floor(float64(maxX) * inv))
-	y1 := int32(math.Floor(float64(maxY) * inv))
 
 	for cy := y0; cy <= y1; cy++ {
 		for cx := x0; cx <= x1; cx++ {
-			bucket := g.cells[cellKey{cx: cx, cy: cy}]
+			bucket := g.cells[packCellKey(cx, cy)]
 			for _, idx := range bucket {
 				if idx < 0 || idx >= len(g.rects) || g.queryMarks[idx] == gen {
 					continue
@@ -143,13 +186,16 @@ func (g *spatialGrid) QueryRect(minX, minY, maxX, maxY float32, dst []int) []int
 }
 
 func (g *spatialGrid) HitTest(wx, wy float32, zOrderOf func(int) int) int {
-	if len(g.rects) == 0 {
+	if len(g.rects) == 0 || !g.hasBounds {
 		return -1
 	}
 	inv := float64(1.0 / spatialCellSize)
 	cx := int32(math.Floor(float64(wx) * inv))
 	cy := int32(math.Floor(float64(wy) * inv))
-	bucket := g.cells[cellKey{cx: cx, cy: cy}]
+	if cx < g.minCX || cx > g.maxCX || cy < g.minCY || cy > g.maxCY {
+		return -1
+	}
+	bucket := g.cells[packCellKey(cx, cy)]
 	bestIdx := -1
 	bestZ := math.MinInt
 	for _, idx := range bucket {

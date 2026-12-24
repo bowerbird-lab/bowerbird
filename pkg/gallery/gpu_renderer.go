@@ -28,7 +28,13 @@ const (
 	hudOverlayMinZoom   = 0.45
 	gpuMaxHydrateBudget = 512
 	gpuMaxHiResVisible  = 200
-	gpuVisibleOverscan  = 360.0
+	gpuRenderOverscan   = 64.0
+	gpuPreloadOverscan  = 360.0
+	edgeScrollMinScale  = 0.56
+	edgeScrollMinAlpha  = 0.25
+	hudHysteresisMargin = 60.0
+	hudBandOverscan     = 300.0
+	hudFlingThrottle    = 80 * time.Millisecond
 )
 
 const canvasGridWGSL = `
@@ -88,6 +94,8 @@ const canvasCardWGSL = `
 struct CardUniforms {
 	res_dpr: vec4<f32>,
 	grids: vec4<f32>,
+	edgeInsets: vec4<f32>,
+	edgeParams: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> u: CardUniforms;
@@ -119,9 +127,38 @@ struct VertexOut {
 @vertex
 fn vs_main(in: VertexIn) -> VertexOut {
 	let center = in.geom.xy;
-	let halfSize = in.geom.zw;
-	let rot = in.xform.x;
-	let margin = select(4.0, 16.0, in.surface.w > 0.001);
+	var halfSize = in.geom.zw;
+	var xform = in.xform;
+	let rot = xform.x;
+	let flags = i32(floor(xform.w + 0.5));
+	let isMarquee = (flags & 32) != 0;
+
+	if (u.res_dpr.w > 0.001 && !isMarquee) {
+		let leftIn = u.edgeInsets.x;
+		let topIn = u.edgeInsets.y;
+		let rightIn = u.edgeInsets.z;
+		let botIn = u.edgeInsets.w;
+		let overLeft = max(0.0, leftIn - center.x);
+		let overTop = max(0.0, topIn - center.y);
+		let overRight = max(0.0, center.x - (u.res_dpr.x - rightIn));
+		let overBot = max(0.0, center.y - (u.res_dpr.y - botIn));
+		var over = max(overTop, overBot);
+		var refSpan = max(halfSize.y * 2.0 + u.edgeParams.w, 140.0);
+		if (u.edgeParams.z > 0.5) {
+			over = length(vec2<f32>(max(overLeft, overRight), max(overTop, overBot)));
+			refSpan = max(max(halfSize.x, halfSize.y) * 2.0 + u.edgeParams.w, 140.0);
+		}
+		let t = clamp(over / refSpan, 0.0, 1.0);
+		let ease = t * t * (3.0 - 2.0 * t);
+		let k = ease * u.res_dpr.w;
+		let sc = mix(1.0, u.edgeParams.x, k);
+		halfSize = halfSize * sc;
+		xform.y = xform.y * sc;
+		xform.z = xform.z * mix(1.0, u.edgeParams.y, k);
+	}
+
+	let hasRing = (flags & 12) != 0;
+	let margin = select(select(2.0, 4.0, hasRing), 16.0, in.surface.w > 0.001);
 	let ext = halfSize + vec2<f32>(margin, margin);
 	let local = in.pos * ext;
 
@@ -139,7 +176,7 @@ fn vs_main(in: VertexIn) -> VertexOut {
 	out.clipPos = vec4<f32>(clip, 0.0, 1.0);
 	out.local = local;
 	out.halfSize = halfSize;
-	out.xform = in.xform;
+	out.xform = xform;
 	out.uvInfo = in.uvInfo;
 	out.accent = in.accent;
 	out.surface = in.surface;
@@ -156,8 +193,8 @@ fn sdRoundBox(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
 fn sampleAtlas(useLo: bool, slotIdx: f32, uvExtent: vec2<f32>, localUv: vec2<f32>) -> vec3<f32> {
 	let gridN = select(u.grids.x, u.grids.z, useLo);
 	let tilePx = select(u.grids.y, u.grids.w, useLo);
-	let col = slotIdx - floor(slotIdx / gridN) * gridN;
 	let row = floor(slotIdx / gridN);
+	let col = slotIdx - row * gridN;
 	let pad = 0.5 / max(tilePx, 1.0);
 	let safeUv = clamp(localUv * uvExtent, vec2<f32>(pad, pad), max(uvExtent - vec2<f32>(pad, pad), vec2<f32>(pad, pad)));
 	let atlasUv = (vec2<f32>(col, row) + safeUv) / gridN;
@@ -288,40 +325,110 @@ func getCanvasCardShader() *gpu.ShaderModule {
 	return canvasCardShaderMod
 }
 
-type gpuCardInstance struct {
-	cx, cy, halfW, halfH     float32
-	rot, radius, alpha       float32
-	flags                    uint32
-	hiSlot, loSlot           float32
-	uvX, uvY                 float32
-	accentR, accentG, accentB float32
-	imgAspect                float32
-	surfR, surfG, surfB       float32
-	shadowStrength            float32
-	texAlpha                  float32
+func smoothstep01(edge0, edge1, x float64) float64 {
+	if edge1 <= edge0 {
+		if x < edge0 {
+			return 0
+		}
+		return 1
+	}
+	t := (x - edge0) / (edge1 - edge0)
+	if t <= 0 {
+		return 0
+	}
+	if t >= 1 {
+		return 1
+	}
+	return t * t * (3.0 - 2.0*t)
 }
 
-func packGPUCardInstances(dst []byte, cards []gpuCardInstance) []byte {
-	need := len(cards) * gpuCardInstStride
+func computeEdgeScrollInsets(cam *camera2D, isFreeform bool) (leftIn, topIn, rightIn, botIn, innerBand float64) {
+	if cam == nil {
+		return 0, 0, 0, 0, 120
+	}
+	if isFreeform {
+		innerBand = clampFloat(min(cam.vpW, cam.vpH)*0.16, 80.0, 160.0, 120.0)
+		return innerBand, innerBand, innerBand, innerBand, innerBand
+	}
+	innerBand = clampFloat(cam.vpH*0.16, 80.0, 160.0, 120.0)
+	topIn = smoothstep01(0, 80, cam.y) * innerBand
+	rem := max(0.0, cam.MaxScrollY()-cam.y)
+	botIn = smoothstep01(0, 80, rem) * innerBand
+	return 0, topIn, 0, botIn, innerBand
+}
+
+func evalEdgeScrollTransform(cx, cy, halfW, halfH, vpW, vpH, leftIn, topIn, rightIn, botIn, innerBand, animStrength float64, isFreeform bool) (scale, alpha float64) {
+	if animStrength <= 0.001 {
+		return 1.0, 1.0
+	}
+	overLeft := max(0.0, leftIn-cx)
+	overTop := max(0.0, topIn-cy)
+	overRight := max(0.0, cx-(vpW-rightIn))
+	overBot := max(0.0, cy-(vpH-botIn))
+	over := max(overTop, overBot)
+	refSpan := max(halfH*2.0+innerBand, 140.0)
+	if isFreeform {
+		over = math.Hypot(max(overLeft, overRight), max(overTop, overBot))
+		refSpan = max(max(halfW, halfH)*2.0+innerBand, 140.0)
+	}
+	t := over / refSpan
+	if t <= 0 {
+		return 1.0, 1.0
+	}
+	if t > 1 {
+		t = 1
+	}
+	ease := t * t * (3.0 - 2.0*t)
+	k := ease * animStrength
+	return 1.0 + (edgeScrollMinScale-1.0)*k, 1.0 + (edgeScrollMinAlpha-1.0)*k
+}
+
+func appendPackedCard(
+	dst []byte,
+	cx, cy, halfW, halfH float32,
+	rot, radius, alpha float32,
+	flags uint32,
+	hiSlot, loSlot float32,
+	uvX, uvY float32,
+	accentR, accentG, accentB float32,
+	imgAspect float32,
+	surfR, surfG, surfB float32,
+	shadowStrength float32,
+	texAlpha float32,
+) []byte {
+	off := len(dst)
+	need := off + gpuCardInstStride
 	if cap(dst) < need {
-		dst = make([]byte, need)
+		next := make([]byte, need, max(need, cap(dst)*2))
+		copy(next, dst)
+		dst = next
 	} else {
 		dst = dst[:need]
 	}
-	for i, c := range cards {
-		off := i * gpuCardInstStride
-		vals := [gpuCardInstFloats]float32{
-			c.cx, c.cy, c.halfW, c.halfH,
-			c.rot, c.radius, c.alpha, float32(c.flags),
-			c.hiSlot, c.loSlot, c.uvX, c.uvY,
-			c.accentR, c.accentG, c.accentB, c.imgAspect,
-			c.surfR, c.surfG, c.surfB, c.shadowStrength,
-			c.texAlpha, 0, 0, 0,
-		}
-		for j, v := range vals {
-			binary.LittleEndian.PutUint32(dst[off+j*4:], math.Float32bits(v))
-		}
-	}
+	binary.LittleEndian.PutUint32(dst[off+0:], math.Float32bits(cx))
+	binary.LittleEndian.PutUint32(dst[off+4:], math.Float32bits(cy))
+	binary.LittleEndian.PutUint32(dst[off+8:], math.Float32bits(halfW))
+	binary.LittleEndian.PutUint32(dst[off+12:], math.Float32bits(halfH))
+	binary.LittleEndian.PutUint32(dst[off+16:], math.Float32bits(rot))
+	binary.LittleEndian.PutUint32(dst[off+20:], math.Float32bits(radius))
+	binary.LittleEndian.PutUint32(dst[off+24:], math.Float32bits(alpha))
+	binary.LittleEndian.PutUint32(dst[off+28:], math.Float32bits(float32(flags)))
+	binary.LittleEndian.PutUint32(dst[off+32:], math.Float32bits(hiSlot))
+	binary.LittleEndian.PutUint32(dst[off+36:], math.Float32bits(loSlot))
+	binary.LittleEndian.PutUint32(dst[off+40:], math.Float32bits(uvX))
+	binary.LittleEndian.PutUint32(dst[off+44:], math.Float32bits(uvY))
+	binary.LittleEndian.PutUint32(dst[off+48:], math.Float32bits(accentR))
+	binary.LittleEndian.PutUint32(dst[off+52:], math.Float32bits(accentG))
+	binary.LittleEndian.PutUint32(dst[off+56:], math.Float32bits(accentB))
+	binary.LittleEndian.PutUint32(dst[off+60:], math.Float32bits(imgAspect))
+	binary.LittleEndian.PutUint32(dst[off+64:], math.Float32bits(surfR))
+	binary.LittleEndian.PutUint32(dst[off+68:], math.Float32bits(surfG))
+	binary.LittleEndian.PutUint32(dst[off+72:], math.Float32bits(surfB))
+	binary.LittleEndian.PutUint32(dst[off+76:], math.Float32bits(shadowStrength))
+	binary.LittleEndian.PutUint32(dst[off+80:], math.Float32bits(texAlpha))
+	binary.LittleEndian.PutUint32(dst[off+84:], 0)
+	binary.LittleEndian.PutUint32(dst[off+88:], 0)
+	binary.LittleEndian.PutUint32(dst[off+92:], 0)
 	return dst
 }
 
@@ -346,29 +453,63 @@ type gpuCanvasState struct {
 	dataRev          int
 	lastPrefetchPage int
 
-	marquee      marqueeOverlayState
-	hudCam       *nsgocore.Signal[canvasHUDCamera]
-	hudItems     *nsgocore.Signal[[]hudOverlayItem]
-	lastHUDCam      canvasHUDCamera
-	lastHUDItems    []hudOverlayItem
+	scrollEnergy    float64
+	prevFrameCamX   float64
+	prevFrameCamY   float64
+	prevFrameZoom   float64
+	hasPrevFrameCam bool
+	lastScrollSpeed float64
+
+	visCacheValid     bool
+	visCacheCamX      float64
+	visCacheCamY      float64
+	visCacheZoom      float64
+	visCacheVpW       float64
+	visCacheVpH       float64
+	visCacheEpoch     uint64
+	visCacheZOrderRev uint64
+	visCacheMode      string
+
+	hudBandValid     bool
+	hudBandMinX      float64
+	hudBandMinY      float64
+	hudBandMaxX      float64
+	hudBandMaxY      float64
+	hudBandZoom      float64
+	hudBandEpoch     uint64
+	hudBandDataRev   int
+	hudBandSelRev    uint64
+	hudBandMode      string
+	hudBandShowNames bool
+	hudLastFlingSync time.Time
+
+	marquee           marqueeOverlayState
+	hudCam            *nsgocore.Signal[canvasHUDCamera]
+	hudItems          *nsgocore.Signal[[]hudOverlayItem]
+	lastHUDCam        canvasHUDCamera
+	lastHUDItems      []hudOverlayItem
 	gpuReady          bool
 	scrollbarDragging bool
 	lastRendered      int
-	lastReadyTex    int
-	lastLoadingTex  int
-	lastBlankTex    int
-	lastMissingPath int
-	lastSwitchAt    time.Time
-	lastMonitorAt   time.Time
-	lastAnomalyAt   time.Time
+	lastReadyTex      int
+	lastLoadingTex    int
+	lastBlankTex      int
+	lastMissingPath   int
+	lastSwitchAt      time.Time
+	lastMonitorAt     time.Time
+	lastAnomalyAt     time.Time
 
-	visibleScratch   []int
-	lookAheadScratch []int
-	visibleSet       map[int]struct{}
-	instScratch      []gpuCardInstance
-	packScratch      []byte
-	hudScratch       []hudOverlayItem
-	decodeAllowSet   map[int]struct{}
+	visibleScratch      []int
+	hudQueryScratch     []int
+	lookAheadScratch    []int
+	tileScratch         []tileHandle
+	preloadPathsScratch []string
+	visMarks            []uint32
+	visMarkGen          uint32
+	decodeAllowMarks    []uint32
+	decodeAllowGen      uint32
+	packScratch         []byte
+	hudScratch          []hudOverlayItem
 }
 
 func newGPUCanvasState(cx *nsgocore.Scope) *gpuCanvasState {
@@ -387,6 +528,64 @@ func (s *gpuCanvasState) markDirty() {
 	if s.dirtyFrames < 2 {
 		s.dirtyFrames = 2
 	}
+}
+
+func (s *gpuCanvasState) stepScrollEnergy(dt float64, animOn bool) bool {
+	if s.cam == nil {
+		return false
+	}
+	z := s.cam.safeZoom()
+	if !animOn {
+		s.scrollEnergy = 0
+		s.lastScrollSpeed = 0
+		s.prevFrameCamX = s.cam.x
+		s.prevFrameCamY = s.cam.y
+		s.prevFrameZoom = z
+		s.hasPrevFrameCam = true
+		return false
+	}
+	if !s.hasPrevFrameCam {
+		s.prevFrameCamX = s.cam.x
+		s.prevFrameCamY = s.cam.y
+		s.prevFrameZoom = z
+		s.hasPrevFrameCam = true
+		s.lastScrollSpeed = 0
+		return s.scrollEnergy > 0
+	}
+	stepDt := dt
+	if stepDt < 1.0/120.0 {
+		stepDt = 1.0 / 120.0
+	} else if stepDt > 0.05 {
+		stepDt = 0.05
+	}
+	dxPx := (s.cam.x - s.prevFrameCamX) * z
+	dyPx := (s.cam.y - s.prevFrameCamY) * z
+	zoomDelta := math.Abs(z-s.prevFrameZoom) / max(s.prevFrameZoom, 0.1) * min(s.cam.vpW, s.cam.vpH) * 0.35
+	camDeltaPx := math.Hypot(dxPx, dyPx) + zoomDelta
+	s.prevFrameCamX = s.cam.x
+	s.prevFrameCamY = s.cam.y
+	s.prevFrameZoom = z
+	s.lastScrollSpeed = camDeltaPx / stepDt
+
+	if camDeltaPx > 0.15 {
+		s.scrollEnergy += (1.0 - s.scrollEnergy) * (1.0 - math.Exp(-24.0*stepDt))
+		if s.scrollEnergy > 1.0 {
+			s.scrollEnergy = 1.0
+		}
+	} else if s.scrollEnergy > 0 {
+		s.scrollEnergy *= math.Exp(-7.5 * stepDt)
+		if s.scrollEnergy < 0.002 {
+			s.scrollEnergy = 0
+		}
+	}
+	return s.scrollEnergy > 0
+}
+
+func (s *gpuCanvasState) ensureMarksCap(marks []uint32, n int) []uint32 {
+	if cap(marks) < n {
+		return make([]uint32, n)
+	}
+	return marks[:n]
 }
 
 func (s *gpuCanvasState) snapshot(event string) CanvasMonitorSnapshot {
@@ -480,9 +679,58 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 	}
 
 	showNames := s.scene.mode != ModeFreeform && spec.ShowNames != nil && spec.ShowNames()
+	animating := len(s.scene.animating) > 0
+	vpMinX := s.cam.x
+	vpMinY := s.cam.y
+	vpMaxX := s.cam.x + s.cam.vpW/z
+	vpMaxY := s.cam.y + s.cam.vpH/z
+
+	metaChanged := !s.hudBandValid ||
+		s.hudBandMode != s.scene.mode ||
+		s.hudBandShowNames != showNames ||
+		s.hudBandEpoch != s.scene.layoutEpoch ||
+		s.hudBandDataRev != s.dataRev ||
+		s.hudBandSelRev != s.scene.selectionRev ||
+		math.Abs(s.hudBandZoom-z) > 0.001
+
+	marginW := hudHysteresisMargin / z
+	outOfBand := vpMinX < s.hudBandMinX+marginW ||
+		vpMinY < s.hudBandMinY+marginW ||
+		vpMaxX > s.hudBandMaxX-marginW ||
+		vpMaxY > s.hudBandMaxY-marginW
+
+	if !animating && !metaChanged && !outOfBand {
+		return
+	}
+	if !animating && !metaChanged && s.lastScrollSpeed > 2400 {
+		now := time.Now()
+		if !s.hudLastFlingSync.IsZero() && now.Sub(s.hudLastFlingSync) < hudFlingThrottle {
+			return
+		}
+		s.hudLastFlingSync = now
+	}
+
+	var srcIndices []int
+	if z >= hudOverlayMinZoom && len(s.scene.nodes) > 0 {
+		s.hudQueryScratch = s.scene.QueryVisibleSorted(s.cam, hudBandOverscan, s.hudQueryScratch)
+		srcIndices = s.hudQueryScratch
+	}
+	bandPadW := hudBandOverscan / z
+	s.hudBandValid = true
+	s.hudBandMinX = vpMinX - bandPadW
+	s.hudBandMinY = vpMinY - bandPadW
+	s.hudBandMaxX = vpMaxX + bandPadW
+	s.hudBandMaxY = vpMaxY + bandPadW
+	s.hudBandZoom = z
+	s.hudBandEpoch = s.scene.layoutEpoch
+	s.hudBandDataRev = s.dataRev
+	s.hudBandSelRev = s.scene.selectionRev
+	s.hudBandMode = s.scene.mode
+	s.hudBandShowNames = showNames
+
 	items := s.hudScratch[:0]
-	if z >= hudOverlayMinZoom && len(s.visibleScratch) > 0 {
-		for _, idx := range s.visibleScratch {
+	if z >= hudOverlayMinZoom && len(srcIndices) > 0 {
+		for _, idx := range srcIndices {
 			if idx < 0 || idx >= len(s.scene.nodes) {
 				continue
 			}
@@ -495,12 +743,8 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 			if !needsOverlay {
 				continue
 			}
-			sx, sy := s.cam.WorldToScreen(n.x.pos, n.y.pos)
 			sw := n.w.pos * z
 			sh := n.h.pos * z
-			if sx+sw < -240 || sy+sh < -240 || sx > s.cam.vpW+240 || sy > s.cam.vpH+240 {
-				continue
-			}
 			items = append(items, hudOverlayItem{
 				id:           n.id,
 				name:         n.name,
@@ -592,29 +836,36 @@ func renderGPUCanvas(
 			bgR, bgG, bgB, 1,
 			dR, dG, dB, dA,
 		}
-		buf := make([]byte, 64)
+		var buf [64]byte
 		for i, v := range vals {
 			binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
 		}
-		dev.WriteBuffer(gridUB, 0, buf)
+		dev.WriteBuffer(gridUB, 0, buf[:])
 	}
 
-	writeCardUniforms := func(dev *gpu.Device, dpr float32) {
+	writeCardUniforms := func(dev *gpu.Device, dpr float32, animStrength float64, isFreeform bool) {
 		if cardUB == nil {
 			return
 		}
-		vals := [8]float32{
-			float32(st.cam.vpW), float32(st.cam.vpH), dpr, 0,
-			float32(hiGrid), float32(hiTile), float32(loGrid), float32(loTile),
+		leftIn, topIn, rightIn, botIn, innerBand := computeEdgeScrollInsets(st.cam, isFreeform)
+		modeFlag := float32(0)
+		if isFreeform {
+			modeFlag = 1
 		}
-		buf := make([]byte, 32)
+		vals := [16]float32{
+			float32(st.cam.vpW), float32(st.cam.vpH), dpr, float32(animStrength),
+			float32(hiGrid), float32(hiTile), float32(loGrid), float32(loTile),
+			float32(leftIn), float32(topIn), float32(rightIn), float32(botIn),
+			float32(edgeScrollMinScale), float32(edgeScrollMinAlpha), modeFlag, float32(innerBand),
+		}
+		var buf [64]byte
 		for i, v := range vals {
 			binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
 		}
-		dev.WriteBuffer(cardUB, 0, buf)
+		dev.WriteBuffer(cardUB, 0, buf[:])
 	}
 
-	appendCard := func(out []gpuCardInstance, n *cardSceneNode, surfR, surfG, surfB, accR, accG, accB float32, z, dt float64, wantHi, allowDecode bool) ([]gpuCardInstance, bool, uint8) {
+	appendCard := func(out []byte, count int, n *cardSceneNode, preResolved tileHandle, surfR, surfG, surfB, accR, accG, accB float32, z, dt float64, wantHi, allowDecode, animOn bool) ([]byte, int, bool, uint8) {
 		scale := n.dropScale.pos
 		if scale <= 0 {
 			scale = 1
@@ -622,18 +873,22 @@ func renderGPUCanvas(
 		w := n.w.pos * z * scale
 		h := n.h.pos * z * scale
 		if w <= 0.5 || h <= 0.5 {
-			return out, false, 0
+			return out, count, false, 0
 		}
 		sx, sy := st.cam.WorldToScreen(n.x.pos, n.y.pos)
 		cxPt := sx + n.w.pos*z*0.5
 		cyPt := sy + n.h.pos*z*0.5
-		if cxPt+w*0.5+gpuVisibleOverscan < 0 || cyPt+h*0.5+gpuVisibleOverscan < 0 || cxPt-w*0.5-gpuVisibleOverscan > st.cam.vpW || cyPt-h*0.5-gpuVisibleOverscan > st.cam.vpH {
-			return out, false, 0
+		if cxPt+w*0.5+gpuRenderOverscan < 0 || cyPt+h*0.5+gpuRenderOverscan < 0 || cxPt-w*0.5-gpuRenderOverscan > st.cam.vpW || cyPt-h*0.5-gpuRenderOverscan > st.cam.vpH {
+			return out, count, false, 0
 		}
 
 		stepTexAlpha := func(ready bool) bool {
 			if !ready {
 				n.texAlpha = 0
+				return false
+			}
+			if !animOn {
+				n.texAlpha = 1
 				return false
 			}
 			if n.texAlpha >= 0.995 {
@@ -730,38 +985,25 @@ func renderGPUCanvas(
 				if th.aspect > 0 {
 					aspect = th.aspect
 				}
-				ta := float32(1)
 				if ci == total-1 {
 					anyFading = stepTexAlpha(anyReady)
 				}
-				ta = float32(n.texAlpha)
+				ta := float32(n.texAlpha)
 				collageShadow := float32(0.16)
 				if st.scene.mode == ModeFreeform {
 					collageShadow = 0.0
 				}
-				out = append(out, gpuCardInstance{
-					cx:             float32(cxPt + tx*z),
-					cy:             float32(cyPt + ty*z),
-					halfW:          float32(cw * 0.5),
-					halfH:          float32(ch * 0.5),
-					rot:            float32(rotDeg * math.Pi / 180.0),
-					radius:         float32(min(7.0*z, min(cw, ch)*0.22)),
-					alpha:          float32(n.alpha.pos),
-					flags:          fl,
-					hiSlot:         float32(th.hiSlot),
-					loSlot:         float32(th.loSlot),
-					uvX:            max(th.uvX, 0.001),
-					uvY:            max(th.uvY, 0.001),
-					accentR:        accR,
-					accentG:        accG,
-					accentB:        accB,
-					imgAspect:      max(aspect, 0.01),
-					surfR:          surfR,
-					surfG:          surfG,
-					surfB:          surfB,
-					shadowStrength: collageShadow,
-					texAlpha:       ta,
-				})
+				out = appendPackedCard(
+					out,
+					float32(cxPt+tx*z), float32(cyPt+ty*z), float32(cw*0.5), float32(ch*0.5),
+					float32(rotDeg*math.Pi/180.0), float32(min(7.0*z, min(cw, ch)*0.22)), float32(n.alpha.pos),
+					fl,
+					float32(th.hiSlot), float32(th.loSlot), max(th.uvX, 0.001), max(th.uvY, 0.001),
+					accR, accG, accB, max(aspect, 0.01),
+					surfR, surfG, surfB, collageShadow,
+					ta,
+				)
+				count++
 			}
 			var ts uint8 = 3
 			if anyReady {
@@ -771,15 +1013,10 @@ func renderGPUCanvas(
 			} else if anyFailed {
 				ts = 0
 			}
-			return out, anyFading, ts
+			return out, count, anyFading, ts
 		}
 
-		var th tileHandle
-		if allowDecode {
-			th = st.atlas.Touch(n.imgPath, st.frameSeq, wantHi)
-		} else {
-			th = st.atlas.Peek(n.imgPath, st.frameSeq)
-		}
+		th := preResolved
 		fading := stepTexAlpha(th.ready)
 		var fl uint32
 		if th.hasHi {
@@ -809,28 +1046,17 @@ func renderGPUCanvas(
 		if rad < 2 {
 			rad = 2
 		}
-		out = append(out, gpuCardInstance{
-			cx:             float32(cxPt),
-			cy:             float32(cyPt),
-			halfW:          float32(w * 0.5),
-			halfH:          float32(h * 0.5),
-			radius:         rad,
-			alpha:          float32(n.alpha.pos),
-			flags:          fl,
-			hiSlot:         float32(th.hiSlot),
-			loSlot:         float32(th.loSlot),
-			uvX:            max(th.uvX, 0.001),
-			uvY:            max(th.uvY, 0.001),
-			accentR:        accR,
-			accentG:        accG,
-			accentB:        accB,
-			imgAspect:      max(aspect, 0.01),
-			surfR:          surfR,
-			surfG:          surfG,
-			surfB:          surfB,
-			shadowStrength: shStr,
-			texAlpha:       float32(n.texAlpha),
-		})
+		out = appendPackedCard(
+			out,
+			float32(cxPt), float32(cyPt), float32(w*0.5), float32(h*0.5),
+			0, rad, float32(n.alpha.pos),
+			fl,
+			float32(th.hiSlot), float32(th.loSlot), max(th.uvX, 0.001), max(th.uvY, 0.001),
+			accR, accG, accB, max(aspect, 0.01),
+			surfR, surfG, surfB, shStr,
+			float32(n.texAlpha),
+		)
+		count++
 		var ts uint8
 		if n.imgPath != "" {
 			if th.ready {
@@ -841,7 +1067,7 @@ func renderGPUCanvas(
 				ts = 3
 			}
 		}
-		return out, fading, ts
+		return out, count, fading, ts
 	}
 
 	gpuNode := gpu.View(cx, gpu.ViewProps{
@@ -888,7 +1114,7 @@ func renderGPUCanvas(
 			cardUB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
 				Label: "gallery-card-u",
 				Usage: gpu.UsageUniform | gpu.UsageCopyDst,
-				Data:  make([]byte, 32),
+				Data:  make([]byte, 64),
 			})
 			if err != nil {
 				return
@@ -1025,10 +1251,12 @@ func renderGPUCanvas(
 				st.markDirty()
 			}
 			dt := frame.Delta().Seconds()
-			st.cam.smoothEnabled = spec.EnableTransitions == nil || spec.EnableTransitions()
+			animOn := animationsEnabled(cx, spec)
+			st.cam.smoothEnabled = animOn
 			camMoving := st.cam.step(dt)
 			sceneMoving := st.scene.Step(dt)
-			if !camMoving && !sceneMoving && uploaded == 0 && st.dirtyFrames <= 0 {
+			scrollAnimating := st.stepScrollEnergy(dt, animOn)
+			if !camMoving && !sceneMoving && !scrollAnimating && uploaded == 0 && st.dirtyFrames <= 0 {
 				return
 			}
 			if st.dirtyFrames > 0 {
@@ -1045,19 +1273,41 @@ func renderGPUCanvas(
 			bgCol := colors.Background()
 			surfR, surfG, surfB := colorRGBFloat(colors.Surface())
 			accR, accG, accB := colorRGBFloat(colors.Accent())
+			isFreeform := st.scene.mode == ModeFreeform
 
-			writeCardUniforms(dev, dpr)
-			if st.scene.mode == ModeFreeform {
+			writeCardUniforms(dev, dpr, st.scrollEnergy, isFreeform)
+			if isFreeform {
 				writeGridUniforms(dev, dpr)
 			}
 
-			st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, gpuVisibleOverscan, st.visibleScratch)
 			z := st.cam.safeZoom()
+			canReuseVis := st.visCacheValid &&
+				len(st.scene.animating) == 0 &&
+				st.visCacheMode == st.scene.mode &&
+				st.visCacheEpoch == st.scene.layoutEpoch &&
+				st.visCacheZOrderRev == st.scene.zOrderRev &&
+				st.visCacheCamX == st.cam.x &&
+				st.visCacheCamY == st.cam.y &&
+				st.visCacheZoom == z &&
+				st.visCacheVpW == st.cam.vpW &&
+				st.visCacheVpH == st.cam.vpH
+			if !canReuseVis {
+				st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, gpuRenderOverscan, st.visibleScratch)
+				st.visCacheValid = true
+				st.visCacheMode = st.scene.mode
+				st.visCacheEpoch = st.scene.layoutEpoch
+				st.visCacheZOrderRev = st.scene.zOrderRev
+				st.visCacheCamX = st.cam.x
+				st.visCacheCamY = st.cam.y
+				st.visCacheZoom = z
+				st.visCacheVpW = st.cam.vpW
+				st.visCacheVpH = st.cam.vpH
+			}
 			centerWX := st.cam.x + st.cam.vpW/(2*z)
 			centerWY := st.cam.y + st.cam.vpH/(2*z)
 			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage
 			st.scene.SyncVisibleMetadata(st.visibleScratch, st.dataRev, gpuMaxHydrateBudget, centerWX, centerWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
-			if spec.OnPrefetchRange != nil && st.scene.mode != ModeFreeform && len(st.visibleScratch) > 0 && len(st.visibleScratch) <= gpuMaxHydrateBudget {
+			if spec.OnPrefetchRange != nil && !isFreeform && len(st.visibleScratch) > 0 && len(st.visibleScratch) <= gpuMaxHydrateBudget {
 				maxIdx := 0
 				for _, idx := range st.visibleScratch {
 					if idx > maxIdx {
@@ -1072,23 +1322,34 @@ func renderGPUCanvas(
 					}
 				}
 			}
-			allowHi := len(st.visibleScratch) <= gpuMaxHiResVisible && (st.scene.mode != ModeFreeform || freeformBaseHeight*z*float64(dpr) >= 84.0)
+			allowHi := len(st.visibleScratch) <= gpuMaxHiResVisible && (!isFreeform || freeformBaseHeight*z*float64(dpr) >= 84.0)
 			decodeBudget := st.atlas.LoCapacity()
 			allowAllDecode := len(st.visibleScratch) <= decodeBudget
+			var allowDecodeFn func(int) bool
 			if !allowAllDecode {
-				if st.decodeAllowSet == nil {
-					st.decodeAllowSet = make(map[int]struct{}, decodeBudget)
-				} else {
-					clear(st.decodeAllowSet)
+				st.decodeAllowMarks = st.ensureMarksCap(st.decodeAllowMarks, len(st.scene.nodes))
+				st.decodeAllowGen++
+				if st.decodeAllowGen == 0 {
+					clear(st.decodeAllowMarks)
+					st.decodeAllowGen = 1
 				}
+				gen := st.decodeAllowGen
 				for _, idx := range st.scene.selectClosestIndices(st.visibleScratch, decodeBudget, centerWX, centerWY) {
-					st.decodeAllowSet[idx] = struct{}{}
+					if idx >= 0 && idx < len(st.decodeAllowMarks) {
+						st.decodeAllowMarks[idx] = gen
+					}
+				}
+				allowDecodeFn = func(idx int) bool {
+					return idx >= 0 && idx < len(st.decodeAllowMarks) && st.decodeAllowMarks[idx] == gen
 				}
 			}
-			cards := st.instScratch[:0]
+			st.tileScratch = st.atlas.ResolveFrame(st.frameSeq, allowHi, st.scene.nodes, st.visibleScratch, allowDecodeFn, st.tileScratch)
+
+			packBuf := st.packScratch[:0]
+			cardCount := 0
 			texFading := false
 			var readyTex, loadingTex, blankTex, missingPath int
-			for _, idx := range st.visibleScratch {
+			for i, idx := range st.visibleScratch {
 				if idx < 0 || idx >= len(st.scene.nodes) {
 					continue
 				}
@@ -1096,13 +1357,10 @@ func renderGPUCanvas(
 				if n.imgPath == "" && n.hasThumbnail {
 					missingPath++
 				}
-				allowDec := allowAllDecode
-				if !allowDec {
-					_, allowDec = st.decodeAllowSet[idx]
-				}
+				allowDec := allowAllDecode || allowDecodeFn(idx)
 				var fading bool
 				var ts uint8
-				cards, fading, ts = appendCard(cards, n, surfR, surfG, surfB, accR, accG, accB, z, dt, allowHi, allowDec)
+				packBuf, cardCount, fading, ts = appendCard(packBuf, cardCount, n, st.tileScratch[i], surfR, surfG, surfB, accR, accG, accB, z, dt, allowHi, allowDec, animOn)
 				switch ts {
 				case 1:
 					readyTex++
@@ -1116,77 +1374,115 @@ func renderGPUCanvas(
 				}
 			}
 			for _, n := range st.scene.exiting {
-				cards, _, _ = appendCard(cards, n, surfR, surfG, surfB, accR, accG, accB, z, dt, false, false)
+				var th tileHandle
+				if n.imgPath != "" {
+					th = st.atlas.Peek(n.imgPath, st.frameSeq)
+				}
+				packBuf, cardCount, _, _ = appendCard(packBuf, cardCount, n, th, surfR, surfG, surfB, accR, accG, accB, z, dt, false, false, animOn)
 			}
-			st.lastRendered = len(cards)
+			st.lastRendered = cardCount
 			st.lastReadyTex = readyTex
 			st.lastLoadingTex = loadingTex
 			st.lastBlankTex = blankTex
 			st.lastMissingPath = missingPath
-			if camMoving && len(st.visibleScratch) < decodeBudget {
-				if laMinX, laMinY, laMaxX, laMaxY, ok := st.cam.LookAheadWorldRect(gpuVisibleOverscan); ok {
-					st.lookAheadScratch = st.scene.QueryWorldRect(float32(laMinX), float32(laMinY), float32(laMaxX), float32(laMaxY), st.lookAheadScratch[:0])
-					if st.visibleSet == nil {
-						st.visibleSet = make(map[int]struct{}, len(st.visibleScratch))
-					} else {
-						clear(st.visibleSet)
+
+			if len(st.visibleScratch) < decodeBudget {
+				st.visMarks = st.ensureMarksCap(st.visMarks, len(st.scene.nodes))
+				st.visMarkGen++
+				if st.visMarkGen == 0 {
+					clear(st.visMarks)
+					st.visMarkGen = 1
+				}
+				vGen := st.visMarkGen
+				for _, idx := range st.visibleScratch {
+					if idx >= 0 && idx < len(st.visMarks) {
+						st.visMarks[idx] = vGen
 					}
-					for _, idx := range st.visibleScratch {
-						st.visibleSet[idx] = struct{}{}
+				}
+				limit := min(64, decodeBudget-len(st.visibleScratch))
+				preloadPaths := st.preloadPathsScratch[:0]
+				if camMoving {
+					if laMinX, laMinY, laMaxX, laMaxY, ok := st.cam.LookAheadWorldRect(gpuPreloadOverscan); ok {
+						st.lookAheadScratch = st.scene.QueryWorldRect(float32(laMinX), float32(laMinY), float32(laMaxX), float32(laMaxY), st.lookAheadScratch[:0])
+						for _, idx := range st.lookAheadScratch {
+							if len(preloadPaths) >= limit {
+								break
+							}
+							if idx < 0 || idx >= len(st.scene.nodes) || st.visMarks[idx] == vGen {
+								continue
+							}
+							st.visMarks[idx] = vGen
+							n := st.scene.nodes[idx]
+							if n.imgPath == "" && spec.ImagePathAt != nil {
+								n.imgPath = spec.ImagePathAt(n.index)
+							}
+							if n.imgPath != "" {
+								preloadPaths = append(preloadPaths, n.imgPath)
+							}
+						}
 					}
-					limit := min(64, decodeBudget-len(st.visibleScratch))
-					queued := 0
+				}
+				if len(preloadPaths) < limit {
+					pMinX, pMinY, pMaxX, pMaxY := st.cam.VisibleWorldRect(gpuPreloadOverscan)
+					st.lookAheadScratch = st.scene.QueryWorldRect(float32(pMinX), float32(pMinY), float32(pMaxX), float32(pMaxY), st.lookAheadScratch[:0])
 					for _, idx := range st.lookAheadScratch {
-						if queued >= limit {
+						if len(preloadPaths) >= limit {
 							break
 						}
-						if _, vis := st.visibleSet[idx]; vis || idx < 0 || idx >= len(st.scene.nodes) {
+						if idx < 0 || idx >= len(st.scene.nodes) || st.visMarks[idx] == vGen {
 							continue
 						}
+						st.visMarks[idx] = vGen
 						n := st.scene.nodes[idx]
 						if n.imgPath == "" && spec.ImagePathAt != nil {
 							n.imgPath = spec.ImagePathAt(n.index)
 						}
 						if n.imgPath != "" {
-							st.atlas.Touch(n.imgPath, st.frameSeq-1, allowHi)
-							queued++
+							preloadPaths = append(preloadPaths, n.imgPath)
 						}
 					}
 				}
+				st.preloadPathsScratch = preloadPaths
+				if len(preloadPaths) > 0 {
+					st.atlas.TouchPreloadBatch(st.frameSeq-1, allowHi, preloadPaths)
+				}
 			}
+
 			if texFading {
 				st.markDirty()
 			}
 			if st.marquee.active && (st.marquee.w >= 2 || st.marquee.h >= 2) {
-				cards = append(cards, gpuCardInstance{
-					cx:      float32(st.marquee.x + st.marquee.w*0.5),
-					cy:      float32(st.marquee.y + st.marquee.h*0.5),
-					halfW:   float32(st.marquee.w * 0.5),
-					halfH:   float32(st.marquee.h * 0.5),
-					alpha:   1,
-					flags:   gpuFlagMarquee,
-					accentR: accR,
-					accentG: accG,
-					accentB: accB,
-				})
+				packBuf = appendPackedCard(
+					packBuf,
+					float32(st.marquee.x+st.marquee.w*0.5), float32(st.marquee.y+st.marquee.h*0.5),
+					float32(st.marquee.w*0.5), float32(st.marquee.h*0.5),
+					0, 0, 1,
+					gpuFlagMarquee,
+					0, 0, 0, 0,
+					accR, accG, accB, 0,
+					0, 0, 0, 0,
+					0,
+				)
+				cardCount++
 			}
-			st.instScratch = cards
+			st.packScratch = packBuf
 
 			pass := frame.BeginRenderPass(gpu.RenderPassDesc{})
 			pass.ClearColor(bgCol)
-			if st.scene.mode == ModeFreeform {
+			if isFreeform {
 				pass.SetPipeline(gridPipe)
 				pass.SetBindGroup(0, gridBG)
 				pass.Draw(3, 0)
 			}
-			if len(cards) > 0 {
+			if cardCount > 0 {
 				pass.SetPipeline(cardPipe)
 				pass.SetBindGroup(0, cardBG)
 				pass.SetVertexBuffer(0, quadVB, 0)
-				for start := 0; start < len(cards); start += gpuCardMaxPerBatch {
-					end := min(start+gpuCardMaxPerBatch, len(cards))
-					st.packScratch = packGPUCardInstances(st.packScratch, cards[start:end])
-					slice, _, err := instRing.Write(st.packScratch)
+				for start := 0; start < cardCount; start += gpuCardMaxPerBatch {
+					end := min(start+gpuCardMaxPerBatch, cardCount)
+					byteStart := start * gpuCardInstStride
+					byteEnd := end * gpuCardInstStride
+					slice, _, err := instRing.Write(packBuf[byteStart:byteEnd])
 					if err != nil {
 						break
 					}
@@ -1195,8 +1491,8 @@ func renderGPUCanvas(
 				}
 			}
 			pass.End()
-			st.syncHUD(spec)
 			frame.Submit()
+			st.syncHUD(spec)
 			if spec.OnCanvasMonitor != nil {
 				now := time.Now()
 				atlasSt := st.atlas.Stats()

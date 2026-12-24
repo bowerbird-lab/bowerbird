@@ -5,11 +5,24 @@ import (
 	"slices"
 	"time"
 
+	appui "bowerbird/pkg/ui"
+
 	"github.com/owocc/bowerbird/shared/uikit"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
+
+func animationsEnabled(cx *nsgocore.Scope, spec *Spec) bool {
+	if spec != nil && spec.EnableTransitions != nil && !spec.EnableTransitions() {
+		return false
+	}
+	var mode func() appui.MotionMode
+	if spec != nil {
+		mode = spec.MotionMode
+	}
+	return !appui.ResolveReducedMotion(cx, mode, nil)
+}
 
 func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	spec := rawSpec.withDefaults()
@@ -192,7 +205,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		} else {
 			activePagesOrigin.Set(pagesOverlayOrigin{})
 		}
-		transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
+		transitionsEnabled := animationsEnabled(cx, &spec)
 		if spec.SyncMode || !transitionsEnabled {
 			activePagesID.Set(id)
 			pagesExpanded.Set(true)
@@ -215,7 +228,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			return
 		}
 		cancelPagesTimers()
-		transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
+		transitionsEnabled := animationsEnabled(cx, &spec)
 		if spec.SyncMode || !transitionsEnabled {
 			pagesExpanded.Set(false)
 			activePagesID.Set("")
@@ -379,7 +392,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				math.Abs(cur.lp.rowHeight-prevPlan.lp.rowHeight) >= 1 && cur.cols != prevPlan.cols
 			justifiedZoomChanged := cur.lp.layoutMode == ModeJustified && prevPlan.lp.layoutMode == ModeJustified &&
 				math.Abs(cur.lp.rowHeight-prevPlan.lp.rowHeight) >= 8
-			transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
+			transitionsEnabled := animationsEnabled(cx, &spec)
 
 			vpH := currentViewportH()
 			focusY := vpH * 0.35
@@ -521,7 +534,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			curLayoutRev = spec.LayoutRev()
 		}
 		var saved map[string]CanvasPoint
-		if spec.FreeformPositions != nil {
+		if mode == ModeFreeform && spec.FreeformPositions != nil {
 			saved = spec.FreeformPositions()
 		}
 		scopeKey := ""
@@ -552,7 +565,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 					gpuState.cam.ClampVerticalBounds()
 				}
 			}
-			animate := spec.EnableTransitions == nil || spec.EnableTransitions()
+			animate := animationsEnabled(cx, &spec)
 			vMinX, vMinY, vMaxX, vMaxY := gpuState.cam.VisibleWorldRect(120.0)
 			switched := gpuState.scene.SyncLayout(sceneSyncParams{
 				mode:             mode,
@@ -588,11 +601,12 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			} else if switched && mode != ModeFreeform {
 				gpuState.cam.JumpTo(0, 0)
 			}
-			gpuState.visibleScratch = gpuState.scene.QueryVisibleSorted(gpuState.cam, gpuVisibleOverscan, gpuState.visibleScratch)
+			gpuState.visibleScratch = gpuState.scene.QueryVisibleSorted(gpuState.cam, gpuRenderOverscan, gpuState.visibleScratch)
 			z := gpuState.cam.safeZoom()
 			cWX := gpuState.cam.x + gpuState.cam.vpW/(2*z)
 			cWY := gpuState.cam.y + gpuState.cam.vpH/(2*z)
 			gpuState.scene.SyncVisibleMetadata(gpuState.visibleScratch, gpuState.dataRev, gpuMaxHydrateBudget, cWX, cWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
+			gpuState.visCacheValid = false
 			gpuState.syncHUD(&spec)
 			if switched || prevCamMode != camMode {
 				gpuState.lastSwitchAt = time.Now()
@@ -617,6 +631,22 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	})
 
 	cx.Effect(func() {
+		if !useGPUMemo.Get() {
+			return
+		}
+		animOn := animationsEnabled(cx, &spec)
+		cx.Untrack(func() {
+			gpuState.cam.smoothEnabled = animOn
+			if !animOn {
+				gpuState.cam.Snap()
+				gpuState.scene.SnapAnimations()
+				gpuState.scrollEnergy = 0
+			}
+			gpuState.markDirty()
+		})
+	})
+
+	cx.Effect(func() {
 		if !useGPUMemo.Get() || (spec.Paused != nil && spec.Paused()) {
 			return
 		}
@@ -632,11 +662,12 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		cx.Untrack(func() {
 			gpuState.dataRev++
 			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage
-			gpuState.visibleScratch = gpuState.scene.QueryVisibleSorted(gpuState.cam, gpuVisibleOverscan, gpuState.visibleScratch)
+			gpuState.visibleScratch = gpuState.scene.QueryVisibleSorted(gpuState.cam, gpuRenderOverscan, gpuState.visibleScratch)
 			z := gpuState.cam.safeZoom()
 			cWX := gpuState.cam.x + gpuState.cam.vpW/(2*z)
 			cWY := gpuState.cam.y + gpuState.cam.vpH/(2*z)
 			gpuState.scene.SyncVisibleMetadata(gpuState.visibleScratch, gpuState.dataRev, gpuMaxHydrateBudget, cWX, cWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
+			gpuState.visCacheValid = false
 			gpuState.syncHUD(&spec)
 			gpuState.markDirty()
 		})
@@ -1087,7 +1118,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 					case "0":
 						if ev.Modifiers.Platform || ev.Modifiers.Control {
 							if minX, minY, maxX, maxY, ok := gpuState.scene.WorldBounds(); ok {
-								gpuState.cam.FitWorldBounds(minX, minY, maxX, maxY, 80, true)
+								gpuState.cam.FitWorldBounds(minX, minY, maxX, maxY, 80, animationsEnabled(cx, &spec))
 								gpuState.markDirty()
 							}
 							return true

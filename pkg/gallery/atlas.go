@@ -26,10 +26,48 @@ const (
 	atlasHiTileBig = 256
 	atlasHiTileMid = 128
 
-	atlasMaxUploadsPerFrame = 32
+	atlasMaxUploadsPerFrame     = 32
+	atlasMaxUploadBytesPerFrame = 4 << 20
+	atlasEvictScanWindow        = 32
 )
 
-var atlasHTTPClient = &http.Client{Timeout: 8 * time.Second}
+var (
+	atlasHTTPClient = &http.Client{Timeout: 8 * time.Second}
+	tilePool64      = sync.Pool{New: func() any { return image.NewRGBA(image.Rect(0, 0, 64, 64)) }}
+	tilePool128     = sync.Pool{New: func() any { return image.NewRGBA(image.Rect(0, 0, 128, 128)) }}
+	tilePool256     = sync.Pool{New: func() any { return image.NewRGBA(image.Rect(0, 0, 256, 256)) }}
+)
+
+func getTileRGBA(size int) *image.RGBA {
+	switch size {
+	case 64:
+		return tilePool64.Get().(*image.RGBA)
+	case 128:
+		return tilePool128.Get().(*image.RGBA)
+	case 256:
+		return tilePool256.Get().(*image.RGBA)
+	default:
+		return image.NewRGBA(image.Rect(0, 0, size, size))
+	}
+}
+
+func putTileRGBA(img *image.RGBA) {
+	if img == nil {
+		return
+	}
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	if w != h {
+		return
+	}
+	switch w {
+	case 64:
+		tilePool64.Put(img)
+	case 128:
+		tilePool128.Put(img)
+	case 256:
+		tilePool256.Put(img)
+	}
+}
 
 type tileHandle struct {
 	hiSlot  int
@@ -102,11 +140,15 @@ type canvasAtlas struct {
 	loGrid int
 	loTile int
 
-	hiSlots []atlasTierSlot
-	loSlots []atlasTierSlot
-	hiByP   map[string]int
-	loByP   map[string]int
-	metaByP map[string]atlasMeta
+	hiSlots      []atlasTierSlot
+	loSlots      []atlasTierSlot
+	hiByP        map[string]int
+	loByP        map[string]int
+	metaByP      map[string]atlasMeta
+	hiFreeCursor int
+	loFreeCursor int
+	hiEvictHand  int
+	loEvictHand  int
 
 	inFlight     map[string]bool
 	failed       map[string]struct{}
@@ -116,6 +158,9 @@ type canvasAtlas struct {
 	failedCount  uint64
 	evictCount   uint64
 	uploads      []dirtyTileUpload
+	uploadHead   int
+	flushBatch   []dirtyTileUpload
+	flushDone    []dirtyTileUpload
 	pending      []decodeJob
 	pendingIdx   map[string]int
 
@@ -172,7 +217,8 @@ func (a *canvasAtlas) Stats() atlasStats {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var uploadBytes int64
-	for _, u := range a.uploads {
+	activeUploads := a.uploads[a.uploadHead:]
+	for _, u := range activeUploads {
 		if u.rgba != nil {
 			uploadBytes += int64(len(u.rgba.Pix))
 		}
@@ -186,7 +232,7 @@ func (a *canvasAtlas) Stats() atlasStats {
 		loCap:       len(a.loSlots),
 		pending:     len(a.pending),
 		inFlight:    len(a.inFlight),
-		uploads:     len(a.uploads),
+		uploads:     len(activeUploads),
 		uploadBytes: uploadBytes,
 		failed:      len(a.failed),
 		decoded:     a.decodedCount,
@@ -212,6 +258,8 @@ func (a *canvasAtlas) ConfigureForDevice(maxTexDim uint32) (hiGrid, hiTile, loGr
 	if len(a.loSlots) != needLo {
 		a.loSlots = make([]atlasTierSlot, needLo)
 		clear(a.loByP)
+		a.loFreeCursor = 0
+		a.loEvictHand = 0
 	}
 	return a.hiGrid, a.hiTile, a.loGrid, a.loTile
 }
@@ -240,7 +288,18 @@ func (a *canvasAtlas) ResetGPUState() {
 	clear(a.pendingIdx)
 	a.pending = a.pending[:0]
 	a.curFrame = 0
+	for i := a.uploadHead; i < len(a.uploads); i++ {
+		if a.uploads[i].rgba != nil {
+			putTileRGBA(a.uploads[i].rgba)
+			a.uploads[i].rgba = nil
+		}
+	}
 	a.uploads = a.uploads[:0]
+	a.uploadHead = 0
+	a.hiFreeCursor = 0
+	a.loFreeCursor = 0
+	a.hiEvictHand = 0
+	a.loEvictHand = 0
 }
 
 func (a *canvasAtlas) Close() {
@@ -255,18 +314,45 @@ func (a *canvasAtlas) Close() {
 	a.wg.Wait()
 }
 
-func (a *canvasAtlas) lookupLocked(path string, frameSeq uint64) tileHandle {
+func (a *canvasAtlas) resolvePathLocked(path string, frameSeq uint64, wantHi, allowDecode bool, hintLo, hintHi *int32, hintGen *uint64) (tileHandle, bool) {
 	if frameSeq > a.curFrame {
 		a.curFrame = frameSeq
 	}
 	var h tileHandle
 	_, h.failed = a.failed[path]
-	if m, ok := a.metaByP[path]; ok {
-		h.uvX = m.uvX
-		h.uvY = m.uvY
-		h.aspect = m.aspect
+
+	loIdx := -1
+	hiIdx := -1
+	if hintGen != nil && *hintGen == a.gen {
+		if hintLo != nil && *hintLo >= 0 && int(*hintLo) < len(a.loSlots) && a.loSlots[*hintLo].path == path {
+			loIdx = int(*hintLo)
+		}
+		if hintHi != nil && *hintHi >= 0 && int(*hintHi) < len(a.hiSlots) && a.hiSlots[*hintHi].path == path {
+			hiIdx = int(*hintHi)
+		}
 	}
-	if loIdx, ok := a.loByP[path]; ok {
+	if loIdx < 0 {
+		if idx, ok := a.loByP[path]; ok {
+			loIdx = idx
+		}
+	}
+	if hiIdx < 0 {
+		if idx, ok := a.hiByP[path]; ok {
+			hiIdx = idx
+		}
+	}
+	if hintGen != nil {
+		*hintGen = a.gen
+	}
+	if hintLo != nil {
+		*hintLo = int32(loIdx)
+	}
+	if hintHi != nil {
+		*hintHi = int32(hiIdx)
+	}
+
+	var loUploading, hiUploading bool
+	if loIdx >= 0 {
 		sl := &a.loSlots[loIdx]
 		sl.lastUsed = frameSeq
 		h.loSlot = loIdx
@@ -276,10 +362,11 @@ func (a *canvasAtlas) lookupLocked(path string, frameSeq uint64) tileHandle {
 			h.uvY = sl.uvY
 			h.aspect = sl.aspect
 		} else if sl.uploading {
+			loUploading = true
 			h.loading = true
 		}
 	}
-	if hiIdx, ok := a.hiByP[path]; ok {
+	if hiIdx >= 0 {
 		sl := &a.hiSlots[hiIdx]
 		sl.lastUsed = frameSeq
 		h.hiSlot = hiIdx
@@ -289,10 +376,118 @@ func (a *canvasAtlas) lookupLocked(path string, frameSeq uint64) tileHandle {
 			h.uvY = sl.uvY
 			h.aspect = sl.aspect
 		} else if sl.uploading {
+			hiUploading = true
 			h.loading = true
 		}
 	}
+	if !h.hasLo && !h.hasHi {
+		if m, ok := a.metaByP[path]; ok {
+			h.uvX = m.uvX
+			h.uvY = m.uvY
+			h.aspect = m.aspect
+		}
+	}
 	h.ready = h.hasHi || h.hasLo
+
+	if !allowDecode || a.stopped || h.failed {
+		return h, false
+	}
+	needLo := !h.hasLo && !loUploading
+	needHi := wantHi && !h.hasHi && !hiUploading
+	if !needLo && !needHi {
+		return h, false
+	}
+	if a.inFlight[path] {
+		h.loading = true
+		return h, false
+	}
+	if idx, ok := a.pendingIdx[path]; ok {
+		a.pending[idx].lastFrame = frameSeq
+		if needHi {
+			a.pending[idx].wantHi = true
+		}
+		h.loading = true
+		return h, false
+	}
+	a.pendingIdx[path] = len(a.pending)
+	a.pending = append(a.pending, decodeJob{
+		path:      path,
+		wantHi:    needHi,
+		hiTile:    a.hiTile,
+		loTile:    a.loTile,
+		lastFrame: frameSeq,
+		gen:       a.gen,
+	})
+	h.loading = true
+	return h, true
+}
+
+func (a *canvasAtlas) ResolveFrame(frameSeq uint64, wantHi bool, nodes []*cardSceneNode, indices []int, allowDecode func(int) bool, out []tileHandle) []tileHandle {
+	if cap(out) < len(indices) {
+		out = make([]tileHandle, len(indices))
+	} else {
+		out = out[:len(indices)]
+	}
+	if len(indices) == 0 {
+		return out
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	woke := false
+	for i, idx := range indices {
+		if idx < 0 || idx >= len(nodes) {
+			out[i] = tileHandle{}
+			continue
+		}
+		n := nodes[idx]
+		if n.imgPath == "" || n.collageCount >= 2 {
+			out[i] = tileHandle{}
+			continue
+		}
+		allow := allowDecode == nil || allowDecode(idx)
+		h, queued := a.resolvePathLocked(n.imgPath, frameSeq, wantHi, allow, &n.atlasLoSlot, &n.atlasHiSlot, &n.atlasGen)
+		out[i] = h
+		if queued {
+			woke = true
+		}
+	}
+	if woke {
+		select {
+		case a.wakeCh <- struct{}{}:
+		default:
+		}
+	}
+	return out
+}
+
+func (a *canvasAtlas) TouchPreloadBatch(frameSeq uint64, wantHi bool, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.stopped {
+		return
+	}
+	woke := false
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if _, queued := a.resolvePathLocked(p, frameSeq, wantHi, true, nil, nil, nil); queued {
+			woke = true
+		}
+	}
+	if woke {
+		select {
+		case a.wakeCh <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (a *canvasAtlas) lookupLocked(path string, frameSeq uint64) tileHandle {
+	h, _ := a.resolvePathLocked(path, frameSeq, false, false, nil, nil, nil)
 	return h
 }
 
@@ -311,44 +506,11 @@ func (a *canvasAtlas) Touch(path string, frameSeq uint64, wantHi bool) tileHandl
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-
-	h := a.lookupLocked(path, frameSeq)
-	loUploading := false
-	if loIdx, ok := a.loByP[path]; ok {
-		loUploading = a.loSlots[loIdx].uploading
-	}
-	hiUploading := false
-	if hiIdx, ok := a.hiByP[path]; ok {
-		hiUploading = a.hiSlots[hiIdx].uploading
-	}
-	needLo := !h.hasLo && !loUploading
-	needHi := wantHi && !h.hasHi && !hiUploading
-	if (needLo || needHi) && !a.stopped {
-		if _, bad := a.failed[path]; !bad {
-			if a.inFlight[path] {
-				h.loading = true
-			} else if idx, ok := a.pendingIdx[path]; ok {
-				a.pending[idx].lastFrame = frameSeq
-				if needHi {
-					a.pending[idx].wantHi = true
-				}
-				h.loading = true
-			} else {
-				a.pendingIdx[path] = len(a.pending)
-				a.pending = append(a.pending, decodeJob{
-					path:      path,
-					wantHi:    needHi,
-					hiTile:    a.hiTile,
-					loTile:    a.loTile,
-					lastFrame: frameSeq,
-					gen:       a.gen,
-				})
-				h.loading = true
-				select {
-				case a.wakeCh <- struct{}{}:
-				default:
-				}
-			}
+	h, queued := a.resolvePathLocked(path, frameSeq, wantHi, true, nil, nil, nil)
+	if queued {
+		select {
+		case a.wakeCh <- struct{}{}:
+		default:
 		}
 	}
 	return h
@@ -430,6 +592,80 @@ func (a *canvasAtlas) allocSlotLocked(slots []atlasTierSlot, byPath map[string]i
 	return oldestIdx, true
 }
 
+func (a *canvasAtlas) allocTierSlotLocked(isLo bool, path string, frameSeq uint64) (int, bool) {
+	var (
+		slots      []atlasTierSlot
+		byPath     map[string]int
+		freeCursor *int
+		evictHand  *int
+	)
+	if isLo {
+		slots = a.loSlots
+		byPath = a.loByP
+		freeCursor = &a.loFreeCursor
+		evictHand = &a.loEvictHand
+	} else {
+		slots = a.hiSlots
+		byPath = a.hiByP
+		freeCursor = &a.hiFreeCursor
+		evictHand = &a.hiEvictHand
+	}
+	n := len(slots)
+	if n <= 64 {
+		return a.allocSlotLocked(slots, byPath, path, frameSeq)
+	}
+	if idx, ok := byPath[path]; ok {
+		slots[idx].lastUsed = frameSeq
+		return idx, true
+	}
+	if len(byPath) < n {
+		start := *freeCursor % n
+		for i := range n {
+			idx := (start + i) % n
+			if slots[idx].path == "" {
+				*freeCursor = (idx + 1) % n
+				slots[idx] = atlasTierSlot{path: path, lastUsed: frameSeq}
+				byPath[path] = idx
+				return idx, true
+			}
+		}
+	}
+	start := *evictHand % n
+	win := min(n, atlasEvictScanWindow)
+	oldestIdx := -1
+	var oldestSeq uint64 = math.MaxUint64
+	for i := range win {
+		idx := (start + i) % n
+		if slots[idx].lastUsed < frameSeq && slots[idx].lastUsed < oldestSeq {
+			oldestSeq = slots[idx].lastUsed
+			oldestIdx = idx
+		}
+	}
+	if oldestIdx < 0 && win < n {
+		for i := win; i < n; i++ {
+			idx := (start + i) % n
+			if slots[idx].lastUsed < frameSeq && slots[idx].lastUsed < oldestSeq {
+				oldestSeq = slots[idx].lastUsed
+				oldestIdx = idx
+				break
+			}
+		}
+	}
+	if oldestIdx < 0 {
+		*evictHand = (start + win) % n
+		return -1, false
+	}
+	*evictHand = (oldestIdx + 1) % n
+	oldPath := slots[oldestIdx].path
+	if oldPath != "" {
+		delete(byPath, oldPath)
+		a.evictCount++
+	}
+	slots[oldestIdx] = atlasTierSlot{path: path, lastUsed: frameSeq}
+	byPath[path] = oldestIdx
+	return oldestIdx, true
+}
+
 func (a *canvasAtlas) worker() {
 	defer a.wg.Done()
 	for {
@@ -473,25 +709,42 @@ func (a *canvasAtlas) completeDecode(job decodeJob, src image.Image) {
 		frame = 1
 	}
 
-	var decodedAny bool
-	loRGBA, loUVX, loUVY := fitImageToTile(src, job.loTile)
-	loIdx, okLo := a.allocSlotLocked(a.loSlots, a.loByP, job.path, frame)
-	if okLo && loRGBA != nil {
-		a.loSlots[loIdx].resident = false
-		a.loSlots[loIdx].uploading = true
-		a.loSlots[loIdx].uvX = loUVX
-		a.loSlots[loIdx].uvY = loUVY
-		a.loSlots[loIdx].aspect = aspect
-		a.loSlots[loIdx].lastUsed = frame
-		a.metaByP[job.path] = atlasMeta{uvX: loUVX, uvY: loUVY, aspect: aspect}
-		a.uploads = append(a.uploads, dirtyTileUpload{isLo: true, slot: loIdx, path: job.path, gen: job.gen, rgba: loRGBA})
-		decodedAny = true
+	var (
+		decodedAny            bool
+		loRGBA, hiRGBA        *image.RGBA
+		loUVX, loUVY          float32
+		hiUVX, hiUVY          float32
+		hiFitW, hiFitH        int
+	)
+	if job.wantHi {
+		hiRGBA, hiFitW, hiFitH, hiUVX, hiUVY = fitImageToTileWithDims(src, job.hiTile)
+		if hiRGBA != nil {
+			loRGBA, loUVX, loUVY = downsampleTileRGBA(hiRGBA, hiFitW, hiFitH, job.loTile)
+		}
+	} else {
+		loRGBA, loUVX, loUVY = fitImageToTile(src, job.loTile)
 	}
 
-	if job.wantHi {
-		hiRGBA, hiUVX, hiUVY := fitImageToTile(src, job.hiTile)
-		hiIdx, okHi := a.allocSlotLocked(a.hiSlots, a.hiByP, job.path, frame)
-		if okHi && hiRGBA != nil {
+	if loRGBA != nil {
+		loIdx, okLo := a.allocTierSlotLocked(true, job.path, frame)
+		if okLo {
+			a.loSlots[loIdx].resident = false
+			a.loSlots[loIdx].uploading = true
+			a.loSlots[loIdx].uvX = loUVX
+			a.loSlots[loIdx].uvY = loUVY
+			a.loSlots[loIdx].aspect = aspect
+			a.loSlots[loIdx].lastUsed = frame
+			a.metaByP[job.path] = atlasMeta{uvX: loUVX, uvY: loUVY, aspect: aspect}
+			a.uploads = append(a.uploads, dirtyTileUpload{isLo: true, slot: loIdx, path: job.path, gen: job.gen, rgba: loRGBA})
+			decodedAny = true
+		} else {
+			putTileRGBA(loRGBA)
+		}
+	}
+
+	if job.wantHi && hiRGBA != nil {
+		hiIdx, okHi := a.allocTierSlotLocked(false, job.path, frame)
+		if okHi {
 			a.hiSlots[hiIdx].resident = false
 			a.hiSlots[hiIdx].uploading = true
 			a.hiSlots[hiIdx].uvX = hiUVX
@@ -501,6 +754,8 @@ func (a *canvasAtlas) completeDecode(job decodeJob, src image.Image) {
 			a.metaByP[job.path] = atlasMeta{uvX: hiUVX, uvY: hiUVY, aspect: aspect}
 			a.uploads = append(a.uploads, dirtyTileUpload{isLo: false, slot: hiIdx, path: job.path, gen: job.gen, rgba: hiRGBA})
 			decodedAny = true
+		} else {
+			putTileRGBA(hiRGBA)
 		}
 	}
 	if decodedAny {
@@ -532,81 +787,106 @@ func (a *canvasAtlas) FlushUploads(dev *gpu.Device, hiTex, loTex *gpu.Texture, b
 		budget = atlasMaxUploadsPerFrame
 	}
 	a.mu.Lock()
-	if len(a.uploads) == 0 {
+	if a.uploadHead >= len(a.uploads) {
+		if len(a.uploads) > 0 {
+			a.uploads = a.uploads[:0]
+			a.uploadHead = 0
+		}
 		a.mu.Unlock()
 		return 0, false
 	}
-	batch := make([]dirtyTileUpload, 0, min(budget, len(a.uploads)))
-	consumed := 0
+	batch := a.flushBatch[:0]
+	var bytesUsed int64
+	consumed := a.uploadHead
 	for consumed < len(a.uploads) && len(batch) < budget {
 		u := a.uploads[consumed]
+		if len(batch) >= 4 && u.rgba != nil && bytesUsed+int64(len(u.rgba.Pix)) > atlasMaxUploadBytesPerFrame {
+			break
+		}
 		consumed++
 		if u.rgba == nil || u.gen != a.gen {
+			putTileRGBA(u.rgba)
 			continue
 		}
 		if u.isLo {
 			if u.slot < 0 || u.slot >= len(a.loSlots) || a.loSlots[u.slot].path != u.path {
+				putTileRGBA(u.rgba)
 				continue
 			}
 		} else {
 			if u.slot < 0 || u.slot >= len(a.hiSlots) || a.hiSlots[u.slot].path != u.path {
+				putTileRGBA(u.rgba)
 				continue
 			}
 		}
+		bytesUsed += int64(len(u.rgba.Pix))
 		batch = append(batch, u)
 	}
-	copy(a.uploads, a.uploads[consumed:])
-	a.uploads = a.uploads[:len(a.uploads)-consumed]
-	remaining = len(a.uploads) > 0
+	a.uploadHead = consumed
+	if a.uploadHead >= len(a.uploads) {
+		a.uploads = a.uploads[:0]
+		a.uploadHead = 0
+	} else if a.uploadHead >= 64 && a.uploadHead*2 >= len(a.uploads) {
+		n := copy(a.uploads, a.uploads[a.uploadHead:])
+		a.uploads = a.uploads[:n]
+		a.uploadHead = 0
+	}
+	remaining = a.uploadHead < len(a.uploads)
 	hiGrid, hiTile := a.hiGrid, a.hiTile
 	loGrid, loTile := a.loGrid, a.loTile
+	a.flushBatch = batch
 	a.mu.Unlock()
 
-	done := make([]dirtyTileUpload, 0, len(batch))
+	a.mu.Lock()
+	done := a.flushDone[:0]
+	a.mu.Unlock()
+
 	for _, u := range batch {
 		if u.isLo {
-			if loTex == nil {
-				continue
+			if loTex != nil {
+				col := uint32(u.slot % loGrid)
+				row := uint32(u.slot / loGrid)
+				dev.WriteTextureRegion(gpu.TextureWrite{
+					Texture: loTex,
+					OriginX: col * uint32(loTile),
+					OriginY: row * uint32(loTile),
+					Width:   uint32(loTile),
+					Height:  uint32(loTile),
+				}, u.rgba.Pix, gpu.DataLayout{
+					BytesPerRow:  uint32(u.rgba.Stride),
+					RowsPerImage: uint32(loTile),
+				})
+				done = append(done, dirtyTileUpload{isLo: true, slot: u.slot, path: u.path, gen: u.gen})
+				uploaded++
 			}
-			col := uint32(u.slot % loGrid)
-			row := uint32(u.slot / loGrid)
-			dev.WriteTextureRegion(gpu.TextureWrite{
-				Texture: loTex,
-				OriginX: col * uint32(loTile),
-				OriginY: row * uint32(loTile),
-				Width:   uint32(loTile),
-				Height:  uint32(loTile),
-			}, u.rgba.Pix, gpu.DataLayout{
-				BytesPerRow:  uint32(u.rgba.Stride),
-				RowsPerImage: uint32(loTile),
-			})
-			done = append(done, u)
-			uploaded++
 		} else {
-			if hiTex == nil {
-				continue
+			if hiTex != nil {
+				col := uint32(u.slot % hiGrid)
+				row := uint32(u.slot / hiGrid)
+				dev.WriteTextureRegion(gpu.TextureWrite{
+					Texture: hiTex,
+					OriginX: col * uint32(hiTile),
+					OriginY: row * uint32(hiTile),
+					Width:   uint32(hiTile),
+					Height:  uint32(hiTile),
+				}, u.rgba.Pix, gpu.DataLayout{
+					BytesPerRow:  uint32(u.rgba.Stride),
+					RowsPerImage: uint32(hiTile),
+				})
+				done = append(done, dirtyTileUpload{isLo: false, slot: u.slot, path: u.path, gen: u.gen})
+				uploaded++
 			}
-			col := uint32(u.slot % hiGrid)
-			row := uint32(u.slot / hiGrid)
-			dev.WriteTextureRegion(gpu.TextureWrite{
-				Texture: hiTex,
-				OriginX: col * uint32(hiTile),
-				OriginY: row * uint32(hiTile),
-				Width:   uint32(hiTile),
-				Height:  uint32(hiTile),
-			}, u.rgba.Pix, gpu.DataLayout{
-				BytesPerRow:  uint32(u.rgba.Stride),
-				RowsPerImage: uint32(hiTile),
-			})
-			done = append(done, u)
-			uploaded++
 		}
+		putTileRGBA(u.rgba)
 	}
+	a.mu.Lock()
 	if len(done) > 0 {
-		a.mu.Lock()
 		a.markUploadedLocked(done)
-		a.mu.Unlock()
 	}
+	clear(batch)
+	a.flushBatch = batch[:0]
+	a.flushDone = done[:0]
+	a.mu.Unlock()
 	return uploaded, remaining
 }
 
@@ -658,127 +938,7 @@ func fitTileDims(srcW, srcH, tileSize int) (fitW, fitH int, uvX, uvY float32) {
 	return fitW, fitH, float32(fitW) / float32(tileSize), float32(fitH) / float32(tileSize)
 }
 
-func fitImageToTile(src image.Image, tileSize int) (*image.RGBA, float32, float32) {
-	b := src.Bounds()
-	srcW, srcH := b.Dx(), b.Dy()
-	if srcW <= 0 || srcH <= 0 || tileSize <= 0 {
-		return nil, 1, 1
-	}
-	fitW, fitH, uvX, uvY := fitTileDims(srcW, srcH, tileSize)
-	dst := image.NewRGBA(image.Rect(0, 0, tileSize, tileSize))
-	dp := dst.Pix
-	dStride := dst.Stride
-
-	switch s := src.(type) {
-	case *image.RGBA:
-		sp := s.Pix
-		sStride := s.Stride
-		for y := range fitH {
-			sy := (y * srcH) / fitH
-			sRow := sp[sy*sStride:]
-			dOff := y * dStride
-			for x := range fitW {
-				sx := ((x * srcW) / fitW) * 4
-				dp[dOff] = sRow[sx]
-				dp[dOff+1] = sRow[sx+1]
-				dp[dOff+2] = sRow[sx+2]
-				dp[dOff+3] = sRow[sx+3]
-				dOff += 4
-			}
-		}
-	case *image.NRGBA:
-		sp := s.Pix
-		sStride := s.Stride
-		for y := range fitH {
-			sy := (y * srcH) / fitH
-			sRow := sp[sy*sStride:]
-			dOff := y * dStride
-			for x := range fitW {
-				sx := ((x * srcW) / fitW) * 4
-				a := uint32(sRow[sx+3])
-				dp[dOff] = uint8((uint32(sRow[sx]) * a) / 255)
-				dp[dOff+1] = uint8((uint32(sRow[sx+1]) * a) / 255)
-				dp[dOff+2] = uint8((uint32(sRow[sx+2]) * a) / 255)
-				dp[dOff+3] = uint8(a)
-				dOff += 4
-			}
-		}
-	case *image.YCbCr:
-		for y := range fitH {
-			sy := b.Min.Y + (y*srcH)/fitH
-			yi := (sy - s.Rect.Min.Y) * s.YStride
-			var ciBase int
-			switch s.SubsampleRatio {
-			case image.YCbCrSubsampleRatio444:
-				ciBase = (sy - s.Rect.Min.Y) * s.CStride
-			case image.YCbCrSubsampleRatio422:
-				ciBase = (sy - s.Rect.Min.Y) * s.CStride
-			case image.YCbCrSubsampleRatio420:
-				ciBase = ((sy / 2) - (s.Rect.Min.Y / 2)) * s.CStride
-			case image.YCbCrSubsampleRatio440:
-				ciBase = ((sy / 2) - (s.Rect.Min.Y / 2)) * s.CStride
-			case image.YCbCrSubsampleRatio411:
-				ciBase = (sy - s.Rect.Min.Y) * s.CStride
-			case image.YCbCrSubsampleRatio410:
-				ciBase = ((sy / 2) - (s.Rect.Min.Y / 2)) * s.CStride
-			default:
-				ciBase = (sy - s.Rect.Min.Y) * s.CStride
-			}
-			dOff := y * dStride
-			for x := range fitW {
-				sx := b.Min.X + (x*srcW)/fitW
-				yy := s.Y[yi+(sx-s.Rect.Min.X)]
-				var ci int
-				switch s.SubsampleRatio {
-				case image.YCbCrSubsampleRatio444, image.YCbCrSubsampleRatio440:
-					ci = ciBase + (sx - s.Rect.Min.X)
-				case image.YCbCrSubsampleRatio422, image.YCbCrSubsampleRatio420:
-					ci = ciBase + (sx/2 - s.Rect.Min.X/2)
-				case image.YCbCrSubsampleRatio411, image.YCbCrSubsampleRatio410:
-					ci = ciBase + (sx/4 - s.Rect.Min.X/4)
-				default:
-					ci = ciBase + (sx - s.Rect.Min.X)
-				}
-				r, g, bl := color.YCbCrToRGB(yy, s.Cb[ci], s.Cr[ci])
-				dp[dOff] = r
-				dp[dOff+1] = g
-				dp[dOff+2] = bl
-				dp[dOff+3] = 255
-				dOff += 4
-			}
-		}
-	case *image.Gray:
-		sp := s.Pix
-		sStride := s.Stride
-		for y := range fitH {
-			sy := (y * srcH) / fitH
-			sRow := sp[sy*sStride:]
-			dOff := y * dStride
-			for x := range fitW {
-				v := sRow[(x*srcW)/fitW]
-				dp[dOff] = v
-				dp[dOff+1] = v
-				dp[dOff+2] = v
-				dp[dOff+3] = 255
-				dOff += 4
-			}
-		}
-	default:
-		for y := range fitH {
-			sy := b.Min.Y + (y*srcH)/fitH
-			dOff := y * dStride
-			for x := range fitW {
-				sx := b.Min.X + (x*srcW)/fitW
-				c := color.RGBAModel.Convert(src.At(sx, sy)).(color.RGBA)
-				dp[dOff] = c.R
-				dp[dOff+1] = c.G
-				dp[dOff+2] = c.B
-				dp[dOff+3] = c.A
-				dOff += 4
-			}
-		}
-	}
-
+func padTileEdges(dp []uint8, dStride, fitW, fitH, tileSize int) {
 	if fitW < tileSize {
 		for y := range fitH {
 			srcOff := y*dStride + (fitW-1)*4
@@ -795,5 +955,280 @@ func fitImageToTile(src image.Image, tileSize int) (*image.RGBA, float32, float3
 		dstRow := fitH * dStride
 		copy(dp[dstRow:dstRow+limX*4], dp[srcRow:srcRow+limX*4])
 	}
+}
+
+func ycbcrToRGB(y, cb, cr uint8) (uint8, uint8, uint8) {
+	yy1 := int32(y) * 0x10101
+	cb1 := int32(cb) - 128
+	cr1 := int32(cr) - 128
+	r := (yy1 + 91881*cr1) >> 16
+	g := (yy1 - 22554*cb1 - 46802*cr1) >> 16
+	b := (yy1 + 116130*cb1) >> 16
+	if uint32(r)&^0xff != 0 {
+		if r < 0 {
+			r = 0
+		} else {
+			r = 255
+		}
+	}
+	if uint32(g)&^0xff != 0 {
+		if g < 0 {
+			g = 0
+		} else {
+			g = 255
+		}
+	}
+	if uint32(b)&^0xff != 0 {
+		if b < 0 {
+			b = 0
+		} else {
+			b = 255
+		}
+	}
+	return uint8(r), uint8(g), uint8(b)
+}
+
+func downsampleTileRGBA(src *image.RGBA, srcW, srcH, dstTileSize int) (*image.RGBA, float32, float32) {
+	if src == nil || srcW <= 0 || srcH <= 0 || dstTileSize <= 0 {
+		return nil, 1, 1
+	}
+	fitW, fitH, uvX, uvY := fitTileDims(srcW, srcH, dstTileSize)
+	dst := getTileRGBA(dstTileSize)
+	sp := src.Pix
+	sStride := src.Stride
+	dp := dst.Pix
+	dStride := dst.Stride
+
+	for y := range fitH {
+		y0 := (y * srcH) / fitH
+		y1 := ((y + 1) * srcH) / fitH
+		if y1 <= y0 {
+			y1 = min(srcH, y0+1)
+		}
+		dOff := y * dStride
+		for x := range fitW {
+			x0 := (x * srcW) / fitW
+			x1 := ((x + 1) * srcW) / fitW
+			if x1 <= x0 {
+				x1 = min(srcW, x0+1)
+			}
+			var sr, sg, sb, sa, cnt uint32
+			for sy := y0; sy < y1; sy++ {
+				rowOff := sy * sStride
+				for sx := x0; sx < x1; sx++ {
+					off := rowOff + sx*4
+					sr += uint32(sp[off])
+					sg += uint32(sp[off+1])
+					sb += uint32(sp[off+2])
+					sa += uint32(sp[off+3])
+					cnt++
+				}
+			}
+			dp[dOff] = uint8(sr / cnt)
+			dp[dOff+1] = uint8(sg / cnt)
+			dp[dOff+2] = uint8(sb / cnt)
+			dp[dOff+3] = uint8(sa / cnt)
+			dOff += 4
+		}
+	}
+	padTileEdges(dp, dStride, fitW, fitH, dstTileSize)
 	return dst, uvX, uvY
+}
+
+func fitImageToTile(src image.Image, tileSize int) (*image.RGBA, float32, float32) {
+	img, _, _, uvX, uvY := fitImageToTileWithDims(src, tileSize)
+	return img, uvX, uvY
+}
+
+func fitImageToTileWithDims(src image.Image, tileSize int) (*image.RGBA, int, int, float32, float32) {
+	b := src.Bounds()
+	srcW, srcH := b.Dx(), b.Dy()
+	if srcW <= 0 || srcH <= 0 || tileSize <= 0 {
+		return nil, 0, 0, 1, 1
+	}
+	fitW, fitH, uvX, uvY := fitTileDims(srcW, srcH, tileSize)
+	dst := getTileRGBA(tileSize)
+	dp := dst.Pix
+	dStride := dst.Stride
+	stepX := (srcW << 16) / fitW
+
+	switch s := src.(type) {
+	case *image.RGBA:
+		sp := s.Pix
+		sStride := s.Stride
+		for y := range fitH {
+			sy := (y * srcH) / fitH
+			sRow := sp[sy*sStride:]
+			dOff := y * dStride
+			fx := 0
+			for range fitW {
+				sx := (fx >> 16) * 4
+				dp[dOff] = sRow[sx]
+				dp[dOff+1] = sRow[sx+1]
+				dp[dOff+2] = sRow[sx+2]
+				dp[dOff+3] = sRow[sx+3]
+				dOff += 4
+				fx += stepX
+			}
+		}
+	case *image.NRGBA:
+		sp := s.Pix
+		sStride := s.Stride
+		for y := range fitH {
+			sy := (y * srcH) / fitH
+			sRow := sp[sy*sStride:]
+			dOff := y * dStride
+			fx := 0
+			for range fitW {
+				sx := (fx >> 16) * 4
+				a := uint32(sRow[sx+3])
+				dp[dOff] = uint8((uint32(sRow[sx]) * a) / 255)
+				dp[dOff+1] = uint8((uint32(sRow[sx+1]) * a) / 255)
+				dp[dOff+2] = uint8((uint32(sRow[sx+2]) * a) / 255)
+				dp[dOff+3] = uint8(a)
+				dOff += 4
+				fx += stepX
+			}
+		}
+	case *image.YCbCr:
+		minX := b.Min.X
+		minY := b.Min.Y
+		rectMinX := s.Rect.Min.X
+		rectMinY := s.Rect.Min.Y
+		yPix, cbPix, crPix := s.Y, s.Cb, s.Cr
+		yStride, cStride := s.YStride, s.CStride
+		switch s.SubsampleRatio {
+		case image.YCbCrSubsampleRatio420:
+			cBaseX := rectMinX / 2
+			cBaseY := rectMinY / 2
+			for y := range fitH {
+				sy := minY + (y*srcH)/fitH
+				yi := (sy - rectMinY) * yStride
+				ciBase := (sy/2 - cBaseY) * cStride
+				dOff := y * dStride
+				fx := 0
+				for range fitW {
+					sx := minX + (fx >> 16)
+					ci := ciBase + (sx/2 - cBaseX)
+					r, g, bl := ycbcrToRGB(yPix[yi+sx-rectMinX], cbPix[ci], crPix[ci])
+					dp[dOff] = r
+					dp[dOff+1] = g
+					dp[dOff+2] = bl
+					dp[dOff+3] = 255
+					dOff += 4
+					fx += stepX
+				}
+			}
+		case image.YCbCrSubsampleRatio422:
+			cBaseX := rectMinX / 2
+			for y := range fitH {
+				sy := minY + (y*srcH)/fitH
+				yi := (sy - rectMinY) * yStride
+				ciBase := (sy - rectMinY) * cStride
+				dOff := y * dStride
+				fx := 0
+				for range fitW {
+					sx := minX + (fx >> 16)
+					ci := ciBase + (sx/2 - cBaseX)
+					r, g, bl := ycbcrToRGB(yPix[yi+sx-rectMinX], cbPix[ci], crPix[ci])
+					dp[dOff] = r
+					dp[dOff+1] = g
+					dp[dOff+2] = bl
+					dp[dOff+3] = 255
+					dOff += 4
+					fx += stepX
+				}
+			}
+		case image.YCbCrSubsampleRatio444:
+			for y := range fitH {
+				sy := minY + (y*srcH)/fitH
+				yi := (sy - rectMinY) * yStride
+				ciBase := (sy - rectMinY) * cStride
+				dOff := y * dStride
+				fx := 0
+				for range fitW {
+					sx := minX + (fx >> 16)
+					offX := sx - rectMinX
+					ci := ciBase + offX
+					r, g, bl := ycbcrToRGB(yPix[yi+offX], cbPix[ci], crPix[ci])
+					dp[dOff] = r
+					dp[dOff+1] = g
+					dp[dOff+2] = bl
+					dp[dOff+3] = 255
+					dOff += 4
+					fx += stepX
+				}
+			}
+		default:
+			for y := range fitH {
+				sy := minY + (y*srcH)/fitH
+				yi := (sy - rectMinY) * yStride
+				var ciBase int
+				switch s.SubsampleRatio {
+				case image.YCbCrSubsampleRatio440, image.YCbCrSubsampleRatio410:
+					ciBase = (sy/2 - rectMinY/2) * cStride
+				default:
+					ciBase = (sy - rectMinY) * cStride
+				}
+				dOff := y * dStride
+				fx := 0
+				for range fitW {
+					sx := minX + (fx >> 16)
+					var ci int
+					switch s.SubsampleRatio {
+					case image.YCbCrSubsampleRatio440:
+						ci = ciBase + (sx - rectMinX)
+					case image.YCbCrSubsampleRatio411, image.YCbCrSubsampleRatio410:
+						ci = ciBase + (sx/4 - rectMinX/4)
+					default:
+						ci = ciBase + (sx - rectMinX)
+					}
+					r, g, bl := ycbcrToRGB(yPix[yi+sx-rectMinX], cbPix[ci], crPix[ci])
+					dp[dOff] = r
+					dp[dOff+1] = g
+					dp[dOff+2] = bl
+					dp[dOff+3] = 255
+					dOff += 4
+					fx += stepX
+				}
+			}
+		}
+	case *image.Gray:
+		sp := s.Pix
+		sStride := s.Stride
+		for y := range fitH {
+			sy := (y * srcH) / fitH
+			sRow := sp[sy*sStride:]
+			dOff := y * dStride
+			fx := 0
+			for range fitW {
+				v := sRow[fx>>16]
+				dp[dOff] = v
+				dp[dOff+1] = v
+				dp[dOff+2] = v
+				dp[dOff+3] = 255
+				dOff += 4
+				fx += stepX
+			}
+		}
+	default:
+		for y := range fitH {
+			sy := b.Min.Y + (y*srcH)/fitH
+			dOff := y * dStride
+			fx := 0
+			for range fitW {
+				sx := b.Min.X + (fx >> 16)
+				c := color.RGBAModel.Convert(src.At(sx, sy)).(color.RGBA)
+				dp[dOff] = c.R
+				dp[dOff+1] = c.G
+				dp[dOff+2] = c.B
+				dp[dOff+3] = c.A
+				dOff += 4
+				fx += stepX
+			}
+		}
+	}
+
+	padTileEdges(dp, dStride, fitW, fitH, tileSize)
+	return dst, fitW, fitH, uvX, uvY
 }

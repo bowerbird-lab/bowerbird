@@ -159,7 +159,6 @@ func renderHUDOverlay(
 	modeMemo *nsgocore.Memo[string],
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
 
 	children := make([]nsgocore.Node, 0, 4)
 
@@ -321,7 +320,7 @@ func renderHUDOverlay(
 											Overlay:           true,
 											TopLeft:           topLeft,
 											Expanded:          expanded,
-											EnableTransitions: transitionsEnabled,
+											EnableTransitions: animationsEnabled(cx, spec),
 											OnToggle: func() {
 												if focusGallery != nil {
 													focusGallery()
@@ -518,7 +517,7 @@ func renderHUDOverlay(
 					return
 				}
 				searchOpen.Set(false)
-				animate := spec.EnableTransitions == nil || spec.EnableTransitions()
+				animate := animationsEnabled(cx, spec)
 				st.cam.FocusWorldRect(n.x.target, n.y.target, n.w.target, max(n.h.target, n.fullH), animate)
 				if spec.SetSelection != nil {
 					spec.SetSelection([]string{id})
@@ -532,7 +531,7 @@ func renderHUDOverlay(
 			}
 			runArrange := func(arrangeMode string) {
 				menuOpen.Set(false)
-				animate := spec.EnableTransitions == nil || spec.EnableTransitions()
+				animate := animationsEnabled(cx, spec)
 				pad := max(st.cam.vpH, 600.0)
 				vMinX, vMinY, vMaxX, vMaxY := st.cam.VisibleWorldRect(pad)
 				onlySelected := len(st.scene.selectedSet) >= 2
@@ -550,7 +549,7 @@ func renderHUDOverlay(
 			}
 			runReset := func() {
 				menuOpen.Set(false)
-				animate := spec.EnableTransitions == nil || spec.EnableTransitions()
+				animate := animationsEnabled(cx, spec)
 				pad := max(st.cam.vpH, 600.0)
 				vMinX, vMinY, vMaxX, vMaxY := st.cam.VisibleWorldRect(pad)
 				st.scene.ResetFreeformLayout(animate, true, vMinX, vMinY, vMaxX, vMaxY)
@@ -1049,7 +1048,7 @@ func renderHUDOverlay(
 								},
 							},
 							btn("gallery-freeform-zoom-out", icons.ZoomOut, func() {
-								st.cam.ZoomAroundScreen(0.8, st.cam.vpW*0.5, st.cam.vpH*0.5, false)
+								st.cam.ZoomAroundScreen(0.8, st.cam.vpW*0.5, st.cam.vpH*0.5, !animationsEnabled(cx, spec))
 								st.markDirty()
 							}),
 							nsgocore.Text{
@@ -1061,14 +1060,14 @@ func renderHUDOverlay(
 								StyleFunc: ui.Colored(colors.Text),
 							},
 							btn("gallery-freeform-zoom-in", icons.ZoomIn, func() {
-								st.cam.ZoomAroundScreen(1.25, st.cam.vpW*0.5, st.cam.vpH*0.5, false)
+								st.cam.ZoomAroundScreen(1.25, st.cam.vpW*0.5, st.cam.vpH*0.5, !animationsEnabled(cx, spec))
 								st.markDirty()
 							}),
 							btn("gallery-freeform-reset", icons.RotateCcw, func() {
 								if minX, minY, maxX, maxY, ok := st.scene.WorldBounds(); ok {
-									st.cam.FitWorldBounds(minX, minY, maxX, maxY, 80, true)
+									st.cam.FitWorldBounds(minX, minY, maxX, maxY, 80, animationsEnabled(cx, spec))
 								} else {
-									st.cam.FitWorldBounds(0, 0, 0, 0, 80, true)
+									st.cam.FitWorldBounds(0, 0, 0, 0, 80, animationsEnabled(cx, spec))
 								}
 								st.markDirty()
 							}),

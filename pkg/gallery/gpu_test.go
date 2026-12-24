@@ -5,6 +5,8 @@ import (
 	"math"
 	"testing"
 
+	appui "bowerbird/pkg/ui"
+
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -210,7 +212,7 @@ func TestGPUCanvasFreeformAutoHidesNames(t *testing.T) {
 			dimsAt:    spec.DimsAt,
 			animate:   false,
 		})
-		st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, gpuVisibleOverscan, st.visibleScratch)
+		st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, gpuRenderOverscan, st.visibleScratch)
 		st.scene.SyncVisibleMetadata(st.visibleScratch, 1, 10, 0, 0, nil, spec.ItemAt, false, nil)
 		st.syncHUD(&spec)
 		if got := st.hudItems.Get(); len(got) != 0 {
@@ -227,7 +229,7 @@ func TestGPUCanvasFreeformAutoHidesNames(t *testing.T) {
 			dimsAt:    spec.DimsAt,
 			animate:   false,
 		})
-		st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, gpuVisibleOverscan, st.visibleScratch)
+		st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, gpuRenderOverscan, st.visibleScratch)
 		st.syncHUD(&spec)
 		if got := st.hudItems.Get(); len(got) != 1 || !got[0].showNames {
 			t.Fatalf("expected Justified to show name HUD items, got %+v", got)
@@ -591,4 +593,183 @@ func TestDesktopTouchGesturesDisabledByDefaultAndEnabledByOption(t *testing.T) {
 	if contextCalls != 1 || st.cam.x == startX {
 		t.Fatalf("expected touch active when enabled: contextCalls=%d camX=%v startX=%v", contextCalls, st.cam.x, startX)
 	}
+}
+
+func TestGPUCanvasRespectsMotionModeAndEnableTransitions(t *testing.T) {
+	var transOn *nsgocore.Signal[bool]
+	var motionMode *nsgocore.Signal[appui.MotionMode]
+	var gotAnim bool
+	var st *gpuCanvasState
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		transOn = nsgocore.NewSignal(cx, true)
+		motionMode = nsgocore.NewSignal(cx, appui.MotionEnabled)
+		st = newGPUCanvasState(cx)
+		spec := Spec{
+			EnableTransitions: transOn.Get,
+			MotionMode:        motionMode.Get,
+		}
+		cx.Effect(func() {
+			gotAnim = animationsEnabled(cx, &spec)
+		})
+		return nsgocore.View{}
+	})
+	defer st.atlas.Close()
+
+	app.Settle()
+	if !gotAnim {
+		t.Fatalf("expected animationsEnabled=true when EnableTransitions=true and MotionEnabled")
+	}
+
+	app.Post(func() { motionMode.Set(appui.MotionReduced) })
+	app.Settle()
+	if gotAnim {
+		t.Fatalf("expected animationsEnabled=false when MotionMode=MotionReduced")
+	}
+
+	app.Post(func() {
+		motionMode.Set(appui.MotionEnabled)
+		transOn.Set(false)
+	})
+	app.Settle()
+	if gotAnim {
+		t.Fatalf("expected animationsEnabled=false when EnableTransitions=false")
+	}
+
+	app.Post(func() {
+		st.cam.setViewport(800, 600)
+		st.cam.setMode(cameraModeFreeform)
+		st.cam.smoothEnabled = false
+		st.cam.ZoomAroundScreen(2.0, 400, 300, false)
+		if st.cam.zoom != 2.0 || st.cam.zoomActive {
+			t.Fatalf("expected zoom to snap when smoothEnabled=false, got zoom=%v active=%v", st.cam.zoom, st.cam.zoomActive)
+		}
+		st.cam.StartFling(500, 300)
+		if st.cam.vx != 0 || st.cam.vy != 0 {
+			t.Fatalf("expected fling disabled when smoothEnabled=false, got (%v,%v)", st.cam.vx, st.cam.vy)
+		}
+		st.cam.JumpTo(100, 100)
+		if st.stepScrollEnergy(1.0/60.0, false) || st.scrollEnergy != 0 {
+			t.Fatalf("expected scrollEnergy=0 when animations disabled, got %v", st.scrollEnergy)
+		}
+	})
+}
+
+func TestGPUCanvasEdgeScrollAnimationCurveAndBounds(t *testing.T) {
+	var st *gpuCanvasState
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		return nsgocore.View{}
+	})
+	defer st.atlas.Close()
+
+	app.Post(func() {
+		st.cam.setViewport(800, 600)
+		st.cam.setContentHeight(3000)
+		st.cam.setMode(cameraModeVertical)
+
+		st.stepScrollEnergy(1.0/60.0, true)
+		st.cam.JumpTo(0, 120)
+		if !st.stepScrollEnergy(1.0/60.0, true) || st.scrollEnergy <= 0 {
+			t.Fatalf("expected scrollEnergy to ramp up during scroll, got %v", st.scrollEnergy)
+		}
+		for range 120 {
+			st.stepScrollEnergy(1.0/60.0, true)
+		}
+		if st.scrollEnergy != 0 {
+			t.Fatalf("expected scrollEnergy to decay to 0 after stopping, got %v", st.scrollEnergy)
+		}
+
+		st.cam.JumpTo(0, 0)
+		l, topIn, r, botIn, band := computeEdgeScrollInsets(st.cam, false)
+		if l != 0 || r != 0 || topIn != 0 || botIn <= 0 {
+			t.Fatalf("unexpected vertical top insets: l=%v top=%v r=%v bot=%v band=%v", l, topIn, r, botIn, band)
+		}
+		scTop, aTop := evalEdgeScrollTransform(400, 40, 80, 60, 800, 600, l, topIn, r, botIn, band, 1.0, false)
+		if scTop != 1.0 || aTop != 1.0 {
+			t.Fatalf("expected row 0 at cam.y=0 to keep full scale/alpha, got sc=%v a=%v", scTop, aTop)
+		}
+
+		st.cam.JumpTo(0, 600)
+		l, topIn, r, botIn, band = computeEdgeScrollInsets(st.cam, false)
+		scCenter, aCenter := evalEdgeScrollTransform(400, 300, 80, 60, 800, 600, l, topIn, r, botIn, band, 1.0, false)
+		if scCenter != 1.0 || aCenter != 1.0 {
+			t.Fatalf("expected centered card full scale/alpha, got sc=%v a=%v", scCenter, aCenter)
+		}
+		scNear, aNear := evalEdgeScrollTransform(400, topIn-30, 80, 60, 800, 600, l, topIn, r, botIn, band, 1.0, false)
+		scFar, aFar := evalEdgeScrollTransform(400, topIn-180, 80, 60, 800, 600, l, topIn, r, botIn, band, 1.0, false)
+		if !(scCenter > scNear && scNear > scFar && scFar >= edgeScrollMinScale) {
+			t.Fatalf("expected monotonic vertical edge scale: center=%v near=%v far=%v", scCenter, scNear, scFar)
+		}
+		if !(aCenter > aNear && aNear > aFar && aFar >= edgeScrollMinAlpha) {
+			t.Fatalf("expected monotonic vertical edge alpha: center=%v near=%v far=%v", aCenter, aNear, aFar)
+		}
+
+		lf, tf, rf, bf, bfBand := computeEdgeScrollInsets(st.cam, true)
+		fCenter, _ := evalEdgeScrollTransform(400, 300, 80, 60, 800, 600, lf, tf, rf, bf, bfBand, 1.0, true)
+		fEdge, fEdgeA := evalEdgeScrollTransform(lf-40, tf-40, 80, 60, 800, 600, lf, tf, rf, bf, bfBand, 1.0, true)
+		fCornerFar, fCornerFarA := evalEdgeScrollTransform(lf-200, tf-200, 80, 60, 800, 600, lf, tf, rf, bf, bfBand, 1.0, true)
+		if !(fCenter == 1.0 && fCenter > fEdge && fEdge > fCornerFar && fEdgeA > fCornerFarA) {
+			t.Fatalf("expected monotonic freeform 2D corner scale/alpha: center=%v edge=%v(%v) far=%v(%v)", fCenter, fEdge, fEdgeA, fCornerFar, fCornerFarA)
+		}
+	})
+}
+
+func TestGPUCanvasHUDHysteresisSkipsReconcileOnSmallScroll(t *testing.T) {
+	const count = 40
+	items := make([]Item, count)
+	ratios := make([]float32, count)
+	for i := range count {
+		items[i] = Item{ID: fmt.Sprintf("hh-%d", i), Name: fmt.Sprintf("Item %d", i), Width: 300, Height: 300}
+		ratios[i] = 1.0
+	}
+	spec := Spec{
+		ShowNames: func() bool { return true },
+		Count:     func() int { return len(items) },
+		IDAt:      func(i int) string { return items[i].ID },
+		DimsAt:    func(i int) (int, int) { return items[i].Width, items[i].Height },
+		ItemAt:    func(i int, _ string) Item { return items[i] },
+	}
+	var st *gpuCanvasState
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		return nsgocore.View{}
+	})
+	defer st.atlas.Close()
+
+	app.Post(func() {
+		st.cam.setViewport(840, 600)
+		plan := computePlanState(layoutPrefs{layoutMode: ModeGrid, rowHeight: 3, showNames: true}, ratios, 840, count, items[0].ID)
+		st.cam.setContentHeight(float64(plan.padY*2 + plan.plan.TotalHeight))
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeGrid,
+			plan:      plan,
+			itemCount: count,
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+		st.syncHUD(&spec)
+		firstSlice := st.hudItems.Get()
+		if len(firstSlice) == 0 {
+			t.Fatalf("expected non-empty initial hudItems")
+		}
+		firstPtr := &firstSlice[0]
+
+		st.cam.JumpTo(0, 80)
+		st.syncHUD(&spec)
+		if st.hudCam.Get().camY != 80 {
+			t.Fatalf("expected hudCam updated to 80, got %v", st.hudCam.Get().camY)
+		}
+		secondSlice := st.hudItems.Get()
+		if &secondSlice[0] != firstPtr {
+			t.Fatalf("expected small scroll within hysteresis band to reuse hudItems without rebuild")
+		}
+
+		st.cam.JumpTo(0, 800)
+		st.syncHUD(&spec)
+		thirdSlice := st.hudItems.Get()
+		if len(thirdSlice) == 0 || &thirdSlice[0] == firstPtr {
+			t.Fatalf("expected large scroll outside hysteresis band to rebuild hudItems")
+		}
+	})
 }

@@ -187,7 +187,7 @@ func renderPagesOverlay(
 		}
 	}
 
-	transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
+	transitionsEnabled := animationsEnabled(cx, spec)
 	colors := ui.ColorsOf(cx)
 
 	veil := nsgocore.View{

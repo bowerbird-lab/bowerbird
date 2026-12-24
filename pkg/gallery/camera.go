@@ -265,9 +265,29 @@ func (c *camera2D) PanByScreenDelta(dx, dy float64, dragging bool) {
 	}
 }
 
+func (c *camera2D) Snap() {
+	c.x = c.targetX
+	c.y = c.targetY
+	c.zoom = c.targetZoom
+	c.vx = 0
+	c.vy = 0
+	c.zoomVel = 0
+	c.zoomActive = false
+	c.fitAnimating = false
+	c.overscroll = false
+	if c.mode == cameraModeVertical {
+		c.ClampVerticalBounds()
+	}
+}
+
 func (c *camera2D) StartFling(vx, vy float64) {
 	c.fitAnimating = false
 	c.dragging = false
+	if !c.smoothEnabled {
+		c.vx = 0
+		c.vy = 0
+		return
+	}
 	if c.mode == cameraModeVertical {
 		c.vx = 0
 		c.vy = vy
@@ -294,7 +314,7 @@ func (c *camera2D) ZoomAroundScreen(factor, sx, sy float64, immediate bool) {
 	}
 	c.fitAnimating = false
 	wx, wy := c.ScreenToWorld(sx, sy)
-	if immediate {
+	if immediate || !c.smoothEnabled {
 		oldZoom := c.safeZoom()
 		leadX := c.targetX - c.x
 		leadY := c.targetY - c.y

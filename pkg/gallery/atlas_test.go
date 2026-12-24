@@ -229,3 +229,48 @@ func TestAtlasResidentWaitsForUploadAndAvoidsDuplicateDecode(t *testing.T) {
 		t.Fatalf("expected tile ready after upload commit, got %+v", h)
 	}
 }
+
+func TestAtlasResolveFrameBatchCacheHitAndPool(t *testing.T) {
+	a := newCanvasAtlas()
+	defer a.Close()
+
+	yc := image.NewYCbCr(image.Rect(0, 0, 128, 64), image.YCbCrSubsampleRatio420)
+	for i := range yc.Y {
+		yc.Y[i] = 180
+	}
+	for i := range yc.Cb {
+		yc.Cb[i] = 128
+		yc.Cr[i] = 128
+	}
+	a.completeDecode(decodeJob{path: "batch-1", wantHi: true, hiTile: 128, loTile: 64, lastFrame: 1, gen: a.gen}, yc)
+	a.mu.Lock()
+	uploads := append([]dirtyTileUpload(nil), a.uploads[a.uploadHead:]...)
+	a.markUploadedLocked(uploads)
+	a.mu.Unlock()
+	for _, u := range uploads {
+		putTileRGBA(u.rgba)
+	}
+
+	node := &cardSceneNode{id: "n1", index: 0, imgPath: "batch-1", atlasLoSlot: -1, atlasHiSlot: -1}
+	nodes := []*cardSceneNode{node}
+	indices := []int{0}
+
+	out := a.ResolveFrame(2, true, nodes, indices, nil, nil)
+	if len(out) != 1 || !out[0].ready || !out[0].hasLo || !out[0].hasHi {
+		t.Fatalf("expected ResolveFrame ready handle, got %+v", out)
+	}
+	if node.atlasLoSlot < 0 || node.atlasHiSlot < 0 || node.atlasGen != a.gen {
+		t.Fatalf("expected slot hints cached on node, got lo=%d hi=%d gen=%d", node.atlasLoSlot, node.atlasHiSlot, node.atlasGen)
+	}
+
+	out = a.ResolveFrame(3, true, nodes, indices, nil, out)
+	if !out[0].ready || out[0].loSlot != int(node.atlasLoSlot) || out[0].hiSlot != int(node.atlasHiSlot) {
+		t.Fatalf("expected ResolveFrame cache hit, got %+v", out)
+	}
+
+	a.ResetGPUState()
+	out = a.ResolveFrame(4, true, nodes, indices, nil, out)
+	if out[0].ready || node.atlasLoSlot != -1 || node.atlasHiSlot != -1 {
+		t.Fatalf("expected ResetGPUState to invalidate slot hints, got ready=%v lo=%d hi=%d", out[0].ready, node.atlasLoSlot, node.atlasHiSlot)
+	}
+}

@@ -195,6 +195,16 @@ func computePlanState(lp layoutPrefs, ratios []float32, cw float32, count int, f
 			firstID: "",
 		}
 	}
+	if lp.layoutMode == ModeFreeform {
+		return planState{
+			lp:        lp,
+			cw:        cw,
+			padX:      12,
+			padY:      12,
+			firstID:   firstID,
+			itemCount: count,
+		}
+	}
 	if lp.layoutMode == ModeList {
 		const padX float32 = 10
 		const padY float32 = 10

@@ -1,8 +1,9 @@
 package gallery
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 
 	"github.com/owocc/bowerbird/shared/uikit"
 )
@@ -74,6 +75,9 @@ type cardSceneNode struct {
 	settled     bool
 	inAnim      bool
 	layoutEpoch uint64
+	atlasGen    uint64
+	atlasLoSlot int32
+	atlasHiSlot int32
 
 	fullH float64
 
@@ -129,6 +133,11 @@ type sceneSyncParams struct {
 	camDeltaY        float64
 }
 
+type scoredNodeIdx struct {
+	idx  int
+	dist float64
+}
+
 type sceneEngine struct {
 	mode            string
 	freeformScope   string
@@ -140,6 +149,8 @@ type sceneEngine struct {
 	freeformPos     map[string]CanvasPoint
 	freeformNextZ   int
 	layoutEpoch     uint64
+	zOrderRev       uint64
+	selectionRev    uint64
 	verticalPlan    planState
 	verticalHeaderH float64
 
@@ -149,7 +160,10 @@ type sceneEngine struct {
 	dragStarts  []dragItemStart
 	dragging    bool
 
-	rectsScratch []worldRect
+	rectsScratch      []worldRect
+	scoredScratch     []scoredNodeIdx
+	closestScratch    []int
+	unhydratedScratch []int
 }
 
 func newSceneEngine() *sceneEngine {
@@ -477,6 +491,7 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 
 	e.mode = p.mode
 	e.layoutEpoch++
+	e.zOrderRev++
 	epoch := e.layoutEpoch
 	if p.mode != ModeFreeform {
 		e.verticalPlan = p.plan
@@ -503,6 +518,8 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 	rects := e.rectsScratch[:0]
 
 	overlap := 0
+	minCount := min(prevCount, p.itemCount)
+	overlapThreshold := int(math.Ceil(float64(minCount) * 0.20))
 	for i := range p.itemCount {
 		if p.idAt == nil {
 			break
@@ -513,10 +530,12 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 		}
 		if _, ok := prevByID[id]; ok {
 			overlap++
+			if minCount > 0 && overlap >= overlapThreshold {
+				break
+			}
 		}
 	}
-	minCount := min(prevCount, p.itemCount)
-	datasetSwitched = prevCount == 0 || (minCount > 0 && float64(overlap) < float64(minCount)*0.20) || (p.mode == ModeFreeform && scopeChanged)
+	datasetSwitched = prevCount == 0 || (minCount > 0 && overlap < overlapThreshold) || (p.mode == ModeFreeform && scopeChanged)
 
 	if p.mode == ModeFreeform {
 		if datasetSwitched && !scopeChanged {
@@ -526,7 +545,10 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 		e.ensureFreeformLayout(p.itemCount, p.idAt, p.dimsAt, p.savedFreeform)
 	}
 
-	seen := make(map[string]struct{}, p.itemCount)
+	var seen map[string]struct{}
+	if !datasetSwitched && p.animate {
+		seen = make(map[string]struct{}, p.itemCount)
+	}
 	for i := range p.itemCount {
 		if p.idAt == nil {
 			break
@@ -535,7 +557,9 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 		if id == "" {
 			continue
 		}
-		seen[id] = struct{}{}
+		if seen != nil {
+			seen[id] = struct{}{}
+		}
 
 		var tx, ty, tw, th, fullH float64
 		var ratio float32 = 1.0
@@ -564,17 +588,19 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 		n, exists := prevByID[id]
 		if !exists {
 			n = &cardSceneNode{
-				id:        id,
-				index:     i,
-				zOrder:    i,
-				imgRatio:  ratio,
-				metaRev:   -1,
-				fullH:     fullH,
-				selected:  e.selectedSet[id],
-				hovered:   e.hoveredID == id,
-				dropOver:  e.dropID == id,
-				dropScale: springVal{pos: 1, target: 1},
-				hoverLift: springVal{pos: 0, target: 0},
+				id:          id,
+				index:       i,
+				zOrder:      i,
+				imgRatio:    ratio,
+				metaRev:     -1,
+				atlasLoSlot: -1,
+				atlasHiSlot: -1,
+				fullH:       fullH,
+				selected:    e.selectedSet[id],
+				hovered:     e.hoveredID == id,
+				dropOver:    e.dropID == id,
+				dropScale:   springVal{pos: 1, target: 1},
+				hoverLift:   springVal{pos: 0, target: 0},
 			}
 			n.x.snap(tx)
 			n.y.snap(ty)
@@ -724,6 +750,22 @@ func (e *sceneEngine) Step(dt float64) bool {
 	return moving
 }
 
+func (e *sceneEngine) SnapAnimations() {
+	for _, n := range e.animating {
+		n.x.snap(n.x.target)
+		n.y.snap(n.y.target)
+		n.w.snap(n.w.target)
+		n.h.snap(n.h.target)
+		n.alpha.snap(n.alpha.target)
+		n.dropScale.snap(n.dropScale.target)
+		n.hoverLift.snap(n.hoverLift.target)
+		n.settled = true
+		n.inAnim = false
+	}
+	e.animating = e.animating[:0]
+	e.exiting = nil
+}
+
 func (e *sceneEngine) SetHovered(id string, animate bool) bool {
 	if e.hoveredID == id {
 		return false
@@ -804,6 +846,7 @@ func (e *sceneEngine) SyncSelection(ids []string) bool {
 			n.selected = true
 		}
 	}
+	e.selectionRev++
 	return true
 }
 
@@ -811,11 +854,7 @@ func (e *sceneEngine) selectClosestIndices(indices []int, limit int, centerWX, c
 	if limit <= 0 || len(indices) <= limit {
 		return indices
 	}
-	type scored struct {
-		idx  int
-		dist float64
-	}
-	list := make([]scored, 0, len(indices))
+	list := e.scoredScratch[:0]
 	for _, idx := range indices {
 		if idx < 0 || idx >= len(e.nodes) {
 			continue
@@ -823,18 +862,20 @@ func (e *sceneEngine) selectClosestIndices(indices []int, limit int, centerWX, c
 		n := e.nodes[idx]
 		dx := (n.x.pos + n.w.pos*0.5) - centerWX
 		dy := (n.y.pos + n.h.pos*0.5) - centerWY
-		list = append(list, scored{idx: idx, dist: dx*dx + dy*dy})
+		list = append(list, scoredNodeIdx{idx: idx, dist: dx*dx + dy*dy})
 	}
-	sort.Slice(list, func(i, j int) bool {
-		return list[i].dist < list[j].dist
+	slices.SortFunc(list, func(a, b scoredNodeIdx) int {
+		return cmp.Compare(a.dist, b.dist)
 	})
+	e.scoredScratch = list
 	if len(list) > limit {
 		list = list[:limit]
 	}
-	out := make([]int, len(list))
-	for i, s := range list {
-		out[i] = s.idx
+	out := e.closestScratch[:0]
+	for _, s := range list {
+		out = append(out, s.idx)
 	}
+	e.closestScratch = out
 	return out
 }
 
@@ -853,18 +894,28 @@ func (e *sceneEngine) SyncVisibleMetadata(indices []int, dataRev int, maxHydrate
 	if itemAt == nil {
 		return
 	}
-	targets := indices
-	if maxHydrate > 0 && len(indices) > maxHydrate {
-		targets = e.selectClosestIndices(indices, maxHydrate, centerWX, centerWY)
+	pending := e.unhydratedScratch[:0]
+	for _, idx := range indices {
+		if idx < 0 || idx >= len(e.nodes) {
+			continue
+		}
+		if e.nodes[idx].metaRev != dataRev {
+			pending = append(pending, idx)
+		}
+	}
+	e.unhydratedScratch = pending
+	if len(pending) == 0 {
+		return
+	}
+	targets := pending
+	if maxHydrate > 0 && len(pending) > maxHydrate {
+		targets = e.selectClosestIndices(pending, maxHydrate, centerWX, centerWY)
 	}
 	for _, idx := range targets {
 		if idx < 0 || idx >= len(e.nodes) {
 			continue
 		}
 		n := e.nodes[idx]
-		if n.metaRev == dataRev {
-			continue
-		}
 		n.metaRev = dataRev
 		it := itemAt(n.index, n.id)
 		n.imgPath = it.ImagePath
@@ -907,6 +958,9 @@ func (e *sceneEngine) BeginFreeformDrag(ids []string) {
 		})
 	}
 	e.dragging = len(e.dragStarts) > 0
+	if e.dragging {
+		e.zOrderRev++
+	}
 }
 
 func (e *sceneEngine) MoveFreeformDrag(dxWorld, dyWorld float64) {
@@ -1017,6 +1071,7 @@ func (e *sceneEngine) ArrangeFreeform(mode string, onlySelected bool, animate bo
 	}
 	e.rectsScratch = rects
 	e.spatial.Rebuild(rects)
+	e.zOrderRev++
 	return moves, arrangedAll
 }
 
@@ -1140,18 +1195,18 @@ func (e *sceneEngine) QueryVisibleSorted(cam *camera2D, marginScreenPx float64, 
 			}
 		}
 		if addedExtra {
-			sort.Ints(out)
+			slices.Sort(out)
 		}
 		return out
 	}
 	out := e.spatial.QueryRect(float32(minX), float32(minY), float32(maxX), float32(maxY), dst[:0])
-	sort.Slice(out, func(i, j int) bool {
-		ni := e.nodes[out[i]]
-		nj := e.nodes[out[j]]
+	slices.SortFunc(out, func(a, b int) int {
+		ni := e.nodes[a]
+		nj := e.nodes[b]
 		if ni.zOrder != nj.zOrder {
-			return ni.zOrder < nj.zOrder
+			return cmp.Compare(ni.zOrder, nj.zOrder)
 		}
-		return ni.index < nj.index
+		return cmp.Compare(ni.index, nj.index)
 	})
 	return out
 }
