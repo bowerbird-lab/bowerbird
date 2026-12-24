@@ -2,7 +2,6 @@ package gallery
 
 import (
 	"math"
-	"slices"
 	"time"
 
 	"github.com/owocc/bowerbird/shared/uikit"
@@ -64,6 +63,7 @@ type planState struct {
 	cols      int
 	firstID   string
 	itemCount int
+	ratiosRev uint64
 }
 
 func equalPlanState(a, b planState) bool {
@@ -75,13 +75,15 @@ func equalPlanState(a, b planState) bool {
 		a.cols != b.cols ||
 		a.firstID != b.firstID ||
 		a.itemCount != b.itemCount ||
-		a.plan.TotalHeight != b.plan.TotalHeight {
+		a.ratiosRev != b.ratiosRev ||
+		a.plan.TotalHeight != b.plan.TotalHeight ||
+		a.plan.SlotCount() != b.plan.SlotCount() {
 		return false
 	}
 	if a.lp.layoutMode != ModeGrid && a.lp.rowHeight != b.lp.rowHeight {
 		return false
 	}
-	return slices.Equal(a.plan.Slots, b.plan.Slots)
+	return true
 }
 
 type scrollBand struct {
@@ -119,7 +121,7 @@ func buildCrossZoomGhost(
 	scaleRatio, oldStartScale float64,
 	imagePathAt func(int) string,
 ) *crossZoomGhost {
-	if scaleRatio <= 0 || len(prev.plan.Slots) == 0 {
+	if scaleRatio <= 0 || prev.plan.SlotCount() == 0 {
 		return nil
 	}
 	bandTop := float32(max(0.0, prevScrollY-canvasHeaderH-float64(prev.padY)))
@@ -131,7 +133,7 @@ func buildCrossZoomGhost(
 
 	slots := make([]crossZoomGhostSlot, 0, lastSlot-firstSlot)
 	for i := firstSlot; i < lastSlot; i++ {
-		s := prev.plan.Slots[i]
+		s := prev.plan.SlotAt(i)
 		if s.Index < 0 || s.Index >= prev.itemCount {
 			continue
 		}
@@ -186,13 +188,18 @@ func buildCrossZoomGhost(
 }
 
 func computePlanState(lp layoutPrefs, ratios []float32, cw float32, count int, firstID string) planState {
+	return computePlanStateInto(nil, lp, ratios, 0, cw, count, firstID)
+}
+
+func computePlanStateInto(dst *uikit.GalleryPlan, lp layoutPrefs, ratios []float32, ratiosRev uint64, cw float32, count int, firstID string) planState {
 	if count == 0 {
 		return planState{
-			lp:      lp,
-			cw:      cw,
-			padX:    12,
-			padY:    12,
-			firstID: "",
+			lp:        lp,
+			cw:        cw,
+			padX:      12,
+			padY:      12,
+			firstID:   "",
+			ratiosRev: ratiosRev,
 		}
 	}
 	if lp.layoutMode == ModeFreeform {
@@ -203,6 +210,7 @@ func computePlanState(lp layoutPrefs, ratios []float32, cw float32, count int, f
 			padY:      12,
 			firstID:   firstID,
 			itemCount: count,
+			ratiosRev: ratiosRev,
 		}
 	}
 	if lp.layoutMode == ModeList {
@@ -215,7 +223,7 @@ func computePlanState(lp layoutPrefs, ratios []float32, cw float32, count int, f
 		}
 		rowH := float32(clampFloat(lp.rowHeight/3.5, 42, 64, 48))
 		return planState{
-			plan:      uikit.BuildListPlan(count, w, rowH, gap),
+			plan:      uikit.BuildFastListPlan(count, w, rowH, gap),
 			lp:        lp,
 			cw:        cw,
 			padX:      padX,
@@ -238,7 +246,7 @@ func computePlanState(lp layoutPrefs, ratios []float32, cw float32, count int, f
 	if lp.layoutMode == ModeGrid {
 		cols := max(int(lp.rowHeight), 2)
 		return planState{
-			plan:      uikit.BuildGridPlan(count, w, gap, cols, lp.showNames, captionH),
+			plan:      uikit.BuildFastGridPlan(count, w, gap, cols, lp.showNames, captionH),
 			lp:        lp,
 			cw:        cw,
 			padX:      padX,
@@ -248,19 +256,29 @@ func computePlanState(lp layoutPrefs, ratios []float32, cw float32, count int, f
 			itemCount: count,
 		}
 	}
+	var plan uikit.GalleryPlan
+	if dst != nil {
+		uikit.BuildJustifiedPlanInto(dst, ratios, w, float32(lp.rowHeight), gap, lp.showNames, captionH)
+		plan = *dst
+	} else {
+		plan = uikit.BuildJustifiedPlan(ratios, w, float32(lp.rowHeight), gap, lp.showNames, captionH)
+	}
 	return planState{
-		plan:      uikit.BuildJustifiedPlan(ratios, w, float32(lp.rowHeight), gap, lp.showNames, captionH),
+		plan:      plan,
 		lp:        lp,
 		cw:        cw,
 		padX:      padX,
 		padY:      padY,
 		firstID:   firstID,
 		itemCount: count,
+		ratiosRev: ratiosRev,
 	}
 }
 
 func computeFocalAnchorScrollY(prev, cur planState, scrollY, vpH, focusY, canvasHeaderH float64) (nextScrollY, nextMaxScroll float64, changed bool) {
-	if scrollY <= 2 || len(prev.plan.Slots) == 0 || len(cur.plan.Slots) != len(prev.plan.Slots) {
+	prevCount := prev.plan.SlotCount()
+	curCount := cur.plan.SlotCount()
+	if scrollY <= 2 || prevCount == 0 || curCount != prevCount {
 		return scrollY, 0, false
 	}
 	prevAnchorY := scrollY + focusY - canvasHeaderH - float64(prev.padY)
@@ -273,20 +291,20 @@ func computeFocalAnchorScrollY(prev, cur planState, scrollY, vpH, focusY, canvas
 			first = 0
 			ok = true
 		} else {
-			first = len(prev.plan.Slots) - 1
+			first = prevCount - 1
 			ok = first >= 0
 		}
 	}
 	if !ok {
 		return scrollY, 0, false
 	}
-	oldSlot := prev.plan.Slots[first]
+	oldSlot := prev.plan.SlotAt(first)
 	idx := oldSlot.Index
-	if idx < 0 || idx >= len(cur.plan.Slots) {
+	if idx < 0 || idx >= curCount {
 		return scrollY, 0, false
 	}
 	frac := clampFloat((prevAnchorY-float64(oldSlot.Y))/max(float64(oldSlot.FullH), 1), 0, 1, 0.5)
-	newSlot := cur.plan.Slots[idx]
+	newSlot := cur.plan.SlotAt(idx)
 	nextAnchorY := float64(newSlot.Y) + frac*float64(newSlot.FullH)
 	nextTotalH := canvasHeaderH + float64(cur.padY*2+cur.plan.TotalHeight)
 	nextMaxScroll = max(0.0, nextTotalH-vpH)

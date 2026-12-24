@@ -202,9 +202,100 @@ type GalleryPlan struct {
 	Slots       []GallerySlot
 	Rows        []GalleryLayoutRow
 	TotalHeight float32
+
+	uniform bool
+	count   int
+	cols    int
+	numRows int
+	tileW   float32
+	tileH   float32
+	fullH   float32
+	gap     float32
+}
+
+func (p *GalleryPlan) Uniform() bool {
+	return p.uniform
+}
+
+func (p *GalleryPlan) SlotCount() int {
+	if p.uniform {
+		return p.count
+	}
+	return len(p.Slots)
+}
+
+func (p *GalleryPlan) RowCount() int {
+	if p.uniform {
+		return p.numRows
+	}
+	return len(p.Rows)
+}
+
+func (p *GalleryPlan) SlotAt(i int) GallerySlot {
+	if p.uniform {
+		row := i / p.cols
+		col := i - row*p.cols
+		return GallerySlot{
+			Index: i,
+			Row:   row,
+			X:     float32(col) * (p.tileW + p.gap),
+			Y:     float32(row) * (p.fullH + p.gap),
+			W:     p.tileW,
+			H:     p.tileH,
+			FullH: p.fullH,
+		}
+	}
+	return p.Slots[i]
+}
+
+func (p *GalleryPlan) RowAt(r int) GalleryLayoutRow {
+	if p.uniform {
+		start := r * p.cols
+		end := start + p.cols
+		if end > p.count {
+			end = p.count
+		}
+		return GalleryLayoutRow{
+			Y:      float32(r) * (p.fullH + p.gap),
+			Height: p.fullH,
+			Start:  start,
+			End:    end,
+		}
+	}
+	return p.Rows[r]
 }
 
 func (p *GalleryPlan) VisibleRowRange(topY, bottomY float32) (firstRow, lastRow int, ok bool) {
+	if p.uniform {
+		if p.numRows == 0 || bottomY < 0 || topY > p.TotalHeight {
+			return 0, 0, false
+		}
+		stepY := p.fullH + p.gap
+		if stepY <= 0 {
+			return 0, p.numRows - 1, true
+		}
+		firstRow = int(math.Ceil(float64(topY-p.fullH) / float64(stepY)))
+		if firstRow < 0 {
+			firstRow = 0
+		}
+		if firstRow >= p.numRows {
+			return 0, 0, false
+		}
+		if float32(firstRow)*stepY+p.fullH < topY {
+			firstRow++
+			if firstRow >= p.numRows {
+				return 0, 0, false
+			}
+		}
+		lastRow = int(math.Floor(float64(bottomY) / float64(stepY)))
+		if lastRow >= p.numRows {
+			lastRow = p.numRows - 1
+		}
+		if lastRow < firstRow {
+			return 0, 0, false
+		}
+		return firstRow, lastRow, true
+	}
 	n := len(p.Rows)
 	if n == 0 || bottomY < 0 || topY > p.TotalHeight {
 		return 0, 0, false
@@ -246,10 +337,41 @@ func (p *GalleryPlan) VisibleSlotRange(topY, bottomY float32) (firstSlot, lastSl
 	if !ok {
 		return 0, 0, false
 	}
+	if p.uniform {
+		firstSlot = firstRow * p.cols
+		lastSlot = (lastRow + 1) * p.cols
+		if lastSlot > p.count {
+			lastSlot = p.count
+		}
+		return firstSlot, lastSlot, true
+	}
 	return p.Rows[firstRow].Start, p.Rows[lastRow].End, true
 }
 
 func (p *GalleryPlan) IndexAtPoint(x, y float32) int {
+	if p.uniform {
+		if p.count == 0 || x < 0 || y < 0 || y > p.TotalHeight {
+			return -1
+		}
+		stepY := p.fullH + p.gap
+		stepX := p.tileW + p.gap
+		if stepY <= 0 || stepX <= 0 {
+			return -1
+		}
+		row := int(y / stepY)
+		if row < 0 || row >= p.numRows || y > float32(row)*stepY+p.fullH {
+			return -1
+		}
+		col := int(x / stepX)
+		if col < 0 || col >= p.cols || x > float32(col)*stepX+p.tileW {
+			return -1
+		}
+		idx := row*p.cols + col
+		if idx >= p.count {
+			return -1
+		}
+		return idx
+	}
 	firstRow, lastRow, ok := p.VisibleRowRange(y, y)
 	if !ok {
 		return -1
@@ -267,6 +389,47 @@ func (p *GalleryPlan) IndexAtPoint(x, y float32) int {
 }
 
 func (p *GalleryPlan) AppendItemsInRect(dst []int, left, top, right, bottom float32) []int {
+	if p.uniform {
+		firstRow, lastRow, ok := p.VisibleRowRange(top, bottom)
+		if !ok || right < 0 {
+			return dst
+		}
+		stepX := p.tileW + p.gap
+		if stepX <= 0 {
+			return dst
+		}
+		col0 := int(math.Ceil(float64(left-p.tileW) / float64(stepX)))
+		if col0 < 0 {
+			col0 = 0
+		}
+		if col0 >= p.cols {
+			return dst
+		}
+		if float32(col0)*stepX+p.tileW < left {
+			col0++
+			if col0 >= p.cols {
+				return dst
+			}
+		}
+		col1 := int(math.Floor(float64(right) / float64(stepX)))
+		if col1 >= p.cols {
+			col1 = p.cols - 1
+		}
+		if col1 < col0 {
+			return dst
+		}
+		for r := firstRow; r <= lastRow; r++ {
+			base := r * p.cols
+			for c := col0; c <= col1; c++ {
+				idx := base + c
+				if idx >= p.count {
+					break
+				}
+				dst = append(dst, idx)
+			}
+		}
+		return dst
+	}
 	firstRow, lastRow, ok := p.VisibleRowRange(top, bottom)
 	if !ok {
 		return dst
@@ -283,10 +446,25 @@ func (p *GalleryPlan) AppendItemsInRect(dst []int, left, top, right, bottom floa
 	return dst
 }
 
-func BuildJustifiedPlan(ratios []float32, containerWidth, targetHeight, gap float32, showCaption bool, captionHeight float32) GalleryPlan {
+func BuildJustifiedPlanInto(dst *GalleryPlan, ratios []float32, containerWidth, targetHeight, gap float32, showCaption bool, captionHeight float32) {
+	if dst == nil {
+		return
+	}
+	dst.uniform = false
+	dst.count = 0
+	dst.cols = 0
+	dst.numRows = 0
+	dst.tileW = 0
+	dst.tileH = 0
+	dst.fullH = 0
+	dst.gap = 0
+
 	n := len(ratios)
 	if n == 0 {
-		return GalleryPlan{}
+		dst.Slots = dst.Slots[:0]
+		dst.Rows = dst.Rows[:0]
+		dst.TotalHeight = 0
+		return
 	}
 	if containerWidth <= 0 {
 		containerWidth = 800
@@ -302,76 +480,82 @@ func BuildJustifiedPlan(ratios []float32, containerWidth, targetHeight, gap floa
 		extraH = captionHeight
 	}
 
-	slots := make([]GallerySlot, n)
+	if cap(dst.Slots) < n {
+		dst.Slots = make([]GallerySlot, n)
+	} else {
+		dst.Slots = dst.Slots[:n]
+	}
+	slots := dst.Slots
 	estPerRow := max(1, int(containerWidth/(targetHeight+gap)))
-	rows := make([]GalleryLayoutRow, 0, (n+estPerRow-1)/estPerRow+1)
+	estRows := (n+estPerRow-1)/estPerRow + 1
+	if cap(dst.Rows) < estRows {
+		dst.Rows = make([]GalleryLayoutRow, 0, estRows)
+	} else {
+		dst.Rows = dst.Rows[:0]
+	}
+	rows := dst.Rows
+
+	cw64 := float64(containerWidth)
+	th64 := float64(targetHeight)
+	gap64 := float64(gap)
+	maxH := th64 * 1.45
+	lastFillMaxH := th64 * 1.35
 
 	rowStart := 0
 	ratiosSum := 0.0
 	curY := float32(0)
 
-	commit := func(start, count int, sumRatios float64, fill bool) {
-		if count <= 0 || sumRatios <= 0 {
-			return
-		}
-		availableW := float64(containerWidth) - float64(gap)*float64(count-1)
-		if availableW < 40 {
-			availableW = 40
-		}
-		rowH := float64(targetHeight)
-		if fill {
-			rowH = availableW / sumRatios
-		}
-		if rowH < 64 {
-			rowH = 64
-		}
-		maxH := float64(targetHeight) * 1.45
-		if !fill && rowH > maxH {
-			rowH = maxH
-		}
-		tileH := float32(math.Round(rowH))
-		fullH := tileH + extraH
-		rowIdx := len(rows)
-		curX := float32(0)
-		for i := start; i < start+count; i++ {
-			r := float64(ratios[i])
-			if r <= 0 {
-				r = 1.0
-			}
-			tileW := float32(math.Round(rowH * r))
-			if tileW < 36 {
-				tileW = 36
-			}
-			slots[i] = GallerySlot{
-				Index: i,
-				Row:   rowIdx,
-				X:     curX,
-				Y:     curY,
-				W:     tileW,
-				H:     tileH,
-				FullH: fullH,
-			}
-			curX += tileW + gap
-		}
-		rows = append(rows, GalleryLayoutRow{
-			Y:      curY,
-			Height: fullH,
-			Start:  start,
-			End:    start + count,
-		})
-		curY += fullH + gap
-	}
-
-	for i, rf := range ratios {
-		r := float64(rf)
+	for i := range n {
+		r := float64(ratios[i])
 		if r <= 0 {
 			r = 1.0
 		}
 		count := i - rowStart + 1
 		nextSum := ratiosSum + r
-		projectedW := nextSum*float64(targetHeight) + float64(gap)*float64(count-1)
-		if count > 1 && projectedW > float64(containerWidth) {
-			commit(rowStart, i-rowStart, ratiosSum, true)
+		projectedW := nextSum*th64 + gap64*float64(count-1)
+		if count > 1 && projectedW > cw64 {
+			rowCount := i - rowStart
+			if rowCount > 0 && ratiosSum > 0 {
+				availableW := cw64 - gap64*float64(rowCount-1)
+				if availableW < 40 {
+					availableW = 40
+				}
+				rowH := availableW / ratiosSum
+				if rowH < 64 {
+					rowH = 64
+				}
+				tileH := float32(int(rowH + 0.5))
+				fullH := tileH + extraH
+				rowIdx := len(rows)
+				curX := float32(0)
+				for j := rowStart; j < rowStart+rowCount; j++ {
+					jr := float64(ratios[j])
+					if jr <= 0 {
+						jr = 1.0
+					}
+					tileW := float32(int(rowH*jr + 0.5))
+					if tileW < 36 {
+						tileW = 36
+					}
+					slots[j] = GallerySlot{
+						Index: j,
+						Row:   rowIdx,
+						X:     curX,
+						Y:     curY,
+						W:     tileW,
+						H:     tileH,
+						FullH: fullH,
+					}
+					curX += tileW + gap
+				}
+				rows = append(rows, GalleryLayoutRow{
+					Y:      curY,
+					Height: fullH,
+					Start:  rowStart,
+					End:    rowStart + rowCount,
+				})
+				curY += fullH + gap
+			}
 			rowStart = i
 			ratiosSum = r
 		} else {
@@ -379,10 +563,55 @@ func BuildJustifiedPlan(ratios []float32, containerWidth, targetHeight, gap floa
 		}
 		if i == n-1 {
 			remCount := i - rowStart + 1
-			availableW := float64(containerWidth) - float64(gap)*float64(remCount-1)
-			projectedH := availableW / math.Max(ratiosSum, 0.1)
-			shouldFill := projectedH <= float64(targetHeight)*1.35
-			commit(rowStart, remCount, ratiosSum, shouldFill)
+			if remCount > 0 && ratiosSum > 0 {
+				availableW := cw64 - gap64*float64(remCount-1)
+				projectedH := availableW / math.Max(ratiosSum, 0.1)
+				shouldFill := projectedH <= lastFillMaxH
+				if availableW < 40 {
+					availableW = 40
+				}
+				rowH := th64
+				if shouldFill {
+					rowH = availableW / ratiosSum
+				}
+				if rowH < 64 {
+					rowH = 64
+				}
+				if !shouldFill && rowH > maxH {
+					rowH = maxH
+				}
+				tileH := float32(int(rowH + 0.5))
+				fullH := tileH + extraH
+				rowIdx := len(rows)
+				curX := float32(0)
+				for j := rowStart; j < rowStart+remCount; j++ {
+					jr := float64(ratios[j])
+					if jr <= 0 {
+						jr = 1.0
+					}
+					tileW := float32(int(rowH*jr + 0.5))
+					if tileW < 36 {
+						tileW = 36
+					}
+					slots[j] = GallerySlot{
+						Index: j,
+						Row:   rowIdx,
+						X:     curX,
+						Y:     curY,
+						W:     tileW,
+						H:     tileH,
+						FullH: fullH,
+					}
+					curX += tileW + gap
+				}
+				rows = append(rows, GalleryLayoutRow{
+					Y:      curY,
+					Height: fullH,
+					Start:  rowStart,
+					End:    rowStart + remCount,
+				})
+				curY += fullH + gap
+			}
 		}
 	}
 
@@ -390,10 +619,79 @@ func BuildJustifiedPlan(ratios []float32, containerWidth, targetHeight, gap floa
 	if len(rows) > 0 {
 		totalH -= gap
 	}
+	dst.Slots = slots
+	dst.Rows = rows
+	dst.TotalHeight = totalH
+}
+
+func BuildJustifiedPlan(ratios []float32, containerWidth, targetHeight, gap float32, showCaption bool, captionHeight float32) GalleryPlan {
+	var p GalleryPlan
+	BuildJustifiedPlanInto(&p, ratios, containerWidth, targetHeight, gap, showCaption, captionHeight)
+	return p
+}
+
+func BuildFastGridPlan(count int, containerWidth, gap float32, cols int, showCaption bool, captionHeight float32) GalleryPlan {
+	if count <= 0 {
+		return GalleryPlan{}
+	}
+	if containerWidth <= 0 {
+		containerWidth = 800
+	}
+	if gap < 0 {
+		gap = 0
+	}
+	if cols < 1 {
+		cols = 1
+	}
+	extraH := float32(0)
+	if showCaption && captionHeight > 0 {
+		extraH = captionHeight
+	}
+	tileSize := (containerWidth - gap*float32(cols-1)) / float32(cols)
+	if tileSize < 48 {
+		tileSize = 48
+	}
+	tileSize = float32(math.Floor(float64(tileSize)))
+	fullH := tileSize + extraH
+	numRows := (count + cols - 1) / cols
+	totalH := float32(numRows)*fullH + float32(max(numRows-1, 0))*gap
 	return GalleryPlan{
-		Slots:       slots,
-		Rows:        rows,
 		TotalHeight: totalH,
+		uniform:     true,
+		count:       count,
+		cols:        cols,
+		numRows:     numRows,
+		tileW:       tileSize,
+		tileH:       tileSize,
+		fullH:       fullH,
+		gap:         gap,
+	}
+}
+
+func BuildFastListPlan(count int, containerWidth, rowHeight, gap float32) GalleryPlan {
+	if count <= 0 {
+		return GalleryPlan{}
+	}
+	if containerWidth <= 0 {
+		containerWidth = 800
+	}
+	if rowHeight <= 0 {
+		rowHeight = 48
+	}
+	if gap < 0 {
+		gap = 0
+	}
+	totalH := float32(count)*rowHeight + float32(max(count-1, 0))*gap
+	return GalleryPlan{
+		TotalHeight: totalH,
+		uniform:     true,
+		count:       count,
+		cols:        1,
+		numRows:     count,
+		tileW:       containerWidth,
+		tileH:       rowHeight,
+		fullH:       rowHeight,
+		gap:         gap,
 	}
 }
 

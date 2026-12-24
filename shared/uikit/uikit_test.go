@@ -130,3 +130,104 @@ func BenchmarkBuildJustifiedPlan_50k(b *testing.B) {
 		_, _, _ = p.VisibleSlotRange(20000, 21000)
 	}
 }
+
+func TestGalleryPlan_FastUniformGridAndListParity(t *testing.T) {
+	gridRef := BuildGridPlan(23, 620, 10, 3, true, 20)
+	gridFast := BuildFastGridPlan(23, 620, 10, 3, true, 20)
+	if !gridFast.Uniform() || gridFast.SlotCount() != gridRef.SlotCount() || gridFast.RowCount() != gridRef.RowCount() || gridFast.TotalHeight != gridRef.TotalHeight {
+		t.Fatalf("grid summary mismatch: fast=%+v ref total=%v rows=%d", gridFast, gridRef.TotalHeight, len(gridRef.Rows))
+	}
+	for i := range gridRef.SlotCount() {
+		if gridFast.SlotAt(i) != gridRef.SlotAt(i) {
+			t.Fatalf("grid slot %d mismatch: fast=%+v ref=%+v", i, gridFast.SlotAt(i), gridRef.SlotAt(i))
+		}
+	}
+	for r := range gridRef.RowCount() {
+		if gridFast.RowAt(r) != gridRef.RowAt(r) {
+			t.Fatalf("grid row %d mismatch: fast=%+v ref=%+v", r, gridFast.RowAt(r), gridRef.RowAt(r))
+		}
+	}
+	for _, top := range []float32{-100, 0, 100, 225, 500, gridRef.TotalHeight + 100} {
+		bot := top + 300
+		fr1, lr1, ok1 := gridRef.VisibleRowRange(top, bot)
+		fr2, lr2, ok2 := gridFast.VisibleRowRange(top, bot)
+		if fr1 != fr2 || lr1 != lr2 || ok1 != ok2 {
+			t.Fatalf("grid VisibleRowRange(%.0f,%.0f): fast=(%d,%d,%v) ref=(%d,%d,%v)", top, bot, fr2, lr2, ok2, fr1, lr1, ok1)
+		}
+		fs1, ls1, sok1 := gridRef.VisibleSlotRange(top, bot)
+		fs2, ls2, sok2 := gridFast.VisibleSlotRange(top, bot)
+		if fs1 != fs2 || ls1 != ls2 || sok1 != sok2 {
+			t.Fatalf("grid VisibleSlotRange(%.0f,%.0f): fast=(%d,%d,%v) ref=(%d,%d,%v)", top, bot, fs2, ls2, sok2, fs1, ls1, sok1)
+		}
+	}
+	for _, pt := range [][2]float32{{100, 100}, {205, 100}, {500, 300}, {100, 225}, {600, gridRef.TotalHeight - 10}} {
+		if g1, g2 := gridRef.IndexAtPoint(pt[0], pt[1]), gridFast.IndexAtPoint(pt[0], pt[1]); g1 != g2 {
+			t.Fatalf("grid IndexAtPoint(%v): fast=%d ref=%d", pt, g2, g1)
+		}
+	}
+	r1 := gridRef.AppendItemsInRect(nil, 50, 50, 450, 500)
+	r2 := gridFast.AppendItemsInRect(nil, 50, 50, 450, 500)
+	if len(r1) != len(r2) {
+		t.Fatalf("grid AppendItemsInRect len mismatch: fast=%v ref=%v", r2, r1)
+	}
+	for i := range r1 {
+		if r1[i] != r2[i] {
+			t.Fatalf("grid AppendItemsInRect[%d] mismatch: fast=%v ref=%v", i, r2, r1)
+		}
+	}
+
+	listRef := BuildListPlan(40, 500, 48, 2)
+	listFast := BuildFastListPlan(40, 500, 48, 2)
+	if !listFast.Uniform() || listFast.SlotCount() != listRef.SlotCount() || listFast.TotalHeight != listRef.TotalHeight {
+		t.Fatalf("list summary mismatch")
+	}
+	for i := range listRef.SlotCount() {
+		if listFast.SlotAt(i) != listRef.SlotAt(i) {
+			t.Fatalf("list slot %d mismatch", i)
+		}
+	}
+	for _, top := range []float32{0, 49, 100, 1000, 2500} {
+		fs1, ls1, ok1 := listRef.VisibleSlotRange(top, top+400)
+		fs2, ls2, ok2 := listFast.VisibleSlotRange(top, top+400)
+		if fs1 != fs2 || ls1 != ls2 || ok1 != ok2 {
+			t.Fatalf("list VisibleSlotRange(%.0f): fast=(%d,%d,%v) ref=(%d,%d,%v)", top, fs2, ls2, ok2, fs1, ls1, ok1)
+		}
+	}
+	if g1, g2 := listRef.IndexAtPoint(100, 52), listFast.IndexAtPoint(100, 52); g1 != g2 {
+		t.Fatalf("list IndexAtPoint mismatch: fast=%d ref=%d", g2, g1)
+	}
+	if g1, g2 := listRef.IndexAtPoint(100, 49), listFast.IndexAtPoint(100, 49); g1 != g2 {
+		t.Fatalf("list gap IndexAtPoint mismatch: fast=%d ref=%d", g2, g1)
+	}
+}
+
+func BenchmarkBuildFastGridPlan_50k(b *testing.B) {
+	b.ReportAllocs()
+	for range b.N {
+		p := BuildFastGridPlan(50000, 1200, 10, 6, true, 24)
+		_, _, _ = p.VisibleSlotRange(20000, 21000)
+	}
+}
+
+func BenchmarkBuildFastListPlan_50k(b *testing.B) {
+	b.ReportAllocs()
+	for range b.N {
+		p := BuildFastListPlan(50000, 1200, 48, 2)
+		_, _, _ = p.VisibleSlotRange(20000, 21000)
+	}
+}
+
+func BenchmarkBuildJustifiedPlanInto_50k(b *testing.B) {
+	ratios := make([]float32, 50000)
+	for i := range ratios {
+		ratios[i] = ItemAspectRatio(600+(i*37)%3000, 400+(i*53)%2000)
+	}
+	var p GalleryPlan
+	BuildJustifiedPlanInto(&p, ratios, 1200, 190, 10, true, 24)
+	b.ResetTimer()
+	b.ReportAllocs()
+	for range b.N {
+		BuildJustifiedPlanInto(&p, ratios, 1200, 190, 10, true, 24)
+		_, _, _ = p.VisibleSlotRange(20000, 21000)
+	}
+}

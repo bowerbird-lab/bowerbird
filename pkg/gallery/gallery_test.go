@@ -1125,7 +1125,7 @@ func TestGalleryScrolledDownUnderViewPacingDropsNoSlots(t *testing.T) {
 			}
 			out := make([]visibleSlotItem, 0, last-first)
 			for i := first; i < last; i++ {
-				s := ps.plan.Slots[i]
+				s := ps.plan.SlotAt(i)
 				out = append(out, visibleSlotItem{
 					index: s.Index,
 					id:    items[s.Index].ID,
@@ -1207,7 +1207,7 @@ func TestGalleryScrolledDownUnderViewPacingDropsNoSlots(t *testing.T) {
 				missing = append(missing, id)
 				continue
 			}
-			slot := ps.plan.Slots[i]
+			slot := ps.plan.SlotAt(i)
 			screenY := ps.padY + slot.Y - float32(scrollY) + slot.FullH/2
 			if screenY >= 1 && screenY <= 599 {
 				if tree.HitTest(nsgocore.Point{
@@ -1371,4 +1371,140 @@ func TestGalleryDatasetSwitchThroughEmptyResetsScrollWindow(t *testing.T) {
 	app.Settle()
 	app.Find("id:gallery-item-d-000")
 	app.Find("id:gallery-item-d-009")
+}
+
+func TestPooledEachRecyclesScopesWithoutRecreation(t *testing.T) {
+	type rowItem struct {
+		id  string
+		val int
+	}
+	var listSig *nsgocore.Signal[[]rowItem]
+	builtCount := 0
+	disposedCount := 0
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		listSig = nsgocore.NewSignalFunc(cx, []rowItem{
+			{id: "a", val: 1},
+			{id: "b", val: 2},
+			{id: "c", val: 3},
+		}, nil)
+		return nsgocore.View{
+			TestID: "pool-container",
+			Style:  nsgocore.Style{Width: nsgocore.Pt(400), Height: nsgocore.Pt(400)},
+			Children: []nsgocore.Node{
+				pooledEach(cx, listSig.Get, func(r rowItem) string { return r.id }, 8, func(cx *nsgocore.Scope, slot func() pooledSlot[rowItem]) nsgocore.Node {
+					builtCount++
+					cx.Cleanup(func() { disposedCount++ })
+					return nsgocore.View{
+						TestIDFunc: func() string {
+							s := slot()
+							if !s.active {
+								return ""
+							}
+							return "pool-row-" + s.item.id
+						},
+						StyleFunc: func() nsgocore.Style {
+							if !slot().active {
+								return nsgocore.Style{Display: nsgocore.DisplayNone}
+							}
+							return nsgocore.Style{Height: nsgocore.Pt(20)}
+						},
+					}
+				}),
+			},
+		}
+	})
+
+	app.Settle()
+	if builtCount != 3 || disposedCount != 0 {
+		t.Fatalf("initial built=%d disposed=%d, want 3, 0", builtCount, disposedCount)
+	}
+	app.Find("id:pool-row-a")
+	app.Find("id:pool-row-c")
+
+	app.Post(func() {
+		listSig.Set([]rowItem{
+			{id: "b", val: 2},
+			{id: "d", val: 4},
+			{id: "e", val: 5},
+		})
+	})
+	app.Settle()
+	if builtCount != 3 || disposedCount != 0 {
+		t.Fatalf("expected pooled reuse without recreation: built=%d disposed=%d", builtCount, disposedCount)
+	}
+	if app.Exists("id:pool-row-a") {
+		t.Fatalf("expected recycled row a to be gone")
+	}
+	app.Find("id:pool-row-b")
+	app.Find("id:pool-row-d")
+	app.Find("id:pool-row-e")
+
+	app.Post(func() {
+		listSig.Set([]rowItem{{id: "d", val: 4}})
+	})
+	app.Settle()
+	if app.Exists("id:pool-row-b") || app.Exists("id:pool-row-e") {
+		t.Fatalf("expected parked slots not searchable")
+	}
+	app.Find("id:pool-row-d")
+
+	app.Post(func() { listSig.Set(nil) })
+	app.Settle()
+	if disposedCount != 3 {
+		t.Fatalf("expected empty list to dispose pooled scopes, got disposed=%d", disposedCount)
+	}
+}
+
+func TestGalleryListModePooledScrollAndEdgeAnimation(t *testing.T) {
+	scCenter, aCenter := evalListEdgeScrollTransform(300, 48, 200, 600, 3000, true)
+	scNear, aNear := evalListEdgeScrollTransform(220, 48, 200, 600, 3000, true)
+	scFar, aFar := evalListEdgeScrollTransform(100, 48, 200, 600, 3000, true)
+	if scCenter != 1.0 || aCenter != 1.0 {
+		t.Fatalf("expected centered list row full scale/alpha, got sc=%v a=%v", scCenter, aCenter)
+	}
+	if !(scCenter > scNear && scNear > scFar && scFar >= 0.88) {
+		t.Fatalf("expected monotonic list edge scale: center=%v near=%v far=%v", scCenter, scNear, scFar)
+	}
+	if !(aCenter > aNear && aNear > aFar && aFar >= 0.35) {
+		t.Fatalf("expected monotonic list edge alpha: center=%v near=%v far=%v", aCenter, aNear, aFar)
+	}
+	if scOff, aOff := evalListEdgeScrollTransform(100, 48, 200, 600, 3000, false); scOff != 1.0 || aOff != 1.0 {
+		t.Fatalf("expected inactive list edge animation to return 1,1; got %v,%v", scOff, aOff)
+	}
+
+	items := make([]Item, 120)
+	for i := range items {
+		items[i] = Item{
+			ID:        fmt.Sprintf("l-%03d", i),
+			Name:      fmt.Sprintf("Row %03d", i),
+			Width:     800,
+			Height:    600,
+			Size:      2048 + int64(i),
+			Extension: "png",
+			MediaKind: "image",
+		}
+	}
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		return Render(cx, Spec{
+			LayoutMode:        func() string { return ModeList },
+			RowHeight:         func() float64 { return 180 },
+			EnableTransitions: func() bool { return true },
+			MotionMode:        func() appui.MotionMode { return appui.MotionEnabled },
+			Count:             func() int { return len(items) },
+			IDAt:              func(i int) string { return items[i].ID },
+			DimsAt:            func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:            func(i int, _ string) Item { return items[i] },
+			SyncMode:          true,
+		})
+	}, nsgotest.Size(900, 500))
+
+	app.Find("id:gallery-item-l-000")
+	app.Find("id:gallery-label-l-000")
+	app.Scroll("id:gallery-list", 3000)
+	app.Settle()
+	if app.Exists("id:gallery-item-l-000") {
+		t.Fatalf("expected scrolled-out list row l-000 recycled/inactive")
+	}
+	app.Find("id:gallery-item-l-060")
 }

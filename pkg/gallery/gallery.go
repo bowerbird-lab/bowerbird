@@ -32,6 +32,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	var disposed bool
 	var widthTimer *time.Timer
 	var scrollCoalesceTimer *time.Timer
+	var listScrollEndTimer *time.Timer
 	var pendingWidth nsgocore.Points
 	var crossZoomStartTimer *time.Timer
 	var crossZoomEndTimer *time.Timer
@@ -75,6 +76,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		if scrollCoalesceTimer != nil {
 			scrollCoalesceTimer.Stop()
 			scrollCoalesceTimer = nil
+		}
+		if listScrollEndTimer != nil {
+			listScrollEndTimer.Stop()
+			listScrollEndTimer = nil
 		}
 		prevPlan = planState{}
 		hasPrevPlan = false
@@ -122,18 +127,25 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		}
 	})
 
-	ratiosMemo := nsgocore.NewMemoFunc(cx, func() []float32 {
+	type ratiosResult struct {
+		rev  uint64
+		data []float32
+	}
+	var ratiosRevSeq uint64
+	ratiosMemo := nsgocore.NewMemoFunc(cx, func() ratiosResult {
 		if spec.LayoutRev != nil {
 			_ = spec.LayoutRev()
 		} else if spec.DataRev != nil {
 			_ = spec.DataRev()
 		}
 		if spec.Count == nil {
-			return nil
+			ratiosRevSeq++
+			return ratiosResult{rev: ratiosRevSeq}
 		}
 		n := spec.Count()
 		if n <= 0 {
-			return nil
+			ratiosRevSeq++
+			return ratiosResult{rev: ratiosRevSeq}
 		}
 		out := make([]float32, n)
 		for i := range n {
@@ -143,8 +155,11 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			}
 			out[i] = uikit.ItemAspectRatio(w, h)
 		}
-		return out
-	}, slices.Equal)
+		ratiosRevSeq++
+		return ratiosResult{rev: ratiosRevSeq, data: out}
+	}, func(a, b ratiosResult) bool {
+		return slices.Equal(a.data, b.data)
+	})
 
 	modeMemo := nsgocore.NewMemo(cx, func() string {
 		return layoutPrefsMemo.Get().layoutMode
@@ -159,16 +174,39 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		gpuState.atlas.Close()
 	})
 
+	var justifiedPlanRing [3]uikit.GalleryPlan
+	justifiedRingIdx := 0
 	planMemo := nsgocore.NewMemoFunc(cx, func() planState {
 		lp := layoutPrefsMemo.Get()
-		ratios := ratiosMemo.Get()
 		cw := float32(containerWidth.Get())
-		count := len(ratios)
+		var ratios []float32
+		var rRev uint64
+		var count int
+		if lp.layoutMode == ModeJustified || lp.layoutMode == ModeFreeform {
+			res := ratiosMemo.Get()
+			ratios = res.data
+			rRev = res.rev
+			count = len(ratios)
+		} else {
+			if spec.LayoutRev != nil {
+				_ = spec.LayoutRev()
+			} else if spec.DataRev != nil {
+				_ = spec.DataRev()
+			}
+			if spec.Count != nil {
+				count = spec.Count()
+			}
+		}
 		firstID := ""
 		if count > 0 && spec.IDAt != nil {
 			firstID = spec.IDAt(0)
 		}
-		return computePlanState(lp, ratios, cw, count, firstID)
+		var dst *uikit.GalleryPlan
+		if lp.layoutMode == ModeJustified {
+			dst = &justifiedPlanRing[justifiedRingIdx]
+			justifiedRingIdx = (justifiedRingIdx + 1) % len(justifiedPlanRing)
+		}
+		return computePlanStateInto(dst, lp, ratios, rRev, cw, count, firstID)
 	}, equalPlanState)
 
 	type marqueeBoxRect struct {
@@ -262,6 +300,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	pinchLiveScale := nsgocore.NewSignal(cx, 1.0)
 	pinchSnapBack := nsgocore.NewSignal(cx, false)
 	liveWidthScale := nsgocore.NewSignal(cx, 1.0)
+	listScrollAnimSig := nsgocore.NewSignal(cx, listScrollState{})
 
 	var scrollY float64
 	var maxScrollY float64
@@ -329,6 +368,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		if scrollCoalesceTimer != nil {
 			scrollCoalesceTimer.Stop()
 			scrollCoalesceTimer = nil
+		}
+		if listScrollEndTimer != nil {
+			listScrollEndTimer.Stop()
+			listScrollEndTimer = nil
 		}
 		syncBandNow(y)
 	}
@@ -454,7 +497,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 
 	visibleSlotsMemo := nsgocore.NewMemoFunc(cx, func() []visibleSlotItem {
 		ps := planMemo.Get()
-		if ps.itemCount == 0 || len(ps.plan.Slots) == 0 || spec.IDAt == nil {
+		if ps.itemCount == 0 || ps.plan.SlotCount() == 0 || spec.IDAt == nil {
 			return nil
 		}
 		ch := canvasHeaderHSig.Get()
@@ -468,7 +511,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		listMode := ps.lp.layoutMode == ModeList
 		out := make([]visibleSlotItem, 0, lastSlot-firstSlot)
 		for i := firstSlot; i < lastSlot; i++ {
-			s := ps.plan.Slots[i]
+			s := ps.plan.SlotAt(i)
 			if s.Index < 0 || s.Index >= ps.itemCount {
 				continue
 			}
@@ -692,7 +735,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			return
 		}
 		ps := planMemo.Get()
-		if ps.itemCount == 0 || len(ps.plan.Slots) == 0 {
+		if ps.itemCount == 0 || ps.plan.SlotCount() == 0 {
 			return
 		}
 		ch := canvasHeaderHSig.Get()
@@ -816,6 +859,33 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		lastScrollY = newY
 		scrollY = newY
 		updateScrollWindowForScroll(newY, vel, dy)
+		if layoutPrefsMemo.Get().layoutMode == ModeList && !spec.SyncMode && animationsEnabled(cx, &spec) {
+			listScrollAnimSig.Set(listScrollState{
+				scrollY:    newY,
+				vpH:        currentViewportH(),
+				maxScrollY: maxScrollY,
+				active:     true,
+			})
+			if listScrollEndTimer != nil {
+				listScrollEndTimer.Stop()
+			}
+			listScrollEndTimer = time.AfterFunc(140*time.Millisecond, func() {
+				spec.PostUI(func() {
+					if !disposed {
+						listScrollEndTimer = nil
+						if listScrollAnimSig.Get().active {
+							listScrollAnimSig.Set(listScrollState{})
+						}
+					}
+				})
+			})
+		} else if listScrollAnimSig.Get().active {
+			if listScrollEndTimer != nil {
+				listScrollEndTimer.Stop()
+				listScrollEndTimer = nil
+			}
+			listScrollAnimSig.Set(listScrollState{})
+		}
 	}
 
 	hasItems := func() bool {
@@ -919,14 +989,30 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 							return st
 						},
 						Children: []nsgocore.Node{
-							eagerEach(
-								cx,
-								visibleSlotsMemo.Get,
-								func(s visibleSlotItem) string { return s.id },
-								func(cx *nsgocore.Scope, slotFn func() visibleSlotItem) nsgocore.Node {
-									return renderVirtualSlot(cx, &spec, slotFn, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery)
+							nsgocore.Show{
+								When: func() bool { return modeMemo.Get() == ModeList },
+								Then: func(cx *nsgocore.Scope) nsgocore.Node {
+									return pooledEach(
+										cx,
+										visibleSlotsMemo.Get,
+										func(s visibleSlotItem) string { return s.id },
+										96,
+										func(cx *nsgocore.Scope, slotFn func() pooledSlot[visibleSlotItem]) nsgocore.Node {
+											return renderPooledListRow(cx, &spec, slotFn, listScrollAnimSig.Get, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery)
+										},
+									)
 								},
-							),
+								Else: func(cx *nsgocore.Scope) nsgocore.Node {
+									return eagerEach(
+										cx,
+										visibleSlotsMemo.Get,
+										func(s visibleSlotItem) string { return s.id },
+										func(cx *nsgocore.Scope, slotFn func() visibleSlotItem) nsgocore.Node {
+											return renderVirtualSlot(cx, &spec, slotFn, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery)
+										},
+									)
+								},
+							},
 						},
 					},
 					nsgocore.Show{
@@ -1009,6 +1095,15 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			return nsgocore.ScrollBehavior{NoScroll: activePagesID.Get() != ""}
 		},
 		OnScroll: onScroll,
+		OnScrollEnd: func(nsgocore.ScrollEvent) {
+			if listScrollEndTimer != nil {
+				listScrollEndTimer.Stop()
+				listScrollEndTimer = nil
+			}
+			if listScrollAnimSig.Get().active {
+				listScrollAnimSig.Set(listScrollState{})
+			}
+		},
 		Children: scrollChildren,
 	}
 

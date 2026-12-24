@@ -128,3 +128,122 @@ func eagerEach[T comparable, K comparable](
 		}),
 	}
 }
+
+type pooledSlot[T comparable] struct {
+	active bool
+	item   T
+}
+
+func pooledEach[T comparable, K comparable](
+	cx *nsgocore.Scope,
+	items func() []T,
+	key func(T) K,
+	maxPool int,
+	row func(cx *nsgocore.Scope, slot func() pooledSlot[T]) nsgocore.Node,
+) nsgocore.Node {
+	if maxPool <= 0 {
+		maxPool = 96
+	}
+	container := nsgocore.NewElementOf(cx, nsgocore.ElementRegion)
+	type entry struct {
+		scope  *nsgocore.Scope
+		elem   *nsgocore.Element
+		slot   *nsgocore.Signal[pooledSlot[T]]
+		gen    uint64
+		active bool
+	}
+	byKey := make(map[K]*entry, min(maxPool, 64))
+	var free []*entry
+	var gen uint64
+
+	reconcile := func(list []T) {
+		cx.Run(func() {
+			if cx.Disposed() {
+				return
+			}
+			gen++
+			if len(list) == 0 {
+				for _, e := range byKey {
+					e.scope.Dispose()
+				}
+				if len(byKey) > 64 {
+					byKey = make(map[K]*entry, 64)
+				} else {
+					clear(byKey)
+				}
+				for _, e := range free {
+					e.scope.Dispose()
+				}
+				free = nil
+				return
+			}
+
+			var newItems []T
+			for _, it := range list {
+				k := key(it)
+				if e, ok := byKey[k]; ok {
+					if e.gen != gen {
+						e.gen = gen
+						e.active = true
+						e.slot.Set(pooledSlot[T]{active: true, item: it})
+					}
+					continue
+				}
+				newItems = append(newItems, it)
+			}
+
+			for k, e := range byKey {
+				if e.gen != gen {
+					delete(byKey, k)
+					free = append(free, e)
+				}
+			}
+
+			for _, it := range newItems {
+				k := key(it)
+				var e *entry
+				if n := len(free); n > 0 {
+					e = free[n-1]
+					free[n-1] = nil
+					free = free[:n-1]
+					e.gen = gen
+					e.active = true
+					e.slot.Set(pooledSlot[T]{active: true, item: it})
+				} else {
+					rowScope := cx.Child()
+					e = &entry{scope: rowScope, gen: gen, active: true}
+					rowScope.Run(func() {
+						e.slot = nsgocore.NewSignal(rowScope, pooledSlot[T]{active: true, item: it})
+						e.elem = nsgocore.NewElementOf(rowScope, nsgocore.ElementRegion)
+						e.elem.Mount(row(rowScope, e.slot.Get))
+					})
+					container.Insert(e.elem, nil)
+				}
+				byKey[k] = e
+			}
+
+			keepFree := max(0, maxPool-len(byKey))
+			if len(free) > keepFree {
+				for i := keepFree; i < len(free); i++ {
+					free[i].scope.Dispose()
+					free[i] = nil
+				}
+				free = free[:keepFree]
+			}
+			for _, e := range free {
+				if e.active {
+					e.active = false
+					e.slot.Set(pooledSlot[T]{active: false})
+				}
+			}
+		})
+	}
+
+	return nsgocore.Group{
+		container,
+		nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+			reconcile(items())
+			return nil
+		}),
+	}
+}

@@ -32,8 +32,8 @@ const (
 	gpuPreloadOverscan  = 360.0
 	edgeScrollMinScale  = 0.56
 	edgeScrollMinAlpha  = 0.25
-	hudHysteresisMargin = 60.0
-	hudBandOverscan     = 300.0
+	hudHysteresisMargin = 120.0
+	hudBandOverscan     = 480.0
 	hudFlingThrottle    = 80 * time.Millisecond
 )
 
@@ -381,6 +381,29 @@ func evalEdgeScrollTransform(cx, cy, halfW, halfH, vpW, vpH, leftIn, topIn, righ
 	ease := t * t * (3.0 - 2.0*t)
 	k := ease * animStrength
 	return 1.0 + (edgeScrollMinScale-1.0)*k, 1.0 + (edgeScrollMinAlpha-1.0)*k
+}
+
+func evalListEdgeScrollTransform(rowY, rowH, scrollY, vpH, maxScrollY float64, active bool) (scale, alpha float32) {
+	if !active || vpH <= 0 {
+		return 1.0, 1.0
+	}
+	innerBand := clampFloat(vpH*0.14, 60.0, 130.0, 96.0)
+	topIn := smoothstep01(0, 60, scrollY) * innerBand
+	botIn := smoothstep01(0, 60, max(0.0, maxScrollY-scrollY)) * innerBand
+	rowCenterScreenY := (rowY + rowH*0.5) - scrollY
+	overTop := max(0.0, topIn-rowCenterScreenY)
+	overBot := max(0.0, rowCenterScreenY-(vpH-botIn))
+	over := max(overTop, overBot)
+	refSpan := max(rowH*2.0+innerBand, 140.0)
+	t := over / refSpan
+	if t <= 0 {
+		return 1.0, 1.0
+	}
+	if t > 1 {
+		t = 1
+	}
+	ease := t * t * (3.0 - 2.0*t)
+	return float32(1.0 + (0.88-1.0)*ease), float32(1.0 + (0.35-1.0)*ease)
 }
 
 func appendPackedCard(
@@ -766,6 +789,9 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 	}
 	s.hudScratch = items
 
+	if len(items) == 0 && len(s.lastHUDItems) == 0 {
+		return
+	}
 	if slices.Equal(s.lastHUDItems, items) {
 		return
 	}

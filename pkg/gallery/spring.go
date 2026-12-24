@@ -153,6 +153,7 @@ type sceneEngine struct {
 	selectionRev    uint64
 	verticalPlan    planState
 	verticalHeaderH float64
+	dimsAt          func(int) (int, int)
 
 	hoveredID   string
 	selectedSet map[string]bool
@@ -347,15 +348,23 @@ func rectsOverlapBounds(x, y, w, h, minX, minY, maxX, maxY float64) bool {
 }
 
 func (e *sceneEngine) useVerticalIndex() bool {
-	return e.mode != ModeFreeform && len(e.nodes) > 0 && len(e.verticalPlan.plan.Slots) == len(e.nodes)
+	return e.mode != ModeFreeform && len(e.nodes) > 0 && e.verticalPlan.plan.SlotCount() == len(e.nodes)
 }
 
 func (e *sceneEngine) ensureNodeGeometry(n *cardSceneNode) {
 	if n == nil || e.mode == ModeFreeform || n.layoutEpoch == e.layoutEpoch {
 		return
 	}
-	if n.index >= 0 && n.index < len(e.verticalPlan.plan.Slots) {
-		s := e.verticalPlan.plan.Slots[n.index]
+	if n.imgRatio <= 0 {
+		if e.dimsAt != nil {
+			w, h := e.dimsAt(n.index)
+			n.imgRatio = uikit.ItemAspectRatio(w, h)
+		} else {
+			n.imgRatio = 1.0
+		}
+	}
+	if n.index >= 0 && n.index < e.verticalPlan.plan.SlotCount() {
+		s := e.verticalPlan.plan.SlotAt(n.index)
 		n.x.snap(float64(e.verticalPlan.padX + s.X))
 		n.y.snap(e.verticalHeaderH + float64(e.verticalPlan.padY+s.Y))
 		n.w.snap(float64(s.W))
@@ -390,12 +399,13 @@ func (e *sceneEngine) QueryWorldRect(minX, minY, maxX, maxY float32, dst []int) 
 }
 
 func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
+	e.dimsAt = p.dimsAt
 	canFastVertical := p.mode != ModeFreeform &&
 		e.useVerticalIndex() &&
 		p.sameDataset &&
 		p.itemCount > 0 &&
 		len(e.nodes) == p.itemCount &&
-		len(p.plan.plan.Slots) == p.itemCount &&
+		p.plan.plan.SlotCount() == p.itemCount &&
 		(p.idAt == nil || (e.nodes[0].id == p.idAt(0) && e.nodes[p.itemCount-1].id == p.idAt(p.itemCount-1)))
 	if canFastVertical {
 		oldPlan := e.verticalPlan
@@ -435,7 +445,7 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 		}
 		for i := newFirst; i < newLast; i++ {
 			n := e.nodes[i]
-			s := p.plan.plan.Slots[i]
+			s := p.plan.plan.SlotAt(i)
 			tx := float64(p.plan.padX + s.X)
 			ty := p.canvasHeaderH + float64(p.plan.padY+s.Y)
 			tw := float64(s.W)
@@ -451,8 +461,8 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 			n.inAnim = false
 
 			if p.animate && wasVis {
-				if n.layoutEpoch != prevEpoch && i < len(oldPlan.plan.Slots) {
-					os := oldPlan.plan.Slots[i]
+				if n.layoutEpoch != prevEpoch && i < oldPlan.plan.SlotCount() {
+					os := oldPlan.plan.SlotAt(i)
 					n.x.snap(float64(oldPlan.padX + os.X))
 					n.y.snap(oldHeaderH + float64(oldPlan.padY+os.Y))
 					n.w.snap(float64(os.W))
@@ -549,6 +559,32 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 	if !datasetSwitched && p.animate {
 		seen = make(map[string]struct{}, p.itemCount)
 	}
+	lazyVertical := p.mode != ModeFreeform && p.hasVisibleBounds && p.plan.plan.SlotCount() == p.itemCount
+	visFirst, visLast := 0, p.itemCount
+	if lazyVertical {
+		topY := float32(max(0.0, p.visMinY-p.canvasHeaderH-float64(p.plan.padY)))
+		botY := float32(max(0.0, p.visMaxY-p.canvasHeaderH-float64(p.plan.padY)))
+		var okVis bool
+		visFirst, visLast, okVis = p.plan.plan.VisibleSlotRange(topY, botY)
+		if !okVis {
+			visFirst, visLast = 0, 0
+		}
+	}
+	var nodeSlab []cardSceneNode
+	slabIdx := 0
+	if p.itemCount > 0 {
+		if prevCount == 0 || datasetSwitched {
+			nodeSlab = make([]cardSceneNode, p.itemCount)
+		}
+	}
+	allocNode := func() *cardSceneNode {
+		if slabIdx < len(nodeSlab) {
+			n := &nodeSlab[slabIdx]
+			slabIdx++
+			return n
+		}
+		return &cardSceneNode{}
+	}
 	for i := range p.itemCount {
 		if p.idAt == nil {
 			break
@@ -559,6 +595,41 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 		}
 		if seen != nil {
 			seen[id] = struct{}{}
+		}
+
+		n, exists := prevByID[id]
+		if lazyVertical && (!exists || datasetSwitched) && (i < visFirst || i >= visLast) {
+			if !exists {
+				n = allocNode()
+				*n = cardSceneNode{
+					id:          id,
+					index:       i,
+					zOrder:      i,
+					metaRev:     -1,
+					atlasLoSlot: -1,
+					atlasHiSlot: -1,
+					selected:    e.selectedSet[id],
+					hovered:     e.hoveredID == id,
+					dropOver:    e.dropID == id,
+					alpha:       springVal{pos: 1, target: 1},
+					dropScale:   springVal{pos: 1, target: 1},
+					hoverLift:   springVal{pos: 0, target: 0},
+					settled:     true,
+				}
+			} else {
+				n.index = i
+				n.zOrder = i
+				n.selected = e.selectedSet[id]
+				n.hovered = e.hoveredID == id
+				n.dropOver = e.dropID == id
+				n.inAnim = false
+				n.alpha.snap(1)
+				n.settled = true
+				n.layoutEpoch = 0
+			}
+			nextNodes = append(nextNodes, n)
+			nextByID[id] = n
+			continue
 		}
 
 		var tx, ty, tw, th, fullH float64
@@ -574,8 +645,8 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 			th = freeformBaseHeight
 			tw = freeformCardWidth(ratio)
 			fullH = th
-		} else if i < len(p.plan.plan.Slots) {
-			s := p.plan.plan.Slots[i]
+		} else if i < p.plan.plan.SlotCount() {
+			s := p.plan.plan.SlotAt(i)
 			tx = float64(p.plan.padX + s.X)
 			ty = p.canvasHeaderH + float64(p.plan.padY+s.Y)
 			tw = float64(s.W)
@@ -585,9 +656,9 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 
 		inVis := !p.hasVisibleBounds || rectsOverlapBounds(tx, ty, tw, max(th, fullH), p.visMinX, p.visMinY, p.visMaxX, p.visMaxY)
 
-		n, exists := prevByID[id]
 		if !exists {
-			n = &cardSceneNode{
+			n = allocNode()
+			*n = cardSceneNode{
 				id:          id,
 				index:       i,
 				zOrder:      i,
@@ -627,7 +698,7 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 				}
 			}
 		} else {
-			oldInVis := !p.hasVisibleBounds || rectsOverlapBounds(n.x.pos, n.y.pos, n.w.pos, max(n.h.pos, n.fullH), p.visMinX, p.visMinY, p.visMaxX, p.visMaxY)
+			oldInVis := !p.hasVisibleBounds || (n.layoutEpoch != 0 && rectsOverlapBounds(n.x.pos, n.y.pos, n.w.pos, max(n.h.pos, n.fullH), p.visMinX, p.visMinY, p.visMaxX, p.visMaxY))
 			shouldAnim := p.animate && (inVis || oldInVis)
 			n.index = i
 			n.imgRatio = ratio

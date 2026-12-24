@@ -213,21 +213,34 @@ func renderHUDOverlay(
 			}
 		},
 		Children: []nsgocore.Node{
-			eagerEach(
+			pooledEach(
 				cx,
 				func() []hudOverlayItem {
 					return st.hudItems.Get()
 				},
 				func(it hudOverlayItem) string { return it.id },
-				func(cx *nsgocore.Scope, itemFn func() hudOverlayItem) nsgocore.Node {
-					itemID := itemFn().id
-					isPagesOpen := func() bool {
-						return activePagesID != nil && activePagesID.Get() == itemID && (pagesExpanded == nil || pagesExpanded.Get())
+				192,
+				func(cx *nsgocore.Scope, slotFn func() pooledSlot[hudOverlayItem]) nsgocore.Node {
+					itemFn := func() hudOverlayItem { return slotFn().item }
+					hasExtra := func() bool {
+						s := slotFn()
+						if !s.active {
+							return false
+						}
+						it := s.item
+						return needsFileIconPlaceholder(it.imgPath, it.mediaKind, it.hasThumbnail) || it.rating > 0 || it.variantCount > 0
 					}
 					return nsgocore.View{
 						PointerEvents: nsgocore.PointerEventsBoxNone,
 						StyleFunc: func() nsgocore.Style {
-							it := itemFn()
+							s := slotFn()
+							if !s.active {
+								return nsgocore.Style{
+									Display:       nsgocore.DisplayNone,
+									PointerEvents: nsgocore.PointerEventsNone,
+								}
+							}
+							it := s.item
 							extra := 0.0
 							if it.showNames {
 								extra = 24
@@ -244,111 +257,139 @@ func renderHUDOverlay(
 						},
 						Children: []nsgocore.Node{
 							nsgocore.Show{
-								When: func() bool {
-									it := itemFn()
-									return needsFileIconPlaceholder(it.imgPath, it.mediaKind, it.hasThumbnail)
-								},
+								When: hasExtra,
 								Then: func(cx *nsgocore.Scope) nsgocore.Node {
-									return nsgocore.View{
-										PointerEvents: nsgocore.PointerEventsNone,
-										StyleFunc: func() nsgocore.Style {
-											it := itemFn()
-											return nsgocore.Style{
-												Position:       nsgocore.Absolute,
-												Left:           nsgocore.Pt(0),
-												Top:            nsgocore.Pt(0),
-												Width:          nsgocore.Pt(nsgocore.Points(it.w)),
-												Height:         nsgocore.Pt(nsgocore.Points(it.h)),
-												AlignItems:     nsgocore.AlignCenter,
-												JustifyContent: nsgocore.JustifyCenter,
-											}
-										},
-										Children: []nsgocore.Node{
-											thumb.PlaceholderFunc(cx, itemFn().mediaKind, thumb.NormalizeExt(itemFn().ext), func() nsgocore.Points {
+									return nsgocore.Group{
+										nsgocore.Show{
+											When: func() bool {
 												it := itemFn()
-												return nsgocore.Points(max(28.0, math.Round(min(it.w, it.h)*0.44)))
-											}, 0, 8),
+												return needsFileIconPlaceholder(it.imgPath, it.mediaKind, it.hasThumbnail)
+											},
+											Then: func(cx *nsgocore.Scope) nsgocore.Node {
+												return nsgocore.View{
+													PointerEvents: nsgocore.PointerEventsNone,
+													StyleFunc: func() nsgocore.Style {
+														it := itemFn()
+														return nsgocore.Style{
+															Position:       nsgocore.Absolute,
+															Left:           nsgocore.Pt(0),
+															Top:            nsgocore.Pt(0),
+															Width:          nsgocore.Pt(nsgocore.Points(it.w)),
+															Height:         nsgocore.Pt(nsgocore.Points(it.h)),
+															AlignItems:     nsgocore.AlignCenter,
+															JustifyContent: nsgocore.JustifyCenter,
+														}
+													},
+													Children: []nsgocore.Node{
+														nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+															it := itemFn()
+															return thumb.PlaceholderFunc(cx, it.mediaKind, thumb.NormalizeExt(it.ext), func() nsgocore.Points {
+																cur := itemFn()
+																return nsgocore.Points(max(28.0, math.Round(min(cur.w, cur.h)*0.44)))
+															}, 0, 8)
+														}),
+													},
+												}
+											},
 										},
-									}
-								},
-							},
-							nsgocore.Show{
-								When: func() bool { return itemFn().rating > 0 },
-								Then: func(cx *nsgocore.Scope) nsgocore.Node {
-									return nsgocore.View{
-										PointerEvents: nsgocore.PointerEventsNone,
-										Style: nsgocore.Style{
-											Position:     nsgocore.Absolute,
-											Top:          nsgocore.Pt(6),
-											Right:        nsgocore.Pt(6),
-											Padding:      nsgocore.Symmetric(2, 6),
-											CornerRadius: 999,
-											Direction:    nsgocore.Row,
-											AlignItems:   nsgocore.AlignCenter,
-											Gap:          3,
+										nsgocore.Show{
+											When: func() bool { return itemFn().rating > 0 },
+											Then: func(cx *nsgocore.Scope) nsgocore.Node {
+												return nsgocore.View{
+													PointerEvents: nsgocore.PointerEventsNone,
+													Style: nsgocore.Style{
+														Position:     nsgocore.Absolute,
+														Top:          nsgocore.Pt(6),
+														Right:        nsgocore.Pt(6),
+														Padding:      nsgocore.Symmetric(2, 6),
+														CornerRadius: 999,
+														Direction:    nsgocore.Row,
+														AlignItems:   nsgocore.AlignCenter,
+														Gap:          3,
+													},
+													StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Text().Faded(0.65)} },
+													Children: []nsgocore.Node{
+														ui.Icon(icons.Star, 10, colors.Warn),
+														nsgocore.Text{
+															ContentFunc: func() string { return fmt.Sprintf("%d", itemFn().rating) },
+															Style:       nsgocore.Style{FontSize: 10, FontWeight: ui.Semibold},
+															StyleFunc:   ui.Colored(colors.Background),
+														},
+													},
+												}
+											},
 										},
-										StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Text().Faded(0.65)} },
-										Children: []nsgocore.Node{
-											ui.Icon(icons.Star, 10, colors.Warn),
-											nsgocore.Text{
-												ContentFunc: func() string { return fmt.Sprintf("%d", itemFn().rating) },
-												Style:       nsgocore.Style{FontSize: 10, FontWeight: ui.Semibold},
-												StyleFunc:   ui.Colored(colors.Background),
+										nsgocore.Show{
+											When: func() bool { return itemFn().variantCount > 0 },
+											Then: func(cx *nsgocore.Scope) nsgocore.Node {
+												return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+													it := itemFn()
+													if it.variantCount <= 0 {
+														return nil
+													}
+													itemID := it.id
+													expanded := activePagesID != nil && activePagesID.Get() == itemID && (pagesExpanded == nil || pagesExpanded.Get())
+													label := ""
+													if spec.VariantToggleLabel != nil {
+														label = spec.VariantToggleLabel(expanded)
+													}
+													topLeft := it.mediaKind != "video" && it.mediaKind != "audio"
+													return appui.PagesTogglePill(cx, appui.PagesTogglePillSpec{
+														ItemID:            itemID,
+														Count:             it.variantCount + 1,
+														Label:             label,
+														Overlay:           true,
+														TopLeft:           topLeft,
+														Expanded:          expanded,
+														EnableTransitions: animationsEnabled(cx, spec),
+														OnToggle: func() {
+															if focusGallery != nil {
+																focusGallery()
+															}
+															if togglePagesOverlay != nil {
+																togglePagesOverlay(itemID)
+															}
+														},
+													})
+												})
 											},
 										},
 									}
 								},
 							},
 							nsgocore.Show{
-								When: func() bool { return itemFn().variantCount > 0 },
-								Then: func(cx *nsgocore.Scope) nsgocore.Node {
-									return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-										it := itemFn()
-										if it.variantCount <= 0 {
-											return nil
-										}
-										expanded := isPagesOpen()
-										label := ""
-										if spec.VariantToggleLabel != nil {
-											label = spec.VariantToggleLabel(expanded)
-										}
-										topLeft := it.mediaKind != "video" && it.mediaKind != "audio"
-										return appui.PagesTogglePill(cx, appui.PagesTogglePillSpec{
-											ItemID:            it.id,
-											Count:             it.variantCount + 1,
-											Label:             label,
-											Overlay:           true,
-											TopLeft:           topLeft,
-											Expanded:          expanded,
-											EnableTransitions: animationsEnabled(cx, spec),
-											OnToggle: func() {
-												if focusGallery != nil {
-													focusGallery()
-												}
-												if togglePagesOverlay != nil {
-													togglePagesOverlay(it.id)
-												}
-											},
-										})
-									})
+								When: func() bool {
+									s := slotFn()
+									return s.active && s.item.showNames
 								},
-							},
-							nsgocore.Show{
-								When: func() bool { return itemFn().showNames },
 								Then: func(cx *nsgocore.Scope) nsgocore.Node {
-									return nsgocore.View{
-										PointerEvents: nsgocore.PointerEventsNone,
+									return nsgocore.Text{
+										TestIDFunc: func() string {
+											s := slotFn()
+											if !s.active || !s.item.showNames {
+												return ""
+											}
+											return "gallery-label-" + s.item.id
+										},
+										ContentFunc: func() string { return itemFn().name },
+										MaxLines:    1,
 										StyleFunc: func() nsgocore.Style {
 											it := itemFn()
-											return nsgocore.Style{
-												Position: nsgocore.Absolute,
-												Left:     nsgocore.Pt(0),
-												Top:      nsgocore.Pt(nsgocore.Points(it.h + 4)),
-												Width:    nsgocore.Pt(nsgocore.Points(it.w)),
+											w := ui.Regular
+											if it.selected {
+												w = ui.Medium
 											}
-										},
-										Children: []nsgocore.Node{
-											appui.ItemNamePillFunc(cx, itemID, func() string { return itemFn().name }, 11, ui.Regular, nsgocore.Pct(100), func() bool { return itemFn().selected }),
+											return nsgocore.Style{
+												Position:   nsgocore.Absolute,
+												Left:       nsgocore.Pt(0),
+												Top:        nsgocore.Pt(nsgocore.Points(it.h + 4)),
+												Width:      nsgocore.Pt(nsgocore.Points(it.w)),
+												Padding:    nsgocore.Symmetric(2, 4),
+												FontSize:   11,
+												FontWeight: w,
+												TextAlign:  nsgocore.TextAlignCenter,
+												Color:      colors.Text(),
+											}
 										},
 									}
 								},

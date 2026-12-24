@@ -106,7 +106,7 @@ func renderVirtualSlot(
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	itemID := slotFn().id
-	transitionsEnabled := spec.EnableTransitions == nil || spec.EnableTransitions()
+	transitionsEnabled := animationsEnabled(cx, spec)
 	isPagesOverlayOpen := func() bool {
 		return activePagesID != nil && activePagesID.Get() == itemID && (pagesExpanded == nil || pagesExpanded.Get())
 	}
@@ -797,6 +797,490 @@ func renderVirtualSlot(
 				When: func() bool { return slotFn().listMode },
 				Then: listContent,
 				Else: tileContent,
+			},
+		},
+	}
+}
+
+type listScrollState struct {
+	scrollY    float64
+	vpH        float64
+	maxScrollY float64
+	active     bool
+}
+
+type listRowIdentity struct {
+	active bool
+	index  int
+	id     string
+}
+
+type listRowDisplay struct {
+	id              string
+	name            string
+	imgPath         string
+	ext             string
+	mediaKind       string
+	dimsText        string
+	extText         string
+	sizeText        string
+	ratingText      string
+	rating          int
+	variantCount    int
+	variantOf       string
+	variantExpanded bool
+}
+
+func renderPooledListRow(
+	cx *nsgocore.Scope,
+	spec *Spec,
+	slotFn func() pooledSlot[visibleSlotItem],
+	scrollAnimFn func() listScrollState,
+	activePagesID *nsgocore.Signal[string],
+	pagesExpanded *nsgocore.Signal[bool],
+	togglePagesOverlay func(string),
+	closePagesOverlay func(),
+	focusGallery func(),
+) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	idMemo := nsgocore.NewMemo(cx, func() listRowIdentity {
+		s := slotFn()
+		if !s.active {
+			return listRowIdentity{}
+		}
+		return listRowIdentity{active: true, index: s.item.index, id: s.item.id}
+	})
+	itemMemo := nsgocore.NewMemoFunc(cx, func() Item {
+		ident := idMemo.Get()
+		if !ident.active {
+			return Item{}
+		}
+		if spec.DataRev != nil {
+			_ = spec.DataRev()
+		}
+		if spec.ItemAt == nil {
+			return Item{ID: ident.id}
+		}
+		return spec.ItemAt(ident.index, ident.id)
+	}, equalItemDisplay)
+
+	displayMemo := nsgocore.NewMemo(cx, func() listRowDisplay {
+		it := itemMemo.Get()
+		if it.ID == "" {
+			return listRowDisplay{}
+		}
+		dims := "-"
+		if it.Width > 0 && it.Height > 0 {
+			dims = fmt.Sprintf("%d × %d", it.Width, it.Height)
+		}
+		ext := strings.ToUpper(strings.TrimPrefix(it.Extension, "."))
+		if ext == "" {
+			ext = "-"
+		}
+		ratingText := ""
+		if it.Rating > 0 {
+			ratingText = fmt.Sprintf("%d", it.Rating)
+		}
+		return listRowDisplay{
+			id:              it.ID,
+			name:            it.Name,
+			imgPath:         it.ImagePath,
+			ext:             it.Extension,
+			mediaKind:       it.MediaKind,
+			dimsText:        dims,
+			extText:         ext,
+			sizeText:        appui.FormatBytes(it.Size),
+			ratingText:      ratingText,
+			rating:          it.Rating,
+			variantCount:    it.VariantCount,
+			variantOf:       it.VariantOf,
+			variantExpanded: it.VariantExpanded,
+		}
+	})
+
+	selMemo := nsgocore.NewMemo(cx, func() bool {
+		ident := idMemo.Get()
+		if !ident.active || spec.IsSelected == nil {
+			return false
+		}
+		return spec.IsSelected(ident.id)
+	})
+
+	dropOverID := nsgocore.NewSignal(cx, "")
+	var dragStarted bool
+
+	isDropOver := func() bool {
+		ident := idMemo.Get()
+		return ident.active && dropOverID.Get() == ident.id
+	}
+	canDrop := func(id string) bool {
+		if id == "" {
+			return false
+		}
+		if spec.CanDropOnItem != nil && !spec.CanDropOnItem() {
+			return false
+		}
+		if spec.CanDropTarget != nil && !spec.CanDropTarget(id) {
+			return false
+		}
+		return true
+	}
+	motionOn := func() bool {
+		return animationsEnabled(cx, spec)
+	}
+	togglePages := func() {
+		id := idMemo.Get().id
+		if id == "" {
+			return
+		}
+		if spec.VariantPagesAt != nil && togglePagesOverlay != nil {
+			togglePagesOverlay(id)
+			return
+		}
+		if spec.OnToggleVariants != nil {
+			spec.OnToggleVariants(id)
+		}
+	}
+
+	thumbBox := nsgocore.View{
+		TestIDFunc: func() string {
+			ident := idMemo.Get()
+			if !ident.active {
+				return ""
+			}
+			return "gallery-thumb-" + ident.id
+		},
+		Style: nsgocore.Style{
+			CornerRadius: 6,
+			Overflow:     nsgocore.Hidden,
+		},
+		StyleFunc: func() nsgocore.Style {
+			s := slotFn()
+			if !s.active {
+				return nsgocore.Style{}
+			}
+			ts := nsgocore.Points(max(float64(s.item.fullH)-10, 24))
+			bg := colors.Surface()
+			if displayMemo.Get().imgPath == "" {
+				bg = nsgocore.Transparent
+			}
+			return nsgocore.Style{
+				Width:      nsgocore.Pt(ts),
+				Height:     nsgocore.Pt(ts),
+				Background: bg,
+			}
+		},
+		Children: []nsgocore.Node{
+			nsgocore.Show{
+				When: func() bool { return displayMemo.Get().imgPath != "" },
+				Then: func(*nsgocore.Scope) nsgocore.Node {
+					return nsgocore.Image{
+						SourceFunc: func() nsgocore.ImageSource { return nsgocore.Src(displayMemo.Get().imgPath) },
+						ResizeMode: nsgocore.Cover,
+						Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
+					}
+				},
+				Else: func(cx *nsgocore.Scope) nsgocore.Node {
+					return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+						d := displayMemo.Get()
+						return thumb.PlaceholderFunc(cx, d.mediaKind, thumb.NormalizeExt(d.ext), func() nsgocore.Points {
+							ts := max(float64(slotFn().item.fullH)-10, 24)
+							return nsgocore.Points(max(24.0, math.Round(ts*0.78)))
+						}, 0, 0)
+					})
+				},
+			},
+			nsgocore.View{
+				TestIDFunc: func() string {
+					ident := idMemo.Get()
+					if !ident.active {
+						return ""
+					}
+					return "gallery-thumb-ring-" + ident.id
+				},
+				PointerEvents: nsgocore.PointerEventsNone,
+				Style: nsgocore.Style{
+					Position:     nsgocore.Absolute,
+					Top:          nsgocore.Pt(0),
+					Left:         nsgocore.Pt(0),
+					Right:        nsgocore.Pt(0),
+					Bottom:       nsgocore.Pt(0),
+					CornerRadius: 6,
+				},
+				StyleFunc: func() nsgocore.Style {
+					if isDropOver() {
+						return nsgocore.Style{
+							BorderWidth: 2,
+							BorderColor: colors.Accent(),
+							Background:  colors.Accent().Faded(0.16),
+						}
+					}
+					if selMemo.Get() {
+						return nsgocore.Style{BorderWidth: 2, BorderColor: colors.Accent()}
+					}
+					return nsgocore.Style{BorderColor: nsgocore.Transparent}
+				},
+			},
+		},
+	}
+
+	namePill := nsgocore.View{
+		TestIDFunc: func() string {
+			ident := idMemo.Get()
+			if !ident.active {
+				return ""
+			}
+			return "gallery-label-" + ident.id
+		},
+		Style: nsgocore.Style{
+			MaxWidth:     nsgocore.Pct(100),
+			CornerRadius: 4,
+			Padding:      nsgocore.Symmetric(2, 4),
+			AlignItems:   nsgocore.AlignCenter,
+			Background:   nsgocore.Transparent,
+		},
+		Children: []nsgocore.Node{
+			nsgocore.Text{
+				ContentFunc: func() string { return displayMemo.Get().name },
+				MaxLines:    1,
+				Style:       nsgocore.Style{FontSize: 12.5, TextAlign: nsgocore.TextAlignCenter},
+				StyleFunc: func() nsgocore.Style {
+					if selMemo.Get() {
+						return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Medium}
+					}
+					return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Medium}
+				},
+			},
+		},
+	}
+
+	return nsgocore.View{
+		TestIDFunc: func() string {
+			ident := idMemo.Get()
+			if !ident.active {
+				return ""
+			}
+			return "gallery-item-" + ident.id
+		},
+		LabelFunc: func() string { return displayMemo.Get().name },
+		NoFocus:   true,
+		StyleFunc: func() nsgocore.Style {
+			s := slotFn()
+			if !s.active {
+				return nsgocore.Style{
+					Display:       nsgocore.DisplayNone,
+					PointerEvents: nsgocore.PointerEventsNone,
+				}
+			}
+			it := s.item
+			st := nsgocore.Style{
+				Position:     nsgocore.Absolute,
+				Left:         nsgocore.Pt(nsgocore.Points(it.x)),
+				Top:          nsgocore.Pt(nsgocore.Points(it.y)),
+				Width:        nsgocore.Pt(nsgocore.Points(it.w)),
+				Height:       nsgocore.Pt(nsgocore.Points(it.fullH)),
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Padding:      nsgocore.Symmetric(4, 10),
+				CornerRadius: 8,
+				Gap:          10,
+			}
+			anim := motionOn()
+			scale := float32(1.0)
+			alpha := float32(1.0)
+			if anim && scrollAnimFn != nil {
+				sc := scrollAnimFn()
+				if sc.active {
+					scale, alpha = evalListEdgeScrollTransform(float64(it.y), float64(it.fullH), sc.scrollY, sc.vpH, sc.maxScrollY, true)
+				}
+			}
+			if isDropOver() {
+				st.Background = colors.Accent().Faded(0.16)
+				st.BorderWidth = 1
+				st.BorderColor = colors.Accent()
+				if anim {
+					scale *= 0.985
+					st.Transition = dropOverTransition(true)
+				}
+			} else {
+				st.Hover = &nsgocore.Style{Background: colors.Hover()}
+				if anim {
+					st.Transition = nsgocore.Transition{
+						Duration:   180 * time.Millisecond,
+						Easing:     nsgocore.EaseOut,
+						Properties: nsgocore.TransitionTransform | nsgocore.TransitionOpacity,
+					}
+				}
+			}
+			if anim {
+				st.Transform = nsgocore.Transform{Scale: scale}
+				st.Opacity = nsgocore.Alpha(alpha)
+			} else {
+				st.Transform = nsgocore.Transform{Scale: 1}
+				st.Opacity = nsgocore.Alpha(1)
+			}
+			return st
+		},
+		OnPan: func(ev nsgocore.PanEvent) {
+			if ev.Phase == nsgocore.GestureBegan {
+				dragStarted = true
+				if spec.OnDragStart != nil {
+					if id := idMemo.Get().id; id != "" {
+						spec.OnDragStart(id)
+					}
+				}
+			} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
+				dragStarted = false
+			}
+		},
+		OnPress: func(ev nsgocore.PressEvent) {
+			if dragStarted {
+				dragStarted = false
+				return
+			}
+			id := idMemo.Get().id
+			if id == "" {
+				return
+			}
+			if focusGallery != nil {
+				focusGallery()
+			}
+			if activePagesID != nil && activePagesID.Get() != "" && activePagesID.Get() != id && closePagesOverlay != nil {
+				closePagesOverlay()
+			}
+			isRange := ev.Modifiers.Shift
+			additive := ev.Modifiers.Control || ev.Modifiers.Platform
+			if spec.SelectItem != nil {
+				spec.SelectItem(id, additive, isRange)
+			}
+			if spec.OnActivate != nil && (ev.Clicks >= 2 || (spec.SingleClickActivate && !additive && !isRange)) {
+				spec.OnActivate(id)
+			}
+		},
+		OnFileDragEnter: func() {
+			if id := idMemo.Get().id; canDrop(id) {
+				dropOverID.Set(id)
+			}
+		},
+		OnFileDragLeave: func() {
+			dropOverID.Set("")
+		},
+		OnFileDrop: func(uris []string) {
+			id := idMemo.Get().id
+			dropOverID.Set("")
+			if !canDrop(id) {
+				return
+			}
+			if spec.OnDropOnItem != nil {
+				spec.OnDropOnItem(id, uris)
+			}
+		},
+		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
+			id := idMemo.Get().id
+			if id == "" {
+				return
+			}
+			if spec.IsSelected != nil && !spec.IsSelected(id) && spec.SelectItem != nil {
+				spec.SelectItem(id, false, false)
+			}
+			if spec.OnItemContextMenu != nil {
+				spec.OnItemContextMenu(itemMemo.Get(), ev.PagePosition)
+			}
+		},
+		Children: []nsgocore.Node{
+			thumbBox,
+			nsgocore.View{
+				Style: nsgocore.Style{
+					FlexGrow:   1,
+					MinWidth:   nsgocore.Pt(0),
+					AlignItems: nsgocore.AlignStart,
+				},
+				Children: []nsgocore.Node{namePill},
+			},
+			nsgocore.Show{
+				When: func() bool {
+					d := displayMemo.Get()
+					return d.variantCount > 0 || d.variantOf != ""
+				},
+				Then: func(cx *nsgocore.Scope) nsgocore.Node {
+					return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+						d := displayMemo.Get()
+						if d.variantCount > 0 {
+							open := activePagesID != nil && activePagesID.Get() == d.id && (pagesExpanded == nil || pagesExpanded.Get())
+							expanded := d.variantExpanded || open
+							label := ""
+							if spec.VariantToggleLabel != nil {
+								label = spec.VariantToggleLabel(expanded)
+							}
+							return appui.PagesTogglePill(cx, appui.PagesTogglePillSpec{
+								ItemID:            d.id,
+								Count:             d.variantCount + 1,
+								Label:             label,
+								Overlay:           false,
+								Expanded:          expanded,
+								EnableTransitions: motionOn(),
+								OnToggle:          togglePages,
+							})
+						}
+						if d.variantOf != "" {
+							return nsgocore.View{
+								Style: nsgocore.Style{
+									Padding:      nsgocore.Symmetric(2, 6),
+									CornerRadius: 4,
+								},
+								StyleFunc: ui.Filled(colors.Inset),
+								Children:  []nsgocore.Node{ui.Icon(icons.Layers, 10, colors.Muted)},
+							}
+						}
+						return nil
+					})
+				},
+			},
+			nsgocore.Show{
+				When: func() bool { return displayMemo.Get().rating > 0 },
+				Then: func(cx *nsgocore.Scope) nsgocore.Node {
+					return nsgocore.View{
+						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 2},
+						Children: []nsgocore.Node{
+							ui.Icon(icons.Star, 11, colors.Warn),
+							nsgocore.Text{
+								ContentFunc: func() string { return displayMemo.Get().ratingText },
+								Style:       nsgocore.Style{FontSize: 11, FontWeight: ui.Semibold},
+								StyleFunc:   ui.Colored(colors.Warn),
+							},
+						},
+					}
+				},
+			},
+			nsgocore.Text{
+				ContentFunc: func() string { return displayMemo.Get().dimsText },
+				MaxLines:    1,
+				Style:       nsgocore.Style{Width: nsgocore.Pt(88), FontSize: 11, TextAlign: nsgocore.TextAlignEnd},
+				StyleFunc:   ui.Colored(colors.Muted),
+			},
+			nsgocore.View{
+				Style: nsgocore.Style{
+					Width:          nsgocore.Pt(48),
+					Height:         nsgocore.Pt(20),
+					CornerRadius:   4,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifyCenter,
+				},
+				StyleFunc: ui.Filled(colors.Inset),
+				Children: []nsgocore.Node{
+					nsgocore.Text{
+						ContentFunc: func() string { return displayMemo.Get().extText },
+						MaxLines:    1,
+						Style:       nsgocore.Style{FontSize: 10, FontWeight: ui.Semibold},
+						StyleFunc:   ui.Colored(colors.Muted),
+					},
+				},
+			},
+			nsgocore.Text{
+				ContentFunc: func() string { return displayMemo.Get().sizeText },
+				MaxLines:    1,
+				Style:       nsgocore.Style{Width: nsgocore.Pt(72), FontSize: 11, TextAlign: nsgocore.TextAlignEnd},
+				StyleFunc:   ui.Colored(colors.Muted),
 			},
 		},
 	}

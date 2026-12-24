@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"image"
 	"testing"
+
+	"github.com/owocc/bowerbird/shared/uikit"
 )
 
 func BenchmarkGalleryVerticalFrame10k(b *testing.B) {
@@ -118,5 +120,61 @@ func BenchmarkAtlasFitYCbCr420(b *testing.B) {
 	for range b.N {
 		img, _, _ := fitImageToTile(yc, 256)
 		putTileRGBA(img)
+	}
+}
+
+func BenchmarkGalleryGridPlanAndSync50k(b *testing.B) {
+	const total = 50000
+	ids := make([]string, total)
+	for i := range total {
+		ids[i] = fmt.Sprintf("g-%d", i)
+	}
+	idAt := func(i int) string { return ids[i] }
+	dimsAt := func(int) (int, int) { return 400, 300 }
+	lp := layoutPrefs{layoutMode: ModeGrid, rowHeight: 6, showNames: true}
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for range b.N {
+		ps := computePlanStateInto(nil, lp, nil, 0, 1280, total, ids[0])
+		first, last, _ := ps.plan.VisibleSlotRange(20000, 21200)
+		for i := first; i < last; i++ {
+			_ = ps.plan.SlotAt(i)
+		}
+		_ = idAt
+		_ = dimsAt
+	}
+}
+
+func BenchmarkGalleryJustifiedPlanInto50k(b *testing.B) {
+	const total = 50000
+	ratios := make([]float32, total)
+	for i := range total {
+		ratios[i] = uikit.ItemAspectRatio(600+(i*37)%3000, 400+(i*53)%2000)
+	}
+	lp := layoutPrefs{layoutMode: ModeJustified, rowHeight: 190, showNames: true}
+	var dst uikit.GalleryPlan
+	computePlanStateInto(&dst, lp, ratios, 1, 1280, total, "j-0")
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for range b.N {
+		ps := computePlanStateInto(&dst, lp, ratios, 1, 1280, total, "j-0")
+		_, _, _ = ps.plan.VisibleSlotRange(20000, 21200)
+	}
+}
+
+func BenchmarkGalleryListPlanAndVisible50k(b *testing.B) {
+	const total = 50000
+	lp := layoutPrefs{layoutMode: ModeList, rowHeight: 180}
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for range b.N {
+		ps := computePlanStateInto(nil, lp, nil, 0, 1280, total, "l-0")
+		first, last, _ := ps.plan.VisibleSlotRange(20000, 21200)
+		for i := first; i < last; i++ {
+			_ = ps.plan.SlotAt(i)
+		}
 	}
 }
