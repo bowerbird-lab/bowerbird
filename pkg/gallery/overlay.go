@@ -369,14 +369,34 @@ func renderHUDOverlay(
 		},
 		Then: func(cx *nsgocore.Scope) nsgocore.Node {
 			return nsgocore.View{
-				TestID:        "gallery-gpu-scrollbar",
-				PointerEvents: nsgocore.PointerEventsBoxNone,
+				TestID: "gallery-gpu-scrollbar",
 				Style: nsgocore.Style{
 					Position: nsgocore.Absolute,
 					Top:      nsgocore.Pt(4),
 					Bottom:   nsgocore.Pt(4),
-					Right:    nsgocore.Pt(3),
-					Width:    nsgocore.Pt(8),
+					Right:    nsgocore.Pt(0),
+					Width:    nsgocore.Pt(16),
+				},
+				OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
+					if ev.Button != nsgocore.MouseButtonLeft {
+						return
+					}
+					st.scrollbarDragging = true
+					st.cam.SetDragging(true)
+					cam := st.hudCam.Get()
+					if cam.maxScroll > 0 {
+						trackH := max(40.0, cam.vpH-8)
+						totalH := cam.vpH + cam.maxScroll
+						thumbH := max(28.0, trackH*(cam.vpH/max(totalH, 1)))
+						usable := max(1.0, trackH-thumbH)
+						frac := clampFloat((float64(ev.Position.Y)-thumbH*0.5)/usable, 0, 1, 0)
+						st.cam.JumpTo(0, frac*cam.maxScroll)
+						st.markDirty()
+					}
+				},
+				OnMouseUp: func(nsgocore.MouseButtonEvent) {
+					st.scrollbarDragging = false
+					st.cam.SetDragging(false)
 				},
 				Children: []nsgocore.Node{
 					nsgocore.View{
@@ -393,16 +413,30 @@ func renderHUDOverlay(
 								}
 							}
 							top := (trackH - thumbH) * frac
+							bg := colors.Muted().Faded(0.38)
+							if st.scrollbarDragging {
+								bg = colors.Muted().Faded(0.68)
+							}
 							return nsgocore.Style{
 								Position:     nsgocore.Absolute,
-								Left:         nsgocore.Pt(1),
-								Right:        nsgocore.Pt(1),
+								Right:        nsgocore.Pt(3),
+								Width:        nsgocore.Pt(6),
 								Top:          nsgocore.Pt(nsgocore.Points(top)),
 								Height:       nsgocore.Pt(nsgocore.Points(thumbH)),
 								CornerRadius: 999,
-								Background:   colors.Muted().Faded(0.38),
+								Background:   bg,
 								Hover:        &nsgocore.Style{Background: colors.Muted().Faded(0.62)},
 							}
+						},
+						OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
+							if ev.Button == nsgocore.MouseButtonLeft {
+								st.scrollbarDragging = true
+								st.cam.SetDragging(true)
+							}
+						},
+						OnMouseUp: func(nsgocore.MouseButtonEvent) {
+							st.scrollbarDragging = false
+							st.cam.SetDragging(false)
 						},
 						OnPan: func(ev nsgocore.PanEvent) {
 							cam := st.hudCam.Get()
@@ -410,6 +444,7 @@ func renderHUDOverlay(
 								return
 							}
 							if ev.Phase == nsgocore.GestureBegan {
+								st.scrollbarDragging = true
 								scrubStartY = st.cam.y
 								st.cam.SetDragging(true)
 								return
@@ -424,6 +459,7 @@ func renderHUDOverlay(
 								st.markDirty()
 								return
 							}
+							st.scrollbarDragging = false
 							st.cam.SetDragging(false)
 						},
 					},

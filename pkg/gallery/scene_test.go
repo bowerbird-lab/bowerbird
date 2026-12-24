@@ -433,3 +433,111 @@ func TestSceneEngineArrangeFreeformAnimatesOnlyVisible(t *testing.T) {
 		t.Fatalf("expected only viewport nodes animating out of %d, got %d", total, len(e.animating))
 	}
 }
+
+func TestSceneEngineVerticalZoomAnchorsAtViewportTopAndAnimatesOnlyVisible(t *testing.T) {
+	const total = 10000
+	e := newSceneEngine()
+	ids := make([]string, total)
+	ratios := make([]float32, total)
+	for i := range total {
+		ids[i] = fmt.Sprintf("z-%d", i)
+		ratios[i] = 1.0
+	}
+	idAt := func(i int) string { return ids[i] }
+	dimsAt := func(int) (int, int) { return 300, 300 }
+
+	planSmall := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160}, ratios, 840, total, ids[0])
+	cam := newCamera2D()
+	cam.setViewport(840, 600)
+	cam.setMode(cameraModeVertical)
+	cam.setContentHeight(float64(planSmall.padY*2 + planSmall.plan.TotalHeight))
+	cam.JumpTo(0, 4000)
+	vMinX, vMinY, vMaxX, vMaxY := cam.VisibleWorldRect(120)
+	e.SyncLayout(sceneSyncParams{
+		mode:             ModeJustified,
+		plan:             planSmall,
+		itemCount:        total,
+		idAt:             idAt,
+		dimsAt:           dimsAt,
+		animate:          false,
+		hasVisibleBounds: true,
+		visMinX:          vMinX,
+		visMinY:          vMinY,
+		visMaxX:          vMaxX,
+		visMaxY:          vMaxY,
+	})
+
+	visBefore := e.QueryVisibleSorted(cam, 0, nil)
+	if len(visBefore) == 0 {
+		t.Fatalf("expected visible cards at scroll y=4000")
+	}
+	anchorIdx := visBefore[0]
+	anchorNode := e.nodes[anchorIdx]
+	oldCamY := cam.y
+	oldScreenY := anchorNode.y.pos - oldCamY
+
+	planBig := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 320}, ratios, 840, total, ids[0])
+	cam.setContentHeight(float64(planBig.padY*2 + planBig.plan.TotalHeight))
+	nextY, _, changed := computeFocalAnchorScrollY(planSmall, planBig, oldCamY, cam.vpH, 24.0, 0)
+	if !changed {
+		t.Fatalf("expected focal anchor scroll y to change on zoom")
+	}
+	cam.JumpTo(0, nextY)
+	camDeltaY := cam.y - oldCamY
+	vMinX, vMinY, vMaxX, vMaxY = cam.VisibleWorldRect(120)
+	e.SyncLayout(sceneSyncParams{
+		mode:             ModeJustified,
+		plan:             planBig,
+		itemCount:        total,
+		idAt:             idAt,
+		dimsAt:           dimsAt,
+		animate:          true,
+		hasVisibleBounds: true,
+		visMinX:          vMinX,
+		visMinY:          vMinY,
+		visMaxX:          vMaxX,
+		visMaxY:          vMaxY,
+		sameDataset:      true,
+		camDeltaY:        camDeltaY,
+	})
+
+	if len(e.animating) == 0 || len(e.animating) >= 200 {
+		t.Fatalf("expected only visible cards animating out of %d, got %d", total, len(e.animating))
+	}
+	if e.nodes[0].inAnim || e.nodes[total-1].inAnim {
+		t.Fatalf("expected top and bottom off-screen items not animating")
+	}
+	newStartScreenY := anchorNode.y.pos - cam.y
+	if math.Abs(newStartScreenY-oldScreenY) > 2.0 {
+		t.Fatalf("expected anchored card to start at prior screen Y=%.1f, got %.1f", oldScreenY, newStartScreenY)
+	}
+
+	cam.JumpTo(0, cam.MaxScrollY())
+	visEnd := e.QueryVisibleSorted(cam, 0, nil)
+	if len(visEnd) == 0 {
+		t.Fatalf("expected visible cards at bottom")
+	}
+	lastNode := e.nodes[total-1]
+	if lastNode.layoutEpoch != e.layoutEpoch {
+		t.Fatalf("expected last node lazily synced to epoch %d, got %d", e.layoutEpoch, lastNode.layoutEpoch)
+	}
+	sx, sy, sw, sh, ok := e.ScreenRectOf(lastNode.id, cam)
+	if !ok || sw <= 0 || sh <= 0 {
+		t.Fatalf("ScreenRectOf failed for last node")
+	}
+	hit := e.HitTestScreen(sx+sw*0.5, sy+sh*0.5, cam)
+	if hit == nil || hit.id != lastNode.id {
+		t.Fatalf("expected HitTestScreen to hit %s, got %+v", lastNode.id, hit)
+	}
+	hits := e.QueryWorldRect(float32(lastNode.x.target), float32(lastNode.y.target), float32(lastNode.x.target+lastNode.w.target), float32(lastNode.y.target+lastNode.h.target), nil)
+	foundLast := false
+	for _, idx := range hits {
+		if idx == total-1 {
+			foundLast = true
+			break
+		}
+	}
+	if !foundLast {
+		t.Fatalf("expected QueryWorldRect to find last node")
+	}
+}

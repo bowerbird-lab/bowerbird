@@ -478,3 +478,74 @@ func TestFreeformSpacePassesThroughAndMiddleDragPansOverCard(t *testing.T) {
 		t.Fatalf("expected Space key not to be consumed by gallery in Freeform mode")
 	}
 }
+
+func TestGPUMarqueeIgnoredInScrollbarGutterAndSkipsUnchangedSelection(t *testing.T) {
+	items := []Item{{ID: "q-1", Name: "One", Width: 200, Height: 200, HasThumbnail: true}}
+	var setSelectionCalls int
+	spec := Spec{
+		LayoutMode: func() string { return ModeJustified },
+		Count:      func() int { return len(items) },
+		IDAt:       func(i int) string { return items[i].ID },
+		DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+		ItemAt:     func(i int, _ string) Item { return items[i] },
+		SetSelection: func(ids []string) {
+			setSelectionCalls++
+		},
+	}
+	var st *gpuCanvasState
+	var inputNode nsgocore.View
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		st.cam.setViewport(800, 600)
+		st.cam.setMode(cameraModeVertical)
+		st.cam.setContentHeight(2000)
+		plan := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160}, []float32{1}, 800, 1, items[0].ID)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeJustified,
+			plan:      plan,
+			itemCount: 1,
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+		modeMemo := nsgocore.NewMemo(cx, func() string { return ModeJustified })
+		activePagesID := nsgocore.NewSignal(cx, "")
+		inputNode = renderGestureLayer(cx, &spec, st, activePagesID, func() {}, func() {}, modeMemo).(nsgocore.View)
+		return inputNode
+	})
+	defer st.atlas.Close()
+
+	app.Settle()
+
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 790, Y: 100}})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 790, Y: 220}})
+	if st.marquee.active {
+		t.Fatalf("expected marquee ignored in right-edge scrollbar gutter")
+	}
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 790, Y: 220}})
+
+	st.scrollbarDragging = true
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 400, Y: 400}})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 500, Y: 500}})
+	if st.marquee.active {
+		t.Fatalf("expected marquee ignored while scrollbarDragging is true")
+	}
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 500, Y: 500}})
+	st.scrollbarDragging = false
+
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 400, Y: 400}})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 402, Y: 401}})
+	if st.marquee.active {
+		t.Fatalf("expected marquee to wait for drag threshold")
+	}
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 20, Y: 20}})
+	if !st.marquee.active {
+		t.Fatalf("expected marquee active after drag past threshold")
+	}
+	callsAfterHit := setSelectionCalls
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 15, Y: 15}})
+	if setSelectionCalls != callsAfterHit {
+		t.Fatalf("expected unchanged marquee selection to skip SetSelection, calls went %d -> %d", callsAfterHit, setSelectionCalls)
+	}
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 15, Y: 15}})
+}

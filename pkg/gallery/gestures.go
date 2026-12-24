@@ -143,6 +143,7 @@ func renderGestureLayer(
 		lastMouseX      float64
 		lastMouseY      float64
 		marqueeActive   bool
+		marqueePending  bool
 		marqueeStartWX  float64
 		marqueeStartWY  float64
 		marqueeStartSX  float64
@@ -157,11 +158,16 @@ func renderGestureLayer(
 	)
 
 	const (
-		panNone     = 0
-		panCanvas   = 1
-		panFreeform = 2
-		panExternal = 3
+		panNone              = 0
+		panCanvas            = 1
+		panFreeform          = 2
+		panExternal          = 3
+		scrollbarGutterWidth = 20.0
 	)
+
+	inScrollbarGutter := func(px float64) bool {
+		return modeMemo.Get() != ModeFreeform && st.cam.MaxScrollY() > 1 && st.cam.vpW > 40 && px >= st.cam.vpW-scrollbarGutterWidth
+	}
 
 	motionOn := func() bool {
 		return spec.EnableTransitions == nil || spec.EnableTransitions()
@@ -190,7 +196,7 @@ func renderGestureLayer(
 		minWY := float32(math.Min(marqueeStartWY, curWY))
 		maxWX := float32(math.Max(marqueeStartWX, curWX))
 		maxWY := float32(math.Max(marqueeStartWY, curWY))
-		hits := st.scene.spatial.QueryRect(minWX, minWY, maxWX, maxWY, nil)
+		hits := st.scene.QueryWorldRect(minWX, minWY, maxWX, maxWY, nil)
 		next := make([]string, 0, len(marqueeBase)+len(hits))
 		seen := make(map[string]bool, len(marqueeBase)+len(hits))
 		if marqueeAdditive {
@@ -210,8 +216,9 @@ func renderGestureLayer(
 				}
 			}
 		}
-		spec.SetSelection(next)
-		st.scene.SyncSelection(next)
+		if st.scene.SyncSelection(next) {
+			spec.SetSelection(next)
+		}
 	}
 
 	canDropTarget := func(targetID string) bool {
@@ -441,11 +448,15 @@ func renderGestureLayer(
 			if focusGallery != nil {
 				focusGallery()
 			}
+			if st.scrollbarDragging || inScrollbarGutter(px) {
+				return
+			}
 			hit := st.scene.HitTestScreen(px, py, st.cam)
 			if hit != nil {
 				return
 			}
-			marqueeActive = true
+			marqueePending = true
+			marqueeActive = false
 			marqueeStartSX, marqueeStartSY = px, py
 			marqueeStartWX, marqueeStartWY = st.cam.ScreenToWorld(px, py)
 			additive := ev.Modifiers.Platform || ev.Modifiers.Control || ev.Modifiers.Shift
@@ -454,19 +465,22 @@ func renderGestureLayer(
 				marqueeBase = slices.Clone(spec.SelectedIDs())
 			} else {
 				marqueeBase = nil
-				if closePagesOverlay != nil {
-					closePagesOverlay()
-				}
-				if spec.ClearSelect != nil {
-					spec.ClearSelect()
-				}
 			}
-			updateMarqueeSelection(px, py)
 		},
 		OnMouseMove: func(ev nsgocore.MouseEvent) {
 			px, py := float64(ev.Position.X), float64(ev.Position.Y)
 			dx, dy := px-lastMouseX, py-lastMouseY
 			lastMouseX, lastMouseY = px, py
+			if st.scrollbarDragging {
+				marqueePending = false
+				if marqueeActive {
+					marqueeActive = false
+					st.marquee.active = false
+					marqueeBase = nil
+					st.markDirty()
+				}
+				return
+			}
 			if middlePanActive {
 				if ev.PressedButton != 0 && ev.PressedButton != nsgocore.MouseButtonMiddle {
 					middlePanActive = false
@@ -476,6 +490,21 @@ func renderGestureLayer(
 				}
 				st.cam.PanByScreenDelta(dx, dy, true)
 				st.markDirty()
+				return
+			}
+			if marqueePending && !marqueeActive {
+				if math.Hypot(px-marqueeStartSX, py-marqueeStartSY) >= 4.0 {
+					marqueeActive = true
+					if !marqueeAdditive {
+						if closePagesOverlay != nil {
+							closePagesOverlay()
+						}
+						if spec.ClearSelect != nil {
+							spec.ClearSelect()
+						}
+					}
+					updateMarqueeSelection(px, py)
+				}
 				return
 			}
 			if marqueeActive {
@@ -498,6 +527,7 @@ func renderGestureLayer(
 				st.cam.SetDragging(false)
 				return
 			}
+			marqueePending = false
 			if marqueeActive {
 				marqueeActive = false
 				st.marquee.active = false

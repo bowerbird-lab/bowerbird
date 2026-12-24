@@ -351,8 +351,9 @@ type gpuCanvasState struct {
 	hudItems     *nsgocore.Signal[[]hudOverlayItem]
 	lastHUDCam      canvasHUDCamera
 	lastHUDItems    []hudOverlayItem
-	gpuReady        bool
-	lastRendered    int
+	gpuReady          bool
+	scrollbarDragging bool
+	lastRendered      int
 	lastReadyTex    int
 	lastLoadingTex  int
 	lastBlankTex    int
@@ -1124,7 +1125,7 @@ func renderGPUCanvas(
 			st.lastMissingPath = missingPath
 			if camMoving && len(st.visibleScratch) < decodeBudget {
 				if laMinX, laMinY, laMaxX, laMaxY, ok := st.cam.LookAheadWorldRect(gpuVisibleOverscan); ok {
-					st.lookAheadScratch = st.scene.spatial.QueryRect(float32(laMinX), float32(laMinY), float32(laMaxX), float32(laMaxY), st.lookAheadScratch[:0])
+					st.lookAheadScratch = st.scene.QueryWorldRect(float32(laMinX), float32(laMinY), float32(laMaxX), float32(laMaxY), st.lookAheadScratch[:0])
 					if st.visibleSet == nil {
 						st.visibleSet = make(map[int]struct{}, len(st.visibleScratch))
 					} else {

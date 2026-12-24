@@ -70,9 +70,10 @@ type cardSceneNode struct {
 	alpha     springVal
 	dropScale springVal
 	hoverLift springVal
-	texAlpha  float64
-	settled   bool
-	inAnim    bool
+	texAlpha    float64
+	settled     bool
+	inAnim      bool
+	layoutEpoch uint64
 
 	fullH float64
 
@@ -124,18 +125,23 @@ type sceneSyncParams struct {
 	visMinY          float64
 	visMaxX          float64
 	visMaxY          float64
+	sameDataset      bool
+	camDeltaY        float64
 }
 
 type sceneEngine struct {
-	mode          string
-	freeformScope string
-	nodes         []*cardSceneNode
-	byID          map[string]*cardSceneNode
-	animating     []*cardSceneNode
-	exiting       []*cardSceneNode
-	spatial       spatialGrid
-	freeformPos   map[string]CanvasPoint
-	freeformNextZ int
+	mode            string
+	freeformScope   string
+	nodes           []*cardSceneNode
+	byID            map[string]*cardSceneNode
+	animating       []*cardSceneNode
+	exiting         []*cardSceneNode
+	spatial         spatialGrid
+	freeformPos     map[string]CanvasPoint
+	freeformNextZ   int
+	layoutEpoch     uint64
+	verticalPlan    planState
+	verticalHeaderH float64
 
 	hoveredID   string
 	selectedSet map[string]bool
@@ -326,8 +332,159 @@ func rectsOverlapBounds(x, y, w, h, minX, minY, maxX, maxY float64) bool {
 	return !(x+w < minX || x > maxX || y+h < minY || y > maxY)
 }
 
+func (e *sceneEngine) useVerticalIndex() bool {
+	return e.mode != ModeFreeform && len(e.nodes) > 0 && len(e.verticalPlan.plan.Slots) == len(e.nodes)
+}
+
+func (e *sceneEngine) ensureNodeGeometry(n *cardSceneNode) {
+	if n == nil || e.mode == ModeFreeform || n.layoutEpoch == e.layoutEpoch {
+		return
+	}
+	if n.index >= 0 && n.index < len(e.verticalPlan.plan.Slots) {
+		s := e.verticalPlan.plan.Slots[n.index]
+		n.x.snap(float64(e.verticalPlan.padX + s.X))
+		n.y.snap(e.verticalHeaderH + float64(e.verticalPlan.padY+s.Y))
+		n.w.snap(float64(s.W))
+		n.h.snap(float64(s.H))
+		n.fullH = float64(s.FullH)
+		n.alpha.snap(1)
+		n.settled = true
+		n.inAnim = false
+	}
+	n.layoutEpoch = e.layoutEpoch
+}
+
+func (e *sceneEngine) QueryWorldRect(minX, minY, maxX, maxY float32, dst []int) []int {
+	if e.useVerticalIndex() {
+		topY := float32(max(0.0, float64(minY)-e.verticalHeaderH-float64(e.verticalPlan.padY)))
+		botY := float32(max(0.0, float64(maxY)-e.verticalHeaderH-float64(e.verticalPlan.padY)))
+		first, last, ok := e.verticalPlan.plan.VisibleSlotRange(topY, botY)
+		if !ok {
+			return dst
+		}
+		for i := first; i < last; i++ {
+			n := e.nodes[i]
+			e.ensureNodeGeometry(n)
+			if float32(n.x.target)+float32(n.w.target) < minX || float32(n.x.target) > maxX {
+				continue
+			}
+			dst = append(dst, i)
+		}
+		return dst
+	}
+	return e.spatial.QueryRect(minX, minY, maxX, maxY, dst)
+}
+
 func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
+	canFastVertical := p.mode != ModeFreeform &&
+		e.useVerticalIndex() &&
+		p.sameDataset &&
+		p.itemCount > 0 &&
+		len(e.nodes) == p.itemCount &&
+		len(p.plan.plan.Slots) == p.itemCount &&
+		(p.idAt == nil || (e.nodes[0].id == p.idAt(0) && e.nodes[p.itemCount-1].id == p.idAt(p.itemCount-1)))
+	if canFastVertical {
+		oldPlan := e.verticalPlan
+		oldHeaderH := e.verticalHeaderH
+		prevEpoch := e.layoutEpoch
+		e.mode = p.mode
+		e.verticalPlan = p.plan
+		e.verticalHeaderH = p.canvasHeaderH
+		e.layoutEpoch++
+		epoch := e.layoutEpoch
+		e.animating = e.animating[:0]
+		e.exiting = nil
+
+		oldFirst, oldLast := 0, p.itemCount
+		newFirst, newLast := 0, p.itemCount
+		if p.hasVisibleBounds {
+			oldTop := float32(max(0.0, p.visMinY-p.camDeltaY-oldHeaderH-float64(oldPlan.padY)))
+			oldBot := float32(max(0.0, p.visMaxY-p.camDeltaY-oldHeaderH-float64(oldPlan.padY)))
+			var okOld bool
+			oldFirst, oldLast, okOld = oldPlan.plan.VisibleSlotRange(oldTop, oldBot)
+			if !okOld {
+				oldFirst, oldLast = 0, 0
+			}
+			newTop := float32(max(0.0, p.visMinY-p.canvasHeaderH-float64(p.plan.padY)))
+			newBot := float32(max(0.0, p.visMaxY-p.canvasHeaderH-float64(p.plan.padY)))
+			var okNew bool
+			newFirst, newLast, okNew = p.plan.plan.VisibleSlotRange(newTop, newBot)
+			if !okNew {
+				newFirst, newLast = 0, 0
+			}
+		}
+
+		for i := oldFirst; i < oldLast; i++ {
+			if i < newFirst || i >= newLast {
+				e.ensureNodeGeometry(e.nodes[i])
+			}
+		}
+		for i := newFirst; i < newLast; i++ {
+			n := e.nodes[i]
+			s := p.plan.plan.Slots[i]
+			tx := float64(p.plan.padX + s.X)
+			ty := p.canvasHeaderH + float64(p.plan.padY+s.Y)
+			tw := float64(s.W)
+			th := float64(s.H)
+			fullH := float64(s.FullH)
+			wasVis := i >= oldFirst && i < oldLast
+
+			n.zOrder = i
+			n.fullH = fullH
+			n.selected = e.selectedSet[n.id]
+			n.hovered = e.hoveredID == n.id
+			n.dropOver = e.dropID == n.id
+			n.inAnim = false
+
+			if p.animate && wasVis {
+				if n.layoutEpoch != prevEpoch && i < len(oldPlan.plan.Slots) {
+					os := oldPlan.plan.Slots[i]
+					n.x.snap(float64(oldPlan.padX + os.X))
+					n.y.snap(oldHeaderH + float64(oldPlan.padY+os.Y))
+					n.w.snap(float64(os.W))
+					n.h.snap(float64(os.H))
+				}
+				n.y.pos += p.camDeltaY
+				n.x.target = tx
+				n.y.target = ty
+				n.w.target = tw
+				n.h.target = th
+				n.alpha.target = 1
+				n.layoutEpoch = epoch
+				e.enqueueAnim(n)
+			} else if p.animate && !wasVis {
+				n.x.snap(tx)
+				n.y.snap(ty)
+				n.w.snap(tw)
+				n.h.snap(th)
+				n.alpha.pos = 0
+				n.alpha.vel = 0
+				n.alpha.target = 1
+				n.layoutEpoch = epoch
+				e.enqueueAnim(n)
+			} else {
+				n.x.snap(tx)
+				n.y.snap(ty)
+				n.w.snap(tw)
+				n.h.snap(th)
+				n.alpha.snap(1)
+				n.settled = true
+				n.layoutEpoch = epoch
+			}
+		}
+		return false
+	}
+
 	e.mode = p.mode
+	e.layoutEpoch++
+	epoch := e.layoutEpoch
+	if p.mode != ModeFreeform {
+		e.verticalPlan = p.plan
+		e.verticalHeaderH = p.canvasHeaderH
+	} else {
+		e.verticalPlan = planState{}
+		e.verticalHeaderH = 0
+	}
 	scopeChanged := p.freeformScope != e.freeformScope
 	if scopeChanged {
 		clear(e.freeformPos)
@@ -476,6 +633,9 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 					n.settled = true
 				}
 			} else {
+				if p.mode != ModeFreeform && !datasetSwitched && p.camDeltaY != 0 && oldInVis {
+					n.y.pos += p.camDeltaY
+				}
 				n.x.target = tx
 				n.y.target = ty
 				n.w.target = tw
@@ -484,15 +644,18 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 				e.enqueueAnim(n)
 			}
 		}
+		n.layoutEpoch = epoch
 
 		nextNodes = append(nextNodes, n)
 		nextByID[id] = n
-		rects = append(rects, worldRect{
-			x: float32(tx),
-			y: float32(ty),
-			w: float32(tw),
-			h: float32(max(th, fullH)),
-		})
+		if p.mode == ModeFreeform {
+			rects = append(rects, worldRect{
+				x: float32(tx),
+				y: float32(ty),
+				w: float32(tw),
+				h: float32(max(th, fullH)),
+			})
+		}
 	}
 
 	if !datasetSwitched && p.animate {
@@ -512,8 +675,10 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 
 	e.nodes = nextNodes
 	e.byID = nextByID
-	e.rectsScratch = rects
-	e.spatial.Rebuild(rects)
+	if p.mode == ModeFreeform {
+		e.rectsScratch = rects
+		e.spatial.Rebuild(rects)
+	}
 	return datasetSwitched
 }
 
@@ -878,6 +1043,9 @@ func (e *sceneEngine) WorldBounds() (minX, minY, maxX, maxY float64, ok bool) {
 	if len(e.nodes) == 0 {
 		return 0, 0, 0, 0, false
 	}
+	if e.useVerticalIndex() {
+		return 0, 0, float64(e.verticalPlan.cw), e.verticalHeaderH + float64(e.verticalPlan.padY*2+e.verticalPlan.plan.TotalHeight), true
+	}
 	minX = math.MaxFloat64
 	minY = math.MaxFloat64
 	maxX = -math.MaxFloat64
@@ -904,6 +1072,7 @@ func (e *sceneEngine) ScreenRectOf(id string, cam *camera2D) (x, y, w, h float64
 	if !exists || cam == nil {
 		return 0, 0, 0, 0, false
 	}
+	e.ensureNodeGeometry(n)
 	sx, sy := cam.WorldToScreen(n.x.pos, n.y.pos)
 	z := cam.safeZoom()
 	return sx, sy, n.w.pos * z, n.h.pos * z, true
@@ -914,6 +1083,22 @@ func (e *sceneEngine) HitTestScreen(sx, sy float64, cam *camera2D) *cardSceneNod
 		return nil
 	}
 	wx, wy := cam.ScreenToWorld(sx, sy)
+	if e.useVerticalIndex() {
+		topY := float32(max(0.0, wy-e.verticalHeaderH-float64(e.verticalPlan.padY)))
+		first, last, ok := e.verticalPlan.plan.VisibleSlotRange(topY, topY+1)
+		if !ok {
+			return nil
+		}
+		for i := last - 1; i >= first; i-- {
+			n := e.nodes[i]
+			e.ensureNodeGeometry(n)
+			r := n.hitRect()
+			if float32(wx) >= r.x && float32(wx) <= r.x+r.w && float32(wy) >= r.y && float32(wy) <= r.y+r.h {
+				return n
+			}
+		}
+		return nil
+	}
 	idx := e.spatial.HitTest(float32(wx), float32(wy), func(i int) int {
 		if i >= 0 && i < len(e.nodes) {
 			return e.nodes[i].zOrder
@@ -931,6 +1116,34 @@ func (e *sceneEngine) QueryVisibleSorted(cam *camera2D, marginScreenPx float64, 
 		return dst[:0]
 	}
 	minX, minY, maxX, maxY := cam.VisibleWorldRect(marginScreenPx)
+	if e.useVerticalIndex() {
+		out := dst[:0]
+		topY := float32(max(0.0, minY-e.verticalHeaderH-float64(e.verticalPlan.padY)))
+		botY := float32(max(0.0, maxY-e.verticalHeaderH-float64(e.verticalPlan.padY)))
+		first, last, ok := e.verticalPlan.plan.VisibleSlotRange(topY, botY)
+		if ok {
+			for i := first; i < last; i++ {
+				e.ensureNodeGeometry(e.nodes[i])
+				out = append(out, i)
+			}
+		} else {
+			first, last = 0, 0
+		}
+		addedExtra := false
+		for _, n := range e.animating {
+			if n.index >= first && n.index < last {
+				continue
+			}
+			if rectsOverlapBounds(n.x.pos, n.y.pos, n.w.pos, max(n.h.pos, n.fullH), minX, minY, maxX, maxY) {
+				out = append(out, n.index)
+				addedExtra = true
+			}
+		}
+		if addedExtra {
+			sort.Ints(out)
+		}
+		return out
+	}
 	out := e.spatial.QueryRect(float32(minX), float32(minY), float32(maxX), float32(maxY), dst[:0])
 	sort.Slice(out, func(i, j int) bool {
 		ni := e.nodes[out[i]]

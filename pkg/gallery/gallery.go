@@ -506,6 +506,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	}
 
 	var gpuHadFreeformInit bool
+	var prevGPUPlan planState
+	var hasPrevGPUPlan bool
+	var prevGPULayoutRev int
 	cx.Effect(func() {
 		if !useGPUMemo.Get() {
 			return
@@ -513,6 +516,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		ps := planMemo.Get()
 		mode := modeMemo.Get()
 		chH := canvasHeaderHSig.Get()
+		curLayoutRev := 0
+		if spec.LayoutRev != nil {
+			curLayoutRev = spec.LayoutRev()
+		}
 		var saved map[string]CanvasPoint
 		if spec.FreeformPositions != nil {
 			saved = spec.FreeformPositions()
@@ -528,13 +535,25 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			}
 			prevCamMode := gpuState.cam.mode
 			gpuState.cam.setMode(camMode)
+			sameDataset := hasPrevGPUPlan && prevGPUPlan.itemCount == ps.itemCount && prevGPUPlan.firstID == ps.firstID && prevGPULayoutRev == curLayoutRev
+			oldCamY := gpuState.cam.y
+			var camDeltaY float64
 			if mode != ModeFreeform {
 				gpuState.cam.setContentHeight(chH + float64(ps.padY*2+ps.plan.TotalHeight))
-				gpuState.cam.ClampVerticalBounds()
+				if sameDataset && prevCamMode == cameraModeVertical {
+					focusY := min(24.0, gpuState.cam.vpH*0.1)
+					if nextY, _, changed := computeFocalAnchorScrollY(prevGPUPlan, ps, oldCamY, gpuState.cam.vpH, focusY, chH); changed {
+						gpuState.cam.JumpTo(0, nextY)
+					} else {
+						gpuState.cam.ClampVerticalBounds()
+					}
+					camDeltaY = gpuState.cam.y - oldCamY
+				} else {
+					gpuState.cam.ClampVerticalBounds()
+				}
 			}
 			animate := spec.EnableTransitions == nil || spec.EnableTransitions()
-			pad := max(gpuState.cam.vpH, 600.0)
-			vMinX, vMinY, vMaxX, vMaxY := gpuState.cam.VisibleWorldRect(pad)
+			vMinX, vMinY, vMaxX, vMaxY := gpuState.cam.VisibleWorldRect(120.0)
 			switched := gpuState.scene.SyncLayout(sceneSyncParams{
 				mode:             mode,
 				plan:             ps,
@@ -550,7 +569,12 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				visMinY:          vMinY,
 				visMaxX:          vMaxX,
 				visMaxY:          vMaxY,
+				sameDataset:      sameDataset,
+				camDeltaY:        camDeltaY,
 			})
+			prevGPUPlan = ps
+			hasPrevGPUPlan = true
+			prevGPULayoutRev = curLayoutRev
 			if switched {
 				gpuState.lastPrefetchPage = -1
 			}
@@ -1205,10 +1229,13 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			}
 		},
 		OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
-			if ev.Button != nsgocore.MouseButtonLeft {
+			if useGPUMemo.Get() || ev.Button != nsgocore.MouseButtonLeft {
 				return
 			}
 			px, py := float64(ev.Position.X), float64(ev.Position.Y)
+			if cw := float64(containerWidth.Get()); cw > 40 && px >= cw-20 {
+				return
+			}
 			if py < headerH || (py-headerH+scrollY) < canvasHeaderHSig.Get() {
 				return
 			}
@@ -1235,7 +1262,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			updateMarquee()
 		},
 		OnMouseMove: func(ev nsgocore.MouseEvent) {
-			if !marqueeActive.Get() {
+			if useGPUMemo.Get() || !marqueeActive.Get() {
 				return
 			}
 			marqueeCurX = float64(ev.Position.X)
@@ -1258,7 +1285,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			updateMarquee()
 		},
 		OnMouseUp: func(ev nsgocore.MouseButtonEvent) {
-			if !marqueeActive.Get() {
+			if useGPUMemo.Get() || !marqueeActive.Get() {
 				return
 			}
 			startY := marqueeStartContentY - scrollY + headerH
