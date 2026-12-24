@@ -522,6 +522,7 @@ func renderInspectorPagesTab(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 		OnFileDragEnter: pagesDrop.OnFileDragEnter,
 		OnFileDragLeave: pagesDrop.OnFileDragLeave,
 		OnFileDrop:      pagesDrop.OnFileDrop,
+		Desktop:         pagesDrop.DesktopProps(),
 		Children: []nsgocore.Node{
 			ui.Icon(icons.ImagePlus, 16, colors.Muted),
 			ui.Text(tr.T("variants.dropToAddPages"), 11.5, ui.Regular, colors.Muted),
@@ -1458,10 +1459,12 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			OnFileDragEnter: pagesDrop.OnFileDragEnter,
 			OnFileDragLeave: pagesDrop.OnFileDragLeave,
 			OnFileDrop:      pagesDrop.OnFileDrop,
+			Desktop:         pagesDrop.DesktopProps(),
 			OnPan: func(ev nsgocore.PanEvent) {
 				if ev.Phase == nsgocore.GestureBegan {
-					heroDragStarted = true
-					ws.StartItemDrag(item.ID)
+					heroDragStarted = ws.StartItemDrag(cx, item.ID, func() {
+						heroDragStarted = false
+					})
 				} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
 					heroDragStarted = false
 				}

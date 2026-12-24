@@ -98,6 +98,7 @@ func SurfaceBox(cx *nsgocore.Scope, spec SurfaceBoxSpec) nsgocore.Node {
 	onDragEnter := spec.OnFileDragEnter
 	onDragLeave := spec.OnFileDragLeave
 	onDrop := spec.OnFileDrop
+	var desktopProps nsgocore.DesktopViewProps
 	if spec.Drop != nil {
 		if highlighted == nil {
 			highlighted = spec.Drop.Highlighted
@@ -111,6 +112,7 @@ func SurfaceBox(cx *nsgocore.Scope, spec SurfaceBoxSpec) nsgocore.Node {
 		if onDrop == nil {
 			onDrop = spec.Drop.OnFileDrop
 		}
+		desktopProps = spec.Drop.DesktopProps()
 	}
 	return nsgocore.View{
 		TestID:          spec.TestID,
@@ -121,6 +123,7 @@ func SurfaceBox(cx *nsgocore.Scope, spec SurfaceBoxSpec) nsgocore.Node {
 		OnFileDragEnter: onDragEnter,
 		OnFileDragLeave: onDragLeave,
 		OnFileDrop:      onDrop,
+		Desktop:         desktopProps,
 		StyleFunc: func() nsgocore.Style {
 			bg := colors.Surface()
 			border := colors.Border()

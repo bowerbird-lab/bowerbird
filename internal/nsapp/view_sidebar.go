@@ -1393,6 +1393,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 						OnFileDragEnter: folderDrop.OnFileDragEnter,
 						OnFileDragLeave: folderDrop.OnFileDragLeave,
 						OnFileDrop:      folderDrop.OnFileDrop,
+						Desktop:         folderDrop.DesktopProps(),
 						OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 							ws.PopupMenu(folderContextMenu(ws, tr, folder), ev.PagePosition)
 						},

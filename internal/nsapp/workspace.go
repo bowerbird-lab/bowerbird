@@ -193,7 +193,6 @@ type Workspace struct {
 	expandedFolders     *nsgocore.Signal[map[string]bool]
 	subfoldersCollapsed *nsgocore.Signal[bool]
 
-	draggingItemIDs  []string
 	dragPreviewCache *drag.PreviewCache
 }
 
@@ -500,7 +499,6 @@ func (w *Workspace) Dispose() {
 	}
 	w.dragPreviewCache = nil
 	w.previewCtrl = nil
-	w.draggingItemIDs = nil
 	w.extensions = nil
 	w.overlays = nil
 	w.ingestMW = nil
@@ -2173,8 +2171,14 @@ func (w *Workspace) DragItemIDs(anchorID string) []string {
 	return applogic.DragItemIDs(anchorID, w.selectedIDs.Get(), w.items.Get())
 }
 
-func (w *Workspace) StartItemDrag(anchorID string) bool {
+func (w *Workspace) StartItemDrag(cx *nsgocore.Scope, anchorID string, onEnd func()) bool {
 	if w == nil || w.svc == nil || anchorID == "" {
+		return false
+	}
+	if cx == nil {
+		cx = w.scope
+	}
+	if cx == nil || !desktop.CanStartDrag(cx) {
 		return false
 	}
 	ids := w.DragItemIDs(anchorID)
@@ -2200,15 +2204,6 @@ func (w *Workspace) StartItemDrag(anchorID string) bool {
 			}
 		}
 	}
-	paths := make([]string, 0, len(dragItems))
-	for _, it := range dragItems {
-		if it.FilePath != "" {
-			paths = append(paths, it.FilePath)
-		}
-	}
-	if len(paths) == 0 {
-		return false
-	}
 
 	copied := slices.Clone(ids)
 	go func() {
@@ -2219,24 +2214,23 @@ func (w *Workspace) StartItemDrag(anchorID string) bool {
 		}
 	}()
 
-	var previewPNG []byte
-	var hx, hy float64
-	if p := w.dragPreviewFor(dragItems); p != nil {
-		previewPNG = p.PNG
-		hx = float64(p.Hotspot.X)
-		hy = float64(p.Hotspot.Y)
-	}
-
-	w.draggingItemIDs = copied
-	core.LogDragTrace("nsapp-start-drag", fmt.Sprintf("ids=%v paths=%v previewBytes=%d", copied, paths, len(previewPNG)))
-	err := core.StartNativeFilesDrag(paths, previewPNG, hx, hy, func() {
-		w.postUI(func() {
-			w.draggingItemIDs = nil
-		})
+	imgSrc, hotspot := dragPreviewImageSource(w.dragPreviewFor(dragItems))
+	core.LogDragTrace("nsapp-start-drag", fmt.Sprintf("ids=%v hasImage=%t", copied, !imgSrc.Empty()))
+	_, err := desktop.StartDrag(cx, desktop.DragOptions{
+		Type:    appui.DragTypeItems,
+		Data:    appui.EncodeItemDragPayload(copied),
+		Value:   appui.ItemDragPayload{ItemIDs: copied},
+		Actions: desktop.DragActionMove | desktop.DragActionCopy | desktop.DragActionLink,
+		Image:   imgSrc,
+		Hotspot: hotspot,
+		OnEnd: func(desktop.DragResult) {
+			if onEnd != nil {
+				onEnd()
+			}
+		},
 	})
 	if err != nil {
 		core.LogDragTrace("nsapp-start-drag-err", err.Error())
-		w.draggingItemIDs = nil
 		return false
 	}
 	return true
@@ -2262,15 +2256,6 @@ func (w *Workspace) CopySelected() {
 	if w.host != nil {
 		w.Toast(ui.ToastInfo, w.host.Translator().T("common.copied"))
 	}
-}
-
-func (w *Workspace) TakeInternalItemDrag() []string {
-	if len(w.draggingItemIDs) == 0 {
-		return nil
-	}
-	ids := slices.Clone(w.draggingItemIDs)
-	w.draggingItemIDs = nil
-	return ids
 }
 
 func (w *Workspace) MoveItemsToFolder(ids []string, targetFolderID string) {

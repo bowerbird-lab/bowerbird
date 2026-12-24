@@ -799,8 +799,9 @@ func TestGalleryPagesOverlayLeftRightAndDrag(t *testing.T) {
 			OnPagesOverlayChange: func(coverID string) {
 				overlayIDs = append(overlayIDs, coverID)
 			},
-			OnDragStart: func(id string) {
+			OnDragStart: func(id string, _ func()) bool {
 				draggedIDs = append(draggedIDs, id)
+				return true
 			},
 			SyncMode: true,
 		})

@@ -186,6 +186,10 @@ func (g *spatialGrid) QueryRect(minX, minY, maxX, maxY float32, dst []int) []int
 }
 
 func (g *spatialGrid) HitTest(wx, wy float32, zOrderOf func(int) int) int {
+	return g.HitTestExcluding(wx, wy, zOrderOf, nil)
+}
+
+func (g *spatialGrid) HitTestExcluding(wx, wy float32, zOrderOf func(int) int, exclude func(int) bool) int {
 	if len(g.rects) == 0 || !g.hasBounds {
 		return -1
 	}
@@ -199,7 +203,7 @@ func (g *spatialGrid) HitTest(wx, wy float32, zOrderOf func(int) int) int {
 	bestIdx := -1
 	bestZ := math.MinInt
 	for _, idx := range bucket {
-		if idx < 0 || idx >= len(g.rects) {
+		if idx < 0 || idx >= len(g.rects) || (exclude != nil && exclude(idx)) {
 			continue
 		}
 		r := g.rects[idx]

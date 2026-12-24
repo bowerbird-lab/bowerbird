@@ -162,10 +162,12 @@ type Spec struct {
 	VariantPagesAt       func(id string) []Item
 	OnPagesOverlayChange func(coverID string)
 	CanDismissOverlay    func() bool
-	OnDragStart         func(id string)
+	OnDragStart         func(id string, onEnd func()) bool
 	CanDropOnItem       func() bool
-	CanDropTarget       func(targetID string) bool
+	CanDropTarget       func(targetID string, draggedIDs []string) bool
+	OnDropItems         func(targetID string, itemIDs []string)
 	OnDropOnItem        func(targetID string, uris []string)
+	OnDropOnBackground  func(uris []string)
 
 	OnItemContextMenu       func(item Item, pos nsgocore.Point)
 	OnBackgroundContextMenu func(pos nsgocore.Point)

@@ -150,11 +150,11 @@ func renderVirtualSlot(
 	dropOver := nsgocore.NewSignal(cx, false)
 	hovered := nsgocore.NewSignal(cx, false)
 	var dragStarted bool
-	canDrop := func() bool {
+	canDrop := func(draggedIDs []string) bool {
 		if spec.CanDropOnItem != nil && !spec.CanDropOnItem() {
 			return false
 		}
-		if spec.CanDropTarget != nil && !spec.CanDropTarget(itemID) {
+		if spec.CanDropTarget != nil && !spec.CanDropTarget(itemID, draggedIDs) {
 			return false
 		}
 		return true
@@ -739,9 +739,10 @@ func renderVirtualSlot(
 		},
 		OnPan: func(ev nsgocore.PanEvent) {
 			if ev.Phase == nsgocore.GestureBegan {
-				dragStarted = true
 				if spec.OnDragStart != nil {
-					spec.OnDragStart(itemID)
+					dragStarted = spec.OnDragStart(itemID, func() {
+						dragStarted = false
+					})
 				}
 			} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
 				dragStarted = false
@@ -767,8 +768,33 @@ func renderVirtualSlot(
 				spec.OnActivate(itemID)
 			}
 		},
+		Desktop: nsgocore.DesktopViewProps{
+			DropValueTypes:   []string{appui.DragTypeItems},
+			DropValueActions: nsgocore.DragActionMove | nsgocore.DragActionCopy | nsgocore.DragActionLink,
+			OnValueDragEnter: func(ev nsgocore.ValueDropEvent) {
+				ids := appui.DecodeItemDragEvent(ev)
+				dropOver.Set(len(ids) > 0 && canDrop(ids))
+			},
+			OnValueDragMove: func(ev nsgocore.ValueDropEvent) {
+				ids := appui.DecodeItemDragEvent(ev)
+				dropOver.Set(len(ids) > 0 && canDrop(ids))
+			},
+			OnValueDragLeave: func(nsgocore.ValueDropEvent) {
+				dropOver.Set(false)
+			},
+			OnValueDrop: func(ev nsgocore.ValueDropEvent) {
+				dropOver.Set(false)
+				ids := appui.DecodeItemDragEvent(ev)
+				if len(ids) == 0 || !canDrop(ids) {
+					return
+				}
+				if spec.OnDropItems != nil {
+					spec.OnDropItems(itemID, ids)
+				}
+			},
+		},
 		OnFileDragEnter: func() {
-			if canDrop() {
+			if canDrop(nil) {
 				dropOver.Set(true)
 			}
 		},
@@ -777,7 +803,7 @@ func renderVirtualSlot(
 		},
 		OnFileDrop: func(uris []string) {
 			dropOver.Set(false)
-			if !canDrop() {
+			if !canDrop(nil) {
 				return
 			}
 			if spec.OnDropOnItem != nil {
@@ -913,14 +939,14 @@ func renderPooledListRow(
 		ident := idMemo.Get()
 		return ident.active && dropOverID.Get() == ident.id
 	}
-	canDrop := func(id string) bool {
+	canDrop := func(id string, draggedIDs []string) bool {
 		if id == "" {
 			return false
 		}
 		if spec.CanDropOnItem != nil && !spec.CanDropOnItem() {
 			return false
 		}
-		if spec.CanDropTarget != nil && !spec.CanDropTarget(id) {
+		if spec.CanDropTarget != nil && !spec.CanDropTarget(id, draggedIDs) {
 			return false
 		}
 		return true
@@ -1123,10 +1149,11 @@ func renderPooledListRow(
 		},
 		OnPan: func(ev nsgocore.PanEvent) {
 			if ev.Phase == nsgocore.GestureBegan {
-				dragStarted = true
 				if spec.OnDragStart != nil {
 					if id := idMemo.Get().id; id != "" {
-						spec.OnDragStart(id)
+						dragStarted = spec.OnDragStart(id, func() {
+							dragStarted = false
+						})
 					}
 				}
 			} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
@@ -1157,8 +1184,44 @@ func renderPooledListRow(
 				spec.OnActivate(id)
 			}
 		},
+		Desktop: nsgocore.DesktopViewProps{
+			DropValueTypes:   []string{appui.DragTypeItems},
+			DropValueActions: nsgocore.DragActionMove | nsgocore.DragActionCopy | nsgocore.DragActionLink,
+			OnValueDragEnter: func(ev nsgocore.ValueDropEvent) {
+				id := idMemo.Get().id
+				ids := appui.DecodeItemDragEvent(ev)
+				if len(ids) > 0 && canDrop(id, ids) {
+					dropOverID.Set(id)
+				} else {
+					dropOverID.Set("")
+				}
+			},
+			OnValueDragMove: func(ev nsgocore.ValueDropEvent) {
+				id := idMemo.Get().id
+				ids := appui.DecodeItemDragEvent(ev)
+				if len(ids) > 0 && canDrop(id, ids) {
+					dropOverID.Set(id)
+				} else {
+					dropOverID.Set("")
+				}
+			},
+			OnValueDragLeave: func(nsgocore.ValueDropEvent) {
+				dropOverID.Set("")
+			},
+			OnValueDrop: func(ev nsgocore.ValueDropEvent) {
+				id := idMemo.Get().id
+				dropOverID.Set("")
+				ids := appui.DecodeItemDragEvent(ev)
+				if len(ids) == 0 || !canDrop(id, ids) {
+					return
+				}
+				if spec.OnDropItems != nil {
+					spec.OnDropItems(id, ids)
+				}
+			},
+		},
 		OnFileDragEnter: func() {
-			if id := idMemo.Get().id; canDrop(id) {
+			if id := idMemo.Get().id; canDrop(id, nil) {
 				dropOverID.Set(id)
 			}
 		},
@@ -1168,7 +1231,7 @@ func renderPooledListRow(
 		OnFileDrop: func(uris []string) {
 			id := idMemo.Get().id
 			dropOverID.Set("")
-			if !canDrop(id) {
+			if !canDrop(id, nil) {
 				return
 			}
 			if spec.OnDropOnItem != nil {

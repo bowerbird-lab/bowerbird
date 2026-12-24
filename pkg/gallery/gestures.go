@@ -154,6 +154,7 @@ func renderGestureLayer(
 		dragStartWX     float64
 		dragStartWY     float64
 		pointerDragItem bool
+		freeformDragIDs []string
 		middlePanActive bool
 	)
 
@@ -228,14 +229,14 @@ func renderGestureLayer(
 		}
 	}
 
-	canDropTarget := func(targetID string) bool {
+	canDropTarget := func(targetID string, draggedIDs []string) bool {
 		if targetID == "" {
 			return false
 		}
 		if spec.CanDropOnItem != nil && !spec.CanDropOnItem() {
 			return false
 		}
-		if spec.CanDropTarget != nil && !spec.CanDropTarget(targetID) {
+		if spec.CanDropTarget != nil && !spec.CanDropTarget(targetID, draggedIDs) {
 			return false
 		}
 		return true
@@ -364,6 +365,7 @@ func renderGestureLayer(
 								}
 							}
 							dragStartWX, dragStartWY = st.cam.ScreenToWorld(float64(ev.Position.X), float64(ev.Position.Y))
+							freeformDragIDs = ids
 							st.scene.BeginFreeformDrag(ids)
 							panKind = panFreeform
 							freeformDrag = true
@@ -393,14 +395,19 @@ func renderGestureLayer(
 							}
 						}
 						dragStartWX, dragStartWY = st.cam.ScreenToWorld(float64(ev.Position.X), float64(ev.Position.Y))
+						freeformDragIDs = ids
 						st.scene.BeginFreeformDrag(ids)
 						panKind = panFreeform
 						freeformDrag = true
 						st.markDirty()
 					} else if spec.OnDragStart != nil {
-						panKind = panExternal
-						pointerDragItem = true
-						spec.OnDragStart(hit.id)
+						if spec.OnDragStart(hit.id, func() {
+							panKind = panNone
+							pointerDragItem = false
+						}) {
+							panKind = panExternal
+							pointerDragItem = true
+						}
 					}
 				}
 			case nsgocore.GestureChanged:
@@ -418,9 +425,21 @@ func renderGestureLayer(
 				} else if panKind == panFreeform && freeformDrag {
 					wx, wy := st.cam.ScreenToWorld(float64(ev.Position.X), float64(ev.Position.Y))
 					st.scene.MoveFreeformDrag(wx-dragStartWX, wy-dragStartWY)
+					if spec.OnDropItems != nil {
+						skip := make(map[string]bool, len(freeformDragIDs))
+						for _, id := range freeformDragIDs {
+							skip[id] = true
+						}
+						targetID := ""
+						if hit := st.scene.HitTestExcluding(float64(ev.Position.X), float64(ev.Position.Y), st.cam, skip); hit != nil && canDropTarget(hit.id, freeformDragIDs) {
+							targetID = hit.id
+						}
+						st.scene.SetDropTarget(targetID, motionOn())
+					}
 					st.markDirty()
 				}
 			case nsgocore.GestureEnded, nsgocore.GestureCancelled:
+				marqueePending = false
 				if panKind == panCanvas {
 					if mode == ModeFreeform {
 						st.cam.StartFling(float64(ev.Velocity.X), float64(ev.Velocity.Y))
@@ -429,10 +448,21 @@ func renderGestureLayer(
 					}
 					st.markDirty()
 				} else if panKind == panFreeform && freeformDrag {
-					moves := st.scene.EndFreeformDrag()
+					linkTarget := st.scene.dropID
+					dragIDs := slices.Clone(freeformDragIDs)
 					freeformDrag = false
-					if len(moves) > 0 && spec.OnFreeformMove != nil {
-						spec.OnFreeformMove(moves)
+					freeformDragIDs = nil
+					st.scene.SetDropTarget("", motionOn())
+					if ev.Phase == nsgocore.GestureEnded && linkTarget != "" && canDropTarget(linkTarget, dragIDs) && spec.OnDropItems != nil {
+						st.scene.CancelFreeformDrag(false)
+						spec.OnDropItems(linkTarget, dragIDs)
+					} else if ev.Phase == nsgocore.GestureCancelled {
+						st.scene.CancelFreeformDrag(motionOn())
+					} else {
+						moves := st.scene.EndFreeformDrag()
+						if len(moves) > 0 && spec.OnFreeformMove != nil {
+							spec.OnFreeformMove(moves)
+						}
 					}
 					st.markDirty()
 				}
@@ -441,11 +471,30 @@ func renderGestureLayer(
 			}
 		},
 		OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
+			if freeformDrag {
+				st.scene.CancelFreeformDrag(false)
+				freeformDrag = false
+				freeformDragIDs = nil
+				st.scene.SetDropTarget("", motionOn())
+				st.markDirty()
+			}
+			if panKind == panCanvas {
+				st.cam.SetDragging(false)
+			}
+			panKind = panNone
+			pointerDragItem = false
 			if activePagesID != nil && activePagesID.Get() != "" {
 				return
 			}
 			px, py := float64(ev.Position.X), float64(ev.Position.Y)
 			lastMouseX, lastMouseY = px, py
+			st.lastMouseX, st.lastMouseY = px, py
+			marqueePending = false
+			if marqueeActive {
+				marqueeActive = false
+				st.marquee.active = false
+				marqueeBase = nil
+			}
 			if ev.Button == nsgocore.MouseButtonMiddle && modeMemo.Get() == ModeFreeform {
 				if focusGallery != nil {
 					focusGallery()
@@ -484,6 +533,7 @@ func renderGestureLayer(
 			px, py := float64(ev.Position.X), float64(ev.Position.Y)
 			dx, dy := px-lastMouseX, py-lastMouseY
 			lastMouseX, lastMouseY = px, py
+			st.lastMouseX, st.lastMouseY = px, py
 			if st.scrollbarDragging {
 				marqueePending = false
 				if marqueeActive {
@@ -546,32 +596,6 @@ func renderGestureLayer(
 				st.marquee.active = false
 				marqueeBase = nil
 				st.markDirty()
-			}
-		},
-		OnFileDragEnter: func() {
-			hit := st.scene.HitTestScreen(lastMouseX, lastMouseY, st.cam)
-			if hit != nil && canDropTarget(hit.id) {
-				if st.scene.SetDropTarget(hit.id, motionOn()) {
-					st.markDirty()
-				}
-			}
-		},
-		OnFileDragLeave: func() {
-			if st.scene.SetDropTarget("", motionOn()) {
-				st.markDirty()
-			}
-		},
-		OnFileDrop: func(uris []string) {
-			target := st.scene.dropID
-			if target == "" {
-				if hit := st.scene.HitTestScreen(lastMouseX, lastMouseY, st.cam); hit != nil {
-					target = hit.id
-				}
-			}
-			st.scene.SetDropTarget("", motionOn())
-			st.markDirty()
-			if target != "" && canDropTarget(target) && spec.OnDropOnItem != nil {
-				spec.OnDropOnItem(target, uris)
 			}
 		},
 	}

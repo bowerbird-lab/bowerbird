@@ -109,9 +109,10 @@ func (n *cardSceneNode) hitRect() worldRect {
 }
 
 type dragItemStart struct {
-	node *cardSceneNode
-	x    float64
-	y    float64
+	node   *cardSceneNode
+	x      float64
+	y      float64
+	zOrder int
 }
 
 type sceneSyncParams struct {
@@ -1019,13 +1020,15 @@ func (e *sceneEngine) BeginFreeformDrag(ids []string) {
 		if !ok {
 			continue
 		}
+		origZ := n.zOrder
 		e.freeformNextZ++
 		n.zOrder = e.freeformNextZ
 		n.dragging = true
 		e.dragStarts = append(e.dragStarts, dragItemStart{
-			node: n,
-			x:    n.x.pos,
-			y:    n.y.pos,
+			node:   n,
+			x:      n.x.pos,
+			y:      n.y.pos,
+			zOrder: origZ,
 		})
 	}
 	e.dragging = len(e.dragStarts) > 0
@@ -1165,6 +1168,72 @@ func (e *sceneEngine) EndFreeformDrag() map[string]CanvasPoint {
 	return moves
 }
 
+func (e *sceneEngine) CancelFreeformDrag(animate bool) {
+	if !e.dragging {
+		return
+	}
+	for _, ds := range e.dragStarts {
+		n := ds.node
+		n.dragging = false
+		n.zOrder = ds.zOrder
+		e.freeformPos[n.id] = CanvasPoint{X: ds.x, Y: ds.y, ZOrder: ds.zOrder}
+		if animate {
+			n.x.target = ds.x
+			n.y.target = ds.y
+			e.enqueueAnim(n)
+		} else {
+			n.x.snap(ds.x)
+			n.y.snap(ds.y)
+		}
+		e.spatial.Update(n.index, n.hitRect())
+	}
+	e.dragStarts = e.dragStarts[:0]
+	e.dragging = false
+	e.zOrderRev++
+}
+
+func (e *sceneEngine) HitTestExcluding(sx, sy float64, cam *camera2D, skip map[string]bool) *cardSceneNode {
+	if cam == nil {
+		return nil
+	}
+	wx, wy := cam.ScreenToWorld(sx, sy)
+	if e.useVerticalIndex() {
+		topY := float32(max(0.0, wy-e.verticalHeaderH-float64(e.verticalPlan.padY)))
+		first, last, ok := e.verticalPlan.plan.VisibleSlotRange(topY, topY+1)
+		if !ok {
+			return nil
+		}
+		for i := last - 1; i >= first; i-- {
+			n := e.nodes[i]
+			if skip != nil && skip[n.id] {
+				continue
+			}
+			e.ensureNodeGeometry(n)
+			r := n.hitRect()
+			if float32(wx) >= r.x && float32(wx) <= r.x+r.w && float32(wy) >= r.y && float32(wy) <= r.y+r.h {
+				return n
+			}
+		}
+		return nil
+	}
+	var exclude func(int) bool
+	if len(skip) > 0 {
+		exclude = func(i int) bool {
+			return i >= 0 && i < len(e.nodes) && skip[e.nodes[i].id]
+		}
+	}
+	idx := e.spatial.HitTestExcluding(float32(wx), float32(wy), func(i int) int {
+		if i >= 0 && i < len(e.nodes) {
+			return e.nodes[i].zOrder
+		}
+		return i
+	}, exclude)
+	if idx < 0 || idx >= len(e.nodes) {
+		return nil
+	}
+	return e.nodes[idx]
+}
+
 func (e *sceneEngine) WorldBounds() (minX, minY, maxX, maxY float64, ok bool) {
 	if len(e.nodes) == 0 {
 		return 0, 0, 0, 0, false
@@ -1205,36 +1274,7 @@ func (e *sceneEngine) ScreenRectOf(id string, cam *camera2D) (x, y, w, h float64
 }
 
 func (e *sceneEngine) HitTestScreen(sx, sy float64, cam *camera2D) *cardSceneNode {
-	if cam == nil {
-		return nil
-	}
-	wx, wy := cam.ScreenToWorld(sx, sy)
-	if e.useVerticalIndex() {
-		topY := float32(max(0.0, wy-e.verticalHeaderH-float64(e.verticalPlan.padY)))
-		first, last, ok := e.verticalPlan.plan.VisibleSlotRange(topY, topY+1)
-		if !ok {
-			return nil
-		}
-		for i := last - 1; i >= first; i-- {
-			n := e.nodes[i]
-			e.ensureNodeGeometry(n)
-			r := n.hitRect()
-			if float32(wx) >= r.x && float32(wx) <= r.x+r.w && float32(wy) >= r.y && float32(wy) <= r.y+r.h {
-				return n
-			}
-		}
-		return nil
-	}
-	idx := e.spatial.HitTest(float32(wx), float32(wy), func(i int) int {
-		if i >= 0 && i < len(e.nodes) {
-			return e.nodes[i].zOrder
-		}
-		return i
-	})
-	if idx < 0 || idx >= len(e.nodes) {
-		return nil
-	}
-	return e.nodes[idx]
+	return e.HitTestExcluding(sx, sy, cam, nil)
 }
 
 func (e *sceneEngine) QueryVisibleSorted(cam *camera2D, marginScreenPx float64, dst []int) []int {

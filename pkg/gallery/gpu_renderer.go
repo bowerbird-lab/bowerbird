@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	appui "bowerbird/pkg/ui"
+
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -513,6 +515,8 @@ type gpuCanvasState struct {
 	lastHUDItems      []hudOverlayItem
 	gpuReady          bool
 	scrollbarDragging bool
+	lastMouseX        float64
+	lastMouseY        float64
 	lastRendered      int
 	lastReadyTex      int
 	lastLoadingTex    int
@@ -1539,6 +1543,62 @@ func renderGPUCanvas(
 	inputLayer := renderGestureLayer(cx, spec, st, activePagesID, closePagesOverlay, focusGallery, modeMemo)
 	hudLayer := renderHUDOverlay(cx, spec, st, activePagesID, pagesExpanded, togglePagesOverlay, focusGallery, canvasHeaderH, planMemo, modeMemo)
 
+	motionOn := func() bool {
+		return animationsEnabled(cx, spec)
+	}
+	canDropTarget := func(targetID string, draggedIDs []string) bool {
+		if targetID == "" {
+			return false
+		}
+		if activePagesID != nil && activePagesID.Get() != "" {
+			return false
+		}
+		if spec.CanDropOnItem != nil && !spec.CanDropOnItem() {
+			return false
+		}
+		if spec.CanDropTarget != nil && !spec.CanDropTarget(targetID, draggedIDs) {
+			return false
+		}
+		return true
+	}
+	resolveValueDropTarget := func(ev nsgocore.ValueDropEvent, draggedIDs []string, fallbackDropID bool) string {
+		if len(draggedIDs) == 0 || (activePagesID != nil && activePagesID.Get() != "") {
+			return ""
+		}
+		skip := make(map[string]bool, len(draggedIDs))
+		for _, id := range draggedIDs {
+			skip[id] = true
+		}
+		if hit := st.scene.HitTestExcluding(float64(ev.Position.X), float64(ev.Position.Y), st.cam, skip); hit != nil && canDropTarget(hit.id, draggedIDs) {
+			return hit.id
+		}
+		if fallbackDropID && ev.Position.X == 0 && ev.Position.Y == 0 && st.scene.dropID != "" && canDropTarget(st.scene.dropID, draggedIDs) {
+			return st.scene.dropID
+		}
+		return ""
+	}
+	handleValueHover := func(ev nsgocore.ValueDropEvent) {
+		ids := appui.DecodeItemDragEvent(ev)
+		targetID := resolveValueDropTarget(ev, ids, false)
+		if st.scene.SetDropTarget(targetID, motionOn()) {
+			st.markDirty()
+		}
+	}
+	handleValueLeave := func(nsgocore.ValueDropEvent) {
+		if st.scene.SetDropTarget("", motionOn()) {
+			st.markDirty()
+		}
+	}
+	handleValueDrop := func(ev nsgocore.ValueDropEvent) {
+		ids := appui.DecodeItemDragEvent(ev)
+		targetID := resolveValueDropTarget(ev, ids, true)
+		st.scene.SetDropTarget("", motionOn())
+		st.markDirty()
+		if targetID != "" && spec.OnDropItems != nil {
+			spec.OnDropItems(targetID, ids)
+		}
+	}
+
 	return nsgocore.View{
 		TestID: "gallery-gpu-stage",
 		Style: nsgocore.Style{
@@ -1559,6 +1619,42 @@ func renderGPUCanvas(
 		},
 		OnPinch: func(ev nsgocore.GestureEvent) {
 			handleCanvasPinch(spec, st, activePagesID, ev)
+		},
+		Desktop: nsgocore.DesktopViewProps{
+			DropValueTypes:   []string{appui.DragTypeItems},
+			DropValueActions: nsgocore.DragActionMove | nsgocore.DragActionCopy | nsgocore.DragActionLink,
+			OnValueDragEnter: handleValueHover,
+			OnValueDragMove:  handleValueHover,
+			OnValueDragLeave: handleValueLeave,
+			OnValueDrop:      handleValueDrop,
+		},
+		OnFileDragEnter: func() {
+			hit := st.scene.HitTestScreen(st.lastMouseX, st.lastMouseY, st.cam)
+			if hit != nil && canDropTarget(hit.id, nil) {
+				if st.scene.SetDropTarget(hit.id, motionOn()) {
+					st.markDirty()
+				}
+			}
+		},
+		OnFileDragLeave: func() {
+			if st.scene.SetDropTarget("", motionOn()) {
+				st.markDirty()
+			}
+		},
+		OnFileDrop: func(uris []string) {
+			target := st.scene.dropID
+			if target == "" {
+				if hit := st.scene.HitTestScreen(st.lastMouseX, st.lastMouseY, st.cam); hit != nil {
+					target = hit.id
+				}
+			}
+			st.scene.SetDropTarget("", motionOn())
+			st.markDirty()
+			if target != "" && canDropTarget(target, nil) && spec.OnDropOnItem != nil {
+				spec.OnDropOnItem(target, uris)
+			} else if spec.OnDropOnBackground != nil {
+				spec.OnDropOnBackground(uris)
+			}
 		},
 		Children: []nsgocore.Node{
 			gpuNode,

@@ -16,6 +16,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/pkg/ingest"
+	appui "bowerbird/pkg/ui"
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -99,8 +100,7 @@ func TestWorkspace_DropIntoOpenFolderAndSubfolders(t *testing.T) {
 		t.Fatalf("all items = %d, want 3 (trash drop must not import)", len(allItems))
 	}
 
-	ws.draggingItemIDs = []string{allItems[0].ID}
-	app.DropFiles("id:nav-trash")
+	app.DropValue("id:nav-trash", appui.DragTypeItems, appui.EncodeItemDragPayload([]string{allItems[0].ID}))
 	if got := ws.trashCount.Get(); got != 1 {
 		t.Fatalf("trashCount after dropping onto nav-trash = %d, want 1", got)
 	}
@@ -434,5 +434,61 @@ func TestWorkspace_ImportProgressBarOverlayAndPhases(t *testing.T) {
 	}
 	if len(ws.items.Get()) != 3 {
 		t.Fatalf("multi-file HandleDrop items = %d, want 3", len(ws.items.Get()))
+	}
+}
+
+func TestWorkspace_StandardizedValueDropAcrossLayoutsAndTargets(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "ValueDropLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	folder, err := svc.CreateFolder("TargetFolder", "")
+	if err != nil {
+		t.Fatalf("CreateFolder: %v", err)
+	}
+
+	imgDir := t.TempDir()
+	p1 := writeTestPNG(t, imgDir, "a.png", 32, 32, color.RGBA{R: 220, G: 60, B: 60, A: 255})
+	p2 := writeTestPNG(t, imgDir, "b.png", 32, 32, color.RGBA{R: 60, G: 220, B: 60, A: 255})
+	p3 := writeTestPNG(t, imgDir, "c.png", 32, 32, color.RGBA{R: 60, G: 60, B: 220, A: 255})
+
+	imported, err := svc.ImportFiles([]string{p1, p2, p3})
+	if err != nil || len(imported) != 3 {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	idA, idB, idC := imported[0].ID, imported[1].ID, imported[2].ID
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1180, 760))
+	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "list" }) })
+	app.Settle()
+
+	app.DropValue("id:gallery-item-"+idA, appui.DragTypeItems, appui.EncodeItemDragPayload([]string{idA, idB}))
+	_, variants, err := svc.GetVariantGroup(idA)
+	if err != nil || len(variants) != 0 {
+		t.Fatalf("multi-select self-drop must be rejected, variants = %d, err=%v", len(variants), err)
+	}
+
+	app.DropValue("id:gallery-item-"+idA, appui.DragTypeItems, appui.EncodeItemDragPayload([]string{idB}))
+	_, variants, err = svc.GetVariantGroup(idA)
+	if err != nil || len(variants) != 1 || variants[0].ID != idB {
+		t.Fatalf("list DropValue merge failed: variants = %+v, err=%v", variants, err)
+	}
+
+	app.Press("id:gallery-item-" + idA)
+	app.DropValue("id:inspector-hero", appui.DragTypeItems, appui.EncodeItemDragPayload([]string{idC}))
+	_, variants, err = svc.GetVariantGroup(idA)
+	if err != nil || len(variants) != 2 {
+		t.Fatalf("inspector-hero DropValue merge failed: variants = %d, err=%v", len(variants), err)
+	}
+
+	app.DropValue("id:folder-"+folder.ID, appui.DragTypeItems, appui.EncodeItemDragPayload([]string{idA}))
+	fullA, err := svc.GetItem(idA)
+	if err != nil || fullA == nil || !slices.Contains(fullA.Folders, folder.ID) {
+		t.Fatalf("sidebar folder DropValue move failed: item=%+v err=%v", fullA, err)
 	}
 }

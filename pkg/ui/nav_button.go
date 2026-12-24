@@ -300,6 +300,7 @@ func SidebarNavButtonNode(cx *nsgocore.Scope, spec SidebarNavButtonSpec) nsgocor
 		row.OnFileDragEnter = d.OnFileDragEnter
 		row.OnFileDragLeave = d.OnFileDragLeave
 		row.OnFileDrop = d.OnFileDrop
+		row.Desktop = d.DesktopProps()
 		row.StyleFunc = func() nsgocore.Style {
 			if d.Highlighted != nil && d.Highlighted() {
 				return nsgocore.Style{Background: colors.Accent().Faded(0.16)}

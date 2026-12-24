@@ -476,9 +476,10 @@ func renderOverlayCoverCard(
 		},
 		OnPan: func(ev nsgocore.PanEvent) {
 			if ev.Phase == nsgocore.GestureBegan {
-				dragStarted = true
 				if spec.OnDragStart != nil {
-					spec.OnDragStart(cover.ID)
+					dragStarted = spec.OnDragStart(cover.ID, func() {
+						dragStarted = false
+					})
 				}
 			} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
 				dragStarted = false
@@ -607,9 +608,10 @@ func renderOverlayPageCard(
 		},
 		OnPan: func(ev nsgocore.PanEvent) {
 			if ev.Phase == nsgocore.GestureBegan {
-				dragStarted = true
 				if spec.OnDragStart != nil {
-					spec.OnDragStart(pageID)
+					dragStarted = spec.OnDragStart(pageID, func() {
+						dragStarted = false
+					})
 				}
 			} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
 				dragStarted = false

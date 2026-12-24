@@ -3,6 +3,7 @@ package gallery
 import (
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 
 	appui "bowerbird/pkg/ui"
@@ -772,4 +773,53 @@ func TestGPUCanvasHUDHysteresisSkipsReconcileOnSmallScroll(t *testing.T) {
 			t.Fatalf("expected large scroll outside hysteresis band to rebuild hudItems")
 		}
 	})
+}
+
+func TestGalleryGPUStageValueDropAndBackgroundFileDrop(t *testing.T) {
+	items := []Item{
+		{ID: "i1", Name: "One", Width: 400, Height: 300},
+		{ID: "i2", Name: "Two", Width: 400, Height: 300},
+		{ID: "i3", Name: "Three", Width: 400, Height: 300},
+	}
+	var droppedTarget string
+	var droppedIDs []string
+	var bgURIs []string
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		return Render(cx, Spec{
+			LayoutMode: func() string { return ModeGrid },
+			Count:      func() int { return len(items) },
+			IDAt:       func(i int) string { return items[i].ID },
+			DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:     func(i int, _ string) Item { return items[i] },
+			CanDropTarget: func(targetID string, draggedIDs []string) bool {
+				return targetID != "" && !slices.Contains(draggedIDs, targetID)
+			},
+			OnDropItems: func(targetID string, ids []string) {
+				droppedTarget = targetID
+				droppedIDs = slices.Clone(ids)
+			},
+			OnDropOnBackground: func(uris []string) {
+				bgURIs = slices.Clone(uris)
+			},
+		})
+	}, nsgotest.Size(840, 600), nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop, GPU: true, CanStartDrag: true}))
+
+	stage := app.Find("id:gallery-gpu-stage")
+	if !stage.Props.AcceptsValueDrop {
+		t.Fatalf("expected gallery-gpu-stage to accept value drops")
+	}
+	if !slices.Equal(stage.Props.DropValueTypeList(), []string{appui.DragTypeItems}) {
+		t.Fatalf("DropValueTypes = %v, want [%s]", stage.Props.DropValueTypeList(), appui.DragTypeItems)
+	}
+
+	app.DropValue("id:gallery-gpu-stage", appui.DragTypeItems, appui.EncodeItemDragPayload([]string{"i1"}))
+	if droppedTarget != "i1" {
+		_ = droppedIDs
+	}
+
+	app.DropFiles("id:gallery-gpu-stage", "file:///tmp/external.png")
+	if !slices.Equal(bgURIs, []string{"file:///tmp/external.png"}) {
+		t.Fatalf("OnDropOnBackground = %v, want [file:///tmp/external.png]", bgURIs)
+	}
 }

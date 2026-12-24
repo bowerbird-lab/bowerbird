@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -294,24 +295,21 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			ws.pagesOverlayCoverID = coverID
 		},
 		CanDismissOverlay: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
-		OnDragStart:   func(id string) { ws.StartItemDrag(id) },
+		OnDragStart: func(id string, onEnd func()) bool {
+			return ws.StartItemDrag(cx, id, onEnd)
+		},
 		CanDropOnItem: func() bool { return ws.nav.Get() != NavTrash },
-		CanDropTarget: func(targetID string) bool {
-			if ws.nav.Get() == NavTrash || targetID == "" {
-				return false
-			}
-			if len(ws.draggingItemIDs) == 0 {
-				return true
-			}
-			for _, id := range ws.draggingItemIDs {
-				if id != "" && id != targetID {
-					return true
-				}
-			}
-			return false
+		CanDropTarget: func(targetID string, draggedIDs []string) bool {
+			return ws.nav.Get() != NavTrash && targetID != "" && !slices.Contains(draggedIDs, targetID)
+		},
+		OnDropItems: func(targetID string, itemIDs []string) {
+			ws.HandleDrop(nil, itemIDs, ingest.PagesDestination(targetID))
 		},
 		OnDropOnItem: func(targetID string, uris []string) {
-			ws.HandleDrop(uris, ws.TakeInternalItemDrag(), ingest.PagesDestination(targetID))
+			ws.HandleDrop(uris, nil, ingest.PagesDestination(targetID))
+		},
+		OnDropOnBackground: func(uris []string) {
+			ws.HandleDrop(uris, nil, ws.CurrentDropDestination())
 		},
 
 		OnItemContextMenu: func(it gallery.Item, pos nsgocore.Point) {
@@ -1037,6 +1035,7 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 		OnFileDragEnter: cardDrop.OnFileDragEnter,
 		OnFileDragLeave: cardDrop.OnFileDragLeave,
 		OnFileDrop:      cardDrop.OnFileDrop,
+		Desktop:         cardDrop.DesktopProps(),
 		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 			ws.PopupMenu(folderContextMenu(ws, tr, c), ev.PagePosition)
 		},

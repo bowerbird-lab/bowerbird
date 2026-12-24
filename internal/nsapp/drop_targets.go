@@ -82,36 +82,63 @@ func (w *Workspace) CurrentDropDestination() ingest.Destination {
 }
 
 func (w *Workspace) DeclareDropTarget(cx *nsgocore.Scope, spec DropTargetSpec) appui.DropBinding {
+	resolveDest := func() ingest.Destination {
+		if spec.Destination != nil {
+			return spec.Destination()
+		}
+		return ingest.RootDestination()
+	}
 	canDrop := func() bool {
 		if spec.CanDrop != nil && !spec.CanDrop() {
 			return false
 		}
-		if spec.Destination != nil && spec.Destination().Kind == ingest.DestReject {
+		if resolveDest().Kind == ingest.DestReject {
 			return false
 		}
 		return true
 	}
-	return appui.BindDropTarget(cx, canDrop, func(uris []string) {
+	onFileDrop := func(uris []string) {
 		if w == nil {
 			return
 		}
-		dest := ingest.RootDestination()
-		if spec.Destination != nil {
-			dest = spec.Destination()
-		}
+		dest := resolveDest()
 		if dest.Kind == ingest.DestReject {
 			return
 		}
-		internalIDs := w.TakeInternalItemDrag()
-		if spec.IgnoreInternalSelf && len(internalIDs) > 0 {
-			return
+		w.HandleDropWithOrigin(uris, nil, dest, "", spec.AfterCommit)
+	}
+	var canItemDrop func([]string) bool
+	var onItemDrop func([]string)
+	if !spec.IgnoreInternalSelf {
+		canItemDrop = func(ids []string) bool {
+			if !canDrop() || len(ids) == 0 {
+				return false
+			}
+			dest := resolveDest()
+			if dest.Kind == ingest.DestPages && dest.ParentItemID != "" && slices.Contains(ids, dest.ParentItemID) {
+				return false
+			}
+			return true
 		}
-		fromFolderID := ""
-		if len(internalIDs) > 0 && w.nav != nil && w.nav.Get() == NavFolder && w.folderID != nil {
-			fromFolderID = w.folderID.Get()
+		onItemDrop = func(ids []string) {
+			if w == nil || len(ids) == 0 {
+				return
+			}
+			dest := resolveDest()
+			if dest.Kind == ingest.DestReject {
+				return
+			}
+			if dest.Kind == ingest.DestPages && dest.ParentItemID != "" && slices.Contains(ids, dest.ParentItemID) {
+				return
+			}
+			fromFolderID := ""
+			if w.nav != nil && w.nav.Get() == NavFolder && w.folderID != nil {
+				fromFolderID = w.folderID.Get()
+			}
+			w.HandleDropWithOrigin(nil, ids, dest, fromFolderID, spec.AfterCommit)
 		}
-		w.HandleDropWithOrigin(uris, internalIDs, dest, fromFolderID, spec.AfterCommit)
-	})
+	}
+	return appui.BindUnifiedDropTarget(cx, canDrop, onFileDrop, canItemDrop, onItemDrop)
 }
 
 func (w *Workspace) HandleDrop(uris []string, internalIDs []string, dest ingest.Destination, after ...func(core.CommitIngestResult)) {

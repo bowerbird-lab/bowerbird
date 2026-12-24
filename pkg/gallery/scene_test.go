@@ -541,3 +541,80 @@ func TestSceneEngineVerticalZoomAnchorsAtViewportTopAndAnimatesOnlyVisible(t *te
 		t.Fatalf("expected QueryWorldRect to find last node")
 	}
 }
+
+func TestSceneEngineHitTestExcludingAndCancelFreeformDrag(t *testing.T) {
+	e := newSceneEngine()
+	ids := []string{"a", "b", "c"}
+	ratios := []float32{1, 1, 1}
+	idAt := func(i int) string { return ids[i] }
+	dimsAt := func(int) (int, int) { return 200, 200 }
+
+	cam := newCamera2D()
+	cam.setViewport(840, 600)
+	planGrid := computePlanState(layoutPrefs{layoutMode: ModeGrid, rowHeight: 3}, ratios, 840, len(ids), ids[0])
+	e.SyncLayout(sceneSyncParams{
+		mode:      ModeGrid,
+		plan:      planGrid,
+		itemCount: len(ids),
+		idAt:      idAt,
+		dimsAt:    dimsAt,
+		animate:   false,
+	})
+	ax, ay, aw, ah, ok := e.ScreenRectOf("a", cam)
+	if !ok {
+		t.Fatalf("ScreenRectOf failed for a")
+	}
+	if hit := e.HitTestExcluding(ax+aw*0.5, ay+ah*0.5, cam, map[string]bool{"a": true}); hit != nil {
+		t.Fatalf("expected vertical HitTestExcluding to skip a, got %s", hit.id)
+	}
+	if hit := e.HitTestExcluding(ax+aw*0.5, ay+ah*0.5, cam, map[string]bool{"b": true}); hit == nil || hit.id != "a" {
+		t.Fatalf("expected vertical HitTestExcluding to hit a, got %+v", hit)
+	}
+
+	cam.setMode(cameraModeFreeform)
+	e.SyncLayout(sceneSyncParams{
+		mode:      ModeFreeform,
+		itemCount: len(ids),
+		idAt:      idAt,
+		dimsAt:    dimsAt,
+		savedFreeform: map[string]CanvasPoint{
+			"a": {X: 0, Y: 0, ZOrder: 1},
+			"b": {X: 40, Y: 0, ZOrder: 2},
+			"c": {X: 400, Y: 0, ZOrder: 3},
+		},
+		animate: false,
+	})
+	cam.JumpTo(-100, -100)
+	bx, by, bw, bh, ok := e.ScreenRectOf("b", cam)
+	if !ok {
+		t.Fatalf("ScreenRectOf failed for b")
+	}
+	if hit := e.HitTestScreen(bx+10, by+10, cam); hit == nil || hit.id != "b" {
+		t.Fatalf("expected top freeform hit b, got %+v", hit)
+	}
+	if hit := e.HitTestExcluding(bx+10, by+10, cam, map[string]bool{"b": true}); hit == nil || hit.id != "a" {
+		t.Fatalf("expected freeform HitTestExcluding(b) to reveal a underneath, got %+v", hit)
+	}
+
+	origX := e.byID["a"].x.pos
+	origY := e.byID["a"].y.pos
+	origZ := e.byID["a"].zOrder
+	e.BeginFreeformDrag([]string{"a"})
+	e.MoveFreeformDrag(380, 120)
+	if math.Abs(e.byID["a"].x.pos-origX) < 100 {
+		t.Fatalf("expected drag to move a")
+	}
+	e.CancelFreeformDrag(false)
+	if e.dragging {
+		t.Fatalf("expected CancelFreeformDrag to clear dragging")
+	}
+	if e.byID["a"].x.pos != origX || e.byID["a"].y.pos != origY || e.byID["a"].zOrder != origZ {
+		t.Fatalf("expected CancelFreeformDrag to restore pos=(%.1f,%.1f) z=%d, got pos=(%.1f,%.1f) z=%d",
+			origX, origY, origZ, e.byID["a"].x.pos, e.byID["a"].y.pos, e.byID["a"].zOrder)
+	}
+	if hit := e.HitTestScreen(bx+10, by+10, cam); hit == nil || hit.id != "b" {
+		t.Fatalf("expected spatial grid updated after cancel so b hits first, got %+v", hit)
+	}
+	_ = bh
+	_ = bw
+}
