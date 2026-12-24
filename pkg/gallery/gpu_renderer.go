@@ -1,0 +1,1246 @@
+package gallery
+
+import (
+	"encoding/binary"
+	"math"
+	"slices"
+	"sync"
+	"time"
+
+	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+	"github.com/nsgo-dev/nsgo/ui"
+)
+
+const (
+	gpuCardInstFloats  = 24
+	gpuCardInstStride  = gpuCardInstFloats * 4
+	gpuCardMaxPerBatch = 4096
+
+	gpuFlagHasHi     = 1
+	gpuFlagHasLo     = 2
+	gpuFlagSelected  = 4
+	gpuFlagDropOver  = 8
+	gpuFlagHovered   = 16
+	gpuFlagMarquee   = 32
+	gpuFlagCollage   = 64
+
+	hudOverlayMinZoom   = 0.45
+	gpuMaxHydrateBudget = 512
+	gpuMaxHiResVisible  = 200
+	gpuVisibleOverscan  = 360.0
+)
+
+const canvasGridWGSL = `
+struct GridUniforms {
+	res_dpr_zoom: vec4<f32>,
+	cam_pad: vec4<f32>,
+	bgColor: vec4<f32>,
+	dotColor: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> grid: GridUniforms;
+
+struct GridVSOut {
+	@builtin(position) clipPos: vec4<f32>,
+	@location(0) logicalPos: vec2<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> GridVSOut {
+	var pos = vec2<f32>(-1.0, -1.0);
+	if (vid == 1u) {
+		pos = vec2<f32>(3.0, -1.0);
+	} else if (vid == 2u) {
+		pos = vec2<f32>(-1.0, 3.0);
+	}
+	var out: GridVSOut;
+	out.clipPos = vec4<f32>(pos, 0.0, 1.0);
+	let uv = vec2<f32>(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5);
+	out.logicalPos = uv * grid.res_dpr_zoom.xy;
+	return out;
+}
+
+fn dotMask(world: vec2<f32>, spacing: f32, zoom: f32, radiusPx: f32) -> f32 {
+	let cell = fract(world / spacing + vec2<f32>(0.5, 0.5)) - vec2<f32>(0.5, 0.5);
+	let distPx = length(cell * spacing) * zoom;
+	return 1.0 - smoothstep(radiusPx - 0.6, radiusPx + 0.6, distPx);
+}
+
+@fragment
+fn fs_main(in: GridVSOut) -> @location(0) vec4<f32> {
+	let zoom = max(grid.res_dpr_zoom.w, 0.001);
+	let world = in.logicalPos / zoom + grid.cam_pad.xy;
+
+	let minorFade = smoothstep(0.22, 0.55, zoom);
+	let majorFade = smoothstep(0.05, 0.20, zoom);
+
+	let minorDot = dotMask(world, 40.0, zoom, 1.1) * minorFade * 0.55;
+	let majorDot = dotMask(world, 200.0, zoom, 1.6) * majorFade;
+	let dotAlpha = clamp(max(minorDot, majorDot), 0.0, 1.0) * grid.dotColor.a;
+
+	let col = mix(grid.bgColor.rgb, grid.dotColor.rgb, dotAlpha);
+	return vec4<f32>(col, 1.0);
+}
+`
+
+const canvasCardWGSL = `
+struct CardUniforms {
+	res_dpr: vec4<f32>,
+	grids: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> u: CardUniforms;
+@group(0) @binding(1) var atlasHi: texture_2d<f32>;
+@group(0) @binding(2) var atlasLo: texture_2d<f32>;
+@group(0) @binding(3) var atlasSamp: sampler;
+
+struct VertexIn {
+	@location(0) pos: vec2<f32>,
+	@location(1) geom: vec4<f32>,
+	@location(2) xform: vec4<f32>,
+	@location(3) uvInfo: vec4<f32>,
+	@location(4) accent: vec4<f32>,
+	@location(5) surface: vec4<f32>,
+	@location(6) extra: vec4<f32>,
+}
+
+struct VertexOut {
+	@builtin(position) clipPos: vec4<f32>,
+	@location(0) local: vec2<f32>,
+	@location(1) halfSize: vec2<f32>,
+	@location(2) xform: vec4<f32>,
+	@location(3) uvInfo: vec4<f32>,
+	@location(4) accent: vec4<f32>,
+	@location(5) surface: vec4<f32>,
+	@location(6) extra: vec4<f32>,
+}
+
+@vertex
+fn vs_main(in: VertexIn) -> VertexOut {
+	let center = in.geom.xy;
+	let halfSize = in.geom.zw;
+	let rot = in.xform.x;
+	let margin = select(4.0, 16.0, in.surface.w > 0.001);
+	let ext = halfSize + vec2<f32>(margin, margin);
+	let local = in.pos * ext;
+
+	let c = cos(rot);
+	let s = sin(rot);
+	let rotated = vec2<f32>(local.x * c - local.y * s, local.x * s + local.y * c);
+	let screenPos = center + rotated;
+
+	let clip = vec2<f32>(
+		screenPos.x / max(u.res_dpr.x, 1.0) * 2.0 - 1.0,
+		1.0 - screenPos.y / max(u.res_dpr.y, 1.0) * 2.0,
+	);
+
+	var out: VertexOut;
+	out.clipPos = vec4<f32>(clip, 0.0, 1.0);
+	out.local = local;
+	out.halfSize = halfSize;
+	out.xform = in.xform;
+	out.uvInfo = in.uvInfo;
+	out.accent = in.accent;
+	out.surface = in.surface;
+	out.extra = in.extra;
+	return out;
+}
+
+fn sdRoundBox(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
+	let cr = min(r, min(b.x, b.y));
+	let q = abs(p) - b + vec2<f32>(cr, cr);
+	return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - cr;
+}
+
+fn sampleAtlas(useLo: bool, slotIdx: f32, uvExtent: vec2<f32>, localUv: vec2<f32>) -> vec3<f32> {
+	let gridN = select(u.grids.x, u.grids.z, useLo);
+	let tilePx = select(u.grids.y, u.grids.w, useLo);
+	let col = slotIdx - floor(slotIdx / gridN) * gridN;
+	let row = floor(slotIdx / gridN);
+	let pad = 0.5 / max(tilePx, 1.0);
+	let safeUv = clamp(localUv * uvExtent, vec2<f32>(pad, pad), max(uvExtent - vec2<f32>(pad, pad), vec2<f32>(pad, pad)));
+	let atlasUv = (vec2<f32>(col, row) + safeUv) / gridN;
+	if (useLo) {
+		return textureSampleLevel(atlasLo, atlasSamp, atlasUv, 0.0).rgb;
+	}
+	return textureSampleLevel(atlasHi, atlasSamp, atlasUv, 0.0).rgb;
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+	let dpr = max(u.res_dpr.z, 1.0);
+	let aa = 0.75 / dpr;
+	let radius = in.xform.y;
+	let alpha = in.xform.z;
+	let flags = i32(floor(in.xform.w + 0.5));
+
+	let isMarquee = (flags & 32) != 0;
+	if (isMarquee) {
+		let d = sdRoundBox(in.local, in.halfSize, 3.0);
+		if (d > aa) {
+			discard;
+		}
+		let edge = 1.0 - smoothstep(-1.0 - aa, -1.0 + aa, d);
+		let borderMask = (1.0 - smoothstep(-aa, aa, d)) * edge;
+		let fillMask = 1.0 - smoothstep(-aa, aa, d);
+		let fillA = fillMask * 0.16 * alpha;
+		let borderA = borderMask * 0.85 * alpha;
+		let outA = clamp(max(fillA, borderA), 0.0, 1.0);
+		if (outA <= 0.002) {
+			discard;
+		}
+		return vec4<f32>(in.accent.rgb, outA);
+	}
+
+	let hasHi = (flags & 1) != 0;
+	let hasLo = (flags & 2) != 0;
+	let isSelected = (flags & 4) != 0;
+	let isDropOver = (flags & 8) != 0;
+	let isHovered = (flags & 16) != 0;
+	let isCollage = (flags & 64) != 0;
+
+	let d = sdRoundBox(in.local, in.halfSize, radius);
+	let shadowStrength = in.surface.w;
+	var shadowA = 0.0;
+	if (shadowStrength > 0.001) {
+		let shadowD = sdRoundBox(in.local - vec2<f32>(0.0, 2.0), in.halfSize, radius);
+		shadowA = exp(-max(shadowD, 0.0) * 0.18) * shadowStrength * alpha;
+	}
+
+	var outRGB = vec3<f32>(0.0, 0.0, 0.0);
+	var outA = shadowA;
+
+	if (d <= aa) {
+		let cardMask = 1.0 - smoothstep(-aa, aa, d);
+		var cardRGB = in.surface.rgb;
+
+		if (hasHi || hasLo) {
+			let uv01 = (in.local + in.halfSize) / max(in.halfSize * 2.0, vec2<f32>(1.0, 1.0));
+			let cardAspect = in.halfSize.x / max(in.halfSize.y, 0.001);
+			let imgAspect = max(in.accent.w, 0.001);
+			var coverUv = uv01;
+			if (cardAspect > imgAspect) {
+				let scale = imgAspect / cardAspect;
+				coverUv.y = (uv01.y - 0.5) * scale + 0.5;
+			} else {
+				let scale = cardAspect / imgAspect;
+				coverUv.x = (uv01.x - 0.5) * scale + 0.5;
+			}
+			let maxDimPx = max(in.halfSize.x, in.halfSize.y) * 2.0 * dpr;
+			let useLo = (!hasHi) || (hasLo && maxDimPx <= 68.0);
+			let slotIdx = select(in.uvInfo.x, in.uvInfo.y, useLo);
+			let texRGB = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, coverUv);
+			let texA = clamp(in.extra.x, 0.0, 1.0);
+			cardRGB = mix(cardRGB, texRGB, texA);
+		}
+
+		if (isCollage) {
+			let hair = smoothstep(-1.4 - aa, -1.4 + aa, d);
+			cardRGB = mix(cardRGB, vec3<f32>(1.0, 1.0, 1.0), hair * 0.55);
+		}
+
+		if (isHovered && !isSelected && !isDropOver) {
+			cardRGB = mix(cardRGB, vec3<f32>(1.0, 1.0, 1.0), 0.04);
+		}
+
+		let cardA = cardMask * alpha;
+		outRGB = mix(outRGB, cardRGB, cardA);
+		outA = max(outA, cardA);
+	}
+
+	if (isSelected || isDropOver) {
+		let ringW = select(2.2, 2.8, isDropOver);
+		let ringOut = 1.0 - smoothstep(ringW * 0.5 - aa, ringW * 0.5 + aa, d);
+		let ringIn = smoothstep(-ringW * 0.5 - aa, -ringW * 0.5 + aa, d);
+		let ringMask = ringOut * ringIn * alpha;
+		if (ringMask > 0.002) {
+			outRGB = mix(outRGB, in.accent.rgb, ringMask);
+			outA = max(outA, ringMask);
+		}
+	}
+
+	if (outA <= 0.002) {
+		discard;
+	}
+	return vec4<f32>(outRGB, outA);
+}
+`
+
+var (
+	canvasGridShaderOnce sync.Once
+	canvasGridShaderMod  *gpu.ShaderModule
+	canvasCardShaderOnce sync.Once
+	canvasCardShaderMod  *gpu.ShaderModule
+)
+
+func getCanvasGridShader() *gpu.ShaderModule {
+	canvasGridShaderOnce.Do(func() {
+		canvasGridShaderMod = gpu.MustCompileWGSL(canvasGridWGSL)
+	})
+	return canvasGridShaderMod
+}
+
+func getCanvasCardShader() *gpu.ShaderModule {
+	canvasCardShaderOnce.Do(func() {
+		canvasCardShaderMod = gpu.MustCompileWGSL(canvasCardWGSL)
+	})
+	return canvasCardShaderMod
+}
+
+type gpuCardInstance struct {
+	cx, cy, halfW, halfH     float32
+	rot, radius, alpha       float32
+	flags                    uint32
+	hiSlot, loSlot           float32
+	uvX, uvY                 float32
+	accentR, accentG, accentB float32
+	imgAspect                float32
+	surfR, surfG, surfB       float32
+	shadowStrength            float32
+	texAlpha                  float32
+}
+
+func packGPUCardInstances(dst []byte, cards []gpuCardInstance) []byte {
+	need := len(cards) * gpuCardInstStride
+	if cap(dst) < need {
+		dst = make([]byte, need)
+	} else {
+		dst = dst[:need]
+	}
+	for i, c := range cards {
+		off := i * gpuCardInstStride
+		vals := [gpuCardInstFloats]float32{
+			c.cx, c.cy, c.halfW, c.halfH,
+			c.rot, c.radius, c.alpha, float32(c.flags),
+			c.hiSlot, c.loSlot, c.uvX, c.uvY,
+			c.accentR, c.accentG, c.accentB, c.imgAspect,
+			c.surfR, c.surfG, c.surfB, c.shadowStrength,
+			c.texAlpha, 0, 0, 0,
+		}
+		for j, v := range vals {
+			binary.LittleEndian.PutUint32(dst[off+j*4:], math.Float32bits(v))
+		}
+	}
+	return dst
+}
+
+func colorRGBFloat(c nsgocore.Color) (r, g, b float32) {
+	u := uint32(c)
+	return float32((u>>24)&0xff) / 255.0, float32((u>>16)&0xff) / 255.0, float32((u>>8)&0xff) / 255.0
+}
+
+type marqueeOverlayState struct {
+	active bool
+	x, y   float64
+	w, h   float64
+}
+
+type gpuCanvasState struct {
+	cam   *camera2D
+	scene *sceneEngine
+	atlas *canvasAtlas
+
+	dirtyFrames      int
+	frameSeq         uint64
+	dataRev          int
+	lastPrefetchPage int
+
+	marquee      marqueeOverlayState
+	hudCam       *nsgocore.Signal[canvasHUDCamera]
+	hudItems     *nsgocore.Signal[[]hudOverlayItem]
+	lastHUDCam      canvasHUDCamera
+	lastHUDItems    []hudOverlayItem
+	gpuReady        bool
+	lastRendered    int
+	lastReadyTex    int
+	lastLoadingTex  int
+	lastBlankTex    int
+	lastMissingPath int
+	lastSwitchAt    time.Time
+	lastMonitorAt   time.Time
+	lastAnomalyAt   time.Time
+
+	visibleScratch   []int
+	lookAheadScratch []int
+	visibleSet       map[int]struct{}
+	instScratch      []gpuCardInstance
+	packScratch      []byte
+	hudScratch       []hudOverlayItem
+	decodeAllowSet   map[int]struct{}
+}
+
+func newGPUCanvasState(cx *nsgocore.Scope) *gpuCanvasState {
+	return &gpuCanvasState{
+		cam:              newCamera2D(),
+		scene:            newSceneEngine(),
+		atlas:            newCanvasAtlas(),
+		dirtyFrames:      2,
+		lastPrefetchPage: -1,
+		hudCam:           nsgocore.NewSignal(cx, canvasHUDCamera{zoom: 1}),
+		hudItems:         nsgocore.NewSignalFunc[[]hudOverlayItem](cx, nil, nil),
+	}
+}
+
+func (s *gpuCanvasState) markDirty() {
+	if s.dirtyFrames < 2 {
+		s.dirtyFrames = 2
+	}
+}
+
+func (s *gpuCanvasState) snapshot(event string) CanvasMonitorSnapshot {
+	st := s.atlas.Stats()
+	return CanvasMonitorSnapshot{
+		Event:            event,
+		Mode:             s.scene.mode,
+		Scope:            s.scene.freeformScope,
+		GPUReady:         s.gpuReady,
+		TotalNodes:       len(s.scene.nodes),
+		VisibleNodes:     len(s.visibleScratch),
+		RenderedCards:    s.lastRendered,
+		ReadyTexCards:    s.lastReadyTex,
+		LoadingTexCards:  s.lastLoadingTex,
+		BlankTexCards:    s.lastBlankTex,
+		MissingPathCards: s.lastMissingPath,
+		AtlasStopped:     st.stopped,
+		AtlasGen:         st.gen,
+		AtlasHiUsed:      st.hiUsed,
+		AtlasHiCap:       st.hiCap,
+		AtlasLoUsed:      st.loUsed,
+		AtlasLoCap:       st.loCap,
+		AtlasPending:     st.pending,
+		AtlasInFlight:    st.inFlight,
+		AtlasUploads:     st.uploads,
+		AtlasFailed:      st.failed,
+		AtlasUploadBytes: st.uploadBytes,
+		AtlasDecoded:     st.decoded,
+		AtlasDecodeFails: st.decodeFails,
+		AtlasEvictions:   st.evictions,
+		Zoom:             s.cam.safeZoom(),
+		ViewportW:        int(math.Round(s.cam.vpW)),
+		ViewportH:        int(math.Round(s.cam.vpH)),
+	}
+}
+
+func (s *gpuCanvasState) emitMonitor(spec *Spec, event string) {
+	if spec == nil || spec.OnCanvasMonitor == nil {
+		return
+	}
+	spec.OnCanvasMonitor(s.snapshot(event))
+}
+
+func roundHUDCoord(v float64) float64 {
+	return math.Round(v*4.0) * 0.25
+}
+
+func roundHUDAlpha(v float64) float32 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 1
+	}
+	return float32(math.Round(v*50.0) * 0.02)
+}
+
+func equalHUDCamera(a, b canvasHUDCamera) bool {
+	return a.mode == b.mode &&
+		math.Abs(a.camX-b.camX) <= 0.25 &&
+		math.Abs(a.camY-b.camY) <= 0.25 &&
+		math.Abs(a.maxScroll-b.maxScroll) <= 0.25 &&
+		math.Abs(a.vpW-b.vpW) <= 0.25 &&
+		math.Abs(a.vpH-b.vpH) <= 0.25 &&
+		math.Abs(a.zoom-b.zoom) <= 0.001 &&
+		a.selectedCount == b.selectedCount
+}
+
+func needsFileIconPlaceholder(imgPath, mediaKind string, hasThumb bool) bool {
+	return imgPath == "" && !hasThumb && mediaKind != "image"
+}
+
+func (s *gpuCanvasState) syncHUD(spec *Spec) {
+	if s.hudCam == nil || s.hudItems == nil {
+		return
+	}
+	z := s.cam.safeZoom()
+	nextCam := canvasHUDCamera{
+		mode:      s.scene.mode,
+		camX:      roundHUDCoord(s.cam.x),
+		camY:      roundHUDCoord(s.cam.y),
+		maxScroll: roundHUDCoord(s.cam.MaxScrollY()),
+		vpW:           roundHUDCoord(s.cam.vpW),
+		vpH:           roundHUDCoord(s.cam.vpH),
+		zoom:          z,
+		selectedCount: len(s.scene.selectedSet),
+	}
+	if !equalHUDCamera(s.lastHUDCam, nextCam) {
+		s.lastHUDCam = nextCam
+		s.hudCam.Set(nextCam)
+	}
+
+	showNames := s.scene.mode != ModeFreeform && spec.ShowNames != nil && spec.ShowNames()
+	items := s.hudScratch[:0]
+	if z >= hudOverlayMinZoom && len(s.visibleScratch) > 0 {
+		for _, idx := range s.visibleScratch {
+			if idx < 0 || idx >= len(s.scene.nodes) {
+				continue
+			}
+			n := s.scene.nodes[idx]
+			if n.alpha.pos <= 0.02 && n.alpha.target <= 0.02 {
+				continue
+			}
+			showIcon := needsFileIconPlaceholder(n.imgPath, n.mediaKind, n.hasThumbnail)
+			needsOverlay := showIcon || n.variantCount > 0 || n.rating > 0 || showNames
+			if !needsOverlay {
+				continue
+			}
+			sx, sy := s.cam.WorldToScreen(n.x.pos, n.y.pos)
+			sw := n.w.pos * z
+			sh := n.h.pos * z
+			if sx+sw < -240 || sy+sh < -240 || sx > s.cam.vpW+240 || sy > s.cam.vpH+240 {
+				continue
+			}
+			items = append(items, hudOverlayItem{
+				id:           n.id,
+				name:         n.name,
+				ext:          n.ext,
+				mediaKind:    n.mediaKind,
+				imgPath:      n.imgPath,
+				hasThumbnail: n.hasThumbnail,
+				rating:       n.rating,
+				variantCount: n.variantCount,
+				selected:     n.selected,
+				showNames:    showNames,
+				wx:           roundHUDCoord(n.x.pos * z),
+				wy:           roundHUDCoord(n.y.pos * z),
+				w:            roundHUDCoord(sw),
+				h:            roundHUDCoord(sh),
+				alpha:        roundHUDAlpha(n.alpha.pos),
+			})
+		}
+	}
+	s.hudScratch = items
+
+	if slices.Equal(s.lastHUDItems, items) {
+		return
+	}
+	cp := make([]hudOverlayItem, len(items))
+	copy(cp, items)
+	s.lastHUDItems = cp
+	s.hudItems.Set(cp)
+}
+
+func renderGPUCanvas(
+	cx *nsgocore.Scope,
+	spec *Spec,
+	st *gpuCanvasState,
+	activePagesID *nsgocore.Signal[string],
+	pagesExpanded *nsgocore.Signal[bool],
+	togglePagesOverlay func(string),
+	closePagesOverlay func(),
+	focusGallery func(),
+	canvasHeaderH *nsgocore.Signal[float64],
+	planMemo *nsgocore.Memo[planState],
+	modeMemo *nsgocore.Memo[string],
+) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	cx.Cleanup(func() {
+		st.gpuReady = false
+		st.atlas.ResetGPUState()
+		st.emitMonitor(spec, "gpu_unmount")
+	})
+
+	var (
+		quadVB     *gpu.Buffer
+		gridUB     *gpu.Buffer
+		cardUB     *gpu.Buffer
+		instRing   *gpu.RingBuffer
+		hiTex      *gpu.Texture
+		loTex      *gpu.Texture
+		gridBG     *gpu.BindGroup
+		cardBG     *gpu.BindGroup
+		gridPipe   *gpu.Pipeline
+		cardPipe   *gpu.Pipeline
+		hiGrid     int = atlasHiGrid
+		hiTile     int = atlasHiTileBig
+		loGrid     int = atlasLoGridBig
+		loTile     int = atlasLoTile
+		ready      bool
+	)
+
+	quadData := make([]byte, 12*4)
+	quadPts := [12]float32{-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1}
+	for i, v := range quadPts {
+		binary.LittleEndian.PutUint32(quadData[i*4:], math.Float32bits(v))
+	}
+
+	writeGridUniforms := func(dev *gpu.Device, dpr float32) {
+		if gridUB == nil {
+			return
+		}
+		bgR, bgG, bgB := colorRGBFloat(colors.Background())
+		dotCol := nsgocore.RGBA(0x888894, 0.34)
+		if cx.Dark() {
+			dotCol = nsgocore.RGBA(0xFFFFFF, 0.16)
+		}
+		dR, dG, dB := colorRGBFloat(dotCol)
+		dA := float32(uint32(dotCol)&0xff) / 255.0
+		vals := [16]float32{
+			float32(st.cam.vpW), float32(st.cam.vpH), dpr, float32(st.cam.safeZoom()),
+			float32(st.cam.x), float32(st.cam.y), 0, 0,
+			bgR, bgG, bgB, 1,
+			dR, dG, dB, dA,
+		}
+		buf := make([]byte, 64)
+		for i, v := range vals {
+			binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
+		}
+		dev.WriteBuffer(gridUB, 0, buf)
+	}
+
+	writeCardUniforms := func(dev *gpu.Device, dpr float32) {
+		if cardUB == nil {
+			return
+		}
+		vals := [8]float32{
+			float32(st.cam.vpW), float32(st.cam.vpH), dpr, 0,
+			float32(hiGrid), float32(hiTile), float32(loGrid), float32(loTile),
+		}
+		buf := make([]byte, 32)
+		for i, v := range vals {
+			binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
+		}
+		dev.WriteBuffer(cardUB, 0, buf)
+	}
+
+	appendCard := func(out []gpuCardInstance, n *cardSceneNode, surfR, surfG, surfB, accR, accG, accB float32, z, dt float64, wantHi, allowDecode bool) ([]gpuCardInstance, bool, uint8) {
+		scale := n.dropScale.pos
+		if scale <= 0 {
+			scale = 1
+		}
+		w := n.w.pos * z * scale
+		h := n.h.pos * z * scale
+		if w <= 0.5 || h <= 0.5 {
+			return out, false, 0
+		}
+		sx, sy := st.cam.WorldToScreen(n.x.pos, n.y.pos)
+		cxPt := sx + n.w.pos*z*0.5
+		cyPt := sy + n.h.pos*z*0.5
+		if cxPt+w*0.5+gpuVisibleOverscan < 0 || cyPt+h*0.5+gpuVisibleOverscan < 0 || cxPt-w*0.5-gpuVisibleOverscan > st.cam.vpW || cyPt-h*0.5-gpuVisibleOverscan > st.cam.vpH {
+			return out, false, 0
+		}
+
+		stepTexAlpha := func(ready bool) bool {
+			if !ready {
+				n.texAlpha = 0
+				return false
+			}
+			if n.texAlpha >= 0.995 {
+				n.texAlpha = 1
+				return false
+			}
+			stepDt := dt
+			if stepDt < 1.0/120.0 {
+				stepDt = 1.0 / 120.0
+			} else if stepDt > 0.05 {
+				stepDt = 0.05
+			}
+			n.texAlpha += (1.0 - n.texAlpha) * (1.0 - math.Exp(-14.0*stepDt))
+			if n.texAlpha >= 0.995 {
+				n.texAlpha = 1
+				return false
+			}
+			return true
+		}
+
+		if n.collageCount >= 2 {
+			total := n.collageCount
+			anyFading := false
+			anyReady := false
+			anyLoading := false
+			anyFailed := false
+			for ci := total - 1; ci >= 0; ci-- {
+				p := n.collagePaths[ci]
+				var th tileHandle
+				if allowDecode {
+					th = st.atlas.Touch(p, st.frameSeq, wantHi)
+				} else {
+					th = st.atlas.Peek(p, st.frameSeq)
+				}
+				if th.ready {
+					anyReady = true
+				} else if th.loading {
+					anyLoading = true
+				} else if th.failed {
+					anyFailed = true
+				}
+				var fl uint32 = gpuFlagCollage
+				if th.hasHi {
+					fl |= gpuFlagHasHi
+				}
+				if th.hasLo {
+					fl |= gpuFlagHasLo
+				}
+				if n.selected {
+					fl |= gpuFlagSelected
+				}
+				if n.dropOver {
+					fl |= gpuFlagDropOver
+				}
+				if n.hovered {
+					fl |= gpuFlagHovered
+				}
+				lift := n.hoverLift.pos
+				var rotDeg, tx, ty, sc float64
+				if total == 2 {
+					if ci == 0 {
+						rotDeg = -2 - 2*lift
+						tx = -6 - 4*lift
+						ty = 3 + 2*lift
+						sc = 0.94 + 0.04*lift
+					} else {
+						rotDeg = 5 + 4*lift
+						tx = 10 + 6*lift
+						ty = -4 - 3*lift
+						sc = 0.89 + 0.03*lift
+					}
+				} else {
+					switch ci {
+					case 0:
+						rotDeg = 0
+						tx = 0
+						ty = 6 + 2*lift
+						sc = 0.94 + 0.04*lift
+					case 1:
+						rotDeg = -7 - 4*lift
+						tx = -13 - 7*lift
+						ty = -2 - 2*lift
+						sc = 0.87 + 0.03*lift
+					default:
+						rotDeg = 7 + 5*lift
+						tx = 13 + 7*lift
+						ty = -6 - 3*lift
+						sc = 0.84 + 0.02*lift
+					}
+				}
+				cw := max(28.0, n.w.pos*0.68) * z * scale * sc
+				ch := max(28.0, n.h.pos*0.70) * z * scale * sc
+				aspect := n.imgRatio
+				if th.aspect > 0 {
+					aspect = th.aspect
+				}
+				ta := float32(1)
+				if ci == total-1 {
+					anyFading = stepTexAlpha(anyReady)
+				}
+				ta = float32(n.texAlpha)
+				collageShadow := float32(0.16)
+				if st.scene.mode == ModeFreeform {
+					collageShadow = 0.0
+				}
+				out = append(out, gpuCardInstance{
+					cx:             float32(cxPt + tx*z),
+					cy:             float32(cyPt + ty*z),
+					halfW:          float32(cw * 0.5),
+					halfH:          float32(ch * 0.5),
+					rot:            float32(rotDeg * math.Pi / 180.0),
+					radius:         float32(min(7.0*z, min(cw, ch)*0.22)),
+					alpha:          float32(n.alpha.pos),
+					flags:          fl,
+					hiSlot:         float32(th.hiSlot),
+					loSlot:         float32(th.loSlot),
+					uvX:            max(th.uvX, 0.001),
+					uvY:            max(th.uvY, 0.001),
+					accentR:        accR,
+					accentG:        accG,
+					accentB:        accB,
+					imgAspect:      max(aspect, 0.01),
+					surfR:          surfR,
+					surfG:          surfG,
+					surfB:          surfB,
+					shadowStrength: collageShadow,
+					texAlpha:       ta,
+				})
+			}
+			var ts uint8 = 3
+			if anyReady {
+				ts = 1
+			} else if anyLoading {
+				ts = 2
+			} else if anyFailed {
+				ts = 0
+			}
+			return out, anyFading, ts
+		}
+
+		var th tileHandle
+		if allowDecode {
+			th = st.atlas.Touch(n.imgPath, st.frameSeq, wantHi)
+		} else {
+			th = st.atlas.Peek(n.imgPath, st.frameSeq)
+		}
+		fading := stepTexAlpha(th.ready)
+		var fl uint32
+		if th.hasHi {
+			fl |= gpuFlagHasHi
+		}
+		if th.hasLo {
+			fl |= gpuFlagHasLo
+		}
+		if n.selected {
+			fl |= gpuFlagSelected
+		}
+		if n.dropOver {
+			fl |= gpuFlagDropOver
+		}
+		if n.hovered {
+			fl |= gpuFlagHovered
+		}
+		aspect := n.imgRatio
+		if th.aspect > 0 {
+			aspect = th.aspect
+		}
+		shStr := float32(0.0)
+		if n.dropOver {
+			shStr = 0.26
+		}
+		rad := float32(min(8.0*z, min(w, h)*0.25))
+		if rad < 2 {
+			rad = 2
+		}
+		out = append(out, gpuCardInstance{
+			cx:             float32(cxPt),
+			cy:             float32(cyPt),
+			halfW:          float32(w * 0.5),
+			halfH:          float32(h * 0.5),
+			radius:         rad,
+			alpha:          float32(n.alpha.pos),
+			flags:          fl,
+			hiSlot:         float32(th.hiSlot),
+			loSlot:         float32(th.loSlot),
+			uvX:            max(th.uvX, 0.001),
+			uvY:            max(th.uvY, 0.001),
+			accentR:        accR,
+			accentG:        accG,
+			accentB:        accB,
+			imgAspect:      max(aspect, 0.01),
+			surfR:          surfR,
+			surfG:          surfG,
+			surfB:          surfB,
+			shadowStrength: shStr,
+			texAlpha:       float32(n.texAlpha),
+		})
+		var ts uint8
+		if n.imgPath != "" {
+			if th.ready {
+				ts = 1
+			} else if th.loading {
+				ts = 2
+			} else if !th.failed {
+				ts = 3
+			}
+		}
+		return out, fading, ts
+	}
+
+	gpuNode := gpu.View(cx, gpu.ViewProps{
+		TestID: "gallery-gpu-surface",
+		Style: nsgocore.Style{
+			Position: nsgocore.Absolute,
+			Top:      nsgocore.Pt(0),
+			Left:     nsgocore.Pt(0),
+			Right:    nsgocore.Pt(0),
+			Bottom:   nsgocore.Pt(0),
+			ZIndex:   0,
+		},
+		OnDeviceLost: func(gpu.DeviceLostEvent) {
+			ready = false
+			st.gpuReady = false
+			st.atlas.ResetGPUState()
+			st.emitMonitor(spec, "gpu_device_lost")
+		},
+		OnResize: func(_, _ int) {
+			st.markDirty()
+		},
+		OnReady: func(dev *gpu.Device) {
+			st.atlas.EnsureRunning()
+			st.atlas.ResetGPUState()
+			hiGrid, hiTile, loGrid, loTile = st.atlas.ConfigureForDevice(dev.Limits().MaxTextureDimension2D)
+
+			var err error
+			quadVB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+				Label: "gallery-quad",
+				Usage: gpu.UsageVertex,
+				Data:  quadData,
+			})
+			if err != nil {
+				return
+			}
+			gridUB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+				Label: "gallery-grid-u",
+				Usage: gpu.UsageUniform | gpu.UsageCopyDst,
+				Data:  make([]byte, 64),
+			})
+			if err != nil {
+				return
+			}
+			cardUB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+				Label: "gallery-card-u",
+				Usage: gpu.UsageUniform | gpu.UsageCopyDst,
+				Data:  make([]byte, 32),
+			})
+			if err != nil {
+				return
+			}
+			instRing, err = dev.CreateRingBuffer(cx, gpu.RingBufferDesc{
+				Label:    "gallery-instances",
+				SlotSize: gpuCardMaxPerBatch * gpuCardInstStride,
+				Usage:    gpu.UsageVertex,
+			})
+			if err != nil {
+				return
+			}
+			hiTex, err = dev.CreateTexture(cx, gpu.TextureDesc{
+				Label:  "gallery-atlas-hi",
+				Width:  uint32(hiGrid * hiTile),
+				Height: uint32(hiGrid * hiTile),
+				Format: gpu.FormatRGBA8Unorm,
+				Usage:  gpu.TextureSampled | gpu.TextureCopyDst,
+			})
+			if err != nil {
+				return
+			}
+			loTex, err = dev.CreateTexture(cx, gpu.TextureDesc{
+				Label:  "gallery-atlas-lo",
+				Width:  uint32(loGrid * loTile),
+				Height: uint32(loGrid * loTile),
+				Format: gpu.FormatRGBA8Unorm,
+				Usage:  gpu.TextureSampled | gpu.TextureCopyDst,
+			})
+			if err != nil {
+				return
+			}
+			samp, err := dev.CreateSampler(cx, gpu.SamplerDesc{
+				Label:     "gallery-atlas-sampler",
+				MinFilter: gpu.FilterLinear,
+				MagFilter: gpu.FilterLinear,
+				AddressU:  gpu.AddressClampToEdge,
+				AddressV:  gpu.AddressClampToEdge,
+			})
+			if err != nil {
+				return
+			}
+
+			gridBGL, err := dev.CreateBindGroupLayout(cx, []gpu.BindGroupLayoutEntry{
+				{Binding: 0, Visibility: gpu.StageVertex | gpu.StageFragment, Type: gpu.BindingUniform},
+			})
+			if err != nil {
+				return
+			}
+			gridBG, err = dev.CreateBindGroup(cx, gridBGL, []gpu.BindGroupEntry{
+				{Binding: 0, Buffer: gridUB},
+			})
+			if err != nil {
+				return
+			}
+			gridPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+				Label:    "gallery-grid-pipe",
+				Vertex:   gpu.ShaderStage{Module: getCanvasGridShader(), EntryPoint: "vs_main"},
+				Fragment: gpu.ShaderStage{Module: getCanvasGridShader(), EntryPoint: "fs_main"},
+				Layouts:  []*gpu.BindGroupLayout{gridBGL},
+				Targets: []gpu.ColorTargetState{{
+					Format: dev.SurfaceFormat(),
+				}},
+			})
+			if err != nil {
+				return
+			}
+
+			cardBGL, err := dev.CreateBindGroupLayout(cx, []gpu.BindGroupLayoutEntry{
+				{Binding: 0, Visibility: gpu.StageVertex | gpu.StageFragment, Type: gpu.BindingUniform},
+				{Binding: 1, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+				{Binding: 2, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+				{Binding: 3, Visibility: gpu.StageFragment, Type: gpu.BindingSampler},
+			})
+			if err != nil {
+				return
+			}
+			cardBG, err = dev.CreateBindGroup(cx, cardBGL, []gpu.BindGroupEntry{
+				{Binding: 0, Buffer: cardUB},
+				{Binding: 1, Texture: hiTex},
+				{Binding: 2, Texture: loTex},
+				{Binding: 3, Sampler: samp},
+			})
+			if err != nil {
+				return
+			}
+			cardPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+				Label:    "gallery-card-pipe",
+				Vertex:   gpu.ShaderStage{Module: getCanvasCardShader(), EntryPoint: "vs_main"},
+				Fragment: gpu.ShaderStage{Module: getCanvasCardShader(), EntryPoint: "fs_main"},
+				Layouts:  []*gpu.BindGroupLayout{cardBGL},
+				VertexBuffers: []gpu.VertexBufferLayout{
+					{
+						Stride:   2 * 4,
+						StepMode: gpu.VertexStepVertex,
+						Attributes: []gpu.VertexAttribute{
+							{Location: 0, Offset: 0, Format: gpu.VertexFloat32x2},
+						},
+					},
+					{
+						Stride:   gpuCardInstStride,
+						StepMode: gpu.VertexStepInstance,
+						Attributes: []gpu.VertexAttribute{
+							{Location: 1, Offset: 0, Format: gpu.VertexFloat32x4},
+							{Location: 2, Offset: 4 * 4, Format: gpu.VertexFloat32x4},
+							{Location: 3, Offset: 8 * 4, Format: gpu.VertexFloat32x4},
+							{Location: 4, Offset: 12 * 4, Format: gpu.VertexFloat32x4},
+							{Location: 5, Offset: 16 * 4, Format: gpu.VertexFloat32x4},
+							{Location: 6, Offset: 20 * 4, Format: gpu.VertexFloat32x4},
+						},
+					},
+				},
+				Targets: []gpu.ColorTargetState{{
+					Format: dev.SurfaceFormat(),
+					Blend:  gpu.BlendAlpha(),
+				}},
+			})
+			if err != nil {
+				return
+			}
+			ready = true
+			st.gpuReady = true
+			st.lastSwitchAt = time.Now()
+			st.markDirty()
+			st.emitMonitor(spec, "gpu_ready")
+		},
+		OnFrame: func(frame *gpu.Frame) {
+			if !ready {
+				return
+			}
+			dev := frame.Device()
+			uploaded, moreUploads := st.atlas.FlushUploads(dev, hiTex, loTex, atlasMaxUploadsPerFrame)
+			if uploaded > 0 || moreUploads {
+				st.markDirty()
+			}
+			dt := frame.Delta().Seconds()
+			st.cam.smoothEnabled = spec.EnableTransitions == nil || spec.EnableTransitions()
+			camMoving := st.cam.step(dt)
+			sceneMoving := st.scene.Step(dt)
+			if !camMoving && !sceneMoving && uploaded == 0 && st.dirtyFrames <= 0 {
+				return
+			}
+			if st.dirtyFrames > 0 {
+				st.dirtyFrames--
+			}
+			st.frameSeq += 2
+
+			physW, _ := frame.Size()
+			dpr := float32(1.0)
+			if st.cam.vpW > 0 && physW > 0 {
+				dpr = float32(float64(physW) / st.cam.vpW)
+			}
+
+			bgCol := colors.Background()
+			surfR, surfG, surfB := colorRGBFloat(colors.Surface())
+			accR, accG, accB := colorRGBFloat(colors.Accent())
+
+			writeCardUniforms(dev, dpr)
+			if st.scene.mode == ModeFreeform {
+				writeGridUniforms(dev, dpr)
+			}
+
+			st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, gpuVisibleOverscan, st.visibleScratch)
+			z := st.cam.safeZoom()
+			centerWX := st.cam.x + st.cam.vpW/(2*z)
+			centerWY := st.cam.y + st.cam.vpH/(2*z)
+			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage
+			st.scene.SyncVisibleMetadata(st.visibleScratch, st.dataRev, gpuMaxHydrateBudget, centerWX, centerWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
+			if spec.OnPrefetchRange != nil && len(st.visibleScratch) > 0 && len(st.visibleScratch) <= gpuMaxHydrateBudget {
+				maxIdx := 0
+				for _, idx := range st.visibleScratch {
+					if idx > maxIdx {
+						maxIdx = idx
+					}
+				}
+				if endIdx := itemsPrefetchEnd(len(st.scene.nodes), maxIdx); endIdx >= 0 {
+					pg := endIdx / 96
+					if pg != st.lastPrefetchPage {
+						st.lastPrefetchPage = pg
+						spec.OnPrefetchRange(endIdx)
+					}
+				}
+			}
+			allowHi := len(st.visibleScratch) <= gpuMaxHiResVisible && (st.scene.mode != ModeFreeform || freeformBaseHeight*z*float64(dpr) >= 84.0)
+			decodeBudget := st.atlas.LoCapacity()
+			allowAllDecode := len(st.visibleScratch) <= decodeBudget
+			if !allowAllDecode {
+				if st.decodeAllowSet == nil {
+					st.decodeAllowSet = make(map[int]struct{}, decodeBudget)
+				} else {
+					clear(st.decodeAllowSet)
+				}
+				for _, idx := range st.scene.selectClosestIndices(st.visibleScratch, decodeBudget, centerWX, centerWY) {
+					st.decodeAllowSet[idx] = struct{}{}
+				}
+			}
+			cards := st.instScratch[:0]
+			texFading := false
+			var readyTex, loadingTex, blankTex, missingPath int
+			for _, idx := range st.visibleScratch {
+				if idx < 0 || idx >= len(st.scene.nodes) {
+					continue
+				}
+				n := st.scene.nodes[idx]
+				if n.imgPath == "" && n.hasThumbnail {
+					missingPath++
+				}
+				allowDec := allowAllDecode
+				if !allowDec {
+					_, allowDec = st.decodeAllowSet[idx]
+				}
+				var fading bool
+				var ts uint8
+				cards, fading, ts = appendCard(cards, n, surfR, surfG, surfB, accR, accG, accB, z, dt, allowHi, allowDec)
+				switch ts {
+				case 1:
+					readyTex++
+				case 2:
+					loadingTex++
+				case 3:
+					blankTex++
+				}
+				if fading {
+					texFading = true
+				}
+			}
+			for _, n := range st.scene.exiting {
+				cards, _, _ = appendCard(cards, n, surfR, surfG, surfB, accR, accG, accB, z, dt, false, false)
+			}
+			st.lastRendered = len(cards)
+			st.lastReadyTex = readyTex
+			st.lastLoadingTex = loadingTex
+			st.lastBlankTex = blankTex
+			st.lastMissingPath = missingPath
+			if camMoving && len(st.visibleScratch) < decodeBudget {
+				if laMinX, laMinY, laMaxX, laMaxY, ok := st.cam.LookAheadWorldRect(gpuVisibleOverscan); ok {
+					st.lookAheadScratch = st.scene.spatial.QueryRect(float32(laMinX), float32(laMinY), float32(laMaxX), float32(laMaxY), st.lookAheadScratch[:0])
+					if st.visibleSet == nil {
+						st.visibleSet = make(map[int]struct{}, len(st.visibleScratch))
+					} else {
+						clear(st.visibleSet)
+					}
+					for _, idx := range st.visibleScratch {
+						st.visibleSet[idx] = struct{}{}
+					}
+					limit := min(64, decodeBudget-len(st.visibleScratch))
+					queued := 0
+					for _, idx := range st.lookAheadScratch {
+						if queued >= limit {
+							break
+						}
+						if _, vis := st.visibleSet[idx]; vis || idx < 0 || idx >= len(st.scene.nodes) {
+							continue
+						}
+						n := st.scene.nodes[idx]
+						if n.imgPath == "" && spec.ImagePathAt != nil {
+							n.imgPath = spec.ImagePathAt(n.index)
+						}
+						if n.imgPath != "" {
+							st.atlas.Touch(n.imgPath, st.frameSeq-1, allowHi)
+							queued++
+						}
+					}
+				}
+			}
+			if texFading {
+				st.markDirty()
+			}
+			if st.marquee.active && (st.marquee.w >= 2 || st.marquee.h >= 2) {
+				cards = append(cards, gpuCardInstance{
+					cx:      float32(st.marquee.x + st.marquee.w*0.5),
+					cy:      float32(st.marquee.y + st.marquee.h*0.5),
+					halfW:   float32(st.marquee.w * 0.5),
+					halfH:   float32(st.marquee.h * 0.5),
+					alpha:   1,
+					flags:   gpuFlagMarquee,
+					accentR: accR,
+					accentG: accG,
+					accentB: accB,
+				})
+			}
+			st.instScratch = cards
+
+			pass := frame.BeginRenderPass(gpu.RenderPassDesc{})
+			pass.ClearColor(bgCol)
+			if st.scene.mode == ModeFreeform {
+				pass.SetPipeline(gridPipe)
+				pass.SetBindGroup(0, gridBG)
+				pass.Draw(3, 0)
+			}
+			if len(cards) > 0 {
+				pass.SetPipeline(cardPipe)
+				pass.SetBindGroup(0, cardBG)
+				pass.SetVertexBuffer(0, quadVB, 0)
+				for start := 0; start < len(cards); start += gpuCardMaxPerBatch {
+					end := min(start+gpuCardMaxPerBatch, len(cards))
+					st.packScratch = packGPUCardInstances(st.packScratch, cards[start:end])
+					slice, _, err := instRing.Write(st.packScratch)
+					if err != nil {
+						break
+					}
+					pass.SetVertexBuffer(1, slice.Buffer, slice.Offset)
+					pass.DrawInstanced(6, uint32(end-start), 0, 0)
+				}
+			}
+			pass.End()
+			st.syncHUD(spec)
+			frame.Submit()
+			if spec.OnCanvasMonitor != nil {
+				now := time.Now()
+				atlasSt := st.atlas.Stats()
+				if st.gpuReady && len(st.visibleScratch) > 0 && (atlasSt.stopped || ((blankTex > 0 || missingPath > 0) && now.Sub(st.lastSwitchAt) >= 2*time.Second)) {
+					if now.Sub(st.lastAnomalyAt) >= 5*time.Second {
+						st.lastAnomalyAt = now
+						st.emitMonitor(spec, "blank_anomaly")
+					}
+				}
+				if now.Sub(st.lastMonitorAt) >= 3*time.Second {
+					st.lastMonitorAt = now
+					st.emitMonitor(spec, "frame_sample")
+				}
+			}
+		},
+	})
+
+	inputLayer := renderGestureLayer(cx, spec, st, activePagesID, closePagesOverlay, focusGallery, modeMemo)
+	hudLayer := renderHUDOverlay(cx, spec, st, activePagesID, pagesExpanded, togglePagesOverlay, focusGallery, canvasHeaderH, planMemo, modeMemo)
+
+	return nsgocore.View{
+		TestID: "gallery-gpu-stage",
+		Style: nsgocore.Style{
+			FlexGrow: 1,
+			MinWidth: nsgocore.Pt(0),
+			Overflow: nsgocore.Hidden,
+		},
+		OnLayout: func(b nsgocore.Bounds) {
+			w, h := float64(b.Size.Width), float64(b.Size.Height)
+			if w > 0 && h > 0 {
+				st.cam.setViewport(w, h)
+				st.cam.ClampVerticalBounds()
+				st.markDirty()
+			}
+		},
+		OnWheel: func(ev nsgocore.WheelEvent) {
+			handleCanvasWheel(spec, st, activePagesID, ev)
+		},
+		OnPinch: func(ev nsgocore.GestureEvent) {
+			handleCanvasPinch(spec, st, activePagesID, ev)
+		},
+		Children: []nsgocore.Node{
+			gpuNode,
+			inputLayer,
+			hudLayer,
+		},
+	}
+}

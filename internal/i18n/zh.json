@@ -157,6 +157,7 @@
     "layoutGrid": "网格",
     "layoutJustified": "木桶等高",
     "layoutList": "列表",
+    "layoutFreeform": "无限画布",
     "layoutWaterfall": "瀑布流",
     "thumbnail": "缩略图",
     "thumbnailSpeed": "速度",
@@ -1512,5 +1513,18 @@
     "openApp": "打开 Bowerbird",
     "openSettings": "投放区设置...",
     "hide": "隐藏顶部投放区"
+  },
+  "canvas": {
+    "arrange": "整理",
+    "arrangeSelected": "整理 ({{count}})",
+    "arrangeRows": "等高排列",
+    "arrangeGrid": "对齐网格",
+    "arrangeSpread": "宽松画板",
+    "arrangeCompact": "紧凑平铺",
+    "arrangeReset": "恢复默认布局",
+    "searchButton": "跳转到素材",
+    "searchPlaceholder": "搜索并跳转到指定素材…",
+    "searchEmpty": "输入名称或扩展名定位当前画布素材",
+    "searchNoResults": "当前画布未找到匹配素材"
   }
 }

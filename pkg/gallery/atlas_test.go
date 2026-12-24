@@ -1,0 +1,197 @@
+package gallery
+
+import (
+	"image"
+	"image/color"
+	"math"
+	"testing"
+)
+
+func TestFitTileDimsAspectPreserving(t *testing.T) {
+	w, h, ux, uy := fitTileDims(800, 400, 256)
+	if w != 256 || h != 128 {
+		t.Fatalf("landscape fit = %dx%d, want 256x128", w, h)
+	}
+	if math.Abs(float64(ux-1.0)) > 1e-5 || math.Abs(float64(uy-0.5)) > 1e-5 {
+		t.Fatalf("landscape uv = (%v,%v), want (1,0.5)", ux, uy)
+	}
+
+	w, h, ux, uy = fitTileDims(300, 600, 64)
+	if w != 32 || h != 64 {
+		t.Fatalf("portrait fit = %dx%d, want 32x64", w, h)
+	}
+	if math.Abs(float64(ux-0.5)) > 1e-5 || math.Abs(float64(uy-1.0)) > 1e-5 {
+		t.Fatalf("portrait uv = (%v,%v), want (0.5,1)", ux, uy)
+	}
+
+	src := image.NewRGBA(image.Rect(0, 0, 100, 50))
+	src.SetRGBA(99, 25, color.RGBA{R: 255, G: 0, B: 0, A: 255})
+	tile, _, _ := fitImageToTile(src, 64)
+	if tile == nil || tile.Bounds().Dx() != 64 || tile.Bounds().Dy() != 64 {
+		t.Fatalf("unexpected tile bounds")
+	}
+}
+
+func TestAtlasViewportPinnedLRU(t *testing.T) {
+	a := newCanvasAtlas()
+	defer a.Close()
+
+	a.mu.Lock()
+	slots := make([]atlasTierSlot, 2)
+	byP := make(map[string]int)
+	i0, ok0 := a.allocSlotLocked(slots, byP, "p0", 10)
+	i1, ok1 := a.allocSlotLocked(slots, byP, "p1", 10)
+	if !ok0 || !ok1 || i0 == i1 {
+		a.mu.Unlock()
+		t.Fatalf("initial alloc failed")
+	}
+	if _, ok := a.allocSlotLocked(slots, byP, "p2", 10); ok {
+		a.mu.Unlock()
+		t.Fatalf("expected pinned frame slots not to be evicted mid-frame")
+	}
+	slots[0].lastUsed = 5
+	i2, ok2 := a.allocSlotLocked(slots, byP, "p2", 10)
+	a.mu.Unlock()
+	if !ok2 || i2 != 0 {
+		t.Fatalf("expected oldest slot 0 evicted on next frame, got idx=%d ok=%v", i2, ok2)
+	}
+}
+
+func TestAtlasCompleteDecodeEvictsOffscreenSlots(t *testing.T) {
+	a := newCanvasAtlas()
+	defer a.Close()
+
+	a.mu.Lock()
+	a.hiSlots = make([]atlasTierSlot, 2)
+	a.loSlots = make([]atlasTierSlot, 2)
+	a.curFrame = 1
+	a.mu.Unlock()
+
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	a.completeDecode(decodeJob{path: "a", wantHi: true, hiTile: 16, loTile: 16}, img)
+	a.completeDecode(decodeJob{path: "b", wantHi: true, hiTile: 16, loTile: 16}, img)
+
+	a.mu.Lock()
+	a.curFrame = 2
+	a.hiSlots[1].lastUsed = 2
+	a.loSlots[1].lastUsed = 2
+	a.mu.Unlock()
+
+	a.completeDecode(decodeJob{path: "c", wantHi: true, hiTile: 16, loTile: 16}, img)
+
+	a.mu.Lock()
+	_, hasA := a.hiByP["a"]
+	_, hasB := a.hiByP["b"]
+	_, hasC := a.hiByP["c"]
+	a.mu.Unlock()
+
+	if hasA || !hasB || !hasC {
+		t.Fatalf("expected off-screen slot 'a' evicted and 'b','c' retained; hasA=%v hasB=%v hasC=%v", hasA, hasB, hasC)
+	}
+}
+
+func TestAtlasPriorityQueueDropsStaleJobsAndFastSamplesYCbCr(t *testing.T) {
+	a := newCanvasAtlas()
+	defer a.Close()
+
+	a.mu.Lock()
+	a.curFrame = 20
+	a.pending = []decodeJob{
+		{path: "stale", lastFrame: 2},
+		{path: "mid", lastFrame: 19},
+		{path: "newest", lastFrame: 20},
+	}
+	a.pendingIdx = map[string]int{"stale": 0, "mid": 1, "newest": 2}
+	a.mu.Unlock()
+
+	j, ok := a.popJob()
+	if !ok || j.path != "newest" {
+		t.Fatalf("expected newest job popped first, got %+v ok=%v", j, ok)
+	}
+	a.mu.Lock()
+	_, hasStale := a.pendingIdx["stale"]
+	a.mu.Unlock()
+	if hasStale {
+		t.Fatalf("expected stale job dropped")
+	}
+
+	yc := image.NewYCbCr(image.Rect(0, 0, 16, 16), image.YCbCrSubsampleRatio420)
+	for i := range yc.Y {
+		yc.Y[i] = 200
+	}
+	for i := range yc.Cb {
+		yc.Cb[i] = 128
+		yc.Cr[i] = 128
+	}
+	tile, ux, uy := fitImageToTile(yc, 32)
+	if tile == nil || ux != 1 || uy != 1 {
+		t.Fatalf("unexpected YCbCr tile result: nil=%v uv=(%v,%v)", tile == nil, ux, uy)
+	}
+	if px := tile.RGBAAt(0, 0); px.A != 255 || px.R < 180 {
+		t.Fatalf("unexpected YCbCr sampled pixel: %+v", px)
+	}
+}
+
+func TestAtlasConfigureLoCapacity(t *testing.T) {
+	a := newCanvasAtlas()
+	defer a.Close()
+
+	a.ConfigureForDevice(4096)
+	if cap4k := a.LoCapacity(); cap4k != 4096 {
+		t.Fatalf("LoCapacity(4096) = %d, want 4096", cap4k)
+	}
+	a.ConfigureForDevice(2048)
+	if cap2k := a.LoCapacity(); cap2k != 1024 {
+		t.Fatalf("LoCapacity(2048) = %d, want 1024", cap2k)
+	}
+}
+
+func TestAtlasResetGPUStateKeepsWorkersAliveAndEnsureRunningRestarts(t *testing.T) {
+	a := newCanvasAtlas()
+	defer a.Close()
+
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i] = 100
+		img.Pix[i+1] = 150
+		img.Pix[i+2] = 200
+		img.Pix[i+3] = 255
+	}
+
+	a.completeDecode(decodeJob{path: "p1", wantHi: true, hiTile: 64, loTile: 32, lastFrame: 1, gen: a.gen}, img)
+	st := a.Stats()
+	if st.decoded != 1 || st.uploads != 2 || st.uploadBytes <= 0 || st.hiUsed != 1 || st.loUsed != 1 {
+		t.Fatalf("unexpected stats before reset: %+v", st)
+	}
+	prevGen := st.gen
+
+	a.ResetGPUState()
+	st = a.Stats()
+	if st.stopped || st.gen <= prevGen || st.uploads != 0 || st.hiUsed != 0 || st.loUsed != 0 {
+		t.Fatalf("unexpected stats after ResetGPUState: %+v", st)
+	}
+
+	a.completeDecode(decodeJob{path: "stale", wantHi: false, hiTile: 64, loTile: 32, lastFrame: 2, gen: prevGen}, img)
+	if st = a.Stats(); st.uploads != 0 || st.loUsed != 0 {
+		t.Fatalf("expected stale pre-reset decode dropped, got %+v", st)
+	}
+
+	a.completeDecode(decodeJob{path: "p2", wantHi: false, hiTile: 64, loTile: 32, lastFrame: 3, gen: st.gen}, img)
+	if st = a.Stats(); st.uploads != 1 || st.loUsed != 1 {
+		t.Fatalf("expected post-reset decode accepted, got %+v", st)
+	}
+
+	a.Close()
+	if !a.Stats().stopped {
+		t.Fatalf("expected stopped=true after Close")
+	}
+	a.EnsureRunning()
+	st = a.Stats()
+	if st.stopped {
+		t.Fatalf("expected stopped=false after EnsureRunning")
+	}
+	a.completeDecode(decodeJob{path: "p3", wantHi: false, hiTile: 64, loTile: 32, lastFrame: 4, gen: st.gen}, img)
+	if st = a.Stats(); st.loUsed != 2 {
+		t.Fatalf("expected decode accepted after EnsureRunning, got %+v", st)
+	}
+}

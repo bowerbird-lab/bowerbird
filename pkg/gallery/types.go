@@ -11,14 +11,66 @@ const (
 	ModeJustified = "justified"
 	ModeGrid      = "grid"
 	ModeList      = "list"
+	ModeFreeform  = "freeform"
 
 	VariantStyleCover   = "cover"
 	VariantStyleCollage = "collage"
+
+	FreeformArrangeRows    = "rows"
+	FreeformArrangeGrid    = "grid"
+	FreeformArrangeSpread  = "spread"
+	FreeformArrangeCompact = "compact"
 
 	DefaultMinRowHeight float64 = 90
 	DefaultMaxRowHeight float64 = 420
 	DefaultRowHeight    float64 = 190
 )
+
+type CanvasPoint struct {
+	X      float64
+	Y      float64
+	ZOrder int
+}
+
+type FreeformSearchHit struct {
+	ID        string
+	Name      string
+	Extension string
+	Width     int
+	Height    int
+	ImagePath string
+}
+
+type CanvasMonitorSnapshot struct {
+	Event            string
+	Mode             string
+	Scope            string
+	GPUReady         bool
+	TotalNodes       int
+	VisibleNodes     int
+	RenderedCards    int
+	ReadyTexCards    int
+	LoadingTexCards  int
+	BlankTexCards    int
+	MissingPathCards int
+	AtlasStopped     bool
+	AtlasGen         uint64
+	AtlasHiUsed      int
+	AtlasHiCap       int
+	AtlasLoUsed      int
+	AtlasLoCap       int
+	AtlasPending     int
+	AtlasInFlight    int
+	AtlasUploads     int
+	AtlasFailed      int
+	AtlasUploadBytes int64
+	AtlasDecoded     uint64
+	AtlasDecodeFails uint64
+	AtlasEvictions   uint64
+	Zoom             float64
+	ViewportW        int
+	ViewportH        int
+}
 
 type Item struct {
 	ID              string
@@ -29,6 +81,7 @@ type Item struct {
 	Extension       string
 	MediaKind       string
 	ImagePath       string
+	HasThumbnail    bool
 	Rating          int
 	VariantCount    int
 	VariantOf       string
@@ -76,6 +129,7 @@ type Spec struct {
 	FlushRowHeight     func()
 
 	DataRev         func() int
+	LayoutRev       func() int
 	Count           func() int
 	IDAt            func(index int) string
 	DimsAt          func(index int) (width, height int)
@@ -83,6 +137,15 @@ type Spec struct {
 	ImagePathAt     func(index int) string
 	ResolveFileIcon thumb.FileIconResolver
 	OnPrefetchRange func(endIndex int)
+
+	FreeformScope     func() string
+	FreeformPositions func() map[string]CanvasPoint
+	OnFreeformMove    func(moves map[string]CanvasPoint)
+	OnFreeformReset       func()
+	FreeformHUDLabel      func(key string, selectedCount int) string
+	SearchFreeformItems   func(query string, limit int) []FreeformSearchHit
+	FreeformSearchTrigger func() int
+	OnCanvasMonitor       func(CanvasMonitorSnapshot)
 
 	SelectedIDs  func() []string
 	IsSelected   func(id string) bool

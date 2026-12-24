@@ -102,6 +102,8 @@ func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, 
 			return icons.LayoutGrid
 		case "list":
 			return icons.List
+		case "freeform":
+			return icons.Palette
 		default:
 			return icons.Columns3
 		}
@@ -276,6 +278,7 @@ func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, 
 			modeRow("justified", tr.T("contextMenu.layoutJustified")),
 			modeRow("grid", tr.T("contextMenu.layoutGrid")),
 			modeRow("list", tr.T("contextMenu.layoutList")),
+			modeRow("freeform", tr.T("contextMenu.layoutFreeform")),
 			appui.HairlineDivider(cx, nsgocore.Symmetric(4, 4)),
 			toggleRow,
 		},

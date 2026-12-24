@@ -183,7 +183,7 @@ func NormalizePrefs(p Prefs) Prefs {
 	p.PluginSidebarWidth = clampFloat(p.PluginSidebarWidth, 148, 340, 196)
 	p.InspectorWidth = clampFloat(p.InspectorWidth, minInspectorW, maxInspectorW, defaultInspectorW)
 	p.RowHeight = clampFloat(p.RowHeight, minGalleryRowHeight, maxGalleryRowHeight, defaultRowHeight)
-	if p.LayoutMode != "justified" && p.LayoutMode != "grid" && p.LayoutMode != "list" {
+	if p.LayoutMode != "justified" && p.LayoutMode != "grid" && p.LayoutMode != "list" && p.LayoutMode != "freeform" {
 		p.LayoutMode = "justified"
 	}
 	if p.VariantDisplayMode != "stacked" && p.VariantDisplayMode != "flat" {

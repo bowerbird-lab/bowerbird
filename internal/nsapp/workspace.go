@@ -3,6 +3,7 @@ package nsapp
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/applogic"
 	"bowerbird/pkg/connect"
+	"bowerbird/pkg/gallery"
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/mcpserver"
 	"bowerbird/pkg/preview"
@@ -139,6 +141,14 @@ type Workspace struct {
 	activeImportID atomic.Uint64
 	localImports   atomic.Int32
 	pageTick       *nsgocore.Signal[int]
+	layoutRev      *nsgocore.Signal[int]
+	canvasPosMu       sync.RWMutex
+	canvasPosScope    string
+	canvasPos         map[string]core.CanvasItemPosition
+	canvasPosScopeSig     *nsgocore.Signal[string]
+	freeformSearchTrigger *nsgocore.Signal[int]
+	itemsCount            atomic.Int64
+	monitor               *RuntimeMonitor
 	historyVer     *nsgocore.Signal[int]
 	itemIndexMu    sync.RWMutex
 	itemIndexByID  map[string]int
@@ -196,6 +206,7 @@ func NewWorkspace(host *Host, svc *core.Service) *Workspace {
 		pageCache: applogic.NewPageCache(),
 		history:   applogic.NewHistoryStack(),
 		folderIdx: applogic.NewFolderIndex(nil),
+		monitor:   newRuntimeMonitor(),
 	}
 }
 
@@ -345,6 +356,14 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.loading = nsgocore.NewSignal(cx, false)
 	w.importProgress = nsgocore.NewSignal(cx, ImportProgressState{})
 	w.pageTick = nsgocore.NewSignal(cx, 0)
+	w.layoutRev = nsgocore.NewSignal(cx, 0)
+	w.canvasPosScopeSig = nsgocore.NewSignal(cx, NavAll)
+	w.freeformSearchTrigger = nsgocore.NewSignal(cx, 0)
+	if !w.syncLoad && w.monitor != nil {
+		monCtx, monCancel := context.WithCancel(context.Background())
+		w.monitor.Start(monCtx, w, 15*time.Second)
+		cx.Cleanup(monCancel)
+	}
 	w.historyVer = nsgocore.NewSignal(cx, 0)
 
 	w.selectedIDs = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
@@ -1193,6 +1212,7 @@ func (w *Workspace) RefreshAll() {
 	req := w.buildRequest(ctx)
 	curNav := w.nav.Get()
 	curFolder := w.folderID.Get()
+	scopeKey := canvasScopeKeyFor(curNav, curFolder)
 	prevLib := w.library.Get()
 	if w.remoteClient != nil {
 		w.refreshRemote(ctx, seq, req, curNav, curFolder, prevLib)
@@ -1222,6 +1242,7 @@ func (w *Workspace) RefreshAll() {
 			total     int
 			totalSize int64
 			active    *core.Item
+			canvasPos map[string]core.CanvasItemPosition
 			fetchErr  error
 		)
 		if lib != nil {
@@ -1261,6 +1282,11 @@ func (w *Workspace) RefreshAll() {
 				return
 			}
 			items, total, totalSize, active, fetchErr = applogic.FetchWorkspace(w.svc, req)
+			if ctx.Err() != nil {
+				finishCancelled()
+				return
+			}
+			canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
 		}
 
 		apply := func() {
@@ -1289,6 +1315,7 @@ func (w *Workspace) RefreshAll() {
 			w.trashCount.Set(trashCnt)
 			w.recentCount.Set(recentCnt)
 			w.folderPreviews.Set(previews)
+			w.setCanvasPositions(scopeKey, canvasPos)
 			w.setItemsResult(items, total, totalSize)
 			w.loading.Set(false)
 			if !libChanged && active != nil {
@@ -1336,6 +1363,7 @@ func (w *Workspace) RefreshWorkspace() {
 	}
 	curNav := w.nav.Get()
 	curFolder := w.folderID.Get()
+	scopeKey := canvasScopeKeyFor(curNav, curFolder)
 	if w.remoteClient != nil {
 		w.refreshRemote(ctx, seq, req, curNav, curFolder, w.library.Get())
 		return
@@ -1343,7 +1371,33 @@ func (w *Workspace) RefreshWorkspace() {
 	idx := w.FolderIndex()
 
 	run := func() {
-		previews := fetchFolderPreviews(w.svc, idx, curNav, curFolder, req.Sort)
+		if !w.syncLoad && curNav == NavFolder && curFolder != "" && idx != nil {
+			go func() {
+				previews := fetchFolderPreviews(w.svc, idx, curNav, curFolder, req.Sort)
+				w.postUI(func() {
+					if w.isDisposed() || seq != w.loadSeq {
+						return
+					}
+					w.folderPreviews.Set(previews)
+				})
+			}()
+		} else if w.syncLoad {
+			previews := fetchFolderPreviews(w.svc, idx, curNav, curFolder, req.Sort)
+			w.postUI(func() {
+				if w.isDisposed() || seq != w.loadSeq {
+					return
+				}
+				w.folderPreviews.Set(previews)
+			})
+		} else {
+			w.postUI(func() {
+				if w.isDisposed() || seq != w.loadSeq {
+					return
+				}
+				w.folderPreviews.Set(nil)
+			})
+		}
+		canvasPos, _ := w.svc.GetCanvasPositions(scopeKey)
 		if runAI {
 			aiRes, aiErr := w.svc.AISearchWorkspace(aiReq)
 			st := w.svc.GetAISearchStatus()
@@ -1352,7 +1406,6 @@ func (w *Workspace) RefreshWorkspace() {
 					return
 				}
 				w.aiStatus.Set(st)
-				w.folderPreviews.Set(previews)
 				if aiErr != nil {
 					w.loading.Set(false)
 					w.Toast(ui.ToastError, aiErr.Error())
@@ -1366,6 +1419,7 @@ func (w *Workspace) RefreshWorkspace() {
 				if w.aiLastMatched != nil {
 					w.aiLastMatched.Set(len(grouped))
 				}
+				w.setCanvasPositions(scopeKey, canvasPos)
 				w.setItemsResult(grouped, len(grouped), totalSize)
 				w.loading.Set(false)
 			}
@@ -1383,7 +1437,7 @@ func (w *Workspace) RefreshWorkspace() {
 			if w.aiLastMatched != nil {
 				w.aiLastMatched.Set(-1)
 			}
-			w.folderPreviews.Set(previews)
+			w.setCanvasPositions(scopeKey, canvasPos)
 			w.setItemsResult(items, total, totalSize)
 			w.loading.Set(false)
 			if active != nil {
@@ -1448,9 +1502,238 @@ func (w *Workspace) clearLibraryState() {
 	w.thumbPathMu.Lock()
 	w.thumbPathCache = nil
 	w.thumbPathMu.Unlock()
+	w.canvasPosMu.Lock()
+	w.canvasPosScope = ""
+	w.canvasPos = nil
+	w.canvasPosMu.Unlock()
+	w.itemsCount.Store(0)
 	w.itemIndexMu.Lock()
 	w.itemIndexByID = nil
 	w.itemIndexMu.Unlock()
+}
+
+func canvasScopeKeyFor(nav, folderID string) string {
+	if nav == NavFolder && folderID != "" {
+		return "folder:" + folderID
+	}
+	if nav == "" {
+		return NavAll
+	}
+	return nav
+}
+
+func (w *Workspace) CanvasScopeKey() string {
+	if w == nil || w.nav == nil {
+		return NavAll
+	}
+	fid := ""
+	if w.folderID != nil {
+		fid = w.folderID.Get()
+	}
+	return canvasScopeKeyFor(w.nav.Get(), fid)
+}
+
+func (w *Workspace) LoadedCanvasScopeKey() string {
+	if w == nil {
+		return NavAll
+	}
+	if w.canvasPosScopeSig != nil {
+		if s := w.canvasPosScopeSig.Get(); s != "" {
+			return s
+		}
+	}
+	w.canvasPosMu.RLock()
+	s := w.canvasPosScope
+	w.canvasPosMu.RUnlock()
+	if s != "" {
+		return s
+	}
+	return w.CanvasScopeKey()
+}
+
+func (w *Workspace) CanvasPositions() map[string]core.CanvasItemPosition {
+	if w == nil {
+		return nil
+	}
+	w.canvasPosMu.RLock()
+	defer w.canvasPosMu.RUnlock()
+	if len(w.canvasPos) == 0 {
+		return nil
+	}
+	out := make(map[string]core.CanvasItemPosition, len(w.canvasPos))
+	for k, v := range w.canvasPos {
+		out[k] = v
+	}
+	return out
+}
+
+func (w *Workspace) setCanvasPositions(scopeKey string, pos map[string]core.CanvasItemPosition) {
+	if w == nil {
+		return
+	}
+	var cp map[string]core.CanvasItemPosition
+	if len(pos) > 0 {
+		cp = make(map[string]core.CanvasItemPosition, len(pos))
+		for k, v := range pos {
+			cp[k] = v
+		}
+	}
+	w.canvasPosMu.Lock()
+	w.canvasPosScope = scopeKey
+	w.canvasPos = cp
+	w.canvasPosMu.Unlock()
+	if w.canvasPosScopeSig != nil {
+		w.canvasPosScopeSig.Set(scopeKey)
+	}
+}
+
+func (w *Workspace) ClearCanvasPositions() {
+	if w == nil || w.svc == nil || w.remoteClient != nil {
+		return
+	}
+	scopeKey := w.LoadedCanvasScopeKey()
+	w.canvasPosMu.Lock()
+	w.canvasPosScope = scopeKey
+	w.canvasPos = nil
+	w.canvasPosMu.Unlock()
+	if w.syncLoad {
+		_ = w.svc.ClearCanvasPositions(scopeKey)
+		return
+	}
+	go func() {
+		_ = w.svc.ClearCanvasPositions(scopeKey)
+	}()
+}
+
+func (w *Workspace) RecordCanvasMonitor(snap gallery.CanvasMonitorSnapshot) {
+	if w == nil || w.monitor == nil {
+		return
+	}
+	w.monitor.RecordCanvasSnapshot(w, snap)
+}
+
+func (w *Workspace) monitorWorkspaceCounts() (items, thumbCache, canvasPos int, nav, scope, mode string) {
+	if w == nil {
+		return 0, 0, 0, "", "", ""
+	}
+	items = int(w.itemsCount.Load())
+	w.thumbPathMu.RLock()
+	thumbCache = len(w.thumbPathCache)
+	w.thumbPathMu.RUnlock()
+
+	w.canvasPosMu.RLock()
+	canvasPos = len(w.canvasPos)
+	scope = w.canvasPosScope
+	w.canvasPosMu.RUnlock()
+	return items, thumbCache, canvasPos, nav, scope, mode
+}
+
+func (w *Workspace) TriggerFreeformSearch() {
+	if w == nil || w.freeformSearchTrigger == nil {
+		return
+	}
+	w.freeformSearchTrigger.Set(w.freeformSearchTrigger.Get() + 1)
+}
+
+func (w *Workspace) SearchCanvasItems(query string, limit int) []gallery.FreeformSearchHit {
+	if w == nil || w.items == nil {
+		return nil
+	}
+	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	if len(tokens) == 0 {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 24
+	}
+	items := w.items.Get()
+	var prefixHits []core.Item
+	var otherHits []core.Item
+	for _, it := range items {
+		name := it.Name
+		if name == "" {
+			name = it.Filename
+		}
+		ext := strings.TrimPrefix(it.Extension, ".")
+		if ext == "" {
+			ext = strings.TrimPrefix(filepath.Ext(it.Filename), ".")
+		}
+		lName := strings.ToLower(name)
+		lFile := strings.ToLower(it.Filename)
+		lExt := strings.ToLower(ext)
+		lID := strings.ToLower(it.ID)
+		matched := true
+		for _, tok := range tokens {
+			if !strings.Contains(lName, tok) && !strings.Contains(lFile, tok) && !strings.Contains(lExt, tok) && !strings.Contains(lID, tok) {
+				matched = false
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		if strings.HasPrefix(lName, tokens[0]) || strings.HasPrefix(lFile, tokens[0]) {
+			prefixHits = append(prefixHits, it)
+			if len(prefixHits) >= limit {
+				break
+			}
+		} else if len(otherHits) < limit {
+			otherHits = append(otherHits, it)
+		}
+	}
+	combined := make([]core.Item, 0, min(limit, len(prefixHits)+len(otherHits)))
+	combined = append(combined, prefixHits...)
+	if rem := limit - len(combined); rem > 0 && len(otherHits) > 0 {
+		if len(otherHits) > rem {
+			otherHits = otherHits[:rem]
+		}
+		combined = append(combined, otherHits...)
+	}
+	out := make([]gallery.FreeformSearchHit, 0, len(combined))
+	for _, it := range combined {
+		name := it.Name
+		if name == "" {
+			name = it.Filename
+		}
+		ext := strings.TrimPrefix(it.Extension, ".")
+		if ext == "" {
+			ext = strings.TrimPrefix(filepath.Ext(it.Filename), ".")
+		}
+		out = append(out, gallery.FreeformSearchHit{
+			ID:        it.ID,
+			Name:      name,
+			Extension: ext,
+			Width:     it.Width,
+			Height:    it.Height,
+			ImagePath: w.ItemImagePathCached(it),
+		})
+	}
+	return out
+}
+
+func (w *Workspace) SaveCanvasMoves(moves map[string]core.CanvasItemPosition) {
+	if w == nil || len(moves) == 0 || w.svc == nil || w.remoteClient != nil {
+		return
+	}
+	scopeKey := w.LoadedCanvasScopeKey()
+	cloned := make(map[string]core.CanvasItemPosition, len(moves))
+	w.canvasPosMu.Lock()
+	if w.canvasPosScope != scopeKey || w.canvasPos == nil {
+		w.canvasPosScope = scopeKey
+		w.canvasPos = make(map[string]core.CanvasItemPosition, len(moves))
+	}
+	for k, v := range moves {
+		w.canvasPos[k] = v
+		cloned[k] = v
+	}
+	w.canvasPosMu.Unlock()
+	if w.syncLoad {
+		_ = w.svc.SaveCanvasPositions(scopeKey, cloned)
+		return
+	}
+	go func() {
+		_ = w.svc.SaveCanvasPositions(scopeKey, cloned)
+	}()
 }
 
 func (w *Workspace) setItemsResult(items []core.Item, total int, totalSize int64) {
@@ -1459,9 +1742,13 @@ func (w *Workspace) setItemsResult(items []core.Item, total int, totalSize int64
 	w.itemIndexMu.Lock()
 	w.itemIndexByID = nil
 	w.itemIndexMu.Unlock()
+	w.itemsCount.Store(int64(len(items)))
 	w.items.Set(items)
 	w.totalCount.Set(total)
 	w.totalSize.Set(totalSize)
+	if w.layoutRev != nil {
+		w.layoutRev.Set(w.layoutRev.Get() + 1)
+	}
 	if w.pageTick != nil {
 		w.pageTick.Set(w.pageTick.Get() + 1)
 	}
@@ -2680,28 +2967,36 @@ func (w *Workspace) ItemImagePathCached(item core.Item) string {
 	if w != nil && w.remoteClient != nil && item.ID != "" {
 		return w.remoteClient.ThumbURL(item.ID)
 	}
-	if item.HasThumbnail && item.ItemPath != "" {
-		if w != nil {
-			w.thumbPathMu.RLock()
-			if cached, ok := w.thumbPathCache[item.ItemPath]; ok {
+	if item.HasThumbnail {
+		itemDir := item.ItemPath
+		if itemDir == "" && item.ID != "" && w != nil && w.library != nil {
+			if lib := w.library.Get(); lib != nil && lib.Path != "" {
+				itemDir = filepath.Join(lib.Path, "items", item.ID)
+			}
+		}
+		if itemDir != "" {
+			if w != nil {
+				w.thumbPathMu.RLock()
+				if cached, ok := w.thumbPathCache[itemDir]; ok {
+					w.thumbPathMu.RUnlock()
+					return cached
+				}
 				w.thumbPathMu.RUnlock()
-				return cached
 			}
-			w.thumbPathMu.RUnlock()
+			resolved := core.ResolveThumbnailPath(itemDir)
+			if w != nil && resolved != "" {
+				w.thumbPathMu.Lock()
+				if w.thumbPathCache == nil {
+					w.thumbPathCache = make(map[string]string, 256)
+				}
+				if len(w.thumbPathCache) > 131072 {
+					clear(w.thumbPathCache)
+				}
+				w.thumbPathCache[itemDir] = resolved
+				w.thumbPathMu.Unlock()
+			}
+			return resolved
 		}
-		resolved := core.ResolveThumbnailPath(item.ItemPath)
-		if w != nil && resolved != "" {
-			w.thumbPathMu.Lock()
-			if w.thumbPathCache == nil {
-				w.thumbPathCache = make(map[string]string, 256)
-			}
-			if len(w.thumbPathCache) > 32768 {
-				clear(w.thumbPathCache)
-			}
-			w.thumbPathCache[item.ItemPath] = resolved
-			w.thumbPathMu.Unlock()
-		}
-		return resolved
 	}
 	if MediaKind(item) == "image" && item.FilePath != "" {
 		return item.FilePath

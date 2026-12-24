@@ -157,6 +157,7 @@
     "layoutGrid": "Grid",
     "layoutJustified": "Justified",
     "layoutList": "List",
+    "layoutFreeform": "Canvas",
     "layoutWaterfall": "Waterfall",
     "thumbnail": "Thumbnails",
     "thumbnailSpeed": "Speed",
@@ -1512,5 +1513,18 @@
     "openApp": "Open Bowerbird",
     "openSettings": "Drop Zone Settings...",
     "hide": "Hide Drop Zone"
+  },
+  "canvas": {
+    "arrange": "Arrange",
+    "arrangeSelected": "Arrange ({{count}})",
+    "arrangeRows": "Balanced rows",
+    "arrangeGrid": "Aligned grid",
+    "arrangeSpread": "Spacious board",
+    "arrangeCompact": "Compact pack",
+    "arrangeReset": "Reset to default",
+    "searchButton": "Jump to asset",
+    "searchPlaceholder": "Jump to an asset…",
+    "searchEmpty": "Type a name or extension to locate an asset",
+    "searchNoResults": "No matching assets on this canvas"
   }
 }

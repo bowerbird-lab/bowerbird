@@ -5,6 +5,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	"bowerbird/pkg/gallery"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
@@ -323,6 +324,10 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 	}
 
 	on(settings.Accelerator(core.ShortcutSearch), func() {
+		if ws.prefs != nil && ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
+			ws.TriggerFreeformSearch()
+			return
+		}
 		if ws.searchRef != nil {
 			ws.searchRef.Focus()
 		}

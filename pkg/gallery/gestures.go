@@ -1,0 +1,535 @@
+package gallery
+
+import (
+	"math"
+	"slices"
+
+	nsgocore "github.com/nsgo-dev/nsgo/core"
+)
+
+func handleCanvasWheel(spec *Spec, st *gpuCanvasState, activePagesID *nsgocore.Signal[string], ev nsgocore.WheelEvent) {
+	if activePagesID != nil && activePagesID.Get() != "" {
+		return
+	}
+	if st.scene.mode == ModeFreeform {
+		zoomGesture := ev.Modifiers.Platform || ev.Modifiers.Control || (!ev.Touchpad && !ev.Modifiers.Shift)
+		if zoomGesture {
+			factor := math.Exp(float64(ev.Delta.Y) * 0.0045)
+			st.cam.ZoomAroundScreen(factor, float64(ev.Position.X), float64(ev.Position.Y), false)
+			st.markDirty()
+			return
+		}
+		dx, dy := float64(ev.Delta.X), float64(ev.Delta.Y)
+		if ev.Modifiers.Shift && !ev.Touchpad && dx == 0 {
+			dx, dy = dy, 0
+		}
+		st.cam.PanByScreenDelta(dx, dy, false)
+		if ev.Phase == nsgocore.GestureEnded && (math.Abs(float64(ev.Velocity.X)) > 10 || math.Abs(float64(ev.Velocity.Y)) > 10) {
+			st.cam.StartFling(float64(ev.Velocity.X), float64(ev.Velocity.Y))
+		}
+		st.markDirty()
+		return
+	}
+
+	if (ev.Modifiers.Platform || ev.Modifiers.Control) && spec.RowHeight != nil && spec.SetRowHeight != nil {
+		cur := spec.RowHeight()
+		var next float64
+		if st.scene.mode == ModeGrid {
+			deltaCols := 1
+			if ev.Delta.Y > 0 {
+				deltaCols = -1
+			}
+			var changed bool
+			next, changed = stepRowHeightForGridCols(cur, deltaCols, spec.ZoomBounds)
+			if !changed {
+				return
+			}
+		} else {
+			factor := math.Exp(float64(ev.Delta.Y) * 0.0035)
+			next = ClampRowHeight(cur*factor, spec.ZoomBounds)
+			if math.Abs(next-cur) < 1 {
+				return
+			}
+		}
+		spec.SetRowHeight(next, true)
+		st.markDirty()
+		return
+	}
+
+	st.cam.PanByScreenDelta(0, float64(ev.Delta.Y), false)
+	if ev.Phase == nsgocore.GestureEnded && math.Abs(float64(ev.Velocity.Y)) > 20 {
+		st.cam.StartFling(0, float64(ev.Velocity.Y))
+	}
+	st.markDirty()
+}
+
+var (
+	canvasPinchBaseScale float64 = 1.0
+	canvasPinchActive    bool
+)
+
+func handleCanvasPinch(spec *Spec, st *gpuCanvasState, activePagesID *nsgocore.Signal[string], ev nsgocore.GestureEvent) {
+	if activePagesID != nil && activePagesID.Get() != "" {
+		return
+	}
+	switch ev.Phase {
+	case nsgocore.GestureBegan:
+		canvasPinchActive = true
+		canvasPinchBaseScale = 1.0
+	case nsgocore.GestureChanged:
+		if ev.Value <= 0 {
+			return
+		}
+		if !canvasPinchActive || canvasPinchBaseScale <= 0 {
+			canvasPinchActive = true
+			canvasPinchBaseScale = 1.0
+		}
+		rel := float64(ev.Value) / canvasPinchBaseScale
+		if st.scene.mode == ModeFreeform {
+			canvasPinchBaseScale = float64(ev.Value)
+			st.cam.ZoomAroundScreen(rel, float64(ev.Position.X), float64(ev.Position.Y), true)
+			st.markDirty()
+			return
+		}
+		if spec.RowHeight == nil || spec.SetRowHeight == nil {
+			return
+		}
+		const (
+			zoomInThreshold  = 1.24
+			zoomOutThreshold = 0.78
+		)
+		if rel >= zoomInThreshold || rel <= zoomOutThreshold {
+			cur := spec.RowHeight()
+			var next float64
+			var changed bool
+			if st.scene.mode == ModeGrid {
+				deltaCols := 1
+				if rel >= zoomInThreshold {
+					deltaCols = -1
+				}
+				next, changed = stepRowHeightForGridCols(cur, deltaCols, spec.ZoomBounds)
+			} else {
+				next = ClampRowHeight(cur*rel, spec.ZoomBounds)
+				changed = math.Abs(next-cur) >= 1
+			}
+			if changed {
+				canvasPinchBaseScale = float64(ev.Value)
+				spec.SetRowHeight(next, false)
+				st.markDirty()
+			}
+		}
+	case nsgocore.GestureEnded, nsgocore.GestureCancelled:
+		canvasPinchActive = false
+		canvasPinchBaseScale = 1.0
+		if spec.FlushRowHeight != nil {
+			spec.FlushRowHeight()
+		}
+	}
+}
+
+func renderGestureLayer(
+	cx *nsgocore.Scope,
+	spec *Spec,
+	st *gpuCanvasState,
+	activePagesID *nsgocore.Signal[string],
+	closePagesOverlay func(),
+	focusGallery func(),
+	modeMemo *nsgocore.Memo[string],
+) nsgocore.Node {
+	var (
+		panKind         int
+		lastPanTX       float64
+		lastPanTY       float64
+		lastMouseX      float64
+		lastMouseY      float64
+		marqueeActive   bool
+		marqueeStartWX  float64
+		marqueeStartWY  float64
+		marqueeStartSX  float64
+		marqueeStartSY  float64
+		marqueeAdditive bool
+		marqueeBase     []string
+		freeformDrag    bool
+		dragStartWX     float64
+		dragStartWY     float64
+		pointerDragItem bool
+		middlePanActive bool
+	)
+
+	const (
+		panNone     = 0
+		panCanvas   = 1
+		panFreeform = 2
+		panExternal = 3
+	)
+
+	motionOn := func() bool {
+		return spec.EnableTransitions == nil || spec.EnableTransitions()
+	}
+
+	updateMarqueeSelection := func(curSX, curSY float64) {
+		sx0, sy0 := marqueeStartSX, marqueeStartSY
+		bx := math.Min(sx0, curSX)
+		by := math.Min(sy0, curSY)
+		bw := math.Abs(curSX - sx0)
+		bh := math.Abs(curSY - sy0)
+		st.marquee = marqueeOverlayState{
+			active: true,
+			x:      bx,
+			y:      by,
+			w:      bw,
+			h:      bh,
+		}
+		st.markDirty()
+
+		if spec.SetSelection == nil {
+			return
+		}
+		curWX, curWY := st.cam.ScreenToWorld(curSX, curSY)
+		minWX := float32(math.Min(marqueeStartWX, curWX))
+		minWY := float32(math.Min(marqueeStartWY, curWY))
+		maxWX := float32(math.Max(marqueeStartWX, curWX))
+		maxWY := float32(math.Max(marqueeStartWY, curWY))
+		hits := st.scene.spatial.QueryRect(minWX, minWY, maxWX, maxWY, nil)
+		next := make([]string, 0, len(marqueeBase)+len(hits))
+		seen := make(map[string]bool, len(marqueeBase)+len(hits))
+		if marqueeAdditive {
+			for _, id := range marqueeBase {
+				if id != "" && !seen[id] {
+					seen[id] = true
+					next = append(next, id)
+				}
+			}
+		}
+		for _, idx := range hits {
+			if idx >= 0 && idx < len(st.scene.nodes) {
+				id := st.scene.nodes[idx].id
+				if id != "" && !seen[id] {
+					seen[id] = true
+					next = append(next, id)
+				}
+			}
+		}
+		spec.SetSelection(next)
+		st.scene.SyncSelection(next)
+	}
+
+	canDropTarget := func(targetID string) bool {
+		if targetID == "" {
+			return false
+		}
+		if spec.CanDropOnItem != nil && !spec.CanDropOnItem() {
+			return false
+		}
+		if spec.CanDropTarget != nil && !spec.CanDropTarget(targetID) {
+			return false
+		}
+		return true
+	}
+
+	return nsgocore.View{
+		TestID: "gallery-gpu-input",
+		Style: nsgocore.Style{
+			Position:   nsgocore.Absolute,
+			Top:        nsgocore.Pt(0),
+			Left:       nsgocore.Pt(0),
+			Right:      nsgocore.Pt(0),
+			Bottom:     nsgocore.Pt(0),
+			Background: nsgocore.Transparent,
+			ZIndex:     1,
+		},
+		OnPress: func(ev nsgocore.PressEvent) {
+			if pointerDragItem || freeformDrag || middlePanActive || panKind != panNone {
+				return
+			}
+			if focusGallery != nil {
+				focusGallery()
+			}
+			if activePagesID != nil && activePagesID.Get() != "" {
+				return
+			}
+			hit := st.scene.HitTestScreen(float64(ev.Position.X), float64(ev.Position.Y), st.cam)
+			if hit != nil {
+				isRange := ev.Modifiers.Shift
+				additive := ev.Modifiers.Control || ev.Modifiers.Platform
+				if spec.SelectItem != nil {
+					spec.SelectItem(hit.id, additive, isRange)
+				}
+				if spec.OnActivate != nil && (ev.Clicks >= 2 || (spec.SingleClickActivate && !additive && !isRange)) {
+					spec.OnActivate(hit.id)
+				}
+				st.markDirty()
+				return
+			}
+			if closePagesOverlay != nil {
+				closePagesOverlay()
+			}
+			if spec.ClearSelect != nil {
+				spec.ClearSelect()
+			}
+			if modeMemo.Get() == ModeFreeform && ev.Clicks >= 2 {
+				if minX, minY, maxX, maxY, ok := st.scene.WorldBounds(); ok {
+					st.cam.FitWorldBounds(minX, minY, maxX, maxY, 60, true)
+				}
+			}
+			st.markDirty()
+		},
+		OnLongPress: func(ev nsgocore.PressEvent) {
+			if activePagesID != nil && activePagesID.Get() != "" {
+				return
+			}
+			hit := st.scene.HitTestScreen(float64(ev.Position.X), float64(ev.Position.Y), st.cam)
+			if hit != nil {
+				if spec.IsSelected != nil && !spec.IsSelected(hit.id) && spec.SelectItem != nil {
+					spec.SelectItem(hit.id, false, false)
+				}
+				if spec.OnItemContextMenu != nil {
+					var it Item
+					if spec.ItemAt != nil {
+						it = spec.ItemAt(hit.index, hit.id)
+					} else {
+						it = Item{ID: hit.id, Name: hit.name}
+					}
+					spec.OnItemContextMenu(it, ev.PagePosition)
+				}
+				st.markDirty()
+				return
+			}
+			if spec.OnBackgroundContextMenu != nil {
+				spec.OnBackgroundContextMenu(ev.PagePosition)
+			}
+		},
+		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
+			if activePagesID != nil && activePagesID.Get() != "" {
+				return
+			}
+			hit := st.scene.HitTestScreen(float64(ev.Position.X), float64(ev.Position.Y), st.cam)
+			if hit != nil {
+				if spec.IsSelected != nil && !spec.IsSelected(hit.id) && spec.SelectItem != nil {
+					spec.SelectItem(hit.id, false, false)
+				}
+				if spec.OnItemContextMenu != nil {
+					var it Item
+					if spec.ItemAt != nil {
+						it = spec.ItemAt(hit.index, hit.id)
+					} else {
+						it = Item{ID: hit.id, Name: hit.name}
+					}
+					spec.OnItemContextMenu(it, ev.PagePosition)
+				}
+				st.markDirty()
+				return
+			}
+			if spec.OnBackgroundContextMenu != nil {
+				spec.OnBackgroundContextMenu(ev.PagePosition)
+			}
+		},
+		OnPan: func(ev nsgocore.PanEvent) {
+			if middlePanActive || (activePagesID != nil && activePagesID.Get() != "") {
+				return
+			}
+			mode := modeMemo.Get()
+			isTouch := ev.Pointer == nsgocore.PointerTouch || spec.SingleClickActivate
+			switch ev.Phase {
+			case nsgocore.GestureBegan:
+				lastPanTX = float64(ev.Translation.X)
+				lastPanTY = float64(ev.Translation.Y)
+				panKind = panNone
+				pointerDragItem = false
+				if isTouch {
+					if mode == ModeFreeform {
+						hit := st.scene.HitTestScreen(float64(ev.Position.X), float64(ev.Position.Y), st.cam)
+						if hit != nil && hit.selected {
+							ids := []string{hit.id}
+							if spec.SelectedIDs != nil {
+								if sel := spec.SelectedIDs(); len(sel) > 0 {
+									ids = sel
+								}
+							}
+							dragStartWX, dragStartWY = st.cam.ScreenToWorld(float64(ev.Position.X), float64(ev.Position.Y))
+							st.scene.BeginFreeformDrag(ids)
+							panKind = panFreeform
+							freeformDrag = true
+							st.markDirty()
+							return
+						}
+					}
+					panKind = panCanvas
+					st.cam.SetDragging(true)
+					return
+				}
+
+				hit := st.scene.HitTestScreen(float64(ev.Position.X), float64(ev.Position.Y), st.cam)
+				if hit != nil {
+					if mode == ModeFreeform {
+						if !hit.selected && spec.SelectItem != nil {
+							spec.SelectItem(hit.id, false, false)
+							st.scene.SyncSelection([]string{hit.id})
+						}
+						ids := []string{hit.id}
+						if spec.SelectedIDs != nil {
+							if sel := spec.SelectedIDs(); len(sel) > 0 {
+								ids = sel
+							}
+						}
+						dragStartWX, dragStartWY = st.cam.ScreenToWorld(float64(ev.Position.X), float64(ev.Position.Y))
+						st.scene.BeginFreeformDrag(ids)
+						panKind = panFreeform
+						freeformDrag = true
+						st.markDirty()
+					} else if spec.OnDragStart != nil {
+						panKind = panExternal
+						pointerDragItem = true
+						spec.OnDragStart(hit.id)
+					}
+				}
+			case nsgocore.GestureChanged:
+				dx := float64(ev.Translation.X) - lastPanTX
+				dy := float64(ev.Translation.Y) - lastPanTY
+				lastPanTX = float64(ev.Translation.X)
+				lastPanTY = float64(ev.Translation.Y)
+				if panKind == panCanvas {
+					if mode == ModeFreeform {
+						st.cam.PanByScreenDelta(dx, dy, true)
+					} else {
+						st.cam.PanByScreenDelta(0, dy, true)
+					}
+					st.markDirty()
+				} else if panKind == panFreeform && freeformDrag {
+					wx, wy := st.cam.ScreenToWorld(float64(ev.Position.X), float64(ev.Position.Y))
+					st.scene.MoveFreeformDrag(wx-dragStartWX, wy-dragStartWY)
+					st.markDirty()
+				}
+			case nsgocore.GestureEnded, nsgocore.GestureCancelled:
+				if panKind == panCanvas {
+					if mode == ModeFreeform {
+						st.cam.StartFling(float64(ev.Velocity.X), float64(ev.Velocity.Y))
+					} else {
+						st.cam.StartFling(0, float64(ev.Velocity.Y))
+					}
+					st.markDirty()
+				} else if panKind == panFreeform && freeformDrag {
+					moves := st.scene.EndFreeformDrag()
+					freeformDrag = false
+					if len(moves) > 0 && spec.OnFreeformMove != nil {
+						spec.OnFreeformMove(moves)
+					}
+					st.markDirty()
+				}
+				panKind = panNone
+				pointerDragItem = false
+			}
+		},
+		OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
+			if activePagesID != nil && activePagesID.Get() != "" {
+				return
+			}
+			px, py := float64(ev.Position.X), float64(ev.Position.Y)
+			lastMouseX, lastMouseY = px, py
+			if ev.Button == nsgocore.MouseButtonMiddle && modeMemo.Get() == ModeFreeform {
+				if focusGallery != nil {
+					focusGallery()
+				}
+				middlePanActive = true
+				panKind = panCanvas
+				st.cam.SetDragging(true)
+				return
+			}
+			if ev.Button != nsgocore.MouseButtonLeft {
+				return
+			}
+			if focusGallery != nil {
+				focusGallery()
+			}
+			hit := st.scene.HitTestScreen(px, py, st.cam)
+			if hit != nil {
+				return
+			}
+			marqueeActive = true
+			marqueeStartSX, marqueeStartSY = px, py
+			marqueeStartWX, marqueeStartWY = st.cam.ScreenToWorld(px, py)
+			additive := ev.Modifiers.Platform || ev.Modifiers.Control || ev.Modifiers.Shift
+			marqueeAdditive = additive
+			if additive && spec.SelectedIDs != nil {
+				marqueeBase = slices.Clone(spec.SelectedIDs())
+			} else {
+				marqueeBase = nil
+				if closePagesOverlay != nil {
+					closePagesOverlay()
+				}
+				if spec.ClearSelect != nil {
+					spec.ClearSelect()
+				}
+			}
+			updateMarqueeSelection(px, py)
+		},
+		OnMouseMove: func(ev nsgocore.MouseEvent) {
+			px, py := float64(ev.Position.X), float64(ev.Position.Y)
+			dx, dy := px-lastMouseX, py-lastMouseY
+			lastMouseX, lastMouseY = px, py
+			if middlePanActive {
+				if ev.PressedButton != 0 && ev.PressedButton != nsgocore.MouseButtonMiddle {
+					middlePanActive = false
+					panKind = panNone
+					st.cam.SetDragging(false)
+					return
+				}
+				st.cam.PanByScreenDelta(dx, dy, true)
+				st.markDirty()
+				return
+			}
+			if marqueeActive {
+				updateMarqueeSelection(px, py)
+				return
+			}
+			hit := st.scene.HitTestScreen(px, py, st.cam)
+			hid := ""
+			if hit != nil {
+				hid = hit.id
+			}
+			if st.scene.SetHovered(hid, motionOn()) {
+				st.markDirty()
+			}
+		},
+		OnMouseUp: func(ev nsgocore.MouseButtonEvent) {
+			if middlePanActive && (ev.Button == nsgocore.MouseButtonMiddle || ev.Button == 0) {
+				middlePanActive = false
+				panKind = panNone
+				st.cam.SetDragging(false)
+				return
+			}
+			if marqueeActive {
+				marqueeActive = false
+				st.marquee.active = false
+				marqueeBase = nil
+				st.markDirty()
+			}
+		},
+		OnFileDragEnter: func() {
+			hit := st.scene.HitTestScreen(lastMouseX, lastMouseY, st.cam)
+			if hit != nil && canDropTarget(hit.id) {
+				if st.scene.SetDropTarget(hit.id, motionOn()) {
+					st.markDirty()
+				}
+			}
+		},
+		OnFileDragLeave: func() {
+			if st.scene.SetDropTarget("", motionOn()) {
+				st.markDirty()
+			}
+		},
+		OnFileDrop: func(uris []string) {
+			target := st.scene.dropID
+			if target == "" {
+				if hit := st.scene.HitTestScreen(lastMouseX, lastMouseY, st.cam); hit != nil {
+					target = hit.id
+				}
+			}
+			st.scene.SetDropTarget("", motionOn())
+			st.markDirty()
+			if target != "" && canDropTarget(target) && spec.OnDropOnItem != nil {
+				spec.OnDropOnItem(target, uris)
+			}
+		},
+	}
+}

@@ -110,7 +110,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	})
 
 	ratiosMemo := nsgocore.NewMemoFunc(cx, func() []float32 {
-		if spec.DataRev != nil {
+		if spec.LayoutRev != nil {
+			_ = spec.LayoutRev()
+		} else if spec.DataRev != nil {
 			_ = spec.DataRev()
 		}
 		if spec.Count == nil {
@@ -130,6 +132,19 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		}
 		return out
 	}, slices.Equal)
+
+	modeMemo := nsgocore.NewMemo(cx, func() string {
+		return layoutPrefsMemo.Get().layoutMode
+	})
+
+	useGPUMemo := nsgocore.NewMemo(cx, func() bool {
+		return modeMemo.Get() != ModeList && !spec.SyncMode && cx.Env().SupportsGPU()
+	})
+
+	gpuState := newGPUCanvasState(cx)
+	cx.Cleanup(func() {
+		gpuState.atlas.Close()
+	})
 
 	planMemo := nsgocore.NewMemoFunc(cx, func() planState {
 		lp := layoutPrefsMemo.Get()
@@ -387,7 +402,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				crossZoomRatio = cur.lp.rowHeight / prevPlan.lp.rowHeight
 			}
 
-			if crossZoomRatio > 0 && transitionsEnabled && !spec.SyncMode {
+			if crossZoomRatio > 0 && transitionsEnabled && !spec.SyncMode && !useGPUMemo.Get() {
 				cancelCrossZoom()
 				if ghost := buildCrossZoomGhost(prevPlan, prevScrollY, scrollY, vpH, focusY, canvasHeaderHSig.Get(), crossZoomRatio, 1.0, spec.ImagePathAt); ghost != nil {
 					gen := crossZoomGen
@@ -465,6 +480,17 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	}, slices.Equal)
 
 	captureCoverOrigin = func(id string) pagesOverlayOrigin {
+		if useGPUMemo.Get() {
+			if sx, sy, sw, sh, ok := gpuState.scene.ScreenRectOf(id, gpuState.cam); ok {
+				return pagesOverlayOrigin{
+					valid: true,
+					x:     sx,
+					y:     headerH + sy,
+					w:     sw,
+					h:     sh,
+				}
+			}
+		}
 		for _, s := range visibleSlotsMemo.Get() {
 			if s.id == id {
 				return pagesOverlayOrigin{
@@ -479,8 +505,121 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		return pagesOverlayOrigin{}
 	}
 
+	var gpuHadFreeformInit bool
 	cx.Effect(func() {
-		if disposed {
+		if !useGPUMemo.Get() {
+			return
+		}
+		ps := planMemo.Get()
+		mode := modeMemo.Get()
+		chH := canvasHeaderHSig.Get()
+		var saved map[string]CanvasPoint
+		if spec.FreeformPositions != nil {
+			saved = spec.FreeformPositions()
+		}
+		scopeKey := ""
+		if spec.FreeformScope != nil {
+			scopeKey = spec.FreeformScope()
+		}
+		cx.Untrack(func() {
+			camMode := cameraModeVertical
+			if mode == ModeFreeform {
+				camMode = cameraModeFreeform
+			}
+			prevCamMode := gpuState.cam.mode
+			gpuState.cam.setMode(camMode)
+			if mode != ModeFreeform {
+				gpuState.cam.setContentHeight(chH + float64(ps.padY*2+ps.plan.TotalHeight))
+				gpuState.cam.ClampVerticalBounds()
+			}
+			animate := spec.EnableTransitions == nil || spec.EnableTransitions()
+			pad := max(gpuState.cam.vpH, 600.0)
+			vMinX, vMinY, vMaxX, vMaxY := gpuState.cam.VisibleWorldRect(pad)
+			switched := gpuState.scene.SyncLayout(sceneSyncParams{
+				mode:             mode,
+				plan:             ps,
+				itemCount:        ps.itemCount,
+				idAt:             spec.IDAt,
+				dimsAt:           spec.DimsAt,
+				freeformScope:    scopeKey,
+				savedFreeform:    saved,
+				animate:          animate,
+				canvasHeaderH:    chH,
+				hasVisibleBounds: true,
+				visMinX:          vMinX,
+				visMinY:          vMinY,
+				visMaxX:          vMaxX,
+				visMaxY:          vMaxY,
+			})
+			if switched {
+				gpuState.lastPrefetchPage = -1
+			}
+			gpuState.dataRev++
+			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage
+			if mode == ModeFreeform && (!gpuHadFreeformInit || prevCamMode != cameraModeFreeform || switched) {
+				gpuHadFreeformInit = true
+				if minX, minY, maxX, maxY, ok := gpuState.scene.WorldBounds(); ok {
+					gpuState.cam.FitWorldBounds(minX, minY, maxX, maxY, 80, false)
+				}
+			} else if switched && mode != ModeFreeform {
+				gpuState.cam.JumpTo(0, 0)
+			}
+			gpuState.visibleScratch = gpuState.scene.QueryVisibleSorted(gpuState.cam, gpuVisibleOverscan, gpuState.visibleScratch)
+			z := gpuState.cam.safeZoom()
+			cWX := gpuState.cam.x + gpuState.cam.vpW/(2*z)
+			cWY := gpuState.cam.y + gpuState.cam.vpH/(2*z)
+			gpuState.scene.SyncVisibleMetadata(gpuState.visibleScratch, gpuState.dataRev, gpuMaxHydrateBudget, cWX, cWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
+			gpuState.syncHUD(&spec)
+			if switched || prevCamMode != camMode {
+				gpuState.lastSwitchAt = time.Now()
+				gpuState.emitMonitor(&spec, "layout_switch")
+			}
+			gpuState.markDirty()
+		})
+	})
+
+	cx.Effect(func() {
+		if !useGPUMemo.Get() {
+			return
+		}
+		if spec.DataRev != nil {
+			_ = spec.DataRev()
+		}
+		if spec.VariantStyle != nil {
+			_ = spec.VariantStyle()
+		}
+		if spec.ShowNames != nil {
+			_ = spec.ShowNames()
+		}
+		cx.Untrack(func() {
+			gpuState.dataRev++
+			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage
+			gpuState.visibleScratch = gpuState.scene.QueryVisibleSorted(gpuState.cam, gpuVisibleOverscan, gpuState.visibleScratch)
+			z := gpuState.cam.safeZoom()
+			cWX := gpuState.cam.x + gpuState.cam.vpW/(2*z)
+			cWY := gpuState.cam.y + gpuState.cam.vpH/(2*z)
+			gpuState.scene.SyncVisibleMetadata(gpuState.visibleScratch, gpuState.dataRev, gpuMaxHydrateBudget, cWX, cWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
+			gpuState.syncHUD(&spec)
+			gpuState.markDirty()
+		})
+	})
+
+	cx.Effect(func() {
+		if !useGPUMemo.Get() || spec.SelectedIDs == nil {
+			return
+		}
+		ids := spec.SelectedIDs()
+		cx.Untrack(func() {
+			if gpuState.scene.SyncSelection(ids) {
+				gpuState.visibleScratch = gpuState.scene.QueryVisibleSorted(gpuState.cam, 120, gpuState.visibleScratch)
+				gpuState.syncHUD(&spec)
+				gpuState.markDirty()
+			}
+		})
+	})
+
+	cx.Effect(func() {
+		if disposed || useGPUMemo.Get() {
 			return
 		}
 		ps := planMemo.Get()
@@ -804,6 +943,35 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		Children: scrollChildren,
 	}
 
+	mainContentNode := nsgocore.Show{
+		When: useGPUMemo.Get,
+		Then: func(cx *nsgocore.Scope) nsgocore.Node {
+			return nsgocore.Show{
+				When: func() bool { return !hasItems() },
+				Then: func(cx *nsgocore.Scope) nsgocore.Node {
+					var inner nsgocore.Node
+					if spec.Empty != nil {
+						inner = spec.Empty(cx)
+					}
+					return nsgocore.View{
+						Style: nsgocore.Style{
+							FlexGrow:       1,
+							JustifyContent: nsgocore.JustifyCenter,
+							AlignItems:     nsgocore.AlignCenter,
+						},
+						Children: []nsgocore.Node{inner},
+					}
+				},
+				Else: func(cx *nsgocore.Scope) nsgocore.Node {
+					return renderGPUCanvas(cx, &spec, gpuState, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery, canvasHeaderHSig, planMemo, modeMemo)
+				},
+			}
+		},
+		Else: func(*nsgocore.Scope) nsgocore.Node {
+			return scrollNode
+		},
+	}
+
 	children := make([]nsgocore.Node, 0, 3)
 	if spec.Header != nil {
 		children = append(children, nsgocore.View{
@@ -818,7 +986,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		})
 	}
 	children = append(children,
-		scrollNode,
+		mainContentNode,
 		nsgocore.Show{
 			When: marqueeActive.Get,
 			Then: func(cx *nsgocore.Scope) nsgocore.Node {
@@ -875,7 +1043,22 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		Style:     ui.FillRest,
 		OnKeyDown: func(ev nsgocore.KeyEvent) bool {
 			coverID := activePagesID.Get()
-			if coverID == "" || (spec.CanDismissOverlay != nil && !spec.CanDismissOverlay()) {
+			if coverID == "" {
+				if useGPUMemo.Get() && modeMemo.Get() == ModeFreeform {
+					switch ev.Key {
+					case "0":
+						if ev.Modifiers.Platform || ev.Modifiers.Control {
+							if minX, minY, maxX, maxY, ok := gpuState.scene.WorldBounds(); ok {
+								gpuState.cam.FitWorldBounds(minX, minY, maxX, maxY, 80, true)
+								gpuState.markDirty()
+							}
+							return true
+						}
+					}
+				}
+				return false
+			}
+			if spec.CanDismissOverlay != nil && !spec.CanDismissOverlay() {
 				return false
 			}
 			switch ev.Key {
@@ -921,7 +1104,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				}
 				return
 			}
-			if spec.SyncMode || layoutPrefsMemo.Get().layoutMode == ModeGrid {
+			if spec.SyncMode || layoutPrefsMemo.Get().layoutMode == ModeGrid || useGPUMemo.Get() {
 				if widthTimer != nil {
 					widthTimer.Stop()
 					widthTimer = nil

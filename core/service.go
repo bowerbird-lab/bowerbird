@@ -337,6 +337,27 @@ func (s *Service) GetItem(id string) (*Item, error) {
 	return s.mgr.GetItem(id)
 }
 
+func (s *Service) GetCanvasPositions(scopeKey string) (map[string]CanvasItemPosition, error) {
+	if s.mgr == nil {
+		return map[string]CanvasItemPosition{}, nil
+	}
+	return s.mgr.GetCanvasPositions(scopeKey)
+}
+
+func (s *Service) SaveCanvasPositions(scopeKey string, moves map[string]CanvasItemPosition) error {
+	if s.mgr == nil {
+		return ErrCoreNotInitialized
+	}
+	return s.mgr.SaveCanvasPositions(scopeKey, moves)
+}
+
+func (s *Service) ClearCanvasPositions(scopeKey string) error {
+	if s.mgr == nil {
+		return ErrCoreNotInitialized
+	}
+	return s.mgr.ClearCanvasPositions(scopeKey)
+}
+
 func (s *Service) ShrinkDBMemory() {
 	if s == nil {
 		return

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"bowerbird/core"
+	"bowerbird/pkg/gallery"
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -87,4 +88,52 @@ func TestMainHeaderModes_MinimalGalleryAndPreview(t *testing.T) {
 	app.Find("id:header-back")
 	app.Find("id:header-layout-btn")
 	app.Find("id:header-search")
+}
+
+func TestFreeformModeHidesFilterBarAndSearchesCanvasItems(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "FreeformSearchLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	sampleDir := t.TempDir()
+	p1 := writeTestPNG(t, sampleDir, "alpha_sunset.png", 64, 64, color.RGBA{R: 200, G: 100, B: 80, A: 255})
+	p2 := writeTestPNG(t, sampleDir, "sunset_beach.png", 64, 64, color.RGBA{R: 80, G: 140, B: 220, A: 255})
+	p3 := writeTestPNG(t, sampleDir, "mountain.jpg", 64, 64, color.RGBA{R: 90, G: 180, B: 100, A: 255})
+	if _, err := svc.ImportFiles([]string{p1, p2, p3}); err != nil {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	ws.RefreshAll()
+	app.Settle()
+
+	app.Find("id:header-search")
+	app.Find("id:filter-manage-btn")
+
+	ws.SavePrefs(func(p *Prefs) { p.LayoutMode = gallery.ModeFreeform })
+	app.Settle()
+	if app.Exists("id:header-search") || app.Exists("id:filter-manage-btn") {
+		t.Fatal("expected top search and filter bar hidden in freeform mode")
+	}
+
+	hits := ws.SearchCanvasItems("sunset", 2)
+	if len(hits) != 2 {
+		t.Fatalf("expected 2 hits for sunset, got %d", len(hits))
+	}
+	if hits[0].Name != "sunset_beach" {
+		t.Fatalf("expected prefix match sunset_beach first, got %q", hits[0].Name)
+	}
+	limited := ws.SearchCanvasItems("sunset", 1)
+	if len(limited) != 1 {
+		t.Fatalf("expected limit 1 respected, got %d", len(limited))
+	}
+
+	ws.SavePrefs(func(p *Prefs) { p.LayoutMode = gallery.ModeJustified })
+	app.Settle()
+	app.Find("id:header-search")
+	app.Find("id:filter-manage-btn")
 }

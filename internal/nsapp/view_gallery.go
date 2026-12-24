@@ -120,6 +120,7 @@ func toGalleryItem(ws *Workspace, it core.Item) gallery.Item {
 		Extension:       ext,
 		MediaKind:       MediaKind(it),
 		ImagePath:       ws.ItemImagePathCached(it),
+		HasThumbnail:    it.HasThumbnail,
 		Rating:          it.Rating,
 		VariantCount:    len(it.Variants),
 		VariantOf:       it.VariantOf,
@@ -159,6 +160,12 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		ConsumeZoomAnimate: ws.ConsumeZoomAnimate,
 		FlushRowHeight:     ws.FlushRowHeightPrefs,
 
+		LayoutRev: func() int {
+			if ws.layoutRev != nil {
+				return ws.layoutRev.Get()
+			}
+			return 0
+		},
 		DataRev: func() int {
 			n := len(ws.items.Get())
 			var tick int
@@ -196,6 +203,54 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			return ""
 		},
 		OnPrefetchRange: ws.PrefetchPage,
+		FreeformScope:   ws.LoadedCanvasScopeKey,
+		FreeformPositions: func() map[string]gallery.CanvasPoint {
+			saved := ws.CanvasPositions()
+			if len(saved) == 0 {
+				return nil
+			}
+			out := make(map[string]gallery.CanvasPoint, len(saved))
+			for id, pos := range saved {
+				out[id] = gallery.CanvasPoint{X: pos.X, Y: pos.Y, ZOrder: pos.ZOrder}
+			}
+			return out
+		},
+		OnFreeformMove: func(moves map[string]gallery.CanvasPoint) {
+			if len(moves) == 0 {
+				return
+			}
+			out := make(map[string]core.CanvasItemPosition, len(moves))
+			for id, pt := range moves {
+				out[id] = core.CanvasItemPosition{X: pt.X, Y: pt.Y, ZOrder: pt.ZOrder}
+			}
+			ws.SaveCanvasMoves(out)
+		},
+		OnFreeformReset: ws.ClearCanvasPositions,
+		OnCanvasMonitor: ws.RecordCanvasMonitor,
+		FreeformHUDLabel: func(key string, selectedCount int) string {
+			if host != nil && host.langVer != nil {
+				_ = host.langVer.Get()
+			}
+			tr := host.Translator()
+			switch key {
+			case "arrange":
+				if selectedCount >= 2 {
+					return tr.Tf("canvas.arrangeSelected", map[string]any{"count": selectedCount})
+				}
+				return tr.T("canvas.arrange")
+			case "arrangeRows", "arrangeGrid", "arrangeSpread", "arrangeCompact", "arrangeReset", "searchButton", "searchPlaceholder", "searchEmpty", "searchNoResults":
+				return tr.T("canvas." + key)
+			default:
+				return key
+			}
+		},
+		SearchFreeformItems: ws.SearchCanvasItems,
+		FreeformSearchTrigger: func() int {
+			if ws.freeformSearchTrigger != nil {
+				return ws.freeformSearchTrigger.Get()
+			}
+			return 0
+		},
 
 		SelectedIDs:  func() []string { return ws.selectedIDs.Get() },
 		IsSelected:   ws.IsSelected,
@@ -1070,6 +1125,12 @@ func viewContextMenu(ws *Workspace, tr *i18n.Bundle) []desktop.MenuItem {
 					Radio:    true,
 					Checked:  layoutMode == "list",
 					OnSelect: func() { ws.SavePrefs(func(pf *Prefs) { pf.LayoutMode = "list" }) },
+				},
+				{
+					Label:    tr.T("contextMenu.layoutFreeform"),
+					Radio:    true,
+					Checked:  layoutMode == "freeform",
+					OnSelect: func() { ws.SavePrefs(func(pf *Prefs) { pf.LayoutMode = "freeform" }) },
 				},
 			},
 		},

@@ -1115,6 +1115,16 @@ func (m *LibraryManager) initSchema(db *sql.DB) error {
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL DEFAULT ''
 	)`)
+	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS canvas_positions (
+		scope_key TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		x REAL NOT NULL,
+		y REAL NOT NULL,
+		z_order INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (scope_key, item_id)
+	)`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_canvas_positions_scope ON canvas_positions(scope_key)`)
 	return nil
 }
 
@@ -3292,6 +3302,7 @@ func (m *LibraryManager) DeleteItem(id string) error {
 	_ = os.RemoveAll(itemDir)
 
 	_, _ = db.Exec("DELETE FROM item_folders WHERE item_id = ?", id)
+	_, _ = db.Exec("DELETE FROM canvas_positions WHERE item_id = ?", id)
 	_, err := db.Exec("DELETE FROM items WHERE id = ?", id)
 	m.deleteItemEmbeddingsIfPresent(id)
 	m.removeCachedItem(id)
@@ -3880,6 +3891,7 @@ func (m *LibraryManager) DeleteFolder(id string) error {
 	for _, fID := range folderIDs {
 		deletedSet[fID] = true
 		_, _ = db.Exec("DELETE FROM item_folders WHERE folder_id = ?", fID)
+		_, _ = db.Exec("DELETE FROM canvas_positions WHERE scope_key = ?", "folder:"+fID)
 		_, _ = db.Exec("DELETE FROM folders WHERE id = ?", fID)
 	}
 	m.cacheMu.Lock()

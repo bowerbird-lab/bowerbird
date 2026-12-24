@@ -1,0 +1,944 @@
+package gallery
+
+import (
+	"math"
+	"sort"
+
+	"github.com/owocc/bowerbird/shared/uikit"
+)
+
+const (
+	cardGeomStiffness = 280.0
+	cardGeomDamping   = 28.0
+	cardMicroStiff    = 340.0
+	cardMicroDamp     = 30.0
+
+	freeformBaseHeight = 220.0
+	freeformGap        = 56.0
+	freeformSpreadGap  = 96.0
+	freeformCompactGap = 18.0
+)
+
+type springVal struct {
+	pos    float64
+	vel    float64
+	target float64
+}
+
+func (s *springVal) snap(v float64) {
+	s.pos = v
+	s.vel = 0
+	s.target = v
+}
+
+func (s *springVal) step(dt, stiffness, damping, eps float64) bool {
+	if math.Abs(s.pos-s.target) <= eps && math.Abs(s.vel) <= eps*10 {
+		s.pos = s.target
+		s.vel = 0
+		return false
+	}
+	steps := 1
+	if dt > 1.0/60.0 {
+		steps = int(math.Ceil(dt * 60.0))
+		if steps > 4 {
+			steps = 4
+		}
+	}
+	h := dt / float64(steps)
+	for range steps {
+		force := -stiffness*(s.pos-s.target) - damping*s.vel
+		s.vel += force * h
+		s.pos += s.vel * h
+	}
+	if math.Abs(s.pos-s.target) <= eps && math.Abs(s.vel) <= eps*10 {
+		s.pos = s.target
+		s.vel = 0
+		return false
+	}
+	return true
+}
+
+type cardSceneNode struct {
+	id     string
+	index  int
+	zOrder int
+
+	x         springVal
+	y         springVal
+	w         springVal
+	h         springVal
+	alpha     springVal
+	dropScale springVal
+	hoverLift springVal
+	texAlpha  float64
+	settled   bool
+	inAnim    bool
+
+	fullH float64
+
+	imgPath      string
+	hasThumbnail bool
+	imgRatio     float32
+	metaRev      int
+	variantCount int
+	collagePaths [3]string
+	collageCount int
+	rating       int
+	name         string
+	ext          string
+	mediaKind    string
+
+	hovered  bool
+	selected bool
+	dropOver bool
+	dragging bool
+}
+
+func (n *cardSceneNode) hitRect() worldRect {
+	return worldRect{
+		x: float32(n.x.target),
+		y: float32(n.y.target),
+		w: float32(n.w.target),
+		h: float32(max(n.h.target, n.fullH)),
+	}
+}
+
+type dragItemStart struct {
+	node *cardSceneNode
+	x    float64
+	y    float64
+}
+
+type sceneSyncParams struct {
+	mode             string
+	plan             planState
+	itemCount        int
+	idAt             func(int) string
+	dimsAt           func(int) (int, int)
+	freeformScope    string
+	savedFreeform    map[string]CanvasPoint
+	animate          bool
+	canvasHeaderH    float64
+	hasVisibleBounds bool
+	visMinX          float64
+	visMinY          float64
+	visMaxX          float64
+	visMaxY          float64
+}
+
+type sceneEngine struct {
+	mode          string
+	freeformScope string
+	nodes         []*cardSceneNode
+	byID          map[string]*cardSceneNode
+	animating     []*cardSceneNode
+	exiting       []*cardSceneNode
+	spatial       spatialGrid
+	freeformPos   map[string]CanvasPoint
+	freeformNextZ int
+
+	hoveredID   string
+	selectedSet map[string]bool
+	dropID      string
+	dragStarts  []dragItemStart
+	dragging    bool
+
+	rectsScratch []worldRect
+}
+
+func newSceneEngine() *sceneEngine {
+	return &sceneEngine{
+		mode:        ModeJustified,
+		byID:        make(map[string]*cardSceneNode, 128),
+		spatial:     newSpatialGrid(),
+		freeformPos: make(map[string]CanvasPoint, 128),
+		selectedSet: make(map[string]bool, 32),
+	}
+}
+
+func freeformCardWidth(ratio float32) float64 {
+	w := math.Round(freeformBaseHeight * float64(ratio))
+	if w < 64 {
+		w = 64
+	}
+	return w
+}
+
+func computeFreeformLayout(ids []string, widths []float64, mode string, anchorX, anchorY float64, centerY bool) map[string]CanvasPoint {
+	n := len(ids)
+	if n == 0 {
+		return nil
+	}
+	out := make(map[string]CanvasPoint, n)
+	if mode == FreeformArrangeGrid {
+		cols := max(1, int(math.Ceil(math.Sqrt(float64(n)*1.25))))
+		var colW float64
+		for _, w := range widths {
+			if w > colW {
+				colW = w
+			}
+		}
+		gap := freeformGap
+		rowH := freeformBaseHeight
+		rows := (n + cols - 1) / cols
+		totalW := float64(cols)*colW + float64(cols-1)*gap
+		totalH := float64(rows)*rowH + float64(rows-1)*gap
+		startX := anchorX - totalW*0.5
+		startY := anchorY
+		if centerY {
+			startY = anchorY - totalH*0.5
+		}
+		for i, id := range ids {
+			r := i / cols
+			c := i % cols
+			x := startX + float64(c)*(colW+gap) + (colW-widths[i])*0.5
+			y := startY + float64(r)*(rowH+gap)
+			out[id] = CanvasPoint{X: math.Round(x), Y: math.Round(y)}
+		}
+		return out
+	}
+
+	var gap, wrapScale, minWrapW float64
+	switch mode {
+	case FreeformArrangeSpread:
+		gap = freeformSpreadGap
+		wrapScale = 440.0
+		minWrapW = 1600.0
+	case FreeformArrangeCompact:
+		gap = freeformCompactGap
+		wrapScale = 300.0
+		minWrapW = 1200.0
+	default:
+		gap = freeformGap
+		wrapScale = 380.0
+		minWrapW = 1360.0
+	}
+	wrapW := max(minWrapW, math.Sqrt(float64(n))*wrapScale)
+
+	type rowSpan struct {
+		start int
+		end   int
+		width float64
+	}
+	var rows []rowSpan
+	rowStart := 0
+	curW := 0.0
+	for i := range n {
+		w := widths[i]
+		if curW > 0 && curW+gap+w > wrapW {
+			rows = append(rows, rowSpan{start: rowStart, end: i, width: curW})
+			rowStart = i
+			curW = w
+		} else {
+			if curW > 0 {
+				curW += gap
+			}
+			curW += w
+		}
+	}
+	rows = append(rows, rowSpan{start: rowStart, end: n, width: curW})
+
+	totalH := float64(len(rows))*freeformBaseHeight + float64(len(rows)-1)*gap
+	startY := anchorY
+	if centerY {
+		startY = anchorY - totalH*0.5
+	}
+	for r, row := range rows {
+		x := anchorX - row.width*0.5
+		y := startY + float64(r)*(freeformBaseHeight+gap)
+		for i := row.start; i < row.end; i++ {
+			out[ids[i]] = CanvasPoint{X: math.Round(x), Y: math.Round(y)}
+			x += widths[i] + gap
+		}
+	}
+	return out
+}
+
+func (e *sceneEngine) ensureFreeformLayout(itemCount int, idAt func(int) string, dimsAt func(int) (int, int), saved map[string]CanvasPoint) {
+	if itemCount <= 0 || idAt == nil {
+		return
+	}
+	for id, pt := range saved {
+		e.freeformPos[id] = pt
+	}
+	var (
+		unsavedIDs    []string
+		unsavedWidths []float64
+		hasExisting   bool
+		exMinX        = math.MaxFloat64
+		exMaxX        = -math.MaxFloat64
+		exMaxY        = -math.MaxFloat64
+	)
+	for i := range itemCount {
+		id := idAt(i)
+		if id == "" {
+			continue
+		}
+		var w, h int
+		if dimsAt != nil {
+			w, h = dimsAt(i)
+		}
+		cardW := freeformCardWidth(uikit.ItemAspectRatio(w, h))
+		if pt, ok := e.freeformPos[id]; ok {
+			hasExisting = true
+			if pt.X < exMinX {
+				exMinX = pt.X
+			}
+			if pt.X+cardW > exMaxX {
+				exMaxX = pt.X + cardW
+			}
+			if pt.Y+freeformBaseHeight > exMaxY {
+				exMaxY = pt.Y + freeformBaseHeight
+			}
+			continue
+		}
+		unsavedIDs = append(unsavedIDs, id)
+		unsavedWidths = append(unsavedWidths, cardW)
+	}
+	if len(unsavedIDs) == 0 {
+		return
+	}
+	var placed map[string]CanvasPoint
+	if !hasExisting {
+		placed = computeFreeformLayout(unsavedIDs, unsavedWidths, FreeformArrangeRows, 0, 0, true)
+	} else {
+		anchorX := (exMinX + exMaxX) * 0.5
+		anchorY := exMaxY + freeformGap*2
+		placed = computeFreeformLayout(unsavedIDs, unsavedWidths, FreeformArrangeRows, anchorX, anchorY, false)
+	}
+	for id, pt := range placed {
+		e.freeformPos[id] = pt
+	}
+}
+
+func (e *sceneEngine) enqueueAnim(n *cardSceneNode) {
+	if n == nil {
+		return
+	}
+	n.settled = false
+	if !n.inAnim {
+		n.inAnim = true
+		e.animating = append(e.animating, n)
+	}
+}
+
+func rectsOverlapBounds(x, y, w, h, minX, minY, maxX, maxY float64) bool {
+	return !(x+w < minX || x > maxX || y+h < minY || y > maxY)
+}
+
+func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
+	e.mode = p.mode
+	scopeChanged := p.freeformScope != e.freeformScope
+	if scopeChanged {
+		clear(e.freeformPos)
+		e.freeformNextZ = 0
+		e.freeformScope = p.freeformScope
+	}
+	prevByID := e.byID
+	prevCount := len(prevByID)
+
+	nextNodes := make([]*cardSceneNode, 0, p.itemCount)
+	nextByID := make(map[string]*cardSceneNode, p.itemCount)
+	e.animating = e.animating[:0]
+	if cap(e.rectsScratch) < p.itemCount {
+		e.rectsScratch = make([]worldRect, p.itemCount)
+	}
+	rects := e.rectsScratch[:0]
+
+	overlap := 0
+	for i := range p.itemCount {
+		if p.idAt == nil {
+			break
+		}
+		id := p.idAt(i)
+		if id == "" {
+			continue
+		}
+		if _, ok := prevByID[id]; ok {
+			overlap++
+		}
+	}
+	minCount := min(prevCount, p.itemCount)
+	datasetSwitched = prevCount == 0 || (minCount > 0 && float64(overlap) < float64(minCount)*0.20) || (p.mode == ModeFreeform && scopeChanged)
+
+	if p.mode == ModeFreeform {
+		if datasetSwitched && !scopeChanged {
+			clear(e.freeformPos)
+			e.freeformNextZ = 0
+		}
+		e.ensureFreeformLayout(p.itemCount, p.idAt, p.dimsAt, p.savedFreeform)
+	}
+
+	seen := make(map[string]struct{}, p.itemCount)
+	for i := range p.itemCount {
+		if p.idAt == nil {
+			break
+		}
+		id := p.idAt(i)
+		if id == "" {
+			continue
+		}
+		seen[id] = struct{}{}
+
+		var tx, ty, tw, th, fullH float64
+		var ratio float32 = 1.0
+		if p.dimsAt != nil {
+			w, h := p.dimsAt(i)
+			ratio = uikit.ItemAspectRatio(w, h)
+		}
+		if p.mode == ModeFreeform {
+			pos := e.freeformPos[id]
+			tx = pos.X
+			ty = pos.Y
+			th = freeformBaseHeight
+			tw = freeformCardWidth(ratio)
+			fullH = th
+		} else if i < len(p.plan.plan.Slots) {
+			s := p.plan.plan.Slots[i]
+			tx = float64(p.plan.padX + s.X)
+			ty = p.canvasHeaderH + float64(p.plan.padY+s.Y)
+			tw = float64(s.W)
+			th = float64(s.H)
+			fullH = float64(s.FullH)
+		}
+
+		inVis := !p.hasVisibleBounds || rectsOverlapBounds(tx, ty, tw, max(th, fullH), p.visMinX, p.visMinY, p.visMaxX, p.visMaxY)
+
+		n, exists := prevByID[id]
+		if !exists {
+			n = &cardSceneNode{
+				id:        id,
+				index:     i,
+				zOrder:    i,
+				imgRatio:  ratio,
+				metaRev:   -1,
+				fullH:     fullH,
+				selected:  e.selectedSet[id],
+				hovered:   e.hoveredID == id,
+				dropOver:  e.dropID == id,
+				dropScale: springVal{pos: 1, target: 1},
+				hoverLift: springVal{pos: 0, target: 0},
+			}
+			n.x.snap(tx)
+			n.y.snap(ty)
+			n.w.snap(tw)
+			n.h.snap(th)
+			n.inAnim = false
+			if p.animate && prevCount > 0 && inVis {
+				n.alpha.pos = 0
+				n.alpha.vel = 0
+				n.alpha.target = 1
+				e.enqueueAnim(n)
+			} else {
+				n.alpha.snap(1)
+				n.settled = true
+			}
+			if p.mode == ModeFreeform {
+				if savedPos, ok := p.savedFreeform[id]; ok && savedPos.ZOrder > 0 {
+					n.zOrder = savedPos.ZOrder
+					if e.freeformNextZ <= savedPos.ZOrder {
+						e.freeformNextZ = savedPos.ZOrder + 1
+					}
+				} else if e.freeformNextZ <= i {
+					e.freeformNextZ = i + 1
+				}
+			}
+		} else {
+			oldInVis := !p.hasVisibleBounds || rectsOverlapBounds(n.x.pos, n.y.pos, n.w.pos, max(n.h.pos, n.fullH), p.visMinX, p.visMinY, p.visMaxX, p.visMaxY)
+			shouldAnim := p.animate && (inVis || oldInVis)
+			n.index = i
+			n.imgRatio = ratio
+			n.fullH = fullH
+			n.selected = e.selectedSet[id]
+			n.hovered = e.hoveredID == id
+			n.dropOver = e.dropID == id
+			n.inAnim = false
+			if p.mode != ModeFreeform {
+				n.zOrder = i
+			} else if savedPos, ok := p.savedFreeform[id]; ok && savedPos.ZOrder > 0 {
+				n.zOrder = savedPos.ZOrder
+				if e.freeformNextZ <= savedPos.ZOrder {
+					e.freeformNextZ = savedPos.ZOrder + 1
+				}
+			}
+			if !shouldAnim || datasetSwitched {
+				n.x.snap(tx)
+				n.y.snap(ty)
+				n.w.snap(tw)
+				n.h.snap(th)
+				if datasetSwitched && p.animate && prevCount > 0 && inVis {
+					n.alpha.pos = 0
+					n.alpha.vel = 0
+					n.alpha.target = 1
+					e.enqueueAnim(n)
+				} else {
+					n.alpha.snap(1)
+					n.settled = true
+				}
+			} else {
+				n.x.target = tx
+				n.y.target = ty
+				n.w.target = tw
+				n.h.target = th
+				n.alpha.target = 1
+				e.enqueueAnim(n)
+			}
+		}
+
+		nextNodes = append(nextNodes, n)
+		nextByID[id] = n
+		rects = append(rects, worldRect{
+			x: float32(tx),
+			y: float32(ty),
+			w: float32(tw),
+			h: float32(max(th, fullH)),
+		})
+	}
+
+	if !datasetSwitched && p.animate {
+		for id, old := range prevByID {
+			if _, ok := seen[id]; !ok {
+				inVis := !p.hasVisibleBounds || rectsOverlapBounds(old.x.pos, old.y.pos, old.w.pos, max(old.h.pos, old.fullH), p.visMinX, p.visMinY, p.visMaxX, p.visMaxY)
+				if inVis {
+					old.alpha.target = 0
+					old.settled = false
+					e.exiting = append(e.exiting, old)
+				}
+			}
+		}
+	} else {
+		e.exiting = nil
+	}
+
+	e.nodes = nextNodes
+	e.byID = nextByID
+	e.rectsScratch = rects
+	e.spatial.Rebuild(rects)
+	return datasetSwitched
+}
+
+func (e *sceneEngine) Step(dt float64) bool {
+	if dt <= 0 {
+		return false
+	}
+	if dt > 0.05 {
+		dt = 0.05
+	}
+	moving := false
+	wIdx := 0
+	for _, n := range e.animating {
+		a := n.x.step(dt, cardGeomStiffness, cardGeomDamping, 0.25)
+		b := n.y.step(dt, cardGeomStiffness, cardGeomDamping, 0.25)
+		c := n.w.step(dt, cardGeomStiffness, cardGeomDamping, 0.25)
+		d := n.h.step(dt, cardGeomStiffness, cardGeomDamping, 0.25)
+		al := n.alpha.step(dt, cardMicroStiff, cardMicroDamp, 0.01)
+		ds := n.dropScale.step(dt, cardMicroStiff, cardMicroDamp, 0.002)
+		hl := n.hoverLift.step(dt, cardMicroStiff, cardMicroDamp, 0.005)
+		if a || b || c || d || al || ds || hl {
+			e.animating[wIdx] = n
+			wIdx++
+			moving = true
+		} else {
+			n.settled = true
+			n.inAnim = false
+		}
+	}
+	e.animating = e.animating[:wIdx]
+	if len(e.exiting) > 0 {
+		w := 0
+		for _, n := range e.exiting {
+			al := n.alpha.step(dt, cardMicroStiff, cardMicroDamp, 0.01)
+			if al && n.alpha.pos > 0.01 {
+				e.exiting[w] = n
+				w++
+				moving = true
+			}
+		}
+		e.exiting = e.exiting[:w]
+	}
+	return moving
+}
+
+func (e *sceneEngine) SetHovered(id string, animate bool) bool {
+	if e.hoveredID == id {
+		return false
+	}
+	if prev, ok := e.byID[e.hoveredID]; ok {
+		prev.hovered = false
+		if animate {
+			prev.hoverLift.target = 0
+			e.enqueueAnim(prev)
+		} else {
+			prev.hoverLift.snap(0)
+		}
+	}
+	e.hoveredID = id
+	if cur, ok := e.byID[id]; ok {
+		cur.hovered = true
+		if animate {
+			cur.hoverLift.target = 1
+			e.enqueueAnim(cur)
+		} else {
+			cur.hoverLift.snap(1)
+		}
+	}
+	return true
+}
+
+func (e *sceneEngine) SetDropTarget(id string, animate bool) bool {
+	if e.dropID == id {
+		return false
+	}
+	if prev, ok := e.byID[e.dropID]; ok {
+		prev.dropOver = false
+		if animate {
+			prev.dropScale.target = 1
+			e.enqueueAnim(prev)
+		} else {
+			prev.dropScale.snap(1)
+		}
+	}
+	e.dropID = id
+	if cur, ok := e.byID[id]; ok {
+		cur.dropOver = true
+		if animate {
+			cur.dropScale.target = 0.88
+			e.enqueueAnim(cur)
+		} else {
+			cur.dropScale.snap(0.88)
+		}
+	}
+	return true
+}
+
+func (e *sceneEngine) SyncSelection(ids []string) bool {
+	changed := len(ids) != len(e.selectedSet)
+	if !changed {
+		for _, id := range ids {
+			if !e.selectedSet[id] {
+				changed = true
+				break
+			}
+		}
+	}
+	if !changed {
+		return false
+	}
+	for id := range e.selectedSet {
+		if n, ok := e.byID[id]; ok {
+			n.selected = false
+		}
+	}
+	clear(e.selectedSet)
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		e.selectedSet[id] = true
+		if n, ok := e.byID[id]; ok {
+			n.selected = true
+		}
+	}
+	return true
+}
+
+func (e *sceneEngine) selectClosestIndices(indices []int, limit int, centerWX, centerWY float64) []int {
+	if limit <= 0 || len(indices) <= limit {
+		return indices
+	}
+	type scored struct {
+		idx  int
+		dist float64
+	}
+	list := make([]scored, 0, len(indices))
+	for _, idx := range indices {
+		if idx < 0 || idx >= len(e.nodes) {
+			continue
+		}
+		n := e.nodes[idx]
+		dx := (n.x.pos + n.w.pos*0.5) - centerWX
+		dy := (n.y.pos + n.h.pos*0.5) - centerWY
+		list = append(list, scored{idx: idx, dist: dx*dx + dy*dy})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].dist < list[j].dist
+	})
+	if len(list) > limit {
+		list = list[:limit]
+	}
+	out := make([]int, len(list))
+	for i, s := range list {
+		out[i] = s.idx
+	}
+	return out
+}
+
+func (e *sceneEngine) SyncVisibleMetadata(indices []int, dataRev int, maxHydrate int, centerWX, centerWY float64, imagePathAt func(int) string, itemAt func(int, string) Item, collage bool, pagesAt func(string) []Item) {
+	if imagePathAt != nil {
+		for _, idx := range indices {
+			if idx < 0 || idx >= len(e.nodes) {
+				continue
+			}
+			n := e.nodes[idx]
+			if n.imgPath == "" {
+				n.imgPath = imagePathAt(n.index)
+			}
+		}
+	}
+	if itemAt == nil {
+		return
+	}
+	targets := indices
+	if maxHydrate > 0 && len(indices) > maxHydrate {
+		targets = e.selectClosestIndices(indices, maxHydrate, centerWX, centerWY)
+	}
+	for _, idx := range targets {
+		if idx < 0 || idx >= len(e.nodes) {
+			continue
+		}
+		n := e.nodes[idx]
+		if n.metaRev == dataRev {
+			continue
+		}
+		n.metaRev = dataRev
+		it := itemAt(n.index, n.id)
+		n.imgPath = it.ImagePath
+		n.hasThumbnail = it.HasThumbnail
+		n.variantCount = it.VariantCount
+		n.rating = it.Rating
+		n.name = it.Name
+		n.ext = it.Extension
+		n.mediaKind = it.MediaKind
+		if collage && n.variantCount > 0 && pagesAt != nil {
+			pages := collagePreviewItems(pagesAt(n.id))
+			n.collageCount = len(pages)
+			for i := range 3 {
+				if i < len(pages) {
+					n.collagePaths[i] = pages[i].ImagePath
+				} else {
+					n.collagePaths[i] = ""
+				}
+			}
+		} else {
+			n.collageCount = 0
+		}
+	}
+}
+
+func (e *sceneEngine) BeginFreeformDrag(ids []string) {
+	e.dragStarts = e.dragStarts[:0]
+	for _, id := range ids {
+		n, ok := e.byID[id]
+		if !ok {
+			continue
+		}
+		e.freeformNextZ++
+		n.zOrder = e.freeformNextZ
+		n.dragging = true
+		e.dragStarts = append(e.dragStarts, dragItemStart{
+			node: n,
+			x:    n.x.pos,
+			y:    n.y.pos,
+		})
+	}
+	e.dragging = len(e.dragStarts) > 0
+}
+
+func (e *sceneEngine) MoveFreeformDrag(dxWorld, dyWorld float64) {
+	if !e.dragging {
+		return
+	}
+	for _, ds := range e.dragStarts {
+		nx := ds.x + dxWorld
+		ny := ds.y + dyWorld
+		ds.node.x.snap(nx)
+		ds.node.y.snap(ny)
+		e.freeformPos[ds.node.id] = CanvasPoint{X: nx, Y: ny}
+		e.spatial.Update(ds.node.index, worldRect{
+			x: float32(nx),
+			y: float32(ny),
+			w: float32(ds.node.w.pos),
+			h: float32(max(ds.node.h.pos, ds.node.fullH)),
+		})
+	}
+}
+
+func (e *sceneEngine) ArrangeFreeform(mode string, onlySelected bool, animate bool, hasVisibleBounds bool, visMinX, visMinY, visMaxX, visMaxY float64) (moves map[string]CanvasPoint, arrangedAll bool) {
+	if len(e.nodes) == 0 {
+		return nil, false
+	}
+	var targets []*cardSceneNode
+	if onlySelected && len(e.selectedSet) >= 2 {
+		targets = make([]*cardSceneNode, 0, len(e.selectedSet))
+		for _, n := range e.nodes {
+			if e.selectedSet[n.id] {
+				targets = append(targets, n)
+			}
+		}
+	}
+	if len(targets) < 2 {
+		targets = e.nodes
+		arrangedAll = true
+	}
+
+	var anchorX, anchorY float64
+	if !arrangedAll {
+		minX := math.MaxFloat64
+		minY := math.MaxFloat64
+		maxX := -math.MaxFloat64
+		maxY := -math.MaxFloat64
+		for _, n := range targets {
+			if n.x.target < minX {
+				minX = n.x.target
+			}
+			if n.y.target < minY {
+				minY = n.y.target
+			}
+			if n.x.target+n.w.target > maxX {
+				maxX = n.x.target + n.w.target
+			}
+			if n.y.target+max(n.h.target, n.fullH) > maxY {
+				maxY = n.y.target + max(n.h.target, n.fullH)
+			}
+		}
+		anchorX = (minX + maxX) * 0.5
+		anchorY = (minY + maxY) * 0.5
+	}
+
+	ids := make([]string, len(targets))
+	widths := make([]float64, len(targets))
+	for i, n := range targets {
+		ids[i] = n.id
+		w := n.w.target
+		if w <= 0 {
+			w = freeformCardWidth(n.imgRatio)
+		}
+		widths[i] = w
+	}
+
+	positions := computeFreeformLayout(ids, widths, mode, anchorX, anchorY, true)
+	moves = make(map[string]CanvasPoint, len(targets))
+	for i, n := range targets {
+		pt := positions[n.id]
+		if arrangedAll {
+			n.zOrder = i
+			pt.ZOrder = i
+		} else {
+			pt.ZOrder = n.zOrder
+		}
+		e.freeformPos[n.id] = pt
+		moves[n.id] = pt
+
+		inVis := !hasVisibleBounds || rectsOverlapBounds(pt.X, pt.Y, widths[i], max(n.h.target, n.fullH), visMinX, visMinY, visMaxX, visMaxY)
+		oldInVis := !hasVisibleBounds || rectsOverlapBounds(n.x.pos, n.y.pos, n.w.pos, max(n.h.pos, n.fullH), visMinX, visMinY, visMaxX, visMaxY)
+		if animate && (inVis || oldInVis) {
+			n.x.target = pt.X
+			n.y.target = pt.Y
+			e.enqueueAnim(n)
+		} else {
+			n.x.snap(pt.X)
+			n.y.snap(pt.Y)
+		}
+	}
+	if arrangedAll {
+		e.freeformNextZ = len(e.nodes)
+	}
+	if cap(e.rectsScratch) < len(e.nodes) {
+		e.rectsScratch = make([]worldRect, len(e.nodes))
+	}
+	rects := e.rectsScratch[:0]
+	for _, n := range e.nodes {
+		rects = append(rects, n.hitRect())
+	}
+	e.rectsScratch = rects
+	e.spatial.Rebuild(rects)
+	return moves, arrangedAll
+}
+
+func (e *sceneEngine) ResetFreeformLayout(animate bool, hasVisibleBounds bool, visMinX, visMinY, visMaxX, visMaxY float64) {
+	clear(e.freeformPos)
+	e.ArrangeFreeform(FreeformArrangeRows, false, animate, hasVisibleBounds, visMinX, visMinY, visMaxX, visMaxY)
+}
+
+func (e *sceneEngine) EndFreeformDrag() map[string]CanvasPoint {
+	if !e.dragging {
+		return nil
+	}
+	moves := make(map[string]CanvasPoint, len(e.dragStarts))
+	for _, ds := range e.dragStarts {
+		ds.node.dragging = false
+		moves[ds.node.id] = CanvasPoint{X: ds.node.x.pos, Y: ds.node.y.pos, ZOrder: ds.node.zOrder}
+	}
+	e.dragStarts = e.dragStarts[:0]
+	e.dragging = false
+	return moves
+}
+
+func (e *sceneEngine) WorldBounds() (minX, minY, maxX, maxY float64, ok bool) {
+	if len(e.nodes) == 0 {
+		return 0, 0, 0, 0, false
+	}
+	minX = math.MaxFloat64
+	minY = math.MaxFloat64
+	maxX = -math.MaxFloat64
+	maxY = -math.MaxFloat64
+	for _, n := range e.nodes {
+		if n.x.target < minX {
+			minX = n.x.target
+		}
+		if n.y.target < minY {
+			minY = n.y.target
+		}
+		if n.x.target+n.w.target > maxX {
+			maxX = n.x.target + n.w.target
+		}
+		if n.y.target+max(n.h.target, n.fullH) > maxY {
+			maxY = n.y.target + max(n.h.target, n.fullH)
+		}
+	}
+	return minX, minY, maxX, maxY, true
+}
+
+func (e *sceneEngine) ScreenRectOf(id string, cam *camera2D) (x, y, w, h float64, ok bool) {
+	n, exists := e.byID[id]
+	if !exists || cam == nil {
+		return 0, 0, 0, 0, false
+	}
+	sx, sy := cam.WorldToScreen(n.x.pos, n.y.pos)
+	z := cam.safeZoom()
+	return sx, sy, n.w.pos * z, n.h.pos * z, true
+}
+
+func (e *sceneEngine) HitTestScreen(sx, sy float64, cam *camera2D) *cardSceneNode {
+	if cam == nil {
+		return nil
+	}
+	wx, wy := cam.ScreenToWorld(sx, sy)
+	idx := e.spatial.HitTest(float32(wx), float32(wy), func(i int) int {
+		if i >= 0 && i < len(e.nodes) {
+			return e.nodes[i].zOrder
+		}
+		return i
+	})
+	if idx < 0 || idx >= len(e.nodes) {
+		return nil
+	}
+	return e.nodes[idx]
+}
+
+func (e *sceneEngine) QueryVisibleSorted(cam *camera2D, marginScreenPx float64, dst []int) []int {
+	if cam == nil || len(e.nodes) == 0 {
+		return dst[:0]
+	}
+	minX, minY, maxX, maxY := cam.VisibleWorldRect(marginScreenPx)
+	out := e.spatial.QueryRect(float32(minX), float32(minY), float32(maxX), float32(maxY), dst[:0])
+	sort.Slice(out, func(i, j int) bool {
+		ni := e.nodes[out[i]]
+		nj := e.nodes[out[j]]
+		if ni.zOrder != nj.zOrder {
+			return ni.zOrder < nj.zOrder
+		}
+		return ni.index < nj.index
+	})
+	return out
+}

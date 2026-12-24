@@ -6,6 +6,7 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	"bowerbird/pkg/applogic"
+	"bowerbird/pkg/gallery"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
@@ -92,14 +93,19 @@ func (mobileLayout) RenderGalleryHeaderActions(_ *nsgocore.Scope, _ *Host, ws *W
 		},
 		Children: []nsgocore.Node{
 			renderGalleryHeaderActions(ws, tr),
-			appui.IconButton(appui.IconButtonSpec{
-				TestID:   "mobile-filters-toggle",
-				Icon:     icons.SlidersHorizontal,
-				Label:    tr.T("filters.title"),
-				Variant:  ui.IconButtonGhost,
-				Selected: func() bool { return ws.IsMobileFiltersOpen() || applogic.HasActiveFilters(ws.filters.Get()) },
-				OnPress:  ws.ToggleMobileFilters,
-			}),
+			nsgocore.Show{
+				When: func() bool { return ws.prefs.Get().LayoutMode != gallery.ModeFreeform },
+				Then: func(*nsgocore.Scope) nsgocore.Node {
+					return appui.IconButton(appui.IconButtonSpec{
+						TestID:   "mobile-filters-toggle",
+						Icon:     icons.SlidersHorizontal,
+						Label:    tr.T("filters.title"),
+						Variant:  ui.IconButtonGhost,
+						Selected: func() bool { return ws.IsMobileFiltersOpen() || applogic.HasActiveFilters(ws.filters.Get()) },
+						OnPress:  ws.ToggleMobileFilters,
+					})
+				},
+			},
 		},
 	}
 }

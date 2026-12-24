@@ -10,6 +10,7 @@ import (
 	"bowerbird/internal/i18n"
 	"bowerbird/pkg/aisearch"
 	"bowerbird/pkg/applogic"
+	"bowerbird/pkg/gallery"
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
 	sharedtheme "github.com/owocc/bowerbird/shared/theme"
@@ -86,7 +87,9 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 	}, slices.Equal)
 
 	return nsgocore.Show{
-		When: func() bool { return ws.nav.Get() != NavTags && layoutFor(host).ShowFilterBar(ws) },
+		When: func() bool {
+			return ws.nav.Get() != NavTags && ws.prefs.Get().LayoutMode != gallery.ModeFreeform && layoutFor(host).ShowFilterBar(ws)
+		},
 		Then: func(cx *nsgocore.Scope) nsgocore.Node {
 			if host == nil || !host.IsMobile() {
 				return renderDesktopSearchFilterBar(cx, host, ws, manageOpen)

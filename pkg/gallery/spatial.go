@@ -1,0 +1,173 @@
+package gallery
+
+import "math"
+
+const spatialCellSize float32 = 512
+
+type worldRect struct {
+	x, y, w, h float32
+}
+
+type cellKey struct {
+	cx, cy int32
+}
+
+type spatialGrid struct {
+	rects      []worldRect
+	cells      map[cellKey][]int
+	queryMarks []uint32
+	queryGen   uint32
+}
+
+func newSpatialGrid() spatialGrid {
+	return spatialGrid{
+		cells: make(map[cellKey][]int, 64),
+	}
+}
+
+func cellRange(r worldRect) (x0, y0, x1, y1 int32) {
+	inv := float64(1.0 / spatialCellSize)
+	x0 = int32(math.Floor(float64(r.x) * inv))
+	y0 = int32(math.Floor(float64(r.y) * inv))
+	x1 = int32(math.Floor(float64(r.x+max(r.w, 0)) * inv))
+	y1 = int32(math.Floor(float64(r.y+max(r.h, 0)) * inv))
+	return x0, y0, x1, y1
+}
+
+func (g *spatialGrid) ensureInit() {
+	if g.cells == nil {
+		g.cells = make(map[cellKey][]int, 64)
+	}
+}
+
+func (g *spatialGrid) Rebuild(rects []worldRect) {
+	g.ensureInit()
+	for k, s := range g.cells {
+		if len(s) > 0 {
+			g.cells[k] = s[:0]
+		}
+	}
+	if len(g.cells) > max(256, len(rects)*2) {
+		clear(g.cells)
+	}
+	if cap(g.rects) < len(rects) {
+		g.rects = make([]worldRect, len(rects))
+	} else {
+		g.rects = g.rects[:len(rects)]
+	}
+	copy(g.rects, rects)
+	if cap(g.queryMarks) < len(rects) {
+		g.queryMarks = make([]uint32, len(rects))
+		g.queryGen = 0
+	} else {
+		g.queryMarks = g.queryMarks[:len(rects)]
+	}
+	for i, r := range g.rects {
+		x0, y0, x1, y1 := cellRange(r)
+		for cy := y0; cy <= y1; cy++ {
+			for cx := x0; cx <= x1; cx++ {
+				k := cellKey{cx: cx, cy: cy}
+				g.cells[k] = append(g.cells[k], i)
+			}
+		}
+	}
+}
+
+func (g *spatialGrid) Update(idx int, next worldRect) {
+	if idx < 0 || idx >= len(g.rects) {
+		return
+	}
+	g.ensureInit()
+	old := g.rects[idx]
+	ox0, oy0, ox1, oy1 := cellRange(old)
+	nx0, ny0, nx1, ny1 := cellRange(next)
+	g.rects[idx] = next
+	if ox0 == nx0 && oy0 == ny0 && ox1 == nx1 && oy1 == ny1 {
+		return
+	}
+	for cy := oy0; cy <= oy1; cy++ {
+		for cx := ox0; cx <= ox1; cx++ {
+			k := cellKey{cx: cx, cy: cy}
+			bucket := g.cells[k]
+			for i := 0; i < len(bucket); i++ {
+				if bucket[i] == idx {
+					last := len(bucket) - 1
+					bucket[i] = bucket[last]
+					g.cells[k] = bucket[:last]
+					break
+				}
+			}
+		}
+	}
+	for cy := ny0; cy <= ny1; cy++ {
+		for cx := nx0; cx <= nx1; cx++ {
+			k := cellKey{cx: cx, cy: cy}
+			g.cells[k] = append(g.cells[k], idx)
+		}
+	}
+}
+
+func (g *spatialGrid) QueryRect(minX, minY, maxX, maxY float32, dst []int) []int {
+	if len(g.rects) == 0 || maxX < minX || maxY < minY {
+		return dst
+	}
+	g.queryGen++
+	if g.queryGen == 0 {
+		clear(g.queryMarks)
+		g.queryGen = 1
+	}
+	gen := g.queryGen
+	inv := float64(1.0 / spatialCellSize)
+	x0 := int32(math.Floor(float64(minX) * inv))
+	y0 := int32(math.Floor(float64(minY) * inv))
+	x1 := int32(math.Floor(float64(maxX) * inv))
+	y1 := int32(math.Floor(float64(maxY) * inv))
+
+	for cy := y0; cy <= y1; cy++ {
+		for cx := x0; cx <= x1; cx++ {
+			bucket := g.cells[cellKey{cx: cx, cy: cy}]
+			for _, idx := range bucket {
+				if idx < 0 || idx >= len(g.rects) || g.queryMarks[idx] == gen {
+					continue
+				}
+				g.queryMarks[idx] = gen
+				r := g.rects[idx]
+				if r.x+r.w < minX || r.x > maxX || r.y+r.h < minY || r.y > maxY {
+					continue
+				}
+				dst = append(dst, idx)
+			}
+		}
+	}
+	return dst
+}
+
+func (g *spatialGrid) HitTest(wx, wy float32, zOrderOf func(int) int) int {
+	if len(g.rects) == 0 {
+		return -1
+	}
+	inv := float64(1.0 / spatialCellSize)
+	cx := int32(math.Floor(float64(wx) * inv))
+	cy := int32(math.Floor(float64(wy) * inv))
+	bucket := g.cells[cellKey{cx: cx, cy: cy}]
+	bestIdx := -1
+	bestZ := math.MinInt
+	for _, idx := range bucket {
+		if idx < 0 || idx >= len(g.rects) {
+			continue
+		}
+		r := g.rects[idx]
+		if wx < r.x || wx > r.x+r.w || wy < r.y || wy > r.y+r.h {
+			continue
+		}
+		z := idx
+		if zOrderOf != nil {
+			z = zOrderOf(idx)
+		}
+		if bestIdx < 0 || z > bestZ || (z == bestZ && idx > bestIdx) {
+			bestIdx = idx
+			bestZ = z
+		}
+	}
+	return bestIdx
+}

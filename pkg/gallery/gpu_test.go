@@ -1,0 +1,480 @@
+package gallery
+
+import (
+	"fmt"
+	"math"
+	"testing"
+
+	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+func TestGalleryCanvasShadersCompile(t *testing.T) {
+	if getCanvasGridShader() == nil {
+		t.Fatalf("grid WGSL shader failed to compile")
+	}
+	if getCanvasCardShader() == nil {
+		t.Fatalf("card WGSL shader failed to compile")
+	}
+}
+
+func TestGalleryFreeformModeAndLayoutRevSkipsReflow(t *testing.T) {
+	layoutRev := 0
+	dataRev := 0
+	dimsCalls := 0
+	var layoutRevSig *nsgocore.Signal[int]
+	var dataRevSig *nsgocore.Signal[int]
+	var modeSig *nsgocore.Signal[string]
+
+	items := make([]Item, 6)
+	for i := range items {
+		items[i] = Item{ID: fmt.Sprintf("f-%d", i), Name: fmt.Sprintf("Item %d", i), Width: 400, Height: 300}
+	}
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		layoutRevSig = nsgocore.NewSignal(cx, layoutRev)
+		dataRevSig = nsgocore.NewSignal(cx, dataRev)
+		modeSig = nsgocore.NewSignal(cx, ModeFreeform)
+		return Render(cx, Spec{
+			LayoutMode:        modeSig.Get,
+			LayoutRev:         layoutRevSig.Get,
+			DataRev:           dataRevSig.Get,
+			Count:             func() int { return len(items) },
+			IDAt:              func(i int) string { return items[i].ID },
+			DimsAt:            func(i int) (int, int) { dimsCalls++; return items[i].Width, items[i].Height },
+			ItemAt:            func(i int, _ string) Item { return items[i] },
+			EnableTransitions: func() bool { return false },
+			SyncMode:          true,
+		})
+	})
+
+	afterMount := dimsCalls
+	if afterMount == 0 {
+		t.Fatalf("expected initial DimsAt calls")
+	}
+	dataRev++
+	app.Post(func() { dataRevSig.Set(dataRev) })
+	app.Settle()
+	if dimsCalls != afterMount {
+		t.Fatalf("expected DataRev-only update not to recompute ratios/layout, got %d vs %d", dimsCalls, afterMount)
+	}
+	layoutRev++
+	app.Post(func() { layoutRevSig.Set(layoutRev) })
+	app.Settle()
+	if dimsCalls <= afterMount {
+		t.Fatalf("expected LayoutRev update to recompute ratios/layout")
+	}
+}
+
+func TestGPUCanvasSyncHUDTracksSpringMotion(t *testing.T) {
+	items := make([]Item, 8)
+	ratios := make([]float32, len(items))
+	for i := range items {
+		items[i] = Item{ID: fmt.Sprintf("h-%d", i), Name: fmt.Sprintf("Item %d", i), Width: 400, Height: 300}
+		ratios[i] = 4.0 / 3.0
+	}
+	spec := Spec{
+		ShowNames: func() bool { return true },
+		Count:     func() int { return len(items) },
+		IDAt:      func(i int) string { return items[i].ID },
+		DimsAt:    func(i int) (int, int) { return items[i].Width, items[i].Height },
+		ItemAt:    func(i int, _ string) Item { return items[i] },
+	}
+
+	var st *gpuCanvasState
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		return nsgocore.View{}
+	})
+	defer st.atlas.Close()
+
+	app.Post(func() {
+		st.cam.setViewport(840, 600)
+		planJust := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160, showNames: true}, ratios, 840, len(items), items[0].ID)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeJustified,
+			plan:      planJust,
+			itemCount: len(items),
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   true,
+		})
+		st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, 120, st.visibleScratch)
+		st.scene.SyncVisibleMetadata(st.visibleScratch, 1, 0, 0, 0, nil, spec.ItemAt, false, nil)
+		st.syncHUD(&spec)
+		if items := st.hudItems.Get(); len(items) != len(items) || st.hudItems.Get()[0].alpha != 1 {
+			t.Fatalf("expected initial mount HUD items visible immediately with alpha=1, got len=%d", len(items))
+		}
+		initialItems := st.hudItems.Get()
+		initialX := initialItems[2].wx
+
+		st.cam.JumpTo(0, 40)
+		st.syncHUD(&spec)
+		if st.hudCam.Get().camY != 40 {
+			t.Fatalf("expected hudCam.camY updated to 40, got %v", st.hudCam.Get().camY)
+		}
+		if st.hudItems.Get()[2].wx != initialX {
+			t.Fatalf("expected pure scroll not to alter world-space hudItems coordinates")
+		}
+		st.cam.JumpTo(0, 0)
+
+		planGrid := computePlanState(layoutPrefs{layoutMode: ModeGrid, rowHeight: 3, showNames: true}, ratios, 840, len(items), items[0].ID)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeGrid,
+			plan:      planGrid,
+			itemCount: len(items),
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   true,
+		})
+		if !st.scene.Step(1.0 / 60.0) {
+			t.Fatalf("expected scene to still be animating after one step")
+		}
+		st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, 120, st.visibleScratch)
+		st.syncHUD(&spec)
+		movedX := st.hudItems.Get()[2].wx
+		if movedX == initialX {
+			t.Fatalf("expected HUD items to track spring motion immediately on frame 1 (still %.2f)", movedX)
+		}
+	})
+}
+
+func TestHandleCanvasWheelRespectsContentDeltaSign(t *testing.T) {
+	var st *gpuCanvasState
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		return nsgocore.View{}
+	})
+	defer st.atlas.Close()
+
+	spec := Spec{}
+	app.Post(func() {
+		st.cam.setViewport(800, 600)
+		st.cam.setContentHeight(2400)
+		st.cam.setMode(cameraModeVertical)
+		st.scene.mode = ModeJustified
+
+		handleCanvasWheel(&spec, st, nil, nsgocore.WheelEvent{
+			Delta: nsgocore.Point{Y: -120},
+		})
+		if st.cam.targetY <= 0 {
+			t.Fatalf("expected negative content Delta.Y to scroll down (increase cam.targetY), got %v", st.cam.targetY)
+		}
+
+		st.cam.setMode(cameraModeFreeform)
+		st.scene.mode = ModeFreeform
+		st.cam.JumpTo(0, 0)
+		st.cam.zoom, st.cam.targetZoom = 1, 1
+
+		handleCanvasWheel(&spec, st, nil, nsgocore.WheelEvent{
+			Touchpad: true,
+			Delta:    nsgocore.Point{X: -50, Y: -80},
+		})
+		if st.cam.targetX <= 0 || st.cam.targetY <= 0 {
+			t.Fatalf("expected negative touchpad Delta to pan right/down (increase targetX, targetY), got (%v, %v)", st.cam.targetX, st.cam.targetY)
+		}
+
+		handleCanvasWheel(&spec, st, nil, nsgocore.WheelEvent{
+			Position: nsgocore.Point{X: 400, Y: 300},
+			Delta:    nsgocore.Point{Y: 120},
+		})
+		if st.cam.targetZoom <= 1 {
+			t.Fatalf("expected positive wheel Delta.Y to zoom in, got targetZoom=%v", st.cam.targetZoom)
+		}
+	})
+}
+
+func TestGPUCanvasFreeformAutoHidesNames(t *testing.T) {
+	items := []Item{{ID: "n-1", Name: "Pic", Width: 300, Height: 300, HasThumbnail: true}}
+	spec := Spec{
+		ShowNames: func() bool { return true },
+		Count:     func() int { return len(items) },
+		IDAt:      func(i int) string { return items[i].ID },
+		DimsAt:    func(i int) (int, int) { return items[i].Width, items[i].Height },
+		ItemAt:    func(i int, _ string) Item { return items[i] },
+	}
+	var st *gpuCanvasState
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		return nsgocore.View{}
+	})
+	defer st.atlas.Close()
+
+	app.Post(func() {
+		st.cam.setViewport(800, 600)
+		st.cam.setMode(cameraModeFreeform)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeFreeform,
+			itemCount: 1,
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+		st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, gpuVisibleOverscan, st.visibleScratch)
+		st.scene.SyncVisibleMetadata(st.visibleScratch, 1, 10, 0, 0, nil, spec.ItemAt, false, nil)
+		st.syncHUD(&spec)
+		if got := st.hudItems.Get(); len(got) != 0 {
+			t.Fatalf("expected Freeform to hide name HUD items, got %d", len(got))
+		}
+
+		st.cam.setMode(cameraModeVertical)
+		plan := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160, showNames: true}, []float32{1}, 800, 1, items[0].ID)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeJustified,
+			plan:      plan,
+			itemCount: 1,
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+		st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, gpuVisibleOverscan, st.visibleScratch)
+		st.syncHUD(&spec)
+		if got := st.hudItems.Get(); len(got) != 1 || !got[0].showNames {
+			t.Fatalf("expected Justified to show name HUD items, got %+v", got)
+		}
+	})
+}
+
+func TestFreeformArrangeHUDMenuCallbacks(t *testing.T) {
+	items := []Item{
+		{ID: "a-1", Name: "A", Width: 300, Height: 200, HasThumbnail: true},
+		{ID: "a-2", Name: "B", Width: 200, Height: 300, HasThumbnail: true},
+		{ID: "a-3", Name: "C", Width: 250, Height: 250, HasThumbnail: true},
+	}
+	var movedCount int
+	var resetCalls int
+	spec := Spec{
+		LayoutMode: func() string { return ModeFreeform },
+		Count:      func() int { return len(items) },
+		IDAt:       func(i int) string { return items[i].ID },
+		DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+		ItemAt:     func(i int, _ string) Item { return items[i] },
+		OnFreeformMove: func(moves map[string]CanvasPoint) {
+			movedCount = len(moves)
+		},
+		OnFreeformReset: func() {
+			resetCalls++
+		},
+	}
+	var st *gpuCanvasState
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		st.cam.setViewport(800, 600)
+		st.cam.setMode(cameraModeFreeform)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeFreeform,
+			itemCount: len(items),
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+		modeMemo := nsgocore.NewMemo(cx, func() string { return ModeFreeform })
+		planMemo := nsgocore.NewMemoFunc(cx, func() planState { return planState{} }, equalPlanState)
+		activePagesID := nsgocore.NewSignal(cx, "")
+		pagesExpanded := nsgocore.NewSignal(cx, false)
+		canvasHeaderH := nsgocore.NewSignal(cx, 0.0)
+		return renderHUDOverlay(cx, &spec, st, activePagesID, pagesExpanded, func(string) {}, func() {}, canvasHeaderH, planMemo, modeMemo)
+	})
+	defer st.atlas.Close()
+
+	app.Settle()
+	app.Press("id:gallery-freeform-arrange")
+	app.Settle()
+	if !app.Exists("id:gallery-freeform-arrange-menu") {
+		t.Fatalf("expected gallery-freeform-arrange-menu to open")
+	}
+	app.Press("id:gallery-freeform-arrange-grid")
+	app.Settle()
+	if movedCount != len(items) {
+		t.Fatalf("expected OnFreeformMove with %d items, got %d", len(items), movedCount)
+	}
+	app.Press("id:gallery-freeform-arrange")
+	app.Settle()
+	app.Press("id:gallery-freeform-arrange-reset")
+	app.Settle()
+	if resetCalls != 1 {
+		t.Fatalf("expected OnFreeformReset called once, got %d", resetCalls)
+	}
+}
+
+func TestFreeformSearchJumpButtonAndSelect(t *testing.T) {
+	items := []Item{
+		{ID: "s-1", Name: "Sunset Beach", Extension: "jpg", Width: 300, Height: 200, HasThumbnail: true},
+		{ID: "s-2", Name: "Mountain Peak", Extension: "png", Width: 240, Height: 320, HasThumbnail: true},
+	}
+	var selected []string
+	spec := Spec{
+		LayoutMode: func() string { return ModeFreeform },
+		Count:      func() int { return len(items) },
+		IDAt:       func(i int) string { return items[i].ID },
+		DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+		ItemAt:     func(i int, _ string) Item { return items[i] },
+		SetSelection: func(ids []string) {
+			selected = append([]string(nil), ids...)
+		},
+	}
+	var st *gpuCanvasState
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		st.cam.setViewport(800, 600)
+		st.cam.setMode(cameraModeFreeform)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeFreeform,
+			itemCount: len(items),
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+		modeMemo := nsgocore.NewMemo(cx, func() string { return ModeFreeform })
+		planMemo := nsgocore.NewMemoFunc(cx, func() planState { return planState{} }, equalPlanState)
+		activePagesID := nsgocore.NewSignal(cx, "")
+		pagesExpanded := nsgocore.NewSignal(cx, false)
+		canvasHeaderH := nsgocore.NewSignal(cx, 0.0)
+		return renderHUDOverlay(cx, &spec, st, activePagesID, pagesExpanded, func(string) {}, func() {}, canvasHeaderH, planMemo, modeMemo)
+	})
+	defer st.atlas.Close()
+
+	app.Settle()
+	app.Find("id:gallery-freeform-search-btn")
+	app.Press("id:gallery-freeform-search-btn")
+	app.Settle()
+	app.Find("id:gallery-freeform-search-panel")
+	app.Type("id:gallery-freeform-search-input", "Mountain")
+	app.Settle()
+	app.Find("id:gallery-freeform-search-hit-s-2")
+	app.Press("id:gallery-freeform-search-hit-s-2")
+	app.Settle()
+
+	if app.Exists("id:gallery-freeform-search-panel") {
+		t.Fatalf("expected search panel to close after selecting hit")
+	}
+	if len(selected) != 1 || selected[0] != "s-2" {
+		t.Fatalf("expected SetSelection([s-2]), got %+v", selected)
+	}
+	if !st.cam.fitAnimating && math.Abs(st.cam.targetX-st.cam.x) < 0.01 {
+		target := st.scene.byID["s-2"]
+		sx, sy := st.cam.WorldToScreen(target.x.target+target.w.target*0.5, target.y.target+target.h.target*0.5)
+		if math.Abs(sx-400) > 2 || math.Abs(sy-300) > 2 {
+			t.Fatalf("expected camera focused on s-2, got screen center (%.1f, %.1f)", sx, sy)
+		}
+	}
+}
+
+func TestGalleryEmptyFolderRoundTripKeepsAtlasAlive(t *testing.T) {
+	var events []string
+	var hasItemsSig *nsgocore.Signal[bool]
+	var st *gpuCanvasState
+	spec := Spec{
+		LayoutMode: func() string { return ModeFreeform },
+		OnCanvasMonitor: func(snap CanvasMonitorSnapshot) {
+			events = append(events, snap.Event)
+		},
+	}
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		hasItemsSig = nsgocore.NewSignal(cx, true)
+		st = newGPUCanvasState(cx)
+		cx.Cleanup(func() {
+			st.atlas.Close()
+		})
+		modeMemo := nsgocore.NewMemo(cx, func() string { return ModeFreeform })
+		planMemo := nsgocore.NewMemoFunc(cx, func() planState { return planState{} }, equalPlanState)
+		activePagesID := nsgocore.NewSignal(cx, "")
+		pagesExpanded := nsgocore.NewSignal(cx, false)
+		canvasHeaderH := nsgocore.NewSignal(cx, 0.0)
+		return nsgocore.Show{
+			When: hasItemsSig.Get,
+			Then: func(cx *nsgocore.Scope) nsgocore.Node {
+				return renderGPUCanvas(cx, &spec, st, activePagesID, pagesExpanded, func(string) {}, func() {}, func() {}, canvasHeaderH, planMemo, modeMemo)
+			},
+			Else: func(*nsgocore.Scope) nsgocore.Node {
+				return nsgocore.View{TestID: "empty-folder", Style: nsgocore.Style{FlexGrow: 1}}
+			},
+		}
+	})
+
+	app.Settle()
+	app.Post(func() { hasItemsSig.Set(false) })
+	app.Settle()
+	app.Find("id:empty-folder")
+
+	if got := st.atlas.Stats(); got.stopped {
+		t.Fatalf("expected atlas workers alive after unmounting GPU canvas for empty folder")
+	}
+
+	app.Post(func() { hasItemsSig.Set(true) })
+	app.Settle()
+
+	if got := st.atlas.Stats(); got.stopped {
+		t.Fatalf("expected atlas workers alive after returning from empty folder")
+	}
+
+	var sawUnmount bool
+	for _, ev := range events {
+		if ev == "gpu_unmount" {
+			sawUnmount = true
+			break
+		}
+	}
+	if !sawUnmount {
+		t.Fatalf("expected gpu_unmount monitor event, got %+v", events)
+	}
+}
+
+func TestFreeformSpacePassesThroughAndMiddleDragPansOverCard(t *testing.T) {
+	items := []Item{{ID: "m-1", Name: "Card", Width: 300, Height: 300, HasThumbnail: true}}
+	spec := Spec{
+		LayoutMode: func() string { return ModeFreeform },
+		Count:      func() int { return len(items) },
+		IDAt:       func(i int) string { return items[i].ID },
+		DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+		ItemAt:     func(i int, _ string) Item { return items[i] },
+	}
+	var st *gpuCanvasState
+	var inputNode nsgocore.View
+	var rootNode nsgocore.View
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		st.cam.setViewport(800, 600)
+		st.cam.setMode(cameraModeFreeform)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeFreeform,
+			itemCount: 1,
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+		st.cam.FitWorldBounds(-200, -200, 200, 200, 80, false)
+		modeMemo := nsgocore.NewMemo(cx, func() string { return ModeFreeform })
+		activePagesID := nsgocore.NewSignal(cx, "")
+		inputNode = renderGestureLayer(cx, &spec, st, activePagesID, func() {}, func() {}, modeMemo).(nsgocore.View)
+		rootNode = Render(cx, spec).(nsgocore.View)
+		return rootNode
+	})
+	defer st.atlas.Close()
+
+	app.Settle()
+
+	node := inputNode
+	card := st.scene.byID["m-1"]
+	origCardX := card.x.target
+	origCardY := card.y.target
+	sx, sy := st.cam.WorldToScreen(card.x.target+card.w.target*0.5, card.y.target+card.h.target*0.5)
+	startCamX := st.cam.x
+	startCamY := st.cam.y
+
+	node.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonMiddle, Position: nsgocore.Point{X: nsgocore.Points(sx), Y: nsgocore.Points(sy)}})
+	node.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureBegan, Position: nsgocore.Point{X: nsgocore.Points(sx), Y: nsgocore.Points(sy)}})
+	node.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonMiddle, Position: nsgocore.Point{X: nsgocore.Points(sx + 80), Y: nsgocore.Points(sy - 40)}})
+	node.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonMiddle, Position: nsgocore.Point{X: nsgocore.Points(sx + 80), Y: nsgocore.Points(sy - 40)}})
+
+	if st.cam.x >= startCamX || st.cam.y <= startCamY {
+		t.Fatalf("expected middle-mouse drag to pan camera from (%.1f,%.1f), got (%.1f,%.1f)", startCamX, startCamY, st.cam.x, st.cam.y)
+	}
+	if card.x.target != origCardX || card.y.target != origCardY {
+		t.Fatalf("expected middle-mouse drag over card not to move card: got (%.1f,%.1f), want (%.1f,%.1f)", card.x.target, card.y.target, origCardX, origCardY)
+	}
+
+	if rootNode.OnKeyDown != nil && rootNode.OnKeyDown(nsgocore.KeyEvent{Key: " "}) {
+		t.Fatalf("expected Space key not to be consumed by gallery in Freeform mode")
+	}
+}
