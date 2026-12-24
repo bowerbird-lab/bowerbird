@@ -128,9 +128,8 @@ type Prefs struct {
 	PerfIdleThumbKeep    int      `json:"perfIdleThumbKeep"`
 	PerfThumbCacheMB     int      `json:"perfThumbCacheMB"`
 	PerfMemoryReclaim    bool     `json:"perfMemoryReclaim"`
-	PerfMemoryLimitMB      int      `json:"perfMemoryLimitMB"`
-	EnableTransitions      bool     `json:"enableTransitions"`
-	ShuffleRouletteEnabled bool     `json:"shuffleRouletteEnabled"`
+	PerfMemoryLimitMB    int      `json:"perfMemoryLimitMB"`
+	EnableTransitions    bool     `json:"enableTransitions"`
 }
 
 func DefaultPrefs() Prefs {

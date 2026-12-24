@@ -384,15 +384,6 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					}),
 				},
 				ui.SettingsItem{
-					ID:          "shuffle-roulette",
-					Title:       tr.T("settings.appearance.shuffleRoulette"),
-					Description: tr.T("settings.appearance.shuffleRouletteDescription"),
-					Keywords:    []string{"shuffle", "roulette", "lottery", "random", "dial", "wheel", "animation", "抽奖", "转盘", "洗牌", "随机", "动画"},
-					Control: appSwitch(cx, host, ws, "settings-shuffle-roulette", func() bool { return host.prefs.Get().ShuffleRouletteEnabled }, func(v bool) {
-						updateSettingsPrefs(host, ws, func(p *Prefs) { p.ShuffleRouletteEnabled = v })
-					}),
-				},
-				ui.SettingsItem{
 					ID:    "language",
 					Title: tr.T("settings.language.title"),
 					Control: appui.StyledSelect(cx, appui.SelectSpec[string]{

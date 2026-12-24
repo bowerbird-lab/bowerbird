@@ -36,7 +36,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	}
 	var pagesOpenTimer *time.Timer
 	var pagesCloseTimer *time.Timer
-	var lastShuffleReqID uint64
 	cancelPagesTimers := func() {
 		if pagesOpenTimer != nil {
 			pagesOpenTimer.Stop()
@@ -232,7 +231,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	scrollWindowSig := nsgocore.NewSignal(cx, scrollBand{startY: 0, endY: 1600})
 	crossZoomGhost := nsgocore.NewSignal[*crossZoomGhost](cx, nil)
 	crossZoomPhase := nsgocore.NewSignal(cx, crossZoomIdle)
-	shuffleSnap := nsgocore.NewSignal[*shuffleSnapshot](cx, nil)
 	pinchLiveScale := nsgocore.NewSignal(cx, 1.0)
 	pinchSnapBack := nsgocore.NewSignal(cx, false)
 	liveWidthScale := nsgocore.NewSignal(cx, 1.0)
@@ -305,43 +303,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			scrollCoalesceTimer = nil
 		}
 		syncBandNow(y)
-	}
-
-	if spec.ShuffleRequest != nil {
-		cx.Effect(func() {
-			req := spec.ShuffleRequest()
-			if req == nil || req.ID == 0 || req.ID == lastShuffleReqID {
-				return
-			}
-			lastShuffleReqID = req.ID
-			reqID := req.ID
-			mode := req.Mode
-			cx.Untrack(func() {
-				cancelPagesTimers()
-				pagesExpanded.Set(false)
-				activePagesID.Set("")
-				snap := buildShuffleSnapshot(
-					ShuffleRequest{ID: reqID, Mode: mode},
-					planMemo.Get(),
-					scrollY,
-					currentViewportH(),
-					canvasHeaderHSig.Get(),
-					spec.IDAt,
-					spec.ImagePathAt,
-				)
-				if snap == nil || spec.SyncMode || !cx.Env().SupportsGPU() {
-					if spec.OnShuffleMidpoint != nil {
-						spec.OnShuffleMidpoint(reqID)
-					}
-					shuffleSnap.Set(nil)
-					if spec.OnShuffleComplete != nil {
-						spec.OnShuffleComplete(reqID)
-					}
-					return
-				}
-				shuffleSnap.Set(snap)
-			})
-		})
 	}
 
 	cx.Effect(func() {
@@ -837,13 +798,13 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		Ref:    scrollRef,
 		Style:  ui.FillRest,
 		BehaviorFunc: func() nsgocore.ScrollBehavior {
-			return nsgocore.ScrollBehavior{NoScroll: activePagesID.Get() != "" || shuffleSnap.Get() != nil}
+			return nsgocore.ScrollBehavior{NoScroll: activePagesID.Get() != ""}
 		},
 		OnScroll: onScroll,
 		Children: scrollChildren,
 	}
 
-	children := make([]nsgocore.Node, 0, 5)
+	children := make([]nsgocore.Node, 0, 3)
 	if spec.Header != nil {
 		children = append(children, nsgocore.View{
 			OnLayout: func(b nsgocore.Bounds) {
@@ -858,59 +819,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	}
 	children = append(children,
 		scrollNode,
-		nsgocore.Show{
-			When: func() bool { return shuffleSnap.Get() != nil },
-			Then: func(cx *nsgocore.Scope) nsgocore.Node {
-				return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-					snap := shuffleSnap.Get()
-					if snap == nil {
-						return nil
-					}
-					reqID := snap.reqID
-					return nsgocore.View{
-						PointerEvents: nsgocore.PointerEventsNone,
-						Style: nsgocore.Style{
-							Position: nsgocore.Absolute,
-							Left:     nsgocore.Pt(0),
-							Top:      nsgocore.Pt(nsgocore.Points(headerH)),
-							Right:    nsgocore.Pt(0),
-							Bottom:   nsgocore.Pt(0),
-							ZIndex:   30,
-						},
-						Children: []nsgocore.Node{
-							renderShuffleOverlay(
-								cx,
-								snap,
-								func() []shuffleTargetSlot {
-									if disposed {
-										return nil
-									}
-									if spec.OnShuffleMidpoint != nil {
-										spec.OnShuffleMidpoint(reqID)
-									}
-									nextPlan := planMemo.Get()
-									chH := canvasHeaderHSig.Get()
-									vpH := currentViewportH()
-									nextTotalH := chH + float64(nextPlan.padY*2+nextPlan.plan.TotalHeight)
-									nextMax := max(0.0, nextTotalH-vpH)
-									targetScrollY := min(scrollY, nextMax)
-									return buildShuffleTargetSlots(nextPlan, targetScrollY, vpH, chH, spec.IDAt, spec.ImagePathAt)
-								},
-								func() {
-									if disposed {
-										return
-									}
-									shuffleSnap.Set(nil)
-									if spec.OnShuffleComplete != nil {
-										spec.OnShuffleComplete(reqID)
-									}
-								},
-							),
-						},
-					}
-				})
-			},
-		},
 		nsgocore.Show{
 			When: marqueeActive.Get,
 			Then: func(cx *nsgocore.Scope) nsgocore.Node {

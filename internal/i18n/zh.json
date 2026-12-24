@@ -482,9 +482,7 @@
       "motionDescription": "控制弹窗与界面过渡动画的显示强度。",
       "motionDefault": "默认",
       "motionEnabled": "开启",
-      "motionReduced": "减弱",
-      "shuffleRoulette": "画廊抽奖转盘动画",
-      "shuffleRouletteDescription": "开启后在侧边栏显示转盘按钮，点击打开底部转盘并触发整屏画廊洗牌抽奖动画。"
+      "motionReduced": "减弱"
     },
     "vibrancy": {
       "title": "材质设置",
@@ -1151,20 +1149,6 @@
   },
   "sidebar": {
     "all": "全部素材",
-    "shuffleDial": "抽奖转盘",
-    "shuffleDialHint": "点击转盘洗牌并随机抽取",
-    "shuffleSpin": "抽奖",
-    "shuffleModeAuto": "轮换",
-    "shuffleModeConveyor": "滚动",
-    "shuffleModeSlots": "老虎机",
-    "shuffleModeVortex": "漩涡",
-    "shufflePickedOne": "抽中：{{name}}",
-    "shufflePickedMany": "已抽中 {{count}} 项",
-    "shuffleOpenPreview": "打开预览",
-    "shuffleFilterOnly": "仅显示抽中",
-    "shufflePinFirst": "置顶显示",
-    "shuffleReset": "恢复顺序",
-    "shuffledStatus": "已洗牌",
     "allTags": "所有标签",
     "togglePanels": "折叠/展开侧边栏 ({{shortcut}})",
     "createLibrary": {

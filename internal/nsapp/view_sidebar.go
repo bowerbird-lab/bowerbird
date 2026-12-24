@@ -448,46 +448,6 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 							pinnedList,
 							morePopover,
 							nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}},
-							nsgocore.Show{
-								When: func() bool { return ws.prefs.Get().ShuffleRouletteEnabled },
-								Then: func(*nsgocore.Scope) nsgocore.Node {
-									return nsgocore.View{
-										TestID:  "rail-shuffle-dial-btn",
-										Label:   tr.T("sidebar.shuffleDial"),
-										Role:    nsgocore.RoleButton,
-										OnPress: func(nsgocore.PressEvent) { ws.ToggleShuffleDial() },
-										Style: nsgocore.Style{
-											Width:          nsgocore.Pt(32),
-											Height:         nsgocore.Pt(32),
-											CornerRadius:   8,
-											AlignItems:     nsgocore.AlignCenter,
-											JustifyContent: nsgocore.JustifyCenter,
-											BorderWidth:    1,
-										},
-										StyleFunc: func() nsgocore.Style {
-											if ws.shuffleDialOpen != nil && ws.shuffleDialOpen.Get() {
-												return nsgocore.Style{
-													Background:  colors.Accent().Faded(0.18),
-													BorderColor: colors.Accent().Faded(0.50),
-												}
-											}
-											return nsgocore.Style{
-												Background:  nsgocore.Transparent,
-												BorderColor: nsgocore.Transparent,
-												Hover:       &nsgocore.Style{Background: colors.Hover()},
-											}
-										},
-										Children: []nsgocore.Node{
-											ui.Icon(shuffleDialIcon, 16, func() nsgocore.Color {
-												if ws.shuffleDialOpen != nil && ws.shuffleDialOpen.Get() {
-													return colors.Accent()
-												}
-												return colors.Muted()
-											}),
-										},
-									}
-								},
-							},
 							appui.GhostIconButton("sidebar-settings-btn", icons.Settings, tr.T("appMenu.settings"), 32, func() { _ = ws.svc.OpenSettingsWindow() }),
 						},
 					},
@@ -578,12 +538,6 @@ func renderSidebarFooter(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 					glassCapsuleGroup(cx, host, ws, "sidebar-footer-actions", 4, nsgocore.All(2),
 						appui.GhostIconButton("sidebar-settings-btn", icons.Settings, tr.T("appMenu.settings"), 0, func() { _ = ws.svc.OpenSettingsWindow() }),
 						appui.GhostIconButton("sidebar-logs-btn", icons.Terminal, tr.T("appMenu.logs"), 0, func() { _ = ws.svc.OpenLogsWindow() }),
-						nsgocore.Show{
-							When: func() bool { return ws.prefs.Get().ShuffleRouletteEnabled },
-							Then: func(*nsgocore.Scope) nsgocore.Node {
-								return appui.GhostIconButton("sidebar-shuffle-dial-btn", shuffleDialIcon, tr.T("sidebar.shuffleDial"), 0, ws.ToggleShuffleDial)
-							},
-						},
 					),
 					ui.Textf(func() string {
 						st := ws.stats.Get()
