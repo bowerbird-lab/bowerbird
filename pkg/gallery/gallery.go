@@ -602,8 +602,22 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		})
 	})
 
+	var wasGPUPaused bool
 	cx.Effect(func() {
-		if !useGPUMemo.Get() {
+		if !useGPUMemo.Get() || spec.Paused == nil {
+			return
+		}
+		paused := spec.Paused()
+		cx.Untrack(func() {
+			if wasGPUPaused && !paused {
+				gpuState.markDirty()
+			}
+			wasGPUPaused = paused
+		})
+	})
+
+	cx.Effect(func() {
+		if !useGPUMemo.Get() || (spec.Paused != nil && spec.Paused()) {
 			return
 		}
 		if spec.DataRev != nil {

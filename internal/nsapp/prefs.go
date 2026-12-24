@@ -122,6 +122,7 @@ type Prefs struct {
 	RailPinned           []string `json:"railPinned,omitempty"`
 	LibraryOrder         []string `json:"libraryOrder,omitempty"`
 	RecordImportURL      bool     `json:"recordImportUrl"`
+	EnableTouchGestures  bool     `json:"enableTouchGestures"`
 	PerfProfile          string   `json:"perfProfile"`
 	PerfReleasePixels    bool     `json:"perfReleasePixels"`
 	PerfIdleCacheTrim    bool     `json:"perfIdleCacheTrim"`

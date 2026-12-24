@@ -12,6 +12,7 @@ import (
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	"bowerbird/internal/plugin"
+	"bowerbird/pkg/gallery"
 	"bowerbird/pkg/preview"
 	"bowerbird/pkg/thumb"
 	appui "bowerbird/pkg/ui"
@@ -23,7 +24,13 @@ import (
 )
 
 func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
+	mountStart := time.Now()
 	colors := ui.ColorsOf(cx)
+	cx.RequestAnimationFrame(func(time.Time) {
+		if ws != nil && ws.monitor != nil {
+			ws.monitor.LogPreviewTiming(ws, "first_frame", ws.monitor.SincePreviewOpen(), fmt.Sprintf("mountMs=%.2f", float64(time.Since(mountStart).Microseconds())/1000.0))
+		}
+	})
 
 	ctrl := preview.NewController(cx, preview.Options{
 		MinZoom:        0.20,
@@ -74,7 +81,6 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 				Style: ui.FillRest,
 				Children: []nsgocore.Node{
 					langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-						_ = ws.pageTick.Get()
 						if ws.previewVariantID != nil {
 							_ = ws.previewVariantID.Get()
 						}
@@ -84,7 +90,9 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 							return appui.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), ws.ClosePreview, "preview-empty")
 						}
 
+						curStart := time.Now()
 						cur := ws.CurrentPreviewItem()
+						hydrateDur := time.Since(curStart)
 						kind := MediaKind(cur)
 						overlayCtx := PreviewOverlayContext{
 							Host:       host,
@@ -94,10 +102,24 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 							Item:       cur,
 							MediaKind:  kind,
 						}
-						return renderPreviewStage(cx, host, ws, ctrl, tr, cur, kind, overlayCtx)
+						stageStart := time.Now()
+						node := renderPreviewStage(cx, host, ws, ctrl, tr, cur, kind, overlayCtx)
+						stageDur := time.Since(stageStart)
+						if ws != nil && ws.monitor != nil {
+							ws.monitor.LogPreviewTiming(ws, "stage_render", hydrateDur+stageDur, fmt.Sprintf(
+								"id=%s idx=%d/%d kind=%s ext=%s hydrateMs=%.2f stageMs=%.2f",
+								cur.ID, idx, len(items), kind, itemExtension(cur),
+								float64(hydrateDur.Microseconds())/1000.0,
+								float64(stageDur.Microseconds())/1000.0,
+							))
+						}
+						return node
 					}),
 					nsgocore.Show{
 						When: func() bool {
+							if ws.prefs != nil && ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
+								return false
+							}
 							if len(ws.items.Get()) > 1 {
 								return true
 							}
@@ -275,8 +297,12 @@ func decodeRasterPreview(ext string) preview.PixelDecoder {
 func hydratePreviewItem(ws *Workspace, idx int) core.Item {
 	cur := ws.ItemAt(idx)
 	if ws.svc != nil && cur.ID != "" {
+		start := time.Now()
 		if loaded, err := ws.svc.GetItem(cur.ID); err == nil && loaded != nil {
 			cur = *loaded
+		}
+		if dur := time.Since(start); dur >= 10*time.Millisecond && ws.monitor != nil {
+			ws.monitor.LogPreviewTiming(ws, "hydrate_db", dur, fmt.Sprintf("id=%s idx=%d", cur.ID, idx))
 		}
 	}
 	return cur
@@ -479,7 +505,7 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoc
 	})
 
 	filmstripContent := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-		_ = ws.pageTick.Get()
+		filmStart := time.Now()
 		items, curIdx, _, isCollection := filmstripState()
 		total := len(items)
 		if total == 0 {
@@ -490,13 +516,8 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoc
 		thumbs := make([]nsgocore.Node, 0, end-start)
 		for i := start; i < end; i++ {
 			index := i
-			var it core.Item
-			if isCollection {
-				it = items[index]
-			} else {
-				it = ws.ItemAt(index)
-			}
-			imgPath := ItemImagePath(it)
+			it := items[index]
+			imgPath := ws.ItemImagePathCached(it)
 			content := thumb.Render(cx, thumb.Spec{
 				ImagePath:       imgPath,
 				Ext:             it.Extension,
@@ -544,6 +565,9 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoc
 				},
 				Children: []nsgocore.Node{content},
 			})
+		}
+		if ws != nil && ws.monitor != nil {
+			ws.monitor.LogPreviewTiming(ws, "filmstrip_render", time.Since(filmStart), fmt.Sprintf("idx=%d/%d thumbs=%d collection=%t", curIdx, total, len(thumbs), isCollection))
 		}
 		return nsgocore.View{
 			Style: nsgocore.Style{

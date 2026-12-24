@@ -1799,6 +1799,45 @@ func (w *Workspace) ItemByIndexOrID(index int, id string) core.Item {
 	return core.Item{}
 }
 
+func (w *Workspace) GalleryItemByIndexOrID(index int, id string) core.Item {
+	items := w.items.Get()
+	if len(items) == 0 {
+		return core.Item{}
+	}
+	found := -1
+	if index >= 0 && index < len(items) && items[index].ID == id {
+		found = index
+	} else if id != "" {
+		w.itemIndexMu.RLock()
+		idxMap := w.itemIndexByID
+		w.itemIndexMu.RUnlock()
+		if idxMap == nil {
+			idxMap = make(map[string]int, len(items))
+			for i, it := range items {
+				idxMap[it.ID] = i
+			}
+			w.itemIndexMu.Lock()
+			w.itemIndexByID = idxMap
+			w.itemIndexMu.Unlock()
+		}
+		if idx, ok := idxMap[id]; ok {
+			found = idx
+		}
+	}
+	if found < 0 || found >= len(items) {
+		return core.Item{}
+	}
+	item := items[found]
+	needsHydrate := item.FilePath == "" && ((!item.HasThumbnail && MediaKind(item) == "image") || (item.Name == "" && item.Filename == ""))
+	if needsHydrate && w.svc != nil && w.pageCache != nil {
+		page := found / applogic.WorkspacePageSize
+		if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
+			w.requestItemPage(page, items)
+		}
+	}
+	return item
+}
+
 func (w *Workspace) PrefetchPage(index int) {
 	if w.remoteClient != nil || w.svc == nil || w.pageCache == nil {
 		return
@@ -2477,39 +2516,40 @@ func (w *Workspace) RecordUsed(id string) {
 }
 
 func (w *Workspace) OpenPreview(id string) {
+	start := time.Now()
+	if w.monitor != nil {
+		w.monitor.MarkPreviewOpenStart()
+	}
 	items := w.items.Get()
 	if len(items) == 0 {
 		return
 	}
-	idx := -1
-	for i, it := range items {
-		if it.ID == id {
-			idx = i
-			break
-		}
-	}
+	findStart := time.Now()
+	idx := w.indexOfItem(id, items)
 	variantID := ""
 	if idx < 0 && w.svc != nil && id != "" {
 		if loaded, err := w.svc.GetItem(id); err == nil && loaded != nil && loaded.VariantOf != "" {
-			for i, it := range items {
-				if it.ID == loaded.VariantOf {
-					idx = i
-					variantID = id
-					cp := *loaded
-					w.activeItem.Set(&cp)
-					break
-				}
+			if pIdx := w.indexOfItem(loaded.VariantOf, items); pIdx >= 0 {
+				idx = pIdx
+				variantID = id
+				cp := *loaded
+				w.activeItem.Set(&cp)
 			}
 		}
 	}
 	if idx < 0 {
 		idx = 0
 	}
+	findDur := time.Since(findStart)
+	selectStart := time.Now()
 	if variantID == "" {
-		w.SelectItem(items[idx].ID, false)
+		if sel := w.selectedIDs.Get(); len(sel) != 1 || sel[0] != items[idx].ID {
+			w.SelectItem(items[idx].ID, false)
+		}
 	} else {
 		w.LoadVariantGroup(variantID)
 	}
+	selectDur := time.Since(selectStart)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set(variantID)
 	}
@@ -2522,7 +2562,18 @@ func (w *Workspace) OpenPreview(id string) {
 	if ctrl := w.previewController(); ctrl != nil {
 		ctrl.Reset()
 	}
+	openSetStart := time.Now()
 	w.previewOpen.Set(true)
+	openSetDur := time.Since(openSetStart)
+	if w.monitor != nil {
+		w.monitor.LogPreviewTiming(w, "open", time.Since(start), fmt.Sprintf(
+			"id=%s idx=%d/%d findMs=%.2f selectMs=%.2f setOpenMs=%.2f",
+			items[idx].ID, idx, len(items),
+			float64(findDur.Microseconds())/1000.0,
+			float64(selectDur.Microseconds())/1000.0,
+			float64(openSetDur.Microseconds())/1000.0,
+		))
+	}
 	if variantID != "" {
 		w.RecordUsed(variantID)
 	} else {
@@ -2534,6 +2585,7 @@ func (w *Workspace) ClosePreview() {
 	if w == nil {
 		return
 	}
+	start := time.Now()
 	if w.previewOpen != nil {
 		w.previewOpen.Set(false)
 	}
@@ -2542,6 +2594,9 @@ func (w *Workspace) ClosePreview() {
 	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)
+	}
+	if w.monitor != nil {
+		w.monitor.LogPreviewTiming(w, "close", time.Since(start), fmt.Sprintf("items=%d", w.itemsCount.Load()))
 	}
 }
 

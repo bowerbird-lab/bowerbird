@@ -12,7 +12,6 @@ import (
 
 func renderPreviewHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	_ = ws.pageTick.Get()
 	if ws.previewVariantID != nil {
 		_ = ws.previewVariantID.Get()
 	}
@@ -55,7 +54,6 @@ func renderPreviewHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 }
 
 func renderPreviewHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
-	_ = ws.pageTick.Get()
 	if ws.previewVariantID != nil {
 		_ = ws.previewVariantID.Get()
 	}

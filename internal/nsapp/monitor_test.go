@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/pkg/gallery"
@@ -76,4 +77,89 @@ func TestRuntimeMonitorPeriodicSnapshotSafeOffUIThread(t *testing.T) {
 		ws.monitor.LogPeriodicSnapshot(ws)
 	}()
 	wg.Wait()
+}
+
+func TestRuntimeMonitorLogsPreviewTimingLevels(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	core.ClearLogsBuffer()
+
+	m := newRuntimeMonitor()
+	m.RecordCanvasSnapshot(nil, gallery.CanvasMonitorSnapshot{
+		Event:         "frame_sample",
+		Mode:          gallery.ModeFreeform,
+		Scope:         "all",
+		VisibleNodes:  200,
+		AtlasPending:  12,
+		AtlasInFlight: 4,
+		AtlasUploads:  88,
+	})
+	m.LogPreviewTiming(nil, "open", 12*time.Millisecond, "id=a idx=0/40000")
+	m.LogPreviewTiming(nil, "first_frame", 85*time.Millisecond, "mountMs=12.00")
+
+	var sawFast, sawSlow bool
+	for _, entry := range core.GetLogsSnapshot() {
+		if entry.Category != "monitor" {
+			continue
+		}
+		if entry.Message == "Preview open" && entry.Level == "perf" && entry.DurationMs == 12 && strings.Contains(entry.Detail, "atlasUploads=88") {
+			sawFast = true
+		}
+		if entry.Message == "Preview first_frame" && entry.Level == "warn" && entry.DurationMs == 85 && strings.Contains(entry.Detail, "mode=freeform") {
+			sawSlow = true
+		}
+	}
+	if !sawFast || !sawSlow {
+		t.Fatalf("expected fast perf and slow warn preview logs: fast=%v slow=%v", sawFast, sawSlow)
+	}
+}
+
+func TestGalleryItemByIndexOrIDSkipsPageCacheAndPreviewIgnoresPageTick(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(800, 600))
+	app.Settle()
+
+	items := []core.Item{
+		{ID: "i-1", Name: "One", Extension: "jpg", MimeType: "image/jpeg", HasThumbnail: true},
+		{ID: "i-2", Name: "Two", Extension: "png", MimeType: "image/png", HasThumbnail: true},
+	}
+	app.Post(func() {
+		ws.setItemsResult(items, len(items), 0)
+	})
+	app.Settle()
+
+	beforeTick := ws.pageTick.Get()
+	got := ws.GalleryItemByIndexOrID(1, "i-2")
+	if got.ID != "i-2" {
+		t.Fatalf("expected i-2, got %+v", got)
+	}
+	if ws.pageTick.Get() != beforeTick {
+		t.Fatalf("expected GalleryItemByIndexOrID not to bump pageTick")
+	}
+
+	core.ClearLogsBuffer()
+	app.Post(func() {
+		ws.OpenPreview("i-1")
+	})
+	app.Settle()
+	stageLogs := func() int {
+		n := 0
+		for _, e := range core.GetLogsSnapshot() {
+			if e.Category == "monitor" && e.Message == "Preview stage_render" {
+				n++
+			}
+		}
+		return n
+	}
+	beforeStages := stageLogs()
+	app.Post(func() {
+		ws.pageTick.Set(ws.pageTick.Get() + 1)
+	})
+	app.Settle()
+	if afterStages := stageLogs(); afterStages != beforeStages {
+		t.Fatalf("expected Preview stage_render not to re-run on pageTick: before=%d after=%d", beforeStages, afterStages)
+	}
 }

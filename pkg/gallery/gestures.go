@@ -173,6 +173,13 @@ func renderGestureLayer(
 		return spec.EnableTransitions == nil || spec.EnableTransitions()
 	}
 
+	touchEnabled := func() bool {
+		if spec.EnableTouch != nil {
+			return spec.EnableTouch()
+		}
+		return spec.SingleClickActivate
+	}
+
 	updateMarqueeSelection := func(curSX, curSY float64) {
 		sx0, sy0 := marqueeStartSX, marqueeStartSY
 		bx := math.Min(sx0, curSX)
@@ -282,7 +289,7 @@ func renderGestureLayer(
 			st.markDirty()
 		},
 		OnLongPress: func(ev nsgocore.PressEvent) {
-			if activePagesID != nil && activePagesID.Get() != "" {
+			if !touchEnabled() || (activePagesID != nil && activePagesID.Get() != "") {
 				return
 			}
 			hit := st.scene.HitTestScreen(float64(ev.Position.X), float64(ev.Position.Y), st.cam)
@@ -335,8 +342,11 @@ func renderGestureLayer(
 			if middlePanActive || (activePagesID != nil && activePagesID.Get() != "") {
 				return
 			}
+			if ev.Pointer == nsgocore.PointerTouch && !touchEnabled() {
+				return
+			}
 			mode := modeMemo.Get()
-			isTouch := ev.Pointer == nsgocore.PointerTouch || spec.SingleClickActivate
+			isTouch := touchEnabled() && (ev.Pointer == nsgocore.PointerTouch || spec.SingleClickActivate)
 			switch ev.Phase {
 			case nsgocore.GestureBegan:
 				lastPanTX = float64(ev.Translation.X)

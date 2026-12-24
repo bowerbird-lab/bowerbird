@@ -1016,7 +1016,7 @@ func renderGPUCanvas(
 			st.emitMonitor(spec, "gpu_ready")
 		},
 		OnFrame: func(frame *gpu.Frame) {
-			if !ready {
+			if !ready || (spec.Paused != nil && spec.Paused()) {
 				return
 			}
 			dev := frame.Device()
@@ -1057,7 +1057,7 @@ func renderGPUCanvas(
 			centerWY := st.cam.y + st.cam.vpH/(2*z)
 			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage
 			st.scene.SyncVisibleMetadata(st.visibleScratch, st.dataRev, gpuMaxHydrateBudget, centerWX, centerWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
-			if spec.OnPrefetchRange != nil && len(st.visibleScratch) > 0 && len(st.visibleScratch) <= gpuMaxHydrateBudget {
+			if spec.OnPrefetchRange != nil && st.scene.mode != ModeFreeform && len(st.visibleScratch) > 0 && len(st.visibleScratch) <= gpuMaxHydrateBudget {
 				maxIdx := 0
 				for _, idx := range st.visibleScratch {
 					if idx > maxIdx {

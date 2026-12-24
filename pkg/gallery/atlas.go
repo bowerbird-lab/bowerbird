@@ -45,12 +45,13 @@ type tileHandle struct {
 }
 
 type atlasTierSlot struct {
-	path     string
-	lastUsed uint64
-	resident bool
-	uvX      float32
-	uvY      float32
-	aspect   float32
+	path      string
+	lastUsed  uint64
+	resident  bool
+	uploading bool
+	uvX       float32
+	uvY       float32
+	aspect    float32
 }
 
 type atlasMeta struct {
@@ -62,6 +63,8 @@ type atlasMeta struct {
 type dirtyTileUpload struct {
 	isLo bool
 	slot int
+	path string
+	gen  uint64
 	rgba *image.RGBA
 }
 
@@ -272,6 +275,8 @@ func (a *canvasAtlas) lookupLocked(path string, frameSeq uint64) tileHandle {
 			h.uvX = sl.uvX
 			h.uvY = sl.uvY
 			h.aspect = sl.aspect
+		} else if sl.uploading {
+			h.loading = true
 		}
 	}
 	if hiIdx, ok := a.hiByP[path]; ok {
@@ -283,6 +288,8 @@ func (a *canvasAtlas) lookupLocked(path string, frameSeq uint64) tileHandle {
 			h.uvX = sl.uvX
 			h.uvY = sl.uvY
 			h.aspect = sl.aspect
+		} else if sl.uploading {
+			h.loading = true
 		}
 	}
 	h.ready = h.hasHi || h.hasLo
@@ -306,8 +313,16 @@ func (a *canvasAtlas) Touch(path string, frameSeq uint64, wantHi bool) tileHandl
 	defer a.mu.Unlock()
 
 	h := a.lookupLocked(path, frameSeq)
-	needLo := !h.hasLo
-	needHi := wantHi && !h.hasHi
+	loUploading := false
+	if loIdx, ok := a.loByP[path]; ok {
+		loUploading = a.loSlots[loIdx].uploading
+	}
+	hiUploading := false
+	if hiIdx, ok := a.hiByP[path]; ok {
+		hiUploading = a.hiSlots[hiIdx].uploading
+	}
+	needLo := !h.hasLo && !loUploading
+	needHi := wantHi && !h.hasHi && !hiUploading
 	if (needLo || needHi) && !a.stopped {
 		if _, bad := a.failed[path]; !bad {
 			if a.inFlight[path] {
@@ -462,13 +477,14 @@ func (a *canvasAtlas) completeDecode(job decodeJob, src image.Image) {
 	loRGBA, loUVX, loUVY := fitImageToTile(src, job.loTile)
 	loIdx, okLo := a.allocSlotLocked(a.loSlots, a.loByP, job.path, frame)
 	if okLo && loRGBA != nil {
-		a.loSlots[loIdx].resident = true
+		a.loSlots[loIdx].resident = false
+		a.loSlots[loIdx].uploading = true
 		a.loSlots[loIdx].uvX = loUVX
 		a.loSlots[loIdx].uvY = loUVY
 		a.loSlots[loIdx].aspect = aspect
 		a.loSlots[loIdx].lastUsed = frame
 		a.metaByP[job.path] = atlasMeta{uvX: loUVX, uvY: loUVY, aspect: aspect}
-		a.uploads = append(a.uploads, dirtyTileUpload{isLo: true, slot: loIdx, rgba: loRGBA})
+		a.uploads = append(a.uploads, dirtyTileUpload{isLo: true, slot: loIdx, path: job.path, gen: job.gen, rgba: loRGBA})
 		decodedAny = true
 	}
 
@@ -476,18 +492,38 @@ func (a *canvasAtlas) completeDecode(job decodeJob, src image.Image) {
 		hiRGBA, hiUVX, hiUVY := fitImageToTile(src, job.hiTile)
 		hiIdx, okHi := a.allocSlotLocked(a.hiSlots, a.hiByP, job.path, frame)
 		if okHi && hiRGBA != nil {
-			a.hiSlots[hiIdx].resident = true
+			a.hiSlots[hiIdx].resident = false
+			a.hiSlots[hiIdx].uploading = true
 			a.hiSlots[hiIdx].uvX = hiUVX
 			a.hiSlots[hiIdx].uvY = hiUVY
 			a.hiSlots[hiIdx].aspect = aspect
 			a.hiSlots[hiIdx].lastUsed = frame
 			a.metaByP[job.path] = atlasMeta{uvX: hiUVX, uvY: hiUVY, aspect: aspect}
-			a.uploads = append(a.uploads, dirtyTileUpload{isLo: false, slot: hiIdx, rgba: hiRGBA})
+			a.uploads = append(a.uploads, dirtyTileUpload{isLo: false, slot: hiIdx, path: job.path, gen: job.gen, rgba: hiRGBA})
 			decodedAny = true
 		}
 	}
 	if decodedAny {
 		a.decodedCount++
+	}
+}
+
+func (a *canvasAtlas) markUploadedLocked(done []dirtyTileUpload) {
+	for _, u := range done {
+		if u.gen != a.gen {
+			continue
+		}
+		if u.isLo {
+			if u.slot >= 0 && u.slot < len(a.loSlots) && a.loSlots[u.slot].path == u.path {
+				a.loSlots[u.slot].uploading = false
+				a.loSlots[u.slot].resident = true
+			}
+		} else {
+			if u.slot >= 0 && u.slot < len(a.hiSlots) && a.hiSlots[u.slot].path == u.path {
+				a.hiSlots[u.slot].uploading = false
+				a.hiSlots[u.slot].resident = true
+			}
+		}
 	}
 }
 
@@ -500,20 +536,34 @@ func (a *canvasAtlas) FlushUploads(dev *gpu.Device, hiTex, loTex *gpu.Texture, b
 		a.mu.Unlock()
 		return 0, false
 	}
-	n := min(budget, len(a.uploads))
-	batch := make([]dirtyTileUpload, n)
-	copy(batch, a.uploads[:n])
-	copy(a.uploads, a.uploads[n:])
-	a.uploads = a.uploads[:len(a.uploads)-n]
+	batch := make([]dirtyTileUpload, 0, min(budget, len(a.uploads)))
+	consumed := 0
+	for consumed < len(a.uploads) && len(batch) < budget {
+		u := a.uploads[consumed]
+		consumed++
+		if u.rgba == nil || u.gen != a.gen {
+			continue
+		}
+		if u.isLo {
+			if u.slot < 0 || u.slot >= len(a.loSlots) || a.loSlots[u.slot].path != u.path {
+				continue
+			}
+		} else {
+			if u.slot < 0 || u.slot >= len(a.hiSlots) || a.hiSlots[u.slot].path != u.path {
+				continue
+			}
+		}
+		batch = append(batch, u)
+	}
+	copy(a.uploads, a.uploads[consumed:])
+	a.uploads = a.uploads[:len(a.uploads)-consumed]
 	remaining = len(a.uploads) > 0
 	hiGrid, hiTile := a.hiGrid, a.hiTile
 	loGrid, loTile := a.loGrid, a.loTile
 	a.mu.Unlock()
 
+	done := make([]dirtyTileUpload, 0, len(batch))
 	for _, u := range batch {
-		if u.rgba == nil {
-			continue
-		}
 		if u.isLo {
 			if loTex == nil {
 				continue
@@ -530,6 +580,7 @@ func (a *canvasAtlas) FlushUploads(dev *gpu.Device, hiTex, loTex *gpu.Texture, b
 				BytesPerRow:  uint32(u.rgba.Stride),
 				RowsPerImage: uint32(loTile),
 			})
+			done = append(done, u)
 			uploaded++
 		} else {
 			if hiTex == nil {
@@ -547,8 +598,14 @@ func (a *canvasAtlas) FlushUploads(dev *gpu.Device, hiTex, loTex *gpu.Texture, b
 				BytesPerRow:  uint32(u.rgba.Stride),
 				RowsPerImage: uint32(hiTile),
 			})
+			done = append(done, u)
 			uploaded++
 		}
+	}
+	if len(done) > 0 {
+		a.mu.Lock()
+		a.markUploadedLocked(done)
+		a.mu.Unlock()
 	}
 	return uploaded, remaining
 }

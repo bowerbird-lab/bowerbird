@@ -195,3 +195,37 @@ func TestAtlasResetGPUStateKeepsWorkersAliveAndEnsureRunningRestarts(t *testing.
 		t.Fatalf("expected decode accepted after EnsureRunning, got %+v", st)
 	}
 }
+
+func TestAtlasResidentWaitsForUploadAndAvoidsDuplicateDecode(t *testing.T) {
+	a := newCanvasAtlas()
+	defer a.Close()
+
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	a.completeDecode(decodeJob{path: "img-1", wantHi: true, hiTile: 32, loTile: 16, lastFrame: 1, gen: a.gen}, img)
+
+	h := a.Peek("img-1", 2)
+	if h.ready || h.hasLo || h.hasHi || !h.loading {
+		t.Fatalf("expected decoded-but-not-uploaded tile to be loading and not ready, got %+v", h)
+	}
+
+	th := a.Touch("img-1", 3, true)
+	if th.ready || !th.loading {
+		t.Fatalf("expected Touch while uploading to remain loading and not ready, got %+v", th)
+	}
+	a.mu.Lock()
+	pendingLen := len(a.pending)
+	uploads := append([]dirtyTileUpload(nil), a.uploads...)
+	a.mu.Unlock()
+	if pendingLen != 0 {
+		t.Fatalf("expected Touch not to re-queue uploading tile, got pending=%d", pendingLen)
+	}
+
+	a.mu.Lock()
+	a.markUploadedLocked(uploads)
+	a.mu.Unlock()
+
+	h = a.Peek("img-1", 4)
+	if !h.ready || !h.hasLo || !h.hasHi || h.loading {
+		t.Fatalf("expected tile ready after upload commit, got %+v", h)
+	}
+}

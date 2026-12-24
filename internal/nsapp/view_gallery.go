@@ -190,7 +190,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			return 0, 0
 		},
 		ItemAt: func(idx int, expectedID string) gallery.Item {
-			return toGalleryItem(ws, ws.ItemByIndexOrID(idx, expectedID))
+			return toGalleryItem(ws, ws.GalleryItemByIndexOrID(idx, expectedID))
 		},
 		ResolveFileIcon: func(ext, mediaKind string) thumb.FileIconStyle {
 			return host.ResolveFileIcon(ext, mediaKind)
@@ -227,6 +227,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		},
 		OnFreeformReset: ws.ClearCanvasPositions,
 		OnCanvasMonitor: ws.RecordCanvasMonitor,
+		Paused:          func() bool { return ws.previewOpen != nil && ws.previewOpen.Get() },
 		FreeformHUDLabel: func(key string, selectedCount int) string {
 			if host != nil && host.langVer != nil {
 				_ = host.langVer.Get()
@@ -259,6 +260,9 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		ClearSelect:  ws.ClearSelection,
 
 		SingleClickActivate: host != nil && host.IsMobile(),
+		EnableTouch: func() bool {
+			return (host != nil && host.IsMobile()) || ws.prefs.Get().EnableTouchGestures
+		},
 		OnActivate:          ws.OpenPreview,
 		OnToggleVariants:    ws.ToggleVariantExpanded,
 		VariantPagesAt: func(id string) []gallery.Item {

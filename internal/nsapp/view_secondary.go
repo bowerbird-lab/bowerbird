@@ -479,6 +479,15 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									}),
 								},
 								{
+									ID:          "enable-touch-gestures",
+									Title:       tr.T("settings.touchGestures.title"),
+									Description: tr.T("settings.touchGestures.description"),
+									Keywords:    []string{"touch", "gesture", "finger", "touchscreen", "触摸", "触控", "手势"},
+									Control: appSwitch(cx, host, ws, "settings-touch-gestures", func() bool { return host.prefs.Get().EnableTouchGestures }, func(v bool) {
+										updateSettingsPrefs(host, ws, func(p *Prefs) { p.EnableTouchGestures = v })
+									}),
+								},
+								{
 									ID:          "lightweight-mode",
 									Title:       tr.T("settings.lightweight.enable"),
 									Description: tr.T("settings.lightweight.description"),

@@ -136,4 +136,18 @@ func TestFreeformModeHidesFilterBarAndSearchesCanvasItems(t *testing.T) {
 	app.Settle()
 	app.Find("id:header-search")
 	app.Find("id:filter-manage-btn")
+
+	items := ws.items.Get()
+	if len(items) < 2 {
+		t.Fatalf("expected at least 2 items, got %d", len(items))
+	}
+	ws.OpenPreview(items[0].ID)
+	app.Settle()
+	app.Find("id:preview-filmstrip-0")
+
+	ws.SavePrefs(func(p *Prefs) { p.LayoutMode = gallery.ModeFreeform })
+	app.Settle()
+	if app.Exists("id:preview-filmstrip-0") {
+		t.Fatal("expected preview filmstrip hidden in freeform mode")
+	}
 }

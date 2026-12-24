@@ -984,6 +984,10 @@
       "title": "Record source URL",
       "description": "After downloading a media URL, save the resolved page/source URL into the item metadata. This is an application setting and is not controlled by plugins."
     },
+    "touchGestures": {
+      "title": "Canvas touch gestures",
+      "description": "Enable finger touch pan and long-press gestures on desktop touchscreens (always enabled on mobile)"
+    },
     "dropZone": {
       "card": "Top Drop Zone",
       "enabled": "Show top drop zone",

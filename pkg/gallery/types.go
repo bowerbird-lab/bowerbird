@@ -146,6 +146,7 @@ type Spec struct {
 	SearchFreeformItems   func(query string, limit int) []FreeformSearchHit
 	FreeformSearchTrigger func() int
 	OnCanvasMonitor       func(CanvasMonitorSnapshot)
+	Paused                func() bool
 
 	SelectedIDs  func() []string
 	IsSelected   func(id string) bool
@@ -154,6 +155,7 @@ type Spec struct {
 	ClearSelect  func()
 
 	SingleClickActivate bool
+	EnableTouch         func() bool
 	OnActivate          func(id string)
 	OnToggleVariants    func(id string)
 	VariantToggleLabel  func(expanded bool) string

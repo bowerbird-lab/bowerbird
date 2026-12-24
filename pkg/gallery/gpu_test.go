@@ -549,3 +549,46 @@ func TestGPUMarqueeIgnoredInScrollbarGutterAndSkipsUnchangedSelection(t *testing
 	}
 	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 15, Y: 15}})
 }
+
+func TestDesktopTouchGesturesDisabledByDefaultAndEnabledByOption(t *testing.T) {
+	touchOn := false
+	contextCalls := 0
+	spec := Spec{
+		LayoutMode:  func() string { return ModeFreeform },
+		EnableTouch: func() bool { return touchOn },
+		OnBackgroundContextMenu: func(nsgocore.Point) {
+			contextCalls++
+		},
+	}
+	var st *gpuCanvasState
+	var inputNode nsgocore.View
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		st.cam.setViewport(800, 600)
+		st.cam.setMode(cameraModeFreeform)
+		modeMemo := nsgocore.NewMemo(cx, func() string { return ModeFreeform })
+		activePagesID := nsgocore.NewSignal(cx, "")
+		inputNode = renderGestureLayer(cx, &spec, st, activePagesID, func() {}, func() {}, modeMemo).(nsgocore.View)
+		return inputNode
+	})
+	defer st.atlas.Close()
+
+	app.Settle()
+	startX := st.cam.x
+	inputNode.OnLongPress(nsgocore.PressEvent{Position: nsgocore.Point{X: 100, Y: 100}})
+	inputNode.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureBegan, Pointer: nsgocore.PointerTouch, Position: nsgocore.Point{X: 100, Y: 100}})
+	inputNode.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureChanged, Pointer: nsgocore.PointerTouch, Translation: nsgocore.Point{X: 60, Y: 0}})
+	inputNode.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureEnded, Pointer: nsgocore.PointerTouch})
+	if contextCalls != 0 || st.cam.x != startX {
+		t.Fatalf("expected touch ignored when disabled: contextCalls=%d camX=%v want=%v", contextCalls, st.cam.x, startX)
+	}
+
+	touchOn = true
+	inputNode.OnLongPress(nsgocore.PressEvent{Position: nsgocore.Point{X: 100, Y: 100}})
+	inputNode.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureBegan, Pointer: nsgocore.PointerTouch, Position: nsgocore.Point{X: 100, Y: 100}})
+	inputNode.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureChanged, Pointer: nsgocore.PointerTouch, Translation: nsgocore.Point{X: 60, Y: 0}})
+	inputNode.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureEnded, Pointer: nsgocore.PointerTouch})
+	if contextCalls != 1 || st.cam.x == startX {
+		t.Fatalf("expected touch active when enabled: contextCalls=%d camX=%v startX=%v", contextCalls, st.cam.x, startX)
+	}
+}

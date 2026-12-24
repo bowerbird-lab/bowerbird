@@ -18,6 +18,7 @@ type RuntimeMonitor struct {
 	lastAnomalyAt time.Time
 	lastFailCount uint64
 	peakHeapBytes uint64
+	previewOpenAt time.Time
 }
 
 func newRuntimeMonitor() *RuntimeMonitor {
@@ -84,6 +85,64 @@ func (m *RuntimeMonitor) LogPeriodicSnapshot(ws *Workspace) {
 	}
 	detail := formatMonitorDetail(ws, snap, &ms, peak)
 	core.RecordLog(level, "monitor", "Display & memory snapshot", detail, 0)
+}
+
+func (m *RuntimeMonitor) MarkPreviewOpenStart() time.Time {
+	now := time.Now()
+	if m == nil {
+		return now
+	}
+	m.mu.Lock()
+	m.previewOpenAt = now
+	m.mu.Unlock()
+	return now
+}
+
+func (m *RuntimeMonitor) SincePreviewOpen() time.Duration {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	start := m.previewOpenAt
+	m.mu.Unlock()
+	if start.IsZero() {
+		return 0
+	}
+	return time.Since(start)
+}
+
+func (m *RuntimeMonitor) LogPreviewTiming(ws *Workspace, phase string, elapsed time.Duration, extra string) {
+	if m == nil {
+		return
+	}
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	_ = m.recordPeakHeap(ms.HeapAlloc)
+
+	m.mu.Lock()
+	snap := m.latestCanvas
+	m.mu.Unlock()
+
+	level := "perf"
+	if elapsed >= 50*time.Millisecond {
+		level = "warn"
+	}
+	const mb = 1024.0 * 1024.0
+	base := fmt.Sprintf(
+		"mode=%s scope=%s vis=%d atlasPending=%d atlasInFlight=%d atlasUploads=%d heap=%.1fMB",
+		snap.Mode,
+		snap.Scope,
+		snap.VisibleNodes,
+		snap.AtlasPending,
+		snap.AtlasInFlight,
+		snap.AtlasUploads,
+		float64(ms.HeapAlloc)/mb,
+	)
+	detail := base
+	if extra != "" {
+		detail = extra + " " + base
+	}
+	core.RecordLog(level, "monitor", "Preview "+phase, detail, elapsed.Milliseconds())
 }
 
 func (m *RuntimeMonitor) recordPeakHeap(cur uint64) uint64 {
