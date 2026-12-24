@@ -2214,22 +2214,36 @@ func (w *Workspace) StartItemDrag(cx *nsgocore.Scope, anchorID string, onEnd fun
 		}
 	}()
 
+	paths := make([]string, 0, len(dragItems))
+	for _, it := range dragItems {
+		if it.FilePath != "" {
+			paths = append(paths, it.FilePath)
+		}
+	}
+	if len(paths) > 0 {
+		core.PrepareOutboundDragFiles(paths)
+	} else {
+		core.ClearOutboundDragFiles()
+	}
+
 	imgSrc, hotspot := dragPreviewImageSource(w.dragPreviewFor(dragItems))
-	core.LogDragTrace("nsapp-start-drag", fmt.Sprintf("ids=%v hasImage=%t", copied, !imgSrc.Empty()))
+	core.LogDragTrace("nsapp-start-drag", fmt.Sprintf("ids=%v paths=%d hasImage=%t", copied, len(paths), !imgSrc.Empty()))
 	_, err := desktop.StartDrag(cx, desktop.DragOptions{
 		Type:    appui.DragTypeItems,
 		Data:    appui.EncodeItemDragPayload(copied),
 		Value:   appui.ItemDragPayload{ItemIDs: copied},
-		Actions: desktop.DragActionMove | desktop.DragActionCopy | desktop.DragActionLink,
+		Actions: desktop.DragActionCopy,
 		Image:   imgSrc,
 		Hotspot: hotspot,
 		OnEnd: func(desktop.DragResult) {
+			core.ClearOutboundDragFiles()
 			if onEnd != nil {
 				onEnd()
 			}
 		},
 	})
 	if err != nil {
+		core.ClearOutboundDragFiles()
 		core.LogDragTrace("nsapp-start-drag-err", err.Error())
 		return false
 	}

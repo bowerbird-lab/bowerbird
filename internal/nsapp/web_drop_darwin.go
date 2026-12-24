@@ -100,6 +100,8 @@ var (
 	wdSelRegisteredDraggedTypes    objc.SEL
 	wdSelRegisterForDraggedTypes   objc.SEL
 	wdSelDraggingPasteboard        objc.SEL
+	wdSelDraggingSource            objc.SEL
+	wdSelRespondsToSelector        objc.SEL
 	wdSelAvailableTypeFromArray    objc.SEL
 	wdSelStringForType             objc.SEL
 	wdSelDataForType               objc.SEL
@@ -111,6 +113,10 @@ var (
 	wdSelLength                    objc.SEL
 	wdSelImageRepWithData          objc.SEL
 	wdSelRepUsingTypeProps         objc.SEL
+
+	wdValueDragProxyOnce  sync.Once
+	wdValueDragProxyObj   objc.ID
+	wdValueDragProxyStack []objc.ID
 )
 
 func bindWebDropSupport(cx *nsgocore.Scope, ws *Workspace) {
@@ -228,6 +234,8 @@ func initMacWebDropRuntime() bool {
 		wdSelRegisteredDraggedTypes = objc.RegisterName("registeredDraggedTypes")
 		wdSelRegisterForDraggedTypes = objc.RegisterName("registerForDraggedTypes:")
 		wdSelDraggingPasteboard = objc.RegisterName("draggingPasteboard")
+		wdSelDraggingSource = objc.RegisterName("draggingSource")
+		wdSelRespondsToSelector = objc.RegisterName("respondsToSelector:")
 		wdSelAvailableTypeFromArray = objc.RegisterName("availableTypeFromArray:")
 		wdSelStringForType = objc.RegisterName("stringForType:")
 		wdSelDataForType = objc.RegisterName("dataForType:")
@@ -362,7 +370,86 @@ func appendDraggedTypes(view objc.ID, extras []string) {
 	view.Send(wdSelRegisterForDraggedTypes, arr)
 }
 
+func getValueDragInfoProxy() objc.ID {
+	wdValueDragProxyOnce.Do(func() {
+		cls := objc.GetClass("BowerbirdValueDragInfoProxy")
+		if cls == 0 {
+			var err error
+			cls, err = objc.RegisterClass(
+				"BowerbirdValueDragInfoProxy",
+				objc.GetClass("NSObject"),
+				nil,
+				nil,
+				[]objc.MethodDef{
+					{
+						Cmd: wdSelDraggingPasteboard,
+						Fn: func(objc.ID, objc.SEL) objc.ID {
+							return 0
+						},
+					},
+					{
+						Cmd: wdSelRespondsToSelector,
+						Fn: func(_ objc.ID, _ objc.SEL, s objc.SEL) bool {
+							if s == wdSelDraggingPasteboard {
+								return true
+							}
+							if n := len(wdValueDragProxyStack); n > 0 {
+								return objc.Send[bool](wdValueDragProxyStack[n-1], wdSelRespondsToSelector, s)
+							}
+							return false
+						},
+					},
+					{
+						Cmd: objc.RegisterName("forwardingTargetForSelector:"),
+						Fn: func(objc.ID, objc.SEL, objc.SEL) objc.ID {
+							if n := len(wdValueDragProxyStack); n > 0 {
+								return wdValueDragProxyStack[n-1]
+							}
+							return 0
+						},
+					},
+				},
+			)
+			if err != nil {
+				return
+			}
+		}
+		wdValueDragProxyObj = objc.ID(cls).Send(wdSelAlloc).Send(objc.RegisterName("init"))
+	})
+	return wdValueDragProxyObj
+}
+
+func isInProcessNsgoValueDrag(info objc.ID) bool {
+	if info == 0 {
+		return false
+	}
+	cls := objc.GetClass("NsgoDragSessionSource")
+	if cls == 0 {
+		return false
+	}
+	if !objc.Send[bool](info, wdSelRespondsToSelector, wdSelDraggingSource) {
+		return false
+	}
+	src := info.Send(wdSelDraggingSource)
+	return src != 0 && objc.Send[bool](src, wdSelIsKindOfClass, objc.ID(cls))
+}
+
 func macSurfaceDraggingEntered(self, cmd, info uintptr) uintptr {
+	if isInProcessNsgoValueDrag(objc.ID(info)) {
+		delete(macWebDropActive, self)
+		if origSurfaceDraggingEntered == 0 {
+			return macDragOperationNone
+		}
+		proxy := getValueDragInfoProxy()
+		if proxy == 0 {
+			orig, _, _ := purego.SyscallN(origSurfaceDraggingEntered, self, cmd, info)
+			return orig
+		}
+		wdValueDragProxyStack = append(wdValueDragProxyStack, objc.ID(info))
+		orig, _, _ := purego.SyscallN(origSurfaceDraggingEntered, self, cmd, uintptr(proxy))
+		wdValueDragProxyStack = wdValueDragProxyStack[:len(wdValueDragProxyStack)-1]
+		return orig
+	}
 	var orig uintptr
 	if origSurfaceDraggingEntered != 0 {
 		orig, _, _ = purego.SyscallN(origSurfaceDraggingEntered, self, cmd, info)

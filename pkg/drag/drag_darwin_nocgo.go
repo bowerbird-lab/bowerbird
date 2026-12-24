@@ -53,6 +53,13 @@ var (
 	darwinDragEndMu sync.Mutex
 	darwinDragEndFn func()
 
+	darwinHookOnce             sync.Once
+	darwinGetMethod            func(objc.Class, objc.SEL) uintptr
+	darwinGetIMP               func(uintptr) uintptr
+	darwinSetIMP               func(uintptr, uintptr) uintptr
+	origBeginDraggingSession   uintptr
+	cbBeginDraggingSession     uintptr
+
 	darwinDragSource objc.ID
 
 	selAlloc                                        objc.SEL
@@ -135,6 +142,9 @@ func initDarwinDrag() error {
 
 		purego.RegisterLibFunc(&darwinPoolPush, objcLib, "objc_autoreleasePoolPush")
 		purego.RegisterLibFunc(&darwinPoolPop, objcLib, "objc_autoreleasePoolPop")
+		purego.RegisterLibFunc(&darwinGetMethod, objcLib, "class_getInstanceMethod")
+		purego.RegisterLibFunc(&darwinGetIMP, objcLib, "method_getImplementation")
+		purego.RegisterLibFunc(&darwinSetIMP, objcLib, "method_setImplementation")
 
 		selAlloc = objc.RegisterName("alloc")
 		selInit = objc.RegisterName("init")
@@ -553,7 +563,128 @@ func CopyFiles(paths []string) error {
 	return nil
 }
 
-func InstallHook() {}
+func InstallHook() {
+	if err := initDarwinDrag(); err != nil {
+		return
+	}
+	darwinHookOnce.Do(func() {
+		cls := objc.GetClass("NSView")
+		if cls == 0 {
+			return
+		}
+		m := darwinGetMethod(cls, selBeginDraggingSessionWithItemsEventSource)
+		if m == 0 {
+			return
+		}
+		origBeginDraggingSession = darwinGetIMP(m)
+		cbBeginDraggingSession = purego.NewCallback(nocgoBeginDraggingSession)
+		darwinSetIMP(m, cbBeginDraggingSession)
+	})
+}
+
+func nocgoBeginDraggingSession(self, cmd, items, event, source uintptr) uintptr {
+	srcObj := objc.ID(source)
+	nsgoSrcCls := objc.GetClass("NsgoDragSessionSource")
+	selIsKindOfClass := objc.RegisterName("isKindOfClass:")
+	if srcObj != 0 && nsgoSrcCls != 0 && objc.Send[bool](srcObj, selIsKindOfClass, objc.ID(nsgoSrcCls)) {
+		paths := TakePendingOutboundFiles()
+		if len(paths) > 0 {
+			files := validateDragPaths(paths)
+			if len(files) > 0 {
+				pool := darwinPoolPush()
+				defer darwinPoolPop(pool)
+
+				frame := cgRect{Size: cgSize{Width: 48, Height: 48}}
+				var previewImg objc.ID
+				origArr := objc.ID(items)
+				if origArr != 0 && objc.Send[uint](origArr, selCount) > 0 {
+					origItem := origArr.Send(selFirstObject)
+					if origItem != 0 {
+						frame = objc.Send[cgRect](origItem, objc.RegisterName("draggingFrame"))
+						comps := origItem.Send(objc.RegisterName("imageComponents"))
+						if comps != 0 {
+							clsNSImage := objc.ID(objc.GetClass("NSImage"))
+							selContents := objc.RegisterName("contents")
+							selObjAt := objc.RegisterName("objectAtIndex:")
+							n := objc.Send[uint](comps, selCount)
+							for i := range n {
+								comp := comps.Send(selObjAt, i)
+								if comp == 0 {
+									continue
+								}
+								contents := comp.Send(selContents)
+								if contents != 0 && objc.Send[bool](contents, selIsKindOfClass, clsNSImage) {
+									previewImg = contents
+									break
+								}
+							}
+						}
+					}
+				}
+
+				clsNSURL := objc.ID(objc.GetClass("NSURL"))
+				clsNSDraggingItem := objc.ID(objc.GetClass("NSDraggingItem"))
+				clsNSMutableArray := objc.ID(objc.GetClass("NSMutableArray"))
+				workspace := objc.ID(objc.GetClass("NSWorkspace")).Send(selSharedWorkspace)
+
+				fileItems := clsNSMutableArray.Send(selArrayWithCapacity, uint(len(files)))
+				nsPaths := clsNSMutableArray.Send(selArrayWithCapacity, uint(len(files)))
+				for i, f := range files {
+					nsPath := nsString(f.path)
+					nsPaths.Send(selAddObject, nsPath)
+					fileURL := clsNSURL.Send(selFileURLWithPathIsDirectory, nsPath, f.isDir)
+					if fileURL == 0 {
+						continue
+					}
+					di := clsNSDraggingItem.Send(selAlloc).Send(selInitWithPasteboardWriter, fileURL)
+					if di == 0 {
+						continue
+					}
+					if i == 0 {
+						if previewImg != 0 {
+							di.Send(selSetDraggingFrameContents, frame, previewImg)
+						} else {
+							icon := workspace.Send(selIconForFile, nsPath)
+							if icon != 0 {
+								icon.Send(selSetSize, cgSize{Width: 48, Height: 48})
+							}
+							di.Send(selSetDraggingFrameContents, cgRect{
+								Origin: frame.Origin,
+								Size:   cgSize{Width: 48, Height: 48},
+							}, icon)
+						}
+					} else {
+						di.Send(selSetDraggingFrameContents, cgRect{
+							Origin: frame.Origin,
+							Size:   cgSize{Width: 1, Height: 1},
+						}, objc.ID(0))
+					}
+					fileItems.Send(selAddObject, di)
+					di.Send(selRelease)
+				}
+
+				if objc.Send[uint](fileItems, selCount) > 0 && origBeginDraggingSession != 0 {
+					session, _, _ := purego.SyscallN(origBeginDraggingSession, self, cmd, uintptr(fileItems), event, source)
+					if session != 0 {
+						sessObj := objc.ID(session)
+						if previewImg != 0 {
+							sessObj.Send(selSetDraggingFormation, nsDraggingFormationNone)
+						}
+						if pb := sessObj.Send(selDraggingPasteboard); pb != 0 {
+							pb.Send(selSetPropertyListForType, nsPaths, nsString("NSFilenamesPboardType"))
+						}
+					}
+					return session
+				}
+			}
+		}
+	}
+	if origBeginDraggingSession == 0 {
+		return 0
+	}
+	r1, _, _ := purego.SyscallN(origBeginDraggingSession, self, cmd, items, event, source)
+	return r1
+}
 
 func AugmentPasteboardForTesting(paths []string) ([]string, error) {
 	out := make([]string, 0, len(paths))

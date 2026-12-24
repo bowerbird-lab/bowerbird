@@ -11,6 +11,7 @@ package drag
 #import <objc/runtime.h>
 
 extern void bowerbirdOnNativeDragEnded(void);
+extern int bowerbirdTakePendingOutboundPaths(char ***outPaths);
 
 @interface NativeFileDragSource : NSObject <NSDraggingSource>
 @end
@@ -184,6 +185,83 @@ static NSDragOperation bowerbird_wkSourceOpMask(id self, SEL _cmd, NSDraggingSes
 // 2. Hook NSView beginDraggingSessionWithItems:event:source:
 static NSDraggingSession* (*orig_beginDraggingSession)(id, SEL, NSArray*, NSEvent*, id<NSDraggingSource>) = NULL;
 static NSDraggingSession* bowerbird_beginDraggingSession(id self, SEL _cmd, NSArray* items, NSEvent* event, id<NSDraggingSource> source) {
+    Class nsgoSrcCls = NSClassFromString(@"NsgoDragSessionSource");
+    if (source != nil && nsgoSrcCls != nil && [(id)source isKindOfClass:nsgoSrcCls]) {
+        char **rawPaths = NULL;
+        int count = bowerbirdTakePendingOutboundPaths(&rawPaths);
+        if (count > 0 && rawPaths != NULL) {
+            @autoreleasepool {
+                NSFileManager *fm = [NSFileManager defaultManager];
+                NSMutableArray<NSURL *> *fileURLs = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+                NSMutableArray<NSString *> *filePaths = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+                for (int i = 0; i < count; i++) {
+                    if (rawPaths[i] == NULL) {
+                        continue;
+                    }
+                    NSString *p = [NSString stringWithUTF8String:rawPaths[i]];
+                    free(rawPaths[i]);
+                    if (!p || [p length] == 0) {
+                        continue;
+                    }
+                    BOOL isDir = NO;
+                    if ([fm fileExistsAtPath:p isDirectory:&isDir]) {
+                        NSURL *u = [NSURL fileURLWithPath:p isDirectory:isDir];
+                        if (u) {
+                            [fileURLs addObject:u];
+                            [filePaths addObject:p];
+                        }
+                    }
+                }
+                free(rawPaths);
+                if ([fileURLs count] > 0) {
+                    NSDraggingItem *origItem = (items && [items count] > 0) ? items[0] : nil;
+                    NSRect frame = origItem ? [origItem draggingFrame] : NSMakeRect(0, 0, 48, 48);
+                    NSImage *previewImg = nil;
+                    if (origItem) {
+                        for (NSDraggingImageComponent *comp in [origItem imageComponents]) {
+                            id contents = [comp contents];
+                            if ([contents isKindOfClass:[NSImage class]]) {
+                                previewImg = (NSImage *)contents;
+                                break;
+                            }
+                        }
+                    }
+                    NSMutableArray<NSDraggingItem *> *fileItems = [NSMutableArray arrayWithCapacity:[fileURLs count]];
+                    for (NSUInteger i = 0; i < [fileURLs count]; i++) {
+                        NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:fileURLs[i]];
+                        if (i == 0) {
+                            if (previewImg != nil) {
+                                [di setDraggingFrame:frame contents:previewImg];
+                            } else {
+                                NSImage *icon = [[NSWorkspace sharedWorkspace] iconForFile:filePaths[0]];
+                                if (icon) {
+                                    [icon setSize:NSMakeSize(48, 48)];
+                                }
+                                [di setDraggingFrame:NSMakeRect(frame.origin.x, frame.origin.y, 48, 48) contents:icon];
+                            }
+                        } else {
+                            [di setDraggingFrame:NSMakeRect(frame.origin.x, frame.origin.y, 1, 1) contents:nil];
+                        }
+                        [fileItems addObject:di];
+                    }
+                    NSDraggingSession *session = orig_beginDraggingSession ? orig_beginDraggingSession(self, _cmd, fileItems, event, source) : nil;
+                    if (session != nil) {
+                        if (previewImg != nil) {
+                            [session setDraggingFormation:NSDraggingFormationNone];
+                        }
+                        NSPasteboard *pb = [session draggingPasteboard];
+                        if (pb) {
+                            #pragma clang diagnostic push
+                            #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                            [pb setPropertyList:filePaths forType:NSFilenamesPboardType];
+                            #pragma clang diagnostic pop
+                        }
+                    }
+                    return session;
+                }
+            }
+        }
+    }
     NSDraggingSession *session = nil;
     if (orig_beginDraggingSession) {
         session = orig_beginDraggingSession(self, _cmd, items, event, source);
@@ -573,6 +651,42 @@ static int testPasteboardAugmentation(const char **paths, int count, char ***out
         return 0;
     }
 }
+
+static bool testOutboundFileURLPasteboard(const char **paths, int count, bool *outHasPlainText, int *outURLCount, int *outFilenameCount) {
+    @autoreleasepool {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSMutableArray<NSURL *> *fileURLs = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+        NSMutableArray<NSString *> *filePaths = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+        for (int i = 0; i < count; i++) {
+            if (!paths[i]) continue;
+            NSString *p = [NSString stringWithUTF8String:paths[i]];
+            BOOL isDir = NO;
+            if (p && [fm fileExistsAtPath:p isDirectory:&isDir]) {
+                NSURL *u = [NSURL fileURLWithPath:p isDirectory:isDir];
+                if (u) {
+                    [fileURLs addObject:u];
+                    [filePaths addObject:p];
+                }
+            }
+        }
+        NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
+        [pb clearContents];
+        [pb writeObjects:fileURLs];
+        #pragma clang diagnostic push
+        #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [pb setPropertyList:filePaths forType:NSFilenamesPboardType];
+        NSArray *filenames = [pb propertyListForType:NSFilenamesPboardType];
+        #pragma clang diagnostic pop
+        NSArray *urls = [pb readObjectsForClasses:@[[NSURL class]]
+                                          options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+        NSString *plain = [pb stringForType:NSPasteboardTypeString];
+        if (outHasPlainText) *outHasPlainText = (plain != nil && [plain length] > 0);
+        if (outURLCount) *outURLCount = (int)[urls count];
+        if (outFilenameCount) *outFilenameCount = (int)[filenames count];
+        [pb releaseGlobally];
+        return true;
+    }
+}
 */
 import "C"
 import (
@@ -661,4 +775,22 @@ func AugmentPasteboardForTesting(paths []string) ([]string, error) {
 		C.freeCString(cSlice[i])
 	}
 	return result, nil
+}
+
+func checkOutboundFileURLPasteboard(paths []string) (hasPlainText bool, urlCount, filenameCount int, err error) {
+	if len(paths) == 0 {
+		return false, 0, 0, errors.New("no paths")
+	}
+	cPaths := make([]*C.char, len(paths))
+	for i, p := range paths {
+		cPaths[i] = C.CString(p)
+		defer C.freeCString(cPaths[i])
+	}
+	var cPlain C.bool
+	var cURLs, cNames C.int
+	ok := C.testOutboundFileURLPasteboard((**C.char)(&cPaths[0]), C.int(len(paths)), &cPlain, &cURLs, &cNames)
+	if !bool(ok) {
+		return false, 0, 0, errors.New("outbound pasteboard test failed")
+	}
+	return bool(cPlain), int(cURLs), int(cNames), nil
 }

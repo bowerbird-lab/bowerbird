@@ -3,6 +3,7 @@ package drag
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -15,6 +16,9 @@ type Options struct {
 var (
 	tracerMu sync.RWMutex
 	tracerFn func(phase, detail string)
+
+	pendingOutboundMu    sync.Mutex
+	pendingOutboundPaths []string
 )
 
 func SetTracer(fn func(phase, detail string)) {
@@ -49,6 +53,57 @@ func ValidatePaths(paths []string) []string {
 		out = append(out, clean)
 	}
 	return out
+}
+
+func ValidateExistingPaths(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(paths))
+	seen := make(map[string]bool, len(paths))
+	for _, raw := range paths {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		if abs, err := filepath.Abs(clean); err == nil {
+			clean = abs
+		}
+		if seen[clean] {
+			continue
+		}
+		if _, err := os.Stat(clean); err != nil {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func SetPendingOutboundFiles(paths []string) {
+	valid := ValidateExistingPaths(paths)
+	pendingOutboundMu.Lock()
+	pendingOutboundPaths = valid
+	pendingOutboundMu.Unlock()
+}
+
+func TakePendingOutboundFiles() []string {
+	pendingOutboundMu.Lock()
+	out := pendingOutboundPaths
+	pendingOutboundPaths = nil
+	pendingOutboundMu.Unlock()
+	return out
+}
+
+func ClearPendingOutboundFiles() {
+	pendingOutboundMu.Lock()
+	pendingOutboundPaths = nil
+	pendingOutboundMu.Unlock()
 }
 
 func callOnEnd(fn func()) {

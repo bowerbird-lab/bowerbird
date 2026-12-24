@@ -65,3 +65,32 @@ func TestCopyFilesValidation(t *testing.T) {
 		t.Fatal("expected error for missing file")
 	}
 }
+
+func TestPendingOutboundFiles(t *testing.T) {
+	ClearPendingOutboundFiles()
+	dir := t.TempDir()
+	f1 := filepath.Join(dir, "a.png")
+	if err := os.WriteFile(f1, []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "bundle.rtfd")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing.png")
+
+	SetPendingOutboundFiles([]string{"", missing, f1, f1, sub})
+	got := TakePendingOutboundFiles()
+	if len(got) != 2 || got[0] != f1 || got[1] != sub {
+		t.Fatalf("TakePendingOutboundFiles = %v, want [%s %s]", got, f1, sub)
+	}
+	if again := TakePendingOutboundFiles(); len(again) != 0 {
+		t.Fatalf("second TakePendingOutboundFiles = %v, want empty", again)
+	}
+
+	SetPendingOutboundFiles([]string{f1})
+	ClearPendingOutboundFiles()
+	if cleared := TakePendingOutboundFiles(); len(cleared) != 0 {
+		t.Fatalf("after ClearPendingOutboundFiles got %v, want empty", cleared)
+	}
+}

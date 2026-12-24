@@ -43,6 +43,14 @@ func StartNativeFilesDrag(paths []string, previewPNG []byte, hotspotX, hotspotY 
 	})
 }
 
+func PrepareOutboundDragFiles(paths []string) {
+	drag.SetPendingOutboundFiles(paths)
+}
+
+func ClearOutboundDragFiles() {
+	drag.ClearPendingOutboundFiles()
+}
+
 func CopyFilesToClipboard(paths []string) error {
 	return drag.CopyFiles(paths)
 }

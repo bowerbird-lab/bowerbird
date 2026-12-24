@@ -81,3 +81,71 @@ func TestMacPasteboardWebDropExtraction(t *testing.T) {
 		t.Fatal("expected plain non-URL text pasteboard to be ignored")
 	}
 }
+
+func TestValueDragInfoProxyHidesPasteboardAndForwardsSelectors(t *testing.T) {
+	if !initMacWebDropRuntime() {
+		t.Fatal("initMacWebDropRuntime failed")
+	}
+
+	pool := macWebDropPoolPush()
+	defer macWebDropPoolPop(pool)
+
+	type cgPoint struct {
+		X, Y float64
+	}
+	dummySrc := objc.ID(objc.GetClass("NSObject")).Send(wdSelAlloc).Send(objc.RegisterName("init"))
+	fakePB := objc.ID(objc.GetClass("NSObject")).Send(wdSelAlloc).Send(objc.RegisterName("init"))
+	selDraggingLocation := objc.RegisterName("draggingLocation")
+	wantPt := cgPoint{X: 123.5, Y: 456.25}
+
+	cls := objc.GetClass("BowerbirdFakeDraggingInfo")
+	if cls == 0 {
+		var err error
+		cls, err = objc.RegisterClass(
+			"BowerbirdFakeDraggingInfo",
+			objc.GetClass("NSObject"),
+			nil,
+			nil,
+			[]objc.MethodDef{
+				{
+					Cmd: wdSelDraggingPasteboard,
+					Fn:  func(objc.ID, objc.SEL) objc.ID { return fakePB },
+				},
+				{
+					Cmd: wdSelDraggingSource,
+					Fn:  func(objc.ID, objc.SEL) objc.ID { return dummySrc },
+				},
+				{
+					Cmd: selDraggingLocation,
+					Fn:  func(objc.ID, objc.SEL) cgPoint { return wantPt },
+				},
+			},
+		)
+		if err != nil {
+			t.Fatalf("RegisterClass BowerbirdFakeDraggingInfo: %v", err)
+		}
+	}
+	realInfo := objc.ID(cls).Send(wdSelAlloc).Send(objc.RegisterName("init"))
+	proxy := getValueDragInfoProxy()
+	if proxy == 0 {
+		t.Fatal("getValueDragInfoProxy returned nil")
+	}
+
+	wdValueDragProxyStack = append(wdValueDragProxyStack, realInfo)
+	defer func() {
+		wdValueDragProxyStack = wdValueDragProxyStack[:len(wdValueDragProxyStack)-1]
+	}()
+
+	if gotPB := proxy.Send(wdSelDraggingPasteboard); gotPB != 0 {
+		t.Fatalf("proxy.draggingPasteboard = %#x, want 0", gotPB)
+	}
+	if !objc.Send[bool](proxy, wdSelRespondsToSelector, wdSelDraggingSource) {
+		t.Fatal("proxy.respondsToSelector(draggingSource) = false, want true")
+	}
+	if gotSrc := proxy.Send(wdSelDraggingSource); gotSrc != dummySrc {
+		t.Fatalf("proxy.draggingSource = %#x, want %#x", gotSrc, dummySrc)
+	}
+	if gotPt := objc.Send[cgPoint](proxy, selDraggingLocation); gotPt != wantPt {
+		t.Fatalf("proxy.draggingLocation = %+v, want %+v", gotPt, wantPt)
+	}
+}
