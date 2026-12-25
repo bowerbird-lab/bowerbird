@@ -990,3 +990,173 @@ func TestGPUPanHitTestCorrectsOffsetPanPosition(t *testing.T) {
 		}
 	})
 }
+
+func TestMarqueeReleaseTrailingPressPreservesMultiSelection(t *testing.T) {
+	items := []Item{
+		{ID: "item-1", Name: "One", Width: 160, Height: 160},
+		{ID: "item-2", Name: "Two", Width: 160, Height: 160},
+	}
+	var selected []string
+	selectItemCalls := 0
+	clearSelectCalls := 0
+	spec := Spec{
+		Count: func() int { return len(items) },
+		IDAt: func(i int) string {
+			if i >= 0 && i < len(items) {
+				return items[i].ID
+			}
+			return ""
+		},
+		DimsAt: func(i int) (int, int) {
+			if i >= 0 && i < len(items) {
+				return items[i].Width, items[i].Height
+			}
+			return 160, 160
+		},
+		LayoutMode:  func() string { return ModeJustified },
+		SelectedIDs: func() []string { return selected },
+		SetSelection: func(ids []string) {
+			selected = slices.Clone(ids)
+		},
+		SelectItem: func(id string, _, _ bool) {
+			selectItemCalls++
+			selected = []string{id}
+		},
+		ClearSelect: func() {
+			clearSelectCalls++
+			selected = nil
+		},
+	}
+
+	var st *gpuCanvasState
+	var inputNode nsgocore.View
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		st.cam.setViewport(800, 600)
+		st.cam.setMode(cameraModeVertical)
+		st.cam.setContentHeight(2000)
+		plan := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160}, []float32{1, 1}, 800, 2, items[0].ID)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeJustified,
+			plan:      plan,
+			itemCount: 2,
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+		modeMemo := nsgocore.NewMemo(cx, func() string { return ModeJustified })
+		activePagesID := nsgocore.NewSignal(cx, "")
+		inputNode = renderGestureLayer(cx, &spec, st, activePagesID, func() {}, func() {}, modeMemo).(nsgocore.View)
+		return inputNode
+	})
+	defer st.atlas.Close()
+	app.Settle()
+
+	n1 := st.scene.byID["item-1"]
+	item1Center := nsgocore.Point{X: nsgocore.Points(n1.x.target + n1.w.target*0.5), Y: nsgocore.Points(n1.y.target + n1.h.target*0.5)}
+	emptyStart := nsgocore.Point{X: 500, Y: 400}
+	dragEndOverItem := nsgocore.Point{X: item1Center.X, Y: item1Center.Y}
+	wantBoth := []string{"item-1", "item-2"}
+
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: emptyStart})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 10, Y: 10}})
+	if !st.marquee.active {
+		t.Fatal("expected marquee active")
+	}
+	if len(selected) != 2 {
+		t.Fatalf("expected 2 items selected during marquee, got %v", selected)
+	}
+	clearAfterMarqueeStart := clearSelectCalls
+	inputNode.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureEnded, Position: dragEndOverItem})
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: dragEndOverItem})
+	inputNode.OnPress(nsgocore.PressEvent{Position: dragEndOverItem, Clicks: 1})
+	if !slices.Equal(selected, wantBoth) {
+		t.Fatalf("expected marquee multi-selection %v preserved after trailing press on item, got %v", wantBoth, selected)
+	}
+	if selectItemCalls != 0 || clearSelectCalls != clearAfterMarqueeStart {
+		t.Fatalf("unexpected selection callbacks after marquee release: select=%d clearDelta=%d", selectItemCalls, clearSelectCalls-clearAfterMarqueeStart)
+	}
+
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: emptyStart})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 10, Y: 10}})
+	clearAfterMarqueeStart = clearSelectCalls
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: emptyStart})
+	inputNode.OnPress(nsgocore.PressEvent{Position: emptyStart, Clicks: 1})
+	if !slices.Equal(selected, wantBoth) {
+		t.Fatalf("expected marquee multi-selection %v preserved after trailing press on empty space, got %v", wantBoth, selected)
+	}
+	if selectItemCalls != 0 || clearSelectCalls != clearAfterMarqueeStart {
+		t.Fatalf("unexpected selection callbacks after empty-space marquee release: select=%d clearDelta=%d", selectItemCalls, clearSelectCalls-clearAfterMarqueeStart)
+	}
+
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: emptyStart})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 10, Y: 10}})
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: emptyStart})
+
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: item1Center})
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: item1Center})
+	inputNode.OnPress(nsgocore.PressEvent{Position: item1Center, Clicks: 1})
+	if selectItemCalls != 1 || !slices.Equal(selected, []string{"item-1"}) {
+		t.Fatalf("expected normal click to select item-1, calls=%d selected=%v", selectItemCalls, selected)
+	}
+
+	t.Run("freeform_drag", func(t *testing.T) {
+		ffSelected := slices.Clone(wantBoth)
+		ffSelectCalls := 0
+		ffClearCalls := 0
+		ffSpec := Spec{
+			Count:       spec.Count,
+			IDAt:        spec.IDAt,
+			DimsAt:      spec.DimsAt,
+			LayoutMode:  func() string { return ModeFreeform },
+			SelectedIDs: func() []string { return ffSelected },
+			SetSelection: func(ids []string) {
+				ffSelected = slices.Clone(ids)
+			},
+			SelectItem: func(id string, _, _ bool) {
+				ffSelectCalls++
+				ffSelected = []string{id}
+			},
+			ClearSelect: func() {
+				ffClearCalls++
+				ffSelected = nil
+			},
+		}
+		var ffSt *gpuCanvasState
+		var ffInput nsgocore.View
+		ffApp := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+			ffSt = newGPUCanvasState(cx)
+			ffSt.cam.setViewport(800, 600)
+			ffSt.cam.setMode(cameraModeFreeform)
+			plan := computePlanState(layoutPrefs{layoutMode: ModeFreeform, rowHeight: 160}, []float32{1, 1}, 800, 2, items[0].ID)
+			ffSt.scene.SyncLayout(sceneSyncParams{
+				mode:      ModeFreeform,
+				plan:      plan,
+				itemCount: 2,
+				idAt:      ffSpec.IDAt,
+				dimsAt:    ffSpec.DimsAt,
+				animate:   false,
+			})
+			ffSt.scene.SyncSelection(ffSelected)
+			modeMemo := nsgocore.NewMemo(cx, func() string { return ModeFreeform })
+			activePagesID := nsgocore.NewSignal(cx, "")
+			ffInput = renderGestureLayer(cx, &ffSpec, ffSt, activePagesID, func() {}, func() {}, modeMemo).(nsgocore.View)
+			return ffInput
+		})
+		defer ffSt.atlas.Close()
+		ffApp.Settle()
+
+		fn1 := ffSt.scene.byID["item-1"]
+		c1 := nsgocore.Point{X: nsgocore.Points(fn1.x.target + fn1.w.target*0.5), Y: nsgocore.Points(fn1.y.target + fn1.h.target*0.5)}
+		dragEnd := nsgocore.Point{X: c1.X + 40, Y: c1.Y}
+		ffInput.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: c1})
+		ffInput.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureBegan, Translation: nsgocore.Point{X: 10, Y: 0}, Position: nsgocore.Point{X: c1.X + 10, Y: c1.Y}})
+		ffInput.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureChanged, Translation: nsgocore.Point{X: 40, Y: 0}, Position: dragEnd})
+		ffInput.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureEnded, Translation: nsgocore.Point{X: 40, Y: 0}, Position: dragEnd})
+		ffInput.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: dragEnd})
+		ffInput.OnPress(nsgocore.PressEvent{Position: dragEnd, Clicks: 1})
+		if ffSelectCalls != 0 || ffClearCalls != 0 || !slices.Equal(ffSelected, wantBoth) {
+			t.Fatalf("expected freeform drag trailing press to preserve multi-selection %v, select=%d clear=%d selected=%v", wantBoth, ffSelectCalls, ffClearCalls, ffSelected)
+		}
+	})
+}

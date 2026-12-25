@@ -159,9 +159,10 @@ func renderGestureLayer(
 		viewOriginX     float64
 		viewOriginY     float64
 		hasViewOrigin   bool
-		pressDownX      float64
-		pressDownY      float64
-		pressDownValid  bool
+		pressDownX        float64
+		pressDownY        float64
+		pressDownValid    bool
+		suppressNextPress bool
 	)
 
 	recordViewOrigin := func(pos, page nsgocore.Point) {
@@ -278,7 +279,11 @@ func renderGestureLayer(
 		OnPress: func(ev nsgocore.PressEvent) {
 			recordViewOrigin(ev.Position, ev.PagePosition)
 			pressDownValid = false
-			if pointerDragItem || freeformDrag || middlePanActive || panKind != panNone {
+			if suppressNextPress {
+				suppressNextPress = false
+				return
+			}
+			if marqueeActive || pointerDragItem || freeformDrag || middlePanActive || panKind != panNone {
 				return
 			}
 			if focusGallery != nil {
@@ -474,6 +479,9 @@ func renderGestureLayer(
 					st.markDirty()
 				}
 			case nsgocore.GestureEnded, nsgocore.GestureCancelled:
+				if marqueeActive || panKind != panNone || freeformDrag || pointerDragItem {
+					suppressNextPress = true
+				}
 				marqueePending = false
 				pressDownValid = false
 				if panKind == panCanvas {
@@ -509,6 +517,7 @@ func renderGestureLayer(
 		OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
 			recordViewOrigin(ev.Position, ev.PagePosition)
 			pressDownValid = false
+			suppressNextPress = false
 			if freeformDrag {
 				st.scene.CancelFreeformDrag(false)
 				freeformDrag = false
@@ -581,6 +590,7 @@ func renderGestureLayer(
 					marqueeActive = false
 					st.marquee.active = false
 					marqueeBase = nil
+					suppressNextPress = true
 					st.markDirty()
 				}
 				return
@@ -605,6 +615,7 @@ func renderGestureLayer(
 						}
 						if spec.ClearSelect != nil {
 							spec.ClearSelect()
+							st.scene.SyncSelection(nil)
 						}
 					}
 					updateMarqueeSelection(px, py)
@@ -629,6 +640,7 @@ func renderGestureLayer(
 			if middlePanActive && (ev.Button == nsgocore.MouseButtonMiddle || ev.Button == 0) {
 				middlePanActive = false
 				panKind = panNone
+				suppressNextPress = true
 				st.cam.SetDragging(false)
 				return
 			}
@@ -637,6 +649,7 @@ func renderGestureLayer(
 				marqueeActive = false
 				st.marquee.active = false
 				marqueeBase = nil
+				suppressNextPress = true
 				st.markDirty()
 			}
 		},
