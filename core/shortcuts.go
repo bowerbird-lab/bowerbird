@@ -39,6 +39,7 @@ const (
 const (
 	ShortcutSearch          = "search"
 	ShortcutCopy            = "copy"
+	ShortcutPaste           = "paste"
 	ShortcutSelectAll       = "select-all"
 	ShortcutDismiss         = "dismiss"
 	ShortcutTogglePreview   = "toggle-preview"
@@ -82,6 +83,7 @@ func ShortcutCatalog() []ShortcutDef {
 
 		{ID: ShortcutSearch, Fixed: true},
 		{ID: ShortcutCopy, Fixed: true},
+		{ID: ShortcutPaste, Fixed: true},
 		{ID: ShortcutSelectAll, Fixed: true},
 		{ID: ShortcutDismiss, Fixed: true},
 		{ID: ShortcutTogglePreview, Fixed: true},
@@ -173,6 +175,7 @@ var defaultShortcutBindings = func() map[string]string {
 
 		ShortcutSearch:          "CmdOrCtrl+F",
 		ShortcutCopy:            "CmdOrCtrl+C",
+		ShortcutPaste:           "CmdOrCtrl+V",
 		ShortcutSelectAll:       "CmdOrCtrl+A",
 		ShortcutDismiss:         "Escape",
 		ShortcutTogglePreview:   "Space",

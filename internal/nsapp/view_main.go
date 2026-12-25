@@ -421,10 +421,11 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 	deleteHandler := func() { ws.RequestDeleteSelected() }
 	on(settings.Accelerator(core.ShortcutDelete), deleteHandler)
 	on(settings.Accelerator(core.ShortcutDeleteBackspace), deleteHandler)
-	on("mod+c", func() {
+	on(settings.Accelerator(core.ShortcutCopy), func() {
 		if len(ws.selectedIDs.Get()) > 0 || ws.activeItem.Get() != nil {
 			ws.CopySelected()
 		}
 	})
+	on(settings.Accelerator(core.ShortcutPaste), ws.PasteFromClipboard)
 	_ = host
 }

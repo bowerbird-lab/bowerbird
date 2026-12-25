@@ -1462,6 +1462,7 @@
     "zoom-reset": "重置缩放",
     "search": "搜索资源库",
     "copy": "复制选中项",
+    "paste": "粘贴到资源库",
     "select-all": "全选",
     "dismiss": "关闭预览 / 清除选择",
     "toggle-preview": "预览选中项",

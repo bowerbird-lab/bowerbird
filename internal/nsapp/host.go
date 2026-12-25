@@ -1797,7 +1797,11 @@ func (h *Host) buildAppMenu(cx *nsgocore.Scope) {
 				{Separator: true},
 				{Label: "Cut", Role: desktop.MenuCut},
 				{Label: "Copy", Role: desktop.MenuCopy},
-				{Label: "Paste", Role: desktop.MenuPaste},
+				{Label: "Paste", Role: desktop.MenuPaste, OnSelect: func() {
+					if _, ws := h.activeWorkspace(); ws != nil {
+						ws.PasteFromClipboard()
+					}
+				}},
 				{Label: "Select All", Role: desktop.MenuSelectAll},
 			},
 		},

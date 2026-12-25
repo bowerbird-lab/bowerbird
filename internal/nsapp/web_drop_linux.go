@@ -96,6 +96,10 @@ var (
 	lwdGInputStreamReadFinish  func(uintptr, uintptr, uintptr) uintptr
 	lwdGInputStreamCloseAsync  func(uintptr, int32, uintptr, uintptr, uintptr)
 	lwdGdkDisplayGetDefault    func() uintptr
+	lwdGdkDisplayGetClipboard  func(uintptr) uintptr
+	lwdGdkClipboardGetFormats  func(uintptr) uintptr
+	lwdGdkClipboardReadAsync   func(uintptr, *uintptr, int32, uintptr, uintptr, uintptr)
+	lwdGdkClipboardReadFinish  func(uintptr, uintptr, uintptr, uintptr) uintptr
 	lwdGtkWindowGetToplevels   func() uintptr
 	lwdGtkWindowGetTitle       func(uintptr) uintptr
 	lwdGtkWidgetGetVisible     func(uintptr) int32
@@ -254,6 +258,10 @@ func initLinuxWebDropRuntime() bool {
 			{&lwdGInputStreamReadFinish, gioLib, "g_input_stream_read_bytes_finish"},
 			{&lwdGInputStreamCloseAsync, gioLib, "g_input_stream_close_async"},
 			{&lwdGdkDisplayGetDefault, gtkLib, "gdk_display_get_default"},
+			{&lwdGdkDisplayGetClipboard, gtkLib, "gdk_display_get_clipboard"},
+			{&lwdGdkClipboardGetFormats, gtkLib, "gdk_clipboard_get_formats"},
+			{&lwdGdkClipboardReadAsync, gtkLib, "gdk_clipboard_read_async"},
+			{&lwdGdkClipboardReadFinish, gtkLib, "gdk_clipboard_read_finish"},
 			{&lwdGtkWindowGetToplevels, gtkLib, "gtk_window_get_toplevels"},
 			{&lwdGtkWindowGetTitle, gtkLib, "gtk_window_get_title"},
 			{&lwdGtkWidgetGetVisible, gtkLib, "gtk_widget_get_visible"},
@@ -592,12 +600,8 @@ func detachLinuxWebDropReg(reg *linuxWebDropReg) {
 	reg.destroyHandler = 0
 }
 
-func readLinuxDropMIMEs(drop uintptr) []string {
-	if drop == 0 || lwdGdkDropGetFormats == nil || lwdGdkFormatsGetMimeTypes == nil {
-		return nil
-	}
-	formats := lwdGdkDropGetFormats(drop)
-	if formats == 0 {
+func readLinuxFormatsMIMEs(formats uintptr) []string {
+	if formats == 0 || lwdGdkFormatsGetMimeTypes == nil {
 		return nil
 	}
 	var n uintptr
@@ -614,6 +618,13 @@ func readLinuxDropMIMEs(drop uintptr) []string {
 		out = append(out, linuxGoString(ptr))
 	}
 	return out
+}
+
+func readLinuxDropMIMEs(drop uintptr) []string {
+	if drop == 0 || lwdGdkDropGetFormats == nil {
+		return nil
+	}
+	return readLinuxFormatsMIMEs(lwdGdkDropGetFormats(drop))
 }
 
 func normalizeMIMEType(raw string) string {

@@ -1462,6 +1462,7 @@
     "zoom-reset": "Reset zoom",
     "search": "Search library",
     "copy": "Copy selection",
+    "paste": "Paste to library",
     "select-all": "Select all",
     "dismiss": "Close preview / clear selection",
     "toggle-preview": "Preview selection",
