@@ -196,7 +196,7 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 		} else if len(sel) > 1 {
 			left = ui.Text(tr.Tf("inspector.selectedCount", map[string]any{"count": len(sel)}), 13, ui.Semibold, colors.Text)
 		} else {
-			left = ui.Text(tr.T("inspector.title"), 13, ui.Semibold, colors.Text)
+			return nil
 		}
 
 		rightNodes := make([]nsgocore.Node, 0, 1)

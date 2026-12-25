@@ -2512,3 +2512,37 @@ func TestFolderOnlyCanvasScrollsToBottom(t *testing.T) {
 		t.Fatalf("expected resize on folder-only canvas not to bounce scroll back to 0")
 	}
 }
+
+func TestInspectorHeaderHiddenWhenNoSelection(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "InspectorHeaderLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	sampleDir := t.TempDir()
+	png := writeTestPNG(t, sampleDir, "sample.png", 64, 64, color.RGBA{R: 120, G: 160, B: 200, A: 255})
+	imported, err := svc.ImportFiles([]string{png})
+	if err != nil || len(imported) != 1 {
+		t.Fatalf("ImportFiles: %v len=%d", err, len(imported))
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+	app.Find("id:workspace-shell")
+	if app.Exists("id:inspector-header") {
+		t.Fatal("expected inspector-header to be hidden when no item is selected")
+	}
+
+	app.Press("id:gallery-item-" + imported[0].ID)
+	app.Find("id:inspector-header")
+	app.Find("id:inspector-tab-details")
+	app.Find("id:inspector-more-btn")
+}
