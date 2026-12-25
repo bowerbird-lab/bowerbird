@@ -5,6 +5,8 @@ import (
 )
 
 func TestCanvasPositionsPerScopeAndCleanup(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
 	mgr := NewLibraryManager()
 	t.Cleanup(func() { _ = mgr.CloseLibrary() })
 	if _, err := mgr.CreateLibrary(t.TempDir(), "CanvasTest"); err != nil {

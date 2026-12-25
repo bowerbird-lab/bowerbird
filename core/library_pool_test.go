@@ -11,6 +11,8 @@ import (
 
 func TestWindowServiceIndependentLibraries(t *testing.T) {
 	tempDir := t.TempDir()
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", tempDir)
+	t.Setenv("BOWERBIRD_API_PORT", "0")
 	t.Setenv("HOME", tempDir)
 	mgr := NewLibraryManager()
 	t.Cleanup(func() {
@@ -286,6 +288,7 @@ func TestLibraryPool_RepeatedLargeLibraryOpenCloseReclaimsHeap(t *testing.T) {
 
 	measureHeap := func() uint64 {
 		runtime.GC()
+		runtime.GC()
 		debug.FreeOSMemory()
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
@@ -310,6 +313,7 @@ func TestLibraryPool_RepeatedLargeLibraryOpenCloseReclaimsHeap(t *testing.T) {
 		if i == 0 {
 			openHeap = measureHeap()
 		}
+		runtime.KeepAlive(page)
 		winSvc.ReleaseWindow()
 		if got := mgr.Pool().RefCount(libLarge.Path); got != 0 {
 			t.Fatalf("iter %d RefCount(LargeLib) = %d, want 0", i, got)

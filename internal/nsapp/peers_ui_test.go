@@ -3,6 +3,7 @@ package nsapp
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -159,6 +160,8 @@ func TestMobileSetupPairComputerButton(t *testing.T) {
 
 func TestPeers_RemembersConnectedDevicesAcrossRestarts(t *testing.T) {
 	remoteDir := t.TempDir()
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", filepath.Join(remoteDir, "userdata"))
+	t.Setenv("BOWERBIRD_API_PORT", "0")
 	remoteMgr := core.NewLibraryManager()
 	t.Cleanup(func() { _ = remoteMgr.CloseLibrary() })
 	remoteSvc := core.NewService(remoteMgr)

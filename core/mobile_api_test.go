@@ -912,6 +912,7 @@ func TestMobileShareTextURLAndFolder(t *testing.T) {
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(homeDir, ".config"))
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", filepath.Join(homeDir, ".config", "bowerbird"))
 
 	tempDir := t.TempDir()
 	mgr := NewLibraryManager()

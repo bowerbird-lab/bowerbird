@@ -4,7 +4,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,11 +70,42 @@ func NewUserDataStore() (*UserDataStore, error) {
 		},
 	}
 
+	bakPath := store.filePath + ".bak"
 	if raw, err := os.ReadFile(store.filePath); err == nil {
 		var loaded UserData
 		if jsonErr := json.Unmarshal(raw, &loaded); jsonErr == nil {
+			if loaded.RecentLibraries == nil {
+				loaded.RecentLibraries = []string{}
+			}
 			store.data = loaded
+		} else {
+			log.Printf("[Core] failed to parse %s: %v", store.filePath, jsonErr)
+			corruptPath := fmt.Sprintf("%s.corrupt.%d", store.filePath, time.Now().Unix())
+			_ = os.WriteFile(corruptPath, raw, 0644)
+			if bakRaw, bakErr := os.ReadFile(bakPath); bakErr == nil {
+				var recovered UserData
+				if bakJSONErr := json.Unmarshal(bakRaw, &recovered); bakJSONErr == nil {
+					if recovered.RecentLibraries == nil {
+						recovered.RecentLibraries = []string{}
+					}
+					store.data = recovered
+					log.Printf("[Core] recovered user data from %s", bakPath)
+				}
+			}
 		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		if bakRaw, bakErr := os.ReadFile(bakPath); bakErr == nil {
+			var recovered UserData
+			if bakJSONErr := json.Unmarshal(bakRaw, &recovered); bakJSONErr == nil {
+				if recovered.RecentLibraries == nil {
+					recovered.RecentLibraries = []string{}
+				}
+				store.data = recovered
+				log.Printf("[Core] recovered user data from %s", bakPath)
+			}
+		}
+	} else {
+		log.Printf("[Core] failed to read %s: %v", store.filePath, err)
 	}
 
 	legacyPath := filepath.Join(appDataDir, "config.json")
@@ -102,17 +135,51 @@ func (s *UserDataStore) SetActiveLibraryPath(libPath string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.data.ActiveLibraryPath = libPath
+	trimmed := strings.TrimSpace(libPath)
+	clean := ""
+	if trimmed != "" {
+		clean = filepath.Clean(trimmed)
+	}
+	s.data.ActiveLibraryPath = clean
 	s.data.UpdatedAt = time.Now().Unix()
 
-	if libPath != "" {
-		recents := []string{libPath}
+	if clean != "" {
+		recents := []string{clean}
+		seen := map[string]bool{clean: true}
 		for _, p := range s.data.RecentLibraries {
-			if p != libPath && len(recents) < 10 {
-				recents = append(recents, p)
+			t := strings.TrimSpace(p)
+			if t == "" {
+				continue
 			}
+			norm := filepath.Clean(t)
+			if seen[norm] || len(recents) >= 10 {
+				continue
+			}
+			seen[norm] = true
+			recents = append(recents, norm)
 		}
 		s.data.RecentLibraries = recents
+
+		if len(s.data.OpenLibraries) <= 1 {
+			s.data.OpenLibraries = []string{clean}
+		} else {
+			open := make([]string, 0, len(s.data.OpenLibraries)+1)
+			open = append(open, clean)
+			seenOpen := map[string]bool{clean: true}
+			for _, p := range s.data.OpenLibraries {
+				t := strings.TrimSpace(p)
+				if t == "" {
+					continue
+				}
+				norm := filepath.Clean(t)
+				if seenOpen[norm] {
+					continue
+				}
+				seenOpen[norm] = true
+				open = append(open, norm)
+			}
+			s.data.OpenLibraries = open
+		}
 	}
 
 	return s.saveLocked()
@@ -182,15 +249,50 @@ func (s *UserDataStore) RemoveRecentLibrary(path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	trimmedTarget := strings.TrimSpace(path)
+	cleanTarget := filepath.Clean(trimmedTarget)
+	matches := func(p string) bool {
+		if p == path {
+			return true
+		}
+		if trimmedTarget == "" || cleanTarget == "." {
+			return false
+		}
+		t := strings.TrimSpace(p)
+		if t == "" {
+			return false
+		}
+		return filepath.Clean(t) == cleanTarget
+	}
+
 	filtered := make([]string, 0, len(s.data.RecentLibraries))
 	for _, p := range s.data.RecentLibraries {
-		if p != path {
+		if !matches(p) {
 			filtered = append(filtered, p)
 		}
 	}
 	s.data.RecentLibraries = filtered
-	if s.data.ActiveLibraryPath == path {
-		s.data.ActiveLibraryPath = ""
+
+	if len(s.data.OpenLibraries) > 0 {
+		openFiltered := make([]string, 0, len(s.data.OpenLibraries))
+		for _, p := range s.data.OpenLibraries {
+			if !matches(p) {
+				openFiltered = append(openFiltered, p)
+			}
+		}
+		if len(openFiltered) == 0 {
+			s.data.OpenLibraries = nil
+		} else {
+			s.data.OpenLibraries = openFiltered
+		}
+	}
+
+	if matches(s.data.ActiveLibraryPath) {
+		if len(s.data.OpenLibraries) > 0 {
+			s.data.ActiveLibraryPath = s.data.OpenLibraries[0]
+		} else {
+			s.data.ActiveLibraryPath = ""
+		}
 	}
 	s.data.UpdatedAt = time.Now().Unix()
 	return s.saveLocked()
@@ -634,15 +736,54 @@ func (s *UserDataStore) GetFilePath() string {
 	return s.filePath
 }
 
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, 0644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 func (s *UserDataStore) saveLocked() error {
 	bytes, err := json.MarshalIndent(s.data, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	tmpFile := s.filePath + ".tmp"
-	if err := os.WriteFile(tmpFile, bytes, 0644); err != nil {
+	if err := writeFileAtomic(s.filePath, bytes); err != nil {
 		return err
 	}
-	return os.Rename(tmpFile, s.filePath)
+	if s.data.ActiveLibraryPath != "" || len(s.data.OpenLibraries) > 0 || len(s.data.RecentLibraries) > 0 {
+		_ = writeFileAtomic(s.filePath+".bak", bytes)
+	}
+	return nil
 }

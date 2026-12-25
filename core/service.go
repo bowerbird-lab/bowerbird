@@ -133,6 +133,14 @@ func (s *Service) CreateLibrary(parentDir string, libName string) (*LibraryInfo,
 }
 
 func (s *Service) OpenLibrary(libraryPath string) (*LibraryInfo, error) {
+	return s.openLibrary(libraryPath, true)
+}
+
+func (s *Service) OpenLibraryWithoutPersist(libraryPath string) (*LibraryInfo, error) {
+	return s.openLibrary(libraryPath, false)
+}
+
+func (s *Service) openLibrary(libraryPath string, persistUserData bool) (*LibraryInfo, error) {
 	root := s.root()
 	if root == nil {
 		return nil, ErrCoreNotInitialized
@@ -151,7 +159,7 @@ func (s *Service) OpenLibrary(libraryPath string) (*LibraryInfo, error) {
 		} else if !s.windowScoped && oldMgr != nil {
 			pool.Release(oldMgr)
 		}
-		if root.userData != nil {
+		if persistUserData && root.userData != nil {
 			_ = root.userData.SetActiveLibraryPath(libraryPath)
 		}
 		info := newMgr.GetActiveLibrary()
@@ -162,7 +170,7 @@ func (s *Service) OpenLibrary(libraryPath string) (*LibraryInfo, error) {
 		}
 		return info, nil
 	}
-	info, err := s.mgr.OpenLibrary(libraryPath)
+	info, err := s.mgr.openLibraryInternal(libraryPath, persistUserData)
 	if err != nil {
 		return nil, WrapAppError(ErrCodeInvalidLibDir, err)
 	}

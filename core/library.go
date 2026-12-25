@@ -146,16 +146,26 @@ func NewLibraryManager() *LibraryManager {
 	}
 
 	if store != nil {
-		candidates := store.GetOpenLibraries()
-		if len(candidates) == 0 {
-			if savedPath := store.GetActiveLibraryPath(); savedPath != "" {
-				candidates = []string{savedPath}
+		openLibs := store.GetOpenLibraries()
+		candidates := make([]string, 0, len(openLibs)+1)
+		seen := make(map[string]bool, len(openLibs)+1)
+		addCandidate := func(p string) {
+			trimmed := strings.TrimSpace(p)
+			if trimmed == "" {
+				return
 			}
+			clean := filepath.Clean(trimmed)
+			if seen[clean] {
+				return
+			}
+			seen[clean] = true
+			candidates = append(candidates, clean)
 		}
+		for _, p := range openLibs {
+			addCandidate(p)
+		}
+		addCandidate(store.GetActiveLibraryPath())
 		for _, savedPath := range candidates {
-			if savedPath == "" {
-				continue
-			}
 			if _, statErr := os.Stat(filepath.Join(savedPath, "library.json")); statErr != nil {
 				continue
 			}

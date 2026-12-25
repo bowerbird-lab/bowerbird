@@ -254,3 +254,97 @@ func TestRecordOpenLibrariesPrioritizesLastFocusedWindow(t *testing.T) {
 		t.Fatalf("GetActiveLibraryPath after focusing main = %q, want %q", got, filepath.Clean(libA.Path))
 	}
 }
+
+func TestRestoreSecondaryLibraryWindowsPreservesPrimaryOrder(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("uses headless window model")
+	}
+	dataDir := t.TempDir()
+	libRoot := filepath.Join(dataDir, "libs")
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", dataDir)
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+	t.Setenv("HOME", dataDir)
+
+	mgr := core.NewLibraryManager()
+	t.Cleanup(func() { mgr.Shutdown() })
+	libA, err := mgr.CreateLibrary(libRoot, "Alpha")
+	if err != nil {
+		t.Fatalf("CreateLibrary Alpha: %v", err)
+	}
+	libB, err := mgr.CreateLibrary(libRoot, "Beta")
+	if err != nil {
+		t.Fatalf("CreateLibrary Beta: %v", err)
+	}
+	libC, err := mgr.CreateLibrary(libRoot, "Gamma")
+	if err != nil {
+		t.Fatalf("CreateLibrary Gamma: %v", err)
+	}
+	if _, err := mgr.OpenLibrary(libA.Path); err != nil {
+		t.Fatalf("OpenLibrary Alpha: %v", err)
+	}
+	mgr.Pool().RegisterInitial(mgr)
+	if err := mgr.GetUserDataStore().SetRestoreLastWindows(true); err != nil {
+		t.Fatalf("SetRestoreLastWindows: %v", err)
+	}
+	want := []string{filepath.Clean(libA.Path), filepath.Clean(libB.Path), filepath.Clean(libC.Path)}
+	if err := mgr.GetUserDataStore().SetOpenLibraries(want); err != nil {
+		t.Fatalf("SetOpenLibraries: %v", err)
+	}
+
+	svc := core.NewService(mgr)
+	core.AttachManager(svc, mgr)
+
+	var host *Host
+	app := nsgotest.StartApp(
+		t,
+		func(cx *nsgocore.Scope) {
+			host = newHostBase(mgr, svc, dataDir, HostAssets{}, true)
+			host.app = cx
+			host.engineGID.Store(currentGID())
+			host.BindScope(cx)
+			core.AttachHost(svc, host)
+			host.OpenMainWindow()
+			host.restoreSecondaryLibraryWindows()
+		},
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{
+			OS:    nsgocore.OSMacOS,
+			Idiom: nsgocore.IdiomDesktop,
+		}),
+	)
+	app.Settle()
+
+	if got := mgr.GetUserDataStore().GetActiveLibraryPath(); got != filepath.Clean(libA.Path) {
+		t.Fatalf("GetActiveLibraryPath after restore = %q, want %q", got, filepath.Clean(libA.Path))
+	}
+	if got := mgr.GetUserDataStore().GetOpenLibraries(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("GetOpenLibraries after restore = %v, want %v", got, want)
+	}
+}
+
+func TestEnterLightweightModePreservesOpenLibraries(t *testing.T) {
+	mgr, _, host, app, libA, libB := setupMultiWindowTestHost(t)
+
+	app.Post(func() {
+		host.OpenNewMainWindow(libB.Path)
+	})
+	app.Settle()
+
+	app.Post(func() {
+		host.EnterLightweightMode()
+	})
+	app.Settle()
+
+	app.Post(func() {
+		host.recordOpenLibraries()
+	})
+	app.Settle()
+
+	want := []string{filepath.Clean(libB.Path), filepath.Clean(libA.Path)}
+	if got := mgr.GetUserDataStore().GetOpenLibraries(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("GetOpenLibraries after EnterLightweightMode = %v, want %v", got, want)
+	}
+	if got := mgr.GetUserDataStore().GetActiveLibraryPath(); got != filepath.Clean(libB.Path) {
+		t.Fatalf("GetActiveLibraryPath after EnterLightweightMode = %q, want %q", got, filepath.Clean(libB.Path))
+	}
+}

@@ -933,7 +933,9 @@ func (h *Host) OpenMainWindow() {
 							c.Cancel()
 							win.Hide()
 							h.scheduleLightweightIdleIfEnabled()
+							return
 						}
+						h.persistOpenLibrariesSnapshot()
 					})
 					wsc.Cleanup(func() {
 						h.mu.Lock()
@@ -1009,6 +1011,10 @@ func (h *Host) CloseMainWindow() {
 }
 
 func (h *Host) OpenNewMainWindow(libraryPath string) {
+	h.openNewMainWindow(libraryPath, true)
+}
+
+func (h *Host) openNewMainWindow(libraryPath string, persist bool) {
 	if h.app == nil {
 		return
 	}
@@ -1030,7 +1036,11 @@ func (h *Host) OpenNewMainWindow(libraryPath string) {
 			}
 		}
 		if libraryPath != "" {
-			_, _ = targetSvc.OpenLibrary(libraryPath)
+			if persist {
+				_, _ = targetSvc.OpenLibrary(libraryPath)
+			} else {
+				_, _ = targetSvc.OpenLibraryWithoutPersist(libraryPath)
+			}
 		}
 	} else {
 		targetSvc = h.svc
@@ -1157,6 +1167,23 @@ func (h *Host) Quit() {
 	h.recordOpenLibraries()
 	h.cancelPendingMemoryReclaim()
 	h.flushPrefsSave()
+}
+
+func (h *Host) persistOpenLibrariesSnapshot() {
+	if h == nil || h.mgr == nil || h.quitting.Load() || h.openLibsSaved.Load() {
+		return
+	}
+	store := h.mgr.GetUserDataStore()
+	if store == nil {
+		return
+	}
+	paths := h.collectOpenLibraryPaths()
+	if len(paths) == 0 {
+		return
+	}
+	if err := store.SetOpenLibraries(paths); err != nil {
+		log.Printf("[NSGo] save open libraries failed: %v", err)
+	}
 }
 
 func (h *Host) recordOpenLibraries() {
@@ -1321,7 +1348,7 @@ func (h *Host) restoreSecondaryLibraryWindows() {
 			continue
 		}
 		seen[clean] = true
-		h.OpenNewMainWindow(clean)
+		h.openNewMainWindow(clean, false)
 		restored = true
 	}
 	if restored {
@@ -1458,6 +1485,7 @@ func (h *Host) EnterLightweightMode() {
 	}
 	h.RunOnMain(func() {
 		h.CancelLightweightIdle()
+		h.persistOpenLibrariesSnapshot()
 		h.mu.Lock()
 		mainW := h.mainWin
 		h.mainWin = nil

@@ -22,6 +22,8 @@ import (
 
 func TestPluginAssetSaveAndInspectorActions(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", filepath.Join(dir, "userdata"))
+	t.Setenv("BOWERBIRD_API_PORT", "0")
 	mgr := core.NewLibraryManager()
 	t.Cleanup(func() { _ = mgr.CloseLibrary() })
 	svc := core.NewService(mgr)
