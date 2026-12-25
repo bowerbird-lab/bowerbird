@@ -204,6 +204,7 @@ var (
 	cacheTrash             lazyIcon
 	cacheUnlink            lazyIcon
 	cacheUpload            lazyIcon
+	cacheWifi              lazyIcon
 	cacheX                 lazyIcon
 	cacheZoomIn            lazyIcon
 	cacheZoomOut           lazyIcon
@@ -270,6 +271,7 @@ func Terminal() *core.SVG          { return cacheTerminal.get("terminal") }
 func Trash() *core.SVG             { return cacheTrash.get("trash") }
 func Unlink() *core.SVG            { return cacheUnlink.get("unlink") }
 func Upload() *core.SVG            { return cacheUpload.get("upload") }
+func Wifi() *core.SVG              { return cacheWifi.get("wifi") }
 func X() *core.SVG                 { return cacheX.get("x") }
 func ZoomIn() *core.SVG            { return cacheZoomIn.get("zoom-in") }
 func ZoomOut() *core.SVG           { return cacheZoomOut.get("zoom-out") }

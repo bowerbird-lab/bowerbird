@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 
@@ -24,16 +25,61 @@ func (w *Workspace) RemotePeer() *connect.PeerRecord {
 	return &cp
 }
 
+func (w *Workspace) postMain(fn func()) {
+	if fn == nil || w == nil {
+		return
+	}
+	w.mu.Lock()
+	sc := w.scope
+	w.mu.Unlock()
+	if sc != nil && !sc.Disposed() {
+		sc.Post(fn)
+		return
+	}
+	w.postUI(fn)
+}
+
+func remoteLibraryInfo(peer connect.PeerRecord, status *connect.Status) *core.LibraryInfo {
+	libName := ""
+	var itemCount int64
+	deviceID := strings.TrimSpace(peer.ID)
+	if status != nil {
+		libName = strings.TrimSpace(status.Name)
+		itemCount = int64(status.ItemCount)
+		if id := strings.TrimSpace(status.DeviceID); id != "" {
+			deviceID = id
+		}
+	}
+	if libName == "" {
+		libName = strings.TrimSpace(peer.LibraryName)
+	}
+	if libName == "" {
+		libName = strings.TrimSpace(peer.Name)
+	}
+	if libName == "" {
+		libName = peer.BaseURL
+	}
+	libID := "remote:" + peer.BaseURL
+	if deviceID != "" {
+		libID = "remote:" + deviceID
+	}
+	return &core.LibraryInfo{
+		ID:        libID,
+		Name:      libName,
+		Path:      peer.BaseURL,
+		ItemCount: itemCount,
+	}
+}
+
 func (w *Workspace) ConnectRemotePeer(rec connect.PeerRecord) {
 	if w == nil {
 		return
 	}
-	w.activateRemotePeer(rec)
+	if rec.ID == "" {
+		rec.ID = rec.BaseURL
+	}
+	rec.LastUsedAt = time.Now().UnixMilli()
 	if w.host != nil && w.host.PeerStore() != nil {
-		rec.LastUsedAt = time.Now().UnixMilli()
-		if rec.ID == "" {
-			rec.ID = rec.BaseURL
-		}
 		_ = w.host.PeerStore().Upsert(rec)
 		if rec.ID != "" {
 			_ = w.host.PeerStore().SetActive(rec.ID)
@@ -42,6 +88,7 @@ func (w *Workspace) ConnectRemotePeer(rec connect.PeerRecord) {
 	w.nav.Set(NavAll)
 	w.folderID.Set("")
 	w.clearLibraryState()
+	w.activateRemotePeer(rec)
 	w.RefreshAll()
 	w.bumpPeerRev()
 }
@@ -58,6 +105,9 @@ func (w *Workspace) activateRemotePeer(rec connect.PeerRecord) {
 	})
 	cp := rec
 	w.remotePeer = &cp
+	if w.library != nil {
+		w.library.Set(remoteLibraryInfo(rec, nil))
+	}
 }
 
 func (w *Workspace) restoreActiveRemotePeer() {
@@ -116,37 +166,39 @@ func (w *Workspace) refreshRemote(ctx context.Context, seq int64, req applogic.W
 		return
 	}
 
+	search := ""
+	if w.searchQuery != nil {
+		search = strings.TrimSpace(w.searchQuery.Get())
+	}
+	var filters applogic.Filters
+	if w.filters != nil {
+		filters = w.filters.Get()
+	}
+
 	run := func() {
 		status, statusErr := client.Status(ctx)
-		libName := strings.TrimSpace(status.Name)
-		if libName == "" {
-			libName = strings.TrimSpace(peer.LibraryName)
+		if statusErr != nil {
+			log.Printf("[RemotePeer] status failed (%s): %v", peer.BaseURL, statusErr)
 		}
-		if libName == "" {
-			libName = strings.TrimSpace(peer.Name)
-		}
-		if libName == "" {
-			libName = peer.BaseURL
-		}
-		libID := "remote:" + peer.BaseURL
-		if status.DeviceID != "" {
-			libID = "remote:" + status.DeviceID
-		}
-		lib := &core.LibraryInfo{
-			ID:        libID,
-			Name:      libName,
-			Path:      peer.BaseURL,
-			ItemCount: int64(status.ItemCount),
-		}
+		lib := remoteLibraryInfo(*peer, &status)
 
-		remoteFolders, _ := client.Folders(ctx)
+		remoteFolders, foldersErr := client.Folders(ctx)
+		if foldersErr != nil {
+			log.Printf("[RemotePeer] folders failed (%s): %v", peer.BaseURL, foldersErr)
+		}
 		folders := mapConnectFolders(remoteFolders)
 		folderIdx := applogic.NewFolderIndex(folders)
 
-		remoteTags, _ := client.Tags(ctx)
+		remoteTags, tagsErr := client.Tags(ctx)
+		if tagsErr != nil {
+			log.Printf("[RemotePeer] tags failed (%s): %v", peer.BaseURL, tagsErr)
+		}
 		tags := mapConnectTags(remoteTags)
 
-		remoteStats, _ := client.Stats(ctx)
+		remoteStats, statsErr := client.Stats(ctx)
+		if statsErr != nil {
+			log.Printf("[RemotePeer] stats failed (%s): %v", peer.BaseURL, statsErr)
+		}
 		stats := core.WorkspaceStats{
 			Total:              remoteStats.Total,
 			UntaggedCount:      remoteStats.UntaggedCount,
@@ -177,10 +229,9 @@ func (w *Workspace) refreshRemote(ctx context.Context, seq int64, req applogic.W
 					page, fetchErr = client.Query(ctx, req.Query, req.Sort, 0, 200)
 				} else {
 					spec := connect.QuerySpec{
-						Search:   strings.TrimSpace(w.searchQuery.Get()),
+						Search:   search,
 						FolderID: curFolder,
 					}
-					filters := w.filters.Get()
 					if len(filters.Types) > 0 {
 						spec.Type = filters.Types[0]
 					}
@@ -192,6 +243,9 @@ func (w *Workspace) refreshRemote(ctx context.Context, seq int64, req applogic.W
 					}
 					page, fetchErr = client.List(ctx, spec, req.Sort, 0, 200)
 				}
+			}
+			if fetchErr != nil {
+				log.Printf("[RemotePeer] items failed (%s, nav=%s): %v", peer.BaseURL, curNav, fetchErr)
 			}
 		}
 

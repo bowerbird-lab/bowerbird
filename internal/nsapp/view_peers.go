@@ -27,6 +27,7 @@ type peerViewState struct {
 	discoveredSig *nsgocore.Signal[[]connect.Service]
 	revSig        *nsgocore.Signal[int]
 	postUI        func(func())
+	postApp       func(func())
 	host          *Host
 	ws            *Workspace
 	svc           *core.Service
@@ -35,15 +36,23 @@ type peerViewState struct {
 func newPeerViewState(cx *nsgocore.Scope, host *Host, ws *Workspace) *peerViewState {
 	var svc *core.Service
 	var postUI func(func())
+	var postApp func(func())
 	if ws != nil {
 		svc = ws.svc
 		postUI = ws.postUI
+		postApp = ws.postMain
 	}
 	if svc == nil && host != nil {
 		svc = host.svc
 	}
+	if postApp == nil && host != nil {
+		postApp = host.Post
+	}
 	if cx != nil {
 		postUI = cx.Post
+		if postApp == nil {
+			postApp = cx.Post
+		}
 	}
 	return &peerViewState{
 		addressSig:    nsgocore.NewSignal(cx, ""),
@@ -53,6 +62,7 @@ func newPeerViewState(cx *nsgocore.Scope, host *Host, ws *Workspace) *peerViewSt
 		discoveredSig: nsgocore.NewSignalFunc(cx, []connect.Service(nil), nil),
 		revSig:        nsgocore.NewSignal(cx, 1),
 		postUI:        postUI,
+		postApp:       postApp,
 		host:          host,
 		ws:            ws,
 		svc:           svc,
@@ -118,24 +128,32 @@ func (s *peerViewState) pairAndSave(targetAddr, code string) {
 			Platform:    probe.Status.Platform,
 			LibraryName: probe.Status.Name,
 		}
+		if rec.ID == "" {
+			rec.ID = rec.BaseURL
+		}
+		rec.LastUsedAt = time.Now().UnixMilli()
 		if s.host != nil && s.host.PeerStore() != nil {
 			_ = s.host.PeerStore().Upsert(rec)
-			if rec.ID != "" {
-				_ = s.host.PeerStore().SetActive(rec.ID)
-			}
+			_ = s.host.PeerStore().SetActive(rec.ID)
 		}
 		s.postUI(func() {
 			s.addressSig.Set("")
 			s.codeSig.Set("")
 			s.statusMsgSig.Set("Paired with " + probe.BaseURL)
-			if s.ws != nil {
+			s.bump()
+		})
+		if s.ws != nil {
+			postApp := s.postApp
+			if postApp == nil {
+				postApp = s.ws.postMain
+			}
+			postApp(func() {
 				s.ws.ConnectRemotePeer(rec)
 				if s.ws.peersOpen != nil {
 					s.ws.peersOpen.Set(false)
 				}
-			}
-			s.bump()
-		})
+			})
+		}
 	}()
 }
 

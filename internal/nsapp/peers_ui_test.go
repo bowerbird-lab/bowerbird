@@ -149,6 +149,9 @@ func TestMobileSetupPairComputerButton(t *testing.T) {
 	if app.Find("id:welcome-view") == nil {
 		t.Fatal("expected welcome-view on mobile with no library and no paired peer")
 	}
+	if app.Exists("id:welcome-start-btn") {
+		app.Press("id:welcome-start-btn")
+	}
 	app.Press("id:welcome-scan-btn")
 	if app.WaitFor("id:workspace-shell", 3*time.Second) == nil {
 		t.Fatal("expected workspace-shell after scanning remote QR code")

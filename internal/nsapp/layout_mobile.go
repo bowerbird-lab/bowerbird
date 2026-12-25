@@ -30,7 +30,18 @@ func (mobileLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspace
 				},
 				Else: func(cx *nsgocore.Scope) nsgocore.Node {
 					return nsgocore.Show{
-						When: func() bool { return ws.library.Get() == nil },
+						When: func() bool {
+							if ws.peerRev != nil {
+								_ = ws.peerRev.Get()
+							}
+							if ws.IsRemote() {
+								return false
+							}
+							if store := host.PeerStore(); store != nil && store.ActiveID() != "" {
+								return false
+							}
+							return ws.library.Get() == nil
+						},
 						Then: func(cx *nsgocore.Scope) nsgocore.Node {
 							return SetupView(host, ws)(cx)
 						},

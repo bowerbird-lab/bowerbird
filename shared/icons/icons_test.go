@@ -112,6 +112,7 @@ func TestTypedAccessorsAndCaching(t *testing.T) {
 		{"trash", Trash},
 		{"unlink", Unlink},
 		{"upload", Upload},
+		{"wifi", Wifi},
 		{"x", X},
 		{"zoom-in", ZoomIn},
 		{"zoom-out", ZoomOut},
