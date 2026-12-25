@@ -479,7 +479,49 @@ func renderVirtualSlot(
 					},
 				},
 				nsgocore.Show{
-					When: func() bool { return itemMemo.Get().Rating > 0 },
+					When: func() bool { return spec.MultiSelect != nil && spec.MultiSelect() },
+					Then: func(cx *nsgocore.Scope) nsgocore.Node {
+						return nsgocore.View{
+							TestID:        "gallery-check-" + itemID,
+							PointerEvents: nsgocore.PointerEventsNone,
+							Style: nsgocore.Style{
+								Position:       nsgocore.Absolute,
+								Top:            nsgocore.Pt(8),
+								Right:          nsgocore.Pt(8),
+								Width:          nsgocore.Pt(24),
+								Height:         nsgocore.Pt(24),
+								CornerRadius:   999,
+								AlignItems:     nsgocore.AlignCenter,
+								JustifyContent: nsgocore.JustifyCenter,
+							},
+							StyleFunc: func() nsgocore.Style {
+								if selMemo.Get() {
+									return nsgocore.Style{
+										Background:  colors.Accent(),
+										BorderWidth: 2,
+										BorderColor: nsgocore.RGB(0xFFFFFF),
+										Shadows:     []nsgocore.BoxShadow{{Offset: nsgocore.Point{Y: 2}, Blur: 6, Color: nsgocore.RGBA(0, 0.22)}},
+									}
+								}
+								return nsgocore.Style{
+									Background:  nsgocore.RGBA(0, 0.22),
+									BorderWidth: 1.5,
+									BorderColor: nsgocore.RGBA(0xFFFFFF, 0.85),
+								}
+							},
+							Children: []nsgocore.Node{
+								nsgocore.Show{
+									When: selMemo.Get,
+									Then: func(*nsgocore.Scope) nsgocore.Node {
+										return ui.Icon(icons.Check, 13, func() nsgocore.Color { return nsgocore.RGB(0xFFFFFF) })
+									},
+								},
+							},
+						}
+					},
+				},
+				nsgocore.Show{
+					When: func() bool { return itemMemo.Get().Rating > 0 && (spec.MultiSelect == nil || !spec.MultiSelect()) },
 					Then: func(cx *nsgocore.Scope) nsgocore.Node {
 						return nsgocore.View{
 							Style: nsgocore.Style{
@@ -751,6 +793,11 @@ func renderVirtualSlot(
 				dragStarted = false
 			}
 		},
+		OnLongPress: func(nsgocore.PressEvent) {
+			if spec.OnLongPress != nil {
+				spec.OnLongPress(itemID)
+			}
+		},
 		OnPress: func(ev nsgocore.PressEvent) {
 			if dragStarted {
 				dragStarted = false
@@ -762,12 +809,13 @@ func renderVirtualSlot(
 			if activePagesID != nil && activePagesID.Get() != "" && activePagesID.Get() != itemID && closePagesOverlay != nil {
 				closePagesOverlay()
 			}
+			inMulti := spec.MultiSelect != nil && spec.MultiSelect()
 			isRange := ev.Modifiers.Shift
-			additive := ev.Modifiers.Control || ev.Modifiers.Platform
+			additive := ev.Modifiers.Control || ev.Modifiers.Platform || inMulti
 			if spec.SelectItem != nil {
 				spec.SelectItem(itemID, additive, isRange)
 			}
-			if spec.OnActivate != nil && (ev.Clicks >= 2 || (spec.SingleClickActivate && !additive && !isRange)) {
+			if !inMulti && spec.OnActivate != nil && (ev.Clicks >= 2 || (spec.SingleClickActivate && !additive && !isRange)) {
 				spec.OnActivate(itemID)
 			}
 		},

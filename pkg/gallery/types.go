@@ -157,8 +157,11 @@ type Spec struct {
 	SetSelection func(ids []string)
 	ClearSelect  func()
 
-	SingleClickActivate bool
-	EnableTouch         func() bool
+	SingleClickActivate  bool
+	MultiSelect          func() bool
+	OnLongPress          func(id string)
+	ContentPaddingBottom func() nsgocore.Points
+	EnableTouch          func() bool
 	OnActivate          func(id string)
 	OnToggleVariants    func(id string)
 	VariantToggleLabel  func(expanded bool) string

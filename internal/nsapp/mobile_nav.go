@@ -168,3 +168,66 @@ func (w *Workspace) CanCloseMobilePreview() bool {
 	}
 	return w.CurrentMobilePage() == ""
 }
+
+func (w *Workspace) IsMobileLibrarySheetOpen() bool {
+	return w != nil && w.mobileLibrarySheetOpen != nil && w.mobileLibrarySheetOpen.Get()
+}
+
+func (w *Workspace) SetMobileLibrarySheetOpen(open bool) {
+	if w == nil || w.mobileLibrarySheetOpen == nil {
+		return
+	}
+	w.mobileLibrarySheetOpen.Set(open)
+}
+
+func (w *Workspace) IsMobileSearchExpanded() bool {
+	return w != nil && w.mobileSearchExpanded != nil && w.mobileSearchExpanded.Get()
+}
+
+func (w *Workspace) SetMobileSearchExpanded(expanded bool) {
+	if w == nil || w.mobileSearchExpanded == nil {
+		return
+	}
+	w.mobileSearchExpanded.Set(expanded)
+}
+
+func (w *Workspace) IsMobileSelectMode() bool {
+	return w != nil && w.mobileSelectMode != nil && w.mobileSelectMode.Get()
+}
+
+func (w *Workspace) SetMobileSelectMode(on bool) {
+	if w == nil || w.mobileSelectMode == nil {
+		return
+	}
+	w.mobileSelectMode.Set(on)
+	if !on && w.mobileBatchSheet != nil {
+		w.mobileBatchSheet.Set("")
+	}
+}
+
+func (w *Workspace) ExitMobileSelectMode() {
+	if w == nil {
+		return
+	}
+	if w.mobileBatchSheet != nil {
+		w.mobileBatchSheet.Set("")
+	}
+	if w.mobileSelectMode != nil {
+		w.mobileSelectMode.Set(false)
+	}
+	w.ClearSelection()
+}
+
+func (w *Workspace) MobileBatchSheet() string {
+	if w == nil || w.mobileBatchSheet == nil {
+		return ""
+	}
+	return w.mobileBatchSheet.Get()
+}
+
+func (w *Workspace) SetMobileBatchSheet(kind string) {
+	if w == nil || w.mobileBatchSheet == nil {
+		return
+	}
+	w.mobileBatchSheet.Set(kind)
+}

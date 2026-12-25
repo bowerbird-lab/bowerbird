@@ -169,6 +169,7 @@ var (
 	cacheGauge             lazyIcon
 	cacheGripVertical      lazyIcon
 	cacheHardDrive         lazyIcon
+	cacheHeart             lazyIcon
 	cacheImage             lazyIcon
 	cacheImagePlus         lazyIcon
 	cacheInbox             lazyIcon
@@ -178,6 +179,7 @@ var (
 	cacheLayoutGrid        lazyIcon
 	cacheLibrary           lazyIcon
 	cacheList              lazyIcon
+	cacheListFilter        lazyIcon
 	cacheLogOut            lazyIcon
 	cacheMenu              lazyIcon
 	cacheMonitor           lazyIcon
@@ -236,6 +238,7 @@ func FolderPlus() *core.SVG        { return cacheFolderPlus.get("folder-plus") }
 func Gauge() *core.SVG             { return cacheGauge.get("gauge") }
 func GripVertical() *core.SVG      { return cacheGripVertical.get("grip-vertical") }
 func HardDrive() *core.SVG         { return cacheHardDrive.get("hard-drive") }
+func Heart() *core.SVG             { return cacheHeart.get("heart") }
 func Image() *core.SVG             { return cacheImage.get("image") }
 func ImagePlus() *core.SVG         { return cacheImagePlus.get("image-plus") }
 func Inbox() *core.SVG             { return cacheInbox.get("inbox") }
@@ -245,6 +248,7 @@ func Layers() *core.SVG            { return cacheLayers.get("layers") }
 func LayoutGrid() *core.SVG        { return cacheLayoutGrid.get("layout-grid") }
 func Library() *core.SVG           { return cacheLibrary.get("library") }
 func List() *core.SVG              { return cacheList.get("list") }
+func ListFilter() *core.SVG        { return cacheListFilter.get("list-filter") }
 func LogOut() *core.SVG            { return cacheLogOut.get("log-out") }
 func Menu() *core.SVG              { return cacheMenu.get("menu") }
 func Monitor() *core.SVG           { return cacheMonitor.get("monitor") }

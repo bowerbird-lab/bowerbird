@@ -103,7 +103,7 @@ func TestPeersModalDesktopAndMobileUI(t *testing.T) {
 	if tx := app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateX; tx <= 0 {
 		t.Fatalf("expected mobile-inspector-overlay to be offscreen by default, got TranslateX=%v", tx)
 	}
-	app.Press("id:inspector-toggle")
+	ws.ToggleInspector()
 	app.WaitUntil(time.Second, func() bool {
 		return app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateX == 0
 	})

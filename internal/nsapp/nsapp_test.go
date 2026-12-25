@@ -2117,9 +2117,27 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 	app.Press("id:sidebar-toggle")
 	app.Find("id:mobile-sidebar-overlay")
 	app.Find("id:mobile-sidebar-backdrop")
+	app.Find("id:mobile-sidebar-peer-pill")
+	app.Find("id:sidebar-search-pill")
+	app.Find("id:sidebar-quick-add-btn")
+	app.WaitUntil(time.Second, func() bool {
+		return app.Find("id:workspace-shell").Style.CornerRadius > 0
+	})
 	contentDuringDrawer := app.Find("id:workspace-content").Bounds().Size.Width
 	if contentDuringDrawer != contentBefore {
 		t.Fatalf("expected overlay sidebar not to shrink content width: got %v, want %v", contentDuringDrawer, contentBefore)
+	}
+
+	app.Press("id:sidebar-library-switcher")
+	app.Settle()
+	app.Find("id:mobile-library-sheet")
+	app.Find("id:mobile-lib-sheet-pair")
+	app.Find("id:mobile-lib-sheet-create")
+	app.Find("id:mobile-lib-sheet-manage")
+	app.Press("id:mobile-library-sheet-close")
+	app.Settle()
+	if app.Exists("id:mobile-library-sheet") {
+		t.Fatal("expected library switcher sheet to close")
 	}
 
 	app.Press("id:nav-recent")
@@ -2130,7 +2148,8 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 		t.Fatal("expected mobile sidebar drawer to auto-close after navigation")
 	}
 
-	app.Press("id:inspector-toggle")
+	ws.ToggleInspector()
+	app.Settle()
 	app.Find("id:mobile-inspector-overlay")
 	app.Press("id:mobile-inspector-close")
 	if ws.IsInspectorOpen() {

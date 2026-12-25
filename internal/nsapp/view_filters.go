@@ -155,7 +155,9 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 						}))
 
 					case applogic.FilterColor:
-						children = append(children, renderColorFilterPopover(cx, host, ws, tr, colorOpen, curFilters, st))
+						if host == nil || !host.IsMobile() {
+							children = append(children, renderColorFilterPopover(cx, host, ws, tr, colorOpen, curFilters, st))
+						}
 
 					case applogic.FilterFolder:
 						curVal := firstOrEmpty(curFilters.Folders)
@@ -300,16 +302,145 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 					}
 				}
 
-				children = append(children, renderManageFiltersPopover(cx, host, ws, tr, manageOpen))
+				if host == nil || !host.IsMobile() {
+					children = append(children, renderManageFiltersPopover(cx, host, ws, tr, manageOpen))
 
-				if applogic.HasActiveFilters(curFilters) || strings.TrimSpace(ws.searchQuery.Get()) != "" {
-					children = append(children, appui.SmallButton(ui.ButtonGhost, "filter-reset", tr.T("filters.clearAll"), icons.X, ws.ClearFilters))
+					if applogic.HasActiveFilters(curFilters) || strings.TrimSpace(ws.searchQuery.Get()) != "" {
+						children = append(children, appui.SmallButton(ui.ButtonGhost, "filter-reset", tr.T("filters.clearAll"), icons.X, ws.ClearFilters))
+					}
 				}
 
 				filterPadding := nsgocore.Edges{Left: 12, Right: 12, Top: 6, Bottom: 6}
 				if host != nil && host.IsMobile() {
+					p := resolveMobilePalette(colors)
 					safe := nsgocore.Insets(cx)
-					filterPadding.Top = safe.Top + 56
+					filterCount := activeFilterCount(curFilters)
+					q := strings.TrimSpace(ws.searchQuery.Get())
+
+					var summaryParts []string
+					if q != "" {
+						summaryParts = append(summaryParts, tr.Tf("mobile.filterKeyword", map[string]any{"query": q}))
+					}
+					if filterCount > 0 {
+						summaryParts = append(summaryParts, tr.Tf("mobile.filterSummary", map[string]any{"count": filterCount}))
+					}
+
+					var topColors []string
+					if st != nil {
+						topColors = st.TopColors
+					}
+					swatches := dedupeFilterColors(topColors, applogic.PresetFilterColors)
+					if len(swatches) > 7 {
+						swatches = swatches[:7]
+					}
+					selectedColor := firstOrEmpty(curFilters.Colors)
+
+					swatchRowKids := make([]nsgocore.Node, 0, len(swatches)+1)
+					for _, hex := range swatches {
+						swHex := hex
+						swColor, err := sharedtheme.ParseColor(swHex)
+						if err != nil {
+							continue
+						}
+						isOn := strings.EqualFold(selectedColor, swHex)
+						ring := []nsgocore.BoxShadow{{Blur: 0, Spread: 0.5, Color: p.borderStrong}}
+						if isOn {
+							ring = []nsgocore.BoxShadow{
+								{Blur: 0, Spread: 2, Color: p.bg},
+								{Blur: 0, Spread: 3.5, Color: p.accent},
+							}
+						}
+						swatchRowKids = append(swatchRowKids, nsgocore.View{
+							TestID: "mobile-filter-color-" + strings.TrimPrefix(swHex, "#"),
+							Role:   nsgocore.RoleButton,
+							Style: nsgocore.Style{
+								Width:        nsgocore.Pt(20),
+								Height:       nsgocore.Pt(20),
+								CornerRadius: 999,
+								Background:   swColor,
+								Shadows:      ring,
+								FlexShrink:   nsgocore.NoShrink,
+							},
+							OnPress: func(nsgocore.PressEvent) {
+								ws.ToggleColorFilter(swHex)
+							},
+						})
+					}
+					if filterCount > 0 || q != "" {
+						swatchRowKids = append(swatchRowKids, nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}})
+						swatchRowKids = append(swatchRowKids, nsgocore.View{
+							TestID: "filter-reset",
+							Role:   nsgocore.RoleButton,
+							Style: nsgocore.Style{
+								Direction:    nsgocore.Row,
+								AlignItems:   nsgocore.AlignCenter,
+								Gap:          4,
+								Height:       nsgocore.Pt(26),
+								Padding:      nsgocore.Symmetric(0, 8),
+								CornerRadius: 6,
+								Pressed:      &nsgocore.Style{Background: p.surf2},
+							},
+							OnPress: func(nsgocore.PressEvent) { ws.ClearFilters() },
+							Children: []nsgocore.Node{
+								nsgocore.Icon{SVG: icons.X(), Style: nsgocore.Style{Width: nsgocore.Pt(12), Height: nsgocore.Pt(12), Color: p.fg3}},
+								nsgocore.Text{Content: tr.T("mobile.reset"), Style: nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium, Color: p.fg3}},
+							},
+						})
+					}
+
+					wrapKids := []nsgocore.Node{
+						nsgocore.View{
+							TestID: "filter-bar",
+							Style: nsgocore.Style{
+								Margin:       nsgocore.Edges{Left: 12, Right: 12},
+								Padding:      nsgocore.Symmetric(10, 11),
+								CornerRadius: 12,
+								Background:   p.cardBg,
+								BorderWidth:  0.5,
+								BorderColor:  p.borderSubtle,
+								Gap:          9,
+							},
+							Children: []nsgocore.Node{
+								nsgocore.View{
+									Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, AlignItems: nsgocore.AlignCenter, Gap: 6},
+									Children: children,
+								},
+								nsgocore.View{
+									Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
+									Children: swatchRowKids,
+								},
+							},
+						},
+					}
+					if len(summaryParts) > 0 {
+						wrapKids = append(wrapKids, nsgocore.View{
+							TestID: "mobile-filter-summary",
+							Style: nsgocore.Style{
+								Direction:      nsgocore.Row,
+								AlignItems:     nsgocore.AlignCenter,
+								JustifyContent: nsgocore.JustifySpaceBetween,
+								Padding:        nsgocore.Edges{Top: 10, Left: 14, Right: 14, Bottom: 4},
+							},
+							Children: []nsgocore.Node{
+								nsgocore.Text{
+									Content: strings.Join(summaryParts, " · "),
+									Style:   nsgocore.Style{FontSize: 11.5, Color: p.fg3},
+								},
+								nsgocore.Text{
+									Content: tr.Tf("mobile.resultsCount", map[string]any{"count": formatMobileCount(mobileNavCount(ws))}),
+									Style:   nsgocore.Style{FontSize: 11.5, Color: p.fg3},
+								},
+							},
+						})
+					}
+					return nsgocore.View{
+						Style: nsgocore.Style{
+							Padding:    nsgocore.Edges{Top: safe.Top + 56, Bottom: 4},
+							Background: p.bg,
+							FlexShrink: nsgocore.NoShrink,
+						},
+						Children: wrapKids,
+					}
 				}
 
 				return chromeBar(cx, host, ws, appui.ChromeBarSpec{

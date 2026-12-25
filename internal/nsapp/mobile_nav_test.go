@@ -111,9 +111,17 @@ func TestMobileBackPriorityInspectorOverPreviewAndSidebar(t *testing.T) {
 		t.Fatal("expected cancelling predictive back to keep sidebar open")
 	}
 	g3 := app.StartBack(nsgocore.BackEdgeLeft, 0.7)
+	midTX := app.Find("id:mobile-sidebar-overlay").Style.Transform.TranslateX
+	if midTX >= 0 {
+		t.Fatalf("expected sidebar shifted left during predictive back, got TranslateX=%v", midTX)
+	}
 	g3.Finish()
 	if ws.IsSidebarOpen() {
 		t.Fatal("expected finishing predictive back to close sidebar")
+	}
+	afterTX := app.Find("id:mobile-sidebar-overlay").Style.Transform.TranslateX
+	if afterTX > midTX {
+		t.Fatalf("expected sidebar not to bounce back toward 0 on finish: midTX=%v afterTX=%v", midTX, afterTX)
 	}
 }
 

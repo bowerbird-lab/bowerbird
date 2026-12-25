@@ -160,9 +160,11 @@ type workspaceFrameSpec struct {
 	Actions        []nsgocore.Node
 	Content        []nsgocore.Node
 	Right          []nsgocore.Node
-	BottomBar      []nsgocore.Node
-	ShowBottomBar  func() bool
-	FloatingPanels func() bool
+	BottomBar         []nsgocore.Node
+	BottomBarBare     func() bool
+	ShowBottomBar     func() bool
+	HideSidebarToggle func() bool
+	FloatingPanels    func() bool
 	ToggleLabel    string
 	RightLabel     string
 }
@@ -183,7 +185,9 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 		Content:              spec.Content,
 		Right:                spec.Right,
 		BottomBar:            spec.BottomBar,
+		BottomBarBare:        spec.BottomBarBare,
 		ShowBottomBar:        spec.ShowBottomBar,
+		HideSidebarToggle:    spec.HideSidebarToggle,
 		IsMobile:             ws != nil && layoutFor(ws.host).IsMobile(),
 		SidebarOpen:          ws.IsSidebarOpen,
 		OnToggleSidebar:      ws.ToggleSidebar,

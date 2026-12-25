@@ -598,7 +598,11 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			oldCamY := gpuState.cam.y
 			var camDeltaY float64
 			if mode != ModeFreeform {
-				gpuState.cam.setContentHeight(chH + float64(ps.padY*2+ps.plan.TotalHeight))
+				extraBottom := 0.0
+				if spec.ContentPaddingBottom != nil {
+					extraBottom = float64(spec.ContentPaddingBottom())
+				}
+				gpuState.cam.setContentHeight(chH + float64(ps.padY*2+ps.plan.TotalHeight) + extraBottom)
 				if sameDataset && prevCamMode == cameraModeVertical {
 					focusY := min(24.0, gpuState.cam.vpH*0.1)
 					if nextY, _, changed := computeFocalAnchorScrollY(prevGPUPlan, ps, oldCamY, gpuState.cam.vpH, focusY, chH); changed {
@@ -946,6 +950,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 						StyleFunc: func() nsgocore.Style {
 							ps := planMemo.Get()
 							totalH := float64(ps.padY*2 + ps.plan.TotalHeight)
+							if spec.ContentPaddingBottom != nil {
+								totalH += float64(spec.ContentPaddingBottom())
+							}
 							st := nsgocore.Style{
 								Width:  nsgocore.Pct(100),
 								Height: nsgocore.Pt(nsgocore.Points(totalH)),

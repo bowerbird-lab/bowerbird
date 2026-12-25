@@ -60,13 +60,18 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 					alphaVariant = ui.ButtonPrimary
 				}
 
+				headerPad := nsgocore.Symmetric(10, 14)
+				if host != nil && host.IsMobile() {
+					safe := nsgocore.Insets(cx)
+					headerPad = nsgocore.Edges{Top: safe.Top + 56, Right: 14, Bottom: 10, Left: 14}
+				}
 				return nsgocore.View{
 					Style: nsgocore.Style{
 						Direction:      nsgocore.Row,
 						AlignItems:     nsgocore.AlignCenter,
 						JustifyContent: nsgocore.JustifySpaceBetween,
 						Wrap:           nsgocore.Wrap,
-						Padding:        nsgocore.Symmetric(10, 14),
+						Padding:        headerPad,
 						Borders:        nsgocore.Edges{Bottom: 1},
 						Gap:            10,
 					},

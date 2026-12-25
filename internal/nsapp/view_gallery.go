@@ -278,6 +278,23 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		ClearSelect:  ws.ClearSelection,
 
 		SingleClickActivate: host != nil && host.IsMobile(),
+		MultiSelect: func() bool {
+			return host != nil && host.IsMobile() && ws.IsMobileSelectMode()
+		},
+		OnLongPress: func(id string) {
+			if host == nil || !host.IsMobile() || id == "" {
+				return
+			}
+			ws.SetMobileSelectMode(true)
+			ws.SelectItem(id, false)
+		},
+		ContentPaddingBottom: func() nsgocore.Points {
+			if host == nil || !host.IsMobile() {
+				return 0
+			}
+			safe := nsgocore.Insets(cx)
+			return safe.Bottom + 92
+		},
 		EnableTouch: func() bool {
 			return (host != nil && host.IsMobile()) || ws.prefs.Get().EnableTouchGestures
 		},
@@ -374,7 +391,31 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 						})
 					})
 				},
-				Children: []nsgocore.Node{renderSubfolderCanvas(cx, host, ws, canvasWidth)},
+				Children: []nsgocore.Node{
+					nsgocore.Show{
+						When: func() bool {
+							if host == nil || !host.IsMobile() || ws.IsMobileFiltersOpen() {
+								return false
+							}
+							if ws.prefs.Get().FolderDisplayMode == FolderDisplayStrip {
+								if _, _, _, ok := activeSubfolders(host, ws); ok {
+									return false
+								}
+							}
+							return true
+						},
+						Then: func(cx *nsgocore.Scope) nsgocore.Node {
+							return nsgocore.View{
+								TestID: "mobile-gallery-top-spacer",
+								StyleFunc: func() nsgocore.Style {
+									safe := nsgocore.Insets(cx)
+									return nsgocore.Style{Height: nsgocore.Pt(safe.Top + 54)}
+								},
+							}
+						},
+					},
+					renderSubfolderCanvas(cx, host, ws, canvasWidth),
+				},
 			}
 		},
 		Empty: func(*nsgocore.Scope) nsgocore.Node {
@@ -545,12 +586,19 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 		return nsgocore.View{
 			TestID: "gallery-subfolders",
 			Style: nsgocore.Style{
-				Padding: nsgocore.Edges{Left: 12, Right: 12, Top: 8, Bottom: 8},
 				Borders: nsgocore.Edges{Bottom: 1},
 				Gap:     6,
 			},
 			StyleFunc: func() nsgocore.Style {
-				return nsgocore.Style{BorderColor: colors.Border()}
+				pad := nsgocore.Edges{Left: 12, Right: 12, Top: 8, Bottom: 8}
+				if host != nil && host.IsMobile() && !ws.IsMobileFiltersOpen() {
+					safe := nsgocore.Insets(cx)
+					pad.Top = safe.Top + 56
+				}
+				return nsgocore.Style{
+					Padding:     pad,
+					BorderColor: colors.Border(),
+				}
 			},
 			Children: []nsgocore.Node{
 				ui.Text(tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}), 12, ui.Semibold, colors.Muted),

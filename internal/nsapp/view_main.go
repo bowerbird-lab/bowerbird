@@ -37,9 +37,13 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 		if host != nil && host.IsMobile() {
 			historyBack = appui.BindBack(cx, appui.BackHandlerSpec{
 				Takes: func() bool {
-					return ws.IsMobileFiltersOpen() || ws.CanGoBack()
+					return ws.IsMobileSelectMode() || ws.IsMobileFiltersOpen() || ws.CanGoBack()
 				},
 				OnBack: func() bool {
+					if ws.IsMobileSelectMode() {
+						ws.ExitMobileSelectMode()
+						return true
+					}
 					if ws.IsMobileFiltersOpen() {
 						ws.ToggleMobileFilters()
 						return true
@@ -111,7 +115,11 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			Content:       []nsgocore.Node{contentPane},
 			Right:         renderInspector(cx, host, ws),
 			BottomBar:     layoutFor(host).RenderBottomBar(cx, host, ws),
+			BottomBarBare: func() bool { return host != nil && host.IsMobile() },
 			ShowBottomBar: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
+			HideSidebarToggle: func() bool {
+				return host != nil && host.IsMobile() && ws.IsMobileSelectMode()
+			},
 			FloatingPanels: func() bool {
 				return ws.prefs.Get().LayoutMode == gallery.ModeFreeform
 			},

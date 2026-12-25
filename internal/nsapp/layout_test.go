@@ -79,18 +79,44 @@ func TestHeaderAndPreviewDesktopVsMobile(t *testing.T) {
 
 	app.Find("id:mobile-header")
 	app.Find("id:mobile-header-blur")
-	app.Find("id:sidebar-toggle")
+	app.Find("id:mobile-header-title")
+	app.Find("id:mobile-header-count")
+	leftPill := app.Find("id:mobile-header-left-pill")
+	if leftPill.Bounds().Size.Width != leftPill.Bounds().Size.Height {
+		t.Fatalf("expected circular mobile-header-left-pill, got %+v", leftPill.Bounds().Size)
+	}
+	rightPill := app.Find("id:mobile-header-right-pill")
+	if rightPill.Bounds().Size.Height != leftPill.Bounds().Size.Height {
+		t.Fatalf("expected right pill height (%v) to match left circle height (%v)", rightPill.Bounds().Size.Height, leftPill.Bounds().Size.Height)
+	}
+	sbBtn := app.Find("id:sidebar-toggle")
+	if sbBtn.Bounds().Size.Width != sbBtn.Bounds().Size.Height {
+		t.Fatalf("expected circular sidebar-toggle, got %+v", sbBtn.Bounds().Size)
+	}
+	app.Find("id:mobile-layout-toggle")
 	app.Find("id:mobile-filters-toggle")
 	app.Find("id:mobile-bottom-dock")
 	app.Find("id:mobile-bottom-blur")
-	app.Find("id:mobile-dock-library")
-	app.Find("id:inspector-toggle")
+	app.Find("id:mobile-bottom-pill")
+	dockLib := app.Find("id:mobile-dock-library")
+	if dockLib.Bounds().Size.Height != sbBtn.Bounds().Size.Height {
+		t.Fatalf("expected bottom dock tab height (%v) to match top button height (%v)", dockLib.Bounds().Size.Height, sbBtn.Bounds().Size.Height)
+	}
+	app.Find("id:mobile-dock-tags")
 	app.Find("id:mobile-dock-search")
+	app.Find("id:mobile-dock-import")
 	if app.Exists("id:filter-bar") {
 		t.Fatal("expected filter-bar to be collapsed by default on mobile")
 	}
 	if app.Exists("id:header-back") || app.Exists("id:header-forward") || app.Exists("id:header-zoom") || app.Exists("id:header-search") {
 		t.Fatal("expected mobile gallery header to omit desktop nav/zoom/search controls")
+	}
+
+	prevLayout := ws.prefs.Get().LayoutMode
+	app.Press("id:mobile-layout-toggle")
+	app.Settle()
+	if ws.prefs.Get().LayoutMode == prevLayout {
+		t.Fatalf("expected mobile-layout-toggle to cycle layout mode from %q", prevLayout)
 	}
 
 	app.Press("id:mobile-filters-toggle")
@@ -112,6 +138,40 @@ func TestHeaderAndPreviewDesktopVsMobile(t *testing.T) {
 		t.Fatal("expected mobile-bottom-search to collapse after pressing close")
 	}
 
+	app.Press("id:mobile-dock-tags")
+	app.Settle()
+	app.Find("id:tags-view")
+	app.Press("id:mobile-dock-library")
+	app.Settle()
+
+	ws.SetMobileSelectMode(true)
+	app.Settle()
+	app.Find("id:mobile-select-header")
+	app.Find("id:mobile-batch-bar")
+	app.Find("id:mobile-batch-tag")
+	app.Find("id:mobile-batch-folder")
+	app.Find("id:mobile-batch-favorite")
+	app.Find("id:mobile-batch-share")
+	app.Find("id:mobile-batch-delete")
+	app.Press("id:mobile-select-all")
+	app.Settle()
+	if len(ws.selectedIDs.Get()) != 1 {
+		t.Fatalf("expected select-all to select 1 item, got %d", len(ws.selectedIDs.Get()))
+	}
+	app.Press("id:mobile-batch-tag")
+	app.Settle()
+	app.Find("id:mobile-batch-sheet")
+	app.Back()
+	app.Settle()
+	if app.Exists("id:mobile-batch-sheet") {
+		t.Fatal("expected back to close mobile-batch-sheet")
+	}
+	app.Press("id:mobile-select-cancel")
+	app.Settle()
+	if ws.IsMobileSelectMode() || app.Exists("id:mobile-batch-bar") {
+		t.Fatal("expected cancel to exit multi-select mode")
+	}
+
 	items := ws.items.Get()
 	if len(items) != 1 {
 		t.Fatalf("expected 1 imported item, got %d", len(items))
@@ -125,8 +185,32 @@ func TestHeaderAndPreviewDesktopVsMobile(t *testing.T) {
 
 	app.Find("id:preview-prev")
 	app.Find("id:preview-next")
+	app.Find("id:inspector-toggle")
 	app.Find("id:preview-close")
 	if app.Exists("id:preview-zoom-in") || app.Exists("id:preview-fit") || app.Exists("id:preview-open-external") {
 		t.Fatal("expected mobile preview header to omit desktop zoom and external-open controls")
+	}
+
+	ws.ClosePreview()
+	app.Settle()
+	parent, err := svc.CreateFolder("Parent", "")
+	if err != nil {
+		t.Fatalf("CreateFolder parent: %v", err)
+	}
+	if _, err := svc.CreateFolder("Child", parent.ID); err != nil {
+		t.Fatalf("CreateFolder child: %v", err)
+	}
+	ws.RefreshAll()
+	ws.Navigate(NavFolder, parent.ID)
+	app.Settle()
+	app.Find("id:gallery-subfolders")
+	header := app.Find("id:mobile-header")
+	headerBottom := header.Bounds().Origin.Y + header.Bounds().Size.Height
+	childText := app.Find("text:Child")
+	if childText.Bounds().Origin.Y < headerBottom {
+		t.Fatalf("expected subfolder card text Y (%v) to sit below mobile-header bottom (%v)", childText.Bounds().Origin.Y, headerBottom)
+	}
+	if app.Exists("id:mobile-gallery-top-spacer") {
+		t.Fatal("expected mobile-gallery-top-spacer to be omitted when subfolder strip is visible")
 	}
 }

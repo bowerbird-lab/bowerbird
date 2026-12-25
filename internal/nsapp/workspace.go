@@ -98,9 +98,13 @@ type Workspace struct {
 	refreshForceNow bool
 
 	prefs               *nsgocore.Signal[Prefs]
-	mobileSidebarOpen   *nsgocore.Signal[bool]
-	mobileInspectorOpen *nsgocore.Signal[bool]
-	mobileFiltersOpen   *nsgocore.Signal[bool]
+	mobileSidebarOpen      *nsgocore.Signal[bool]
+	mobileInspectorOpen    *nsgocore.Signal[bool]
+	mobileFiltersOpen      *nsgocore.Signal[bool]
+	mobileLibrarySheetOpen *nsgocore.Signal[bool]
+	mobileSearchExpanded   *nsgocore.Signal[bool]
+	mobileSelectMode       *nsgocore.Signal[bool]
+	mobileBatchSheet       *nsgocore.Signal[string]
 	inspectorTab        *nsgocore.Signal[string]
 	rowHeight           *nsgocore.Signal[float64]
 	rowHeightSaveTimer  *time.Timer
@@ -397,6 +401,10 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.peersOpen = nsgocore.NewSignal(cx, false)
 	w.mobilePage = nsgocore.NewSignal(cx, "")
 	w.mobilePageStack = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
+	w.mobileLibrarySheetOpen = nsgocore.NewSignal(cx, false)
+	w.mobileSearchExpanded = nsgocore.NewSignal(cx, false)
+	w.mobileSelectMode = nsgocore.NewSignal(cx, false)
+	w.mobileBatchSheet = nsgocore.NewSignal(cx, "")
 	w.welcomeDismissed = nsgocore.NewSignal(cx, w.welcomeDismissedPre)
 	w.peerRev = nsgocore.NewSignal(cx, 1)
 	w.folderDeletePending = nsgocore.NewSignal[*applogic.PendingFolderDelete](cx, nil)

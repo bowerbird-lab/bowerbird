@@ -1,7 +1,6 @@
 package nsapp
 
 import (
-	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -457,48 +456,251 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 	}
 }
 
+func renderMobileLibraryTrigger(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+	p := resolveMobilePalette(ui.ColorsOf(cx))
+	return nsgocore.View{
+		Style: nsgocore.Style{
+			Padding:    nsgocore.Edges{Top: 10, Left: 16, Right: 14, Bottom: 10},
+			FlexShrink: nsgocore.NoShrink,
+		},
+		Children: []nsgocore.Node{
+			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				activeLib := ws.library.Get()
+				name := tr.T("sidebar.noLibrary")
+				if activeLib != nil && activeLib.Name != "" {
+					name = activeLib.Name
+				}
+				var subParts []string
+				if st := ws.stats.Get(); st != nil {
+					subParts = append(subParts, tr.Tf("mobile.libraryCount", map[string]any{"count": formatMobileCount(st.Total)}))
+				}
+				if ws.IsRemote() {
+					if peer := ws.RemotePeer(); peer != nil && peer.Name != "" {
+						subParts = append(subParts, peer.Name)
+					} else {
+						subParts = append(subParts, tr.T("mobile.libraryLanOnline"))
+					}
+				} else {
+					subParts = append(subParts, tr.T("mobile.libraryLocal"))
+				}
+				return nsgocore.View{
+					TestID: "sidebar-library-switcher",
+					Label:  name,
+					Role:   nsgocore.RoleButton,
+					Style: nsgocore.Style{
+						Direction:    nsgocore.Row,
+						AlignItems:   nsgocore.AlignCenter,
+						Gap:          10,
+						Padding:      nsgocore.Symmetric(9, 10),
+						CornerRadius: 12,
+						Background:   p.cardBg,
+						Pressed:      &nsgocore.Style{Opacity: nsgocore.Alpha(0.75)},
+					},
+					OnPress: func(nsgocore.PressEvent) {
+						ws.SetMobileLibrarySheetOpen(true)
+					},
+					Children: []nsgocore.Node{
+						renderLibraryAvatar(cx, activeLib, 32),
+						nsgocore.View{
+							Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0), Gap: 2},
+							Children: []nsgocore.Node{
+								nsgocore.Text{
+									Content:  name,
+									MaxLines: 1,
+									Style: nsgocore.Style{
+										FontSize:      15,
+										FontWeight:    ui.Semibold,
+										LetterSpacing: -0.2,
+										Color:         p.fg1,
+									},
+								},
+								nsgocore.Text{
+									Content:  strings.Join(subParts, " · "),
+									MaxLines: 1,
+									Style:    nsgocore.Style{FontSize: 11, Color: p.fg3},
+								},
+							},
+						},
+						nsgocore.Icon{
+							SVG:   icons.ChevronsUpDown(),
+							Style: nsgocore.Style{Width: nsgocore.Pt(14), Height: nsgocore.Pt(14), Color: p.fg3, FlexShrink: nsgocore.NoShrink},
+						},
+					},
+				}
+			}),
+		},
+	}
+}
+
+func renderMobilePeerStatusPill(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+	p := resolveMobilePalette(ui.ColorsOf(cx))
+	return nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+		if ws.peerRev != nil {
+			_ = ws.peerRev.Get()
+		}
+		connected := ws.IsRemote()
+		title := tr.T("welcome.connectTitle")
+		title = strings.ReplaceAll(title, "\n", " ")
+		sub := tr.T("mobile.peerDisconnected")
+		dotColor := p.fg3
+		dotShadow := []nsgocore.BoxShadow(nil)
+		if peer := ws.RemotePeer(); peer != nil {
+			title = peer.Name
+			if title == "" {
+				title = peer.BaseURL
+			}
+			sub = tr.T("mobile.peerConnected")
+			dotColor = p.liveGreen
+			dotShadow = []nsgocore.BoxShadow{nsgocore.Ring(2.5, p.liveGreenHalo)}
+		} else if host != nil {
+			if store := host.PeerStore(); store != nil {
+				if peers := store.List(); len(peers) > 0 {
+					title = peers[0].Name
+					if title == "" {
+						title = peers[0].BaseURL
+					}
+					if connected {
+						sub = tr.T("mobile.peerConnected")
+						dotColor = p.liveGreen
+						dotShadow = []nsgocore.BoxShadow{nsgocore.Ring(2.5, p.liveGreenHalo)}
+					}
+				}
+			}
+		}
+		return nsgocore.View{
+			TestID: "mobile-sidebar-peer-pill",
+			Role:   nsgocore.RoleButton,
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Gap:          9,
+				Padding:      nsgocore.Symmetric(9, 11),
+				CornerRadius: 12,
+				Background:   p.cardBg,
+				Margin:       nsgocore.Edges{Top: 8, Left: 12, Right: 12, Bottom: 4},
+				FlexShrink:   nsgocore.NoShrink,
+				Pressed:      &nsgocore.Style{Opacity: nsgocore.Alpha(0.75)},
+			},
+			OnPress: func(nsgocore.PressEvent) {
+				ws.CloseMobileSidebar()
+				if ws.peersOpen != nil {
+					ws.peersOpen.Set(true)
+				}
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{
+						Width:        nsgocore.Pt(7.5),
+						Height:       nsgocore.Pt(7.5),
+						CornerRadius: 999,
+						Background:   dotColor,
+						Shadows:      dotShadow,
+						FlexShrink:   nsgocore.NoShrink,
+					},
+				},
+				nsgocore.View{
+					Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0), Gap: 1},
+					Children: []nsgocore.Node{
+						nsgocore.Text{
+							Content:  title,
+							MaxLines: 1,
+							Style:    nsgocore.Style{FontSize: 12.5, FontWeight: ui.Semibold, Color: p.fg1},
+						},
+						nsgocore.Text{
+							Content:  sub,
+							MaxLines: 1,
+							Style:    nsgocore.Style{FontSize: 11, Color: p.fg3},
+						},
+					},
+				},
+				nsgocore.Icon{
+					SVG:   icons.ChevronRight(),
+					Style: nsgocore.Style{Width: nsgocore.Pt(14), Height: nsgocore.Pt(14), Color: p.fg3, FlexShrink: nsgocore.NoShrink},
+				},
+			},
+		}
+	})
+}
+
 func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
 	isMobile := host != nil && host.IsMobile()
 	return []nsgocore.Node{
 		langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 			colors := ui.ColorsOf(cx)
-			var topNode nsgocore.Node
 			if isMobile {
-				topNode = renderLibrarySwitcher(cx, host, ws, tr, false)
-			} else {
-				topNode = nsgocore.View{
-					TestID: "sidebar-lib-header",
-					Style: nsgocore.Style{
-						Direction:      nsgocore.Row,
-						AlignItems:     nsgocore.AlignCenter,
-						JustifyContent: nsgocore.JustifySpaceBetween,
-						Height:         nsgocore.Pt(appui.PanelHeaderHeight),
-						Padding:        nsgocore.Symmetric(0, 12),
-						FlexShrink:     nsgocore.NoShrink,
-					},
-					StyleFunc: func() nsgocore.Style {
-						if isInsetShell(ws) {
-							return nsgocore.Style{}
-						}
-						return nsgocore.Style{
-							Borders:      nsgocore.Edges{Bottom: 1},
-							BorderColors: nsgocore.EdgeColors{Bottom: colors.Border()},
-						}
-					},
+				p := resolveMobilePalette(colors)
+				return nsgocore.View{
+					Style: ui.FillRest,
 					Children: []nsgocore.Node{
-						nsgocore.Text{
-							ContentFunc: func() string {
-								if lib := ws.library.Get(); lib != nil && lib.Name != "" {
-									return lib.Name
-								}
-								return tr.T("sidebar.noLibrary")
+						renderMobileLibraryTrigger(cx, ws, tr),
+						ui.ScrollView{
+							TestID:       "sidebar-scroll",
+							Style:        ui.FillRest,
+							ContentStyle: nsgocore.Style{Gap: 12, Padding: nsgocore.Symmetric(6, 12)},
+							Children: []nsgocore.Node{
+								nsgocore.View{
+									Style: nsgocore.Style{Gap: 2},
+									Children: []nsgocore.Node{
+										nsgocore.View{
+											Style: nsgocore.Style{Padding: nsgocore.Edges{Left: 10, Right: 10, Bottom: 4}},
+											Children: []nsgocore.Node{
+												nsgocore.Text{
+													Content: tr.T("mobile.viewsSection"),
+													Style:   nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium, Color: p.fg3},
+												},
+											},
+										},
+										renderSmartNavSection(cx, ws, tr),
+									},
+								},
+								nsgocore.View{
+									Style: nsgocore.Style{
+										Borders:      nsgocore.Edges{Top: 1},
+										BorderColors: nsgocore.EdgeColors{Top: p.borderSubtle},
+										Padding:      nsgocore.Edges{Top: 10},
+									},
+									Children: []nsgocore.Node{
+										renderFolderTreeSection(cx, ws, tr),
+									},
+								},
 							},
-							MaxLines:  1,
-							Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
-							StyleFunc: ui.Colored(colors.Text),
 						},
+						renderMobilePeerStatusPill(cx, host, ws, tr),
 					},
 				}
+			}
+			topNode := nsgocore.View{
+				TestID: "sidebar-lib-header",
+				Style: nsgocore.Style{
+					Direction:      nsgocore.Row,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifySpaceBetween,
+					Height:         nsgocore.Pt(appui.PanelHeaderHeight),
+					Padding:        nsgocore.Symmetric(0, 12),
+					FlexShrink:     nsgocore.NoShrink,
+				},
+				StyleFunc: func() nsgocore.Style {
+					if isInsetShell(ws) {
+						return nsgocore.Style{}
+					}
+					return nsgocore.Style{
+						Borders:      nsgocore.Edges{Bottom: 1},
+						BorderColors: nsgocore.EdgeColors{Bottom: colors.Border()},
+					}
+				},
+				Children: []nsgocore.Node{
+					nsgocore.Text{
+						ContentFunc: func() string {
+							if lib := ws.library.Get(); lib != nil && lib.Name != "" {
+								return lib.Name
+							}
+							return tr.T("sidebar.noLibrary")
+						},
+						MaxLines:  1,
+						Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+						StyleFunc: ui.Colored(colors.Text),
+					},
+				},
 			}
 			return nsgocore.View{
 				Style: ui.FillRest,
@@ -526,26 +728,82 @@ func renderSidebarFooter(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 	colors := ui.ColorsOf(cx)
 	return []nsgocore.Node{
 		langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+			p := resolveMobilePalette(colors)
+			circleBtn := func(testID, label string, iconFn func() *nsgocore.SVG, onPress func()) nsgocore.Node {
+				return nsgocore.View{
+					TestID: testID,
+					Label:  label,
+					Role:   nsgocore.RoleButton,
+					Style: nsgocore.Style{
+						Width:          nsgocore.Pt(40),
+						Height:         nsgocore.Pt(40),
+						CornerRadius:   999,
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifyCenter,
+						FlexShrink:     nsgocore.NoShrink,
+						Pressed:        &nsgocore.Style{Opacity: nsgocore.Alpha(0.72)},
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{Background: resolveMobilePalette(colors).btnSecondaryBg}
+					},
+					OnPress: func(nsgocore.PressEvent) {
+						if onPress != nil {
+							onPress()
+						}
+					},
+					Children: []nsgocore.Node{
+						nsgocore.Icon{SVG: iconFn(), Style: nsgocore.Style{Width: nsgocore.Pt(18), Height: nsgocore.Pt(18), Color: p.fg2}},
+					},
+				}
+			}
 			return nsgocore.View{
 				Style: nsgocore.Style{
-					Direction:      nsgocore.Row,
-					AlignItems:     nsgocore.AlignCenter,
-					JustifyContent: nsgocore.JustifySpaceBetween,
-					Width:          nsgocore.Pct(100),
-					Gap:            6,
+					Direction:  nsgocore.Row,
+					AlignItems: nsgocore.AlignCenter,
+					Width:      nsgocore.Pct(100),
+					Gap:        8,
 				},
 				Children: []nsgocore.Node{
-					glassCapsuleGroup(cx, host, ws, "sidebar-footer-actions", 4, nsgocore.All(2),
-						appui.GhostIconButton("sidebar-settings-btn", icons.Settings, tr.T("appMenu.settings"), 0, func() { _ = ws.svc.OpenSettingsWindow() }),
-						appui.GhostIconButton("sidebar-logs-btn", icons.Terminal, tr.T("appMenu.logs"), 0, func() { _ = ws.svc.OpenLogsWindow() }),
-					),
-					ui.Textf(func() string {
-						st := ws.stats.Get()
-						if st == nil {
-							return ""
-						}
-						return fmt.Sprintf("%d · %s", st.Total, appui.FormatBytes(st.TotalSize))
-					}, 11, ui.Regular, colors.Muted),
+					circleBtn("sidebar-settings-btn", tr.T("appMenu.settings"), icons.Settings, func() {
+						_ = ws.svc.OpenSettingsWindow()
+					}),
+					nsgocore.View{
+						TestID: "sidebar-search-pill",
+						Label:  tr.T("common.search"),
+						Role:   nsgocore.RoleButton,
+						Style: nsgocore.Style{
+							FlexGrow:     1,
+							Height:       nsgocore.Pt(40),
+							Padding:      nsgocore.Symmetric(0, 13),
+							CornerRadius: 999,
+							Direction:    nsgocore.Row,
+							AlignItems:   nsgocore.AlignCenter,
+							Gap:          7,
+							Pressed:      &nsgocore.Style{Opacity: nsgocore.Alpha(0.72)},
+						},
+						StyleFunc: func() nsgocore.Style {
+							return nsgocore.Style{Background: resolveMobilePalette(colors).btnSecondaryBg}
+						},
+						OnPress: func(nsgocore.PressEvent) {
+							ws.CloseMobileSidebar()
+							ws.SetMobileSearchExpanded(true)
+							if ws.searchRef != nil {
+								ws.searchRef.Focus()
+							}
+						},
+						Children: []nsgocore.Node{
+							nsgocore.Icon{SVG: icons.Search(), Style: nsgocore.Style{Width: nsgocore.Pt(15), Height: nsgocore.Pt(15), Color: p.fg3}},
+							nsgocore.Text{
+								Content:   tr.T("common.search"),
+								Style:     nsgocore.Style{FontSize: 14},
+								StyleFunc: func() nsgocore.Style { return nsgocore.Style{Color: resolveMobilePalette(colors).fg3} },
+							},
+						},
+					},
+					circleBtn("sidebar-quick-add-btn", tr.T("mobile.importAction"), icons.Plus, func() {
+						ws.CloseMobileSidebar()
+						ws.PickAndImportFiles()
+					}),
 				},
 			}
 		}),

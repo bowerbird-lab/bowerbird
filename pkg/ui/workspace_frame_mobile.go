@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/owocc/bowerbird/shared/icons"
@@ -48,19 +50,128 @@ func gradientScrimStyle(angle float32, bg nsgocore.Color) nsgocore.Style {
 	}
 }
 
-func mobileFloatingChromePill(colors ui.Colors, children ...nsgocore.Node) nsgocore.Node {
+func newMobileDrawerReveal(
+	cx *nsgocore.Scope,
+	open func() bool,
+	motion func() MotionMode,
+	reducedMotion func() bool,
+) (shown *nsgocore.Signal[bool], reveal func() nsgocore.Points, peek func() nsgocore.Points, snap func(nsgocore.Points), settleTo func(nsgocore.Points)) {
+	was := nsgocore.Untracked(cx, open)
+	shown = nsgocore.NewSignal(cx, was)
+	var at nsgocore.Points
+	if was {
+		at = 1
+	}
+	revSig := nsgocore.NewSignal(cx, at)
+	var stop func()
+	stopAnim := func() {
+		if stop != nil {
+			stop()
+			stop = nil
+		}
+	}
+	animateTo := func(to nsgocore.Points, hideAtEnd bool) {
+		stopAnim()
+		from := revSig.GetUntracked()
+		if to > 0 {
+			shown.Set(true)
+		}
+		dist := to - from
+		if dist < 0 {
+			dist = -dist
+		}
+		if ResolveReducedMotion(cx, motion, reducedMotion) || dist < 0.001 {
+			revSig.Set(to)
+			if hideAtEnd {
+				shown.Set(false)
+			}
+			return
+		}
+		dur := max(90*time.Millisecond, time.Duration(float64(PanelSlideDuration)*float64(dist)))
+		stop = cx.Animate(dur, nsgocore.EaseOut, func(p float64) {
+			revSig.Set(from + (to-from)*nsgocore.Points(p))
+			if p == 1 && hideAtEnd {
+				shown.Set(false)
+			}
+		})
+	}
+	snap = func(p nsgocore.Points) {
+		stopAnim()
+		if p < 0 {
+			p = 0
+		} else if p > 1 {
+			p = 1
+		}
+		revSig.Set(p)
+		if p > 0 && !shown.GetUntracked() {
+			shown.Set(true)
+		}
+	}
+	settleTo = func(to nsgocore.Points) {
+		animateTo(to, to <= 0)
+	}
+	cx.Effect(func() {
+		o := open()
+		if o == was {
+			return
+		}
+		was = o
+		cx.Untrack(func() {
+			var to nsgocore.Points
+			if o {
+				to = 1
+			}
+			animateTo(to, !o)
+		})
+	})
+	return shown, revSig.Get, revSig.GetUntracked, snap, settleTo
+}
+
+func mobileFloatingCirclePill(colors ui.Colors, children ...nsgocore.Node) nsgocore.Node {
 	return nsgocore.View{
+		TestID: "mobile-header-left-pill",
 		StyleFunc: func() nsgocore.Style {
 			return nsgocore.Style{
-				Direction:     nsgocore.Row,
-				AlignItems:    nsgocore.AlignCenter,
-				Gap:           4,
-				Padding:       nsgocore.All(2),
-				CornerRadius:  999,
-				Background:    ui.Alpha(colors.Surface(), 0.88),
-				PointerEvents: nsgocore.PointerEventsAuto,
+				Width:          nsgocore.Pt(40),
+				Height:         nsgocore.Pt(40),
+				CornerRadius:   999,
+				Padding:        nsgocore.All(0),
+				Overflow:       nsgocore.Hidden,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				FlexShrink:     nsgocore.NoShrink,
+				Background:     ui.Alpha(colors.Surface(), 0.92),
+				BorderWidth:    0.5,
+				BorderColor:    colors.Border(),
+				PointerEvents:  nsgocore.PointerEventsAuto,
 				Shadows: []nsgocore.BoxShadow{
-					{Offset: nsgocore.Point{Y: 2}, Blur: 10, Color: nsgocore.RGBA(0x000000, 0.12)},
+					{Offset: nsgocore.Point{Y: 2}, Blur: 10, Color: nsgocore.RGBA(0x000000, 0.10)},
+				},
+			}
+		},
+		Children: children,
+	}
+}
+
+func mobileFloatingChromePill(colors ui.Colors, children ...nsgocore.Node) nsgocore.Node {
+	return nsgocore.View{
+		TestID: "mobile-header-right-pill",
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{
+				Direction:      nsgocore.Row,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				Gap:            2,
+				Height:         nsgocore.Pt(40),
+				Padding:        nsgocore.All(2),
+				CornerRadius:   999,
+				FlexShrink:     nsgocore.NoShrink,
+				Background:     ui.Alpha(colors.Surface(), 0.92),
+				BorderWidth:    0.5,
+				BorderColor:    colors.Border(),
+				PointerEvents:  nsgocore.PointerEventsAuto,
+				Shadows: []nsgocore.BoxShadow{
+					{Offset: nsgocore.Point{Y: 2}, Blur: 10, Color: nsgocore.RGBA(0x000000, 0.10)},
 				},
 			}
 		},
@@ -73,7 +184,22 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 
 	headerRowChildren := make([]nsgocore.Node, 0, 3)
 	if spec.OnToggleSidebar != nil {
-		headerRowChildren = append(headerRowChildren, mobileFloatingChromePill(colors, SidebarToggle(spec.ToggleLabel, spec.OnToggleSidebar)))
+		toggleNode := mobileFloatingCirclePill(colors, ui.IconButton{
+			TestID:   "sidebar-toggle",
+			Icon:     icons.SidebarLeft,
+			Label:    spec.ToggleLabel,
+			Size:     40,
+			IconSize: 18,
+			OnPress:  spec.OnToggleSidebar,
+		})
+		if spec.HideSidebarToggle != nil {
+			headerRowChildren = append(headerRowChildren, nsgocore.Show{
+				When: func() bool { return !spec.HideSidebarToggle() },
+				Then: func(*nsgocore.Scope) nsgocore.Node { return toggleNode },
+			})
+		} else {
+			headerRowChildren = append(headerRowChildren, toggleNode)
+		}
 	}
 	if len(spec.Header.Content) > 0 {
 		headerRowChildren = append(headerRowChildren, nsgocore.View{
@@ -117,8 +243,8 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 						Direction:     nsgocore.Row,
 						AlignItems:    nsgocore.AlignCenter,
 						Gap:           8,
-						MinHeight:     nsgocore.Pt(56 + safe.Top),
-						Padding:       nsgocore.Edges{Top: safe.Top + 6, Bottom: 18, Left: safe.Left + 10, Right: safe.Right + 10},
+						MinHeight:     nsgocore.Pt(48 + safe.Top),
+						Padding:       nsgocore.Edges{Top: safe.Top + 4, Bottom: 8, Left: safe.Left + 12, Right: safe.Right + 12},
 						PointerEvents: nsgocore.PointerEventsBoxNone,
 					}
 				},
@@ -129,26 +255,68 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 
 	var sidebarShown *nsgocore.Signal[bool]
 	var sidebarReveal func() nsgocore.Points
+	var sidebarPeek func() nsgocore.Points
+	var sidebarSnap func(nsgocore.Points)
+	var sidebarSettle func(nsgocore.Points)
 	var sidebarDragX *nsgocore.Signal[nsgocore.Points]
 	var sidebarBack PredictiveBack
+	var sidebarBackLastP float32
 	sidebarRatioWidth := func() nsgocore.Points {
 		win := cx.Env().Window()
 		w := win.Width
 		if w <= 0 {
 			w = 390
 		}
-		return nsgocore.Points(float64(w) * (2.0 / 3.0))
+		return nsgocore.Points(float64(w) * 0.785)
 	}
 	if spec.SidebarOpen != nil {
-		sidebarShown, sidebarReveal = slideReveal(cx, spec.SidebarOpen, spec.MotionMode, spec.ReducedMotion)
+		sidebarShown, sidebarReveal, sidebarPeek, sidebarSnap, sidebarSettle = newMobileDrawerReveal(cx, spec.SidebarOpen, spec.MotionMode, spec.ReducedMotion)
 		sidebarDragX = nsgocore.NewSignal[nsgocore.Points](cx, 0)
 		sidebarBack = BindBack(cx, BackHandlerSpec{
 			Takes: func() bool { return spec.SidebarOpen() },
+			OnProgress: func(p nsgocore.BackProgress) {
+				switch p.Phase {
+				case nsgocore.BackGestureStart, nsgocore.BackGestureMove:
+					sidebarBackLastP = p.Progress
+				case nsgocore.BackGestureCancel:
+					bp := sidebarBackLastP
+					sidebarBackLastP = 0
+					if bp > 0 {
+						base := sidebarPeek()
+						if dw := sidebarRatioWidth(); dw > 0 {
+							base += sidebarDragX.GetUntracked() / dw
+						}
+						sidebarDragX.Set(0)
+						sidebarSnap(base * nsgocore.Points(1-bp))
+						sidebarSettle(1)
+					}
+				case nsgocore.BackGestureFinish:
+					bp := p.Progress
+					if sidebarBackLastP > bp {
+						bp = sidebarBackLastP
+					}
+					sidebarBackLastP = 0
+					base := sidebarPeek()
+					if dw := sidebarRatioWidth(); dw > 0 {
+						base += sidebarDragX.GetUntracked() / dw
+					}
+					cur := base * nsgocore.Points(1-bp)
+					sidebarDragX.Set(0)
+					sidebarSnap(cur)
+				}
+			},
 			OnBack: func() bool {
 				if spec.SidebarOpen() && spec.OnToggleSidebar != nil {
+					if sidebarBackLastP > 0 {
+						base := sidebarPeek()
+						sidebarDragX.Set(0)
+						sidebarSnap(base * nsgocore.Points(1-sidebarBackLastP))
+						sidebarBackLastP = 0
+					}
 					spec.OnToggleSidebar()
 					return true
 				}
+				sidebarBackLastP = 0
 				return false
 			},
 		})
@@ -203,7 +371,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 							Left:          nsgocore.Pt(0),
 							Right:         nsgocore.Pt(0),
 							Bottom:        nsgocore.Pt(0),
-							Padding:       nsgocore.Edges{Top: 24, Bottom: safe.Bottom + 14},
+							Padding:       nsgocore.Edges{Top: 22, Left: safe.Left + 14, Right: safe.Right + 14, Bottom: safe.Bottom + 10},
 							AlignItems:    nsgocore.AlignCenter,
 							ZIndex:        12,
 							PointerEvents: nsgocore.PointerEventsBoxNone,
@@ -214,23 +382,38 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 							TestID:    "mobile-bottom-blur",
 							StyleFunc: func() nsgocore.Style { return gradientScrimStyle(0, colors.Background()) },
 						},
-						nsgocore.View{
-							TestID: "mobile-bottom-pill",
-							StyleFunc: func() nsgocore.Style {
-								return nsgocore.Style{
-									Direction:     nsgocore.Row,
-									AlignItems:    nsgocore.AlignCenter,
-									Gap:           8,
-									Padding:       nsgocore.Symmetric(6, 10),
-									CornerRadius:  999,
-									Background:    ui.Alpha(colors.Surface(), 0.92),
-									PointerEvents: nsgocore.PointerEventsAuto,
-									Shadows: []nsgocore.BoxShadow{
-										{Offset: nsgocore.Point{Y: 4}, Blur: 16, Color: nsgocore.RGBA(0x000000, 0.14)},
+						nsgocore.Show{
+							When: func() bool { return spec.BottomBarBare != nil && spec.BottomBarBare() },
+							Then: func(*nsgocore.Scope) nsgocore.Node {
+								return nsgocore.View{
+									Style: nsgocore.Style{
+										Width:          nsgocore.Pct(100),
+										AlignItems:     nsgocore.AlignCenter,
+										PointerEvents:  nsgocore.PointerEventsBoxNone,
 									},
+									Children: spec.BottomBar,
 								}
 							},
-							Children: spec.BottomBar,
+							Else: func(*nsgocore.Scope) nsgocore.Node {
+								return nsgocore.View{
+									TestID: "mobile-bottom-pill",
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{
+											Direction:     nsgocore.Row,
+											AlignItems:    nsgocore.AlignCenter,
+											Gap:           8,
+											Padding:       nsgocore.Symmetric(6, 10),
+											CornerRadius:  999,
+											Background:    ui.Alpha(colors.Surface(), 0.92),
+											PointerEvents: nsgocore.PointerEventsAuto,
+											Shadows: []nsgocore.BoxShadow{
+												{Offset: nsgocore.Point{Y: 4}, Blur: 16, Color: nsgocore.RGBA(0x000000, 0.14)},
+											},
+										}
+									},
+									Children: spec.BottomBar,
+								}
+							},
 						},
 					},
 				}
@@ -244,8 +427,18 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 		StyleFunc: func() nsgocore.Style {
 			st := nsgocore.Style{Background: colors.Background()}
 			if spec.SidebarOpen != nil {
-				tx := sidebarRatioWidth() * sidebarProgress()
+				p := sidebarProgress()
+				tx := (sidebarRatioWidth() + 6*p) * p
 				st.Transform = nsgocore.Transform{TranslateX: tx}
+				if p > 0 {
+					st.CornerRadius = 34 * p
+					st.Overflow = nsgocore.Hidden
+					st.Margin = nsgocore.Edges{Top: 6 * p, Bottom: 6 * p}
+					st.Shadows = []nsgocore.BoxShadow{
+						nsgocore.Ring(0.5, ui.Mix(nsgocore.Transparent, colors.Border(), float32(p))),
+						{Offset: nsgocore.Point{X: -4, Y: 4}, Blur: 24, Color: nsgocore.RGBA(0x000000, float32(p)*0.14)},
+					}
+				}
 			}
 			return st
 		},
@@ -290,13 +483,9 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 				Style: nsgocore.Style{
 					Direction:  nsgocore.Row,
 					AlignItems: nsgocore.AlignCenter,
-					Gap:        4,
-					Padding:    nsgocore.All(10),
+					Gap:        8,
+					Padding:    nsgocore.Edges{Top: 8, Left: 14, Right: 14, Bottom: 8},
 					FlexShrink: nsgocore.NoShrink,
-					Borders:    nsgocore.Edges{Top: 1},
-				},
-				StyleFunc: func() nsgocore.Style {
-					return nsgocore.Style{BorderColor: colors.Border()}
 				},
 				Children: spec.SidebarFooter,
 			})
@@ -327,13 +516,12 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 						Top:        nsgocore.Pt(0),
 						Right:      nsgocore.Pt(0),
 						Bottom:     nsgocore.Pt(0),
-						Background: nsgocore.RGBA(0x000000, 0.24),
+						Background: nsgocore.Transparent,
 					},
 					StyleFunc: func() nsgocore.Style {
 						p := sidebarProgress()
 						return nsgocore.Style{
-							Left:    nsgocore.Pt(sidebarRatioWidth() * p),
-							Opacity: nsgocore.Alpha(float32(p)),
+							Left: nsgocore.Pt((sidebarRatioWidth() + 6*p) * p),
 						}
 					},
 					OnPress: func(nsgocore.PressEvent) {
@@ -347,22 +535,16 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 					StyleFunc: func() nsgocore.Style {
 						safe := nsgocore.Insets(cx)
 						dw := sidebarRatioWidth()
-						bg := SidebarChrome(cx)
-						if bg == 0 {
-							bg = colors.Surface()
-						}
 						tx := -dw * (1 - sidebarProgress())
 						return nsgocore.Style{
-							Position:    nsgocore.Absolute,
-							Top:         nsgocore.Pt(0),
-							Left:        nsgocore.Pt(0),
-							Bottom:      nsgocore.Pt(0),
-							Width:       nsgocore.Pt(dw),
-							Padding:     nsgocore.Edges{Top: safe.Top, Bottom: safe.Bottom, Left: safe.Left},
-							Background:  bg,
-							Transform:   nsgocore.Transform{TranslateX: tx},
-							Borders:     nsgocore.Edges{Right: 1},
-							BorderColor: colors.Border(),
+							Position:   nsgocore.Absolute,
+							Top:        nsgocore.Pt(0),
+							Left:       nsgocore.Pt(0),
+							Bottom:     nsgocore.Pt(0),
+							Width:      nsgocore.Pt(dw),
+							Padding:    nsgocore.Edges{Top: safe.Top, Bottom: safe.Bottom, Left: safe.Left},
+							Background: nsgocore.Transparent,
+							Transform:  nsgocore.Transform{TranslateX: tx},
 						}
 					},
 					OnPan: func(ev nsgocore.PanEvent) {
@@ -375,10 +557,22 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 							sidebarDragX.Set(dx)
 						case nsgocore.GestureEnded, nsgocore.GestureCancelled:
 							dw := sidebarRatioWidth()
-							shouldClose := ev.Translation.X < -dw*0.35 || ev.Velocity.X < -320
+							cur := sidebarPeek()
+							if dw > 0 {
+								cur += sidebarDragX.GetUntracked() / dw
+							}
+							if cur < 0 {
+								cur = 0
+							} else if cur > 1 {
+								cur = 1
+							}
+							shouldClose := ev.Phase == nsgocore.GestureEnded && (ev.Translation.X < -dw*0.35 || ev.Velocity.X < -320)
+							sidebarSnap(cur)
 							sidebarDragX.Set(0)
 							if shouldClose && spec.SidebarOpen() && spec.OnToggleSidebar != nil {
 								spec.OnToggleSidebar()
+							} else if spec.SidebarOpen() {
+								sidebarSettle(1)
 							}
 						}
 					},
@@ -389,15 +583,55 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 	}
 
 	if len(spec.Right) > 0 && spec.InspectorOpen != nil {
-		inspShown, inspReveal := slideReveal(cx, spec.InspectorOpen, spec.MotionMode, spec.ReducedMotion)
+		inspShown, inspReveal, inspPeek, inspSnap, inspSettle := newMobileDrawerReveal(cx, spec.InspectorOpen, spec.MotionMode, spec.ReducedMotion)
 		inspDragX := nsgocore.NewSignal[nsgocore.Points](cx, 0)
+		var inspBackLastP float32
 		inspBack := BindBack(cx, BackHandlerSpec{
 			Takes: func() bool { return spec.InspectorOpen() },
+			OnProgress: func(p nsgocore.BackProgress) {
+				switch p.Phase {
+				case nsgocore.BackGestureStart, nsgocore.BackGestureMove:
+					inspBackLastP = p.Progress
+				case nsgocore.BackGestureCancel:
+					bp := inspBackLastP
+					inspBackLastP = 0
+					if bp > 0 {
+						dw := mobileDrawerWidth(cx, 0.86, 280, 380)
+						base := inspPeek()
+						if dw > 0 {
+							base -= inspDragX.GetUntracked() / dw
+						}
+						inspDragX.Set(0)
+						inspSnap(base * nsgocore.Points(1-bp))
+						inspSettle(1)
+					}
+				case nsgocore.BackGestureFinish:
+					bp := p.Progress
+					if inspBackLastP > bp {
+						bp = inspBackLastP
+					}
+					inspBackLastP = 0
+					dw := mobileDrawerWidth(cx, 0.86, 280, 380)
+					base := inspPeek()
+					if dw > 0 {
+						base -= inspDragX.GetUntracked() / dw
+					}
+					inspDragX.Set(0)
+					inspSnap(base * nsgocore.Points(1-bp))
+				}
+			},
 			OnBack: func() bool {
 				if spec.InspectorOpen() && spec.OnToggleInspector != nil {
+					if inspBackLastP > 0 {
+						base := inspPeek()
+						inspDragX.Set(0)
+						inspSnap(base * nsgocore.Points(1-inspBackLastP))
+						inspBackLastP = 0
+					}
 					spec.OnToggleInspector()
 					return true
 				}
+				inspBackLastP = 0
 				return false
 			},
 		})
@@ -504,10 +738,22 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 							inspDragX.Set(dx)
 						case nsgocore.GestureEnded, nsgocore.GestureCancelled:
 							dw := mobileDrawerWidth(cx, 0.86, 280, 380)
-							shouldClose := ev.Translation.X > dw*0.35 || ev.Velocity.X > 320
+							cur := inspPeek()
+							if dw > 0 {
+								cur -= inspDragX.GetUntracked() / dw
+							}
+							if cur < 0 {
+								cur = 0
+							} else if cur > 1 {
+								cur = 1
+							}
+							shouldClose := ev.Phase == nsgocore.GestureEnded && (ev.Translation.X > dw*0.35 || ev.Velocity.X > 320)
+							inspSnap(cur)
 							inspDragX.Set(0)
 							if shouldClose && spec.InspectorOpen() && spec.OnToggleInspector != nil {
 								spec.OnToggleInspector()
+							} else if spec.InspectorOpen() {
+								inspSettle(1)
 							}
 						}
 					},
@@ -518,7 +764,10 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 	}
 
 	return nsgocore.View{
-		Style:    ui.FillRest,
+		Style: ui.FillRest,
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{Background: colors.Background()}
+		},
 		Children: children,
 	}
 }
