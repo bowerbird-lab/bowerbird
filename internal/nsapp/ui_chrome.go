@@ -150,23 +150,25 @@ func folderPickerPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, spec app
 }
 
 type workspaceFrameSpec struct {
-	TestID         string
-	InsetUI        bool
-	ShellLayout    appui.ShellLayout
-	Rail           []nsgocore.Node
-	Sidebar        []nsgocore.Node
-	SidebarFooter  []nsgocore.Node
-	Header         []nsgocore.Node
-	Actions        []nsgocore.Node
-	Content        []nsgocore.Node
-	Right          []nsgocore.Node
-	BottomBar         []nsgocore.Node
-	BottomBarBare     func() bool
-	ShowBottomBar     func() bool
-	HideSidebarToggle func() bool
-	FloatingPanels    func() bool
-	ToggleLabel    string
-	RightLabel     string
+	TestID              string
+	InsetUI             bool
+	ShellLayout         appui.ShellLayout
+	Rail                []nsgocore.Node
+	Sidebar             []nsgocore.Node
+	SidebarFooter       []nsgocore.Node
+	Header              []nsgocore.Node
+	Actions             []nsgocore.Node
+	Content             []nsgocore.Node
+	Right               []nsgocore.Node
+	BottomBar           []nsgocore.Node
+	BottomBarBare       func() bool
+	ShowBottomBar       func() bool
+	HideHeader          func() bool
+	HideInspectorHeader func() bool
+	HideSidebarToggle   func() bool
+	FloatingPanels      func() bool
+	ToggleLabel         string
+	RightLabel          string
 }
 
 func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) nsgocore.Node {
@@ -187,6 +189,8 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 		BottomBar:            spec.BottomBar,
 		BottomBarBare:        spec.BottomBarBare,
 		ShowBottomBar:        spec.ShowBottomBar,
+		HideHeader:           spec.HideHeader,
+		HideInspectorHeader:  spec.HideInspectorHeader,
 		HideSidebarToggle:    spec.HideSidebarToggle,
 		IsMobile:             ws != nil && layoutFor(ws.host).IsMobile(),
 		SidebarOpen:          ws.IsSidebarOpen,

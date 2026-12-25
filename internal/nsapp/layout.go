@@ -24,6 +24,10 @@ type settingsSubpage struct {
 type settingsShellParams struct {
 	Categories     []ui.SettingsCategory
 	Category       *nsgocore.Signal[string]
+	MobileCategory *nsgocore.Signal[string]
+	ThemeMode      *nsgocore.Signal[string]
+	Lang           *nsgocore.Signal[string]
+	PluginCount    func() int
 	Query          *nsgocore.Signal[string]
 	SidebarOpen    *nsgocore.Signal[bool]
 	Subpage        *settingsSubpage

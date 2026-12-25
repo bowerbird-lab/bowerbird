@@ -2105,8 +2105,8 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 	if tx := app.Find("id:mobile-sidebar-overlay").Style.Transform.TranslateX; tx >= 0 {
 		t.Fatalf("expected mobile-sidebar-overlay to be translated offscreen initially, got TranslateX=%v", tx)
 	}
-	if tx := app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateX; tx <= 0 {
-		t.Fatalf("expected mobile-inspector-overlay to be translated offscreen initially, got TranslateX=%v", tx)
+	if ty := app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateY; ty <= 0 {
+		t.Fatalf("expected mobile-inspector-overlay to be translated offscreen initially, got TranslateY=%v", ty)
 	}
 
 	contentBefore := app.Find("id:workspace-content").Bounds().Size.Width
@@ -2160,9 +2160,26 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 	app.Press("id:sidebar-settings-btn")
 	app.Find("id:mobile-page-overlay")
 	app.Find("id:settings-surface")
+	app.Find("id:mobile-settings-search")
+	app.Find("id:mobile-settings-row-appearance")
+	app.Find("id:mobile-settings-row-mobile")
+	app.Find("id:mobile-settings-row-data")
 	if ws.IsSidebarOpen() {
 		t.Fatal("expected mobile sidebar drawer to close when opening settings page")
 	}
+	app.Press("id:mobile-settings-row-appearance")
+	app.Settle()
+	app.Find("id:settings-theme-mode-dark")
+	app.Find("id:settings-cols-2")
+	app.Press("id:mobile-settings-back")
+	app.Settle()
+	app.Find("id:mobile-settings-row-data")
+	app.Press("id:mobile-settings-row-data")
+	app.Settle()
+	app.Find("id:mobile-storage-card")
+	app.Find("id:mobile-storage-clear-cache")
+	app.Press("id:mobile-settings-back")
+	app.Settle()
 	app.Press("id:mobile-page-back")
 	if len(app.Query("id:mobile-page-overlay")) != 0 {
 		t.Fatal("expected mobile-page-overlay to close after pressing back")

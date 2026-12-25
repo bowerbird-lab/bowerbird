@@ -75,6 +75,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 				return true
 			},
 		})
+		return renderMobilePreview(cx, host, ws, ctrl, previewBack)
 	}
 
 	return nsgocore.View{

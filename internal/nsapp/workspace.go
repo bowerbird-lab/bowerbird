@@ -97,24 +97,25 @@ type Workspace struct {
 	refreshDirty    bool
 	refreshForceNow bool
 
-	prefs               *nsgocore.Signal[Prefs]
-	mobileSidebarOpen      *nsgocore.Signal[bool]
-	mobileInspectorOpen    *nsgocore.Signal[bool]
-	mobileFiltersOpen      *nsgocore.Signal[bool]
-	mobileLibrarySheetOpen *nsgocore.Signal[bool]
-	mobileSearchExpanded   *nsgocore.Signal[bool]
-	mobileSelectMode       *nsgocore.Signal[bool]
-	mobileBatchSheet       *nsgocore.Signal[string]
-	inspectorTab        *nsgocore.Signal[string]
-	rowHeight           *nsgocore.Signal[float64]
-	rowHeightSaveTimer  *time.Timer
-	zoomAnimate         bool
-	nav                 *nsgocore.Signal[string]
-	folderID            *nsgocore.Signal[string]
-	searchQuery         *nsgocore.Signal[string]
-	sortOrder           *nsgocore.Signal[string]
-	filters             *nsgocore.Signal[applogic.Filters]
-	expandedVariants    *nsgocore.Signal[map[string]bool]
+	prefs                      *nsgocore.Signal[Prefs]
+	mobileSidebarOpen          *nsgocore.Signal[bool]
+	mobileInspectorOpen        *nsgocore.Signal[bool]
+	mobileFiltersOpen          *nsgocore.Signal[bool]
+	mobileLibrarySheetOpen     *nsgocore.Signal[bool]
+	mobileSearchExpanded       *nsgocore.Signal[bool]
+	mobileSelectMode           *nsgocore.Signal[bool]
+	mobileBatchSheet           *nsgocore.Signal[string]
+	mobilePreviewChromeVisible *nsgocore.Signal[bool]
+	inspectorTab               *nsgocore.Signal[string]
+	rowHeight                  *nsgocore.Signal[float64]
+	rowHeightSaveTimer         *time.Timer
+	zoomAnimate                bool
+	nav                        *nsgocore.Signal[string]
+	folderID                   *nsgocore.Signal[string]
+	searchQuery                *nsgocore.Signal[string]
+	sortOrder                  *nsgocore.Signal[string]
+	filters                    *nsgocore.Signal[applogic.Filters]
+	expandedVariants           *nsgocore.Signal[map[string]bool]
 
 	aiSearchEnabled *nsgocore.Signal[bool]
 	aiRefItem       *nsgocore.Signal[*core.Item]
@@ -137,34 +138,34 @@ type Workspace struct {
 	trashCount     *nsgocore.Signal[int]
 	recentCount    *nsgocore.Signal[int]
 
-	items          *nsgocore.Signal[[]core.Item]
-	totalCount     *nsgocore.Signal[int]
-	totalSize      *nsgocore.Signal[int64]
-	loading        *nsgocore.Signal[bool]
-	importProgress *nsgocore.Signal[ImportProgressState]
-	importSeq      atomic.Uint64
-	activeImportID atomic.Uint64
-	localImports   atomic.Int32
-	pageTick       *nsgocore.Signal[int]
-	layoutRev      *nsgocore.Signal[int]
-	canvasPosMu       sync.RWMutex
-	canvasPosScope    string
-	canvasPos         map[string]core.CanvasItemPosition
+	items                 *nsgocore.Signal[[]core.Item]
+	totalCount            *nsgocore.Signal[int]
+	totalSize             *nsgocore.Signal[int64]
+	loading               *nsgocore.Signal[bool]
+	importProgress        *nsgocore.Signal[ImportProgressState]
+	importSeq             atomic.Uint64
+	activeImportID        atomic.Uint64
+	localImports          atomic.Int32
+	pageTick              *nsgocore.Signal[int]
+	layoutRev             *nsgocore.Signal[int]
+	canvasPosMu           sync.RWMutex
+	canvasPosScope        string
+	canvasPos             map[string]core.CanvasItemPosition
 	canvasPosScopeSig     *nsgocore.Signal[string]
 	freeformSearchTrigger *nsgocore.Signal[int]
 	itemsCount            atomic.Int64
 	monitor               *RuntimeMonitor
-	historyVer     *nsgocore.Signal[int]
-	itemIndexMu    sync.RWMutex
-	itemIndexByID  map[string]int
-	thumbPathMu    sync.RWMutex
-	thumbPathCache map[string]string
+	historyVer            *nsgocore.Signal[int]
+	itemIndexMu           sync.RWMutex
+	itemIndexByID         map[string]int
+	thumbPathMu           sync.RWMutex
+	thumbPathCache        map[string]string
 
-	selectedIDs      *nsgocore.Signal[[]string]
-	selectedFolderID *nsgocore.Signal[string]
-	selectedLookup   map[string]bool
-	selectedAnchor   *nsgocore.Signal[int]
-	activeItem       *nsgocore.Signal[*core.Item]
+	selectedIDs         *nsgocore.Signal[[]string]
+	selectedFolderID    *nsgocore.Signal[string]
+	selectedLookup      map[string]bool
+	selectedAnchor      *nsgocore.Signal[int]
+	activeItem          *nsgocore.Signal[*core.Item]
 	variantPrimary      *nsgocore.Signal[*core.Item]
 	variantItems        *nsgocore.Signal[[]core.Item]
 	variantGroupID      string
@@ -178,28 +179,28 @@ type Workspace struct {
 	previewCollectionScoped *nsgocore.Signal[bool]
 	previewCtrl             *preview.Controller
 
-	createFolderOpen    *nsgocore.Signal[bool]
-	createFolderParent  *nsgocore.Signal[string]
-	folderNameDraft     *nsgocore.Signal[string]
-	renameFolderOpen    *nsgocore.Signal[bool]
-	renameFolderID      *nsgocore.Signal[string]
-	createTagOpen       *nsgocore.Signal[bool]
-	tagNameDraft        *nsgocore.Signal[string]
-	createLibOpen       *nsgocore.Signal[bool]
-	newLibName          *nsgocore.Signal[string]
-	newLibParentDir     *nsgocore.Signal[string]
-	emptyTrashAlertOpen *nsgocore.Signal[bool]
+	createFolderOpen       *nsgocore.Signal[bool]
+	createFolderParent     *nsgocore.Signal[string]
+	folderNameDraft        *nsgocore.Signal[string]
+	renameFolderOpen       *nsgocore.Signal[bool]
+	renameFolderID         *nsgocore.Signal[string]
+	createTagOpen          *nsgocore.Signal[bool]
+	tagNameDraft           *nsgocore.Signal[string]
+	createLibOpen          *nsgocore.Signal[bool]
+	newLibName             *nsgocore.Signal[string]
+	newLibParentDir        *nsgocore.Signal[string]
+	emptyTrashAlertOpen    *nsgocore.Signal[bool]
 	peersOpen              *nsgocore.Signal[bool]
 	mobilePage             *nsgocore.Signal[string]
 	mobilePageStack        *nsgocore.Signal[[]string]
 	mobileSubpageBack      func() bool
 	mobileSubpageBackToken uint64
-	welcomeDismissed    *nsgocore.Signal[bool]
-	welcomeDismissedPre bool
-	peerRev             *nsgocore.Signal[int]
-	folderDeletePending *nsgocore.Signal[*applogic.PendingFolderDelete]
-	expandedFolders     *nsgocore.Signal[map[string]bool]
-	subfoldersCollapsed *nsgocore.Signal[bool]
+	welcomeDismissed       *nsgocore.Signal[bool]
+	welcomeDismissedPre    bool
+	peerRev                *nsgocore.Signal[int]
+	folderDeletePending    *nsgocore.Signal[*applogic.PendingFolderDelete]
+	expandedFolders        *nsgocore.Signal[map[string]bool]
+	subfoldersCollapsed    *nsgocore.Signal[bool]
 
 	dragPreviewCache *drag.PreviewCache
 }
@@ -405,6 +406,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.mobileSearchExpanded = nsgocore.NewSignal(cx, false)
 	w.mobileSelectMode = nsgocore.NewSignal(cx, false)
 	w.mobileBatchSheet = nsgocore.NewSignal(cx, "")
+	w.mobilePreviewChromeVisible = nsgocore.NewSignal(cx, true)
 	w.welcomeDismissed = nsgocore.NewSignal(cx, w.welcomeDismissedPre)
 	w.peerRev = nsgocore.NewSignal(cx, 1)
 	w.folderDeletePending = nsgocore.NewSignal[*applogic.PendingFolderDelete](cx, nil)
@@ -2591,6 +2593,9 @@ func (w *Workspace) OpenPreview(id string) {
 	}
 	w.previewIndex.Set(idx)
 	w.previewZoom.Set(1.0)
+	if w.mobilePreviewChromeVisible != nil {
+		w.mobilePreviewChromeVisible.Set(true)
+	}
 	if ctrl := w.previewController(); ctrl != nil {
 		ctrl.Reset()
 	}

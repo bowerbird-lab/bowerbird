@@ -55,6 +55,8 @@ type FrameSpec struct {
 	BottomBar            []nsgocore.Node
 	BottomBarBare        func() bool
 	ShowBottomBar        func() bool
+	HideHeader           func() bool
+	HideInspectorHeader  func() bool
 	HideSidebarToggle    func() bool
 	SidebarOpen          func() bool
 	OnToggleSidebar      func()

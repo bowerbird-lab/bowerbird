@@ -351,7 +351,14 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 			},
 			Children: spec.Content,
 		},
-		mobileHeader,
+	}
+	if spec.HideHeader != nil {
+		mainChildren = append(mainChildren, nsgocore.Show{
+			When: func() bool { return !spec.HideHeader() },
+			Then: func(*nsgocore.Scope) nsgocore.Node { return mobileHeader },
+		})
+	} else {
+		mainChildren = append(mainChildren, mobileHeader)
 	}
 
 	if len(spec.BottomBar) > 0 {
@@ -387,9 +394,9 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 							Then: func(*nsgocore.Scope) nsgocore.Node {
 								return nsgocore.View{
 									Style: nsgocore.Style{
-										Width:          nsgocore.Pct(100),
-										AlignItems:     nsgocore.AlignCenter,
-										PointerEvents:  nsgocore.PointerEventsBoxNone,
+										Width:         nsgocore.Pct(100),
+										AlignItems:    nsgocore.AlignCenter,
+										PointerEvents: nsgocore.PointerEventsBoxNone,
 									},
 									Children: spec.BottomBar,
 								}
@@ -584,8 +591,20 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 
 	if len(spec.Right) > 0 && spec.InspectorOpen != nil {
 		inspShown, inspReveal, inspPeek, inspSnap, inspSettle := newMobileDrawerReveal(cx, spec.InspectorOpen, spec.MotionMode, spec.ReducedMotion)
-		inspDragX := nsgocore.NewSignal[nsgocore.Points](cx, 0)
+		inspDragY := nsgocore.NewSignal[nsgocore.Points](cx, 0)
 		var inspBackLastP float32
+		sheetHeight := func() nsgocore.Points {
+			win := cx.Env().Window()
+			h := win.Height
+			if h <= 0 {
+				h = 844
+			}
+			sh := h * 0.87
+			if sh < 420 {
+				sh = min(h, 420)
+			}
+			return sh
+		}
 		inspBack := BindBack(cx, BackHandlerSpec{
 			Takes: func() bool { return spec.InspectorOpen() },
 			OnProgress: func(p nsgocore.BackProgress) {
@@ -596,12 +615,12 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 					bp := inspBackLastP
 					inspBackLastP = 0
 					if bp > 0 {
-						dw := mobileDrawerWidth(cx, 0.86, 280, 380)
+						sh := sheetHeight()
 						base := inspPeek()
-						if dw > 0 {
-							base -= inspDragX.GetUntracked() / dw
+						if sh > 0 {
+							base -= inspDragY.GetUntracked() / sh
 						}
-						inspDragX.Set(0)
+						inspDragY.Set(0)
 						inspSnap(base * nsgocore.Points(1-bp))
 						inspSettle(1)
 					}
@@ -611,12 +630,12 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 						bp = inspBackLastP
 					}
 					inspBackLastP = 0
-					dw := mobileDrawerWidth(cx, 0.86, 280, 380)
+					sh := sheetHeight()
 					base := inspPeek()
-					if dw > 0 {
-						base -= inspDragX.GetUntracked() / dw
+					if sh > 0 {
+						base -= inspDragY.GetUntracked() / sh
 					}
-					inspDragX.Set(0)
+					inspDragY.Set(0)
 					inspSnap(base * nsgocore.Points(1-bp))
 				}
 			},
@@ -624,7 +643,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 				if spec.InspectorOpen() && spec.OnToggleInspector != nil {
 					if inspBackLastP > 0 {
 						base := inspPeek()
-						inspDragX.Set(0)
+						inspDragY.Set(0)
 						inspSnap(base * nsgocore.Points(1-inspBackLastP))
 						inspBackLastP = 0
 					}
@@ -639,34 +658,59 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 		if title == "" {
 			title = "Inspector"
 		}
-		drawerHeader := nsgocore.View{
-			TestID: "mobile-inspector-header",
+		grabber := nsgocore.View{
 			Style: nsgocore.Style{
-				Direction:      nsgocore.Row,
 				AlignItems:     nsgocore.AlignCenter,
-				JustifyContent: nsgocore.JustifySpaceBetween,
-				Padding:        nsgocore.Symmetric(8, 12),
-				Borders:        nsgocore.Edges{Bottom: 1},
+				JustifyContent: nsgocore.JustifyCenter,
+				Padding:        nsgocore.Edges{Top: 9, Bottom: 4},
 				FlexShrink:     nsgocore.NoShrink,
 			},
-			StyleFunc: func() nsgocore.Style {
-				return nsgocore.Style{BorderColor: colors.Border()}
-			},
 			Children: []nsgocore.Node{
-				ui.Text(title, 15, ui.Semibold, colors.Text),
-				IconButton(IconButtonSpec{
-					TestID: "mobile-inspector-close",
-					Icon:   icons.X,
-					Label:  title,
-					Size:   36,
-					OnPress: func() {
-						if spec.OnToggleInspector != nil {
-							spec.OnToggleInspector()
+				nsgocore.View{
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Width:        nsgocore.Pt(38),
+							Height:       nsgocore.Pt(4.5),
+							CornerRadius: 999,
+							Background:   ui.Alpha(colors.Text(), 0.18),
 						}
 					},
-				}),
+				},
 			},
 		}
+		sheetChildren := []nsgocore.Node{grabber}
+		if spec.HideInspectorHeader == nil || !spec.HideInspectorHeader() {
+			drawerHeader := nsgocore.View{
+				TestID: "mobile-inspector-header",
+				Style: nsgocore.Style{
+					Direction:      nsgocore.Row,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifySpaceBetween,
+					Padding:        nsgocore.Symmetric(8, 12),
+					Borders:        nsgocore.Edges{Bottom: 1},
+					FlexShrink:     nsgocore.NoShrink,
+				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{BorderColor: colors.Border()}
+				},
+				Children: []nsgocore.Node{
+					ui.Text(title, 15, ui.Semibold, colors.Text),
+					IconButton(IconButtonSpec{
+						TestID: "mobile-inspector-close",
+						Icon:   icons.X,
+						Label:  title,
+						Size:   36,
+						OnPress: func() {
+							if spec.OnToggleInspector != nil {
+								spec.OnToggleInspector()
+							}
+						},
+					}),
+				},
+			}
+			sheetChildren = append(sheetChildren, drawerHeader)
+		}
+		sheetChildren = append(sheetChildren, spec.Right...)
 		children = append(children, nsgocore.View{
 			TestID: "mobile-inspector-layer",
 			StyleFunc: func() nsgocore.Style {
@@ -693,7 +737,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 						Left:       nsgocore.Pt(0),
 						Right:      nsgocore.Pt(0),
 						Bottom:     nsgocore.Pt(0),
-						Background: nsgocore.RGBA(0x000000, 0.38),
+						Background: nsgocore.RGBA(0x000000, 0.42),
 					},
 					StyleFunc: func() nsgocore.Style {
 						return nsgocore.Style{
@@ -710,46 +754,50 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 					TestID: "mobile-inspector-overlay",
 					StyleFunc: func() nsgocore.Style {
 						safe := nsgocore.Insets(cx)
-						dw := mobileDrawerWidth(cx, 0.86, 280, 380)
-						tx := dw*(1-inspReveal()) + inspDragX.Get() + inspBack.DrawerTranslateX(dw, true)
-						if tx < 0 {
-							tx = 0
+						sh := sheetHeight()
+						ty := sh*(1-inspReveal()) + inspDragY.Get() + sh*nsgocore.Points(inspBack.ProgressValue())
+						if ty < 0 {
+							ty = 0
 						}
 						return nsgocore.Style{
 							Position:    nsgocore.Absolute,
-							Top:         nsgocore.Pt(0),
+							Left:        nsgocore.Pt(0),
 							Right:       nsgocore.Pt(0),
 							Bottom:      nsgocore.Pt(0),
-							Width:       nsgocore.Pt(dw),
-							Padding:     nsgocore.Edges{Top: safe.Top, Bottom: safe.Bottom, Right: safe.Right},
+							Height:      nsgocore.Pt(sh),
+							Padding:     nsgocore.Edges{Bottom: safe.Bottom, Left: safe.Left, Right: safe.Right},
+							CornerRadii: nsgocore.Corners{TopLeft: 24, TopRight: 24},
+							Overflow:    nsgocore.Hidden,
 							Background:  colors.Surface(),
-							Transform:   nsgocore.Transform{TranslateX: tx},
-							Borders:     nsgocore.Edges{Left: 1},
-							BorderColor: colors.Border(),
+							Transform:   nsgocore.Transform{TranslateY: ty},
+							Shadows: []nsgocore.BoxShadow{
+								nsgocore.Ring(0.5, colors.Border()),
+								{Offset: nsgocore.Point{Y: -8}, Blur: 32, Color: nsgocore.RGBA(0x000000, 0.24)},
+							},
 						}
 					},
 					OnPan: func(ev nsgocore.PanEvent) {
 						switch ev.Phase {
 						case nsgocore.GestureChanged:
-							dx := ev.Translation.X
-							if dx < 0 {
-								dx = 0
+							dy := ev.Translation.Y
+							if dy < 0 {
+								dy = 0
 							}
-							inspDragX.Set(dx)
+							inspDragY.Set(dy)
 						case nsgocore.GestureEnded, nsgocore.GestureCancelled:
-							dw := mobileDrawerWidth(cx, 0.86, 280, 380)
+							sh := sheetHeight()
 							cur := inspPeek()
-							if dw > 0 {
-								cur -= inspDragX.GetUntracked() / dw
+							if sh > 0 {
+								cur -= inspDragY.GetUntracked() / sh
 							}
 							if cur < 0 {
 								cur = 0
 							} else if cur > 1 {
 								cur = 1
 							}
-							shouldClose := ev.Phase == nsgocore.GestureEnded && (ev.Translation.X > dw*0.35 || ev.Velocity.X > 320)
+							shouldClose := ev.Phase == nsgocore.GestureEnded && (ev.Translation.Y > sh*0.24 || ev.Velocity.Y > 420)
 							inspSnap(cur)
-							inspDragX.Set(0)
+							inspDragY.Set(0)
 							if shouldClose && spec.InspectorOpen() && spec.OnToggleInspector != nil {
 								spec.OnToggleInspector()
 							} else if spec.InspectorOpen() {
@@ -757,7 +805,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 							}
 						}
 					},
-					Children: append([]nsgocore.Node{drawerHeader}, spec.Right...),
+					Children: sheetChildren,
 				},
 			},
 		})

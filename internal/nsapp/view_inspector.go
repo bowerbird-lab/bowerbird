@@ -32,6 +32,9 @@ import (
 )
 
 func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
+	if host != nil && host.IsMobile() {
+		return renderMobileInspector(cx, host, ws)
+	}
 	colors := ui.ColorsOf(cx)
 	moreOpen := nsgocore.NewSignal(cx, false)
 

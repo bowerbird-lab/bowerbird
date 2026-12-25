@@ -182,14 +182,46 @@ func TestHeaderAndPreviewDesktopVsMobile(t *testing.T) {
 	if app.Exists("id:mobile-bottom-dock") {
 		t.Fatal("expected mobile-bottom-dock to be hidden during preview")
 	}
+	if app.Exists("id:mobile-header") {
+		t.Fatal("expected workspace mobile-header to be hidden during preview")
+	}
 
-	app.Find("id:preview-prev")
-	app.Find("id:preview-next")
-	app.Find("id:inspector-toggle")
+	app.Find("id:mobile-preview-header")
 	app.Find("id:preview-close")
+	app.Find("id:inspector-toggle")
+	app.Find("id:mobile-preview-more")
+	app.Find("id:preview-zoom-pill")
+	app.Find("id:mobile-preview-action-bar")
+	app.Find("id:mobile-preview-favorite")
+	app.Find("id:mobile-preview-tag")
+	app.Find("id:mobile-preview-share")
+	app.Find("id:mobile-preview-delete")
 	if app.Exists("id:preview-zoom-in") || app.Exists("id:preview-fit") || app.Exists("id:preview-open-external") {
 		t.Fatal("expected mobile preview header to omit desktop zoom and external-open controls")
 	}
+
+	app.Press("id:inspector-toggle")
+	app.Settle()
+	app.Find("id:mobile-inspector-header")
+	app.Find("id:inspector-tab-details")
+	app.Find("id:inspector-tab-pages")
+	app.Find("id:inspector-favorite")
+	app.Find("id:inspector-share")
+	app.Find("id:inspector-open-original")
+	app.Press("id:mobile-inspector-close")
+	app.Settle()
+	if ws.IsInspectorOpen() {
+		t.Fatal("expected inspector sheet to close")
+	}
+
+	ws.ToggleMobilePreviewChrome()
+	app.Settle()
+	if app.Exists("id:mobile-preview-header") || app.Exists("id:mobile-preview-action-bar") {
+		t.Fatal("expected clean preview mode to hide top header and bottom action bar")
+	}
+	ws.ToggleMobilePreviewChrome()
+	app.Settle()
+	app.Find("id:mobile-preview-header")
 
 	ws.ClosePreview()
 	app.Settle()

@@ -117,10 +117,12 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 
 		svc := host.svc
 		initCat, initPlugin := host.ConsumePendingSettingsRoute()
+		mobileInitCat := initCat
 		if initCat == "" {
 			initCat = "appearance"
 		}
 		categorySig := nsgocore.NewSignal(cx, initCat)
+		mobileCatSig := nsgocore.NewSignal(cx, mobileInitCat)
 		querySig := nsgocore.NewSignal(cx, "")
 		sidebarOpenSig := nsgocore.NewSignal(cx, true)
 		historySig := nsgocore.NewSignalFunc(cx, []string{initCat}, nil)
@@ -236,17 +238,23 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		var subpageBack appui.PredictiveBack
 		if host != nil && host.IsMobile() {
 			popSubpage := func() bool {
-				fn, ok := activeSubpageBack()
-				if !ok {
-					return false
+				if fn, ok := activeSubpageBack(); ok {
+					fn()
+					return true
 				}
-				fn()
-				return true
+				if mobileCatSig.Get() != "" {
+					mobileCatSig.Set("")
+					querySig.Set("")
+					return true
+				}
+				return false
 			}
 			subpageBack = appui.BindBack(cx, appui.BackHandlerSpec{
 				Takes: func() bool {
-					_, ok := activeSubpageBack()
-					return ok
+					if _, ok := activeSubpageBack(); ok {
+						return true
+					}
+					return mobileCatSig.Get() != ""
 				},
 				OnBack: popSubpage,
 			})
@@ -938,6 +946,10 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			return layoutFor(host).RenderSettingsView(cx, host, ws, tr, settingsShellParams{
 				Categories:     categories,
 				Category:       categorySig,
+				MobileCategory: mobileCatSig,
+				ThemeMode:      themeModeSig,
+				Lang:           langSig,
+				PluginCount:    func() int { return len(pluginsSig.Get()) },
 				Query:          querySig,
 				SidebarOpen:    sidebarOpenSig,
 				Subpage:        subpage,

@@ -79,6 +79,10 @@ func TestPeersModalDesktopAndMobileUI(t *testing.T) {
 
 	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 680))
 	settingsApp.Press("text:Connect Other Devices")
+	settingsApp.Find("id:mobile-devices-hero")
+	settingsApp.Find("id:mobile-devices-pair-cta")
+	settingsApp.Press("id:mobile-devices-manual-row")
+	settingsApp.Settle()
 
 	if settingsApp.Find("id:peers-qr-matrix") == nil {
 		t.Fatal("expected peers-qr-matrix to render in Mobile Connection settings when local PeerServer is running")
@@ -100,16 +104,16 @@ func TestPeersModalDesktopAndMobileUI(t *testing.T) {
 		t.Fatalf("expected paired peer %q in PeerStore, got %+v", remoteURL, peers)
 	}
 
-	if tx := app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateX; tx <= 0 {
-		t.Fatalf("expected mobile-inspector-overlay to be offscreen by default, got TranslateX=%v", tx)
+	if ty := app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateY; ty <= 0 {
+		t.Fatalf("expected mobile-inspector-overlay to be offscreen by default, got TranslateY=%v", ty)
 	}
 	ws.ToggleInspector()
 	app.WaitUntil(time.Second, func() bool {
-		return app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateX == 0
+		return app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateY == 0
 	})
 	app.Press("id:mobile-inspector-backdrop")
 	app.WaitUntil(time.Second, func() bool {
-		return app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateX > 0
+		return app.Find("id:mobile-inspector-overlay").Style.Transform.TranslateY > 0
 	})
 }
 

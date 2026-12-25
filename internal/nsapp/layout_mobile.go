@@ -341,16 +341,16 @@ func (mobileLayout) RenderGalleryHeaderActions(cx *nsgocore.Scope, _ *Host, ws *
 									Label:  tr.T("filters.title"),
 									Role:   nsgocore.RoleButton,
 									Style: nsgocore.Style{
-										Direction:      nsgocore.Row,
-										AlignItems:     nsgocore.AlignCenter,
-										Gap:            5,
-										Height:         nsgocore.Pt(36),
-										Padding:        nsgocore.Symmetric(0, 11),
-										CornerRadius:   999,
-										Background:     p.accent,
-										Pressed:        &nsgocore.Style{Opacity: nsgocore.Alpha(0.84)},
+										Direction:    nsgocore.Row,
+										AlignItems:   nsgocore.AlignCenter,
+										Gap:          5,
+										Height:       nsgocore.Pt(36),
+										Padding:      nsgocore.Symmetric(0, 11),
+										CornerRadius: 999,
+										Background:   p.accent,
+										Pressed:      &nsgocore.Style{Opacity: nsgocore.Alpha(0.84)},
 									},
-									OnPress: func(nsgocore.PressEvent) { ws.ToggleMobileFilters() },
+									OnPress:  func(nsgocore.PressEvent) { ws.ToggleMobileFilters() },
 									Children: pillKids,
 								}
 							})
@@ -740,57 +740,8 @@ func (mobileLayout) SettingsOptions(_ *Host) (func() bool, bool) {
 	return func() bool { return true }, true
 }
 
-func (mobileLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Workspace, tr *i18n.Bundle, params settingsShellParams) nsgocore.Node {
-	colors := ui.ColorsOf(cx)
-	narrowSettings, hideSettingsHeading := (mobileLayout{}).SettingsOptions(host)
-	children := make([]nsgocore.Node, 0, 2+len(params.Dialogs))
-	if params.Subpage != nil {
-		children = append(children, nsgocore.View{
-			Style: nsgocore.Style{
-				Direction:   nsgocore.Row,
-				AlignItems:  nsgocore.AlignCenter,
-				Gap:         8,
-				Padding:     nsgocore.Edges{Top: 6, Right: 12, Bottom: 6, Left: 8},
-				BorderWidth: 0,
-			},
-			Children: []nsgocore.Node{
-				appui.GhostIconButton(
-					params.Subpage.BackTestID,
-					icons.ChevronLeft,
-					params.Subpage.BackLabel,
-					0,
-					params.Subpage.OnBack,
-				),
-				ui.Text(params.Subpage.Title, 14, ui.Semibold, colors.Text),
-			},
-		})
-	}
-	children = append(children, ui.Settings{
-		TestID:            "settings-surface",
-		Title:             tr.T("settings.title"),
-		SearchLabel:       tr.T("common.search"),
-		SearchPlaceholder: tr.T("settings.search"),
-		ResultsTitle:      tr.T("common.search"),
-		EmptyText:         tr.T("contextMenu.noResults"),
-		Categories:        params.Categories,
-		Category:          params.Category,
-		Query:             params.Query,
-		Narrow:            narrowSettings,
-		HideHeading:       hideSettingsHeading,
-	})
-	children = append(children, params.Dialogs...)
-	return nsgocore.View{
-		TestID: "settings-view",
-		Style:  ui.FillRest,
-		StyleFunc: func() nsgocore.Style {
-			st := nsgocore.Style{Background: colors.Background()}
-			if params.Subpage != nil {
-				st = st.Merge(params.SubpageBack.PageStyle(cx))
-			}
-			return st
-		},
-		Children: children,
-	}
+func (mobileLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, params settingsShellParams) nsgocore.Node {
+	return renderMobileSettingsView(cx, host, ws, tr, params)
 }
 
 func renderMobilePageOverlay(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
@@ -826,6 +777,34 @@ func renderMobilePageOverlay(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgo
 					return nil
 				}
 
+				overlayKids := []nsgocore.Node{}
+				if page != "settings" {
+					overlayKids = append(overlayKids, nsgocore.View{
+						TestID: "mobile-page-header",
+						Style: nsgocore.Style{
+							Direction:  nsgocore.Row,
+							AlignItems: nsgocore.AlignCenter,
+							Gap:        8,
+							MinHeight:  nsgocore.Pt(44),
+							Padding:    nsgocore.Symmetric(4, 10),
+							Borders:    nsgocore.Edges{Bottom: 1},
+							FlexShrink: nsgocore.NoShrink,
+						},
+						StyleFunc: func() nsgocore.Style {
+							return nsgocore.Style{BorderColor: colors.Border(), Background: colors.Background()}
+						},
+						Children: []nsgocore.Node{
+							appui.GhostIconButton("mobile-page-back", icons.ChevronLeft, tr.T("common.back"), 0, func() {
+								ws.PopMobileRoute()
+							}),
+							ui.Text(title, 15, ui.Semibold, colors.Text),
+						},
+					})
+				}
+				overlayKids = append(overlayKids, nsgocore.View{
+					Style:    ui.FillRest,
+					Children: []nsgocore.Node{body},
+				})
 				return nsgocore.View{
 					Style: nsgocore.Style{
 						Position: nsgocore.Absolute,
@@ -858,33 +837,7 @@ func renderMobilePageOverlay(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgo
 									Background: colors.Background(),
 								}.Merge(back.PageStyle(cx))
 							},
-							Children: []nsgocore.Node{
-								nsgocore.View{
-									TestID: "mobile-page-header",
-									Style: nsgocore.Style{
-										Direction:  nsgocore.Row,
-										AlignItems: nsgocore.AlignCenter,
-										Gap:        8,
-										MinHeight:  nsgocore.Pt(44),
-										Padding:    nsgocore.Symmetric(4, 10),
-										Borders:    nsgocore.Edges{Bottom: 1},
-										FlexShrink: nsgocore.NoShrink,
-									},
-									StyleFunc: func() nsgocore.Style {
-										return nsgocore.Style{BorderColor: colors.Border(), Background: colors.Background()}
-									},
-									Children: []nsgocore.Node{
-										appui.GhostIconButton("mobile-page-back", icons.ChevronLeft, tr.T("common.back"), 0, func() {
-											ws.PopMobileRoute()
-										}),
-										ui.Text(title, 15, ui.Semibold, colors.Text),
-									},
-								},
-								nsgocore.View{
-									Style:    ui.FillRest,
-									Children: []nsgocore.Node{body},
-								},
-							},
+							Children: overlayKids,
 						},
 					},
 				}

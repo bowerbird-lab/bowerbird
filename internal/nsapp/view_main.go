@@ -117,6 +117,12 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			BottomBar:     layoutFor(host).RenderBottomBar(cx, host, ws),
 			BottomBarBare: func() bool { return host != nil && host.IsMobile() },
 			ShowBottomBar: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
+			HideHeader: func() bool {
+				return host != nil && host.IsMobile() && ws.previewOpen != nil && ws.previewOpen.Get()
+			},
+			HideInspectorHeader: func() bool {
+				return host != nil && host.IsMobile()
+			},
 			HideSidebarToggle: func() bool {
 				return host != nil && host.IsMobile() && ws.IsMobileSelectMode()
 			},

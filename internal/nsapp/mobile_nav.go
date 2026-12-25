@@ -231,3 +231,24 @@ func (w *Workspace) SetMobileBatchSheet(kind string) {
 	}
 	w.mobileBatchSheet.Set(kind)
 }
+
+func (w *Workspace) IsMobilePreviewChromeVisible() bool {
+	if w == nil || w.mobilePreviewChromeVisible == nil {
+		return true
+	}
+	return w.mobilePreviewChromeVisible.Get()
+}
+
+func (w *Workspace) SetMobilePreviewChromeVisible(visible bool) {
+	if w == nil || w.mobilePreviewChromeVisible == nil {
+		return
+	}
+	w.mobilePreviewChromeVisible.Set(visible)
+}
+
+func (w *Workspace) ToggleMobilePreviewChrome() {
+	if w == nil || w.mobilePreviewChromeVisible == nil {
+		return
+	}
+	w.mobilePreviewChromeVisible.Set(!w.mobilePreviewChromeVisible.Get())
+}
