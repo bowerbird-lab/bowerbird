@@ -33,13 +33,38 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 	})
 
 	return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+		var historyBack appui.PredictiveBack
+		if host != nil && host.IsMobile() {
+			historyBack = appui.BindBack(cx, appui.BackHandlerSpec{
+				Takes: func() bool {
+					return ws.IsMobileFiltersOpen() || ws.CanGoBack()
+				},
+				OnBack: func() bool {
+					if ws.IsMobileFiltersOpen() {
+						ws.ToggleMobileFilters()
+						return true
+					}
+					if ws.CanGoBack() {
+						ws.GoHistory(-1)
+						return true
+					}
+					return false
+				},
+			})
+		}
 		contentDrop := ws.DeclareDropTarget(cx, DropTargetSpec{
 			Destination:        ws.CurrentDropDestination,
 			IgnoreInternalSelf: true,
 		})
 		contentPane := nsgocore.View{
-			TestID:          "workspace-content",
-			Style:           ui.FillRest,
+			TestID: "workspace-content",
+			Style:  ui.FillRest,
+			StyleFunc: func() nsgocore.Style {
+				if host == nil || !host.IsMobile() || ws.IsMobileFiltersOpen() || !ws.CanGoBack() {
+					return nsgocore.Style{}
+				}
+				return historyBack.PageStyle(cx)
+			},
 			OnFileDragEnter: contentDrop.OnFileDragEnter,
 			OnFileDragLeave: contentDrop.OnFileDragLeave,
 			OnFileDrop:      contentDrop.OnFileDrop,

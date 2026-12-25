@@ -27,6 +27,7 @@ type settingsShellParams struct {
 	Query          *nsgocore.Signal[string]
 	SidebarOpen    *nsgocore.Signal[bool]
 	Subpage        *settingsSubpage
+	SubpageBack    appui.PredictiveBack
 	HeaderTrailing nsgocore.Node
 	CanGoBack      func() bool
 	CanGoForward   func() bool

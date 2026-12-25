@@ -198,7 +198,7 @@ type welcomeController struct {
 	ws                 *Workspace
 	state              *peerViewState
 	modeSig            *nsgocore.Signal[string]
-	prevModeSig        *nsgocore.Signal[string]
+	modeStackSig       *nsgocore.Signal[[]string]
 	ipSig              *nsgocore.Signal[string]
 	portSig            *nsgocore.Signal[string]
 	octetSigs          [4]*nsgocore.Signal[string]
@@ -220,7 +220,7 @@ func newWelcomeController(cx *nsgocore.Scope, host *Host, ws *Workspace) *welcom
 		ws:                 ws,
 		state:              newPeerViewState(cx, host, ws),
 		modeSig:            nsgocore.NewSignal(cx, welcomeModeLaunch),
-		prevModeSig:        nsgocore.NewSignal(cx, welcomeModeConnect),
+		modeStackSig:       nsgocore.NewSignalFunc(cx, []string{welcomeModeLaunch}, nil),
 		ipSig:              nsgocore.NewSignal(cx, ""),
 		portSig:            nsgocore.NewSignal(cx, defaultPeerPort),
 		activeOctetSig:     nsgocore.NewSignal(cx, -1),
@@ -317,8 +317,37 @@ func (c *welcomeController) stepSource(delta int) {
 	c.selectSourceAt(c.sourceIdxSig.Get() + delta)
 }
 
+func (c *welcomeController) pushMode(mode string) {
+	cur := c.modeStackSig.GetUntracked()
+	if len(cur) > 0 && cur[len(cur)-1] == mode {
+		c.modeSig.Set(mode)
+		return
+	}
+	next := make([]string, len(cur)+1)
+	copy(next, cur)
+	next[len(cur)] = mode
+	c.modeStackSig.Set(next)
+	c.modeSig.Set(mode)
+}
+
+func (c *welcomeController) canPopMode() bool {
+	return len(c.modeStackSig.Get()) > 1
+}
+
+func (c *welcomeController) popMode() bool {
+	cur := c.modeStackSig.GetUntracked()
+	if len(cur) <= 1 {
+		return false
+	}
+	next := append([]string(nil), cur[:len(cur)-1]...)
+	c.modeStackSig.Set(next)
+	c.state.statusMsgSig.Set("")
+	c.modeSig.Set(next[len(next)-1])
+	return true
+}
+
 func (c *welcomeController) enterConnect() {
-	c.modeSig.Set(welcomeModeConnect)
+	c.pushMode(welcomeModeConnect)
 	if !c.autoScanned {
 		c.autoScanned = true
 		if c.host != nil && c.host.PeerEnv().Discovery != nil {
@@ -330,28 +359,24 @@ func (c *welcomeController) enterConnect() {
 func (c *welcomeController) openSourceChooser() {
 	c.state.statusMsgSig.Set("")
 	c.selectSourceAt(c.sourceIdxSig.Get())
-	c.modeSig.Set(welcomeModeSource)
+	c.pushMode(welcomeModeSource)
 }
 
 func (c *welcomeController) openDetail(svc connect.Service) {
 	cp := svc
-	c.prevModeSig.Set(c.modeSig.Get())
 	c.selectedServiceSig.Set(&cp)
 	c.state.statusMsgSig.Set("")
-	c.modeSig.Set(welcomeModeDetail)
+	c.pushMode(welcomeModeDetail)
 }
 
 func (c *welcomeController) goBackFromDetail() {
-	prev := c.prevModeSig.Get()
-	if prev != welcomeModeSource && prev != welcomeModeConnect {
-		prev = welcomeModeConnect
+	if !c.popMode() {
+		c.state.statusMsgSig.Set("")
+		c.modeSig.Set(welcomeModeConnect)
 	}
-	c.state.statusMsgSig.Set("")
-	c.modeSig.Set(prev)
 }
 
 func (c *welcomeController) openManualForService(svc *connect.Service) {
-	c.prevModeSig.Set(c.modeSig.Get())
 	if svc != nil && len(svc.Hosts) > 0 {
 		c.setIPAndSyncOctets(svc.Hosts[0])
 		if svc.Port > 0 {
@@ -364,7 +389,7 @@ func (c *welcomeController) openManualForService(svc *connect.Service) {
 	} else {
 		c.state.statusMsgSig.Set("")
 	}
-	c.modeSig.Set(welcomeModeManual)
+	c.pushMode(welcomeModeManual)
 }
 
 func (c *welcomeController) openManualEmpty() {
@@ -372,12 +397,10 @@ func (c *welcomeController) openManualEmpty() {
 }
 
 func (c *welcomeController) goBackFromManual() {
-	prev := c.prevModeSig.Get()
-	if prev != welcomeModeSource && prev != welcomeModeDetail && prev != welcomeModeConnect {
-		prev = welcomeModeConnect
+	if !c.popMode() {
+		c.state.statusMsgSig.Set("")
+		c.modeSig.Set(welcomeModeConnect)
 	}
-	c.state.statusMsgSig.Set("")
-	c.modeSig.Set(prev)
 }
 
 func (c *welcomeController) setIPAndSyncOctets(raw string) {

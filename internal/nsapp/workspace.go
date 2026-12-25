@@ -185,8 +185,11 @@ type Workspace struct {
 	newLibName          *nsgocore.Signal[string]
 	newLibParentDir     *nsgocore.Signal[string]
 	emptyTrashAlertOpen *nsgocore.Signal[bool]
-	peersOpen           *nsgocore.Signal[bool]
-	mobilePage          *nsgocore.Signal[string]
+	peersOpen              *nsgocore.Signal[bool]
+	mobilePage             *nsgocore.Signal[string]
+	mobilePageStack        *nsgocore.Signal[[]string]
+	mobileSubpageBack      func() bool
+	mobileSubpageBackToken uint64
 	welcomeDismissed    *nsgocore.Signal[bool]
 	welcomeDismissedPre bool
 	peerRev             *nsgocore.Signal[int]
@@ -393,6 +396,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.emptyTrashAlertOpen = nsgocore.NewSignal(cx, false)
 	w.peersOpen = nsgocore.NewSignal(cx, false)
 	w.mobilePage = nsgocore.NewSignal(cx, "")
+	w.mobilePageStack = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
 	w.welcomeDismissed = nsgocore.NewSignal(cx, w.welcomeDismissedPre)
 	w.peerRev = nsgocore.NewSignal(cx, 1)
 	w.folderDeletePending = nsgocore.NewSignal[*applogic.PendingFolderDelete](cx, nil)

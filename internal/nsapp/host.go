@@ -768,10 +768,7 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 		case "settings", "logs", "about":
 			ws := h.ensureMainWorkspace()
 			h.RunOnMain(func() {
-				ws.CloseMobileSidebar()
-				if ws.mobilePage != nil {
-					ws.mobilePage.Set(spec.Name)
-				}
+				ws.PushMobilePage(spec.Name)
 			})
 			return nil
 		}
@@ -879,8 +876,8 @@ func (h *Host) FocusWindow(name string) bool {
 func (h *Host) CloseWindow(name string) {
 	if h.IsMobile() {
 		h.RunOnMain(func() {
-			if h.mainWS != nil && h.mainWS.mobilePage != nil && (name == "" || h.mainWS.mobilePage.Get() == name) {
-				h.mainWS.mobilePage.Set("")
+			if h.mainWS != nil {
+				h.mainWS.CloseMobilePage(name)
 			}
 		})
 		return

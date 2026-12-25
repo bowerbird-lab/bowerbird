@@ -213,6 +213,49 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			}
 		})
 
+		activeSubpageBack := func() (func(), bool) {
+			switch categorySig.Get() {
+			case "themes":
+				if themeState.editingPage.Get() {
+					return func() {
+						themeState.activePicker.Set("")
+						themeState.editingPage.Set(false)
+					}, true
+				}
+			case "mcp":
+				if mcpState.selectedAgent.Get() != "" {
+					return func() { mcpState.selectedAgent.Set("") }, true
+				}
+			case "plugins":
+				if selectedPluginID.Get() != "" {
+					return func() { selectedPluginID.Set("") }, true
+				}
+			}
+			return nil, false
+		}
+		var subpageBack appui.PredictiveBack
+		if host != nil && host.IsMobile() {
+			popSubpage := func() bool {
+				fn, ok := activeSubpageBack()
+				if !ok {
+					return false
+				}
+				fn()
+				return true
+			}
+			subpageBack = appui.BindBack(cx, appui.BackHandlerSpec{
+				Takes: func() bool {
+					_, ok := activeSubpageBack()
+					return ok
+				},
+				OnBack: popSubpage,
+			})
+			if ws != nil {
+				unregister := ws.registerMobileSubpageBack(popSubpage)
+				cx.Cleanup(unregister)
+			}
+		}
+
 		unsub := host.Subscribe(func(name string, payload any) {
 			if name == core.ShortcutsChangedEvent && svc != nil {
 				shortcutsSig.Set(svc.GetShortcutSettings())
@@ -898,6 +941,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				Query:          querySig,
 				SidebarOpen:    sidebarOpenSig,
 				Subpage:        subpage,
+				SubpageBack:    subpageBack,
 				HeaderTrailing: headerTrailing,
 				CanGoBack:      canGoBack,
 				CanGoForward:   canGoForward,

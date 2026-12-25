@@ -63,6 +63,20 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		cx.OnKey(downKey, func() { ws.StepPreviewPage(1) })
 	}
 
+	var previewBack appui.PredictiveBack
+	if host != nil && host.IsMobile() {
+		previewBack = appui.BindBack(cx, appui.BackHandlerSpec{
+			Takes: ws.CanCloseMobilePreview,
+			OnBack: func() bool {
+				if !ws.CanCloseMobilePreview() {
+					return false
+				}
+				ws.ClosePreview()
+				return true
+			},
+		})
+	}
+
 	return nsgocore.View{
 		TestID: "preview-overlay",
 		Style: nsgocore.Style{
@@ -74,7 +88,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			ZIndex:   20,
 		},
 		StyleFunc: func() nsgocore.Style {
-			return layoutFor(host).PreviewContainerStyle(cx, colors)
+			return layoutFor(host).PreviewContainerStyle(cx, colors).Merge(previewBack.PageStyle(cx))
 		},
 		Children: []nsgocore.Node{
 			nsgocore.View{

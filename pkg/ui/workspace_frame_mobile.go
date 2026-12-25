@@ -130,6 +130,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 	var sidebarShown *nsgocore.Signal[bool]
 	var sidebarReveal func() nsgocore.Points
 	var sidebarDragX *nsgocore.Signal[nsgocore.Points]
+	var sidebarBack PredictiveBack
 	sidebarRatioWidth := func() nsgocore.Points {
 		win := cx.Env().Window()
 		w := win.Width
@@ -141,6 +142,16 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 	if spec.SidebarOpen != nil {
 		sidebarShown, sidebarReveal = slideReveal(cx, spec.SidebarOpen, spec.MotionMode, spec.ReducedMotion)
 		sidebarDragX = nsgocore.NewSignal[nsgocore.Points](cx, 0)
+		sidebarBack = BindBack(cx, BackHandlerSpec{
+			Takes: func() bool { return spec.SidebarOpen() },
+			OnBack: func() bool {
+				if spec.SidebarOpen() && spec.OnToggleSidebar != nil {
+					spec.OnToggleSidebar()
+					return true
+				}
+				return false
+			},
+		})
 	}
 	sidebarProgress := func() nsgocore.Points {
 		if sidebarReveal == nil {
@@ -150,6 +161,9 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 		p := sidebarReveal()
 		if sidebarDragX != nil && dw > 0 {
 			p += sidebarDragX.Get() / dw
+		}
+		if bp := sidebarBack.ProgressValue(); bp > 0 {
+			p *= nsgocore.Points(1 - bp)
 		}
 		if p < 0 {
 			p = 0
@@ -377,6 +391,16 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 	if len(spec.Right) > 0 && spec.InspectorOpen != nil {
 		inspShown, inspReveal := slideReveal(cx, spec.InspectorOpen, spec.MotionMode, spec.ReducedMotion)
 		inspDragX := nsgocore.NewSignal[nsgocore.Points](cx, 0)
+		inspBack := BindBack(cx, BackHandlerSpec{
+			Takes: func() bool { return spec.InspectorOpen() },
+			OnBack: func() bool {
+				if spec.InspectorOpen() && spec.OnToggleInspector != nil {
+					spec.OnToggleInspector()
+					return true
+				}
+				return false
+			},
+		})
 		title := spec.RightLabel
 		if title == "" {
 			title = "Inspector"
@@ -439,7 +463,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 					},
 					StyleFunc: func() nsgocore.Style {
 						return nsgocore.Style{
-							Opacity: nsgocore.Alpha(float32(inspReveal())),
+							Opacity: nsgocore.Alpha(inspBack.ScrimOpacity(float32(inspReveal()))),
 						}
 					},
 					OnPress: func(nsgocore.PressEvent) {
@@ -453,7 +477,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 					StyleFunc: func() nsgocore.Style {
 						safe := nsgocore.Insets(cx)
 						dw := mobileDrawerWidth(cx, 0.86, 280, 380)
-						tx := dw*(1-inspReveal()) + inspDragX.Get()
+						tx := dw*(1-inspReveal()) + inspDragX.Get() + inspBack.DrawerTranslateX(dw, true)
 						if tx < 0 {
 							tx = 0
 						}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"bowerbird/internal/i18n"
+	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
 
@@ -123,6 +124,10 @@ func WelcomeView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.No
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		bindHostTheme(cx, host)
 		ctrl := newWelcomeController(cx, host, ws)
+		back := appui.BindBack(cx, appui.BackHandlerSpec{
+			Takes:  ctrl.canPopMode,
+			OnBack: ctrl.popMode,
+		})
 
 		return langDynamic(host, func(cx *nsgocore.Scope, _ *i18n.Bundle) nsgocore.Node {
 			colors := ui.ColorsOf(cx)
@@ -141,7 +146,7 @@ func WelcomeView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.No
 							Left:   safe.Left,
 							Right:  safe.Right,
 						},
-					}
+					}.Merge(back.PageStyle(cx))
 				},
 				Children: []nsgocore.Node{
 					nsgocore.Show{
@@ -1001,7 +1006,7 @@ func renderWelcomeSource(_ *nsgocore.Scope, p welcomePalette, ctrl *welcomeContr
 							Gap:        8,
 						},
 						OnPress: func(nsgocore.PressEvent) {
-							ctrl.modeSig.Set(welcomeModeConnect)
+							ctrl.popMode()
 						},
 						Children: []nsgocore.Node{
 							welcomeLiveDot(p),
@@ -1446,7 +1451,7 @@ func renderWelcomeSource(_ *nsgocore.Scope, p welcomePalette, ctrl *welcomeContr
 										if active.isLocal && len(items) > 1 {
 											ctrl.selectSourceAt(0)
 										} else {
-											ctrl.modeSig.Set(welcomeModeConnect)
+											ctrl.popMode()
 										}
 									},
 									Children: []nsgocore.Node{
