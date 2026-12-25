@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -2226,8 +2227,10 @@ func (w *Workspace) StartItemDrag(cx *nsgocore.Scope, anchorID string, onEnd fun
 		core.ClearOutboundDragFiles()
 	}
 
-	imgSrc, hotspot := dragPreviewImageSource(w.dragPreviewFor(dragItems))
-	core.LogDragTrace("nsapp-start-drag", fmt.Sprintf("ids=%v paths=%d hasImage=%t", copied, len(paths), !imgSrc.Empty()))
+	showCountBadge := len(dragItems) > 1 && (runtime.GOOS != "darwin" || len(paths) == 0)
+	preview := w.dragPreviewFor(dragItems, showCountBadge)
+	imgSrc, hotspot := dragPreviewImageSource(preview)
+	core.LogDragTrace("nsapp-start-drag", fmt.Sprintf("ids=%v paths=%d hasImage=%t size=%vx%v", copied, len(paths), !imgSrc.Empty(), imgSrc.Size.Width, imgSrc.Size.Height))
 	_, err := desktop.StartDrag(cx, desktop.DragOptions{
 		Type:    appui.DragTypeItems,
 		Data:    appui.EncodeItemDragPayload(copied),

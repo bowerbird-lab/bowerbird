@@ -1215,6 +1215,87 @@ func TestBuildDragPreview_SingleAndStacked(t *testing.T) {
 	}
 }
 
+func TestWorkspace_DragPreviewFallbackAndPrivacy(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	ws := NewWorkspace(host, svc)
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(900, 600))
+	_ = app
+
+	tmpDir := t.TempDir()
+	glbPath := filepath.Join(tmpDir, "model.glb")
+	if err := os.WriteFile(glbPath, []byte("glb"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	imgPath := writeTestPNG(t, tmpDir, "photo.png", 200, 120, color.RGBA{200, 40, 40, 255})
+
+	glbItem := core.Item{
+		ID:           "glb-1",
+		Filename:     "model.glb",
+		Extension:    "glb",
+		FilePath:     glbPath,
+		HasThumbnail: false,
+	}
+	preview := ws.dragPreviewFor([]core.Item{glbItem}, false)
+	imgSrc, hotspot := dragPreviewImageSource(preview)
+	if preview == nil || imgSrc.Empty() || imgSrc.Pixels == nil {
+		t.Fatal("expected non-empty fallback drag preview for glb without thumbnail")
+	}
+	b := imgSrc.Pixels.Bounds()
+	if b.Dx() != drag.FileIconPreviewWidth || b.Dy() != drag.FileIconPreviewHeight {
+		t.Fatalf("fallback preview size = %dx%d, want %dx%d", b.Dx(), b.Dy(), drag.FileIconPreviewWidth, drag.FileIconPreviewHeight)
+	}
+	if int(hotspot.X) != b.Dx()/2 || int(hotspot.Y) != b.Dy()/2 {
+		t.Fatalf("hotspot = %+v, want (%d,%d)", hotspot, b.Dx()/2, b.Dy()/2)
+	}
+
+	five := make([]core.Item, 5)
+	for i := range five {
+		it := glbItem
+		it.ID = fmt.Sprintf("glb-%d", i+1)
+		five[i] = it
+	}
+	six := append(append([]core.Item(nil), five...), core.Item{
+		ID:        "glb-6",
+		Filename:  "extra.glb",
+		Extension: "glb",
+		FilePath:  glbPath,
+	})
+	p5 := ws.dragPreviewFor(five, true)
+	p6 := ws.dragPreviewFor(six, true)
+	if p5 == nil || p6 == nil || p5 == p6 {
+		t.Fatal("expected distinct cached previews for different total counts")
+	}
+	if p6.Image.Bounds().Dx() != drag.PreviewStackCanvas || p6.Image.Bounds().Dy() != drag.PreviewStackCanvas {
+		t.Fatalf("stacked preview size = %v, want %dx%d", p6.Image.Bounds().Size(), drag.PreviewStackCanvas, drag.PreviewStackCanvas)
+	}
+
+	photoItem := core.Item{
+		ID:           "img-1",
+		Filename:     "photo.png",
+		Extension:    "png",
+		MimeType:     "image/png",
+		FilePath:     imgPath,
+		HasThumbnail: false,
+	}
+	normal := ws.dragPreviewFor([]core.Item{photoItem}, false)
+	if normal == nil || normal.Image.Bounds().Dx() != drag.PreviewSingleEdge {
+		t.Fatalf("expected normal image preview width %d, got %v", drag.PreviewSingleEdge, normal)
+	}
+
+	p := ws.prefs.Get()
+	p.PrivacyMode = true
+	ws.prefs.Set(p)
+	privatePreview := ws.dragPreviewFor([]core.Item{photoItem}, false)
+	if privatePreview == nil {
+		t.Fatal("expected non-nil privacy fallback preview")
+	}
+	pb := privatePreview.Image.Bounds()
+	if pb.Dx() != drag.FileIconPreviewWidth || pb.Dy() != drag.FileIconPreviewHeight {
+		t.Fatalf("privacy preview size = %dx%d, want file icon %dx%d", pb.Dx(), pb.Dy(), drag.FileIconPreviewWidth, drag.FileIconPreviewHeight)
+	}
+}
+
 func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	libParent := t.TempDir()

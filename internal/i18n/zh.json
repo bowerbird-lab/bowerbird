@@ -155,7 +155,7 @@
     "importLocalFiles": "导入本地文件…",
     "layout": "布局",
     "layoutGrid": "网格",
-    "layoutJustified": "木桶等高",
+    "layoutJustified": "瀑布流",
     "layoutList": "列表",
     "layoutFreeform": "无限画布",
     "layoutWaterfall": "瀑布流",

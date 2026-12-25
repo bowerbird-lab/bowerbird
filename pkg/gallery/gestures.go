@@ -156,7 +156,29 @@ func renderGestureLayer(
 		pointerDragItem bool
 		freeformDragIDs []string
 		middlePanActive bool
+		viewOriginX     float64
+		viewOriginY     float64
+		hasViewOrigin   bool
+		pressDownX      float64
+		pressDownY      float64
+		pressDownValid  bool
 	)
+
+	recordViewOrigin := func(pos, page nsgocore.Point) {
+		if page == (nsgocore.Point{}) && pos != (nsgocore.Point{}) {
+			return
+		}
+		viewOriginX = float64(page.X - pos.X)
+		viewOriginY = float64(page.Y - pos.Y)
+		hasViewOrigin = true
+	}
+
+	panLocalPos := func(ev nsgocore.PanEvent) (float64, float64) {
+		if hasViewOrigin && (ev.PagePosition != (nsgocore.Point{}) || ev.Position == (nsgocore.Point{})) {
+			return float64(ev.PagePosition.X) - viewOriginX, float64(ev.PagePosition.Y) - viewOriginY
+		}
+		return float64(ev.Position.X), float64(ev.Position.Y)
+	}
 
 	const (
 		panNone              = 0
@@ -254,6 +276,8 @@ func renderGestureLayer(
 			ZIndex:     1,
 		},
 		OnPress: func(ev nsgocore.PressEvent) {
+			recordViewOrigin(ev.Position, ev.PagePosition)
+			pressDownValid = false
 			if pointerDragItem || freeformDrag || middlePanActive || panKind != panNone {
 				return
 			}
@@ -290,6 +314,7 @@ func renderGestureLayer(
 			st.markDirty()
 		},
 		OnLongPress: func(ev nsgocore.PressEvent) {
+			recordViewOrigin(ev.Position, ev.PagePosition)
 			if !touchEnabled() || (activePagesID != nil && activePagesID.Get() != "") {
 				return
 			}
@@ -315,6 +340,7 @@ func renderGestureLayer(
 			}
 		},
 		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
+			recordViewOrigin(ev.Position, ev.PagePosition)
 			if activePagesID != nil && activePagesID.Get() != "" {
 				return
 			}
@@ -352,11 +378,13 @@ func renderGestureLayer(
 			case nsgocore.GestureBegan:
 				lastPanTX = float64(ev.Translation.X)
 				lastPanTY = float64(ev.Translation.Y)
+				curX, curY := panLocalPos(ev)
 				panKind = panNone
 				pointerDragItem = false
 				if isTouch {
 					if mode == ModeFreeform {
-						hit := st.scene.HitTestScreen(float64(ev.Position.X), float64(ev.Position.Y), st.cam)
+						startX, startY := curX-float64(ev.Translation.X), curY-float64(ev.Translation.Y)
+						hit := st.scene.HitTestScreen(startX, startY, st.cam)
 						if hit != nil && hit.selected {
 							ids := []string{hit.id}
 							if spec.SelectedIDs != nil {
@@ -364,7 +392,7 @@ func renderGestureLayer(
 									ids = sel
 								}
 							}
-							dragStartWX, dragStartWY = st.cam.ScreenToWorld(float64(ev.Position.X), float64(ev.Position.Y))
+							dragStartWX, dragStartWY = st.cam.ScreenToWorld(curX, curY)
 							freeformDragIDs = ids
 							st.scene.BeginFreeformDrag(ids)
 							panKind = panFreeform
@@ -379,9 +407,15 @@ func renderGestureLayer(
 				}
 
 				if marqueePending || marqueeActive {
+					pressDownValid = false
 					return
 				}
-				hit := st.scene.HitTestScreen(float64(ev.Position.X), float64(ev.Position.Y), st.cam)
+				startX, startY := curX-float64(ev.Translation.X), curY-float64(ev.Translation.Y)
+				if pressDownValid {
+					startX, startY = pressDownX, pressDownY
+					pressDownValid = false
+				}
+				hit := st.scene.HitTestScreen(startX, startY, st.cam)
 				if hit != nil {
 					if mode == ModeFreeform {
 						if !hit.selected && spec.SelectItem != nil {
@@ -394,7 +428,7 @@ func renderGestureLayer(
 								ids = sel
 							}
 						}
-						dragStartWX, dragStartWY = st.cam.ScreenToWorld(float64(ev.Position.X), float64(ev.Position.Y))
+						dragStartWX, dragStartWY = st.cam.ScreenToWorld(curX, curY)
 						freeformDragIDs = ids
 						st.scene.BeginFreeformDrag(ids)
 						panKind = panFreeform
@@ -423,7 +457,8 @@ func renderGestureLayer(
 					}
 					st.markDirty()
 				} else if panKind == panFreeform && freeformDrag {
-					wx, wy := st.cam.ScreenToWorld(float64(ev.Position.X), float64(ev.Position.Y))
+					curX, curY := panLocalPos(ev)
+					wx, wy := st.cam.ScreenToWorld(curX, curY)
 					st.scene.MoveFreeformDrag(wx-dragStartWX, wy-dragStartWY)
 					if spec.OnDropItems != nil {
 						skip := make(map[string]bool, len(freeformDragIDs))
@@ -431,7 +466,7 @@ func renderGestureLayer(
 							skip[id] = true
 						}
 						targetID := ""
-						if hit := st.scene.HitTestExcluding(float64(ev.Position.X), float64(ev.Position.Y), st.cam, skip); hit != nil && canDropTarget(hit.id, freeformDragIDs) {
+						if hit := st.scene.HitTestExcluding(curX, curY, st.cam, skip); hit != nil && canDropTarget(hit.id, freeformDragIDs) {
 							targetID = hit.id
 						}
 						st.scene.SetDropTarget(targetID, motionOn())
@@ -440,6 +475,7 @@ func renderGestureLayer(
 				}
 			case nsgocore.GestureEnded, nsgocore.GestureCancelled:
 				marqueePending = false
+				pressDownValid = false
 				if panKind == panCanvas {
 					if mode == ModeFreeform {
 						st.cam.StartFling(float64(ev.Velocity.X), float64(ev.Velocity.Y))
@@ -471,6 +507,8 @@ func renderGestureLayer(
 			}
 		},
 		OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
+			recordViewOrigin(ev.Position, ev.PagePosition)
+			pressDownValid = false
 			if freeformDrag {
 				st.scene.CancelFreeformDrag(false)
 				freeformDrag = false
@@ -515,6 +553,8 @@ func renderGestureLayer(
 			}
 			hit := st.scene.HitTestScreen(px, py, st.cam)
 			if hit != nil {
+				pressDownX, pressDownY = px, py
+				pressDownValid = true
 				return
 			}
 			marqueePending = true
@@ -530,6 +570,7 @@ func renderGestureLayer(
 			}
 		},
 		OnMouseMove: func(ev nsgocore.MouseEvent) {
+			recordViewOrigin(ev.Position, ev.PagePosition)
 			px, py := float64(ev.Position.X), float64(ev.Position.Y)
 			dx, dy := px-lastMouseX, py-lastMouseY
 			lastMouseX, lastMouseY = px, py
@@ -584,6 +625,7 @@ func renderGestureLayer(
 			}
 		},
 		OnMouseUp: func(ev nsgocore.MouseButtonEvent) {
+			pressDownValid = false
 			if middlePanActive && (ev.Button == nsgocore.MouseButtonMiddle || ev.Button == 0) {
 				middlePanActive = false
 				panKind = panNone

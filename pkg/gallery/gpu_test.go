@@ -823,3 +823,170 @@ func TestGalleryGPUStageValueDropAndBackgroundFileDrop(t *testing.T) {
 		t.Fatalf("OnDropOnBackground = %v, want [file:///tmp/external.png]", bgURIs)
 	}
 }
+
+func TestGPUPanHitTestCorrectsOffsetPanPosition(t *testing.T) {
+	const (
+		originX = 240.0
+		originY = 96.0
+	)
+	items := []Item{
+		{ID: "item-1", Name: "Image", Width: 200, Height: 200, HasThumbnail: true},
+		{ID: "item-2", Name: "Video", Width: 200, Height: 200, HasThumbnail: false},
+	}
+
+	t.Run("vertical_mode", func(t *testing.T) {
+		var draggedID string
+		var st *gpuCanvasState
+		var inputNode nsgocore.View
+		spec := Spec{
+			LayoutMode: func() string { return ModeGrid },
+			Count:      func() int { return len(items) },
+			IDAt:       func(i int) string { return items[i].ID },
+			DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:     func(i int, _ string) Item { return items[i] },
+			OnDragStart: func(id string, _ func()) bool {
+				draggedID = id
+				return true
+			},
+		}
+		app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+			st = newGPUCanvasState(cx)
+			st.cam.setViewport(900, 600)
+			st.cam.setMode(cameraModeVertical)
+			plan := computePlanState(layoutPrefs{layoutMode: ModeGrid, rowHeight: 4}, []float32{1, 1}, 900, 2, items[0].ID)
+			st.scene.SyncLayout(sceneSyncParams{
+				mode:      ModeGrid,
+				plan:      plan,
+				itemCount: 2,
+				idAt:      spec.IDAt,
+				dimsAt:    spec.DimsAt,
+				animate:   false,
+			})
+			modeMemo := nsgocore.NewMemo(cx, func() string { return ModeGrid })
+			activePagesID := nsgocore.NewSignal(cx, "")
+			inputNode = renderGestureLayer(cx, &spec, st, activePagesID, func() {}, func() {}, modeMemo).(nsgocore.View)
+			return inputNode
+		})
+		defer st.atlas.Close()
+		app.Settle()
+
+		n1 := st.scene.byID["item-1"]
+		n2 := st.scene.byID["item-2"]
+		c1x := n1.x.target + n1.w.target*0.5
+		c1y := n1.y.target + n1.h.target*0.5
+		c2x := n2.x.target + n2.w.target*0.5
+		c2y := n2.y.target + n2.h.target*0.5
+		if st.scene.HitTestScreen(c1x+originX, c1y+originY, st.cam) == nil ||
+			st.scene.HitTestScreen(c1x+originX, c1y+originY, st.cam).id != "item-2" {
+			t.Logf("note: item1=(%.1f,%.1f) item2=(%.1f,%.1f) origin=(%.1f,%.1f)", c1x, c1y, c2x, c2y, originX, originY)
+		}
+
+		inputNode.OnMouseDown(nsgocore.MouseButtonEvent{
+			Button:       nsgocore.MouseButtonLeft,
+			Position:     nsgocore.Point{X: nsgocore.Points(c1x), Y: nsgocore.Points(c1y)},
+			PagePosition: nsgocore.Point{X: nsgocore.Points(c1x + originX), Y: nsgocore.Points(c1y + originY)},
+		})
+		inputNode.OnPan(nsgocore.PanEvent{
+			Phase:        nsgocore.GestureBegan,
+			Translation:  nsgocore.Point{X: 8, Y: 0},
+			Position:     nsgocore.Point{X: nsgocore.Points(c1x + originX + 8), Y: nsgocore.Points(c1y + originY)},
+			PagePosition: nsgocore.Point{X: nsgocore.Points(c1x + originX + 8), Y: nsgocore.Points(c1y + originY)},
+		})
+		if draggedID != "item-1" {
+			t.Fatalf("vertical drag picked %q, want item-1", draggedID)
+		}
+
+		draggedID = ""
+		inputNode.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureEnded})
+		inputNode.OnPan(nsgocore.PanEvent{
+			Phase:        nsgocore.GestureBegan,
+			Translation:  nsgocore.Point{X: 8, Y: 0},
+			Position:     nsgocore.Point{X: nsgocore.Points(c1x + originX + 8), Y: nsgocore.Points(c1y + originY)},
+			PagePosition: nsgocore.Point{X: nsgocore.Points(c1x + originX + 8), Y: nsgocore.Points(c1y + originY)},
+		})
+		if draggedID != "item-1" {
+			t.Fatalf("fallback pan drag without pressDownValid picked %q, want item-1", draggedID)
+		}
+	})
+
+	t.Run("freeform_mode", func(t *testing.T) {
+		var st *gpuCanvasState
+		var inputNode nsgocore.View
+		spec := Spec{
+			LayoutMode: func() string { return ModeFreeform },
+			Count:      func() int { return len(items) },
+			IDAt:       func(i int) string { return items[i].ID },
+			DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:     func(i int, _ string) Item { return items[i] },
+			CanDropTarget: func(targetID string, draggedIDs []string) bool {
+				return targetID != "" && !slices.Contains(draggedIDs, targetID)
+			},
+			OnDropItems: func(string, []string) {},
+		}
+		app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+			st = newGPUCanvasState(cx)
+			st.cam.setViewport(900, 600)
+			st.cam.setMode(cameraModeFreeform)
+			plan := computePlanState(layoutPrefs{layoutMode: ModeFreeform, rowHeight: 160}, []float32{1, 1}, 900, 2, items[0].ID)
+			st.scene.SyncLayout(sceneSyncParams{
+				mode:      ModeFreeform,
+				plan:      plan,
+				itemCount: 2,
+				idAt:      spec.IDAt,
+				dimsAt:    spec.DimsAt,
+				animate:   false,
+			})
+			n1 := st.scene.byID["item-1"]
+			n2 := st.scene.byID["item-2"]
+			n1.x.snap(60)
+			n1.y.snap(60)
+			n1.w.snap(180)
+			n1.h.snap(180)
+			n2.x.snap(300)
+			n2.y.snap(156)
+			n2.w.snap(180)
+			n2.h.snap(180)
+			st.scene.spatial.Update(n1.index, n1.hitRect())
+			st.scene.spatial.Update(n2.index, n2.hitRect())
+			modeMemo := nsgocore.NewMemo(cx, func() string { return ModeFreeform })
+			activePagesID := nsgocore.NewSignal(cx, "")
+			inputNode = renderGestureLayer(cx, &spec, st, activePagesID, func() {}, func() {}, modeMemo).(nsgocore.View)
+			return inputNode
+		})
+		defer st.atlas.Close()
+		app.Settle()
+
+		n1 := st.scene.byID["item-1"]
+		n2 := st.scene.byID["item-2"]
+		orig1X, orig2X := n1.x.target, n2.x.target
+		c1x, c1y := st.cam.WorldToScreen(n1.x.target+n1.w.target*0.5, n1.y.target+n1.h.target*0.5)
+		c2x, c2y := st.cam.WorldToScreen(n2.x.target+n2.w.target*0.5, n2.y.target+n2.h.target*0.5)
+
+		inputNode.OnMouseDown(nsgocore.MouseButtonEvent{
+			Button:       nsgocore.MouseButtonLeft,
+			Position:     nsgocore.Point{X: nsgocore.Points(c1x), Y: nsgocore.Points(c1y)},
+			PagePosition: nsgocore.Point{X: nsgocore.Points(c1x + originX), Y: nsgocore.Points(c1y + originY)},
+		})
+		inputNode.OnPan(nsgocore.PanEvent{
+			Phase:        nsgocore.GestureBegan,
+			Translation:  nsgocore.Point{X: 8, Y: 0},
+			Position:     nsgocore.Point{X: nsgocore.Points(c1x + originX + 8), Y: nsgocore.Points(c1y + originY)},
+			PagePosition: nsgocore.Point{X: nsgocore.Points(c1x + originX + 8), Y: nsgocore.Points(c1y + originY)},
+		})
+		inputNode.OnPan(nsgocore.PanEvent{
+			Phase:        nsgocore.GestureChanged,
+			Translation:  nsgocore.Point{X: nsgocore.Points(c2x - c1x), Y: nsgocore.Points(c2y - c1y)},
+			Position:     nsgocore.Point{X: nsgocore.Points(c2x + originX), Y: nsgocore.Points(c2y + originY)},
+			PagePosition: nsgocore.Point{X: nsgocore.Points(c2x + originX), Y: nsgocore.Points(c2y + originY)},
+		})
+		if n1.x.target == orig1X {
+			t.Fatalf("expected item-1 to move during freeform drag")
+		}
+		if n2.x.target != orig2X {
+			t.Fatalf("expected item-2 not to move during freeform drag: got %.1f want %.1f", n2.x.target, orig2X)
+		}
+		if st.scene.dropID != "item-2" {
+			t.Fatalf("freeform dropID = %q, want item-2", st.scene.dropID)
+		}
+	})
+}

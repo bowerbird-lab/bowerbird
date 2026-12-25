@@ -36,6 +36,11 @@ type Preview struct {
 	Hotspot image.Point
 }
 
+type PreviewOptions struct {
+	TotalCount     int
+	ShowCountBadge bool
+}
+
 type PreviewCache struct {
 	entries map[string]*Preview
 	order   []string
@@ -50,13 +55,17 @@ func NewPreviewCache() *PreviewCache {
 }
 
 func (c *PreviewCache) GetOrBuild(key string, count int, load func(index int) image.Image) *Preview {
+	return c.GetOrBuildWithOptions(key, count, load, PreviewOptions{})
+}
+
+func (c *PreviewCache) GetOrBuildWithOptions(key string, count int, load func(index int) image.Image, opts PreviewOptions) *Preview {
 	if c == nil {
-		return BuildPreview(count, load)
+		return BuildPreviewWithOptions(count, load, opts)
 	}
 	if p, ok := c.entries[key]; ok {
 		return p
 	}
-	p := BuildPreview(count, load)
+	p := BuildPreviewWithOptions(count, load, opts)
 	if c.entries == nil {
 		c.entries = make(map[string]*Preview)
 	}
@@ -74,6 +83,10 @@ func (c *PreviewCache) GetOrBuild(key string, count int, load func(index int) im
 }
 
 func BuildPreview(count int, load func(index int) image.Image) *Preview {
+	return BuildPreviewWithOptions(count, load, PreviewOptions{})
+}
+
+func BuildPreviewWithOptions(count int, load func(index int) image.Image, opts PreviewOptions) *Preview {
 	if count <= 0 || load == nil {
 		return nil
 	}
@@ -84,7 +97,7 @@ func BuildPreview(count int, load func(index int) image.Image) *Preview {
 		if src == nil {
 			return nil
 		}
-		img = scaleImageToFit(src, PreviewSingleEdge, PreviewSingleEdge)
+		img = roundPreviewLayer(scaleImageToFit(src, PreviewSingleEdge, PreviewSingleEdge))
 		b := img.Bounds()
 		hotspot = image.Pt(b.Dx()/2, b.Dy()/2)
 	} else {
@@ -98,6 +111,22 @@ func BuildPreview(count int, load func(index int) image.Image) *Preview {
 	}
 	if img == nil {
 		return nil
+	}
+	badgeCount := opts.TotalCount
+	if badgeCount <= 0 {
+		badgeCount = count
+	}
+	if opts.ShowCountBadge && badgeCount > 1 {
+		var rgba *image.RGBA
+		if existing, ok := img.(*image.RGBA); ok {
+			rgba = existing
+		} else {
+			b := img.Bounds()
+			rgba = image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+			draw.Draw(rgba, rgba.Bounds(), img, b.Min, draw.Src)
+		}
+		drawCountBadge(rgba, badgeCount)
+		img = rgba
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
@@ -210,7 +239,10 @@ func roundPreviewLayer(src image.Image) image.Image {
 			fill.SetAlpha(x, y, color.Alpha{A: uint8(math.Round(cover * 255))})
 			edge := cover * (1 - clampUnit(0.5-(sd+1)))
 			if edge > 0 {
-				ring.SetAlpha(x, y, color.Alpha{A: uint8(math.Round(edge * previewBorderAlpha))})
+				_, _, _, srcA := src.At(b.Min.X+x, b.Min.Y+y).RGBA()
+				if srcA > 0 {
+					ring.SetAlpha(x, y, color.Alpha{A: uint8(math.Round(edge * (float64(srcA) / 65535.0) * previewBorderAlpha))})
+				}
 			}
 		}
 	}
