@@ -868,8 +868,7 @@ func (h *Host) FocusWindow(name string) bool {
 		return false
 	}
 	h.RunOnMain(func() {
-		w.Show()
-		w.Focus()
+		focusDesktopWindow(w)
 		if isMainWindowKey(name) {
 			h.markWindowFocused(name)
 		}
@@ -910,8 +909,7 @@ func (h *Host) OpenMainWindow() {
 		w := h.mainWin
 		h.mu.RUnlock()
 		if w != nil && !w.Closed() {
-			w.Show()
-			w.Focus()
+			focusDesktopWindow(w)
 			h.markWindowFocused("main")
 			return
 		}
@@ -997,14 +995,13 @@ func (h *Host) ToggleMainWindow() {
 			h.OpenMainWindow()
 			return
 		}
-		if w.Visible() {
+		if w.Visible() && !isWindowMinimized(w) {
 			w.Hide()
 			h.scheduleLightweightIdleIfEnabled()
 			return
 		}
 		h.CancelLightweightIdle()
-		w.Show()
-		w.Focus()
+		focusDesktopWindow(w)
 	})
 }
 

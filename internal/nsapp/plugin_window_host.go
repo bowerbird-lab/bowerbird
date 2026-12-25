@@ -413,8 +413,7 @@ func (h *Host) OpenPluginWindow(pluginID, windowID string, item *core.Item) erro
 			if sc != nil {
 				existingSess.addTab(sc, entry, selected)
 			}
-			existingWin.Show()
-			existingWin.Focus()
+			focusDesktopWindow(existingWin)
 			return
 		}
 
