@@ -69,7 +69,6 @@ type planState struct {
 func equalPlanState(a, b planState) bool {
 	if a.lp.layoutMode != b.lp.layoutMode ||
 		a.lp.showNames != b.lp.showNames ||
-		a.cw != b.cw ||
 		a.padX != b.padX ||
 		a.padY != b.padY ||
 		a.cols != b.cols ||
@@ -78,6 +77,9 @@ func equalPlanState(a, b planState) bool {
 		a.ratiosRev != b.ratiosRev ||
 		a.plan.TotalHeight != b.plan.TotalHeight ||
 		a.plan.SlotCount() != b.plan.SlotCount() {
+		return false
+	}
+	if a.lp.layoutMode != ModeFreeform && a.cw != b.cw {
 		return false
 	}
 	if a.lp.layoutMode != ModeGrid && a.lp.rowHeight != b.lp.rowHeight {

@@ -131,6 +131,8 @@ func toGalleryItem(ws *Workspace, it core.Item) gallery.Item {
 
 func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	syncMode := ws.syncLoad || host == nil || host.app == nil
+	_, floatingLeftReveal := appui.SlideReveal(cx, ws.IsSidebarOpen, ws.MotionMode, nil)
+	_, floatingRightReveal := appui.SlideReveal(cx, ws.IsInspectorOpen, ws.MotionMode, nil)
 	canvasWidth := nsgocore.NewSignal(cx, 840.0)
 	var hasCanvasWidth bool
 	var canvasDisposed bool
@@ -253,6 +255,20 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 				return ws.freeformSearchTrigger.Get()
 			}
 			return 0
+		},
+		FreeformInsetLeft: func() nsgocore.Points {
+			if ws.prefs.Get().LayoutMode != gallery.ModeFreeform || (host != nil && host.IsMobile()) {
+				return 0
+			}
+			w := clampFloat(ws.prefs.Get().SidebarWidth, minSidebarW, maxSidebarW, defaultSidebarW)
+			return (nsgocore.Points(w) + appui.FloatingPanelMargin) * floatingLeftReveal()
+		},
+		FreeformInsetRight: func() nsgocore.Points {
+			if ws.prefs.Get().LayoutMode != gallery.ModeFreeform || (host != nil && host.IsMobile()) {
+				return 0
+			}
+			w := clampFloat(ws.prefs.Get().InspectorWidth, minInspectorW, maxInspectorW, defaultInspectorW)
+			return (nsgocore.Points(w) + appui.FloatingPanelMargin) * floatingRightReveal()
 		},
 
 		SelectedIDs:  func() []string { return ws.selectedIDs.Get() },

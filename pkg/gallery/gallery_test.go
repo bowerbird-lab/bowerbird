@@ -1509,3 +1509,16 @@ func TestGalleryListModePooledScrollAndEdgeAnimation(t *testing.T) {
 	}
 	app.Find("id:gallery-item-l-060")
 }
+
+func TestEqualPlanStateIgnoresWidthInFreeform(t *testing.T) {
+	a := computePlanState(layoutPrefs{layoutMode: ModeFreeform, rowHeight: 190}, []float32{1, 1.5}, 800, 2, "a")
+	b := computePlanState(layoutPrefs{layoutMode: ModeFreeform, rowHeight: 190}, []float32{1, 1.5}, 1280, 2, "a")
+	if !equalPlanState(a, b) {
+		t.Fatalf("expected freeform planState equality to ignore container width changes")
+	}
+	jA := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 190}, []float32{1, 1.5}, 800, 2, "a")
+	jB := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 190}, []float32{1, 1.5}, 1280, 2, "a")
+	if equalPlanState(jA, jB) {
+		t.Fatalf("expected justified planState equality to detect container width changes")
+	}
+}

@@ -699,7 +699,6 @@ func renderHUDOverlay(
 										Style: nsgocore.Style{
 											Position:     nsgocore.Absolute,
 											Bottom:       nsgocore.Pt(56),
-											Left:         nsgocore.Pt(14),
 											ZIndex:       2,
 											Width:        nsgocore.Pt(292),
 											Direction:    nsgocore.Column,
@@ -709,7 +708,12 @@ func renderHUDOverlay(
 											BorderWidth:  1,
 										},
 										StyleFunc: func() nsgocore.Style {
+											leftInset := nsgocore.Points(0)
+											if spec.FreeformInsetLeft != nil {
+												leftInset = spec.FreeformInsetLeft()
+											}
 											return nsgocore.Style{
+												Left:        nsgocore.Pt(14 + leftInset),
 												Background:  colors.Surface().Faded(0.96),
 												BorderColor: colors.Border(),
 												Shadows:     []nsgocore.BoxShadow{{Offset: nsgocore.Point{Y: 6}, Blur: 18, Color: nsgocore.RGBA(0, 0.16)}},
@@ -917,7 +921,6 @@ func renderHUDOverlay(
 						Style: nsgocore.Style{
 							Position:       nsgocore.Absolute,
 							Bottom:         nsgocore.Pt(14),
-							Left:           nsgocore.Pt(14),
 							ZIndex:         2,
 							Width:          nsgocore.Pt(34),
 							Height:         nsgocore.Pt(34),
@@ -927,11 +930,16 @@ func renderHUDOverlay(
 							JustifyContent: nsgocore.JustifyCenter,
 						},
 						StyleFunc: func() nsgocore.Style {
+							leftInset := nsgocore.Points(0)
+							if spec.FreeformInsetLeft != nil {
+								leftInset = spec.FreeformInsetLeft()
+							}
 							bg := colors.Surface().Faded(0.92)
 							if searchOpen.Get() {
 								bg = colors.Hover()
 							}
 							return nsgocore.Style{
+								Left:        nsgocore.Pt(14 + leftInset),
 								Background:  bg,
 								BorderColor: colors.Border(),
 								Shadows:     []nsgocore.BoxShadow{{Offset: nsgocore.Point{Y: 4}, Blur: 14, Color: nsgocore.RGBA(0, 0.14)}},
@@ -980,7 +988,6 @@ func renderHUDOverlay(
 										Style: nsgocore.Style{
 											Position:     nsgocore.Absolute,
 											Bottom:       nsgocore.Pt(52),
-											Right:        nsgocore.Pt(14),
 											ZIndex:       2,
 											MinWidth:     nsgocore.Pt(172),
 											Direction:    nsgocore.Column,
@@ -990,7 +997,12 @@ func renderHUDOverlay(
 											BorderWidth:  1,
 										},
 										StyleFunc: func() nsgocore.Style {
+											rightInset := nsgocore.Points(0)
+											if spec.FreeformInsetRight != nil {
+												rightInset = spec.FreeformInsetRight()
+											}
 											return nsgocore.Style{
+												Right:       nsgocore.Pt(14 + rightInset),
 												Background:  colors.Surface().Faded(0.96),
 												BorderColor: colors.Border(),
 												Shadows:     []nsgocore.BoxShadow{{Offset: nsgocore.Point{Y: 6}, Blur: 18, Color: nsgocore.RGBA(0, 0.16)}},
@@ -1022,7 +1034,6 @@ func renderHUDOverlay(
 						Style: nsgocore.Style{
 							Position:     nsgocore.Absolute,
 							Bottom:       nsgocore.Pt(14),
-							Right:        nsgocore.Pt(14),
 							ZIndex:       2,
 							Direction:    nsgocore.Row,
 							AlignItems:   nsgocore.AlignCenter,
@@ -1032,7 +1043,12 @@ func renderHUDOverlay(
 							BorderWidth:  1,
 						},
 						StyleFunc: func() nsgocore.Style {
+							rightInset := nsgocore.Points(0)
+							if spec.FreeformInsetRight != nil {
+								rightInset = spec.FreeformInsetRight()
+							}
 							return nsgocore.Style{
+								Right:       nsgocore.Pt(14 + rightInset),
 								Background:  colors.Surface().Faded(0.92),
 								BorderColor: colors.Border(),
 								Shadows:     []nsgocore.BoxShadow{{Offset: nsgocore.Point{Y: 4}, Blur: 14, Color: nsgocore.RGBA(0, 0.14)}},

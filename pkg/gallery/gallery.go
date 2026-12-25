@@ -178,7 +178,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	justifiedRingIdx := 0
 	planMemo := nsgocore.NewMemoFunc(cx, func() planState {
 		lp := layoutPrefsMemo.Get()
-		cw := float32(containerWidth.Get())
+		var cw float32
+		if lp.layoutMode != ModeFreeform {
+			cw = float32(containerWidth.Get())
+		}
 		var ratios []float32
 		var rRev uint64
 		var count int
@@ -387,7 +390,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 
 			sameDataset := cur.itemCount == prevPlan.itemCount && cur.firstID == prevPlan.firstID
 			geometryChanged := cur.lp.rowHeight != prevPlan.lp.rowHeight ||
-				cur.cw != prevPlan.cw ||
+				(cur.lp.layoutMode != ModeFreeform && cur.cw != prevPlan.cw) ||
 				cur.lp.layoutMode != prevPlan.lp.layoutMode ||
 				cur.lp.showNames != prevPlan.lp.showNames
 
@@ -1194,7 +1197,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 						activePagesOrigin.Get(),
 						closePagesOverlay,
 						focusGallery,
-						float64(ps.cw),
+						float64(containerWidth.Get()),
 						containerHSig.Get(),
 						ps.padX,
 					)

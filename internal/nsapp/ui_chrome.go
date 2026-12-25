@@ -150,20 +150,21 @@ func folderPickerPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, spec app
 }
 
 type workspaceFrameSpec struct {
-	TestID        string
-	InsetUI       bool
-	ShellLayout   appui.ShellLayout
-	Rail          []nsgocore.Node
-	Sidebar       []nsgocore.Node
-	SidebarFooter []nsgocore.Node
-	Header        []nsgocore.Node
-	Actions       []nsgocore.Node
-	Content       []nsgocore.Node
-	Right         []nsgocore.Node
-	BottomBar     []nsgocore.Node
-	ShowBottomBar func() bool
-	ToggleLabel   string
-	RightLabel    string
+	TestID         string
+	InsetUI        bool
+	ShellLayout    appui.ShellLayout
+	Rail           []nsgocore.Node
+	Sidebar        []nsgocore.Node
+	SidebarFooter  []nsgocore.Node
+	Header         []nsgocore.Node
+	Actions        []nsgocore.Node
+	Content        []nsgocore.Node
+	Right          []nsgocore.Node
+	BottomBar      []nsgocore.Node
+	ShowBottomBar  func() bool
+	FloatingPanels func() bool
+	ToggleLabel    string
+	RightLabel     string
 }
 
 func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) nsgocore.Node {
@@ -205,9 +206,10 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 				ws.SavePrefs(func(p *Prefs) { p.InspectorWidth = next })
 			}
 		},
-		ToggleLabel: spec.ToggleLabel,
-		RightLabel:  spec.RightLabel,
-		MotionMode:  ws.MotionMode,
+		ToggleLabel:    spec.ToggleLabel,
+		RightLabel:     spec.RightLabel,
+		FloatingPanels: spec.FloatingPanels,
+		MotionMode:     ws.MotionMode,
 	})
 }
 

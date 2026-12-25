@@ -19,6 +19,8 @@ const PanelSlideDuration = 220 * time.Millisecond
 
 const PanelHeaderHeight nsgocore.Points = 44
 
+const FloatingPanelMargin nsgocore.Points = 8
+
 type ShellLayout string
 
 const (
@@ -65,6 +67,7 @@ type FrameSpec struct {
 	OnInspectorWidthDrag func(deltaX float64, phase nsgocore.GesturePhase)
 	ToggleLabel          string
 	RightLabel           string
+	FloatingPanels       func() bool
 	MotionMode           func() MotionMode
 	ReducedMotion        func() bool
 }
@@ -74,6 +77,10 @@ func WorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Node {
 		return renderMobileWorkspaceFrame(cx, spec)
 	}
 	return renderDesktopWorkspaceFrame(cx, spec)
+}
+
+func SlideReveal(cx *nsgocore.Scope, open func() bool, motion func() MotionMode, reducedMotion func() bool) (*nsgocore.Signal[bool], func() nsgocore.Points) {
+	return slideReveal(cx, open, motion, reducedMotion)
 }
 
 func slideReveal(cx *nsgocore.Scope, open func() bool, motion func() MotionMode, reducedMotion func() bool) (*nsgocore.Signal[bool], func() nsgocore.Points) {

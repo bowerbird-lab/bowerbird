@@ -87,8 +87,11 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			Right:         renderInspector(cx, host, ws),
 			BottomBar:     layoutFor(host).RenderBottomBar(cx, host, ws),
 			ShowBottomBar: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
-			ToggleLabel:   tr.T("common.toggleSidebar"),
-			RightLabel:    tr.T("inspector.title"),
+			FloatingPanels: func() bool {
+				return ws.prefs.Get().LayoutMode == gallery.ModeFreeform
+			},
+			ToggleLabel: tr.T("common.toggleSidebar"),
+			RightLabel:  tr.T("inspector.title"),
 		})
 	})
 }

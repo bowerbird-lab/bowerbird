@@ -50,8 +50,27 @@ type DesktopShellSpec struct {
 	OnToggleInspector    func()
 	InspectorWidth       func() nsgocore.Points
 	OnInspectorWidthDrag func(deltaX float64, phase nsgocore.GesturePhase)
+	FloatingPanels       func() bool
 	MotionMode           func() MotionMode
 	ReducedMotion        func() bool
+}
+
+func floatingPanelBackground(cx *nsgocore.Scope, colors ui.Colors) nsgocore.Color {
+	if bg := SidebarChrome(cx); bg != 0 {
+		return bg
+	}
+	return colors.Surface()
+}
+
+func floatingPanelShadow(cx *nsgocore.Scope) []nsgocore.BoxShadow {
+	alpha := float32(0.10)
+	if cx != nil && cx.Dark() {
+		alpha = 0.40
+	}
+	return []nsgocore.BoxShadow{
+		{Offset: nsgocore.Point{Y: 6}, Blur: 20, Color: ui.Black(alpha)},
+		{Offset: nsgocore.Point{Y: 1}, Blur: 4, Color: ui.Black(alpha * 0.5)},
+	}
 }
 
 func DesktopWindowLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgocore.Node {
@@ -196,6 +215,7 @@ func renderDesktopWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.No
 		OnToggleInspector:    spec.OnToggleInspector,
 		InspectorWidth:       spec.InspectorWidth,
 		OnInspectorWidthDrag: spec.OnInspectorWidthDrag,
+		FloatingPanels:       spec.FloatingPanels,
 		MotionMode:           spec.MotionMode,
 		ReducedMotion:        spec.ReducedMotion,
 	})
@@ -242,6 +262,9 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 	const framePad = windowShellInset
 	const sheetRadius nsgocore.Points = 12
 	const railWidth nsgocore.Points = 48
+	floating := func() bool {
+		return spec.FloatingPanels != nil && spec.FloatingPanels()
+	}
 
 	headerChildren := make([]nsgocore.Node, 0, len(header)+1+len(actions))
 	headerChildren = append(headerChildren, header...)
@@ -341,7 +364,8 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 	}
 
 	sidebarPanel := nsgocore.View{
-		TestID: "sidebar-panel",
+		TestID:   "sidebar-panel",
+		Disabled: func() bool { return floating() && !sidebarOpen() },
 		StyleFunc: func() nsgocore.Style {
 			st := nsgocore.Style{
 				Width:      nsgocore.Pt(sidebarWidth()),
@@ -349,12 +373,20 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 				Height:     nsgocore.Pct(100),
 				MinHeight:  nsgocore.Pt(0),
 			}
-			if spec.ShellLayout != ShellLayoutInset {
-				st.Borders = nsgocore.Edges{Right: 1}
-				st.BorderColors = nsgocore.EdgeColors{Right: colors.Border()}
-			}
-			if spec.ShellLayout == ShellLayoutPlain {
-				st.Background = SidebarChrome(cx)
+			if floating() {
+				st.Background = floatingPanelBackground(cx, colors)
+				st.CornerRadius = sheetRadius
+				st.BorderWidth = 1
+				st.BorderColor = colors.Border()
+				st.Overflow = nsgocore.Hidden
+			} else {
+				if spec.ShellLayout != ShellLayoutInset {
+					st.Borders = nsgocore.Edges{Right: 1}
+					st.BorderColors = nsgocore.EdgeColors{Right: colors.Border()}
+				}
+				if spec.ShellLayout == ShellLayoutPlain {
+					st.Background = SidebarChrome(cx)
+				}
 			}
 			if !leftShown.Get() {
 				st.Visibility = nsgocore.VisibilityHidden
@@ -367,8 +399,29 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 	sidebarSlot := nsgocore.View{
 		TestID: "sidebar-slot",
 		StyleFunc: func() nsgocore.Style {
+			w := sidebarWidth()
+			rev := leftReveal()
+			if floating() {
+				pe := nsgocore.PointerEventsAuto
+				if !leftShown.Get() {
+					pe = nsgocore.PointerEventsNone
+				}
+				return nsgocore.Style{
+					Position:      nsgocore.Absolute,
+					Top:           nsgocore.Pt(FloatingPanelMargin),
+					Bottom:        nsgocore.Pt(FloatingPanelMargin),
+					Left:          nsgocore.Pt(FloatingPanelMargin),
+					Width:         nsgocore.Pt(w),
+					ZIndex:        10,
+					CornerRadius:  sheetRadius,
+					Opacity:       nsgocore.Alpha(float32(rev)),
+					Transform:     nsgocore.Transform{TranslateX: -(w + FloatingPanelMargin*2) * (1 - rev)},
+					Shadows:       floatingPanelShadow(cx),
+					PointerEvents: pe,
+				}
+			}
 			return nsgocore.Style{
-				Width:      nsgocore.Pt(sidebarWidth() * leftReveal()),
+				Width:      nsgocore.Pt(w * rev),
 				FlexShrink: nsgocore.NoShrink,
 				Height:     nsgocore.Pct(100),
 				Overflow:   nsgocore.Hidden,
@@ -418,17 +471,17 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 				ZIndex:   2,
 				Cursor:   nsgocore.CursorColResize,
 			},
-			Children: func() []nsgocore.Node {
-				if spec.ShellLayout == ShellLayoutInset {
-					return nil
-				}
-				return []nsgocore.Node{
-					nsgocore.View{
-						Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pct(100)},
-						StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Border()} },
+			Children: []nsgocore.Node{
+				nsgocore.Show{
+					When: func() bool { return spec.ShellLayout != ShellLayoutInset && !floating() },
+					Then: func(*nsgocore.Scope) nsgocore.Node {
+						return nsgocore.View{
+							Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pct(100)},
+							StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Border()} },
+						}
 					},
-				}
-			}(),
+				},
+			},
 			OnPan: func(ev nsgocore.PanEvent) {
 				if spec.OnInspectorWidthDrag != nil {
 					spec.OnInspectorWidthDrag(float64(ev.Translation.X), ev.Phase)
@@ -447,7 +500,13 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 					MinHeight:  nsgocore.Pt(0),
 					Color:      colors.Text(),
 				}
-				if spec.ShellLayout == ShellLayoutPlain {
+				if floating() {
+					st.Background = floatingPanelBackground(cx, colors)
+					st.CornerRadius = sheetRadius
+					st.BorderWidth = 1
+					st.BorderColor = colors.Border()
+					st.Overflow = nsgocore.Hidden
+				} else if spec.ShellLayout == ShellLayoutPlain {
 					st.Background = colors.Background()
 				}
 				if !rightShown.Get() {
@@ -464,8 +523,29 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 		rightSlot = nsgocore.View{
 			TestID: "right-slot",
 			StyleFunc: func() nsgocore.Style {
+				w := spec.InspectorWidth()
+				rev := rightReveal()
+				if floating() {
+					pe := nsgocore.PointerEventsAuto
+					if !rightShown.Get() {
+						pe = nsgocore.PointerEventsNone
+					}
+					return nsgocore.Style{
+						Position:      nsgocore.Absolute,
+						Top:           nsgocore.Pt(FloatingPanelMargin),
+						Bottom:        nsgocore.Pt(FloatingPanelMargin),
+						Right:         nsgocore.Pt(FloatingPanelMargin),
+						Width:         nsgocore.Pt(w),
+						ZIndex:        10,
+						CornerRadius:  sheetRadius,
+						Opacity:       nsgocore.Alpha(float32(rev)),
+						Transform:     nsgocore.Transform{TranslateX: (w + FloatingPanelMargin*2) * (1 - rev)},
+						Shadows:       floatingPanelShadow(cx),
+						PointerEvents: pe,
+					}
+				}
 				return nsgocore.Style{
-					Width:      nsgocore.Pt(spec.InspectorWidth() * rightReveal()),
+					Width:      nsgocore.Pt(w * rev),
 					FlexShrink: nsgocore.NoShrink,
 					Height:     nsgocore.Pct(100),
 					Overflow:   nsgocore.Hidden,
@@ -475,13 +555,14 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 		}
 	}
 
+	stageChildren := []nsgocore.Node{sidebarSlot, contentPane}
+	if rightSlot != nil {
+		stageChildren = append(stageChildren, rightSlot)
+	}
+
 	var body nsgocore.Node
 	switch spec.ShellLayout {
 	case ShellLayoutFramed:
-		sheetChildren := []nsgocore.Node{sidebarSlot, contentPane}
-		if rightSlot != nil {
-			sheetChildren = append(sheetChildren, rightSlot)
-		}
 		sheet := nsgocore.View{
 			TestID: "framed-sheet",
 			StyleFunc: func() nsgocore.Style {
@@ -501,7 +582,7 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 					},
 				}
 			},
-			Children: sheetChildren,
+			Children: stageChildren,
 		}
 		body = nsgocore.View{
 			Style: ui.FillRest.Merge(nsgocore.Style{
@@ -512,26 +593,34 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 		}
 
 	case ShellLayoutInset:
-		rowChildren := []nsgocore.Node{railPanel, sidebarSlot, contentPane}
-		if rightSlot != nil {
-			rowChildren = append(rowChildren, rightSlot)
+		stage := nsgocore.View{
+			TestID: "workspace-stage",
+			Style: ui.FillRest.Merge(nsgocore.Style{
+				Direction: nsgocore.Row,
+				Overflow:  nsgocore.Hidden,
+			}),
+			Children: stageChildren,
 		}
 		body = nsgocore.View{
 			Style: ui.FillRest.Merge(nsgocore.Style{
 				Direction: nsgocore.Row,
 				Padding:   nsgocore.Edges{Right: framePad, Bottom: framePad},
 			}),
-			Children: rowChildren,
+			Children: []nsgocore.Node{railPanel, stage},
 		}
 
 	default:
-		rowChildren := []nsgocore.Node{railPanel, sidebarSlot, contentPane}
-		if rightSlot != nil {
-			rowChildren = append(rowChildren, rightSlot)
+		stage := nsgocore.View{
+			TestID: "workspace-stage",
+			Style: ui.FillRest.Merge(nsgocore.Style{
+				Direction: nsgocore.Row,
+				Overflow:  nsgocore.Hidden,
+			}),
+			Children: stageChildren,
 		}
 		body = nsgocore.View{
 			Style:    ui.FillRest.Merge(nsgocore.Style{Direction: nsgocore.Row}),
-			Children: rowChildren,
+			Children: []nsgocore.Node{railPanel, stage},
 		}
 	}
 

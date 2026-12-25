@@ -1097,3 +1097,107 @@ func TestContextMenu_DefaultAndNative(t *testing.T) {
 		t.Fatalf("nativeHit = %q, want native", nativeHit)
 	}
 }
+
+func TestDesktopWindowLayout_FloatingPanelsPreserveContentBounds(t *testing.T) {
+	var (
+		floating      *nsgocore.Signal[bool]
+		sidebarOpen   *nsgocore.Signal[bool]
+		inspectorOpen *nsgocore.Signal[bool]
+		sidebarW      *nsgocore.Signal[nsgocore.Points]
+		inspectorW    *nsgocore.Signal[nsgocore.Points]
+	)
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		floating = nsgocore.NewSignal(cx, true)
+		sidebarOpen = nsgocore.NewSignal(cx, true)
+		inspectorOpen = nsgocore.NewSignal(cx, true)
+		sidebarW = nsgocore.NewSignal[nsgocore.Points](cx, 220)
+		inspectorW = nsgocore.NewSignal[nsgocore.Points](cx, 260)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "floating-shell",
+			ShellLayout:         ShellLayoutFramed,
+			Rail:                []nsgocore.Node{nsgocore.Text{Content: "R"}},
+			Sidebar:             []nsgocore.Node{nsgocore.Text{Content: "Sidebar"}},
+			Content:             []nsgocore.Node{nsgocore.Text{Content: "Canvas"}},
+			Right:               []nsgocore.Node{nsgocore.Text{Content: "Inspector"}},
+			SidebarOpen:         sidebarOpen.Get,
+			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
+			SidebarWidth:        sidebarW.Get,
+			DefaultSidebarWidth: 220,
+			InspectorOpen:       inspectorOpen.Get,
+			OnToggleInspector:   func() { inspectorOpen.Set(!inspectorOpen.Get()) },
+			InspectorWidth:      inspectorW.Get,
+			FloatingPanels:      floating.Get,
+			ReducedMotion:       func() bool { return true },
+		})
+	}, nsgotest.Size(1200, 720), nsgotest.Environment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: true,
+	}))
+
+	fullBounds := app.Find("id:content").Bounds()
+	if fullBounds.Size.Width < 1100 {
+		t.Fatalf("expected floating mode content to fill stage, got width=%v", fullBounds.Size.Width)
+	}
+	sideBounds := app.Find("id:sidebar-slot").Bounds()
+	rightBounds := app.Find("id:right-slot").Bounds()
+	if sideBounds.Origin.X < fullBounds.Origin.X || sideBounds.Origin.X+sideBounds.Size.Width > fullBounds.Origin.X+fullBounds.Size.Width {
+		t.Fatalf("expected floating sidebar-slot to overlay content: side=%+v content=%+v", sideBounds, fullBounds)
+	}
+	if rightBounds.Origin.X < fullBounds.Origin.X || rightBounds.Origin.X+rightBounds.Size.Width > fullBounds.Origin.X+fullBounds.Size.Width {
+		t.Fatalf("expected floating right-slot to overlay content: right=%+v content=%+v", rightBounds, fullBounds)
+	}
+
+	sidebarOpen.Set(false)
+	inspectorOpen.Set(false)
+	app.Settle()
+	if got := app.Find("id:content").Bounds(); got != fullBounds {
+		t.Fatalf("content bounds changed when closing floating panels: got %+v, want %+v", got, fullBounds)
+	}
+	if tx := app.Find("id:sidebar-slot").Style.Transform.TranslateX; tx >= 0 {
+		t.Fatalf("expected closed floating sidebar-slot translated offscreen left, got %v", tx)
+	}
+	if op := app.Find("id:sidebar-slot").Style.Opacity; op != 0 {
+		t.Fatalf("expected closed floating sidebar-slot opacity=0, got %v", op)
+	}
+	if tx := app.Find("id:right-slot").Style.Transform.TranslateX; tx <= 0 {
+		t.Fatalf("expected closed floating right-slot translated offscreen right, got %v", tx)
+	}
+	if op := app.Find("id:right-slot").Style.Opacity; op != 0 {
+		t.Fatalf("expected closed floating right-slot opacity=0, got %v", op)
+	}
+
+	sidebarOpen.Set(true)
+	inspectorOpen.Set(true)
+	sidebarW.Set(300)
+	inspectorW.Set(340)
+	app.Settle()
+	if got := app.Find("id:content").Bounds(); got != fullBounds {
+		t.Fatalf("content bounds changed when opening/resizing floating panels: got %+v, want %+v", got, fullBounds)
+	}
+	if tx := app.Find("id:sidebar-slot").Style.Transform.TranslateX; tx != 0 {
+		t.Fatalf("expected open floating sidebar-slot TranslateX=0, got %v", tx)
+	}
+	if op := app.Find("id:sidebar-slot").Style.Opacity; op != 1 {
+		t.Fatalf("expected open floating sidebar-slot opacity=1, got %v", op)
+	}
+	if w := app.Find("id:sidebar-slot").Bounds().Size.Width; w != 300 {
+		t.Fatalf("expected resized floating sidebar-slot width=300, got %v", w)
+	}
+	if w := app.Find("id:right-slot").Bounds().Size.Width; w != 340 {
+		t.Fatalf("expected resized floating right-slot width=340, got %v", w)
+	}
+
+	floating.Set(false)
+	app.Settle()
+	inlineBounds := app.Find("id:content").Bounds()
+	if inlineBounds.Size.Width >= fullBounds.Size.Width {
+		t.Fatalf("expected inline mode content narrower than floating mode: inline=%v floating=%v", inlineBounds.Size.Width, fullBounds.Size.Width)
+	}
+	sideInline := app.Find("id:sidebar-slot").Bounds()
+	if sideInline.Origin.X+sideInline.Size.Width > inlineBounds.Origin.X+0.5 {
+		t.Fatalf("expected inline sidebar-slot beside content, not overlapping: side=%+v content=%+v", sideInline, inlineBounds)
+	}
+}

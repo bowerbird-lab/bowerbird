@@ -146,6 +146,8 @@ type Spec struct {
 	FreeformHUDLabel      func(key string, selectedCount int) string
 	SearchFreeformItems   func(query string, limit int) []FreeformSearchHit
 	FreeformSearchTrigger func() int
+	FreeformInsetLeft     func() nsgocore.Points
+	FreeformInsetRight    func() nsgocore.Points
 	OnCanvasMonitor       func(CanvasMonitorSnapshot)
 	Paused                func() bool
 
