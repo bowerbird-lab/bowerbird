@@ -92,12 +92,16 @@ type Host struct {
 	reclaimTrimImages bool
 	reclaimInFlight   bool
 	reclaimPending    bool
+
+	systemAccentReader func() nsgocore.Color
+	lastSystemAccent   atomic.Uint32
 }
 
 func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, assets HostAssets) *Host {
 	userDataDir := core.UserDataDir()
 	h := newHostBase(mgr, svc, userDataDir, assets, false)
 	h.app = app
+	h.systemAccentReader = platformSystemAccent
 	ph := plugin.NewHost(filepath.Join(userDataDir, "plugins"))
 	if cwd, err := os.Getwd(); err == nil {
 		localPlugins := filepath.Join(cwd, "plugins")
@@ -631,6 +635,13 @@ func (h *Host) syncWindowMaterials() {
 	}
 }
 
+func (h *Host) CachedSystemAccent() nsgocore.Color {
+	if h == nil {
+		return 0
+	}
+	return nsgocore.Color(h.lastSystemAccent.Load())
+}
+
 func (h *Host) ApplyThemeToScope(cx *nsgocore.Scope) {
 	if cx == nil {
 		return
@@ -639,6 +650,10 @@ func (h *Host) ApplyThemeToScope(cx *nsgocore.Scope) {
 	_ = h.themeVer.Get()
 	p := h.prefs.Get()
 	var accent nsgocore.Color
+	if p.SystemAccent {
+		accent = h.SystemAccentColor(cx)
+	}
+	h.lastSystemAccent.Store(uint32(accent))
 	coreTheme := h.themes.Resolve(p.LightTheme, p.DarkTheme, accent)
 	cx.SetTheme(coreTheme)
 	cx.SetAppearance(h.appearance.Get())

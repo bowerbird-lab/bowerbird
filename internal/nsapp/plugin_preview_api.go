@@ -474,6 +474,22 @@ func resolvePluginThemePayload(host *Host) (string, *sharedtheme.Theme, *sharedt
 	if dark == nil {
 		dark = sharedtheme.Default(sharedtheme.Dark)
 	}
+	if host != nil && host.PrefsSnapshot().SystemAccent {
+		accent := host.CachedSystemAccent()
+		if accent == 0 {
+			accent = host.SystemAccentColor(nil)
+		}
+		if accent != 0 {
+			light = light.Clone()
+			dark = dark.Clone()
+			hex := sharedtheme.FormatColor(accent)
+			onHex := sharedtheme.FormatColor(sharedtheme.AccentText(accent))
+			light.Colors.Accent = hex
+			light.Colors.OnAccent = onHex
+			dark.Colors.Accent = hex
+			dark.Colors.OnAccent = onHex
+		}
+	}
 	return mode, light, dark
 }
 
