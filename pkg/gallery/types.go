@@ -119,6 +119,7 @@ type Spec struct {
 	RowHeight         func() float64
 	ZoomBounds        ZoomBounds
 	ShowNames         func() bool
+	PrivacyMode       func() bool
 	EnableTransitions func() bool
 	MotionMode        func() appui.MotionMode
 	ImageCacheLimitMB func() int

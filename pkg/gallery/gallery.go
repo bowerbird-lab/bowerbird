@@ -702,6 +702,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		if spec.ShowNames != nil {
 			_ = spec.ShowNames()
 		}
+		if spec.PrivacyMode != nil {
+			_ = spec.PrivacyMode()
+		}
 		cx.Untrack(func() {
 			gpuState.dataRev++
 			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage

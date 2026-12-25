@@ -123,6 +123,7 @@ type Prefs struct {
 	LibraryOrder         []string `json:"libraryOrder,omitempty"`
 	RecordImportURL      bool     `json:"recordImportUrl"`
 	EnableTouchGestures  bool     `json:"enableTouchGestures"`
+	PrivacyMode          bool     `json:"privacyMode"`
 	PerfProfile          string   `json:"perfProfile"`
 	PerfReleasePixels    bool     `json:"perfReleasePixels"`
 	PerfIdleCacheTrim    bool     `json:"perfIdleCacheTrim"`

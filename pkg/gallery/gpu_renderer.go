@@ -26,6 +26,7 @@ const (
 	gpuFlagHovered   = 16
 	gpuFlagMarquee   = 32
 	gpuFlagCollage   = 64
+	gpuFlagPrivacy   = 128
 
 	hudOverlayMinZoom   = 0.45
 	gpuMaxHydrateBudget = 512
@@ -238,6 +239,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	let isDropOver = (flags & 8) != 0;
 	let isHovered = (flags & 16) != 0;
 	let isCollage = (flags & 64) != 0;
+	let isPrivacy = (flags & 128) != 0;
 
 	let d = sdRoundBox(in.local, in.halfSize, radius);
 	let shadowStrength = in.surface.w;
@@ -267,9 +269,31 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 				coverUv.x = (uv01.x - 0.5) * scale + 0.5;
 			}
 			let maxDimPx = max(in.halfSize.x, in.halfSize.y) * 2.0 * dpr;
-			let useLo = (!hasHi) || (hasLo && maxDimPx <= 68.0);
+			let useLo = (!hasHi) || (hasLo && maxDimPx <= 68.0) || isPrivacy;
 			let slotIdx = select(in.uvInfo.x, in.uvInfo.y, useLo);
-			let texRGB = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, coverUv);
+			var texRGB = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, coverUv);
+			if (isPrivacy) {
+				let c0 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.22, 0.24));
+				let c1 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.78, 0.26));
+				let c2 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.26, 0.76));
+				let c3 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.74, 0.74));
+				let c4 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.50, 0.50));
+				let seedA = fract(sin(slotIdx * 12.9898 + 1.23) * 43758.5453);
+				let seedB = fract(sin(slotIdx * 78.233 + 4.56) * 24634.6345);
+				let warp = vec2<f32>(
+					sin(uv01.y * 5.2 + seedA * 6.283) * 0.28 + cos(uv01.x * 3.7 + seedB * 6.283) * 0.18,
+					cos(uv01.x * 4.9 + seedB * 6.283) * 0.28 + sin(uv01.y * 3.3 + seedA * 6.283) * 0.18,
+				);
+				let wuv = fract(uv01 + warp);
+				let gradTop = mix(c0, c1, wuv.x);
+				let gradBot = mix(c2, c3, wuv.x);
+				var wash = mix(mix(gradTop, gradBot, wuv.y), c4, 0.42);
+				let luma = dot(wash, vec3<f32>(0.299, 0.587, 0.114));
+				wash = mix(vec3<f32>(luma, luma, luma), wash, 0.35);
+				let gSeed = dot(floor(uv01 * vec2<f32>(48.0, 48.0)) + vec2<f32>(slotIdx * 17.3, slotIdx * 9.1), vec2<f32>(12.9898, 78.233));
+				let noise = (fract(sin(gSeed) * 43758.5453) - 0.5) * 0.16;
+				texRGB = clamp(mix(wash, in.surface.rgb, 0.56) + vec3<f32>(noise, noise, noise), vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
+			}
 			let texA = clamp(in.extra.x, 0.0, 1.0);
 			cardRGB = mix(cardRGB, texRGB, texA);
 		}
@@ -895,7 +919,7 @@ func renderGPUCanvas(
 		dev.WriteBuffer(cardUB, 0, buf[:])
 	}
 
-	appendCard := func(out []byte, count int, n *cardSceneNode, preResolved tileHandle, surfR, surfG, surfB, accR, accG, accB float32, z, dt float64, wantHi, allowDecode, animOn bool) ([]byte, int, bool, uint8) {
+	appendCard := func(out []byte, count int, n *cardSceneNode, preResolved tileHandle, surfR, surfG, surfB, accR, accG, accB float32, z, dt float64, wantHi, allowDecode, animOn, privacyOn bool) ([]byte, int, bool, uint8) {
 		scale := n.dropScale.pos
 		if scale <= 0 {
 			scale = 1
@@ -975,6 +999,9 @@ func renderGPUCanvas(
 				}
 				if n.hovered {
 					fl |= gpuFlagHovered
+				}
+				if privacyOn {
+					fl |= gpuFlagPrivacy
 				}
 				lift := n.hoverLift.pos
 				var rotDeg, tx, ty, sc float64
@@ -1063,6 +1090,9 @@ func renderGPUCanvas(
 		}
 		if n.hovered {
 			fl |= gpuFlagHovered
+		}
+		if privacyOn {
+			fl |= gpuFlagPrivacy
 		}
 		aspect := n.imgRatio
 		if th.aspect > 0 {
@@ -1282,6 +1312,7 @@ func renderGPUCanvas(
 			}
 			dt := frame.Delta().Seconds()
 			animOn := animationsEnabled(cx, spec)
+			privacyOn := spec.PrivacyMode != nil && spec.PrivacyMode()
 			st.cam.smoothEnabled = animOn
 			camMoving := st.cam.step(dt)
 			sceneMoving := st.scene.Step(dt)
@@ -1390,7 +1421,7 @@ func renderGPUCanvas(
 				allowDec := allowAllDecode || allowDecodeFn(idx)
 				var fading bool
 				var ts uint8
-				packBuf, cardCount, fading, ts = appendCard(packBuf, cardCount, n, st.tileScratch[i], surfR, surfG, surfB, accR, accG, accB, z, dt, allowHi, allowDec, animOn)
+				packBuf, cardCount, fading, ts = appendCard(packBuf, cardCount, n, st.tileScratch[i], surfR, surfG, surfB, accR, accG, accB, z, dt, allowHi, allowDec, animOn, privacyOn)
 				switch ts {
 				case 1:
 					readyTex++
@@ -1408,7 +1439,7 @@ func renderGPUCanvas(
 				if n.imgPath != "" {
 					th = st.atlas.Peek(n.imgPath, st.frameSeq)
 				}
-				packBuf, cardCount, _, _ = appendCard(packBuf, cardCount, n, th, surfR, surfG, surfB, accR, accG, accB, z, dt, false, false, animOn)
+				packBuf, cardCount, _, _ = appendCard(packBuf, cardCount, n, th, surfR, surfG, surfB, accR, accG, accB, z, dt, false, false, animOn, privacyOn)
 			}
 			st.lastRendered = cardCount
 			st.lastReadyTex = readyTex

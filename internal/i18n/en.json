@@ -992,6 +992,10 @@
       "title": "Canvas touch gestures",
       "description": "Enable finger touch pan and long-press gestures on desktop touchscreens (always enabled on mobile)"
     },
+    "privacyMode": {
+      "title": "Privacy mode",
+      "description": "Blur and scramble thumbnails across the workspace for screen recording and presentations"
+    },
     "dropZone": {
       "card": "Top Drop Zone",
       "enabled": "Show top drop zone",

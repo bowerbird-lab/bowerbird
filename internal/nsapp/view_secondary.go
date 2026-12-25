@@ -488,6 +488,15 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									}),
 								},
 								{
+									ID:          "privacy-mode",
+									Title:       tr.T("settings.privacyMode.title"),
+									Description: tr.T("settings.privacyMode.description"),
+									Keywords:    []string{"privacy", "blur", "mosaic", "record", "screen", "hide", "私密", "隐私", "模糊", "马赛克", "录屏", "遮挡"},
+									Control: appSwitch(cx, host, ws, "settings-privacy-mode", func() bool { return host.prefs.Get().PrivacyMode }, func(v bool) {
+										updateSettingsPrefs(host, ws, func(p *Prefs) { p.PrivacyMode = v })
+									}),
+								},
+								{
 									ID:          "lightweight-mode",
 									Title:       tr.T("settings.lightweight.enable"),
 									Description: tr.T("settings.lightweight.description"),

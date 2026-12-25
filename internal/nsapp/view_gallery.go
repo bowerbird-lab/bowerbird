@@ -153,6 +153,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			Default: defaultRowHeight,
 		},
 		ShowNames:         func() bool { return ws.prefs.Get().ShowNames },
+		PrivacyMode:       func() bool { return ws.prefs.Get().PrivacyMode },
 		EnableTransitions: func() bool { return ws.prefs.Get().EnableTransitions },
 		MotionMode:        func() appui.MotionMode { return appui.MotionMode(ws.prefs.Get().MotionMode) },
 		ImageCacheLimitMB: func() int { return ws.prefs.Get().PerfThumbCacheMB },
@@ -439,6 +440,7 @@ func renderFolderPreviewTile(cx *nsgocore.Scope, ws *Workspace, item core.Item, 
 		ImagePath:       ws.ItemImagePathCached(item),
 		Ext:             item.Extension,
 		MediaKind:       MediaKind(item),
+		BlurFn:          func() bool { return ws.prefs.Get().PrivacyMode },
 		DocSize:         fallbackDocSize,
 		ResolveFileIcon: ws.host.ResolveFileIcon,
 	})
@@ -476,10 +478,26 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			}
 			if len(pv.Items) > 0 {
 				if p := ws.ItemImagePathCached(pv.Items[0]); p != "" {
-					thumbNode = nsgocore.Image{
-						Source:     nsgocore.Src(p),
-						ResizeMode: nsgocore.Cover,
-						Style:      nsgocore.Style{Width: nsgocore.Pt(40), Height: nsgocore.Pt(40), CornerRadius: 6},
+					thumbNode = nsgocore.View{
+						Style: nsgocore.Style{
+							Width:        nsgocore.Pt(40),
+							Height:       nsgocore.Pt(40),
+							CornerRadius: 6,
+							Overflow:     nsgocore.Hidden,
+						},
+						Children: []nsgocore.Node{
+							nsgocore.Image{
+								Source:     nsgocore.Src(p),
+								ResizeMode: nsgocore.Cover,
+								Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
+								StyleFunc: func() nsgocore.Style {
+									if ws.prefs.Get().PrivacyMode {
+										return thumb.PrivacyImageStyle()
+									}
+									return nsgocore.Style{}
+								},
+							},
+						},
 					}
 				}
 			}

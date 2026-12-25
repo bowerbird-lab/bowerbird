@@ -13,6 +13,8 @@ type Spec struct {
 
 	ImagePathFn func() string
 	ItemFn      func() (ext, mediaKind string)
+	Blur        bool
+	BlurFn      func() bool
 
 	ResizeMode   nsgocore.ResizeMode
 	Height       nsgocore.Points
@@ -106,6 +108,30 @@ func buildImageStyle(spec Spec) nsgocore.Style {
 	return st
 }
 
+func PrivacyImageStyle() nsgocore.Style {
+	return nsgocore.Style{
+		Filters: []nsgocore.Filter{
+			nsgocore.Blur(44),
+			nsgocore.Contrast(0.32),
+			nsgocore.Saturate(0.35),
+		},
+		Transform: nsgocore.Transform{Scale: 1.45},
+	}
+}
+
+func buildImageStyleFunc(spec Spec) func() nsgocore.Style {
+	if spec.BlurFn != nil {
+		fn := spec.BlurFn
+		return func() nsgocore.Style {
+			if fn() {
+				return PrivacyImageStyle()
+			}
+			return nsgocore.Style{}
+		}
+	}
+	return nil
+}
+
 func Render(cx *nsgocore.Scope, spec Spec) nsgocore.Node {
 	resizeMode := spec.ResizeMode
 	if resizeMode == 0 {
@@ -113,6 +139,12 @@ func Render(cx *nsgocore.Scope, spec Spec) nsgocore.Node {
 	}
 	docSizeFn := resolveDocSizeFn(spec)
 	imgStyle := buildImageStyle(spec)
+	if spec.Blur && spec.BlurFn == nil {
+		ps := PrivacyImageStyle()
+		imgStyle.Filters = ps.Filters
+		imgStyle.Transform = ps.Transform
+	}
+	imgStyleFunc := buildImageStyleFunc(spec)
 
 	if spec.ImagePathFn != nil {
 		return nsgocore.Show{
@@ -122,6 +154,7 @@ func Render(cx *nsgocore.Scope, spec Spec) nsgocore.Node {
 					SourceFunc: func() nsgocore.ImageSource { return nsgocore.Src(spec.ImagePathFn()) },
 					ResizeMode: resizeMode,
 					Style:      imgStyle,
+					StyleFunc:  imgStyleFunc,
 				}
 			},
 			Else: func(cx *nsgocore.Scope) nsgocore.Node {
@@ -139,6 +172,7 @@ func Render(cx *nsgocore.Scope, spec Spec) nsgocore.Node {
 			Source:     nsgocore.Src(spec.ImagePath),
 			ResizeMode: resizeMode,
 			Style:      imgStyle,
+			StyleFunc:  imgStyleFunc,
 		}
 	}
 

@@ -219,6 +219,7 @@ func renderVirtualSlot(
 						it := itemMemo.Get()
 						return it.Extension, it.MediaKind
 					},
+					BlurFn: spec.PrivacyMode,
 					DocSizeFn: func() nsgocore.Points {
 						s := slotFn()
 						return nsgocore.Points(max(36.0, math.Round(float64(min(s.w, s.h))*0.44)))
@@ -368,6 +369,7 @@ func renderVirtualSlot(
 						thumb.Render(cx, thumb.Spec{
 							ImagePathFn: func() string { return pgPath },
 							ItemFn:      func() (string, string) { return pgExt, pgKind },
+							BlurFn:      spec.PrivacyMode,
 							DocSizeFn: func() nsgocore.Points {
 								s := slotFn()
 								return nsgocore.Points(max(24.0, math.Round(float64(min(s.w, s.h))*0.28)))
@@ -575,6 +577,7 @@ func renderVirtualSlot(
 						it := itemMemo.Get()
 						return it.Extension, it.MediaKind
 					},
+					BlurFn: spec.PrivacyMode,
 					DocSizeFn: func() nsgocore.Points {
 						ts := max(float64(slotFn().fullH)-10, 24)
 						return nsgocore.Points(max(24.0, math.Round(ts*0.78)))
@@ -1004,6 +1007,12 @@ func renderPooledListRow(
 						SourceFunc: func() nsgocore.ImageSource { return nsgocore.Src(displayMemo.Get().imgPath) },
 						ResizeMode: nsgocore.Cover,
 						Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
+						StyleFunc: func() nsgocore.Style {
+							if spec.PrivacyMode != nil && spec.PrivacyMode() {
+								return thumb.PrivacyImageStyle()
+							}
+							return nsgocore.Style{}
+						},
 					}
 				},
 				Else: func(cx *nsgocore.Scope) nsgocore.Node {

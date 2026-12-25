@@ -414,6 +414,7 @@ func renderOverlayCoverCard(
 		ImagePath:       cover.ImagePath,
 		Ext:             cover.Extension,
 		MediaKind:       cover.MediaKind,
+		BlurFn:          spec.PrivacyMode,
 		DocSize:         nsgocore.Points(max(36.0, min(pos.w, pos.h)*0.44)),
 		ResolveFileIcon: spec.ResolveFileIcon,
 	})
@@ -553,6 +554,7 @@ func renderOverlayPageCard(
 		ImagePath:       page.ImagePath,
 		Ext:             page.Extension,
 		MediaKind:       page.MediaKind,
+		BlurFn:          spec.PrivacyMode,
 		DocSize:         nsgocore.Points(max(32.0, min(pos.w, pos.h)*0.44)),
 		ResolveFileIcon: spec.ResolveFileIcon,
 	})
