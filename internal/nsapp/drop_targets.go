@@ -3,6 +3,7 @@ package nsapp
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -156,6 +157,9 @@ func (w *Workspace) HandleDropWithOrigin(uris []string, internalIDs []string, de
 	if len(uris) == 0 && len(internalIDs) == 0 {
 		return
 	}
+	if len(uris) > 0 {
+		core.LogDragTrace("file-drop", fmt.Sprintf("dest=%v folder=%s parent=%s uris=%d internal=%d", dest.Kind, dest.FolderID, dest.ParentItemID, len(uris), len(internalIDs)))
+	}
 	recordURL := true
 	if w.prefs != nil {
 		recordURL = w.prefs.Get().RecordImportURL
@@ -276,6 +280,7 @@ func (w *Workspace) HandleWebDrop(payload WebDropPayload, dest ingest.Destinatio
 	if w == nil || w.svc == nil || dest.Kind == ingest.DestReject || !payload.HasContent() {
 		return
 	}
+	core.LogDragTrace("web-drop", fmt.Sprintf("start dest=%v folder=%s parent=%s urls=%d html=%d text=%d image=%d ext=%s title=%q", dest.Kind, dest.FolderID, dest.ParentItemID, len(payload.URLs), len(payload.HTML), len(strings.TrimSpace(payload.Text)), len(payload.ImageData), payload.ImageExt, strings.TrimSpace(payload.Title)))
 	recordURL := true
 	if w.prefs != nil {
 		recordURL = w.prefs.Get().RecordImportURL
@@ -307,6 +312,9 @@ func (w *Workspace) HandleWebDrop(payload WebDropPayload, dest ingest.Destinatio
 	run := func() {
 		defer w.endImportProgress(progressToken)
 		out, parseErr := pipeline.Parse(context.Background(), in)
+		if parseErr != nil {
+			core.LogDragTrace("web-drop", fmt.Sprintf("parse error: %v", parseErr))
+		}
 		var commitRes core.CommitIngestResult
 		var commitErr error
 		if parseErr == nil && out.HasWork() {
@@ -325,6 +333,7 @@ func (w *Workspace) HandleWebDrop(payload WebDropPayload, dest ingest.Destinatio
 				},
 			})
 			if len(commitRes.ImportedItems) > 0 || len(commitRes.CreatedFolders) > 0 || commitRes.InternalHandled > 0 {
+				core.LogDragTrace("web-drop", fmt.Sprintf("committed imported=%d folders=%d internal=%d err=%v", len(commitRes.ImportedItems), len(commitRes.CreatedFolders), commitRes.InternalHandled, commitErr))
 				w.postUI(func() {
 					w.finishIngestUI(out, commitRes, commitErr, after...)
 				})
@@ -333,6 +342,7 @@ func (w *Workspace) HandleWebDrop(payload WebDropPayload, dest ingest.Destinatio
 		}
 
 		if len(payload.ImageData) > 0 {
+			core.LogDragTrace("web-drop", fmt.Sprintf("fallback image import bytes=%d ext=%s", len(payload.ImageData), payload.ImageExt))
 			w.updateImportProgress(progressToken, ImportProgressState{
 				Active:  true,
 				Phase:   ImportPhaseImporting,
@@ -346,6 +356,7 @@ func (w *Workspace) HandleWebDrop(payload WebDropPayload, dest ingest.Destinatio
 			if imp != nil {
 				fallbackRes.ImportedItems = []core.Item{*imp}
 			}
+			core.LogDragTrace("web-drop", fmt.Sprintf("fallback result imported=%d err=%v", len(fallbackRes.ImportedItems), imgErr))
 			fallbackOut := ingest.Output{Destination: dest}
 			w.postUI(func() {
 				w.finishIngestUI(fallbackOut, fallbackRes, imgErr, after...)
@@ -358,13 +369,17 @@ func (w *Workspace) HandleWebDrop(payload WebDropPayload, dest ingest.Destinatio
 			return
 		}
 		if commitErr != nil {
+			core.LogDragTrace("web-drop", fmt.Sprintf("commit error: %v", commitErr))
 			w.postUI(func() { w.finishIngestUI(out, commitRes, commitErr, after...) })
 			return
 		}
 		if len(out.Errors) > 0 {
 			msg := out.Errors[0].Message
+			core.LogDragTrace("web-drop", fmt.Sprintf("ingest error: %s", msg))
 			w.postUI(func() { w.Toast(ui.ToastError, msg) })
+			return
 		}
+		core.LogDragTrace("web-drop", fmt.Sprintf("no importable items urls=%d html=%d text=%d", len(payload.URLs), len(payload.HTML), len(strings.TrimSpace(payload.Text))))
 	}
 
 	if w.syncLoad {
