@@ -1237,7 +1237,13 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 	return nsgocore.View{
 		Style: nsgocore.Style{Gap: 4},
 		OnMouseMove: func(ev nsgocore.MouseEvent) {
-			if folderPointerDown && dragFolderID.Get() == "" && ev.PressedButton == nsgocore.MouseButtonLeft {
+			if ev.PressedButton != nsgocore.MouseButtonLeft {
+				if folderPointerDown || dragFolderID.Get() != "" {
+					resetFolderDrag()
+				}
+				return
+			}
+			if folderPointerDown && dragFolderID.Get() == "" {
 				dx := float64(ev.PagePosition.X - folderDragOrigin.X)
 				dy := float64(ev.PagePosition.Y - folderDragOrigin.Y)
 				if dx*dx+dy*dy > 16 && pendingFolderID != "" {
@@ -1250,9 +1256,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 			if dragFolderID.Get() != "" {
 				commitFolderDrag()
 			} else {
-				folderPointerDown = false
-				pendingFolderID = ""
-				pendingParentID = ""
+				resetFolderDrag()
 			}
 		},
 		Children: []nsgocore.Node{
@@ -1266,7 +1270,13 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 					}
 					return nsgocore.Style{Background: nsgocore.Transparent}
 				},
-				OnMouseMove: func(nsgocore.MouseEvent) {
+				OnMouseMove: func(ev nsgocore.MouseEvent) {
+					if ev.PressedButton != nsgocore.MouseButtonLeft {
+						if folderPointerDown || dragFolderID.Get() != "" {
+							resetFolderDrag()
+						}
+						return
+					}
 					if dragFolderID.Get() != "" && dragFolderParentID.Get() != "" {
 						hoverRootHeader.Set(true)
 						hoverFolderID.Set("")
@@ -1383,11 +1393,35 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 							}
 						},
 						OnMouseMove: func(ev nsgocore.MouseEvent) {
+							if ev.PressedButton != nsgocore.MouseButtonLeft {
+								if folderPointerDown || dragFolderID.Get() != "" {
+									resetFolderDrag()
+								}
+								return
+							}
 							dID := dragFolderID.Get()
 							if dID != "" && dID != folder.ID {
 								hoverRootHeader.Set(false)
 								hoverFolderID.Set(folder.ID)
 								hoverFolderZone.Set(classifyFolderDropZone(float32(ev.Position.Y)))
+							}
+						},
+						OnPan: func(ev nsgocore.PanEvent) {
+							switch ev.Phase {
+							case nsgocore.GestureBegan:
+								folderPointerDown = false
+								pendingFolderID = ""
+								pendingParentID = ""
+								dragFolderID.Set(folder.ID)
+								dragFolderParentID.Set(folder.ParentID)
+							case nsgocore.GestureEnded:
+								if dragFolderID.Get() != "" {
+									commitFolderDrag()
+								} else {
+									resetFolderDrag()
+								}
+							case nsgocore.GestureCancelled:
+								resetFolderDrag()
 							}
 						},
 						OnFileDragEnter: folderDrop.OnFileDragEnter,
