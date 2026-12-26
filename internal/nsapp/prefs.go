@@ -49,14 +49,12 @@ const (
 	RailItemAll      = "all"
 	RailItemCanvases = "canvases"
 	RailItemTags     = "tags"
-	RailItemRecent   = "recent"
-	RailItemTrash    = "trash"
 	RailItemLogs     = "logs"
 )
 
 var (
-	DefaultRailOrder  = []string{RailItemAll, RailItemCanvases, RailItemTags, RailItemRecent, RailItemTrash, RailItemLogs}
-	DefaultRailPinned = []string{RailItemAll, RailItemCanvases, RailItemTags, RailItemRecent, RailItemTrash}
+	DefaultRailOrder  = []string{RailItemAll, RailItemCanvases, RailItemTags, RailItemLogs}
+	DefaultRailPinned = []string{RailItemAll, RailItemCanvases, RailItemTags}
 )
 
 func normalizeRailOrder(order []string) []string {

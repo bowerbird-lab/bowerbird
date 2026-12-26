@@ -53,6 +53,11 @@ func TestMainHeaderModes_MinimalGalleryAndPreview(t *testing.T) {
 	ws.Navigate(NavTags, "")
 	app.Settle()
 	app.Find("id:tags-view")
+	tagsHeaderRect := app.Find("id:tags-header").Bounds()
+	sidebarHeaderRect := app.Find("id:sidebar-lib-header").Bounds()
+	if tagsHeaderRect.Size.Height != sidebarHeaderRect.Size.Height {
+		t.Fatalf("expected tags-header height (%.1f) to match sidebar-lib-header height (%.1f)", tagsHeaderRect.Size.Height, sidebarHeaderRect.Size.Height)
+	}
 	app.Find("id:sidebar-toggle")
 	app.Find("id:inspector-toggle")
 	if app.Exists("id:header-back") || app.Exists("id:header-forward") || app.Exists("id:header-layout-btn") || app.Exists("id:header-search") {

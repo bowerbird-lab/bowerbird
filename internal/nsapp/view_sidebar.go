@@ -41,7 +41,7 @@ func railActionDefs(ws *Workspace, tr *i18n.Bundle) map[string]railActionDef {
 			label:  tr.T("sidebar.allItems"),
 			icon:   icons.LayoutGrid,
 			active: func() bool {
-				return ws.nav.Get() != NavTags && ws.nav.Get() != NavRecent && ws.nav.Get() != NavTrash && ws.nav.Get() != NavCanvases
+				return ws.nav.Get() != NavTags && ws.nav.Get() != NavCanvases
 			},
 			run: func() { ws.Navigate(NavAll, "") },
 		},
@@ -60,22 +60,6 @@ func railActionDefs(ws *Workspace, tr *i18n.Bundle) map[string]railActionDef {
 			icon:   icons.Tag,
 			active: func() bool { return ws.nav.Get() == NavTags },
 			run:    func() { ws.Navigate(NavTags, "") },
-		},
-		RailItemRecent: {
-			id:     RailItemRecent,
-			testID: "rail-nav-recent",
-			label:  tr.T("sidebar.recent"),
-			icon:   icons.Clock,
-			active: func() bool { return ws.nav.Get() == NavRecent },
-			run:    func() { ws.Navigate(NavRecent, "") },
-		},
-		RailItemTrash: {
-			id:     RailItemTrash,
-			testID: "rail-nav-trash",
-			label:  tr.T("sidebar.trash"),
-			icon:   icons.Trash,
-			active: func() bool { return ws.nav.Get() == NavTrash },
-			run:    func() { ws.Navigate(NavTrash, "") },
 		},
 		RailItemLogs: {
 			id:     RailItemLogs,
@@ -230,10 +214,6 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 					Children: []nsgocore.Node{icons.Node(icons.Ellipsis, 16, colors.Muted)},
 				},
 				Children: []nsgocore.Node{
-					nsgocore.View{
-						Style:    nsgocore.Style{Padding: nsgocore.Symmetric(4, 8)},
-						Children: []nsgocore.Node{ui.Text(tr.T("sidebar.more"), 11.5, ui.Semibold, colors.Muted)},
-					},
 					nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
 						p := ws.prefs.Get()
 						order := normalizeRailOrder(p.RailOrder)
@@ -403,11 +383,6 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 						}
 						return nsgocore.View{Style: nsgocore.Style{Gap: railRowGap}, Children: rows}
 					}),
-					appui.HairlineDivider(cx, nsgocore.Symmetric(2, 4)),
-					nsgocore.View{
-						Style:    nsgocore.Style{Padding: nsgocore.Symmetric(2, 8)},
-						Children: []nsgocore.Node{ui.Text(tr.T("sidebar.dragToReorder"), 10.5, ui.Regular, colors.Faint)},
-					},
 				},
 			}
 

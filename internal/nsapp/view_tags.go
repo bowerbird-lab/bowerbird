@@ -10,6 +10,7 @@ import (
 	appui "bowerbird/pkg/ui"
 	"github.com/owocc/bowerbird/shared/icons"
 
+	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -17,7 +18,6 @@ import (
 
 func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	searchSig := nsgocore.NewSignal(cx, "")
-	sortModeSig := nsgocore.NewSignal(cx, "alpha")
 
 	filteredMemo := nsgocore.NewMemoFunc(cx, func() []core.Tag {
 		all := ws.tags.Get()
@@ -28,18 +28,9 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 				out = append(out, tag)
 			}
 		}
-		if sortModeSig.Get() == "count" {
-			sort.Slice(out, func(i, j int) bool {
-				if out[i].ItemCount != out[j].ItemCount {
-					return out[i].ItemCount > out[j].ItemCount
-				}
-				return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
-			})
-		} else {
-			sort.Slice(out, func(i, j int) bool {
-				return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
-			})
-		}
+		sort.Slice(out, func(i, j int) bool {
+			return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+		})
 		return out
 	}, nil)
 
@@ -49,62 +40,104 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 		Children: []nsgocore.Node{
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				colors := ui.ColorsOf(cx)
-				allTags := ws.tags.Get()
-				mode := sortModeSig.Get()
+				isMobile := host != nil && host.IsMobile()
 
-				alphaVariant := ui.ButtonOutline
-				countVariant := ui.ButtonOutline
-				if mode == "count" {
-					countVariant = ui.ButtonPrimary
-				} else {
-					alphaVariant = ui.ButtonPrimary
+				headerStyle := nsgocore.Style{
+					Direction:  nsgocore.Row,
+					AlignItems: nsgocore.AlignCenter,
+					Height:     nsgocore.Pt(appui.PanelHeaderHeight),
+					Padding:    nsgocore.Symmetric(0, 12),
+					FlexShrink: nsgocore.NoShrink,
+					Gap:        8,
 				}
-
-				headerPad := nsgocore.Symmetric(10, 14)
-				if host != nil && host.IsMobile() {
+				if isMobile {
 					safe := nsgocore.Insets(cx)
-					headerPad = nsgocore.Edges{Top: safe.Top + 56, Right: 14, Bottom: 10, Left: 14}
+					headerStyle = nsgocore.Style{
+						Direction:  nsgocore.Row,
+						AlignItems: nsgocore.AlignCenter,
+						Padding:    nsgocore.Edges{Top: safe.Top + 56, Right: 14, Bottom: 8, Left: 14},
+						FlexShrink: nsgocore.NoShrink,
+						Gap:        8,
+					}
 				}
-				return nsgocore.View{
+
+				searchSlot := nsgocore.View{
 					Style: nsgocore.Style{
-						Direction:      nsgocore.Row,
-						AlignItems:     nsgocore.AlignCenter,
-						JustifyContent: nsgocore.JustifySpaceBetween,
-						Wrap:           nsgocore.Wrap,
-						Padding:        headerPad,
-						Borders:        nsgocore.Edges{Bottom: 1},
-						Gap:            10,
-					},
-					StyleFunc: func() nsgocore.Style {
-						return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
+						FlexGrow:   1,
+						MinWidth:   nsgocore.Pt(0),
+						Height:     nsgocore.Pt(appui.PanelHeaderHeight - 1),
+						Direction:  nsgocore.Row,
+						AlignItems: nsgocore.AlignCenter,
+						Gap:        8,
 					},
 					Children: []nsgocore.Node{
 						nsgocore.View{
-							Style: nsgocore.Style{Gap: 2},
-							Children: []nsgocore.Node{
-								ui.Text(tr.T("tags.title"), 15, ui.Semibold, colors.Text),
-								ui.Text(tr.Tf("tags.subtitle", map[string]any{"count": len(allTags)}), 11, ui.Regular, colors.Muted),
-							},
+							Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
+							Children: []nsgocore.Node{icons.Node(icons.Search, 15, colors.Muted)},
 						},
 						nsgocore.View{
-							Style: nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, AlignItems: nsgocore.AlignCenter, Gap: 6},
+							Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0), Height: nsgocore.Pct(100), JustifyContent: nsgocore.JustifyCenter},
 							Children: []nsgocore.Node{
-								appui.Input(appui.InputSpec{
+								base.Input{
 									TestID:      "tags-search",
 									Placeholder: tr.T("tags.searchPlaceholder"),
 									Value:       searchSig.Get,
 									OnChange:    searchSig.Set,
-									Width:       160,
-									FlexShrink:  nsgocore.Shrink(1),
-								}),
-								appui.SmallButton(alphaVariant, "tags-sort-alpha", tr.T("tags.alpha"), nil, func() { sortModeSig.Set("alpha") }),
-								appui.SmallButton(countVariant, "tags-sort-count", tr.T("tags.count"), nil, func() { sortModeSig.Set("count") }),
-								appui.SmallButton(ui.ButtonPrimary, "tags-new-btn", tr.T("tags.new"), icons.Plus, func() {
-									ws.tagNameDraft.Set("")
-									ws.createTagOpen.Set(true)
-								}),
+									Style: nsgocore.Style{
+										Width:       nsgocore.Pct(100),
+										Height:      nsgocore.Pt(appui.PanelHeaderHeight - 1),
+										BorderWidth: 0,
+										Background:  nsgocore.Transparent,
+										Padding:     nsgocore.All(0),
+										FontSize:    13,
+									},
+									StyleFunc: func() nsgocore.Style {
+										if liquidGlassEnabled(cx, host, ws) {
+											return appui.GlassCapsuleStyle(cx, 14, false)
+										}
+										return nsgocore.Style{
+											Color:            colors.Text(),
+											Background:       nsgocore.Transparent,
+											BorderColor:      nsgocore.Transparent,
+											PlaceholderColor: colors.Faint(),
+										}
+									},
+								},
 							},
 						},
+						nsgocore.Show{
+							When: func() bool { return strings.TrimSpace(searchSig.Get()) != "" },
+							Then: func(*nsgocore.Scope) nsgocore.Node {
+								return appui.GhostIconButton("tags-clear-search", icons.X, tr.T("header.clearFilters"), 24, func() {
+									searchSig.Set("")
+								})
+							},
+						},
+					},
+				}
+
+				return nsgocore.View{
+					TestID: "tags-header",
+					Style:  headerStyle,
+					StyleFunc: func() nsgocore.Style {
+						if !isMobile && isInsetShell(ws) {
+							return nsgocore.Style{}
+						}
+						st := nsgocore.Style{
+							Borders:      nsgocore.Edges{Bottom: 1},
+							BorderColors: nsgocore.EdgeColors{Bottom: colors.Border()},
+						}
+						if isMobile {
+							st.Background = colors.Surface()
+						}
+						return st
+					},
+					Children: []nsgocore.Node{
+						searchSlot,
+						appui.GhostIconButton("tags-new-btn", icons.Plus, tr.T("tags.new"), 28, func() {
+							ws.tagNameDraft.Set("")
+							ws.createTagOpen.Set(true)
+						}),
 					},
 				}
 			}),
@@ -181,15 +214,26 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 							},
 							Children: []nsgocore.Node{
 								nsgocore.View{
-									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8, FlexGrow: 1},
+									Style: nsgocore.Style{
+										Direction:  nsgocore.Row,
+										AlignItems: nsgocore.AlignCenter,
+										Gap:        8,
+										FlexGrow:   1,
+										MinWidth:   nsgocore.Pt(0),
+									},
 									Children: []nsgocore.Node{
 										icons.Node(icons.Tag, 14, colors.Accent),
-										ui.Text(tag.Name, 13, ui.Medium, colors.Text),
+										nsgocore.Text{
+											Content:   tag.Name,
+											MaxLines:  1,
+											Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Medium, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
+											StyleFunc: ui.Colored(colors.Text),
+										},
 										appui.Badge(fmt.Sprintf("%d", tag.ItemCount), ui.BadgeNeutral),
 									},
 								},
 								nsgocore.View{
-									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4, FlexShrink: nsgocore.NoShrink},
 									Children: []nsgocore.Node{
 										appui.SmallButton(ui.ButtonGhost, "tag-open-"+tag.Name, tr.T("tags.open"), nil, func() { ws.OpenTagFilter(tag.Name) }),
 										appui.GhostIconButton("tag-delete-"+tag.Name, icons.Trash, tr.T("tags.deleteTag"), 24, deleteTag),
