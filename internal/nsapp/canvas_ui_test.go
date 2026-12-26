@@ -1325,6 +1325,100 @@ func TestCanvasBrushStabilization_JitterReductionCornerPreservationAndSettings(t
 	}
 }
 
+func TestWorkspace_CanvasAssetPickerWithManyFolders(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	makePNG := func(c color.NRGBA) string {
+		img := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+		for y := 0; y < 16; y++ {
+			for x := 0; x < 16; x++ {
+				img.SetNRGBA(x, y, c)
+			}
+		}
+		var buf bytes.Buffer
+		_ = png.Encode(&buf, img)
+		return base64.StdEncoding.EncodeToString(buf.Bytes())
+	}
+	b64A := makePNG(color.NRGBA{R: 90, G: 160, B: 230, A: 255})
+	b64B := makePNG(color.NRGBA{R: 220, G: 100, B: 80, A: 255})
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasPickerManyFolders"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	root, err := svc.CreateFolder("Collection", "")
+	if err != nil {
+		t.Fatalf("CreateFolder root: %v", err)
+	}
+	var targetFolderID string
+	for i := 0; i < 40; i++ {
+		f, err := svc.CreateFolder(fmt.Sprintf("Long Nested Category Name Number %02d (Series Edition)", i+1), root.ID)
+		if err != nil {
+			t.Fatalf("CreateFolder child %d: %v", i, err)
+		}
+		if i == 0 {
+			targetFolderID = f.ID
+		}
+	}
+
+	it1, err := svc.ImportFromBase64("in-folder.png", b64A)
+	if err != nil {
+		t.Fatalf("ImportFromBase64 it1: %v", err)
+	}
+	it2, err := svc.ImportFromBase64("other.png", b64B)
+	if err != nil {
+		t.Fatalf("ImportFromBase64 it2: %v", err)
+	}
+	if err := svc.AddItemToFolder(it1.ID, targetFolderID); err != nil {
+		t.Fatalf("AddItemToFolder: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 800))
+	ws.RefreshAll()
+
+	app.Press("id:rail-nav-canvases")
+	app.Press("id:canvas-empty-create")
+	app.Type("id:create-canvas-name", "Picker Board")
+	app.Press("id:create-canvas-submit")
+	app.Press("id:canvas-empty-add-assets")
+
+	pickerRect := app.Find("id:canvas-asset-picker").Bounds()
+	scrollRect := app.Find("id:canvas-picker-scroll").Bounds()
+	if scrollRect.Size.Height < 200 {
+		t.Fatalf("expected picker scroll grid height >= 200 with 41 folders, got %.1f", scrollRect.Size.Height)
+	}
+	if scrollRect.Origin.Y+scrollRect.Size.Height > pickerRect.Origin.Y+pickerRect.Size.Height+1 {
+		t.Fatalf("expected picker scroll grid to stay within picker bounds: scroll=%+v picker=%+v", scrollRect, pickerRect)
+	}
+
+	item1Rect := app.Find("id:canvas-picker-item-" + it1.ID).Bounds()
+	if item1Rect.Size.Height <= 0 || item1Rect.Origin.Y >= pickerRect.Origin.Y+pickerRect.Size.Height {
+		t.Fatalf("expected picker item to be visible inside picker: item=%+v picker=%+v", item1Rect, pickerRect)
+	}
+	app.Find("id:canvas-picker-item-" + it2.ID)
+
+	app.Press("id:canvas-picker-folder-select")
+	app.Settle()
+	app.Press("id:canvas-picker-folder-" + targetFolderID)
+	app.Settle()
+
+	app.Find("id:canvas-picker-item-" + it1.ID)
+	if app.Exists("id:canvas-picker-item-" + it2.ID) {
+		t.Fatalf("expected other item to be filtered out after selecting folder (clearExists=%v)", app.Exists("id:canvas-picker-folder-clear"))
+	}
+
+	app.Press("id:canvas-picker-folder-clear")
+	app.Settle()
+	app.Find("id:canvas-picker-item-" + it1.ID)
+	app.Find("id:canvas-picker-item-" + it2.ID)
+}
+
 func BenchmarkLiveStrokeAppendPoint(b *testing.B) {
 	stream := newLiveStrokeStream(core.CanvasStroke{
 		ID:      "bench_live",

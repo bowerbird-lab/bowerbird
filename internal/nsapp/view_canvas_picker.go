@@ -199,68 +199,66 @@ func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *c
 		}
 
 		folderStrip := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+			_ = ws.folders.Get()
 			opts := ws.FolderIndex().Options
-			activeFolder := p.folderID.Get()
-			chip := func(id, testID, label string) nsgocore.Node {
-				isOn := activeFolder == id
-				return nsgocore.View{
-					TestID: testID,
-					Role:   nsgocore.RoleButton,
-					OnPress: func(nsgocore.PressEvent) {
-						p.folderID.Set(id)
-						p.reload(ws, false)
-					},
-					Style: nsgocore.Style{
-						Height:         nsgocore.Pt(24),
-						Padding:        nsgocore.Symmetric(0, 9),
-						CornerRadius:   999,
-						BorderWidth:    1,
-						JustifyContent: nsgocore.JustifyCenter,
-						FlexShrink:     nsgocore.NoShrink,
-					},
-					StyleFunc: func() nsgocore.Style {
-						if isOn {
-							return nsgocore.Style{
-								Background:  colors.Accent().Faded(0.16),
-								BorderColor: colors.Accent(),
-							}
-						}
-						return nsgocore.Style{
-							Background:  nsgocore.Transparent,
-							BorderColor: colors.Border(),
-							Hover:       &nsgocore.Style{Background: colors.Hover()},
-						}
-					},
-					Children: []nsgocore.Node{
-						nsgocore.Text{
-							Content:  label,
-							MaxLines: 1,
-							Style:    nsgocore.Style{FontSize: 11, FontWeight: ui.Medium},
-							StyleFunc: func() nsgocore.Style {
-								if isOn {
-									return nsgocore.Style{Color: colors.Accent()}
-								}
-								return nsgocore.Style{Color: colors.Muted()}
-							},
-						},
-					},
-				}
+			if len(opts) == 0 {
+				return nil
 			}
-			chips := make([]nsgocore.Node, 0, len(opts)+1)
-			chips = append(chips, chip("", "canvas-picker-folder-all", tr.T("canvas.pickerAllFolders")))
+			selectOpts := make([]ui.Option[string], 0, len(opts)+1)
+			selectOpts = append(selectOpts, ui.Option[string]{
+				Value:  "",
+				Label:  tr.T("filters.allFolders"),
+				TestID: "canvas-picker-folder-all",
+			})
 			for _, f := range opts {
 				opt := f
-				chips = append(chips, chip(opt.ID, "canvas-picker-folder-"+opt.ID, strings.TrimSpace(opt.Name)))
+				selectOpts = append(selectOpts, ui.Option[string]{
+					Value:  opt.ID,
+					Label:  strings.TrimSpace(opt.Name),
+					TestID: "canvas-picker-folder-" + opt.ID,
+				})
 			}
 			return nsgocore.View{
 				Style: nsgocore.Style{
 					Direction:  nsgocore.Row,
-					Wrap:       nsgocore.Wrap,
-					Gap:        4,
+					AlignItems: nsgocore.AlignCenter,
+					Gap:        6,
 					Padding:    nsgocore.Edges{Top: 4, Left: 10, Right: 10, Bottom: 8},
 					FlexShrink: nsgocore.NoShrink,
 				},
-				Children: chips,
+				Children: []nsgocore.Node{
+					icons.Node(icons.Folder, 13, colors.Muted),
+					nsgocore.View{
+						Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+						Children: []nsgocore.Node{
+							appui.StyledFilterSelect(cx, appui.SelectSpec[string]{
+								TestID:            "canvas-picker-folder-select",
+								Label:             tr.T("filters.folder"),
+								Placeholder:       tr.T("filters.allFolders"),
+								Style:             nsgocore.Style{Width: nsgocore.Pct(100)},
+								MotionMode:        ws.MotionMode,
+								Searchable:        len(opts) > 6,
+								SearchPlaceholder: tr.T("contextMenu.searchFolderPlaceholder"),
+								Empty:             tr.T("contextMenu.noResults"),
+								Value:             p.folderID.Get,
+								Options:           selectOpts,
+								OnChange: func(v string) {
+									p.folderID.Set(v)
+									p.reload(ws, false)
+								},
+							}),
+						},
+					},
+					nsgocore.Show{
+						When: func() bool { return p.folderID.Get() != "" },
+						Then: func(*nsgocore.Scope) nsgocore.Node {
+							return appui.GhostIconButton("canvas-picker-folder-clear", icons.X, tr.T("canvas.pickerClearSelection"), 24, func() {
+								p.folderID.Set("")
+								p.reload(ws, false)
+							})
+						},
+					},
+				},
 			}
 		})
 
@@ -451,6 +449,7 @@ func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *c
 				ZIndex:       30,
 				CornerRadius: 12,
 				BorderWidth:  1,
+				Overflow:     nsgocore.Hidden,
 			},
 			StyleFunc: func() nsgocore.Style {
 				return nsgocore.Style{
