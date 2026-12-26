@@ -1538,6 +1538,13 @@ func (s *Service) GetMCPStatus() MCPStatus {
 	}
 }
 
+func (s *Service) GetMCPActivity() mcpserver.ActivitySnapshot {
+	if root := s.root(); root != nil && root.assetServer != nil {
+		return root.assetServer.GetMCPActivity()
+	}
+	return mcpserver.ActivitySnapshot{}
+}
+
 func (s *Service) GenerateMCPToken() (string, error) {
 	root := s.root()
 	if root == nil || root.userData == nil {

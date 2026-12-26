@@ -61,6 +61,11 @@ func (s *AssetServer) start() {
 	mux.HandleFunc("/asset/plugins/", s.handlePluginAssetRequest)
 	s.registerAPIRoutes(mux)
 	s.mcpServer = mcpserver.New(newMCPBackend(s.manager))
+	s.mcpServer.SetActivityObserver(func(snap mcpserver.ActivitySnapshot) {
+		if s.manager != nil {
+			s.manager.emit(MCPActivityChangedEvent, snap)
+		}
+	})
 	mcpHandler := s.mcpServer.HTTPHandler()
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/mcp/", mcpHandler)
@@ -163,6 +168,13 @@ func (s *AssetServer) GetMCPListenerStatus() (port int, running bool, errMsg str
 	s.mcpMu.Lock()
 	defer s.mcpMu.Unlock()
 	return s.mcpPort, s.mcpListener != nil, s.mcpErr
+}
+
+func (s *AssetServer) GetMCPActivity() mcpserver.ActivitySnapshot {
+	if s == nil || s.mcpServer == nil {
+		return mcpserver.ActivitySnapshot{}
+	}
+	return s.mcpServer.ActivitySnapshot()
 }
 
 func (s *AssetServer) corsMiddleware(next http.Handler) http.Handler {

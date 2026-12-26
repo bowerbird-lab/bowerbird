@@ -214,5 +214,44 @@
         "xlsx": { "color": "#00A86B", "icon": "../secret.svg" }
       }
     }
+  },
+  {
+    "name": "valid-rail-window-action",
+    "valid": true,
+    "manifest": {
+      "id": "example.rail-flow",
+      "name": "Rail Flow",
+      "version": "1.0.0",
+      "ui": {
+        "windows": [{ "id": "flow", "title": "Flow", "url": "https://flow.google.com/" }],
+        "rail": [{ "id": "flow", "type": "window", "title": "Google Flow", "window": "flow", "icon": "icon.svg" }]
+      }
+    }
+  },
+  {
+    "name": "invalid-rail-missing-window",
+    "valid": false,
+    "manifest": {
+      "id": "example.rail-missing",
+      "name": "Rail Missing",
+      "version": "1.0.0",
+      "ui": {
+        "windows": [{ "id": "flow", "title": "Flow", "url": "https://flow.google.com/" }],
+        "rail": [{ "id": "flow", "type": "window", "title": "Google Flow", "window": "unknown" }]
+      }
+    }
+  },
+  {
+    "name": "invalid-rail-icon-traversal",
+    "valid": false,
+    "manifest": {
+      "id": "example.rail-bad-icon",
+      "name": "Rail Bad Icon",
+      "version": "1.0.0",
+      "ui": {
+        "windows": [{ "id": "flow", "title": "Flow", "url": "https://flow.google.com/" }],
+        "rail": [{ "id": "flow", "type": "window", "title": "Google Flow", "window": "flow", "icon": "../icon.svg" }]
+      }
+    }
   }
 ]

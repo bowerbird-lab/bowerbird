@@ -16,6 +16,7 @@ import (
 )
 
 const MCPSettingsChangedEvent = "mcp-settings-changed"
+const MCPActivityChangedEvent = "mcp-activity-changed"
 
 type MCPStatus struct {
 	Enabled      bool   `json:"enabled"`

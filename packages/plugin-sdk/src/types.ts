@@ -96,6 +96,7 @@ export interface PluginManifest {
     panels?: PluginUIEntry[];
     windows?: PluginUIEntry[];
     inspector?: Array<{ id: string; type: "window"; title: string; window: string }>;
+    rail?: Array<{ id: string; type: "window"; title: string; window: string; icon?: string }>;
   };
   settings?: PluginSetting[];
 

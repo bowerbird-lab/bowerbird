@@ -1176,3 +1176,71 @@ func TestPluginWindowDownloadTargetsActiveFolder(t *testing.T) {
 		t.Fatalf("download while viewing trash = %+v, want saved to root with no folders", itemTrash)
 	}
 }
+
+func TestPluginRailActionShowsInSideRailAndSupportsUnpinAndDisable(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "RailPluginLab"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	pluginDir := filepath.Join(dataDir, "plugins", "test.google-flow")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "icon.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16"/></svg>`), 0o644); err != nil {
+		t.Fatalf("write icon.svg: %v", err)
+	}
+	manifest := `{
+		"id": "test.google-flow",
+		"name": "Google Flow",
+		"version": "0.1.0",
+		"kind": "action",
+		"icon": "icon.svg",
+		"ui": {
+			"windows": [
+				{"id": "flow", "title": "Google Flow", "url": "https://flow.google.com/", "interceptDownloads": true}
+			],
+			"rail": [
+				{"id": "flow", "type": "window", "title": "Google Flow", "window": "flow", "icon": "icon.svg"}
+			]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write plugin.json: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	host.pluginHost.Scan()
+	host.pluginHost.SetEnabled("test.google-flow", true)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	ws.RefreshAll()
+	app.Settle()
+
+	app.Find("id:rail-plugin-test.google-flow-flow")
+
+	app.Press("id:rail-more-btn")
+	app.Settle()
+	app.Find("id:rail-item-plugin:test.google-flow:flow")
+	app.Press("id:rail-pin-plugin:test.google-flow:flow")
+	app.Settle()
+
+	if app.Exists("id:rail-plugin-test.google-flow-flow") {
+		t.Fatal("expected plugin rail icon to hide after unpinning")
+	}
+
+	app.Press("id:rail-pin-plugin:test.google-flow:flow")
+	app.Settle()
+	app.Find("id:rail-plugin-test.google-flow-flow")
+
+	app.Post(func() {
+		host.pluginHost.SetEnabled("test.google-flow", false)
+		host.BumpPluginVersion()
+	})
+	app.Settle()
+	if app.Exists("id:rail-plugin-test.google-flow-flow") {
+		t.Fatal("expected disabled plugin rail icon to be removed")
+	}
+}

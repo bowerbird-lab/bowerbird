@@ -26,6 +26,7 @@ type FormatIconConfig = core.FormatIconConfig
 type PreviewContribution = core.PreviewContribution
 type PluginUI = core.PluginUI
 type PluginInspectorAction = core.PluginInspectorAction
+type PluginRailAction = core.PluginRailAction
 type PluginUIEntry = core.PluginUIEntry
 type Permissions = core.PluginPermissions
 type Setting = core.PluginSetting

@@ -72,6 +72,7 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
     panels?: Array<Record<string, unknown>>;
     windows?: Array<Record<string, unknown>>;
     inspector?: Array<Record<string, unknown>>;
+    rail?: Array<Record<string, unknown>>;
   } | undefined;
   const hasUI = Boolean(ui && ((Array.isArray(ui.panels) && ui.panels.length > 0) || (Array.isArray(ui.windows) && ui.windows.length > 0)));
   if (m.main === undefined && native === undefined && !previewEntry && !previewNativeEntry && !hasUI) {
@@ -141,6 +142,23 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
           errors.push(`Invalid inspector action '${id}'`);
         } else {
           seenActionIds.add(id);
+        }
+      }
+    }
+    if (Array.isArray(ui.rail)) {
+      const seenRailIds = new Set<string>();
+      for (const action of ui.rail) {
+        const id = typeof action?.id === "string" ? action.id : "";
+        const title = typeof action?.title === "string" ? action.title.trim() : "";
+        const type = action?.type;
+        const win = typeof action?.window === "string" ? action.window : "";
+        const icon = typeof action?.icon === "string" ? action.icon : "";
+        if (!id || /[/\\]/.test(id) || seenRailIds.has(id) || !title || type !== "window" || !windowIds.has(win)) {
+          errors.push(`Invalid rail action '${id}'`);
+        } else if (icon && !isSafeRelativePath(icon)) {
+          errors.push(`Plugin rail icon must stay inside its directory: '${icon}'`);
+        } else {
+          seenRailIds.add(id);
         }
       }
     }

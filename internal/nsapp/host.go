@@ -24,6 +24,7 @@ import (
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/connect"
 	"bowerbird/pkg/ingest"
+	"bowerbird/pkg/mcpserver"
 	"bowerbird/pkg/mobile"
 	"bowerbird/pkg/thumb"
 	appui "bowerbird/pkg/ui"
@@ -57,8 +58,9 @@ type Host struct {
 	themeVer   *nsgocore.Signal[int]
 	vibrancy   *nsgocore.Signal[bool]
 	appearance *nsgocore.Signal[nsgocore.Appearance]
-	langVer    *nsgocore.Signal[int]
-	pluginVer  *nsgocore.Signal[int]
+	langVer     *nsgocore.Signal[int]
+	pluginVer   *nsgocore.Signal[int]
+	mcpActivity *nsgocore.Signal[mcpserver.ActivitySnapshot]
 
 	engineGID     atomic.Uint64
 	quitting      atomic.Bool
@@ -250,6 +252,22 @@ func (h *Host) NativeFeature(id string) bool {
 	return h == nil || h.pluginHost == nil || h.pluginHost.IsEnabled(id)
 }
 
+func (h *Host) OpenSettingsCategory(category string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.pendingSettingsCategory = category
+	h.pendingSettingsPluginID = ""
+	h.mu.Unlock()
+	if h.svc != nil {
+		_ = h.svc.OpenSettingsWindow()
+	}
+	h.Emit("settings:navigate", map[string]string{
+		"category": category,
+	})
+}
+
 func (h *Host) OpenPluginSettings(pluginID string) {
 	if h == nil {
 		return
@@ -376,7 +394,7 @@ func (h *Host) loadPluginSVG(pluginDir, relPath string) *nsgocore.SVG {
 func newHostBase(mgr *core.LibraryManager, svc *core.Service, userDataDir string, assets HostAssets, syncLoad bool) *Host {
 	prefs := LoadPrefs(userDataDir)
 	pStore, _ := connect.NewPeerStore(filepath.Join(userDataDir, "peers.json"))
-	return &Host{
+	h := &Host{
 		mgr:         mgr,
 		svc:         svc,
 		syncLoad:    syncLoad,
@@ -391,6 +409,15 @@ func newHostBase(mgr *core.LibraryManager, svc *core.Service, userDataDir string
 		pluginWins:  make(map[string]*pluginWindowSession),
 		listeners:   make(map[uint64]func(name string, payload any)),
 	}
+	h.Subscribe(func(name string, payload any) {
+		if name != core.MCPActivityChangedEvent {
+			return
+		}
+		if snap, ok := payload.(mcpserver.ActivitySnapshot); ok && h.mcpActivity != nil {
+			h.mcpActivity.Set(snap)
+		}
+	})
+	return h
 }
 
 func (h *Host) Post(fn func()) {
@@ -421,6 +448,29 @@ func (h *Host) BindScope(cx *nsgocore.Scope) {
 	h.appearance = nsgocore.NewSignal(cx, h.resolveInitialAppearance())
 	h.langVer = nsgocore.NewSignal(cx, 1)
 	h.pluginVer = nsgocore.NewSignal(cx, 1)
+	var initialMCP mcpserver.ActivitySnapshot
+	if h.svc != nil {
+		initialMCP = h.svc.GetMCPActivity()
+	}
+	h.mcpActivity = nsgocore.NewSignalFunc(cx, initialMCP, nil)
+}
+
+func (h *Host) MCPActivity() mcpserver.ActivitySnapshot {
+	if h == nil || h.mcpActivity == nil {
+		return mcpserver.ActivitySnapshot{}
+	}
+	return h.mcpActivity.Get()
+}
+
+func (h *Host) SetMCPActivity(snap mcpserver.ActivitySnapshot) {
+	if h == nil {
+		return
+	}
+	h.Post(func() {
+		if h.mcpActivity != nil {
+			h.mcpActivity.Set(snap)
+		}
+	})
 }
 
 func (h *Host) resolveInitialAppearance() nsgocore.Appearance {

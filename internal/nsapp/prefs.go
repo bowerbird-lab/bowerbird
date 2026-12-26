@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sort"
 
 	"bowerbird/pkg/applogic"
@@ -57,11 +58,15 @@ var (
 	DefaultRailPinned = []string{RailItemAll, RailItemCanvases, RailItemTags}
 )
 
+func isRailPluginID(id string) bool {
+	return strings.HasPrefix(id, "plugin:")
+}
+
 func normalizeRailOrder(order []string) []string {
-	seen := make(map[string]bool, len(DefaultRailOrder))
-	out := make([]string, 0, len(DefaultRailOrder))
+	seen := make(map[string]bool, len(DefaultRailOrder)+len(order))
+	out := make([]string, 0, len(DefaultRailOrder)+len(order))
 	for _, id := range order {
-		if slices.Contains(DefaultRailOrder, id) && !seen[id] {
+		if (slices.Contains(DefaultRailOrder, id) || isRailPluginID(id)) && !seen[id] {
 			seen[id] = true
 			out = append(out, id)
 		}
@@ -82,7 +87,67 @@ func normalizeRailPinned(pinned []string) []string {
 	seen := make(map[string]bool, len(pinned))
 	out := make([]string, 0, len(pinned))
 	for _, id := range pinned {
-		if slices.Contains(DefaultRailOrder, id) && !seen[id] {
+		if (slices.Contains(DefaultRailOrder, id) || isRailPluginID(id)) && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func resolveRailOrder(savedOrder, extraIDs []string) []string {
+	allowed := make(map[string]bool, len(DefaultRailOrder)+len(extraIDs))
+	for _, id := range DefaultRailOrder {
+		allowed[id] = true
+	}
+	for _, id := range extraIDs {
+		allowed[id] = true
+	}
+	seen := make(map[string]bool, len(allowed))
+	out := make([]string, 0, len(allowed))
+	for _, id := range savedOrder {
+		if allowed[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, id := range DefaultRailOrder {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, id := range extraIDs {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func resolveRailPinned(savedOrder, savedPinned, extraIDs []string) []string {
+	allowed := make(map[string]bool, len(DefaultRailOrder)+len(extraIDs))
+	for _, id := range DefaultRailOrder {
+		allowed[id] = true
+	}
+	for _, id := range extraIDs {
+		allowed[id] = true
+	}
+	seen := make(map[string]bool, len(allowed))
+	out := make([]string, 0, len(allowed))
+	basePinned := savedPinned
+	if basePinned == nil {
+		basePinned = DefaultRailPinned
+	}
+	for _, id := range basePinned {
+		if allowed[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, id := range extraIDs {
+		if !seen[id] && !slices.Contains(savedOrder, id) {
 			seen[id] = true
 			out = append(out, id)
 		}

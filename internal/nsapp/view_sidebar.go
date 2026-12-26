@@ -33,8 +33,8 @@ type railActionDef struct {
 	run    func()
 }
 
-func railActionDefs(ws *Workspace, tr *i18n.Bundle) map[string]railActionDef {
-	return map[string]railActionDef{
+func railActionDefs(host *Host, ws *Workspace, tr *i18n.Bundle) (map[string]railActionDef, []string) {
+	defs := map[string]railActionDef{
 		RailItemAll: {
 			id:     RailItemAll,
 			testID: "rail-nav-library",
@@ -70,6 +70,36 @@ func railActionDefs(ws *Workspace, tr *i18n.Bundle) map[string]railActionDef {
 			run:    func() { _ = ws.svc.OpenLogsWindow() },
 		},
 	}
+	if host == nil {
+		return defs, nil
+	}
+	actions := host.RailPluginActions()
+	extraIDs := make([]string, 0, len(actions))
+	for _, raw := range actions {
+		act := raw
+		var iconFn func() *icons.Icon
+		if act.IconPath != "" && act.Dir != "" {
+			if loaded := host.loadPluginSVG(act.Dir, act.IconPath); loaded != nil {
+				ic := icons.FromSVG(loaded)
+				iconFn = func() *icons.Icon { return ic }
+			}
+		}
+		if iconFn == nil {
+			iconFn = icons.Sparkles
+		}
+		defs[act.ID] = railActionDef{
+			id:     act.ID,
+			testID: "rail-plugin-" + act.PluginID + "-" + act.ActionID,
+			label:  act.Title,
+			icon:   iconFn,
+			active: func() bool { return false },
+			run: func() {
+				_ = host.OpenPluginWindow(act.PluginID, act.WindowID, nil)
+			},
+		}
+		extraIDs = append(extraIDs, act.ID)
+	}
+	return defs, extraIDs
 }
 
 func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node {
@@ -95,8 +125,6 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 				dragDy.Set(0)
 				dragTargetIdx.Set(-1)
 			}
-
-			defs := railActionDefs(ws, tr)
 
 			railBtn := func(def railActionDef) nsgocore.Node {
 				return nsgocore.View{
@@ -141,9 +169,11 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 			}
 
 			pinnedList := nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+				_ = host.PluginVersion()
+				defs, extraIDs := railActionDefs(host, ws, tr)
 				p := ws.prefs.Get()
-				order := normalizeRailOrder(p.RailOrder)
-				pinned := normalizeRailPinned(p.RailPinned)
+				order := resolveRailOrder(p.RailOrder, extraIDs)
+				pinned := resolveRailPinned(p.RailOrder, p.RailPinned, extraIDs)
 				var btns []nsgocore.Node
 				for _, id := range order {
 					if !slices.Contains(pinned, id) {
@@ -215,9 +245,11 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 				},
 				Children: []nsgocore.Node{
 					nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+						_ = host.PluginVersion()
+						defs, extraIDs := railActionDefs(host, ws, tr)
 						p := ws.prefs.Get()
-						order := normalizeRailOrder(p.RailOrder)
-						pinned := normalizeRailPinned(p.RailPinned)
+						order := resolveRailOrder(p.RailOrder, extraIDs)
+						pinned := resolveRailPinned(p.RailOrder, p.RailPinned, extraIDs)
 						rowCount := len(order)
 						rows := make([]nsgocore.Node, 0, rowCount)
 
@@ -361,7 +393,9 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 											}
 										},
 										OnPress: func(nsgocore.PressEvent) {
-											cur := normalizeRailPinned(ws.prefs.Get().RailPinned)
+											curPrefs := ws.prefs.Get()
+											curOrder := resolveRailOrder(curPrefs.RailOrder, extraIDs)
+											cur := resolveRailPinned(curPrefs.RailOrder, curPrefs.RailPinned, extraIDs)
 											if slices.Contains(cur, id) {
 												next := make([]string, 0, len(cur))
 												for _, x := range cur {
@@ -369,10 +403,16 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 														next = append(next, x)
 													}
 												}
-												ws.SavePrefs(func(pf *Prefs) { pf.RailPinned = next })
+												ws.SavePrefs(func(pf *Prefs) {
+													pf.RailOrder = curOrder
+													pf.RailPinned = next
+												})
 											} else {
 												next := append(slices.Clone(cur), id)
-												ws.SavePrefs(func(pf *Prefs) { pf.RailPinned = next })
+												ws.SavePrefs(func(pf *Prefs) {
+													pf.RailOrder = curOrder
+													pf.RailPinned = next
+												})
 											}
 										},
 										Children: []nsgocore.Node{icons.Node(pinSVG, 13, pinColor)},

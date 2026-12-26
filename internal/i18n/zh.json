@@ -1859,5 +1859,17 @@
     "pickerClearSelection": "清空",
     "pickerLoadMore": "加载更多 ({{remaining}})",
     "pickerDragHint": "直接拖拽素材到画布任意位置即可放入（支持重复添加）"
+  },
+  "mcpActivity": {
+    "titleActive": "MCP Agent 工作中",
+    "titleRecent": "MCP 最近调用",
+    "runningCount": "{{count}} 运行中",
+    "statusIdle": "已完成",
+    "clientLabel": "来源：{{client}}",
+    "runningSection": "正在执行",
+    "recentSection": "最近记录",
+    "executing": "正在调用…",
+    "empty": "暂无 MCP 调用记录",
+    "openSettings": "MCP 设置"
   }
 }

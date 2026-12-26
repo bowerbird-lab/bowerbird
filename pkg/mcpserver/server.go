@@ -29,11 +29,13 @@ type Server struct {
 	backend     Backend
 	mcpServer   *mcp.Server
 	httpHandler http.Handler
+	activity    *activityTracker
 }
 
 func New(backend Backend) *Server {
 	s := &Server{
-		backend: backend,
+		backend:  backend,
+		activity: newActivityTracker(),
 	}
 	s.mcpServer = mcp.NewServer(
 		&mcp.Implementation{
@@ -45,6 +47,7 @@ func New(backend Backend) *Server {
 			Instructions: serverInstructions,
 		},
 	)
+	s.mcpServer.AddReceivingMiddleware(s.activityMiddleware())
 	s.registerResources()
 	s.registerPrompts()
 	s.registerTools()

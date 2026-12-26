@@ -62,6 +62,7 @@ type PluginUI struct {
 	Panels    []PluginUIEntry         `json:"panels,omitempty"`
 	Windows   []PluginUIEntry         `json:"windows,omitempty"`
 	Inspector []PluginInspectorAction `json:"inspector,omitempty"`
+	Rail      []PluginRailAction      `json:"rail,omitempty"`
 }
 
 type PluginInspectorAction struct {
@@ -69,6 +70,14 @@ type PluginInspectorAction struct {
 	Type   string `json:"type"`
 	Title  string `json:"title"`
 	Window string `json:"window"`
+}
+
+type PluginRailAction struct {
+	ID     string `json:"id"`
+	Type   string `json:"type"`
+	Title  string `json:"title"`
+	Window string `json:"window"`
+	Icon   string `json:"icon,omitempty"`
 }
 
 type PluginUIEntry struct {
@@ -249,6 +258,21 @@ func ValidatePluginManifest(m *PluginManifest) error {
 			return fmt.Errorf("invalid inspector action %q", action.ID)
 		}
 		actionIDs[action.ID] = true
+	}
+	railIDs := map[string]bool{}
+	for i := range m.UI.Rail {
+		action := &m.UI.Rail[i]
+		if action.ID == "" || strings.ContainsAny(action.ID, "/\\") || railIDs[action.ID] || strings.TrimSpace(action.Title) == "" || action.Type != "window" || !windowIDs[action.Window] {
+			return fmt.Errorf("invalid rail action %q", action.ID)
+		}
+		if action.Icon != "" {
+			cleanIcon, err := CleanRelativePluginPath(action.Icon)
+			if err != nil {
+				return fmt.Errorf("plugin rail icon must stay inside its directory: %q", action.Icon)
+			}
+			action.Icon = cleanIcon
+		}
+		railIDs[action.ID] = true
 	}
 	if m.Preview.Renderer != "" {
 		if m.Native == "" {

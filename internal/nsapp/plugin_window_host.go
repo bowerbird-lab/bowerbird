@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"runtime"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
@@ -42,6 +43,17 @@ type InspectorPluginAction struct {
 	ActionID string
 	Title    string
 	WindowID string
+}
+
+type RailPluginAction struct {
+	ID       string
+	PluginID string
+	ActionID string
+	Title    string
+	WindowID string
+	IconPath string
+	Dir      string
+	IsRemote bool
 }
 
 type pluginWindowTab struct {
@@ -276,6 +288,48 @@ func (h *Host) InspectorPluginActions(item core.Item) []InspectorPluginAction {
 			})
 		}
 	}
+	return out
+}
+
+func (h *Host) RailPluginActions() []RailPluginAction {
+	if h == nil || h.pluginHost == nil {
+		return nil
+	}
+	var out []RailPluginAction
+	for _, pl := range h.pluginHost.Plugins() {
+		if !pl.Enabled || len(pl.Manifest.UI.Rail) == 0 {
+			continue
+		}
+		for _, act := range pl.Manifest.UI.Rail {
+			if act.Type != "window" || act.Window == "" {
+				continue
+			}
+			entry, ok := resolvePluginWindowEntry(pl, act.Window)
+			if !ok {
+				continue
+			}
+			iconPath := strings.TrimSpace(act.Icon)
+			if iconPath == "" {
+				iconPath = strings.TrimSpace(pl.Manifest.Icon)
+			}
+			out = append(out, RailPluginAction{
+				ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
+				PluginID: pl.Manifest.ID,
+				ActionID: act.ID,
+				Title:    act.Title,
+				WindowID: act.Window,
+				IconPath: iconPath,
+				Dir:      pl.Dir,
+				IsRemote: strings.TrimSpace(entry.URL) != "",
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PluginID != out[j].PluginID {
+			return out[i].PluginID < out[j].PluginID
+		}
+		return out[i].ActionID < out[j].ActionID
+	})
 	return out
 }
 

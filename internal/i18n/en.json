@@ -1859,5 +1859,17 @@
     "pickerClearSelection": "Clear",
     "pickerLoadMore": "Load More ({{remaining}})",
     "pickerDragHint": "Drag any asset directly onto the canvas (duplicates allowed)"
+  },
+  "mcpActivity": {
+    "titleActive": "MCP Agent Active",
+    "titleRecent": "Recent MCP Activity",
+    "runningCount": "{{count}} running",
+    "statusIdle": "Idle",
+    "clientLabel": "Agent: {{client}}",
+    "runningSection": "Running",
+    "recentSection": "Recent",
+    "executing": "Executing…",
+    "empty": "No recent MCP calls",
+    "openSettings": "MCP Settings"
   }
 }
