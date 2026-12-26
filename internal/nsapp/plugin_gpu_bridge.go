@@ -14,6 +14,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/plugin"
+	"bowerbird/pkg/preview"
 
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/eventloop"
@@ -208,9 +209,14 @@ type pluginGPUBindEntrySpec struct {
 }
 
 type pluginGPUBridge struct {
-	cx       *nsgocore.Scope
-	item     core.Item
-	supportsZoom bool
+	cx            *nsgocore.Scope
+	ctrl          *preview.Controller
+	frameHost     *preview.ImageFrameHost
+	uiHost        *pluginUIHost
+	scene3d       *pluginScene3D
+	scene3DActive *nsgocore.Signal[bool]
+	postUI        func(func())
+	item          core.Item
 
 	nextHandle atomic.Uint32
 
@@ -226,19 +232,10 @@ type pluginGPUBridge struct {
 	pipelines    map[uint32]*gpu.Pipeline
 	pipeLayouts  map[uint32][]*gpu.BindGroupLayout
 	bindGroups   map[uint32]*gpu.BindGroup
+	docs         map[uint32]*core.PSDDocument
 
 	stage    *pluginGPUStage
 	commands []pluginGPUCommand
-
-	zoom       float64
-	panX       float64
-	panY       float64
-	dragging   bool
-	lastMouseX float64
-	lastMouseY float64
-	pinchBase  float64
-	viewW      float64
-	viewH      float64
 
 	dev            *gpu.Device
 	uniformRing    *gpu.RingBuffer
@@ -258,13 +255,23 @@ type pluginGPUBridge struct {
 	session   *plugin.NativeSession
 }
 
-func newPluginGPUBridge(cx *nsgocore.Scope, item core.Item, supportsZoom bool) *pluginGPUBridge {
-	return &pluginGPUBridge{
-		cx:           cx,
-		item:         item,
-		supportsZoom: supportsZoom,
+func newPluginGPUBridge(cx *nsgocore.Scope, ctrl *preview.Controller, postUI func(func()), item core.Item) *pluginGPUBridge {
+	if postUI == nil {
+		postUI = func(fn func()) {
+			if fn != nil {
+				fn()
+			}
+		}
+	}
+	b := &pluginGPUBridge{
+		cx:            cx,
+		ctrl:          ctrl,
+		frameHost:     preview.NewImageFrameHost(cx, ctrl),
+		scene3d:       newPluginScene3D(cx),
+		scene3DActive: nsgocore.NewSignal(cx, false),
+		postUI:        postUI,
+		item:          item,
 		dirty:        true,
-		zoom:         1.0,
 		shaders:      map[uint32]*gpu.ShaderModule{},
 		buffers:      map[uint32]*gpu.Buffer{},
 		textures:     map[uint32]*gpu.Texture{},
@@ -273,7 +280,12 @@ func newPluginGPUBridge(cx *nsgocore.Scope, item core.Item, supportsZoom bool) *
 		pipelines:    map[uint32]*gpu.Pipeline{},
 		pipeLayouts:  map[uint32][]*gpu.BindGroupLayout{},
 		bindGroups:   map[uint32]*gpu.BindGroup{},
+		docs:         map[uint32]*core.PSDDocument{},
 	}
+	b.uiHost = newPluginUIHost(cx, postUI, func(actionID string, value any) {
+		dispatchPluginUIAction(b.getSession(), actionID, value)
+	})
+	return b
 }
 
 func (b *pluginGPUBridge) setSession(s *plugin.NativeSession) {
@@ -311,9 +323,13 @@ func (b *pluginGPUBridge) closeResources() {
 	clear(b.pipelines)
 	clear(b.pipeLayouts)
 	clear(b.bindGroups)
+	clear(b.docs)
 	b.stage = nil
 	b.commands = nil
 	b.mu.Unlock()
+	if b.scene3d != nil {
+		b.scene3d.Close()
+	}
 }
 
 func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loop) (map[string]any, error) {
@@ -641,6 +657,12 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 		b.stage = stage
 		b.dirty = true
 		b.mu.Unlock()
+		if b.ctrl != nil && stage.Width > 0 && stage.Height > 0 {
+			w, h := stage.Width, stage.Height
+			b.postUI(func() {
+				b.ctrl.SetNaturalSize(w, h)
+			})
+		}
 		return moejs.Undefined(), nil
 	})
 
@@ -767,6 +789,327 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 		return p, nil
 	})
 
+	viewportSetImage := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		p, settle := loop.NewPromise()
+		raw, err := rt.ToGo(moejs.Arg(args, 0))
+		if err != nil {
+			settle(func(*moejs.Runtime) (moejs.Value, error) {
+				return moejs.Undefined(), err
+			})
+			return p, nil
+		}
+		data, ok := raw.([]byte)
+		if !ok || len(data) == 0 {
+			settle(func(*moejs.Runtime) (moejs.Value, error) {
+				return moejs.Undefined(), errors.New("viewport.setImage requires non-empty bytes")
+			})
+			return p, nil
+		}
+		copied := append([]byte(nil), data...)
+		go func() {
+			img, _, err := image.Decode(bytes.NewReader(copied))
+			if err != nil {
+				settle(func(*moejs.Runtime) (moejs.Value, error) {
+					return moejs.Undefined(), err
+				})
+				return
+			}
+			rgba := imageToRGBA(img)
+			if rgba == nil {
+				settle(func(*moejs.Runtime) (moejs.Value, error) {
+					return moejs.Undefined(), errors.New("decoded image is empty")
+				})
+				return
+			}
+			w := rgba.Bounds().Dx()
+			h := rgba.Bounds().Dy()
+			b.postUI(func() {
+				b.frameHost.SetRGBA(rgba)
+			})
+			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+				return rt.FromGo(map[string]any{
+					"width":  w,
+					"height": h,
+				})
+			})
+		}()
+		return p, nil
+	})
+
+	viewportSetRGBA := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		w := int(max(1, argInt64(rt, args, 0)))
+		h := int(max(1, argInt64(rt, args, 1)))
+		raw, err := rt.ToGo(moejs.Arg(args, 2))
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		pix, ok := raw.([]byte)
+		if !ok || len(pix) < w*h*4 {
+			return moejs.Undefined(), errors.New("viewport.setRGBA requires RGBA bytes matching width*height*4")
+		}
+		rgba := &image.RGBA{
+			Pix:    append([]byte(nil), pix[:w*h*4]...),
+			Stride: w * 4,
+			Rect:   image.Rect(0, 0, w, h),
+		}
+		b.postUI(func() {
+			b.frameHost.SetRGBA(rgba)
+		})
+		return moejs.Undefined(), nil
+	})
+
+	viewportSetCurrentAsset := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		p, settle := loop.NewPromise()
+		item := b.item
+		go func() {
+			rgba, w, h, err := decodeAssetToRGBA(item)
+			if err != nil {
+				settle(func(*moejs.Runtime) (moejs.Value, error) {
+					return moejs.Undefined(), err
+				})
+				return
+			}
+			b.postUI(func() {
+				b.frameHost.SetRGBA(rgba)
+			})
+			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+				return rt.FromGo(map[string]any{
+					"width":  w,
+					"height": h,
+				})
+			})
+		}()
+		return p, nil
+	})
+
+	viewportClear := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		b.postUI(func() {
+			b.frameHost.Clear()
+		})
+		return moejs.Undefined(), nil
+	})
+
+	viewportSetNaturalSize := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		w := float64(argInt64(rt, args, 0))
+		h := float64(argInt64(rt, args, 1))
+		if b.ctrl != nil && w > 0 && h > 0 {
+			b.postUI(func() {
+				b.ctrl.SetNaturalSize(w, h)
+			})
+		}
+		return moejs.Undefined(), nil
+	})
+
+	viewportReset := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		b.ResetViewport()
+		return moejs.Undefined(), nil
+	})
+
+	viewportZoomTo := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if b.ctrl == nil || len(args) == 0 {
+			return moejs.Undefined(), nil
+		}
+		raw, err := rt.ToGo(args[0])
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		z := numVal(raw)
+		if z > 0 {
+			b.postUI(func() {
+				b.ctrl.SetZoom(z)
+			})
+		}
+		return moejs.Undefined(), nil
+	})
+
+	viewportState := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		var st preview.ViewportState
+		if b.ctrl != nil {
+			st = b.ctrl.StateUntracked()
+		}
+		return rt.FromGo(map[string]any{
+			"stageWidth":    st.StageWidth,
+			"stageHeight":   st.StageHeight,
+			"naturalWidth":  st.NaturalWidth,
+			"naturalHeight": st.NaturalHeight,
+			"zoom":          st.Zoom,
+			"offsetX":       st.OffsetX,
+			"offsetY":       st.OffsetY,
+			"rotation":      st.Rotation,
+		})
+	})
+
+	openLayeredDocument := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		p, settle := loop.NewPromise()
+		item := b.item
+		go func() {
+			doc, err := core.ReadPSDDocument(item.FilePath)
+			if err != nil {
+				settle(func(*moejs.Runtime) (moejs.Value, error) {
+					return moejs.Undefined(), err
+				})
+				return
+			}
+			handle := b.allocHandle()
+			b.mu.Lock()
+			if !b.closed {
+				b.docs[handle] = doc
+			}
+			b.mu.Unlock()
+
+			initial := doc.Composite
+			if initial == nil {
+				initial = doc.CompositeLayers(nil)
+			}
+			if initial != nil {
+				b.postUI(func() {
+					b.frameHost.SetRGBA(initial)
+				})
+			}
+
+			layers := make([]any, 0, len(doc.Layers))
+			for _, l := range doc.Layers {
+				layers = append(layers, map[string]any{
+					"index":     l.Index,
+					"name":      l.Name,
+					"visible":   l.Visible,
+					"opacity":   l.Opacity,
+					"blendMode": l.BlendMode,
+					"x":         l.Left,
+					"y":         l.Top,
+					"width":     l.Width,
+					"height":    l.Height,
+					"hasPixels": l.Pixels != nil,
+				})
+			}
+			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+				return rt.FromGo(map[string]any{
+					"handle":         int64(handle),
+					"width":          doc.Info.Width,
+					"height":         doc.Info.Height,
+					"depth":          doc.Info.Depth,
+					"colorMode":      doc.Info.ColorMode,
+					"hasPixelLayers": doc.HasPixelLayers(),
+					"layers":         layers,
+				})
+			})
+		}()
+		return p, nil
+	})
+
+	compositeDocument := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		p, settle := loop.NewPromise()
+		handle := uint32(argInt64(rt, args, 0))
+		var overrides []core.PSDLayerOverride
+		if len(args) > 1 && !args[1].IsUndefined() && !args[1].IsNull() {
+			if raw, err := rt.ToGo(args[1]); err == nil {
+				if list, ok := raw.([]any); ok {
+					for _, item := range list {
+						m, ok := item.(map[string]any)
+						if !ok {
+							continue
+						}
+						ov := core.PSDLayerOverride{
+							Index: int(numVal(m["index"])),
+						}
+						if v, ok := m["visible"].(bool); ok {
+							vb := v
+							ov.Visible = &vb
+						}
+						if _, hasOp := m["opacity"]; hasOp {
+							op := int(numVal(m["opacity"]))
+							ov.Opacity = &op
+						}
+						overrides = append(overrides, ov)
+					}
+				}
+			}
+		}
+		go func() {
+			b.mu.Lock()
+			doc := b.docs[handle]
+			b.mu.Unlock()
+			if doc == nil {
+				settle(func(*moejs.Runtime) (moejs.Value, error) {
+					return moejs.Undefined(), errors.New("layered document handle not found")
+				})
+				return
+			}
+			rgba := doc.CompositeLayers(overrides)
+			if rgba != nil {
+				b.postUI(func() {
+					b.frameHost.SetRGBA(rgba)
+				})
+			}
+			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+				return rt.FromGo(true)
+			})
+		}()
+		return p, nil
+	})
+
+	scene3DLoadCurrentAsset := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		p, settle := loop.NewPromise()
+		item := b.item
+		go func() {
+			scene, err := core.ReadGLTFScene(item.FilePath)
+			if err != nil {
+				settle(func(*moejs.Runtime) (moejs.Value, error) {
+					return moejs.Undefined(), err
+				})
+				return
+			}
+			b.scene3d.SetScene(scene)
+			b.postUI(func() {
+				b.frameHost.Clear()
+				b.scene3DActive.Set(true)
+			})
+			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+				return rt.FromGo(map[string]any{
+					"meshCount":     scene.MeshCount,
+					"vertexCount":   scene.VertexCount,
+					"triangleCount": scene.TriangleCount,
+					"materialCount": scene.MaterialCount,
+				})
+			})
+		}()
+		return p, nil
+	})
+
+	scene3DSetOptions := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if len(args) == 0 || !args[0].IsObject() {
+			return moejs.Undefined(), nil
+		}
+		raw, err := rt.ToGo(args[0])
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return moejs.Undefined(), nil
+		}
+		var grid, wire, auto *bool
+		if v, ok := m["grid"].(bool); ok {
+			vb := v
+			grid = &vb
+		}
+		if v, ok := m["wireframe"].(bool); ok {
+			vb := v
+			wire = &vb
+		}
+		if v, ok := m["autoRotate"].(bool); ok {
+			vb := v
+			auto = &vb
+		}
+		b.scene3d.SetOptions(grid, wire, auto)
+		return moejs.Undefined(), nil
+	})
+
+	scene3DResetCamera := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		b.scene3d.ResetCamera()
+		return moejs.Undefined(), nil
+	})
+
 	return map[string]any{
 		"gpu": map[string]any{
 			"createShader":    createShader,
@@ -783,9 +1126,27 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 			"requestRender":   requestRender,
 		},
 		"codec": map[string]any{
-			"decodeImage":        decodeImage,
-			"decodeCurrentAsset": decodeCurrentAsset,
+			"decodeImage":         decodeImage,
+			"decodeCurrentAsset":  decodeCurrentAsset,
+			"openLayeredDocument": openLayeredDocument,
+			"compositeDocument":   compositeDocument,
 		},
+		"scene3d": map[string]any{
+			"loadCurrentAsset": scene3DLoadCurrentAsset,
+			"setOptions":       scene3DSetOptions,
+			"resetCamera":      scene3DResetCamera,
+		},
+		"viewport": map[string]any{
+			"setImage":        viewportSetImage,
+			"setRGBA":         viewportSetRGBA,
+			"setCurrentAsset": viewportSetCurrentAsset,
+			"clear":           viewportClear,
+			"setNaturalSize":  viewportSetNaturalSize,
+			"reset":           viewportReset,
+			"zoomTo":          viewportZoomTo,
+			"state":           viewportState,
+		},
+		"ui": b.uiHost.installBinding(rt),
 	}, nil
 }
 
@@ -808,122 +1169,12 @@ func (b *pluginGPUBridge) queueTextureFromRGBA(rgba *image.RGBA, mipmaps bool) u
 }
 
 func (b *pluginGPUBridge) ResetViewport() {
-	b.mu.Lock()
-	b.zoom = 1.0
-	b.panX = 0
-	b.panY = 0
-	b.dirty = true
-	b.mu.Unlock()
-}
-
-func (b *pluginGPUBridge) HandleWheel(ev nsgocore.WheelEvent) {
-	if !b.supportsZoom {
-		if s := b.getSession(); s != nil {
-			s.DispatchEvent(map[string]any{
-				"type":   "wheel",
-				"x":      float64(ev.Position.X),
-				"y":      float64(ev.Position.Y),
-				"deltaX": float64(ev.Delta.X),
-				"deltaY": float64(ev.Delta.Y),
-			})
-		}
-		return
-	}
-	b.mu.Lock()
-	if ev.Modifiers.Control || ev.Modifiers.Platform || !ev.Touchpad {
-		factor := math.Exp(-float64(ev.Delta.Y) * 0.0025)
-		b.zoom = math.Max(0.1, math.Min(32.0, b.zoom*factor))
-	} else {
-		b.panX -= float64(ev.Delta.X)
-		b.panY -= float64(ev.Delta.Y)
-	}
-	zoom := b.zoom
-	b.dirty = true
-	b.mu.Unlock()
-	if s := b.getSession(); s != nil {
-		s.DispatchEvent(map[string]any{
-			"type":   "wheel",
-			"x":      float64(ev.Position.X),
-			"y":      float64(ev.Position.Y),
-			"deltaX": float64(ev.Delta.X),
-			"deltaY": float64(ev.Delta.Y),
-			"zoom":   zoom,
+	if b.ctrl != nil {
+		b.postUI(func() {
+			b.ctrl.Reset()
 		})
 	}
-}
-
-func (b *pluginGPUBridge) HandlePinch(ev nsgocore.GestureEvent) {
-	if !b.supportsZoom {
-		return
-	}
-	b.mu.Lock()
-	if ev.Phase == nsgocore.GestureBegan {
-		b.pinchBase = b.zoom
-	} else if b.pinchBase > 0 && ev.Value > 0 {
-		b.zoom = math.Max(0.1, math.Min(32.0, b.pinchBase*float64(ev.Value)))
-		b.dirty = true
-	}
-	b.mu.Unlock()
-}
-
-func (b *pluginGPUBridge) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
-	if ev.Clicks >= 2 && b.supportsZoom {
-		b.ResetViewport()
-		if s := b.getSession(); s != nil {
-			s.DispatchEvent(map[string]any{
-				"type": "doubleClick",
-				"x":    float64(ev.Position.X),
-				"y":    float64(ev.Position.Y),
-			})
-		}
-		return
-	}
-	b.mu.Lock()
-	b.dragging = true
-	b.lastMouseX = float64(ev.Position.X)
-	b.lastMouseY = float64(ev.Position.Y)
-	b.mu.Unlock()
-	if s := b.getSession(); s != nil {
-		s.DispatchEvent(map[string]any{
-			"type": "pointerDown",
-			"x":    float64(ev.Position.X),
-			"y":    float64(ev.Position.Y),
-		})
-	}
-}
-
-func (b *pluginGPUBridge) HandleMouseMove(ev nsgocore.MouseEvent) {
-	b.mu.Lock()
-	if b.dragging && b.supportsZoom {
-		dx := float64(ev.Position.X) - b.lastMouseX
-		dy := float64(ev.Position.Y) - b.lastMouseY
-		b.lastMouseX = float64(ev.Position.X)
-		b.lastMouseY = float64(ev.Position.Y)
-		b.panX += dx
-		b.panY += dy
-		b.dirty = true
-	}
-	b.mu.Unlock()
-	if s := b.getSession(); s != nil {
-		s.DispatchEvent(map[string]any{
-			"type": "pointerMove",
-			"x":    float64(ev.Position.X),
-			"y":    float64(ev.Position.Y),
-		})
-	}
-}
-
-func (b *pluginGPUBridge) HandleMouseUp(ev nsgocore.MouseButtonEvent) {
-	b.mu.Lock()
-	b.dragging = false
-	b.mu.Unlock()
-	if s := b.getSession(); s != nil {
-		s.DispatchEvent(map[string]any{
-			"type": "pointerUp",
-			"x":    float64(ev.Position.X),
-			"y":    float64(ev.Position.Y),
-		})
-	}
+	b.markDirty()
 }
 
 func (b *pluginGPUBridge) OnReady(dev *gpu.Device) {
@@ -1086,9 +1337,6 @@ func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
 	b.mu.Lock()
 	stage := b.stage
 	cmds := b.commands
-	zoom := b.zoom
-	panX := b.panX
-	panY := b.panY
 	ring := b.uniformRing
 	checkerPipe := b.checkerPipe
 	layerPipeAlpha := b.layerPipeAlpha
@@ -1132,15 +1380,36 @@ func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
 	if docH <= 0 {
 		docH = float64(vh)
 	}
-	fitScale := math.Min(float64(vw)*0.94/docW, float64(vh)*0.94/docH)
-	if fitScale <= 0 {
-		fitScale = 1.0
+	var originX, originY, drawW, drawH, scaleX, scaleY float64
+	if b.ctrl != nil {
+		st := b.ctrl.StateUntracked()
+		rect := st.ImageRect()
+		dpiX := 1.0
+		dpiY := 1.0
+		if st.StageWidth > 0 {
+			dpiX = float64(surfW) / st.StageWidth
+		}
+		if st.StageHeight > 0 {
+			dpiY = float64(surfH) / st.StageHeight
+		}
+		originX = float64(rect.Origin.X) * dpiX
+		originY = float64(rect.Origin.Y) * dpiY
+		drawW = float64(rect.Size.Width) * dpiX
+		drawH = float64(rect.Size.Height) * dpiY
+		scaleX = drawW / docW
+		scaleY = drawH / docH
+	} else {
+		fitScale := math.Min(float64(vw)*0.94/docW, float64(vh)*0.94/docH)
+		if fitScale <= 0 {
+			fitScale = 1.0
+		}
+		scaleX = fitScale
+		scaleY = fitScale
+		drawW = docW * fitScale
+		drawH = docH * fitScale
+		originX = (float64(vw) - drawW) * 0.5
+		originY = (float64(vh) - drawH) * 0.5
 	}
-	scale := fitScale * zoom
-	drawW := docW * scale
-	drawH := docH * scale
-	originX := (float64(vw)-drawW)*0.5 + panX
-	originY := (float64(vh)-drawH)*0.5 + panY
 
 	if stage.Checkerboard {
 		var buf [64]byte
@@ -1165,10 +1434,10 @@ func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
 		if texBG == nil {
 			continue
 		}
-		lx := originX + layer.X*scale
-		ly := originY + layer.Y*scale
-		lw := layer.Width * scale
-		lh := layer.Height * scale
+		lx := originX + layer.X*scaleX
+		ly := originY + layer.Y*scaleY
+		lw := layer.Width * scaleX
+		lh := layer.Height * scaleY
 		var buf [48]byte
 		putFloat32s(buf[:],
 			vw, vh, 0, 0,
@@ -1431,10 +1700,43 @@ func (b *pluginGPUBridge) executeCommandBatch(frame *gpu.Frame, cmds []pluginGPU
 	pass.End()
 }
 
-func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin, item core.Item, thumbPath string) nsgocore.Node {
+func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *preview.Controller, pl *plugin.Plugin, item core.Item, thumbPath string) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	statusText := nsgocore.NewSignal(cx, "")
-	bridge := newPluginGPUBridge(cx, item, pl.Manifest.SupportsZoom)
+	var postUI func(func())
+	if host != nil {
+		postUI = host.Post
+	}
+	bridge := newPluginGPUBridge(cx, ctrl, postUI, item)
+
+	if ws != nil {
+		ws.SetPreviewPluginUI(&previewPluginInspectorSlot{
+			FallbackTitle: pl.Manifest.Name,
+			Host:          bridge.uiHost,
+		})
+		cx.Cleanup(func() {
+			ws.ClearPreviewPluginUI(bridge.uiHost)
+		})
+	}
+
+	if ctrl != nil {
+		unsub := ctrl.Subscribe(func(st preview.ViewportState) {
+			bridge.markDirty()
+			if s := bridge.getSession(); s != nil {
+				s.DispatchEvent(map[string]any{
+					"type":   "viewport",
+					"width":  st.StageWidth,
+					"height": st.StageHeight,
+					"zoom":   st.Zoom,
+				})
+			}
+		})
+		unsubInput := ctrl.SetInputHandler(bridge.buildInputHandler())
+		cx.Cleanup(func() {
+			unsubInput()
+			unsub()
+		})
+	}
 
 	sess, err := host.pluginHost.StartNativeSession(plugin.NativeSessionOptions{
 		Plugin:    pl,
@@ -1443,11 +1745,16 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin
 		ThumbPath: thumbPath,
 		Bindings:  bridge.installBindings,
 		OnStatus: func(text string) {
-			statusText.Set(text)
+			bridge.postUI(func() {
+				statusText.Set(text)
+			})
 		},
 		OnError: func(err error) {
 			if err != nil {
-				statusText.Set(err.Error())
+				msg := err.Error()
+				bridge.postUI(func() {
+					statusText.Set(msg)
+				})
 			}
 		},
 		OnClose: func() {
@@ -1463,22 +1770,52 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin
 		})
 	}
 
-	gpuSurface := gpu.View(cx, gpu.ViewProps{
-		TestID:          "preview-plugin-gpu",
-		RetainResources: true,
-		FramesInFlight:  2,
-		Style: nsgocore.Style{
-			Position:      nsgocore.Absolute,
-			Left:          nsgocore.Pt(0),
-			Top:           nsgocore.Pt(0),
-			Right:         nsgocore.Pt(0),
-			Bottom:        nsgocore.Pt(0),
-			PointerEvents: nsgocore.PointerEventsNone,
-		},
-		OnReady:      bridge.OnReady,
-		OnResize:     bridge.OnResize,
-		OnDeviceLost: bridge.OnDeviceLost,
-		OnFrame:      bridge.OnFrame,
+	contentLayer := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		if bridge.scene3DActive.Get() {
+			return gpu.View(cx, gpu.ViewProps{
+				TestID:          "preview-plugin-gpu-3d",
+				DepthFormat:     gpu.FormatDepth24Plus,
+				SampleCount:     4,
+				RetainResources: true,
+				FramesInFlight:  2,
+				Style: nsgocore.Style{
+					Position:      nsgocore.Absolute,
+					Left:          nsgocore.Pt(0),
+					Top:           nsgocore.Pt(0),
+					Right:         nsgocore.Pt(0),
+					Bottom:        nsgocore.Pt(0),
+					PointerEvents: nsgocore.PointerEventsNone,
+				},
+				OnReady:      bridge.scene3d.OnReady,
+				OnResize:     bridge.scene3d.OnResize,
+				OnDeviceLost: bridge.scene3d.OnDeviceLost,
+				OnFrame:      bridge.scene3d.OnFrame,
+			})
+		}
+		if bridge.frameHost.HasFrame() {
+			return bridge.frameHost.Render(func(err error) {
+				if err != nil {
+					statusText.Set(err.Error())
+				}
+			})
+		}
+		return gpu.View(cx, gpu.ViewProps{
+			TestID:          "preview-plugin-gpu",
+			RetainResources: true,
+			FramesInFlight:  2,
+			Style: nsgocore.Style{
+				Position:      nsgocore.Absolute,
+				Left:          nsgocore.Pt(0),
+				Top:           nsgocore.Pt(0),
+				Right:         nsgocore.Pt(0),
+				Bottom:        nsgocore.Pt(0),
+				PointerEvents: nsgocore.PointerEventsNone,
+			},
+			OnReady:      bridge.OnReady,
+			OnResize:     bridge.OnResize,
+			OnDeviceLost: bridge.OnDeviceLost,
+			OnFrame:      bridge.OnFrame,
+		})
 	})
 
 	statusOverlay := nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
@@ -1489,14 +1826,14 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin
 		return nsgocore.View{
 			TestID: "preview-plugin-gpu-status",
 			Style: nsgocore.Style{
-				Position:      nsgocore.Absolute,
-				Left:          nsgocore.Pt(0),
-				Top:           nsgocore.Pt(0),
-				Right:         nsgocore.Pt(0),
-				Bottom:        nsgocore.Pt(0),
+				Position:       nsgocore.Absolute,
+				Left:           nsgocore.Pt(0),
+				Top:            nsgocore.Pt(0),
+				Right:          nsgocore.Pt(0),
+				Bottom:         nsgocore.Pt(0),
 				AlignItems:     nsgocore.AlignCenter,
 				JustifyContent: nsgocore.JustifyCenter,
-				PointerEvents: nsgocore.PointerEventsNone,
+				PointerEvents:  nsgocore.PointerEventsNone,
 			},
 			Children: []nsgocore.Node{
 				ui.Text(msg, 12, ui.Medium, colors.Muted),
@@ -1505,20 +1842,16 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin
 	})
 
 	return nsgocore.View{
-		TestID: "preview-plugin-native",
+		TestID:        "preview-plugin-native",
+		PointerEvents: nsgocore.PointerEventsNone,
 		Style: nsgocore.Style{
 			Position: nsgocore.Relative,
 			FlexGrow: 1,
 			Width:    nsgocore.Pct(100),
 			Height:   nsgocore.Pct(100),
 		},
-		OnWheel:     bridge.HandleWheel,
-		OnPinch:     bridge.HandlePinch,
-		OnMouseDown: bridge.HandleMouseDown,
-		OnMouseMove: bridge.HandleMouseMove,
-		OnMouseUp:   bridge.HandleMouseUp,
 		Children: []nsgocore.Node{
-			gpuSurface,
+			contentLayer,
 			statusOverlay,
 		},
 	}

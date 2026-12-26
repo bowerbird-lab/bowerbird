@@ -72,6 +72,15 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 
 		var left nsgocore.Node
 		if single {
+			tabs := []nsgocore.Node{
+				segTab("inspector-tab-details", "details", tr.T("inspector.tabDetails")),
+				segTab("inspector-tab-pages", "pages", tr.T("inspector.tabPages")),
+			}
+			if ws.IsPreviewOpen() {
+				if slot := ws.PreviewPluginUI(); slot != nil && slot.Host != nil && slot.Host.HasContent() {
+					tabs = append(tabs, segTab("inspector-tab-plugin", "plugin", slot.TabTitle()))
+				}
+			}
 			left = nsgocore.View{
 				TestID: "inspector-tabs",
 				Style: nsgocore.Style{
@@ -83,10 +92,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 					Background:   p.surf2,
 					Gap:          2,
 				},
-				Children: []nsgocore.Node{
-					segTab("inspector-tab-details", "details", tr.T("inspector.tabDetails")),
-					segTab("inspector-tab-pages", "pages", tr.T("inspector.tabPages")),
-				},
+				Children: tabs,
 			}
 		} else if len(sel) > 1 {
 			left = nsgocore.Text{
@@ -202,6 +208,11 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 				item := ws.activeItem.Get()
 				if item == nil {
 					return renderInspectorEmpty(cx, host, ws, tr)
+				}
+				if ws.InspectorTab() == "plugin" && ws.IsPreviewOpen() {
+					if slot := ws.PreviewPluginUI(); slot != nil && slot.Host != nil && slot.Host.HasContent() {
+						return slot.Host.RenderEmbedded(cx)
+					}
 				}
 				if ws.InspectorTab() == "pages" {
 					return renderInspectorPagesTab(cx, host, ws, tr, item)

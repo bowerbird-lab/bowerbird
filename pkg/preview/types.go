@@ -235,6 +235,17 @@ func (s ViewportState) ContentToStage(cx, cy float64) (sx, sy float64) {
 	return sx, sy
 }
 
+type InputHandler struct {
+	OnMouseDown  func(nsgocore.MouseButtonEvent) bool
+	OnMouseMove  func(nsgocore.MouseEvent) bool
+	OnMouseUp    func(nsgocore.MouseButtonEvent) bool
+	OnMouseLeave func(nsgocore.MouseEvent) bool
+	OnWheel      func(nsgocore.WheelEvent) bool
+	OnPinch      func(nsgocore.GestureEvent) bool
+	OnPan        func(nsgocore.PanEvent) bool
+	OnRotation   func(nsgocore.GestureEvent) bool
+}
+
 type PixelDecoder func(path string) (rgba *image.RGBA, natW, natH int, err error)
 
 type Spec struct {

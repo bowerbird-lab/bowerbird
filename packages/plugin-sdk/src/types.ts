@@ -456,9 +456,67 @@ export interface NativeDecodedTexture {
   texture: GpuHandle;
 }
 
+export interface NativeLayeredDocumentLayer {
+  index: number;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hasPixels: boolean;
+}
+
+export interface NativeLayeredDocument {
+  handle: GpuHandle;
+  width: number;
+  height: number;
+  depth: number;
+  colorMode: string;
+  hasPixelLayers: boolean;
+  layers: NativeLayeredDocumentLayer[];
+}
+
+export interface NativeLayerOverride {
+  index: number;
+  visible?: boolean;
+  opacity?: number;
+}
+
 export interface NativeCodecAPI {
   decodeImage(bytes: ArrayBuffer | ArrayBufferView): Promise<NativeDecodedTexture>;
   decodeCurrentAsset(): Promise<NativeDecodedTexture>;
+  openLayeredDocument(): Promise<NativeLayeredDocument>;
+  compositeDocument(handle: GpuHandle, overrides?: NativeLayerOverride[]): Promise<boolean>;
+}
+
+export interface NativeUINode {
+  type: "panel" | "column" | "row" | "scroll" | "spacer" | "divider" | "text" | "badge" | "button" | "toggle";
+  title?: string;
+  text?: string;
+  subtext?: string;
+  actionId?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  active?: boolean;
+  align?: "start" | "between";
+  position?: "left" | "right";
+  width?: number;
+  maxHeight?: number;
+  gap?: number;
+  padding?: number;
+  fontSize?: number;
+  weight?: "regular" | "medium" | "semibold" | "bold";
+  tone?: "default" | "muted" | "faint" | "accent";
+  variant?: "ghost" | "secondary" | "primary";
+  children?: NativeUINode[];
+}
+
+export interface NativeUIAPI {
+  render(node: NativeUINode | null): void;
+  clear(): void;
 }
 
 export interface NativeAssetsAPI {
@@ -467,22 +525,99 @@ export interface NativeAssetsAPI {
   readThumbBytes(): Promise<ArrayBuffer | null>;
 }
 
+export interface NativeViewportDimensions {
+  width: number;
+  height: number;
+}
+
+export interface NativeViewportState {
+  stageWidth: number;
+  stageHeight: number;
+  naturalWidth: number;
+  naturalHeight: number;
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+  rotation: number;
+}
+
+export interface NativeViewportAPI {
+  setImage(bytes: ArrayBuffer | ArrayBufferView): Promise<NativeViewportDimensions>;
+  setRGBA(width: number, height: number, rgba: ArrayBuffer | ArrayBufferView): void;
+  setCurrentAsset(): Promise<NativeViewportDimensions>;
+  clear(): void;
+  setNaturalSize(width: number, height: number): void;
+  reset(): void;
+  zoomTo(zoom: number): void;
+  state(): NativeViewportState;
+}
+
 export interface NativeViewportEvent {
-  type: "resize" | "pointerDown" | "pointerMove" | "pointerUp" | "wheel" | "doubleClick" | "action";
+  type:
+    | "resize"
+    | "viewport"
+    | "pointerDown"
+    | "pointerMove"
+    | "pointerUp"
+    | "pointerLeave"
+    | "wheel"
+    | "pinch"
+    | "pan"
+    | "rotation"
+    | "doubleClick"
+    | "action";
   width?: number;
   height?: number;
   x?: number;
   y?: number;
   deltaX?: number;
   deltaY?: number;
+  tx?: number;
+  ty?: number;
+  vx?: number;
+  vy?: number;
   zoom?: number;
+  scale?: number;
+  angle?: number;
+  velocity?: number;
+  button?: "left" | "right" | "middle" | "none";
+  clicks?: number;
+  touchpad?: boolean;
+  phase?: "began" | "changed" | "ended" | "cancelled" | "none";
+  shift?: boolean;
+  ctrl?: boolean;
+  alt?: boolean;
+  meta?: boolean;
   actionId?: string;
+  value?: unknown;
+}
+
+export interface NativeScene3DInfo {
+  meshCount: number;
+  vertexCount: number;
+  triangleCount: number;
+  materialCount: number;
+}
+
+export interface NativeScene3DOptions {
+  grid?: boolean;
+  wireframe?: boolean;
+  autoRotate?: boolean;
+}
+
+export interface NativeScene3DAPI {
+  loadCurrentAsset(): Promise<NativeScene3DInfo>;
+  setOptions(options: NativeScene3DOptions): void;
+  resetCamera(): void;
 }
 
 export interface NativePluginContext {
   item: PluginItem;
   gpu: NativeGpuAPI;
   codec: NativeCodecAPI;
+  scene3d: NativeScene3DAPI;
+  viewport: NativeViewportAPI;
+  ui: NativeUIAPI;
   assets: NativeAssetsAPI;
   settings: HostSettings;
   log(level: PluginLogLevel, message: string, detail?: string): void;

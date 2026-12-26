@@ -25,8 +25,9 @@ type Controller struct {
 	panBaseOffset nsgocore.Point
 	lastItemKey   string
 
-	nextSubID uint64
-	subs      map[uint64]func(ViewportState)
+	nextSubID    uint64
+	subs         map[uint64]func(ViewportState)
+	inputHandler *InputHandler
 }
 
 func NewController(cx *nsgocore.Scope, opts Options) *Controller {
@@ -99,6 +100,32 @@ func (c *Controller) Subscribe(fn func(ViewportState)) func() {
 		delete(c.subs, id)
 		c.mu.Unlock()
 	}
+}
+
+func (c *Controller) SetInputHandler(h *InputHandler) func() {
+	if c == nil {
+		return func() {}
+	}
+	c.mu.Lock()
+	c.inputHandler = h
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		if c.inputHandler == h {
+			c.inputHandler = nil
+		}
+		c.mu.Unlock()
+	}
+}
+
+func (c *Controller) currentInputHandler() *InputHandler {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	h := c.inputHandler
+	c.mu.RUnlock()
+	return h
 }
 
 func (c *Controller) SetOptions(opts Options) {
@@ -391,6 +418,9 @@ func (c *Controller) HandleMouseLeave(ev nsgocore.MouseEvent) {
 	if c == nil {
 		return
 	}
+	if h := c.currentInputHandler(); h != nil && h.OnMouseLeave != nil && h.OnMouseLeave(ev) {
+		return
+	}
 	c.mu.Lock()
 	c.state.PointerInside = false
 	c.state.PointerX = float64(ev.Position.X)
@@ -412,6 +442,9 @@ func (c *Controller) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 	}
 	if c.optsCopy().AutoFocus && c.ref != nil {
 		c.ref.Focus()
+	}
+	if h := c.currentInputHandler(); h != nil && h.OnMouseDown != nil && h.OnMouseDown(ev) {
+		return
 	}
 	c.mu.Lock()
 	c.state.PointerInside = true
@@ -468,6 +501,9 @@ func (c *Controller) HandleMouseMove(ev nsgocore.MouseEvent) {
 	if c == nil {
 		return
 	}
+	if h := c.currentInputHandler(); h != nil && h.OnMouseMove != nil && h.OnMouseMove(ev) {
+		return
+	}
 	c.mu.Lock()
 	c.state.PointerInside = true
 	c.state.PointerX = float64(ev.Position.X)
@@ -495,6 +531,9 @@ func (c *Controller) HandleMouseUp(ev nsgocore.MouseButtonEvent) {
 	if c == nil {
 		return
 	}
+	if h := c.currentInputHandler(); h != nil && h.OnMouseUp != nil && h.OnMouseUp(ev) {
+		return
+	}
 	c.mu.Lock()
 	c.state.PointerX = float64(ev.Position.X)
 	c.state.PointerY = float64(ev.Position.Y)
@@ -512,6 +551,9 @@ func (c *Controller) HandleMouseUp(ev nsgocore.MouseButtonEvent) {
 
 func (c *Controller) HandleWheel(ev nsgocore.WheelEvent) {
 	if c == nil {
+		return
+	}
+	if h := c.currentInputHandler(); h != nil && h.OnWheel != nil && h.OnWheel(ev) {
 		return
 	}
 	c.mu.Lock()
@@ -561,6 +603,9 @@ func (c *Controller) HandleWheel(ev nsgocore.WheelEvent) {
 
 func (c *Controller) HandlePinch(ev nsgocore.GestureEvent) {
 	if c == nil {
+		return
+	}
+	if h := c.currentInputHandler(); h != nil && h.OnPinch != nil && h.OnPinch(ev) {
 		return
 	}
 	c.mu.Lock()
@@ -616,6 +661,9 @@ func (c *Controller) HandlePan(ev nsgocore.PanEvent) {
 	if c == nil {
 		return
 	}
+	if h := c.currentInputHandler(); h != nil && h.OnPan != nil && h.OnPan(ev) {
+		return
+	}
 	c.mu.Lock()
 	c.state.PointerX = float64(ev.Position.X)
 	c.state.PointerY = float64(ev.Position.Y)
@@ -666,6 +714,9 @@ func (c *Controller) HandlePan(ev nsgocore.PanEvent) {
 
 func (c *Controller) HandleRotation(ev nsgocore.GestureEvent) {
 	if c == nil {
+		return
+	}
+	if h := c.currentInputHandler(); h != nil && h.OnRotation != nil && h.OnRotation(ev) {
 		return
 	}
 	c.mu.Lock()

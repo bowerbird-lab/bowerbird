@@ -167,7 +167,7 @@ func renderPreviewStage(
 	spec := preview.Spec{
 		TestID:     "preview-stage",
 		Controller: ctrl,
-		Item:       buildPreviewItem(host, ws, item, kind),
+		Item:       buildPreviewItem(host, ws, ctrl, item, kind),
 		Labels: preview.Labels{
 			AudioHint:       tr.T("preview.audioHint"),
 			Play:            tr.T("preview.video.play"),
@@ -205,7 +205,7 @@ func renderPreviewStage(
 	return preview.Render(cx, spec)
 }
 
-func buildPreviewItem(host *Host, ws *Workspace, item core.Item, kind string) preview.Item {
+func buildPreviewItem(host *Host, ws *Workspace, ctrl *preview.Controller, item core.Item, kind string) preview.Item {
 	ext := itemExtension(item)
 	path := item.FilePath
 	if path == "" {
@@ -241,8 +241,9 @@ func buildPreviewItem(host *Host, ws *Workspace, item core.Item, kind string) pr
 	if pl := host.MatchPreviewNative(item); pl != nil {
 		matched := pl
 		out.Kind = preview.KindCustom
+		out.AllowZoom = matched.Manifest.SupportsZoom
 		out.CustomRender = func(cx *nsgocore.Scope, _ func() preview.ViewportState) nsgocore.Node {
-			return renderNativePluginPreview(cx, host, matched, item, thumbPath)
+			return renderNativePluginPreview(cx, host, ws, ctrl, matched, item, thumbPath)
 		}
 		return out
 	}
@@ -370,8 +371,8 @@ func isDocumentPreviewExt(ext string) bool {
 }
 
 func previewSupportsZoom(host *Host, item core.Item, kind string) bool {
-	if host.MatchPreviewNative(item) != nil {
-		return false
+	if pl := host.MatchPreviewNative(item); pl != nil {
+		return pl.Manifest.SupportsZoom
 	}
 	if host.MatchPreviewWebView(item) != nil {
 		return false

@@ -48,10 +48,20 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 
 		if single {
 			curItem := *item
-			left = segmentedControl(cx, host, ws, "inspector-tabs", []appui.SegmentedOption{
+			tabOpts := []appui.SegmentedOption{
 				{Value: "details", TestID: "inspector-tab-details", Label: tr.T("inspector.tabDetails")},
 				{Value: "pages", TestID: "inspector-tab-pages", Label: tr.T("inspector.tabPages")},
-			}, ws.InspectorTab, ws.SetInspectorTab)
+			}
+			if ws.IsPreviewOpen() {
+				if slot := ws.PreviewPluginUI(); slot != nil && slot.Host != nil && slot.Host.HasContent() {
+					tabOpts = append(tabOpts, appui.SegmentedOption{
+						Value:  "plugin",
+						TestID: "inspector-tab-plugin",
+						Label:  slot.TabTitle(),
+					})
+				}
+			}
+			left = segmentedControl(cx, host, ws, "inspector-tabs", tabOpts, ws.InspectorTab, ws.SetInspectorTab)
 
 			menuRow := func(testID, label string, icon func() *icons.Icon, danger bool, onPress func()) nsgocore.Node {
 				fg := colors.Text
@@ -254,6 +264,11 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 					item := ws.activeItem.Get()
 					if item == nil {
 						return renderInspectorEmpty(cx, host, ws, tr)
+					}
+					if ws.InspectorTab() == "plugin" && ws.IsPreviewOpen() {
+						if slot := ws.PreviewPluginUI(); slot != nil && slot.Host != nil && slot.Host.HasContent() {
+							return slot.Host.RenderEmbedded(cx)
+						}
 					}
 					if ws.InspectorTab() == "pages" {
 						return renderInspectorPagesTab(cx, host, ws, tr, item)

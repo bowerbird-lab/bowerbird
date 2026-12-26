@@ -108,6 +108,7 @@ type Workspace struct {
 	mobileBatchSheet           *nsgocore.Signal[string]
 	mobilePreviewChromeVisible *nsgocore.Signal[bool]
 	inspectorTab               *nsgocore.Signal[string]
+	previewPluginUI            *nsgocore.Signal[*previewPluginInspectorSlot]
 	rowHeight                  *nsgocore.Signal[float64]
 	rowHeightSaveTimer         *time.Timer
 	zoomAnimate                bool
@@ -331,6 +332,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.mobileInspectorOpen = nsgocore.NewSignal(cx, false)
 	w.mobileFiltersOpen = nsgocore.NewSignal(cx, false)
 	w.inspectorTab = nsgocore.NewSignal(cx, "details")
+	w.previewPluginUI = nsgocore.NewSignalFunc[*previewPluginInspectorSlot](cx, nil, nil)
 	w.rowHeight = nsgocore.NewSignal(cx, p.RowHeight)
 	w.nav = nsgocore.NewSignal(cx, NavAll)
 	w.folderID = nsgocore.NewSignal(cx, "")
@@ -3139,10 +3141,64 @@ func (w *Workspace) SetInspectorTab(tab string) {
 	if w == nil || w.inspectorTab == nil {
 		return
 	}
-	if tab != "pages" {
+	if tab != "pages" && tab != "plugin" {
 		tab = "details"
 	}
 	w.inspectorTab.Set(tab)
+}
+
+type previewPluginInspectorSlot struct {
+	FallbackTitle string
+	Host          *pluginUIHost
+}
+
+func (s *previewPluginInspectorSlot) TabTitle() string {
+	if s == nil {
+		return ""
+	}
+	if s.Host != nil {
+		if t := s.Host.Title(s.FallbackTitle); t != "" {
+			return t
+		}
+	}
+	if s.FallbackTitle != "" {
+		return s.FallbackTitle
+	}
+	return "Plugin"
+}
+
+func (w *Workspace) IsPreviewOpen() bool {
+	if w == nil || w.previewOpen == nil {
+		return false
+	}
+	return w.previewOpen.Get()
+}
+
+func (w *Workspace) PreviewPluginUI() *previewPluginInspectorSlot {
+	if w == nil || w.previewPluginUI == nil {
+		return nil
+	}
+	return w.previewPluginUI.Get()
+}
+
+func (w *Workspace) SetPreviewPluginUI(slot *previewPluginInspectorSlot) {
+	if w == nil || w.previewPluginUI == nil {
+		return
+	}
+	w.previewPluginUI.Set(slot)
+}
+
+func (w *Workspace) ClearPreviewPluginUI(host *pluginUIHost) {
+	if w == nil || w.previewPluginUI == nil {
+		return
+	}
+	cur := w.previewPluginUI.Get()
+	if cur != nil && (host == nil || cur.Host == host) {
+		w.previewPluginUI.Set(nil)
+		if w.InspectorTab() == "plugin" {
+			w.SetInspectorTab("details")
+		}
+	}
 }
 
 func (w *Workspace) OpenInspectorPages(itemID string) {

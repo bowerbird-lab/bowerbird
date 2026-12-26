@@ -1,14 +1,13 @@
 package nsapp
 
 import (
-	"bytes"
 	"image"
 	"image/color"
-	"image/png"
 	"testing"
 	"time"
 
 	"bowerbird/core"
+	"bowerbird/pkg/preview"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
@@ -18,18 +17,39 @@ func TestPluginGPUBridgeSoftwareRender(t *testing.T) {
 	cx := nsgocore.NewRoot(nsgocore.RootOptions{})
 	defer cx.Dispose()
 
+	ctrl := preview.NewController(cx, preview.Options{
+		MinZoom: 0.2,
+		MaxZoom: 8.0,
+	})
+	ctrl.ConfigureForItem(true, 8, 8)
+	ctrl.SetStageSize(64, 64)
+
 	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
 	for y := 0; y < 8; y++ {
 		for x := 0; x < 8; x++ {
 			img.SetRGBA(x, y, color.RGBA{R: 220, G: 80, B: 40, A: 255})
 		}
 	}
-	var pngBuf bytes.Buffer
-	if err := png.Encode(&pngBuf, img); err != nil {
-		t.Fatal(err)
+
+	bridge := newPluginGPUBridge(cx, ctrl, nil, core.Item{ID: "gpu-item", Extension: "png"})
+
+	bridge.frameHost.SetRGBA(img)
+	if !bridge.frameHost.HasFrame() {
+		t.Fatal("expected ImageFrameHost to have frame after SetRGBA")
+	}
+	ctrl.SetZoom(2.0)
+	if got := ctrl.StateUntracked().Zoom; got != 2.0 {
+		t.Fatalf("expected controller zoom 2.0, got %v", got)
+	}
+	bridge.frameHost.SetRGBA(img)
+	if got := ctrl.StateUntracked().Zoom; got != 2.0 {
+		t.Fatalf("expected recomposited SetRGBA to preserve zoom 2.0, got %v", got)
+	}
+	bridge.frameHost.Clear()
+	if bridge.frameHost.HasFrame() {
+		t.Fatal("expected ImageFrameHost to clear frame")
 	}
 
-	bridge := newPluginGPUBridge(cx, core.Item{ID: "gpu-item", Extension: "png"}, true)
 	sw := gpu.NewSoftwareRenderer(64, 64, gpu.FormatUndefined)
 	dev := sw.Device()
 	bridge.OnReady(dev)
@@ -61,23 +81,9 @@ func TestPluginGPUBridgeSoftwareRender(t *testing.T) {
 	dev.EndFrame(frame)
 	sw.WaitIdle()
 
-	bridge.HandleWheel(nsgocore.WheelEvent{
-		Delta:     nsgocore.Point{X: 0, Y: -120},
-		Modifiers: nsgocore.Modifiers{Control: true},
-	})
-	bridge.mu.Lock()
-	zoomed := bridge.zoom
-	bridge.mu.Unlock()
-	if zoomed <= 1.0 {
-		t.Fatalf("expected wheel zoom to increase zoom above 1.0, got %v", zoomed)
-	}
-
 	bridge.ResetViewport()
-	bridge.mu.Lock()
-	resetZoom := bridge.zoom
-	bridge.mu.Unlock()
-	if resetZoom != 1.0 {
-		t.Fatalf("expected ResetViewport to restore zoom 1.0, got %v", resetZoom)
+	if got := ctrl.StateUntracked().Zoom; got != 1.0 {
+		t.Fatalf("expected ResetViewport to delegate to preview.Controller and restore zoom 1.0, got %v", got)
 	}
 
 	bridge.closeResources()

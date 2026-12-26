@@ -185,6 +185,91 @@ func renderFallbackState(cx *nsgocore.Scope, spec Spec, item Item, detail string
 	}
 }
 
+func ViewportImage(
+	ctrl *Controller,
+	sourceFunc func() nsgocore.ImageSource,
+	onError func(error),
+) nsgocore.Node {
+	return renderViewportImage(ctrl, sourceFunc, onError)
+}
+
+type ImageFrameHost struct {
+	ctrl    *Controller
+	srcSig  *nsgocore.Signal[nsgocore.ImageSource]
+	verSig  *nsgocore.Signal[uint64]
+	hasSig  *nsgocore.Signal[bool]
+}
+
+func NewImageFrameHost(cx *nsgocore.Scope, ctrl *Controller) *ImageFrameHost {
+	return &ImageFrameHost{
+		ctrl:   ctrl,
+		srcSig: nsgocore.NewSignalFunc(cx, nsgocore.ImageSource{}, nil),
+		verSig: nsgocore.NewSignal[uint64](cx, 0),
+		hasSig: nsgocore.NewSignal(cx, false),
+	}
+}
+
+func (h *ImageFrameHost) SetRGBA(rgba *image.RGBA) {
+	if h == nil || rgba == nil {
+		return
+	}
+	w := rgba.Bounds().Dx()
+	hPx := rgba.Bounds().Dy()
+	if h.ctrl != nil && w > 0 && hPx > 0 {
+		h.ctrl.SetNaturalSize(float64(w), float64(hPx))
+	}
+	nextVer := h.verSig.Get() + 1
+	h.verSig.Set(nextVer)
+	h.srcSig.Set(nsgocore.ImageSource{
+		Pixels:  rgba,
+		Version: nextVer,
+	})
+	h.hasSig.Set(true)
+}
+
+func (h *ImageFrameHost) SetSource(src nsgocore.ImageSource, natW, natH int) {
+	if h == nil {
+		return
+	}
+	if h.ctrl != nil && natW > 0 && natH > 0 {
+		h.ctrl.SetNaturalSize(float64(natW), float64(natH))
+	}
+	nextVer := h.verSig.Get() + 1
+	h.verSig.Set(nextVer)
+	src.Version = nextVer
+	h.srcSig.Set(src)
+	h.hasSig.Set(true)
+}
+
+func (h *ImageFrameHost) Clear() {
+	if h == nil {
+		return
+	}
+	h.hasSig.Set(false)
+	h.srcSig.Set(nsgocore.ImageSource{})
+}
+
+func (h *ImageFrameHost) HasFrame() bool {
+	if h == nil {
+		return false
+	}
+	return h.hasSig.Get()
+}
+
+func (h *ImageFrameHost) Render(onError func(error)) nsgocore.Node {
+	if h == nil {
+		return nil
+	}
+	return ViewportImage(
+		h.ctrl,
+		func() nsgocore.ImageSource {
+			_ = h.verSig.Get()
+			return h.srcSig.Get()
+		},
+		onError,
+	)
+}
+
 func renderViewportImage(
 	ctrl *Controller,
 	sourceFunc func() nsgocore.ImageSource,
