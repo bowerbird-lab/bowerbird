@@ -20,7 +20,7 @@ import (
 const (
 	mcpActivityLingerDuration = 4 * time.Second
 	mcpHoverCloseDelay        = 180 * time.Millisecond
-	mcpWaveCycleDuration      = 1400 * time.Millisecond
+	mcpWaveCycleDuration      = 1200 * time.Millisecond
 	mcpMatrixGridSize         = 5
 	mcpPopoverMaxRecent       = 5
 )
@@ -128,36 +128,43 @@ func renderMCPActivityIndicator(cx *nsgocore.Scope, host *Host, ws *Workspace) n
 		})
 	})
 
+	resolveMotionMode := func() appui.MotionMode {
+		if host != nil && host.prefs != nil {
+			return appui.MotionMode(host.prefs.Get().MotionMode)
+		}
+		if ws != nil {
+			return ws.MotionMode()
+		}
+		return appui.MotionDefault
+	}
+
 	cx.Effect(func() {
 		isVisible := visible.Get()
-		isActive := host.MCPActivity().ActiveCount > 0
-		reduced := appui.ResolveReducedMotion(cx, ws.MotionMode, nil)
+		reduced := appui.ResolveReducedMotion(cx, resolveMotionMode, nil)
 		stopWave()
-		if !isVisible || !isActive || reduced {
-			if !isActive || reduced {
-				phase.Set(0.45)
-			}
+		if !isVisible || reduced {
+			phase.Set(0.45)
 			return
 		}
-		var runCycle func()
-		runCycle = func() {
-			if disposed {
+		var startAt time.Time
+		var tick func(at time.Time)
+		tick = func(at time.Time) {
+			if disposed || !visible.GetUntracked() {
+				stopWaveAnim = nil
 				return
 			}
-			stopWaveAnim = cx.Animate(mcpWaveCycleDuration, nsgocore.Linear, func(p float64) {
-				if disposed {
-					return
-				}
-				phase.Set(p)
-				if p >= 1 {
-					stopWaveAnim = nil
-					if !disposed && visible.GetUntracked() && host.MCPActivity().ActiveCount > 0 {
-						runCycle()
-					}
-				}
-			})
+			if startAt.IsZero() {
+				startAt = at
+			}
+			elapsed := at.Sub(startAt)
+			p := math.Mod(float64(elapsed)/float64(mcpWaveCycleDuration), 1.0)
+			if p < 0 {
+				p = 0
+			}
+			phase.Set(p)
+			stopWaveAnim = cx.RequestAnimationFrame(tick)
 		}
-		runCycle()
+		stopWaveAnim = cx.RequestAnimationFrame(tick)
 	})
 
 	cx.Effect(func() {
@@ -337,23 +344,23 @@ func drawMCPWaveMatrix(d *nsgocore.Drawing, sz nsgocore.Size, accent nsgocore.Co
 			var alpha, scale, glowAlpha, glowBlur float64
 			if active {
 				alpha = 0.14 + 0.86*intensity
-				scale = 0.60 + 0.40*intensity
-				if intensity > 0.30 {
-					glowAlpha = 0.55 * intensity
-					glowBlur = 3.6 * intensity
+				scale = 0.56 + 0.44*intensity
+				if intensity > 0.25 {
+					glowAlpha = 0.60 * intensity
+					glowBlur = 3.8 * intensity
 				}
 			} else {
-				alpha = 0.22 + 0.56*intensity
-				scale = 0.72 + 0.28*intensity
-				if intensity > 0.45 {
-					glowAlpha = 0.28 * intensity
-					glowBlur = 2.0 * intensity
+				alpha = 0.18 + 0.78*intensity
+				scale = 0.62 + 0.38*intensity
+				if intensity > 0.30 {
+					glowAlpha = 0.46 * intensity
+					glowBlur = 3.0 * intensity
 				}
 			}
 
 			cellColor := accent
-			if intensity > 0.65 && active {
-				lift := float32((intensity - 0.65) / 0.35 * 0.22)
+			if intensity > 0.62 {
+				lift := float32((intensity - 0.62) / 0.38 * 0.24)
 				cellColor = white.Faded(lift).Over(accent)
 			}
 			cellColor = cellColor.Faded(float32(alpha))
