@@ -399,6 +399,7 @@ type CanvasRenderSource interface {
 	LiveStream() *liveStrokeStream
 	SelectionState() (selectedIDs []string, selectedEdgeID string)
 	OverlayInteractionState() (tool string, hoverNodeID string, hoverPort canvasPortHit, hoverHandle canvasResizeHandle, marquee *canvasMarqueeRect, liveLink *canvasLiveLink, pendingLink *canvasPendingLinkMenu)
+	BrushLinkTarget() (fromID, toID string)
 	BrushCursorState() (hasCursor bool, pt nsgocore.Point, brushColor string, brushWidth float64, tool string)
 	FocusedNode() (core.CanvasNode, bool)
 }
@@ -417,6 +418,9 @@ func (e *CanvasEngine) SelectionState() ([]string, string) {
 }
 func (e *CanvasEngine) OverlayInteractionState() (string, string, canvasPortHit, canvasResizeHandle, *canvasMarqueeRect, *canvasLiveLink, *canvasPendingLinkMenu) {
 	return e.tool, e.hoverNodeID, e.hoverPort, e.hoverHandle, e.marquee, e.liveLink, e.hud.PendingLinkMenu.GetUntracked()
+}
+func (e *CanvasEngine) BrushLinkTarget() (string, string) {
+	return e.brushLinkFromID, e.brushLinkToID
 }
 func (e *CanvasEngine) BrushCursorState() (bool, nsgocore.Point, string, float64, string) {
 	return e.hasCursor, e.cursorPt, e.brushColor, e.brushWidth, e.tool
@@ -1251,6 +1255,29 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 			}
 			appendEdgeBezierCapsules(&r.overlayCapBytes, &r.overlayFlatBytes, sx0, sy0, sx1, sy1, 2.2, accR, accG, accB, 0.92, true)
 			appendCapsuleDisc(&r.overlayCapBytes, tx, ty, 3.6, packColorRGBA8f(accR, accG, accB, 0.95))
+		}
+	}
+
+	if brushFromID, brushToID := r.src.BrushLinkTarget(); brushFromID != "" && brushToID != "" {
+		fromN, ok0 := r.src.NodeByID(brushFromID)
+		toN, ok1 := r.src.NodeByID(brushToID)
+		if ok0 && ok1 {
+			fx := float32((fromN.X + fromN.W - cam.X) * zoom)
+			fy := float32((fromN.Y + fromN.H*0.5 - cam.Y) * zoom)
+			tx := float32((toN.X - cam.X) * zoom)
+			ty := float32((toN.Y + toN.H*0.5 - cam.Y) * zoom)
+			appendEdgeBezierCapsules(&r.overlayCapBytes, &r.overlayFlatBytes, fx, fy, tx, ty, 2.4, accR, accG, accB, 0.88, true)
+			accRGBA := packColorRGBA8f(accR, accG, accB, 0.95)
+			glowRGBA := packColorRGBA8f(accR, accG, accB, 0.28)
+			appendCapsuleDisc(&r.overlayCapBytes, fx, fy, 8.5, glowRGBA)
+			appendCapsuleDisc(&r.overlayCapBytes, fx, fy, 4.5, accRGBA)
+			appendCapsuleDisc(&r.overlayCapBytes, tx, ty, 8.5, glowRGBA)
+			appendCapsuleDisc(&r.overlayCapBytes, tx, ty, 4.5, accRGBA)
+			tnx := float32((toN.X - cam.X) * zoom)
+			tny := float32((toN.Y - cam.Y) * zoom)
+			tnw := float32(max(12.0, toN.W*zoom))
+			tnh := float32(max(12.0, toN.H*zoom))
+			appendCapsuleRectOutline(&r.overlayCapBytes, tnx, tny, tnw, tnh, 2.2, accRGBA)
 		}
 	}
 

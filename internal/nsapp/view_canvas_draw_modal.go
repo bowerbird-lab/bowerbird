@@ -123,6 +123,9 @@ func (s *DrawModalEngine) SelectionState() ([]string, string) {
 func (s *DrawModalEngine) OverlayInteractionState() (string, string, canvasPortHit, canvasResizeHandle, *canvasMarqueeRect, *canvasLiveLink, *canvasPendingLinkMenu) {
 	return s.tool, "", canvasPortHit{}, resizeHandleNone, nil, nil, nil
 }
+func (s *DrawModalEngine) BrushLinkTarget() (string, string) {
+	return "", ""
+}
 func (s *DrawModalEngine) BrushCursorState() (bool, nsgocore.Point, string, float64, string) {
 	return s.hasCursor, s.cursorPt, s.brushColor, s.brushWidth, s.tool
 }

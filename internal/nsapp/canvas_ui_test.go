@@ -624,7 +624,7 @@ func TestCanvasNodesAndChains_MultiModalAndMCP(t *testing.T) {
 	}
 }
 
-func TestCanvasWhiteboard_SketchEraseSmartTargetAndComposite(t *testing.T) {
+func TestCanvasWhiteboard_SketchEraseAndComposite(t *testing.T) {
 	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
 	t.Setenv("BOWERBIRD_API_PORT", "0")
 
@@ -648,37 +648,21 @@ func TestCanvasWhiteboard_SketchEraseSmartTargetAndComposite(t *testing.T) {
 	ws.CreateAndOpenCanvas("Character Sketch")
 	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
 
-	eng.setSelectedIDs(nil)
-	eng.SetTool(canvasToolBrush)
-	if eng.brushTarget != brushTargetCanvas {
-		t.Fatalf("expected freehand canvas target when nothing selected, got %s", eng.brushTarget)
-	}
-
 	board := eng.AddBoardNode("Board", "")
 	if board.Kind != core.CanvasNodeKindBoard || board.W != 480 || board.H != 480 {
 		t.Fatalf("unexpected board node: %+v", board)
 	}
 
-	eng.SetTool(canvasToolBrush)
-	if eng.brushTarget != brushTargetCanvas {
-		t.Fatalf("expected freehand canvas brush target by default, got %s", eng.brushTarget)
-	}
-
-	cx, cy := eng.WorldToScreen(board.X+120, board.Y+120)
-	ex, ey := eng.WorldToScreen(board.X+300, board.Y+280)
-	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
-		Button:   nsgocore.MouseButtonLeft,
-		Position: nsgocore.Point{X: nsgocore.Points(cx), Y: nsgocore.Points(cy)},
-		Clicks:   1,
-	})
-	eng.HandleMouseMove(nsgocore.MouseEvent{
-		Position:      nsgocore.Point{X: nsgocore.Points(ex), Y: nsgocore.Points(ey)},
-		PressedButton: nsgocore.MouseButtonLeft,
-	})
-	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
-		Button:   nsgocore.MouseButtonLeft,
-		Position: nsgocore.Point{X: nsgocore.Points(ex), Y: nsgocore.Points(ey)},
-		Clicks:   1,
+	eng.ReplaceNodeStrokes(board.ID, []core.CanvasStroke{
+		{
+			ID:           "board_s1",
+			Tool:         core.CanvasStrokeToolBrush,
+			Color:        "#EF4444",
+			Width:        6,
+			Opacity:      1,
+			TargetItemID: board.ID,
+			Points:       []core.CanvasStrokePoint{{X: 0.25, Y: 0.25}, {X: 0.65, Y: 0.65}},
+		},
 	})
 
 	boardStrokes := eng.strokesForNode(board.ID)
@@ -692,7 +676,7 @@ func TestCanvasWhiteboard_SketchEraseSmartTargetAndComposite(t *testing.T) {
 	}
 
 	eng.SetTool(canvasToolEraser)
-	mx, my := eng.WorldToScreen(board.X+210, board.Y+200)
+	mx, my := eng.WorldToScreen(board.X+board.W*0.45, board.Y+board.H*0.45)
 	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: nsgocore.Points(mx - 40), Y: nsgocore.Points(my + 40)},
@@ -709,6 +693,141 @@ func TestCanvasWhiteboard_SketchEraseSmartTargetAndComposite(t *testing.T) {
 	})
 	if len(eng.strokesForNode(board.ID)) != 0 {
 		t.Fatalf("expected eraser to remove whiteboard stroke")
+	}
+}
+
+func TestCanvasEngine_BrushDrawToConnect(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasDrawConnectTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	var eng *CanvasEngine
+	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		ws.Bind(cx)
+		eng = NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
+		return nsgocore.View{TestID: "draw-connect-root"}
+	}), nsgotest.Size(1200, 800))
+	_ = app
+
+	ws.CreateAndOpenCanvas("Connect Flow")
+	ws.MutateActiveCanvas(func(d *core.CanvasData) {
+		d.Camera = core.CanvasCamera{X: 0, Y: 0, Zoom: 1}
+		d.Nodes = []core.CanvasNode{
+			{ID: "itemA", Kind: core.CanvasNodeKindItem, ItemID: "it_a", MediaType: "image", X: 100, Y: 100, W: 160, H: 140, ZOrder: 1},
+			{ID: "itemB", Kind: core.CanvasNodeKindItem, ItemID: "it_b", MediaType: "image", X: 420, Y: 100, W: 160, H: 140, ZOrder: 2},
+			{ID: "itemC", Kind: core.CanvasNodeKindBoard, MediaType: "board", X: 740, Y: 100, W: 160, H: 140, ZOrder: 3},
+		}
+	}, true)
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+
+	eng.setSelectedIDs([]string{"itemA"})
+	eng.SetTool(canvasToolBrush)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 130, Y: 130},
+		Clicks:   1,
+	})
+	eng.HandleMouseMove(nsgocore.MouseEvent{
+		Position:      nsgocore.Point{X: 200, Y: 180},
+		PressedButton: nsgocore.MouseButtonLeft,
+	})
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 200, Y: 180},
+		Clicks:   1,
+	})
+	if len(eng.strokesForNode("itemA")) != 0 {
+		t.Fatalf("expected direct canvas brush stroke not to bind inside selected item")
+	}
+	if len(eng.strokes) != 1 || eng.strokes[0].stroke.TargetItemID != "" {
+		t.Fatalf("expected normal world stroke when staying within one node, got %d", len(eng.strokes))
+	}
+	eng.ClearAllStrokes()
+
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 220, Y: 170},
+		Clicks:   1,
+	})
+	for x := 250; x <= 460; x += 30 {
+		eng.HandleMouseMove(nsgocore.MouseEvent{
+			Position:      nsgocore.Point{X: nsgocore.Points(x), Y: 170},
+			PressedButton: nsgocore.MouseButtonLeft,
+		})
+	}
+	if eng.brushLinkFromID != "itemA" || eng.brushLinkToID != "itemB" {
+		t.Fatalf("expected live brush link preview itemA -> itemB, got %q -> %q", eng.brushLinkFromID, eng.brushLinkToID)
+	}
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 460, Y: 170},
+		Clicks:   1,
+	})
+	if len(eng.edges) != 1 || eng.edges[0].FromNodeID != "itemA" || eng.edges[0].ToNodeID != "itemB" {
+		t.Fatalf("expected auto-created edge itemA -> itemB, got %+v", eng.edges)
+	}
+	if len(eng.strokes) != 0 {
+		t.Fatalf("expected connecting stroke not to be left on canvas, got %d strokes", len(eng.strokes))
+	}
+	if eng.brushLinkFromID != "" || eng.brushLinkToID != "" {
+		t.Fatalf("expected live link preview cleared after release")
+	}
+
+	eng.Undo()
+	if len(eng.edges) != 0 {
+		t.Fatalf("expected undo to remove auto-connected edge, got %d", len(eng.edges))
+	}
+
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 272, Y: 170},
+		Clicks:   1,
+	})
+	for x := 300; x <= 390; x += 22 {
+		eng.HandleMouseMove(nsgocore.MouseEvent{
+			Position:      nsgocore.Point{X: nsgocore.Points(x), Y: 170},
+			PressedButton: nsgocore.MouseButtonLeft,
+		})
+	}
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 390, Y: 170},
+		Clicks:   1,
+	})
+	if len(eng.edges) != 1 || eng.edges[0].FromNodeID != "itemA" || eng.edges[0].ToNodeID != "itemB" {
+		t.Fatalf("expected ray-pointing stroke near itemA -> itemB to auto-connect, got %+v", eng.edges)
+	}
+
+	eng.SetTool(canvasToolSelect)
+	recordStylusSample(0.6, true, false)
+	defer recordStylusSample(0, false, false)
+
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 540, Y: 170},
+		Clicks:   1,
+	})
+	for x := 570; x <= 770; x += 35 {
+		eng.HandleMouseMove(nsgocore.MouseEvent{
+			Position:      nsgocore.Point{X: nsgocore.Points(x), Y: 170},
+			PressedButton: nsgocore.MouseButtonLeft,
+		})
+	}
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 770, Y: 170},
+		Clicks:   1,
+	})
+	if len(eng.edges) != 2 || eng.edges[1].FromNodeID != "itemB" || eng.edges[1].ToNodeID != "itemC" {
+		t.Fatalf("expected stylus draw-to-connect in select mode itemB -> itemC, got %+v", eng.edges)
 	}
 }
 

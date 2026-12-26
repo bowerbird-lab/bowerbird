@@ -24,9 +24,6 @@ const (
 	canvasToolBrush  = "brush"
 	canvasToolEraser = "eraser"
 
-	brushTargetCanvas = "canvas"
-	brushTargetImage  = "image"
-
 	canvasMinZoom = 0.1
 	canvasMaxZoom = 4.0
 
@@ -251,7 +248,6 @@ func canvasNodeResizable(n core.CanvasNode) bool {
 
 type CanvasHUD struct {
 	Tool                *nsgocore.Signal[string]
-	BrushTarget         *nsgocore.Signal[string]
 	BrushColor          *nsgocore.Signal[string]
 	BrushWidth          *nsgocore.Signal[float64]
 	SelectedIDs         *nsgocore.Signal[[]string]
@@ -297,14 +293,15 @@ type CanvasEngine struct {
 	hoverPort     canvasPortHit
 	hoverHandle   canvasResizeHandle
 	marquee       *canvasMarqueeRect
-	liveStream    *liveStrokeStream
-	liveLink      *canvasLiveLink
-	cursorPt      nsgocore.Point
-	hasCursor     bool
-	tool          string
-	brushTarget   string
-	brushColor    string
-	brushWidth    float64
+	liveStream      *liveStrokeStream
+	liveLink        *canvasLiveLink
+	brushLinkFromID string
+	brushLinkToID   string
+	cursorPt        nsgocore.Point
+	hasCursor       bool
+	tool            string
+	brushColor      string
+	brushWidth      float64
 	overlayCount  int
 	hasEditFloat  bool
 
@@ -356,7 +353,6 @@ func NewCanvasEngine(cx *nsgocore.Scope, ws *Workspace) *CanvasEngine {
 	}
 	hud := &CanvasHUD{
 		Tool:                nsgocore.NewSignal(cx, canvasToolSelect),
-		BrushTarget:         nsgocore.NewSignal(cx, brushTargetCanvas),
 		BrushColor:          nsgocore.NewSignal(cx, defaultBrushColor),
 		BrushWidth:          nsgocore.NewSignal(cx, defaultBrushWidth),
 		SelectedIDs:         nsgocore.NewSignalFunc[[]string](cx, nil, slices.Equal[[]string]),
@@ -383,7 +379,6 @@ func NewCanvasEngine(cx *nsgocore.Scope, ws *Workspace) *CanvasEngine {
 		nodeIndex:    make(map[string]int),
 		strokeCounts: make(map[string]int),
 		tool:         canvasToolSelect,
-		brushTarget:  brushTargetCanvas,
 		brushColor:   defaultBrushColor,
 		brushWidth:   defaultBrushWidth,
 		viewportW:    900,
@@ -658,25 +653,20 @@ func (e *CanvasEngine) snapshotData() core.CanvasData {
 
 func (e *CanvasEngine) currentToolState() *core.CanvasToolState {
 	return &core.CanvasToolState{
-		Tool:        e.tool,
-		BrushTarget: e.brushTarget,
-		BrushColor:  e.brushColor,
-		BrushWidth:  e.brushWidth,
+		Tool:       e.tool,
+		BrushColor: e.brushColor,
+		BrushWidth: e.brushWidth,
 	}
 }
 
 func (e *CanvasEngine) applyToolState(ts *core.CanvasToolState) {
 	tool := canvasToolSelect
-	target := brushTargetCanvas
 	col := defaultBrushColor
 	width := defaultBrushWidth
 	if ts != nil {
 		switch ts.Tool {
 		case canvasToolSelect, canvasToolPan, canvasToolBrush, canvasToolEraser:
 			tool = ts.Tool
-		}
-		if ts.BrushTarget == brushTargetCanvas || ts.BrushTarget == brushTargetImage {
-			target = ts.BrushTarget
 		}
 		if strings.TrimSpace(ts.BrushColor) != "" {
 			col = ts.BrushColor
@@ -686,11 +676,9 @@ func (e *CanvasEngine) applyToolState(ts *core.CanvasToolState) {
 		}
 	}
 	e.tool = tool
-	e.brushTarget = target
 	e.brushColor = col
 	e.brushWidth = width
 	e.hud.Tool.Set(tool)
-	e.hud.BrushTarget.Set(target)
 	e.hud.BrushColor.Set(col)
 	e.hud.BrushWidth.Set(width)
 	if tool != canvasToolBrush && tool != canvasToolEraser {
@@ -870,12 +858,6 @@ func (e *CanvasEngine) SetTool(t string) {
 	e.commitToolState()
 }
 
-func (e *CanvasEngine) SetBrushTarget(target string) {
-	e.brushTarget = target
-	e.hud.BrushTarget.Set(target)
-	e.commitToolState()
-}
-
 func (e *CanvasEngine) SetBrushColor(hex string) {
 	e.brushColor = hex
 	e.hud.BrushColor.Set(hex)
@@ -977,14 +959,21 @@ func (e *CanvasEngine) hitTestEdge(sx, sy float64) (core.CanvasEdge, bool) {
 	return core.CanvasEdge{}, false
 }
 
+func (e *CanvasEngine) hasEdge(fromID, toID string) bool {
+	for _, ed := range e.edges {
+		if ed.FromNodeID == fromID && ed.ToNodeID == toID {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *CanvasEngine) AddEdge(fromID, toID string) bool {
 	if fromID == "" || toID == "" || fromID == toID {
 		return false
 	}
-	for _, ed := range e.edges {
-		if ed.FromNodeID == fromID && ed.ToNodeID == toID {
-			return false
-		}
+	if e.hasEdge(fromID, toID) {
+		return false
 	}
 	e.pushUndo(e.snapshotHistory())
 	e.edges = append(slices.Clone(e.edges), core.CanvasEdge{
@@ -2058,69 +2047,209 @@ func (e *CanvasEngine) brushSettings() core.CanvasBrushSettings {
 	return core.DefaultCanvasBrushSettings()
 }
 
-func (e *CanvasEngine) startBrushStroke(wx, wy float64, btn nsgocore.MouseButton, snap stylusSnapshot) {
-	targetNodeID := ""
-	rawX, rawY := wx, wy
-	normalized := false
+func distPointToRect(px, py, x, y, w, h float64) float64 {
+	dx := 0.0
+	if px < x {
+		dx = x - px
+	} else if px > x+w {
+		dx = px - (x + w)
+	}
+	dy := 0.0
+	if py < y {
+		dy = y - py
+	} else if py > y+h {
+		dy = py - (y + h)
+	}
+	return math.Hypot(dx, dy)
+}
 
-	var targetNode core.CanvasNode
-	var found bool
+func rayIntersectsRect(ox, oy, dx, dy, maxDist, rx, ry, rw, rh float64) (float64, bool) {
+	tMin := 0.0
+	tMax := maxDist
+	if math.Abs(dx) < 1e-9 {
+		if ox < rx || ox > rx+rw {
+			return 0, false
+		}
+	} else {
+		inv := 1.0 / dx
+		t1 := (rx - ox) * inv
+		t2 := (rx + rw - ox) * inv
+		if t1 > t2 {
+			t1, t2 = t2, t1
+		}
+		if t1 > tMin {
+			tMin = t1
+		}
+		if t2 < tMax {
+			tMax = t2
+		}
+		if tMin > tMax {
+			return 0, false
+		}
+	}
+	if math.Abs(dy) < 1e-9 {
+		if oy < ry || oy > ry+rh {
+			return 0, false
+		}
+	} else {
+		inv := 1.0 / dy
+		t1 := (ry - oy) * inv
+		t2 := (ry + rh - oy) * inv
+		if t1 > t2 {
+			t1, t2 = t2, t1
+		}
+		if t1 > tMin {
+			tMin = t1
+		}
+		if t2 < tMax {
+			tMax = t2
+		}
+		if tMin > tMax {
+			return 0, false
+		}
+	}
+	return tMin, true
+}
 
-	if hit, ok := e.hitTestNode(wx, wy); ok && hit.Kind == core.CanvasNodeKindBoard && hit.W > 0 && hit.H > 0 {
-		targetNode = hit
-		found = true
-	} else if e.brushTarget == brushTargetImage {
-		if selID := e.SingleSelectedID(); selID != "" {
-			if nd, ok := e.NodeByID(selID); ok && nd.W > 0 && nd.H > 0 &&
-				(nd.Kind == core.CanvasNodeKindBoard || (nd.Kind == core.CanvasNodeKindItem && nd.ItemID != "")) {
-				if wx >= nd.X && wx <= nd.X+nd.W && wy >= nd.Y && wy <= nd.Y+nd.H {
-					targetNode = nd
-					found = true
-				}
+func (e *CanvasEngine) hitTestConnectableNode(wx, wy, margin float64, excludeID string) (core.CanvasNode, bool) {
+	if margin <= 0 {
+		for i := len(e.nodes) - 1; i >= 0; i-- {
+			n := e.nodes[i]
+			if n.ID == excludeID || n.Status == core.CanvasNodeStatusGenerating {
+				continue
+			}
+			if wx >= n.X && wx <= n.X+n.W && wy >= n.Y && wy <= n.Y+n.H {
+				return n, true
 			}
 		}
-		if !found {
-			if hit, ok := e.hitTestNode(wx, wy); ok && hit.W > 0 && hit.H > 0 &&
-				(hit.Kind == core.CanvasNodeKindBoard || (hit.Kind == core.CanvasNodeKindItem && hit.ItemID != "")) {
-				targetNode = hit
-				found = true
-				if !slices.Contains(e.selectedIDs, hit.ID) {
-					e.setSelectedIDs([]string{hit.ID})
-				}
+		return core.CanvasNode{}, false
+	}
+	bestDist := margin
+	bestIdx := -1
+	for i := len(e.nodes) - 1; i >= 0; i-- {
+		n := e.nodes[i]
+		if n.ID == excludeID || n.Status == core.CanvasNodeStatusGenerating {
+			continue
+		}
+		d := distPointToRect(wx, wy, n.X, n.Y, n.W, n.H)
+		if d <= bestDist {
+			if bestIdx < 0 || d < bestDist {
+				bestDist = d
+				bestIdx = i
 			}
 		}
 	}
+	if bestIdx >= 0 {
+		return e.nodes[bestIdx], true
+	}
+	return core.CanvasNode{}, false
+}
 
+func (e *CanvasEngine) detectBrushLinkCandidate(pts []core.CanvasStrokePoint, tipX, tipY float64, hasTip bool) (string, string) {
+	if len(pts) < 2 || len(e.nodes) < 2 {
+		return "", ""
+	}
 	zoom := clampZoom(e.camera.Zoom)
-	pixelsPerUnit := zoom
-	if found {
-		targetNodeID = targetNode.ID
-		rawX = max(0.0, min(1.0, (wx-targetNode.X)/targetNode.W))
-		rawY = max(0.0, min(1.0, (wy-targetNode.Y)/targetNode.H))
-		normalized = true
-		pixelsPerUnit = max(1.0, min(targetNode.W, targetNode.H)*zoom)
+	start := pts[0]
+	endX, endY := pts[len(pts)-1].X, pts[len(pts)-1].Y
+	if hasTip {
+		endX, endY = tipX, tipY
 	}
-	e.smoother = newStrokeSmootherWithSettings(normalized, pixelsPerUnit, e.brushSettings())
+	chord := math.Hypot(endX-start.X, endY-start.Y)
+	if chord < 16.0/zoom {
+		return "", ""
+	}
+	pathLen := 0.0
+	for i := 1; i < len(pts); i++ {
+		pathLen += math.Hypot(pts[i].X-pts[i-1].X, pts[i].Y-pts[i-1].Y)
+	}
+	if hasTip {
+		pathLen += math.Hypot(endX-pts[len(pts)-1].X, endY-pts[len(pts)-1].Y)
+	}
+	if pathLen <= 1e-6 || chord/pathLen < 0.42 {
+		return "", ""
+	}
+
+	margin := 24.0 / zoom
+	fromNode, ok := e.hitTestConnectableNode(start.X, start.Y, 0, "")
+	if !ok {
+		fromNode, ok = e.hitTestConnectableNode(start.X, start.Y, margin, "")
+	}
+	if !ok {
+		return "", ""
+	}
+
+	toNode, ok := e.hitTestConnectableNode(endX, endY, 0, fromNode.ID)
+	if !ok {
+		toNode, ok = e.hitTestConnectableNode(endX, endY, margin, fromNode.ID)
+	}
+	if !ok {
+		ref := start
+		backMin := 20.0 / zoom
+		backMax := 64.0 / zoom
+		accum := 0.0
+		for i := len(pts) - 1; i >= 1; i-- {
+			accum += math.Hypot(pts[i].X-pts[i-1].X, pts[i].Y-pts[i-1].Y)
+			if accum >= backMin {
+				ref = pts[i-1]
+				if accum >= backMax {
+					break
+				}
+			}
+		}
+		dx := endX - ref.X
+		dy := endY - ref.Y
+		dLen := math.Hypot(dx, dy)
+		if dLen > 1e-6 {
+			ux, uy := dx/dLen, dy/dLen
+			maxRay := 64.0 / zoom
+			bestT := maxRay + 1
+			bestIdx := -1
+			for i := len(e.nodes) - 1; i >= 0; i-- {
+				n := e.nodes[i]
+				if n.ID == fromNode.ID || n.Status == core.CanvasNodeStatusGenerating {
+					continue
+				}
+				if t, hit := rayIntersectsRect(endX, endY, ux, uy, maxRay, n.X, n.Y, n.W, n.H); hit && t < bestT {
+					bestT = t
+					bestIdx = i
+				}
+			}
+			if bestIdx >= 0 {
+				toNode = e.nodes[bestIdx]
+				ok = true
+			}
+		}
+	}
+	if !ok || toNode.ID == fromNode.ID {
+		return "", ""
+	}
+	if e.hasEdge(fromNode.ID, toNode.ID) {
+		return "", ""
+	}
+	return fromNode.ID, toNode.ID
+}
+
+func (e *CanvasEngine) startBrushStroke(wx, wy float64, btn nsgocore.MouseButton, snap stylusSnapshot) {
+	zoom := clampZoom(e.camera.Zoom)
+	e.brushLinkFromID = ""
+	e.brushLinkToID = ""
+	e.smoother = newStrokeSmootherWithSettings(false, zoom, e.brushSettings())
 	e.strokeStartTime = time.Now()
-	pt := e.smoother.Sample(rawX, rawY, snap.Pressure, snap.HasTablet, 0)
-	if normalized {
-		pt.X = max(0.0, min(1.0, pt.X))
-		pt.Y = max(0.0, min(1.0, pt.Y))
-	}
+	pt := e.smoother.Sample(wx, wy, snap.Pressure, snap.HasTablet, 0)
 	pts := make([]core.CanvasStrokePoint, 1, 64)
 	pts[0] = pt
 	e.mode = canvasModeBrush
 	e.activeButton = btn
 	e.liveStream = newLiveStrokeStream(core.CanvasStroke{
-		ID:           fmt.Sprintf("st_%d", time.Now().UnixNano()),
-		Tool:         core.CanvasStrokeToolBrush,
-		Color:        e.brushColor,
-		Width:        e.brushWidth,
-		Opacity:      1,
-		TargetItemID: targetNodeID,
-		Points:       pts,
-		CreatedAt:    time.Now().UnixMilli(),
-	}, normalized)
+		ID:        fmt.Sprintf("st_%d", time.Now().UnixNano()),
+		Tool:      core.CanvasStrokeToolBrush,
+		Color:     e.brushColor,
+		Width:     e.brushWidth,
+		Opacity:   1,
+		Points:    pts,
+		CreatedAt: time.Now().UnixMilli(),
+	}, false)
 	e.MarkRenderDirty()
 }
 
@@ -2226,44 +2355,22 @@ func (e *CanvasEngine) HandleMouseMove(ev nsgocore.MouseEvent) {
 			return
 		}
 		wx, wy := e.ScreenToWorld(float64(ev.Position.X), float64(ev.Position.Y))
-		var rawX, rawY float64
-		normalized := live.stroke.TargetItemID != ""
-		if !normalized {
-			rawX, rawY = wx, wy
-		} else if nd, ok := e.NodeByID(live.stroke.TargetItemID); ok && nd.W > 0 && nd.H > 0 {
-			rawX = max(0.0, min(1.0, (wx-nd.X)/nd.W))
-			rawY = max(0.0, min(1.0, (wy-nd.Y)/nd.H))
-		} else {
-			return
-		}
 		snap := currentStylusSnapshot()
 		tSec := time.Since(e.strokeStartTime).Seconds()
 		if e.smoother == nil {
-			ppu := zoom
-			if normalized {
-				if nd, ok := e.NodeByID(live.stroke.TargetItemID); ok {
-					ppu = max(1.0, min(nd.W, nd.H)*zoom)
-				}
-			}
-			e.smoother = newStrokeSmootherWithSettings(normalized, ppu, e.brushSettings())
+			e.smoother = newStrokeSmootherWithSettings(false, zoom, e.brushSettings())
 		}
-		np := e.smoother.Sample(rawX, rawY, snap.Pressure, snap.HasTablet, tSec)
-		if normalized {
-			np.X = max(0.0, min(1.0, np.X))
-			np.Y = max(0.0, min(1.0, np.Y))
-		}
+		np := e.smoother.Sample(wx, wy, snap.Pressure, snap.HasTablet, tSec)
 
 		pts := live.stroke.Points
 		if n := len(pts); n > 0 {
 			last := pts[n-1]
-			if !normalized && math.Hypot(np.X-last.X, np.Y-last.Y) < 0.75/zoom {
-				return
-			}
-			if normalized && math.Hypot(np.X-last.X, np.Y-last.Y) < 0.0015 {
+			if math.Hypot(np.X-last.X, np.Y-last.Y) < 0.75/zoom {
 				return
 			}
 		}
 		live.AppendPoint(np)
+		e.brushLinkFromID, e.brushLinkToID = e.detectBrushLinkCandidate(live.stroke.Points, wx, wy, true)
 		e.MarkRenderDirty()
 	case canvasModeErase:
 		sx := float64(ev.Position.X)
@@ -2362,31 +2469,33 @@ func (e *CanvasEngine) finishInteraction() {
 	case canvasModeBrush:
 		live := e.liveStream
 		e.liveStream = nil
+		e.brushLinkFromID = ""
+		e.brushLinkToID = ""
 		if live != nil && len(live.stroke.Points) > 0 {
+			hasTip := false
+			var tipX, tipY float64
 			if sm != nil {
+				if sm.hasLast {
+					hasTip = true
+					tipX, tipY = sm.lastRawX, sm.lastRawY
+				}
 				if tailPt, ok := sm.CatchUpPoint(); ok {
-					if live.stroke.TargetItemID != "" {
-						tailPt.X = max(0.0, min(1.0, tailPt.X))
-						tailPt.Y = max(0.0, min(1.0, tailPt.Y))
-					}
 					live.AppendPoint(tailPt)
 				}
+			}
+			if fromID, toID := e.detectBrushLinkCandidate(live.stroke.Points, tipX, tipY, hasTip); fromID != "" && toID != "" {
+				e.AddEdge(fromID, toID)
+				break
 			}
 			e.pushUndo(e.snapshotHistory())
 			finished := live.stroke
 			zoom := clampZoom(e.camera.Zoom)
 			eps := 0.55 / zoom
-			if finished.TargetItemID != "" {
-				eps = 0.0014
-			}
 			finished.Points = smoothStrokePostProcess(live.stroke.Points, e.brushSettings())
 			finished.Points = simplifyStrokePoints(finished.Points, eps)
 			entry := newStrokeEntry(finished)
 			e.strokes = append(e.strokes, entry)
-			if finished.TargetItemID != "" {
-				e.strokeCounts[finished.TargetItemID]++
-			}
-			e.bumpStrokesRev(finished.TargetItemID == "")
+			e.bumpStrokesRev(true)
 			e.commitToWorkspace(true)
 		} else {
 			e.MarkRenderDirty()
@@ -2452,6 +2561,8 @@ func (e *CanvasEngine) cancelInteraction() {
 		e.resizeHandle = resizeHandleNone
 	case canvasModeBrush:
 		e.liveStream = nil
+		e.brushLinkFromID = ""
+		e.brushLinkToID = ""
 		e.MarkRenderDirty()
 	case canvasModeErase:
 		if e.eraseChanged && e.eraseSnapshot != nil {
