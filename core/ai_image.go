@@ -19,20 +19,33 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	_ "golang.org/x/image/bmp"
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/basicfont"
+	"golang.org/x/image/math/fixed"
 	_ "golang.org/x/image/webp"
 )
 
+const (
+	AIImageOpGenerate = "generate"
+	AIImageOpEdit     = "edit"
+	AIImageOpOutpaint = "outpaint"
+	AIImageOpUpscale  = "upscale"
+	AIImageOpCutout   = "cutout"
+)
+
 type AIImageSettings struct {
-	BaseURL     string `json:"baseUrl"`
-	APIKey      string `json:"apiKey"`
-	Model       string `json:"model"`
-	DefaultSize string `json:"defaultSize"`
-	UseProxy    bool   `json:"useProxy"`
+	BaseURL     string   `json:"baseUrl"`
+	APIKey      string   `json:"apiKey"`
+	Model       string   `json:"model"`
+	Models      []string `json:"models,omitempty"`
+	DefaultSize string   `json:"defaultSize"`
+	UseProxy    bool     `json:"useProxy"`
 }
 
 func DefaultAIImageSettings() AIImageSettings {
@@ -49,21 +62,54 @@ func NormalizeAIImageSettings(s AIImageSettings) AIImageSettings {
 	if s.DefaultSize == "" {
 		s.DefaultSize = "1024x1024"
 	}
+	seen := make(map[string]bool, len(s.Models)+1)
+	models := make([]string, 0, len(s.Models)+1)
+	for _, m := range s.Models {
+		m = strings.TrimSpace(m)
+		if m == "" || seen[m] {
+			continue
+		}
+		seen[m] = true
+		models = append(models, m)
+	}
+	if s.Model != "" && !seen[s.Model] {
+		models = append([]string{s.Model}, models...)
+	}
+	if s.Model == "" && len(models) > 0 {
+		s.Model = models[0]
+	}
+	s.Models = models
 	return s
 }
 
+func (s AIImageSettings) AvailableModels() []string {
+	norm := NormalizeAIImageSettings(s)
+	return norm.Models
+}
+
 func (s AIImageSettings) Configured() bool {
-	return s.BaseURL != "" && s.APIKey != "" && s.Model != ""
+	return s.BaseURL != "" && s.APIKey != "" && (s.Model != "" || len(s.Models) > 0)
+}
+
+type AIImageReference struct {
+	ItemID  string         `json:"itemId,omitempty"`
+	Strokes []CanvasStroke `json:"strokes,omitempty"`
+	Width   float64        `json:"width,omitempty"`
+	Height  float64        `json:"height,omitempty"`
 }
 
 type AIImageGenerateRequest struct {
-	Prompt     string         `json:"prompt"`
-	Size       string         `json:"size,omitempty"`
-	Model      string         `json:"model,omitempty"`
-	RefItemID  string         `json:"refItemId,omitempty"`
-	RefStrokes []CanvasStroke `json:"refStrokes,omitempty"`
-	RefWidth   float64        `json:"refWidth,omitempty"`
-	RefHeight  float64        `json:"refHeight,omitempty"`
+	Prompt         string             `json:"prompt"`
+	Size           string             `json:"size,omitempty"`
+	Model          string             `json:"model,omitempty"`
+	Operation      string             `json:"operation,omitempty"`
+	OutpaintScale  float64            `json:"outpaintScale,omitempty"`
+	OutpaintAspect string             `json:"outpaintAspect,omitempty"`
+	RefItemID      string             `json:"refItemId,omitempty"`
+	RefStrokes     []CanvasStroke     `json:"refStrokes,omitempty"`
+	RefWidth       float64            `json:"refWidth,omitempty"`
+	RefHeight      float64            `json:"refHeight,omitempty"`
+	References     []AIImageReference `json:"references,omitempty"`
 }
 
 type AIImageGenerateResult struct {
@@ -153,6 +199,80 @@ func drawThickSegment(dst *image.NRGBA, x0, y0, x1, y1, radius float64, c color.
 	}
 }
 
+func drawScaledLabel(dst *image.NRGBA, text string, cx, cy float64, scale int, col color.NRGBA) {
+	if text == "" {
+		return
+	}
+	if scale < 1 {
+		scale = 1
+	}
+	face := basicfont.Face7x13
+	tw := font.MeasureString(face, text).Ceil()
+	th := 13
+	if tw <= 0 {
+		return
+	}
+	tmp := image.NewAlpha(image.Rect(0, 0, tw+2, th+2))
+	d := &font.Drawer{
+		Dst:  tmp,
+		Src:  image.Opaque,
+		Face: face,
+		Dot:  fixed.P(1, 11),
+	}
+	d.DrawString(text)
+	b := dst.Bounds()
+	startX := int(math.Round(cx - float64(tw*scale)*0.5))
+	startY := int(math.Round(cy - float64(th*scale)*0.5))
+	for y := 0; y < th+2; y++ {
+		for x := 0; x < tw+2; x++ {
+			a := tmp.AlphaAt(x, y).A
+			if a == 0 {
+				continue
+			}
+			for sy := 0; sy < scale; sy++ {
+				dy := startY + y*scale + sy
+				if dy < b.Min.Y || dy >= b.Max.Y {
+					continue
+				}
+				for sx := 0; sx < scale; sx++ {
+					dx := startX + x*scale + sx
+					if dx < b.Min.X || dx >= b.Max.X {
+						continue
+					}
+					idx := dst.PixOffset(dx, dy)
+					dst.Pix[idx+0] = col.R
+					dst.Pix[idx+1] = col.G
+					dst.Pix[idx+2] = col.B
+					dst.Pix[idx+3] = col.A
+				}
+			}
+		}
+	}
+}
+
+func drawFilledRect(dst *image.NRGBA, x0, y0, x1, y1 int, col color.NRGBA) {
+	b := dst.Bounds()
+	x0 = max(b.Min.X, x0)
+	y0 = max(b.Min.Y, y0)
+	x1 = min(b.Max.X, x1)
+	y1 = min(b.Max.Y, y1)
+	srcA := float64(col.A) / 255.0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			idx := dst.PixOffset(x, y)
+			da := float64(dst.Pix[idx+3]) / 255.0
+			oa := srcA + da*(1-srcA)
+			if oa <= 1e-6 {
+				continue
+			}
+			dst.Pix[idx+0] = uint8((float64(col.R)*srcA + float64(dst.Pix[idx+0])*da*(1-srcA)) / oa)
+			dst.Pix[idx+1] = uint8((float64(col.G)*srcA + float64(dst.Pix[idx+1])*da*(1-srcA)) / oa)
+			dst.Pix[idx+2] = uint8((float64(col.B)*srcA + float64(dst.Pix[idx+2])*da*(1-srcA)) / oa)
+			dst.Pix[idx+3] = uint8(oa * 255.0)
+		}
+	}
+}
+
 func renderStrokesOnNRGBA(out *image.NRGBA, strokes []CanvasStroke) {
 	if len(strokes) == 0 {
 		return
@@ -177,7 +297,6 @@ func renderStrokesOnNRGBA(out *image.NRGBA, strokes []CanvasStroke) {
 		if len(s.Points) == 0 {
 			continue
 		}
-		erase := s.Tool == CanvasStrokeToolEraser
 		col := parseHexColorRGBA(s.Color)
 		if s.Opacity > 0 && s.Opacity < 1 {
 			col.A = uint8(float64(col.A) * s.Opacity)
@@ -187,6 +306,60 @@ func renderStrokesOnNRGBA(out *image.NRGBA, strokes []CanvasStroke) {
 			sw = 4
 		}
 		radius := (sw * scale) * 0.5
+
+		switch s.Tool {
+		case CanvasStrokeToolPin:
+			px := s.Points[0].X * float64(w)
+			py := s.Points[0].Y * float64(h)
+			pinR := max(10.0, 11.0*scale)
+			drawThickSegment(layer, px, py, px, py, pinR+max(1.5, 2.0*scale), color.NRGBA{R: 255, G: 255, B: 255, A: 255}, false)
+			drawThickSegment(layer, px, py, px, py, pinR, col, false)
+			label := strconv.Itoa(s.Index)
+			if s.Index <= 0 {
+				label = "•"
+			}
+			txtScale := max(1, int(math.Round(scale*1.2)))
+			drawScaledLabel(layer, label, px, py, txtScale, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+			continue
+		case CanvasStrokeToolArrow:
+			x0 := s.Points[0].X * float64(w)
+			y0 := s.Points[0].Y * float64(h)
+			last := s.Points[len(s.Points)-1]
+			x1 := last.X * float64(w)
+			y1 := last.Y * float64(h)
+			drawThickSegment(layer, x0, y0, x1, y1, radius, col, false)
+			dx := x1 - x0
+			dy := y1 - y0
+			segLen := math.Hypot(dx, dy)
+			if segLen > 1 {
+				ux, uy := dx/segLen, dy/segLen
+				headLen := max(radius*4.5, min(segLen*0.35, 18.0*scale))
+				wing := headLen * 0.58
+				bx := x1 - ux*headLen
+				by := y1 - uy*headLen
+				px, py := -uy, ux
+				drawThickSegment(layer, x1, y1, bx+px*wing, by+py*wing, radius, col, false)
+				drawThickSegment(layer, x1, y1, bx-px*wing, by-py*wing, radius, col, false)
+			}
+			continue
+		case CanvasStrokeToolText:
+			px := s.Points[0].X * float64(w)
+			py := s.Points[0].Y * float64(h)
+			txt := strings.TrimSpace(s.Text)
+			if txt == "" {
+				continue
+			}
+			txtScale := max(1, int(math.Round(scale*1.2)))
+			tw := font.MeasureString(basicfont.Face7x13, txt).Ceil() * txtScale
+			th := 13 * txtScale
+			padX := int(math.Round(6 * scale))
+			padY := int(math.Round(4 * scale))
+			drawFilledRect(layer, int(px)-padX, int(py)-th/2-padY, int(px)+tw+padX, int(py)+th/2+padY, color.NRGBA{R: 18, G: 18, B: 22, A: 215})
+			drawScaledLabel(layer, txt, px+float64(tw)*0.5, py, txtScale, col)
+			continue
+		}
+
+		erase := s.Tool == CanvasStrokeToolEraser
 		if len(s.Points) == 1 {
 			px := s.Points[0].X * float64(w)
 			py := s.Points[0].Y * float64(h)
@@ -250,6 +423,68 @@ func CompositeAnnotatedImage(imagePath string, strokes []CanvasStroke) ([]byte, 
 	return buf.Bytes(), nil
 }
 
+func CompositeOutpaintImage(imagePath string, scale float64, aspect string) ([]byte, error) {
+	f, err := os.Open(imagePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	src, _, err := image.Decode(f)
+	if err != nil {
+		return nil, err
+	}
+	bounds := src.Bounds()
+	sw := bounds.Dx()
+	sh := bounds.Dy()
+	if sw <= 0 || sh <= 0 {
+		return nil, errors.New("invalid source image dimensions")
+	}
+	if scale <= 1.0 {
+		scale = 1.5
+	}
+	if scale > 3.0 {
+		scale = 3.0
+	}
+	dw := int(math.Round(float64(sw) * scale))
+	dh := int(math.Round(float64(sh) * scale))
+
+	switch strings.TrimSpace(aspect) {
+	case "16:9":
+		target := 16.0 / 9.0
+		dw = max(sw, int(math.Round(float64(sh)*target)))
+		dh = max(sh, int(math.Round(float64(dw)/target)))
+	case "9:16":
+		target := 9.0 / 16.0
+		dh = max(sh, int(math.Round(float64(sw)/target)))
+		dw = max(sw, int(math.Round(float64(dh)*target)))
+	case "1:1":
+		side := max(sw, sh)
+		if side == sw && side == sh {
+			side = int(math.Round(float64(side) * scale))
+		}
+		dw, dh = side, side
+	case "4:3":
+		target := 4.0 / 3.0
+		dw = max(sw, int(math.Round(float64(sh)*target)))
+		dh = max(sh, int(math.Round(float64(dw)/target)))
+	case "3:4":
+		target := 3.0 / 4.0
+		dh = max(sh, int(math.Round(float64(sw)/target)))
+		dw = max(sw, int(math.Round(float64(dh)*target)))
+	}
+
+	out := image.NewNRGBA(image.Rect(0, 0, dw, dh))
+	ox := (dw - sw) / 2
+	oy := (dh - sh) / 2
+	draw.Draw(out, image.Rect(ox, oy, ox+sw, oy+sh), src, bounds.Min, draw.Src)
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, out); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func (m *LibraryManager) newAIImageHTTPClient(useProxy bool) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if useProxy && m.userData != nil {
@@ -261,6 +496,79 @@ func (m *LibraryManager) newAIImageHTTPClient(useProxy bool) *http.Client {
 		Transport: tr,
 		Timeout:   180 * time.Second,
 	}
+}
+
+func (m *LibraryManager) FetchAIImageModels(ctx context.Context, baseURL, apiKey string, useProxy bool) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	apiKey = strings.TrimSpace(apiKey)
+	if baseURL == "" {
+		return nil, errors.New("base URL is required")
+	}
+	client := m.newAIImageHTTPClient(useProxy)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("fetch models HTTP %d: %s", resp.StatusCode, strings.TrimSpace(extractAPIErrorMessage(body)))
+	}
+	var parsed struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		Models []json.RawMessage `json:"models"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("decode models response: %w", err)
+	}
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(parsed.Data)+len(parsed.Models))
+	addModel := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	for _, d := range parsed.Data {
+		addModel(d.ID)
+	}
+	for _, raw := range parsed.Models {
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			addModel(s)
+			continue
+		}
+		var obj struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(raw, &obj) == nil {
+			if obj.ID != "" {
+				addModel(obj.ID)
+			} else if obj.Name != "" {
+				addModel(obj.Name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 func detectGeneratedImageExt(data []byte, contentType string) string {
@@ -294,11 +602,43 @@ func aiImageShortName(prompt string) string {
 	return p
 }
 
+func defaultPromptForOperation(op string) string {
+	switch op {
+	case AIImageOpOutpaint:
+		return "Seamlessly outpaint and expand the transparent border areas around the image, naturally extending the background, lighting, textures, and composition while keeping the original central content intact."
+	case AIImageOpUpscale:
+		return "Upscale and enhance this image to ultra-high definition with crisp fine details, natural textures, and clean edges while faithfully preserving the original composition, colors, and subjects."
+	case AIImageOpCutout:
+		return "Extract and isolate the main foreground subject cleanly and remove the entire background, returning only the subject with crisp edges on a transparent background."
+	default:
+		return ""
+	}
+}
+
+func (m *LibraryManager) resolveItemFilePath(itemID string) (string, error) {
+	item, err := m.GetItem(itemID)
+	if err != nil || item == nil {
+		return "", errors.New("reference item not found")
+	}
+	imgPath := item.FilePath
+	if imgPath == "" && item.ItemPath != "" && item.Filename != "" {
+		imgPath = filepath.Join(item.ItemPath, item.Filename)
+	}
+	if imgPath == "" {
+		return "", errors.New("reference item file path unavailable")
+	}
+	return imgPath, nil
+}
+
 func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerateRequest) (*AIImageGenerateResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	op := strings.TrimSpace(req.Operation)
 	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		prompt = defaultPromptForOperation(op)
+	}
 	if prompt == "" {
 		return nil, errors.New("prompt is required")
 	}
@@ -313,6 +653,9 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 	if model == "" {
 		model = cfg.Model
 	}
+	if model == "" && len(cfg.Models) > 0 {
+		model = cfg.Models[0]
+	}
 	size := strings.TrimSpace(req.Size)
 	if size == "" {
 		size = cfg.DefaultSize
@@ -320,28 +663,49 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 
 	client := m.newAIImageHTTPClient(cfg.UseProxy)
 
+	refs := make([]AIImageReference, 0, len(req.References)+1)
+	if len(req.References) > 0 {
+		refs = append(refs, req.References...)
+	} else if strings.TrimSpace(req.RefItemID) != "" || len(req.RefStrokes) > 0 {
+		refs = append(refs, AIImageReference{
+			ItemID:  req.RefItemID,
+			Strokes: req.RefStrokes,
+			Width:   req.RefWidth,
+			Height:  req.RefHeight,
+		})
+	}
+
+	var refImages [][]byte
+	for _, ref := range refs {
+		if strings.TrimSpace(ref.ItemID) != "" {
+			imgPath, pathErr := m.resolveItemFilePath(ref.ItemID)
+			if pathErr != nil {
+				return nil, pathErr
+			}
+			var pngBytes []byte
+			var compErr error
+			if op == AIImageOpOutpaint && len(refs) == 1 {
+				pngBytes, compErr = CompositeOutpaintImage(imgPath, req.OutpaintScale, req.OutpaintAspect)
+			} else {
+				pngBytes, compErr = CompositeAnnotatedImage(imgPath, ref.Strokes)
+			}
+			if compErr != nil {
+				return nil, fmt.Errorf("prepare reference image: %w", compErr)
+			}
+			refImages = append(refImages, pngBytes)
+		} else if len(ref.Strokes) > 0 {
+			pngBytes, compErr := CompositeWhiteboardImage(ref.Width, ref.Height, ref.Strokes)
+			if compErr != nil {
+				return nil, fmt.Errorf("prepare whiteboard sketch: %w", compErr)
+			}
+			refImages = append(refImages, pngBytes)
+		}
+	}
+
 	var rawBody []byte
 	var err error
-	if strings.TrimSpace(req.RefItemID) != "" {
-		item, itemErr := m.GetItem(req.RefItemID)
-		if itemErr != nil || item == nil {
-			return nil, errors.New("reference item not found")
-		}
-		imgPath := item.FilePath
-		if imgPath == "" && item.ItemPath != "" && item.Filename != "" {
-			imgPath = filepath.Join(item.ItemPath, item.Filename)
-		}
-		pngBytes, compErr := CompositeAnnotatedImage(imgPath, req.RefStrokes)
-		if compErr != nil {
-			return nil, fmt.Errorf("prepare reference image: %w", compErr)
-		}
-		rawBody, err = postAIImageEdit(ctx, client, cfg, model, prompt, size, pngBytes)
-	} else if len(req.RefStrokes) > 0 {
-		pngBytes, compErr := CompositeWhiteboardImage(req.RefWidth, req.RefHeight, req.RefStrokes)
-		if compErr != nil {
-			return nil, fmt.Errorf("prepare whiteboard sketch: %w", compErr)
-		}
-		rawBody, err = postAIImageEdit(ctx, client, cfg, model, prompt, size, pngBytes)
+	if len(refImages) > 0 {
+		rawBody, err = postAIImageEditMulti(ctx, client, cfg, model, prompt, size, refImages)
 	} else {
 		rawBody, err = postAIImageGeneration(ctx, client, cfg, model, prompt, size, true)
 		if err != nil && strings.Contains(strings.ToLower(err.Error()), "response_format") {
@@ -460,7 +824,7 @@ func postAIImageGeneration(ctx context.Context, client *http.Client, cfg AIImage
 	return respBody, nil
 }
 
-func postAIImageEdit(ctx context.Context, client *http.Client, cfg AIImageSettings, model, prompt, size string, pngBytes []byte) ([]byte, error) {
+func postAIImageEditMulti(ctx context.Context, client *http.Client, cfg AIImageSettings, model, prompt, size string, images [][]byte) ([]byte, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	_ = mw.WriteField("model", model)
@@ -469,12 +833,22 @@ func postAIImageEdit(ctx context.Context, client *http.Client, cfg AIImageSettin
 	if size != "" {
 		_ = mw.WriteField("size", size)
 	}
-	part, err := mw.CreateFormFile("image", "reference.png")
-	if err != nil {
-		return nil, err
+	fieldName := "image"
+	if len(images) > 1 {
+		fieldName = "image[]"
 	}
-	if _, err := part.Write(pngBytes); err != nil {
-		return nil, err
+	for i, pngBytes := range images {
+		name := "reference.png"
+		if len(images) > 1 {
+			name = fmt.Sprintf("reference_%d.png", i+1)
+		}
+		part, err := mw.CreateFormFile(fieldName, name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := part.Write(pngBytes); err != nil {
+			return nil, err
+		}
 	}
 	if err := mw.Close(); err != nil {
 		return nil, err

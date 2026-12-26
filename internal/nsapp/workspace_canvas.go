@@ -278,6 +278,11 @@ func cloneCanvasData(src core.CanvasData) core.CanvasData {
 	} else {
 		out.Nodes = []core.CanvasNode{}
 	}
+	if src.Groups != nil {
+		out.Groups = slices.Clone(src.Groups)
+	} else {
+		out.Groups = []core.CanvasGroup{}
+	}
 	if src.Edges != nil {
 		out.Edges = slices.Clone(src.Edges)
 	} else {

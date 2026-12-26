@@ -471,6 +471,13 @@ func (s *Service) GenerateAIImage(ctx context.Context, req AIImageGenerateReques
 	return s.mgr.GenerateAIImage(ctx, req)
 }
 
+func (s *Service) FetchAIImageModels(ctx context.Context, baseURL, apiKey string, useProxy bool) ([]string, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.FetchAIImageModels(ctx, baseURL, apiKey, useProxy)
+}
+
 func (s *Service) ShrinkDBMemory() {
 	if s == nil {
 		return

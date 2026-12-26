@@ -1473,3 +1473,160 @@ func BenchmarkEraserAABB1000Strokes(b *testing.B) {
 		eng.eraseSegment(-500, -500, -450, -450)
 	}
 }
+
+func TestCanvasEngine_GroupStackLayoutSingleOpsAndSmartEdit(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	img := image.NewNRGBA(image.Rect(0, 0, 24, 24))
+	for y := 0; y < 24; y++ {
+		for x := 0; x < 24; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 220, G: 180, B: 60, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	b64 := base64.StdEncoding.EncodeToString(buf.Bytes())
+
+	var lastReqModel string
+	var lastImgCount int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]string{
+					{"id": "seedream-5.5"},
+					{"id": "gpt-image-1"},
+				},
+			})
+			return
+		}
+		if r.URL.Path == "/v1/images/edits" {
+			if err := r.ParseMultipartForm(16 << 20); err == nil {
+				lastReqModel = r.FormValue("model")
+				files := r.MultipartForm.File["image[]"]
+				if len(files) == 0 {
+					files = r.MultipartForm.File["image"]
+				}
+				lastImgCount = len(files)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]string{{"b64_json": b64}},
+		})
+	}))
+	defer srv.Close()
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasUpgradeTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	if err := svc.SetAIImageSettings(core.AIImageSettings{
+		BaseURL:     srv.URL + "/v1",
+		APIKey:      "test-key",
+		Model:       "seedream-5.5",
+		Models:      []string{"seedream-5.5", "gpt-image-1"},
+		DefaultSize: "1024x1024",
+	}); err != nil {
+		t.Fatalf("SetAIImageSettings: %v", err)
+	}
+	it1, err := svc.ImportFromBase64("a.png", b64)
+	if err != nil {
+		t.Fatalf("ImportFromBase64 1: %v", err)
+	}
+	it2, err := svc.ImportFromBase64("b.png", b64)
+	if err != nil {
+		t.Fatalf("ImportFromBase64 2: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	var eng *CanvasEngine
+	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		ws.Bind(cx)
+		eng = NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
+		return nsgocore.View{TestID: "test-root"}
+	}), nsgotest.Size(1280, 800))
+	_ = app
+
+	ws.CreateAndOpenCanvas("Upgrade Board")
+	ws.MutateActiveCanvas(func(d *core.CanvasData) {
+		d.Camera = core.CanvasCamera{X: 0, Y: 0, Zoom: 1}
+		d.Nodes = []core.CanvasNode{
+			{ID: "n1", Kind: core.CanvasNodeKindItem, ItemID: it1.ID, MediaType: "image", X: 100, Y: 100, W: 200, H: 200, ZOrder: 1, Status: core.CanvasNodeStatusDone},
+			{ID: "n2", Kind: core.CanvasNodeKindItem, ItemID: it2.ID, MediaType: "image", X: 420, Y: 140, W: 200, H: 200, ZOrder: 2, Status: core.CanvasNodeStatusDone},
+			{ID: "n3", Kind: core.CanvasNodeKindText, MediaType: "text", X: 800, Y: 100, W: 200, H: 180, ZOrder: 3, Status: core.CanvasNodeStatusDone},
+		}
+	}, true)
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+
+	eng.setSelectedIDs([]string{"n1", "n2"})
+	gid := eng.GroupSelected("Ref Group")
+	if gid == "" || !eng.SelectionHasGroup() {
+		t.Fatalf("expected group created, gid=%q", gid)
+	}
+	eng.setSelectedIDs(nil)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 150, Y: 150}})
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 150, Y: 150}})
+	if len(eng.selectedIDs) != 2 {
+		t.Fatalf("expected clicking grouped node to select both members, got %v", eng.selectedIDs)
+	}
+
+	eng.StackSelected()
+	n1, _ := eng.NodeByID("n1")
+	n2, _ := eng.NodeByID("n2")
+	if n2.X-n1.X != 16 || n2.Y-n1.Y != 12 {
+		t.Fatalf("expected stacked cascade offset (16,12), got n1=(%v,%v) n2=(%v,%v)", n1.X, n1.Y, n2.X, n2.Y)
+	}
+
+	eng.Arrange("columns")
+	n1, _ = eng.NodeByID("n1")
+	n2, _ = eng.NodeByID("n2")
+	n3, _ := eng.NodeByID("n3")
+	if n1.X != n2.X || n2.Y <= n1.Y || n3.X != 800 {
+		t.Fatalf("expected columns layout only on selected nodes, got n1=%+v n2=%+v n3=%+v", n1, n2, n3)
+	}
+
+	eng.UngroupSelected()
+	if eng.SelectionHasGroup() {
+		t.Fatal("expected selection ungrouped")
+	}
+
+	tr := host.Translator()
+	eng.setSelectedIDs([]string{"n1", "n2"})
+	eng.AddSelectedAsAIRefs()
+	eng.hud.AIModel.Set("gpt-image-1")
+	eng.hud.AIPrompt.Set("merge two styles")
+	eng.TriggerAIGenerate(tr, "")
+	if lastReqModel != "gpt-image-1" || lastImgCount != 2 {
+		t.Fatalf("expected multi-ref AI generate with gpt-image-1 and 2 images, got model=%s count=%d", lastReqModel, lastImgCount)
+	}
+
+	if !eng.TriggerSingleImageOperation(tr, "n1", core.AIImageOpUpscale, "") {
+		t.Fatal("expected upscale operation to start")
+	}
+	if !eng.TriggerSingleImageOperation(tr, "n1", core.AIImageOpOutpaint, "16:9") {
+		t.Fatal("expected outpaint operation to start")
+	}
+	if !eng.TriggerSingleImageOperation(tr, "n1", core.AIImageOpCutout, "") {
+		t.Fatal("expected cutout operation to start")
+	}
+
+	eng.OpenDrawEditor("n1")
+	if eng.hud.EditingDrawNodeID.Get() != "n1" {
+		t.Fatal("expected draw editor to open for n1")
+	}
+	if !eng.TriggerAIEditFromModal(tr, "n1", "change marker 1 to sunflowers", "seedream-5.5", "1536x1536") {
+		t.Fatal("expected TriggerAIEditFromModal to succeed")
+	}
+	if eng.hud.EditingDrawNodeID.Get() != "" {
+		t.Fatal("expected draw editor to close after submitting smart edit")
+	}
+	if lastReqModel != "seedream-5.5" || lastImgCount != 1 {
+		t.Fatalf("expected modal edit with seedream-5.5 and 1 image, got model=%s count=%d", lastReqModel, lastImgCount)
+	}
+}

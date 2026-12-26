@@ -668,6 +668,16 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 			engine.Redo()
 		}
 	})
+	cx.OnKey("mod+g", func() {
+		if hud.EditingDrawNodeID.GetUntracked() == "" && len(engine.selectedIDs) >= 2 {
+			engine.GroupSelected("")
+		}
+	})
+	cx.OnKey("mod+shift+g", func() {
+		if hud.EditingDrawNodeID.GetUntracked() == "" && engine.SelectionHasGroup() {
+			engine.UngroupSelected()
+		}
+	})
 	deleteSelected := func() {
 		if hud.EditingDrawNodeID.GetUntracked() != "" {
 			return
@@ -772,11 +782,37 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 				items = append(items, desktop.MenuItem{
 					Label: tr.T("canvas.useAsAIRef"),
 					OnSelect: func() {
-						engine.setSelectedIDs([]string{n.ID})
-						hud.AIBarOpen.Set(true)
+						if !slices.Contains(engine.selectedIDs, n.ID) {
+							engine.setSelectedIDs([]string{n.ID})
+						}
+						engine.AddSelectedAsAIRefs()
 					},
 				})
 				items = append(items, desktop.MenuItem{Separator: true})
+			}
+			if len(engine.selectedIDs) >= 2 {
+				items = append(items,
+					desktop.MenuItem{
+						Label: tr.T("canvas.groupNodes"),
+						OnSelect: func() {
+							engine.GroupSelected(tr.T("canvas.groupDefaultName"))
+						},
+					},
+					desktop.MenuItem{
+						Label: tr.T("canvas.stackNodes"),
+						OnSelect: func() {
+							engine.StackSelected()
+						},
+					},
+				)
+			}
+			if engine.SelectionHasGroup() {
+				items = append(items, desktop.MenuItem{
+					Label: tr.T("canvas.ungroupNodes"),
+					OnSelect: func() {
+						engine.UngroupSelected()
+					},
+				})
 			}
 			items = append(items,
 				desktop.MenuItem{
@@ -993,6 +1029,7 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 			},
 			Children: []nsgocore.Node{
 				arrangeMenuRow("canvas-arrange-rows", tr.T("canvas.arrangeRows"), func() { engine.Arrange("rows") }),
+				arrangeMenuRow("canvas-arrange-columns", tr.T("canvas.arrangeColumns"), func() { engine.Arrange("columns") }),
 				arrangeMenuRow("canvas-arrange-grid", tr.T("canvas.arrangeGrid"), func() { engine.Arrange("grid") }),
 				arrangeMenuRow("canvas-arrange-spread", tr.T("canvas.arrangeSpread"), func() { engine.Arrange("spread") }),
 				arrangeMenuRow("canvas-arrange-compact", tr.T("canvas.arrangeCompact"), func() { engine.Arrange("compact") }),
@@ -1147,14 +1184,32 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 			if !hud.AIBarOpen.Get() {
 				return nil
 			}
+			var availModels []string
+			if ws != nil && ws.svc != nil {
+				cfg := ws.svc.GetAIImageSettings()
+				availModels = cfg.AvailableModels()
+				if curM := strings.TrimSpace(hud.AIModel.GetUntracked()); curM == "" && cfg.Model != "" {
+					hud.AIModel.Set(cfg.Model)
+				}
+			}
+			modelOptions := make([]ui.Option[string], 0, len(availModels))
+			for _, m := range availModels {
+				modelOptions = append(modelOptions, ui.Option[string]{Value: m, Label: m})
+			}
+
 			sizeBtns := make([]nsgocore.Node, 0, len(canvasAISizes))
 			for _, sz := range canvasAISizes {
 				sizeVal := sz
 				label := "1:1"
-				if sz == "1024x1536" {
+				switch sz {
+				case "1024x1536":
 					label = "2:3"
-				} else if sz == "1536x1024" {
+				case "1536x1024":
 					label = "3:2"
+				case "1536x1536":
+					label = "1.5K"
+				case "2048x2048":
+					label = "2K"
 				}
 				sizeBtns = append(sizeBtns, nsgocore.View{
 					TestID: "canvas-ai-size-" + sizeVal,
@@ -1195,8 +1250,8 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 			return nsgocore.View{
 				TestID: "canvas-ai-bar",
 				Style: nsgocore.Style{
-					Width:        nsgocore.Pt(560),
-					MaxWidth:     nsgocore.Pct(92),
+					Width:        nsgocore.Pt(620),
+					MaxWidth:     nsgocore.Pct(94),
 					Padding:      nsgocore.All(10),
 					CornerRadius: 12,
 					BorderWidth:  1,
@@ -1210,18 +1265,16 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifySpaceBetween, Gap: 8},
 						Children: []nsgocore.Node{
 							nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+								refIDs := engine.EffectiveAIRefNodeIDsTracked()
 								modeText := tr.T("canvas.aiModeText")
-								_ = hud.StrokesRev.Get()
-								if selID := engine.SingleSelectedIDTracked(); selID != "" {
-									if refNode, ok := engine.NodeByID(selID); ok {
-										if refNode.ItemID != "" {
-											if engine.StrokeCountForNode(refNode.ID) > 0 {
-												modeText = tr.T("canvas.aiModeRefAnnotated")
-											} else {
-												modeText = tr.T("canvas.aiModeRef")
-											}
-										} else if refNode.Kind == core.CanvasNodeKindBoard && engine.StrokeCountForNode(refNode.ID) > 0 {
+								if len(refIDs) > 1 {
+									modeText = tr.Tf("canvas.aiModeMultiRef", map[string]any{"count": len(refIDs)})
+								} else if len(refIDs) == 1 {
+									if refNode, ok := engine.NodeByID(refIDs[0]); ok {
+										if engine.StrokeCountForNode(refNode.ID) > 0 {
 											modeText = tr.T("canvas.aiModeRefAnnotated")
+										} else {
+											modeText = tr.T("canvas.aiModeRef")
 										}
 									}
 								}
@@ -1234,19 +1287,129 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 								}
 							}),
 							nsgocore.View{
-								Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 3},
-								Children: append(sizeBtns,
-									nsgocore.View{
-										Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(14), Margin: nsgocore.Symmetric(0, 3)},
-										StyleFunc: ui.Filled(colors.Border),
-									},
-									appui.GhostIconButton("canvas-ai-bar-close", icons.X, tr.T("common.close"), 24, func() {
-										hud.AIBarOpen.Set(false)
-									}),
-								),
+								Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+								Children: func() []nsgocore.Node {
+									right := make([]nsgocore.Node, 0, len(sizeBtns)+3)
+									if len(modelOptions) > 0 {
+										right = append(right, nsgocore.View{
+											Style: nsgocore.Style{Width: nsgocore.Pt(148)},
+											Children: []nsgocore.Node{
+												appui.StyledSelect(cx, appui.SelectSpec[string]{
+													TestID:   "canvas-ai-model-select",
+													Value:    hud.AIModel.Get,
+													Options:  modelOptions,
+													OnChange: hud.AIModel.Set,
+												}),
+											},
+										})
+									}
+									right = append(right, sizeBtns...)
+									right = append(right,
+										nsgocore.View{
+											Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(14), Margin: nsgocore.Symmetric(0, 3)},
+											StyleFunc: ui.Filled(colors.Border),
+										},
+										appui.GhostIconButton("canvas-ai-bar-close", icons.X, tr.T("common.close"), 24, func() {
+											hud.AIBarOpen.Set(false)
+										}),
+									)
+									return right
+								}(),
 							},
 						},
 					},
+					nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+						refIDs := engine.EffectiveAIRefNodeIDsTracked()
+						explicit := hud.AIRefNodeIDs.Get()
+						if len(refIDs) == 0 {
+							return nil
+						}
+						chips := make([]nsgocore.Node, 0, len(refIDs)+1)
+						for i, rid := range refIDs {
+							id := rid
+							label := tr.Tf("canvas.aiRefChipLabel", map[string]any{"index": i + 1})
+							if nd, ok := engine.NodeByID(id); ok && strings.TrimSpace(nd.Label) != "" {
+								r := []rune(strings.TrimSpace(nd.Label))
+								if len(r) > 14 {
+									label = string(r[:14]) + "…"
+								} else {
+									label = string(r)
+								}
+							}
+							chips = append(chips, nsgocore.View{
+								TestID: "canvas-ai-ref-chip-" + id,
+								Style: nsgocore.Style{
+									Direction:    nsgocore.Row,
+									AlignItems:   nsgocore.AlignCenter,
+									Gap:          4,
+									Padding:      nsgocore.Symmetric(3, 7),
+									CornerRadius: 999,
+									BorderWidth:  1,
+								},
+								StyleFunc: func() nsgocore.Style {
+									return nsgocore.Style{
+										Background:  colors.Accent().Faded(0.12),
+										BorderColor: colors.Accent().Faded(0.35),
+									}
+								},
+								Children: []nsgocore.Node{
+									icons.Node(icons.Image, 11, colors.Accent),
+									ui.Text(label, 11, ui.Medium, colors.Text),
+									nsgocore.Show{
+										When: func() bool { return slices.Contains(explicit, id) },
+										Then: func(*nsgocore.Scope) nsgocore.Node {
+											return nsgocore.View{
+												TestID: "canvas-ai-ref-remove-" + id,
+												Role:   nsgocore.RoleButton,
+												OnPress: func(nsgocore.PressEvent) {
+													engine.RemoveAIRefNode(id)
+												},
+												Style: nsgocore.Style{
+													Width:          nsgocore.Pt(14),
+													Height:         nsgocore.Pt(14),
+													CornerRadius:   7,
+													AlignItems:     nsgocore.AlignCenter,
+													JustifyContent: nsgocore.JustifyCenter,
+												},
+												Children: []nsgocore.Node{
+													icons.Node(icons.X, 10, colors.Muted),
+												},
+											}
+										},
+									},
+								},
+							})
+						}
+						if len(explicit) > 0 {
+							chips = append(chips, nsgocore.View{
+								TestID: "canvas-ai-ref-clear",
+								Role:   nsgocore.RoleButton,
+								OnPress: func(nsgocore.PressEvent) {
+									engine.SetAIRefNodes(nil)
+								},
+								Style: nsgocore.Style{
+									Padding:      nsgocore.Symmetric(3, 7),
+									CornerRadius: 999,
+								},
+								StyleFunc: func() nsgocore.Style {
+									return nsgocore.Style{Hover: &nsgocore.Style{Background: colors.Hover()}}
+								},
+								Children: []nsgocore.Node{
+									ui.Text(tr.T("canvas.aiClearRefs"), 11, ui.Regular, colors.Muted),
+								},
+							})
+						}
+						return nsgocore.View{
+							TestID: "canvas-ai-ref-row",
+							Style: nsgocore.Style{
+								Direction:  nsgocore.Row,
+								AlignItems: nsgocore.AlignCenter,
+								Wrap:       nsgocore.Wrap,
+								Gap:        5,
+							},
+							Children: chips,
+						}
+					}),
 					nsgocore.View{
 						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 						Children: []nsgocore.Node{
@@ -1511,66 +1674,417 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 			},
 		}
 
-		floatingNodeEditBtn := nsgocore.Show{
-			When: func() bool {
-				if hud.EditingDrawNodeID.Get() != "" {
-					return false
-				}
-				return engine.CanDrawEditNode(engine.SingleSelectedIDTracked())
-			},
-			Then: func(*nsgocore.Scope) nsgocore.Node {
-				return nsgocore.View{
-					TestID:  "canvas-edit-node-btn",
-					Label:   tr.T("canvas.editDraw"),
-					Role:    nsgocore.RoleButton,
-					HitSlop: nsgocore.All(4),
-					OnPress: func(nsgocore.PressEvent) {
-						if selID := engine.SingleSelectedID(); selID != "" {
-							engine.OpenDrawEditor(selID)
+		floatActionBtn := func(testID, label string, icon func() *icons.Icon, accent bool, onPress func()) nsgocore.Node {
+			return nsgocore.View{
+				TestID:  testID,
+				Label:   label,
+				Role:    nsgocore.RoleButton,
+				HitSlop: nsgocore.All(2),
+				OnPress: func(nsgocore.PressEvent) { onPress() },
+				Style: nsgocore.Style{
+					Height:       nsgocore.Pt(28),
+					Padding:      nsgocore.Symmetric(0, 9),
+					CornerRadius: 7,
+					Direction:    nsgocore.Row,
+					AlignItems:   nsgocore.AlignCenter,
+					Gap:          5,
+				},
+				StyleFunc: func() nsgocore.Style {
+					if accent {
+						return nsgocore.Style{
+							Background: colors.Accent().Faded(0.14),
+							Hover:      &nsgocore.Style{Background: colors.Accent().Faded(0.24)},
 						}
+					}
+					return nsgocore.Style{
+						Background: nsgocore.Transparent,
+						Hover:      &nsgocore.Style{Background: colors.Hover()},
+					}
+				},
+				Children: []nsgocore.Node{
+					icons.Node(icon, 13.5, func() nsgocore.Color {
+						if accent {
+							return colors.Accent()
+						}
+						return colors.Text()
+					}),
+					nsgocore.Text{
+						Content: label,
+						Style:   nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
+						StyleFunc: func() nsgocore.Style {
+							if accent {
+								return nsgocore.Style{Color: colors.Accent()}
+							}
+							return nsgocore.Style{Color: colors.Text()}
+						},
 					},
+				},
+			}
+		}
+
+		selTr, selOrigin, selStart, selEnd := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignCenter)
+		popoverMenuRow := func(testID, label string, onPress func()) nsgocore.Node {
+			return nsgocore.View{
+				TestID: testID,
+				Label:  label,
+				Role:   nsgocore.RoleButton,
+				OnPress: func(nsgocore.PressEvent) {
+					onPress()
+				},
+				Style: nsgocore.Style{
+					Height:         nsgocore.Pt(28),
+					Padding:        nsgocore.Symmetric(0, 10),
+					CornerRadius:   6,
+					JustifyContent: nsgocore.JustifyCenter,
+				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{
+						Background: nsgocore.Transparent,
+						Hover:      &nsgocore.Style{Background: colors.Hover()},
+					}
+				},
+				Children: []nsgocore.Node{ui.Text(label, 12, ui.Regular, colors.Text)},
+			}
+		}
+
+		floatingNodeEditBtn := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+			if hud.EditingDrawNodeID.Get() != "" {
+				return nil
+			}
+			sel := hud.SelectedIDs.Get()
+			_ = hud.GroupsRev.Get()
+			if len(sel) == 0 {
+				return nil
+			}
+
+			if len(sel) >= 2 {
+				hasGroup := engine.SelectionHasGroup()
+				hasRefCapable := false
+				for _, id := range sel {
+					if nd, ok := engine.NodeByID(id); ok && engine.isAIRefCapableNode(nd) {
+						hasRefCapable = true
+						break
+					}
+				}
+				layoutPopover := base.Popover{
+					TestID:       "canvas-sel-layout-popover",
+					Open:         hud.SelLayoutOpen.Get,
+					Placement:    nsgocore.PlaceBottom,
+					Align:        nsgocore.AlignCenter,
+					Offset:       6,
+					Margin:       8,
+					OnOpenChange: func(v bool, _ base.Reason) { hud.SelLayoutOpen.Set(v) },
+					Style:        nsgocore.Style{CornerRadius: 7},
+					PopupStyle: nsgocore.Style{
+						Width:           nsgocore.Pt(148),
+						Padding:         nsgocore.All(6),
+						CornerRadius:    10,
+						BorderWidth:     1,
+						Gap:             2,
+						TransformOrigin: selOrigin,
+						Transition:      selTr,
+					},
+					PopupStyleFunc: func() nsgocore.Style {
+						t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignCenter)
+						ps := overlayPopupStyle(cx, host, ws, 10)
+						ps.TransformOrigin = o
+						ps.Transition = t
+						return ps
+					},
+					StartingStyle: selStart,
+					EndingStyle:   selEnd,
+					Trigger: nsgocore.View{
+						TestID: "canvas-sel-layout-btn",
+						Label:  tr.T("canvas.selectionLayout"),
+						Style: nsgocore.Style{
+							Height:       nsgocore.Pt(28),
+							Padding:      nsgocore.Symmetric(0, 9),
+							CornerRadius: 7,
+							Direction:    nsgocore.Row,
+							AlignItems:   nsgocore.AlignCenter,
+							Gap:          4,
+						},
+						StyleFunc: func() nsgocore.Style {
+							if hud.SelLayoutOpen.Get() {
+								return nsgocore.Style{Background: colors.Pressed()}
+							}
+							return nsgocore.Style{
+								Background: nsgocore.Transparent,
+								Hover:      &nsgocore.Style{Background: colors.Hover()},
+							}
+						},
+						Children: []nsgocore.Node{
+							icons.Node(icons.LayoutGrid, 13.5, colors.Text),
+							ui.Text(tr.T("canvas.selectionLayout"), 12, ui.Medium, colors.Text),
+							icons.Node(icons.ChevronDown, 12, colors.Muted),
+						},
+					},
+					Children: []nsgocore.Node{
+						popoverMenuRow("canvas-sel-layout-rows", tr.T("canvas.arrangeRows"), func() {
+							hud.SelLayoutOpen.Set(false)
+							engine.Arrange("rows")
+						}),
+						popoverMenuRow("canvas-sel-layout-columns", tr.T("canvas.arrangeColumns"), func() {
+							hud.SelLayoutOpen.Set(false)
+							engine.Arrange("columns")
+						}),
+						popoverMenuRow("canvas-sel-layout-grid", tr.T("canvas.arrangeGrid"), func() {
+							hud.SelLayoutOpen.Set(false)
+							engine.Arrange("grid")
+						}),
+						popoverMenuRow("canvas-sel-layout-compact", tr.T("canvas.arrangeCompact"), func() {
+							hud.SelLayoutOpen.Set(false)
+							engine.Arrange("compact")
+						}),
+						popoverMenuRow("canvas-sel-layout-spread", tr.T("canvas.arrangeSpread"), func() {
+							hud.SelLayoutOpen.Set(false)
+							engine.Arrange("spread")
+						}),
+					},
+				}
+
+				children := []nsgocore.Node{
+					nsgocore.View{
+						Style: nsgocore.Style{Padding: nsgocore.Symmetric(0, 8)},
+						Children: []nsgocore.Node{
+							ui.Text(tr.Tf("canvas.selectedNodesCount", map[string]any{"count": len(sel)}), 11.5, ui.Medium, colors.Muted),
+						},
+					},
+					nsgocore.View{
+						Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(16), Margin: nsgocore.Symmetric(0, 2)},
+						StyleFunc: ui.Filled(colors.Border),
+					},
+				}
+				if hasRefCapable {
+					children = append(children, floatActionBtn("canvas-sel-ai-ref", tr.T("canvas.img2img"), icons.Sparkles, true, func() {
+						engine.AddSelectedAsAIRefs()
+					}))
+				}
+				children = append(children, floatActionBtn("canvas-sel-stack", tr.T("canvas.stackNodes"), icons.Layers, false, func() {
+					engine.StackSelected()
+				}))
+				if hasGroup {
+					children = append(children, floatActionBtn("canvas-sel-ungroup", tr.T("canvas.ungroupNodes"), icons.Unlink, false, func() {
+						engine.UngroupSelected()
+					}))
+				} else {
+					children = append(children, floatActionBtn("canvas-sel-group", tr.T("canvas.groupNodes"), icons.Frame, false, func() {
+						engine.GroupSelected(tr.T("canvas.groupDefaultName"))
+					}))
+				}
+				children = append(children,
+					layoutPopover,
+					nsgocore.View{
+						Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(16), Margin: nsgocore.Symmetric(0, 2)},
+						StyleFunc: ui.Filled(colors.Border),
+					},
+					appui.GhostIconButton("canvas-sel-delete", icons.Trash, tr.T("canvas.removeFromCanvas"), 26, func() {
+						engine.RemoveNodes(engine.selectedIDs)
+					}),
+				)
+
+				return nsgocore.View{
+					TestID: "canvas-multi-selection-bar",
 					Style: nsgocore.Style{
 						Position:     nsgocore.Absolute,
 						ZIndex:       25,
-						Height:       nsgocore.Pt(32),
-						Padding:      nsgocore.Symmetric(0, 11),
-						CornerRadius: 9,
+						Height:       nsgocore.Pt(38),
+						Padding:      nsgocore.Symmetric(0, 6),
+						CornerRadius: 11,
 						BorderWidth:  1,
 						Direction:    nsgocore.Row,
 						AlignItems:   nsgocore.AlignCenter,
-						Gap:          5,
+						Gap:          3,
+						Shadows: []nsgocore.BoxShadow{
+							{Offset: nsgocore.Point{Y: 6}, Blur: 18, Color: ui.Black(0.24)},
+						},
 					},
 					StyleFunc: func() nsgocore.Style {
 						_ = hud.OverlayTransformRev.Get()
-						selID := engine.SingleSelectedIDTracked()
-						nd, ok := engine.NodeByID(selID)
+						bx, by, bw, _, ok := engine.SelectionBoundsWorld()
 						if !ok {
 							return nsgocore.Style{Display: nsgocore.DisplayNone}
 						}
 						cam := engine.Camera()
 						zoom := clampZoom(cam.Zoom)
-						rightEdge := (nd.X + nd.W - cam.X) * zoom
-						topEdge := (nd.Y - cam.Y) * zoom
-						left := rightEdge + 10
-						if left > engine.viewportW-120 {
-							left = max(12, rightEdge-108)
-						}
-						top := max(12, min(engine.viewportH-100, topEdge))
+						centerX := (bx + bw*0.5 - cam.X) * zoom
+						topEdge := (by - cam.Y) * zoom
+						barW := 430.0
+						left := max(16.0, min(engine.viewportW-barW-16.0, centerX-barW*0.5))
+						top := max(14.0, min(engine.viewportH-120.0, topEdge-52.0))
 						return nsgocore.Style{
 							Left:        nsgocore.Pt(nsgocore.Points(left)),
 							Top:         nsgocore.Pt(nsgocore.Points(top)),
 							Background:  colors.Surface(),
 							BorderColor: colors.Border(),
-							Hover:       &nsgocore.Style{Background: colors.Hover()},
 						}
 					},
+					Children: children,
+				}
+			}
+
+			selID := sel[0]
+			if !engine.CanDrawEditNode(selID) {
+				return nil
+			}
+			nd, ok := engine.NodeByID(selID)
+			if !ok {
+				return nil
+			}
+
+			isImageNode := nd.Kind == core.CanvasNodeKindItem && nd.ItemID != ""
+			var actions []nsgocore.Node
+			if isImageNode {
+				outpaintPopover := base.Popover{
+					TestID:       "canvas-outpaint-popover",
+					Open:         hud.OutpaintMenuOpen.Get,
+					Placement:    nsgocore.PlaceBottom,
+					Align:        nsgocore.AlignCenter,
+					Offset:       6,
+					Margin:       8,
+					OnOpenChange: func(v bool, _ base.Reason) { hud.OutpaintMenuOpen.Set(v) },
+					Style:        nsgocore.Style{CornerRadius: 7},
+					PopupStyle: nsgocore.Style{
+						Width:           nsgocore.Pt(156),
+						Padding:         nsgocore.All(6),
+						CornerRadius:    10,
+						BorderWidth:     1,
+						Gap:             2,
+						TransformOrigin: selOrigin,
+						Transition:      selTr,
+					},
+					PopupStyleFunc: func() nsgocore.Style {
+						t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignCenter)
+						ps := overlayPopupStyle(cx, host, ws, 10)
+						ps.TransformOrigin = o
+						ps.Transition = t
+						return ps
+					},
+					StartingStyle: selStart,
+					EndingStyle:   selEnd,
+					Trigger: nsgocore.View{
+						TestID: "canvas-op-outpaint",
+						Label:  tr.T("canvas.opOutpaint"),
+						Style: nsgocore.Style{
+							Height:       nsgocore.Pt(28),
+							Padding:      nsgocore.Symmetric(0, 9),
+							CornerRadius: 7,
+							Direction:    nsgocore.Row,
+							AlignItems:   nsgocore.AlignCenter,
+							Gap:          4,
+						},
+						StyleFunc: func() nsgocore.Style {
+							if hud.OutpaintMenuOpen.Get() {
+								return nsgocore.Style{Background: colors.Pressed()}
+							}
+							return nsgocore.Style{
+								Background: nsgocore.Transparent,
+								Hover:      &nsgocore.Style{Background: colors.Hover()},
+							}
+						},
+						Children: []nsgocore.Node{
+							icons.Node(icons.Maximize, 13.5, colors.Text),
+							ui.Text(tr.T("canvas.opOutpaint"), 12, ui.Medium, colors.Text),
+						},
+					},
 					Children: []nsgocore.Node{
-						icons.Node(icons.Brush, 14, colors.Accent),
-						ui.Text(tr.T("canvas.editDraw"), 12, ui.Semibold, colors.Text),
+						popoverMenuRow("canvas-outpaint-expand", tr.T("canvas.outpaintExpand15"), func() {
+							hud.OutpaintMenuOpen.Set(false)
+							engine.TriggerSingleImageOperation(tr, selID, core.AIImageOpOutpaint, "expand")
+						}),
+						popoverMenuRow("canvas-outpaint-16-9", tr.T("canvas.outpaint169"), func() {
+							hud.OutpaintMenuOpen.Set(false)
+							engine.TriggerSingleImageOperation(tr, selID, core.AIImageOpOutpaint, "16:9")
+						}),
+						popoverMenuRow("canvas-outpaint-9-16", tr.T("canvas.outpaint916"), func() {
+							hud.OutpaintMenuOpen.Set(false)
+							engine.TriggerSingleImageOperation(tr, selID, core.AIImageOpOutpaint, "9:16")
+						}),
+						popoverMenuRow("canvas-outpaint-1-1", tr.T("canvas.outpaint11"), func() {
+							hud.OutpaintMenuOpen.Set(false)
+							engine.TriggerSingleImageOperation(tr, selID, core.AIImageOpOutpaint, "1:1")
+						}),
 					},
 				}
-			},
-		}
+
+				actions = []nsgocore.Node{
+					floatActionBtn("canvas-edit-node-btn", tr.T("canvas.smartEdit"), icons.WandSparkles, true, func() {
+						engine.OpenDrawEditor(selID)
+					}),
+					outpaintPopover,
+					floatActionBtn("canvas-op-upscale", tr.T("canvas.opUpscale"), icons.Sparkles, false, func() {
+						engine.TriggerSingleImageOperation(tr, selID, core.AIImageOpUpscale, "")
+					}),
+					floatActionBtn("canvas-op-cutout", tr.T("canvas.opCutout"), icons.Layers, false, func() {
+						engine.TriggerSingleImageOperation(tr, selID, core.AIImageOpCutout, "")
+					}),
+					nsgocore.View{
+						Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(16), Margin: nsgocore.Symmetric(0, 2)},
+						StyleFunc: ui.Filled(colors.Border),
+					},
+					floatActionBtn("canvas-op-ref", tr.T("canvas.img2img"), icons.ImagePlus, false, func() {
+						engine.AddSelectedAsAIRefs()
+					}),
+					appui.GhostIconButton("canvas-op-preview", icons.Eye, tr.T("contextMenu.fullPreview"), 26, func() {
+						if it, found := ws.CanvasItemByID(nd.ItemID); found {
+							ws.activeItem.Set(&it)
+							ws.OpenPreview(nd.ItemID)
+						}
+					}),
+				}
+			} else {
+				actions = []nsgocore.Node{
+					floatActionBtn("canvas-edit-node-btn", tr.T("canvas.editDraw"), icons.Brush, true, func() {
+						engine.OpenDrawEditor(selID)
+					}),
+					floatActionBtn("canvas-op-ref", tr.T("canvas.img2img"), icons.ImagePlus, false, func() {
+						engine.AddSelectedAsAIRefs()
+					}),
+				}
+			}
+
+			return nsgocore.View{
+				TestID: "canvas-single-selection-bar",
+				Style: nsgocore.Style{
+					Position:     nsgocore.Absolute,
+					ZIndex:       25,
+					Height:       nsgocore.Pt(38),
+					Padding:      nsgocore.Symmetric(0, 6),
+					CornerRadius: 11,
+					BorderWidth:  1,
+					Direction:    nsgocore.Row,
+					AlignItems:   nsgocore.AlignCenter,
+					Gap:          3,
+					Shadows: []nsgocore.BoxShadow{
+						{Offset: nsgocore.Point{Y: 6}, Blur: 18, Color: ui.Black(0.24)},
+					},
+				},
+				StyleFunc: func() nsgocore.Style {
+					_ = hud.OverlayTransformRev.Get()
+					cur, found := engine.NodeByID(selID)
+					if !found {
+						return nsgocore.Style{Display: nsgocore.DisplayNone}
+					}
+					cam := engine.Camera()
+					zoom := clampZoom(cam.Zoom)
+					centerX := (cur.X + cur.W*0.5 - cam.X) * zoom
+					topEdge := (cur.Y - cam.Y) * zoom
+					barW := 420.0
+					if !isImageNode {
+						barW = 200.0
+					}
+					left := max(16.0, min(engine.viewportW-barW-16.0, centerX-barW*0.5))
+					top := max(14.0, min(engine.viewportH-120.0, topEdge-52.0))
+					return nsgocore.Style{
+						Left:        nsgocore.Pt(nsgocore.Points(left)),
+						Top:         nsgocore.Pt(nsgocore.Points(top)),
+						Background:  colors.Surface(),
+						BorderColor: colors.Border(),
+					}
+				},
+				Children: actions,
+			}
+		})
 
 		linkAddMenu := nsgocore.Show{
 			When: func() bool {

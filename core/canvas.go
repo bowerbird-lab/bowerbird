@@ -23,6 +23,9 @@ const (
 
 	CanvasStrokeToolBrush  = "brush"
 	CanvasStrokeToolEraser = "eraser"
+	CanvasStrokeToolPin    = "pin"
+	CanvasStrokeToolArrow  = "arrow"
+	CanvasStrokeToolText   = "text"
 )
 
 type CanvasStrokePoint struct {
@@ -38,29 +41,41 @@ type CanvasStroke struct {
 	Width        float64             `json:"width"`
 	Opacity      float64             `json:"opacity,omitempty"`
 	TargetItemID string              `json:"targetItemId,omitempty"`
+	Text         string              `json:"text,omitempty"`
+	Index        int                 `json:"index,omitempty"`
 	Points       []CanvasStrokePoint `json:"points"`
 	CreatedAt    int64               `json:"createdAt"`
 }
 
+type CanvasGroup struct {
+	ID        string `json:"id"`
+	Label     string `json:"label,omitempty"`
+	Color     string `json:"color,omitempty"`
+	CreatedAt int64  `json:"createdAt,omitempty"`
+}
+
 type CanvasNode struct {
-	ID        string  `json:"id"`
-	Kind      string  `json:"kind"`
-	ItemID    string  `json:"itemId,omitempty"`
-	MediaType string  `json:"mediaType,omitempty"`
-	X         float64 `json:"x"`
-	Y         float64 `json:"y"`
-	W         float64 `json:"w"`
-	H         float64 `json:"h"`
-	ZOrder    int     `json:"zOrder,omitempty"`
-	Label     string  `json:"label,omitempty"`
-	Text      string  `json:"text,omitempty"`
-	Prompt    string  `json:"prompt,omitempty"`
-	Size      string  `json:"size,omitempty"`
-	Model     string  `json:"model,omitempty"`
-	RefNodeID string  `json:"refNodeId,omitempty"`
-	Status    string  `json:"status,omitempty"`
-	Error     string  `json:"error,omitempty"`
-	CreatedAt int64   `json:"createdAt,omitempty"`
+	ID         string   `json:"id"`
+	Kind       string   `json:"kind"`
+	ItemID     string   `json:"itemId,omitempty"`
+	MediaType  string   `json:"mediaType,omitempty"`
+	GroupID    string   `json:"groupId,omitempty"`
+	X          float64  `json:"x"`
+	Y          float64  `json:"y"`
+	W          float64  `json:"w"`
+	H          float64  `json:"h"`
+	ZOrder     int      `json:"zOrder,omitempty"`
+	Label      string   `json:"label,omitempty"`
+	Text       string   `json:"text,omitempty"`
+	Prompt     string   `json:"prompt,omitempty"`
+	Size       string   `json:"size,omitempty"`
+	Model      string   `json:"model,omitempty"`
+	Operation  string   `json:"operation,omitempty"`
+	RefNodeID  string   `json:"refNodeId,omitempty"`
+	RefNodeIDs []string `json:"refNodeIds,omitempty"`
+	Status     string   `json:"status,omitempty"`
+	Error      string   `json:"error,omitempty"`
+	CreatedAt  int64    `json:"createdAt,omitempty"`
 }
 
 type CanvasEdge struct {
@@ -112,6 +127,7 @@ type CanvasData struct {
 	Camera    CanvasCamera     `json:"camera"`
 	ToolState *CanvasToolState `json:"toolState,omitempty"`
 	Nodes     []CanvasNode     `json:"nodes,omitempty"`
+	Groups    []CanvasGroup    `json:"groups,omitempty"`
 	Edges     []CanvasEdge     `json:"edges,omitempty"`
 	Strokes   []CanvasStroke   `json:"strokes,omitempty"`
 }
@@ -142,6 +158,7 @@ func defaultCanvasData() CanvasData {
 		Version: 1,
 		Camera:  CanvasCamera{X: 0, Y: 0, Zoom: 1},
 		Nodes:   []CanvasNode{},
+		Groups:  []CanvasGroup{},
 		Edges:   []CanvasEdge{},
 		Strokes: []CanvasStroke{},
 	}
@@ -162,6 +179,9 @@ func normalizeCanvasData(d CanvasData) CanvasData {
 	}
 	if d.Nodes == nil {
 		d.Nodes = []CanvasNode{}
+	}
+	if d.Groups == nil {
+		d.Groups = []CanvasGroup{}
 	}
 	if d.Edges == nil {
 		d.Edges = []CanvasEdge{}

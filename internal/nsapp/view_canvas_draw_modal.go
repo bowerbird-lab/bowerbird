@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -19,16 +20,24 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
+type drawPendingText struct {
+	NormX float64
+	NormY float64
+}
+
 type DrawModalEngine struct {
 	ws     *Workspace
 	parent *CanvasEngine
 	nodeID string
 	ref    *nsgocore.Ref
 
-	toolSig       *nsgocore.Signal[string]
-	brushColorSig *nsgocore.Signal[string]
-	brushWidthSig *nsgocore.Signal[float64]
-	cursorSig     *nsgocore.Signal[nsgocore.Cursor]
+	toolSig        *nsgocore.Signal[string]
+	brushColorSig  *nsgocore.Signal[string]
+	brushWidthSig  *nsgocore.Signal[float64]
+	cursorSig      *nsgocore.Signal[nsgocore.Cursor]
+	overlayRevSig  *nsgocore.Signal[uint64]
+	pendingTextSig *nsgocore.Signal[*drawPendingText]
+	textDraftSig   *nsgocore.Signal[string]
 
 	tool       string
 	brushColor string
@@ -42,6 +51,7 @@ type DrawModalEngine struct {
 	strokes       []strokeEntry
 	strokesRev    uint64
 	liveStream    *liveStrokeStream
+	arrowStart    *core.CanvasStrokePoint
 	undoStack     [][]strokeEntry
 	redoStack     [][]strokeEntry
 	eraseSnapshot []strokeEntry
@@ -82,22 +92,29 @@ func NewDrawModalEngine(cx *nsgocore.Scope, ws *Workspace, parent *CanvasEngine,
 		}
 	}
 	s := &DrawModalEngine{
-		ws:            ws,
-		parent:        parent,
-		nodeID:        nodeID,
-		ref:           &nsgocore.Ref{},
-		toolSig:       nsgocore.NewSignal(cx, canvasToolBrush),
-		brushColorSig: nsgocore.NewSignal(cx, initialColor),
-		brushWidthSig: nsgocore.NewSignal(cx, initialWidth),
-		cursorSig:     nsgocore.NewSignal(cx, nsgocore.CursorCrosshair),
-		tool:          canvasToolBrush,
-		brushColor:    initialColor,
-		brushWidth:    initialWidth,
-		camera:        core.CanvasCamera{Zoom: 1.0},
-		viewportW:     900,
-		viewportH:     640,
-		strokes:       initialStrokes,
-		strokesRev:    1,
+		ws:             ws,
+		parent:         parent,
+		nodeID:         nodeID,
+		ref:            &nsgocore.Ref{},
+		toolSig:        nsgocore.NewSignal(cx, canvasToolPin),
+		brushColorSig:  nsgocore.NewSignal(cx, initialColor),
+		brushWidthSig:  nsgocore.NewSignal(cx, initialWidth),
+		cursorSig:      nsgocore.NewSignal(cx, nsgocore.CursorCrosshair),
+		overlayRevSig:  nsgocore.NewSignal(cx, uint64(1)),
+		pendingTextSig: nsgocore.NewSignal[*drawPendingText](cx, nil),
+		textDraftSig:   nsgocore.NewSignal(cx, ""),
+		tool:           canvasToolPin,
+		brushColor:     initialColor,
+		brushWidth:     initialWidth,
+		camera:         core.CanvasCamera{Zoom: 1.0},
+		viewportW:      900,
+		viewportH:      640,
+		strokes:        initialStrokes,
+		strokesRev:     1,
+	}
+	if nd, ok := parent.NodeByID(nodeID); ok && nd.Kind == core.CanvasNodeKindBoard {
+		s.tool = canvasToolBrush
+		s.toolSig.Set(canvasToolBrush)
 	}
 	s.renderGen.Add(1)
 	return s
@@ -108,15 +125,16 @@ func (s *DrawModalEngine) RenderGen() uint64            { return s.renderGen.Loa
 func (s *DrawModalEngine) ViewportSize() (float64, float64) {
 	return s.viewportW, s.viewportH
 }
-func (s *DrawModalEngine) Camera() core.CanvasCamera           { return s.camera }
-func (s *DrawModalEngine) Nodes() []core.CanvasNode            { return nil }
+func (s *DrawModalEngine) Camera() core.CanvasCamera  { return s.camera }
+func (s *DrawModalEngine) Nodes() []core.CanvasNode   { return nil }
+func (s *DrawModalEngine) Groups() []core.CanvasGroup { return nil }
 func (s *DrawModalEngine) NodeByID(string) (core.CanvasNode, bool) {
 	return s.FocusedNode()
 }
-func (s *DrawModalEngine) Edges() []core.CanvasEdge        { return nil }
-func (s *DrawModalEngine) StrokeEntries() []strokeEntry    { return s.strokes }
-func (s *DrawModalEngine) StrokesState() (uint64, bool)    { return s.strokesRev, false }
-func (s *DrawModalEngine) LiveStream() *liveStrokeStream   { return s.liveStream }
+func (s *DrawModalEngine) Edges() []core.CanvasEdge      { return nil }
+func (s *DrawModalEngine) StrokeEntries() []strokeEntry  { return s.strokes }
+func (s *DrawModalEngine) StrokesState() (uint64, bool)  { return s.strokesRev, false }
+func (s *DrawModalEngine) LiveStream() *liveStrokeStream { return s.liveStream }
 func (s *DrawModalEngine) SelectionState() ([]string, string) {
 	return nil, ""
 }
@@ -133,24 +151,41 @@ func (s *DrawModalEngine) FocusedNode() (core.CanvasNode, bool) {
 	return s.parent.NodeByID(s.nodeID)
 }
 
+func (s *DrawModalEngine) bumpOverlay() {
+	s.overlayRevSig.Set(s.overlayRevSig.GetUntracked() + 1)
+}
+
+func (s *DrawModalEngine) nextPinIndex() int {
+	maxIdx := 0
+	for _, ent := range s.strokes {
+		if ent.stroke.Tool == core.CanvasStrokeToolPin && ent.stroke.Index > maxIdx {
+			maxIdx = ent.stroke.Index
+		}
+	}
+	return maxIdx + 1
+}
+
 func (s *DrawModalEngine) fitToViewport() {
 	n, ok := s.FocusedNode()
 	if !ok || n.W <= 0 || n.H <= 0 || s.viewportW < 40 || s.viewportH < 40 {
 		return
 	}
-	padX := 72.0
-	padY := 112.0
+	padX := 80.0
+	topReserve := 64.0
+	bottomReserve := 168.0
 	availW := max(120.0, s.viewportW-padX*2)
-	availH := max(120.0, s.viewportH-padY*2)
+	availH := max(120.0, s.viewportH-topReserve-bottomReserve)
 	z := min(availW/n.W, availH/n.H)
 	z = max(0.15, min(6.0, z))
+	centerY := topReserve + availH*0.5
 	s.camera = core.CanvasCamera{
 		X:    n.W*0.5 - (s.viewportW*0.5)/z,
-		Y:    n.H*0.5 - ((s.viewportH-32)*0.5)/z,
+		Y:    n.H*0.5 - centerY/z,
 		Zoom: z,
 	}
 	s.fitted = true
 	s.renderGen.Add(1)
+	s.bumpOverlay()
 }
 
 func (s *DrawModalEngine) screenToNodeLocal(sx, sy float64) (float64, float64) {
@@ -188,6 +223,7 @@ func (s *DrawModalEngine) Undo() {
 	s.strokes = prev
 	s.strokesRev++
 	s.renderGen.Add(1)
+	s.bumpOverlay()
 	s.syncBackToCanvas()
 }
 
@@ -202,11 +238,14 @@ func (s *DrawModalEngine) Redo() {
 	s.strokes = next
 	s.strokesRev++
 	s.renderGen.Add(1)
+	s.bumpOverlay()
 	s.syncBackToCanvas()
 }
 
 func (s *DrawModalEngine) ClearAll() {
 	s.finishInteraction()
+	s.pendingTextSig.Set(nil)
+	s.textDraftSig.Set("")
 	if len(s.strokes) == 0 {
 		return
 	}
@@ -214,11 +253,43 @@ func (s *DrawModalEngine) ClearAll() {
 	s.strokes = nil
 	s.strokesRev++
 	s.renderGen.Add(1)
+	s.bumpOverlay()
+	s.syncBackToCanvas()
+}
+
+func (s *DrawModalEngine) CommitPendingText() {
+	pt := s.pendingTextSig.GetUntracked()
+	txt := strings.TrimSpace(s.textDraftSig.GetUntracked())
+	s.pendingTextSig.Set(nil)
+	s.textDraftSig.Set("")
+	if pt == nil || txt == "" {
+		return
+	}
+	s.pushUndo(s.strokes)
+	sk := core.CanvasStroke{
+		ID:           fmt.Sprintf("txt_%d", time.Now().UnixNano()),
+		Tool:         core.CanvasStrokeToolText,
+		Color:        s.brushColor,
+		Width:        s.brushWidth,
+		Opacity:      1,
+		TargetItemID: s.nodeID,
+		Text:         txt,
+		Points:       []core.CanvasStrokePoint{{X: pt.NormX, Y: pt.NormY}},
+		CreatedAt:    time.Now().UnixMilli(),
+	}
+	s.strokes = append(s.strokes, newStrokeEntry(sk))
+	s.strokesRev++
+	s.renderGen.Add(1)
+	s.bumpOverlay()
 	s.syncBackToCanvas()
 }
 
 func (s *DrawModalEngine) SetTool(t string) {
 	s.finishInteraction()
+	if t != canvasToolText {
+		s.pendingTextSig.Set(nil)
+		s.textDraftSig.Set("")
+	}
 	s.tool = t
 	s.toolSig.Set(t)
 	if t != canvasToolBrush && t != canvasToolEraser {
@@ -232,7 +303,7 @@ func (s *DrawModalEngine) SetColor(hex string) {
 	s.brushColor = hex
 	s.brushColorSig.Set(hex)
 	s.parent.SetBrushColor(hex)
-	if s.tool != canvasToolBrush {
+	if s.tool == canvasToolEraser || s.tool == canvasToolPan {
 		s.SetTool(canvasToolBrush)
 		return
 	}
@@ -252,6 +323,8 @@ func (s *DrawModalEngine) updateCursor() {
 		cur = nsgocore.CursorGrabbing
 	} else if s.spaceHeld || s.tool == canvasToolPan {
 		cur = nsgocore.CursorGrab
+	} else if s.tool == canvasToolText {
+		cur = nsgocore.CursorText
 	} else {
 		cur = nsgocore.CursorCrosshair
 	}
@@ -277,6 +350,7 @@ func (s *DrawModalEngine) zoomAround(sx, sy, factor float64) {
 		Zoom: newZoom,
 	}
 	s.renderGen.Add(1)
+	s.bumpOverlay()
 }
 
 func (s *DrawModalEngine) HandleLayout(b nsgocore.Bounds) {
@@ -287,6 +361,7 @@ func (s *DrawModalEngine) HandleLayout(b nsgocore.Bounds) {
 			s.fitToViewport()
 		} else {
 			s.renderGen.Add(1)
+			s.bumpOverlay()
 		}
 	}
 }
@@ -305,6 +380,7 @@ func (s *DrawModalEngine) HandleWheel(ev nsgocore.WheelEvent) {
 	s.camera.X -= float64(ev.Delta.X) / s.camera.Zoom
 	s.camera.Y -= float64(ev.Delta.Y) / s.camera.Zoom
 	s.renderGen.Add(1)
+	s.bumpOverlay()
 }
 
 func (s *DrawModalEngine) HandlePinch(ev nsgocore.GestureEvent) {
@@ -336,6 +412,11 @@ func (s *DrawModalEngine) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 		}
 		return true
 	case "escape":
+		if s.pendingTextSig.GetUntracked() != nil {
+			s.pendingTextSig.Set(nil)
+			s.textDraftSig.Set("")
+			return true
+		}
 		if s.mode != canvasModeIdle {
 			s.finishInteraction()
 			return true
@@ -365,7 +446,7 @@ func (s *DrawModalEngine) eraseSegment(ax, ay, bx, by float64) {
 		return
 	}
 	nx, ny, nw, nh := s.NodeRectOnScreen(n)
-	baseRadius := max(12.0, s.brushWidth*0.75)
+	baseRadius := max(14.0, s.brushWidth*0.75)
 	scale := max(0.4, min(n.W, n.H)/320.0)
 
 	minNX := (min(ax, bx) - nx) / max(1.0, nw)
@@ -377,6 +458,11 @@ func (s *DrawModalEngine) eraseSegment(ax, ay, bx, by float64) {
 		st := ent.stroke
 		if len(st.Points) == 0 {
 			return false
+		}
+		if st.Tool == core.CanvasStrokeToolPin || st.Tool == core.CanvasStrokeToolText {
+			px := nx + st.Points[0].X*nw
+			py := ny + st.Points[0].Y*nh
+			return distPointToSeg(px, py, ax, ay, bx, by) <= max(baseRadius, 22.0)
 		}
 		hitRadius := baseRadius + st.Width*scale*s.camera.Zoom*0.5
 		padNorm := hitRadius / max(1.0, min(nw, nh))
@@ -424,6 +510,7 @@ func (s *DrawModalEngine) eraseSegment(ax, ay, bx, by float64) {
 	s.strokes = kept
 	s.strokesRev++
 	s.renderGen.Add(1)
+	s.bumpOverlay()
 }
 
 func (s *DrawModalEngine) brushSettings() core.CanvasBrushSettings {
@@ -480,6 +567,51 @@ func (s *DrawModalEngine) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 	}
 	rawX := max(0.0, min(1.0, lx/n.W))
 	rawY := max(0.0, min(1.0, ly/n.H))
+
+	switch s.tool {
+	case canvasToolPin:
+		s.pushUndo(s.strokes)
+		sk := core.CanvasStroke{
+			ID:           fmt.Sprintf("pin_%d", time.Now().UnixNano()),
+			Tool:         core.CanvasStrokeToolPin,
+			Color:        s.brushColor,
+			Width:        s.brushWidth,
+			Opacity:      1,
+			TargetItemID: s.nodeID,
+			Index:        s.nextPinIndex(),
+			Points:       []core.CanvasStrokePoint{{X: rawX, Y: rawY}},
+			CreatedAt:    time.Now().UnixMilli(),
+		}
+		s.strokes = append(s.strokes, newStrokeEntry(sk))
+		s.strokesRev++
+		s.renderGen.Add(1)
+		s.bumpOverlay()
+		s.syncBackToCanvas()
+		return
+	case canvasToolText:
+		s.pendingTextSig.Set(&drawPendingText{NormX: rawX, NormY: rawY})
+		s.textDraftSig.Set("")
+		s.bumpOverlay()
+		return
+	case canvasToolArrow:
+		startPt := core.CanvasStrokePoint{X: rawX, Y: rawY}
+		s.arrowStart = &startPt
+		s.mode = canvasModeBrush
+		s.activeButton = ev.Button
+		s.liveStream = newLiveStrokeStream(core.CanvasStroke{
+			ID:           fmt.Sprintf("arr_%d", time.Now().UnixNano()),
+			Tool:         core.CanvasStrokeToolArrow,
+			Color:        s.brushColor,
+			Width:        s.brushWidth,
+			Opacity:      1,
+			TargetItemID: s.nodeID,
+			Points:       []core.CanvasStrokePoint{startPt, startPt},
+			CreatedAt:    time.Now().UnixMilli(),
+		}, true)
+		s.renderGen.Add(1)
+		return
+	}
+
 	ppu := max(1.0, min(n.W, n.H)*s.camera.Zoom)
 	s.smoother = newStrokeSmootherWithSettings(true, ppu, s.brushSettings())
 	s.strokeStartTime = time.Now()
@@ -520,6 +652,7 @@ func (s *DrawModalEngine) HandleMouseMove(ev nsgocore.MouseEvent) {
 		s.camera.X = s.dragStartCamX - dx/s.camera.Zoom
 		s.camera.Y = s.dragStartCamY - dy/s.camera.Zoom
 		s.renderGen.Add(1)
+		s.bumpOverlay()
 	case canvasModeBrush:
 		live := s.liveStream
 		if live == nil {
@@ -532,6 +665,18 @@ func (s *DrawModalEngine) HandleMouseMove(ev nsgocore.MouseEvent) {
 		lx, ly := s.screenToNodeLocal(float64(ev.Position.X), float64(ev.Position.Y))
 		rawX := max(0.0, min(1.0, lx/n.W))
 		rawY := max(0.0, min(1.0, ly/n.H))
+		if live.stroke.Tool == core.CanvasStrokeToolArrow && s.arrowStart != nil {
+			endPt := core.CanvasStrokePoint{X: rawX, Y: rawY}
+			live.stroke.Points = []core.CanvasStrokePoint{*s.arrowStart, endPt}
+			live.bakedBytes = live.bakedBytes[:0]
+			live.bakedSpanCnt = 0
+			live.tailBytes = live.tailBytes[:0]
+			encodeArrowCapsules(&live.tailBytes, live.stroke.Points, live.baseRadius, true, live.rgba)
+			live.tailDirty = true
+			live.generation++
+			s.renderGen.Add(1)
+			return
+		}
 		snap := currentStylusSnapshot()
 		tSec := time.Since(s.strokeStartTime).Seconds()
 		if s.smoother == nil {
@@ -589,12 +734,28 @@ func (s *DrawModalEngine) finishInteraction() {
 	s.hasLastErasePos = false
 	sm := s.smoother
 	s.smoother = nil
+	arrStart := s.arrowStart
+	s.arrowStart = nil
 
 	switch mode {
 	case canvasModeBrush:
 		live := s.liveStream
 		s.liveStream = nil
 		if live != nil && len(live.stroke.Points) > 0 {
+			if live.stroke.Tool == core.CanvasStrokeToolArrow && arrStart != nil {
+				endPt := live.stroke.Points[len(live.stroke.Points)-1]
+				if math.Hypot(endPt.X-arrStart.X, endPt.Y-arrStart.Y) > 0.01 {
+					s.pushUndo(s.strokes)
+					finished := live.stroke
+					finished.Points = []core.CanvasStrokePoint{*arrStart, endPt}
+					s.strokes = append(s.strokes, newStrokeEntry(finished))
+					s.strokesRev++
+					s.bumpOverlay()
+					s.syncBackToCanvas()
+				}
+				s.renderGen.Add(1)
+				break
+			}
 			if sm != nil {
 				if tailPt, ok := sm.CatchUpPoint(); ok {
 					tailPt.X = max(0.0, min(1.0, tailPt.X))
@@ -608,6 +769,7 @@ func (s *DrawModalEngine) finishInteraction() {
 			finished.Points = simplifyStrokePoints(finished.Points, 0.0014)
 			s.strokes = append(s.strokes, newStrokeEntry(finished))
 			s.strokesRev++
+			s.bumpOverlay()
 			s.syncBackToCanvas()
 		}
 		s.renderGen.Add(1)
@@ -638,15 +800,68 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 			renderer.MarkDirty()
 		})
 
+		cx.OnKey("m", func() { st.SetTool(canvasToolPin) })
 		cx.OnKey("b", func() { st.SetTool(canvasToolBrush) })
+		cx.OnKey("a", func() { st.SetTool(canvasToolArrow) })
+		cx.OnKey("t", func() { st.SetTool(canvasToolText) })
 		cx.OnKey("e", func() { st.SetTool(canvasToolEraser) })
 		cx.OnKey("h", func() { st.SetTool(canvasToolPan) })
 		cx.OnKey("mod+z", func() { st.Undo() })
 		cx.OnKey("mod+shift+z", func() { st.Redo() })
 
-		title := tr.T("canvas.editDraw")
-		if nd, ok := st.FocusedNode(); ok && nd.Label != "" {
-			title = nd.Label
+		title := tr.T("canvas.smartEdit")
+		if nd, ok := st.FocusedNode(); ok {
+			if nd.Label != "" {
+				title = nd.Label
+			} else if nd.Kind == core.CanvasNodeKindBoard {
+				title = tr.T("canvas.editDraw")
+			}
+		}
+
+		editPrompt := nsgocore.NewSignal(cx, "")
+		initialModel := hud.AIModel.GetUntracked()
+		initialSize := hud.AISize.GetUntracked()
+		var availModels []string
+		if ws != nil && ws.svc != nil {
+			cfg := ws.svc.GetAIImageSettings()
+			availModels = cfg.AvailableModels()
+			if initialModel == "" {
+				initialModel = cfg.Model
+			}
+			if initialSize == "" {
+				initialSize = cfg.DefaultSize
+			}
+		}
+		if initialSize == "" {
+			initialSize = "1024x1024"
+		}
+		editModel := nsgocore.NewSignal(cx, initialModel)
+		editSize := nsgocore.NewSignal(cx, initialSize)
+
+		modelOptions := make([]ui.Option[string], 0, len(availModels))
+		for _, m := range availModels {
+			modelOptions = append(modelOptions, ui.Option[string]{Value: m, Label: m})
+		}
+		sizeOptions := []ui.Option[string]{
+			{Value: "1024x1024", Label: "1:1"},
+			{Value: "1024x1536", Label: "2:3"},
+			{Value: "1536x1024", Label: "3:2"},
+			{Value: "1536x1536", Label: "1.5K"},
+			{Value: "2048x2048", Label: "2K"},
+		}
+
+		submitSmartEdit := func() {
+			st.finishInteraction()
+			st.CommitPendingText()
+			prompt := strings.TrimSpace(editPrompt.GetUntracked())
+			if prompt == "" {
+				return
+			}
+			m := editModel.GetUntracked()
+			sz := editSize.GetUntracked()
+			hud.AIModel.Set(m)
+			hud.AISize.Set(sz)
+			parent.TriggerAIEditFromModal(tr, nodeID, prompt, m, sz)
 		}
 
 		toolBtn := func(testID, label string, icon func() *icons.Icon, active func() bool, onPress func()) nsgocore.Node {
@@ -702,9 +917,9 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 					}
 				},
 				Style: nsgocore.Style{
-					Width:          nsgocore.Pt(24),
-					Height:         nsgocore.Pt(24),
-					CornerRadius:   12,
+					Width:          nsgocore.Pt(22),
+					Height:         nsgocore.Pt(22),
+					CornerRadius:   11,
 					AlignItems:     nsgocore.AlignCenter,
 					JustifyContent: nsgocore.JustifyCenter,
 				},
@@ -721,9 +936,9 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 					nsgocore.View{
 						PointerEvents: nsgocore.PointerEventsNone,
 						Style: nsgocore.Style{
-							Width:        nsgocore.Pt(16),
-							Height:       nsgocore.Pt(16),
-							CornerRadius: 8,
+							Width:        nsgocore.Pt(14),
+							Height:       nsgocore.Pt(14),
+							CornerRadius: 7,
 							Background:   parseCanvasColor(colHex, 1),
 							BorderWidth:  1.5,
 						},
@@ -741,7 +956,7 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 		widthNodes := make([]nsgocore.Node, 0, len(canvasBrushWidths))
 		for _, bw := range canvasBrushWidths {
 			wVal := bw
-			dotSize := nsgocore.Points(max(4.0, min(14.0, wVal*0.6+2)))
+			dotSize := nsgocore.Points(max(4.0, min(13.0, wVal*0.55+2)))
 			widthNodes = append(widthNodes, nsgocore.View{
 				TestID:  fmt.Sprintf("canvas-width-%d", int(wVal)),
 				Role:    nsgocore.RoleButton,
@@ -753,8 +968,8 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 					}
 				},
 				Style: nsgocore.Style{
-					Width:          nsgocore.Pt(26),
-					Height:         nsgocore.Pt(26),
+					Width:          nsgocore.Pt(24),
+					Height:         nsgocore.Pt(24),
 					CornerRadius:   6,
 					AlignItems:     nsgocore.AlignCenter,
 					JustifyContent: nsgocore.JustifyCenter,
@@ -781,6 +996,131 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 				},
 			})
 		}
+
+		annotationsOverlay := nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+			_ = st.overlayRevSig.Get()
+			nd, ok := st.FocusedNode()
+			if !ok {
+				return nil
+			}
+			nx, ny, nw, nh := st.NodeRectOnScreen(nd)
+			var children []nsgocore.Node
+
+			for _, ent := range st.strokes {
+				sk := ent.stroke
+				if len(sk.Points) == 0 {
+					continue
+				}
+				sx := nx + sk.Points[0].X*nw
+				sy := ny + sk.Points[0].Y*nh
+				switch sk.Tool {
+				case core.CanvasStrokeToolPin:
+					label := strconv.Itoa(sk.Index)
+					if sk.Index <= 0 {
+						label = "•"
+					}
+					children = append(children, nsgocore.View{
+						TestID:        "canvas-pin-badge-" + sk.ID,
+						PointerEvents: nsgocore.PointerEventsNone,
+						Style: nsgocore.Style{
+							Position:       nsgocore.Absolute,
+							Left:           nsgocore.Pt(nsgocore.Points(sx - 12)),
+							Top:            nsgocore.Pt(nsgocore.Points(sy - 12)),
+							Width:          nsgocore.Pt(24),
+							Height:         nsgocore.Pt(24),
+							CornerRadius:   12,
+							Background:     parseCanvasColor(sk.Color, 1),
+							BorderWidth:    2,
+							BorderColor:    nsgocore.Color(0xFFFFFFFF),
+							AlignItems:     nsgocore.AlignCenter,
+							JustifyContent: nsgocore.JustifyCenter,
+						},
+						Children: []nsgocore.Node{
+							nsgocore.Text{
+								Content: label,
+								Style:   nsgocore.Style{FontSize: 11, FontWeight: ui.Bold, Color: nsgocore.Color(0xFFFFFFFF)},
+							},
+						},
+					})
+				case core.CanvasStrokeToolText:
+					children = append(children, nsgocore.View{
+						TestID:        "canvas-text-badge-" + sk.ID,
+						PointerEvents: nsgocore.PointerEventsNone,
+						Style: nsgocore.Style{
+							Position:     nsgocore.Absolute,
+							Left:         nsgocore.Pt(nsgocore.Points(sx)),
+							Top:          nsgocore.Pt(nsgocore.Points(sy - 12)),
+							Padding:      nsgocore.Symmetric(3, 8),
+							CornerRadius: 6,
+							Background:   ui.Black(0.78),
+							BorderWidth:  1,
+							BorderColor:  parseCanvasColor(sk.Color, 0.8),
+						},
+						Children: []nsgocore.Node{
+							nsgocore.Text{
+								Content: sk.Text,
+								Style:   nsgocore.Style{FontSize: 12, FontWeight: ui.Semibold, Color: parseCanvasColor(sk.Color, 1)},
+							},
+						},
+					})
+				}
+			}
+
+			if pt := st.pendingTextSig.Get(); pt != nil {
+				sx := nx + pt.NormX*nw
+				sy := ny + pt.NormY*nh
+				children = append(children, nsgocore.View{
+					TestID: "canvas-draw-text-popover",
+					Style: nsgocore.Style{
+						Position:     nsgocore.Absolute,
+						Left:         nsgocore.Pt(nsgocore.Points(max(16, min(st.viewportW-220, sx)))),
+						Top:          nsgocore.Pt(nsgocore.Points(max(60, min(st.viewportH-200, sy-16)))),
+						Width:        nsgocore.Pt(200),
+						Padding:      nsgocore.All(6),
+						CornerRadius: 9,
+						BorderWidth:  1,
+						Direction:    nsgocore.Row,
+						AlignItems:   nsgocore.AlignCenter,
+						Gap:          5,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Accent()}
+					},
+					Children: []nsgocore.Node{
+						nsgocore.View{
+							Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+							Children: []nsgocore.Node{
+								appui.Input(appui.InputSpec{
+									TestID:      "canvas-draw-text-input",
+									Placeholder: tr.T("canvas.drawTextPlaceholder"),
+									Value:       st.textDraftSig.Get,
+									OnChange:    st.textDraftSig.Set,
+									OnSubmit: func(string) {
+										st.CommitPendingText()
+									},
+								}),
+							},
+						},
+						appui.GhostIconButton("canvas-draw-text-confirm", icons.Check, tr.T("common.confirm"), 24, func() {
+							st.CommitPendingText()
+						}),
+					},
+				})
+			}
+
+			return nsgocore.View{
+				PointerEvents: nsgocore.PointerEventsBoxNone,
+				Style: nsgocore.Style{
+					Position: nsgocore.Absolute,
+					Left:     nsgocore.Pt(0),
+					Top:      nsgocore.Pt(0),
+					Right:    nsgocore.Pt(0),
+					Bottom:   nsgocore.Pt(0),
+					ZIndex:   45,
+				},
+				Children: children,
+			}
+		})
 
 		return nsgocore.View{
 			TestID: "canvas-draw-overlay",
@@ -838,6 +1178,7 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 						}),
 					},
 				},
+				annotationsOverlay,
 				nsgocore.View{
 					PointerEvents: nsgocore.PointerEventsBoxNone,
 					Style: nsgocore.Style{
@@ -864,13 +1205,14 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 								return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
 							},
 							Children: []nsgocore.Node{
-								icons.Node(icons.Brush, 14, colors.Accent),
+								icons.Node(icons.WandSparkles, 14, colors.Accent),
 								ui.Text(title, 13, ui.Semibold, colors.Text),
 								ui.Text(tr.T("canvas.drawModalHint"), 11.5, ui.Regular, colors.Muted),
 							},
 						},
 						appui.PrimaryButton("canvas-draw-done", tr.T("canvas.drawDone"), icons.Check, func() {
 							st.finishInteraction()
+							st.CommitPendingText()
 							parent.CloseDrawEditor()
 						}),
 					},
@@ -893,31 +1235,76 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 							Style: nsgocore.Style{
 								Direction:    nsgocore.Row,
 								AlignItems:   nsgocore.AlignCenter,
-								Gap:          6,
-								Padding:      nsgocore.Symmetric(6, 12),
+								Gap:          5,
+								Padding:      nsgocore.Symmetric(5, 10),
 								CornerRadius: 12,
 								BorderWidth:  1,
 								Shadows: []nsgocore.BoxShadow{
-									{Offset: nsgocore.Point{Y: 6}, Blur: 20, Color: ui.Black(0.22)},
+									{Offset: nsgocore.Point{Y: 6}, Blur: 20, Color: ui.Black(0.24)},
 								},
 							},
 							StyleFunc: func() nsgocore.Style {
 								return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
 							},
 							Children: []nsgocore.Node{
+								nsgocore.View{
+									TestID: "canvas-draw-tool-pin",
+									Label:  tr.T("canvas.toolPin"),
+									Role:   nsgocore.RoleButton,
+									OnPress: func(nsgocore.PressEvent) {
+										st.SetTool(canvasToolPin)
+									},
+									Style: nsgocore.Style{
+										Height:       nsgocore.Pt(30),
+										Padding:      nsgocore.Symmetric(0, 10),
+										CornerRadius: 7,
+										Direction:    nsgocore.Row,
+										AlignItems:   nsgocore.AlignCenter,
+										Gap:          5,
+									},
+									StyleFunc: func() nsgocore.Style {
+										if st.toolSig.Get() == canvasToolPin {
+											return nsgocore.Style{Background: colors.Accent().Faded(0.18)}
+										}
+										return nsgocore.Style{
+											Background: nsgocore.Transparent,
+											Hover:      &nsgocore.Style{Background: colors.Hover()},
+										}
+									},
+									Children: []nsgocore.Node{
+										icons.Node(icons.Pin, 14, func() nsgocore.Color {
+											if st.toolSig.Get() == canvasToolPin {
+												return colors.Accent()
+											}
+											return colors.Text()
+										}),
+										nsgocore.Text{
+											Content: tr.T("canvas.toolPin"),
+											Style:   nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
+											StyleFunc: func() nsgocore.Style {
+												if st.toolSig.Get() == canvasToolPin {
+													return nsgocore.Style{Color: colors.Accent()}
+												}
+												return nsgocore.Style{Color: colors.Text()}
+											},
+										},
+									},
+								},
 								toolBtn("canvas-draw-tool-brush", tr.T("canvas.toolBrush"), icons.Brush, func() bool { return st.toolSig.Get() == canvasToolBrush }, func() { st.SetTool(canvasToolBrush) }),
+								toolBtn("canvas-draw-tool-arrow", tr.T("canvas.toolArrow"), icons.ArrowRight, func() bool { return st.toolSig.Get() == canvasToolArrow }, func() { st.SetTool(canvasToolArrow) }),
+								toolBtn("canvas-draw-tool-text", tr.T("canvas.toolText"), icons.FileText, func() bool { return st.toolSig.Get() == canvasToolText }, func() { st.SetTool(canvasToolText) }),
 								toolBtn("canvas-draw-tool-eraser", tr.T("canvas.toolEraser"), icons.Eraser, func() bool { return st.toolSig.Get() == canvasToolEraser }, func() { st.SetTool(canvasToolEraser) }),
 								toolBtn("canvas-draw-tool-pan", tr.T("canvas.toolPan"), icons.Hand, func() bool { return st.toolSig.Get() == canvasToolPan }, func() { st.SetTool(canvasToolPan) }),
 								nsgocore.View{
-									Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(18), Margin: nsgocore.Symmetric(0, 4)},
+									Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(18), Margin: nsgocore.Symmetric(0, 3)},
 									StyleFunc: ui.Filled(colors.Border),
 								},
 								nsgocore.View{
-									Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 3},
+									Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 2},
 									Children: swatchNodes,
 								},
 								nsgocore.View{
-									Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(18), Margin: nsgocore.Symmetric(0, 4)},
+									Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(18), Margin: nsgocore.Symmetric(0, 3)},
 									StyleFunc: ui.Filled(colors.Border),
 								},
 								nsgocore.View{
@@ -925,7 +1312,7 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 									Children: widthNodes,
 								},
 								nsgocore.View{
-									Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(18), Margin: nsgocore.Symmetric(0, 4)},
+									Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(18), Margin: nsgocore.Symmetric(0, 3)},
 									StyleFunc: ui.Filled(colors.Border),
 								},
 								toolBtn("canvas-draw-undo", tr.T("canvas.undo"), icons.Undo, nil, func() { st.Undo() }),
@@ -933,6 +1320,71 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 								toolBtn("canvas-draw-fit", tr.T("canvas.fitView"), icons.Maximize, nil, func() { st.fitToViewport() }),
 								appui.GhostIconButton("canvas-clear-strokes", icons.Trash, tr.T("canvas.clearStrokes"), 26, func() { st.ClearAll() }),
 							},
+						},
+						nsgocore.View{
+							TestID: "canvas-draw-ai-bar",
+							Style: nsgocore.Style{
+								Width:        nsgocore.Pt(640),
+								MaxWidth:     nsgocore.Pct(92),
+								Direction:    nsgocore.Row,
+								AlignItems:   nsgocore.AlignCenter,
+								Gap:          8,
+								Padding:      nsgocore.Symmetric(7, 10),
+								CornerRadius: 14,
+								BorderWidth:  1,
+								Shadows: []nsgocore.BoxShadow{
+									{Offset: nsgocore.Point{Y: 8}, Blur: 24, Color: ui.Black(0.28)},
+								},
+							},
+							StyleFunc: func() nsgocore.Style {
+								return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
+							},
+							Children: func() []nsgocore.Node {
+								barChildren := []nsgocore.Node{
+									nsgocore.View{
+										Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+										Children: []nsgocore.Node{
+											appui.Input(appui.InputSpec{
+												TestID:      "canvas-draw-ai-prompt",
+												Placeholder: tr.T("canvas.smartEditPromptPlaceholder"),
+												Value:       editPrompt.Get,
+												OnChange:    editPrompt.Set,
+												OnSubmit: func(string) {
+													submitSmartEdit()
+												},
+											}),
+										},
+									},
+								}
+								if len(modelOptions) > 0 {
+									barChildren = append(barChildren, nsgocore.View{
+										Style: nsgocore.Style{Width: nsgocore.Pt(144)},
+										Children: []nsgocore.Node{
+											appui.StyledSelect(cx, appui.SelectSpec[string]{
+												TestID:   "canvas-draw-ai-model",
+												Value:    editModel.Get,
+												Options:  modelOptions,
+												OnChange: editModel.Set,
+											}),
+										},
+									})
+								}
+								barChildren = append(barChildren,
+									nsgocore.View{
+										Style: nsgocore.Style{Width: nsgocore.Pt(84)},
+										Children: []nsgocore.Node{
+											appui.StyledSelect(cx, appui.SelectSpec[string]{
+												TestID:   "canvas-draw-ai-size",
+												Value:    editSize.Get,
+												Options:  sizeOptions,
+												OnChange: editSize.Set,
+											}),
+										},
+									},
+									appui.PrimaryButton("canvas-draw-ai-submit", tr.T("canvas.aiGenerateBtn"), icons.Send, submitSmartEdit),
+								)
+								return barChildren
+							}(),
 						},
 					},
 				},

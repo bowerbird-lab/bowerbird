@@ -397,6 +397,7 @@ type CanvasRenderSource interface {
 	ViewportSize() (float64, float64)
 	Camera() core.CanvasCamera
 	Nodes() []core.CanvasNode
+	Groups() []core.CanvasGroup
 	NodeByID(id string) (core.CanvasNode, bool)
 	Edges() []core.CanvasEdge
 	StrokeEntries() []strokeEntry
@@ -1422,6 +1423,85 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 	var cards []cardDraw
 	borderDefR, borderDefG, borderDefB, borderDefA := colorToRGBAf(r.colors.Border())
 	insetR, insetG, insetB, insetA := colorToRGBAf(r.colors.Inset())
+
+	if groups := r.src.Groups(); len(groups) > 0 {
+		type grpBounds struct {
+			minX, minY, maxX, maxY float64
+			count                  int
+			allSel                 bool
+		}
+		gMap := make(map[string]*grpBounds, len(groups))
+		for _, g := range groups {
+			gMap[g.ID] = &grpBounds{
+				minX:   math.MaxFloat64,
+				minY:   math.MaxFloat64,
+				maxX:   -math.MaxFloat64,
+				maxY:   -math.MaxFloat64,
+				allSel: true,
+			}
+		}
+		for _, n := range nodes {
+			if n.GroupID == "" {
+				continue
+			}
+			gb, ok := gMap[n.GroupID]
+			if !ok {
+				continue
+			}
+			gb.count++
+			if n.X < gb.minX {
+				gb.minX = n.X
+			}
+			if n.Y < gb.minY {
+				gb.minY = n.Y
+			}
+			if n.X+n.W > gb.maxX {
+				gb.maxX = n.X + n.W
+			}
+			if n.Y+n.H > gb.maxY {
+				gb.maxY = n.Y + n.H
+			}
+			if !slices.Contains(selIDs, n.ID) {
+				gb.allSel = false
+			}
+		}
+		pad := 18.0
+		gFillR, gFillG, gFillB, gFillA := float32(1), float32(1), float32(1), float32(0.035)
+		if !r.cx.Dark() {
+			gFillR, gFillG, gFillB, gFillA = 0, 0, 0, 0.035
+		}
+		for _, g := range groups {
+			gb := gMap[g.ID]
+			if gb == nil || gb.count == 0 {
+				continue
+			}
+			sx := float32((gb.minX - pad - cam.X) * zoom)
+			sy := float32((gb.minY - pad - cam.Y) * zoom)
+			sw := float32((gb.maxX - gb.minX + pad*2) * zoom)
+			sh := float32((gb.maxY - gb.minY + pad*2) * zoom)
+			if sx+sw+16 < 0 || sy+sh+16 < 0 || sx-16 > vw || sy-16 > vh {
+				continue
+			}
+			uSlice, dynOff, allocErr := r.uniformRing.Alloc(80)
+			if allocErr != nil {
+				break
+			}
+			br, bg, bb, ba := borderDefR, borderDefG, borderDefB, max(float32(0.45), borderDefA)
+			bw := float32(1.25)
+			if gb.allSel && len(selIDs) > 0 {
+				br, bg, bb, ba = accR, accG, accB, 0.8
+				bw = 1.6
+			}
+			packFloats(uSlice.Data,
+				vw, vh, 0, 0,
+				sx, sy, sw, sh,
+				14.0, bw, 1.0, 0.0,
+				br, bg, bb, ba,
+				gFillR, gFillG, gFillB, gFillA,
+			)
+			cards = append(cards, cardDraw{dynOff: dynOff, texBG: r.fallbackBG})
+		}
+	}
 
 	for _, n := range nodes {
 		if n.Kind == core.CanvasNodeKindText || n.Status == core.CanvasNodeStatusGenerating || n.Status == core.CanvasNodeStatusError {

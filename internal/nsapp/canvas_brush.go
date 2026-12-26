@@ -621,15 +621,59 @@ type strokeEntry struct {
 	capsuleBytes []byte
 }
 
+func encodeArrowCapsules(buf *[]byte, pts []core.CanvasStrokePoint, radius float64, normalized bool, rgba [4]byte) {
+	if len(pts) < 2 {
+		if len(pts) == 1 {
+			r := float32(max(0.5, radius))
+			appendCapsuleDisc(buf, float32(pts[0].X), float32(pts[0].Y), r, rgba)
+		}
+		return
+	}
+	p0 := pts[0]
+	p1 := pts[len(pts)-1]
+	r := float32(max(0.5, radius))
+	appendCapsuleInstance(buf, float32(p0.X), float32(p0.Y), float32(p1.X), float32(p1.Y), r, r, rgba)
+	dx := p1.X - p0.X
+	dy := p1.Y - p0.Y
+	segLen := math.Hypot(dx, dy)
+	if segLen <= 1e-5 {
+		return
+	}
+	ux, uy := dx/segLen, dy/segLen
+	headLen := min(segLen*0.38, 0.06)
+	if !normalized {
+		headLen = min(segLen*0.38, max(radius*4.5, 18.0))
+	}
+	wing := headLen * 0.58
+	bx := p1.X - ux*headLen
+	by := p1.Y - uy*headLen
+	nx, ny := -uy, ux
+	appendCapsuleInstance(buf, float32(p1.X), float32(p1.Y), float32(bx+nx*wing), float32(by+ny*wing), r, r, rgba)
+	appendCapsuleInstance(buf, float32(p1.X), float32(p1.Y), float32(bx-nx*wing), float32(by-ny*wing), r, r, rgba)
+}
+
 func newStrokeEntry(sk core.CanvasStroke) strokeEntry {
+	normalized := sk.TargetItemID != ""
 	targetSeg := 8.0
-	if sk.TargetItemID != "" {
+	if normalized {
 		targetSeg = 0.016
 	}
 	rgba := packColorRGBA8(parseCanvasColor(sk.Color, sk.Opacity))
 	est := max(1, len(sk.Points)*2) * gpuCapsuleInstanceStride
 	buf := make([]byte, 0, est)
-	encodeStrokeCapsules(&buf, sk.Points, sk.Width*0.5, targetSeg, rgba)
+	switch sk.Tool {
+	case core.CanvasStrokeToolPin:
+		if len(sk.Points) > 0 {
+			white := [4]byte{255, 255, 255, 255}
+			appendCapsuleDisc(&buf, float32(sk.Points[0].X), float32(sk.Points[0].Y), 11.5, white)
+			appendCapsuleDisc(&buf, float32(sk.Points[0].X), float32(sk.Points[0].Y), 9.5, rgba)
+		}
+	case core.CanvasStrokeToolArrow:
+		encodeArrowCapsules(&buf, sk.Points, sk.Width*0.5, normalized, rgba)
+	case core.CanvasStrokeToolText:
+	default:
+		encodeStrokeCapsules(&buf, sk.Points, sk.Width*0.5, targetSeg, rgba)
+	}
 	return strokeEntry{
 		stroke:       sk,
 		bounds:       computeStrokeBounds(sk.Points),

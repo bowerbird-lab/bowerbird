@@ -23,6 +23,9 @@ const (
 	canvasToolPan    = "pan"
 	canvasToolBrush  = "brush"
 	canvasToolEraser = "eraser"
+	canvasToolPin    = "pin"
+	canvasToolArrow  = "arrow"
+	canvasToolText   = "text"
 
 	canvasMinZoom = 0.1
 	canvasMaxZoom = 4.0
@@ -110,7 +113,7 @@ var canvasBrushColors = []string{
 
 var canvasBrushWidths = []float64{2, 4, 8, 16, 28}
 
-var canvasAISizes = []string{"1024x1024", "1024x1536", "1536x1024"}
+var canvasAISizes = []string{"1024x1024", "1024x1536", "1536x1024", "1536x1536", "2048x2048"}
 
 func parseCanvasColor(hexStr string, opacity float64) nsgocore.Color {
 	s := strings.TrimPrefix(strings.TrimSpace(hexStr), "#")
@@ -258,18 +261,25 @@ type CanvasHUD struct {
 	AIBarOpen           *nsgocore.Signal[bool]
 	AIPrompt            *nsgocore.Signal[string]
 	AISize              *nsgocore.Signal[string]
+	AIModel             *nsgocore.Signal[string]
+	AIRefNodeIDs        *nsgocore.Signal[[]string]
 	ArrangeOpen         *nsgocore.Signal[bool]
+	SelLayoutOpen       *nsgocore.Signal[bool]
+	SelGroupOpen        *nsgocore.Signal[bool]
+	OutpaintMenuOpen    *nsgocore.Signal[bool]
 	Empty               *nsgocore.Signal[bool]
 	ZoomPercent         *nsgocore.Signal[int]
 	Cursor              *nsgocore.Signal[nsgocore.Cursor]
 	OverlayNodes        *nsgocore.Signal[[]core.CanvasNode]
 	OverlayTransformRev *nsgocore.Signal[uint64]
 	StrokesRev          *nsgocore.Signal[uint64]
+	GroupsRev           *nsgocore.Signal[uint64]
 }
 
 type canvasHistoryEntry struct {
 	camera  core.CanvasCamera
 	nodes   []core.CanvasNode
+	groups  []core.CanvasGroup
 	edges   []core.CanvasEdge
 	strokes []strokeEntry
 }
@@ -281,6 +291,7 @@ type CanvasEngine struct {
 
 	camera        core.CanvasCamera
 	nodes         []core.CanvasNode
+	groups        []core.CanvasGroup
 	nodeIndex     map[string]int
 	edges         []core.CanvasEdge
 	strokes       []strokeEntry
@@ -346,10 +357,13 @@ type CanvasEngine struct {
 func NewCanvasEngine(cx *nsgocore.Scope, ws *Workspace) *CanvasEngine {
 	ensureStylusMonitor()
 	defaultSize := "1024x1024"
+	defaultModel := ""
 	if ws != nil && ws.svc != nil {
-		if cfg := ws.svc.GetAIImageSettings(); cfg.DefaultSize != "" {
+		cfg := ws.svc.GetAIImageSettings()
+		if cfg.DefaultSize != "" {
 			defaultSize = cfg.DefaultSize
 		}
+		defaultModel = cfg.Model
 	}
 	hud := &CanvasHUD{
 		Tool:                nsgocore.NewSignal(cx, canvasToolSelect),
@@ -363,13 +377,19 @@ func NewCanvasEngine(cx *nsgocore.Scope, ws *Workspace) *CanvasEngine {
 		AIBarOpen:           nsgocore.NewSignal(cx, false),
 		AIPrompt:            nsgocore.NewSignal(cx, ""),
 		AISize:              nsgocore.NewSignal(cx, defaultSize),
+		AIModel:             nsgocore.NewSignal(cx, defaultModel),
+		AIRefNodeIDs:        nsgocore.NewSignalFunc[[]string](cx, nil, slices.Equal[[]string]),
 		ArrangeOpen:         nsgocore.NewSignal(cx, false),
+		SelLayoutOpen:       nsgocore.NewSignal(cx, false),
+		SelGroupOpen:        nsgocore.NewSignal(cx, false),
+		OutpaintMenuOpen:    nsgocore.NewSignal(cx, false),
 		Empty:               nsgocore.NewSignal(cx, true),
 		ZoomPercent:         nsgocore.NewSignal(cx, 100),
 		Cursor:              nsgocore.NewSignal(cx, nsgocore.CursorDefault),
 		OverlayNodes:        nsgocore.NewSignalFunc[[]core.CanvasNode](cx, nil, nil),
 		OverlayTransformRev: nsgocore.NewSignal(cx, uint64(0)),
 		StrokesRev:          nsgocore.NewSignal(cx, uint64(0)),
+		GroupsRev:           nsgocore.NewSignal(cx, uint64(0)),
 	}
 	e := &CanvasEngine{
 		ws:           ws,
@@ -419,6 +439,10 @@ func (e *CanvasEngine) Camera() core.CanvasCamera {
 
 func (e *CanvasEngine) Nodes() []core.CanvasNode {
 	return e.nodes
+}
+
+func (e *CanvasEngine) Groups() []core.CanvasGroup {
+	return e.groups
 }
 
 func (e *CanvasEngine) NodeByID(id string) (core.CanvasNode, bool) {
@@ -520,7 +544,7 @@ func (e *CanvasEngine) setSelectedEdgeID(id string) {
 }
 
 func (e *CanvasEngine) refreshFloatingEditFlag() {
-	e.hasEditFloat = len(e.selectedIDs) == 1 && e.CanDrawEditNode(e.selectedIDs[0])
+	e.hasEditFloat = len(e.selectedIDs) > 0
 }
 
 func (e *CanvasEngine) bumpStrokesRev(appendOnly bool) {
@@ -544,6 +568,7 @@ func (e *CanvasEngine) SyncFromActiveCanvas(cur *core.Canvas, rev int) {
 			e.hud.EditingDrawNodeID.Set("")
 			e.applyToolState(nil)
 			e.setCamera(core.CanvasCamera{Zoom: 1})
+			e.groups = nil
 			e.edges = nil
 			e.strokes = nil
 			e.rebuildStrokeCounts()
@@ -563,6 +588,7 @@ func (e *CanvasEngine) SyncFromActiveCanvas(cur *core.Canvas, rev int) {
 		e.setSelectedEdgeID("")
 		e.hud.EditingTextNodeID.Set("")
 		e.hud.EditingDrawNodeID.Set("")
+		e.hud.AIRefNodeIDs.Set(nil)
 		e.applyToolState(cur.Data.ToolState)
 	} else if e.lastSyncedRev == rev {
 		return
@@ -571,6 +597,8 @@ func (e *CanvasEngine) SyncFromActiveCanvas(cur *core.Canvas, rev int) {
 
 	e.setCamera(cur.Data.Camera)
 	sorted := sortCanvasNodesByZ(cur.Data.Nodes)
+	e.groups = slices.Clone(cur.Data.Groups)
+	e.hud.GroupsRev.Set(e.hud.GroupsRev.GetUntracked() + 1)
 	e.edges = slices.Clone(cur.Data.Edges)
 
 	existingByID := make(map[string]strokeEntry, len(e.strokes))
@@ -623,6 +651,7 @@ func (e *CanvasEngine) snapshotHistory() canvasHistoryEntry {
 	return canvasHistoryEntry{
 		camera:  e.camera,
 		nodes:   slices.Clone(e.nodes),
+		groups:  slices.Clone(e.groups),
 		edges:   slices.Clone(e.edges),
 		strokes: slices.Clone(e.strokes),
 	}
@@ -632,6 +661,10 @@ func (e *CanvasEngine) snapshotData() core.CanvasData {
 	nodes := slices.Clone(e.nodes)
 	if nodes == nil {
 		nodes = []core.CanvasNode{}
+	}
+	groups := slices.Clone(e.groups)
+	if groups == nil {
+		groups = []core.CanvasGroup{}
 	}
 	edges := slices.Clone(e.edges)
 	if edges == nil {
@@ -646,6 +679,7 @@ func (e *CanvasEngine) snapshotData() core.CanvasData {
 		Camera:    e.camera,
 		ToolState: e.currentToolState(),
 		Nodes:     nodes,
+		Groups:    groups,
 		Edges:     edges,
 		Strokes:   strokes,
 	}
@@ -805,6 +839,8 @@ func (e *CanvasEngine) pushUndo(snap canvasHistoryEntry) {
 
 func (e *CanvasEngine) applyHistoryEntry(ent canvasHistoryEntry, persist bool) {
 	e.setCamera(ent.camera)
+	e.groups = slices.Clone(ent.groups)
+	e.hud.GroupsRev.Set(e.hud.GroupsRev.GetUntracked() + 1)
 	e.edges = slices.Clone(ent.edges)
 	e.strokes = slices.Clone(ent.strokes)
 	e.rebuildStrokeCounts()
@@ -1419,6 +1455,33 @@ func (e *CanvasEngine) Arrange(mode string) {
 		gap = 72.0
 	case "compact":
 		gap = 10.0
+	case "columns":
+		targetW := 280.0
+		curX := minX
+		curY := minY
+		maxColH := 1000.0
+		for _, idx := range targetIdx {
+			n := &nodes[idx]
+			ratio := 1.0
+			if n.W > 0 {
+				ratio = n.H / n.W
+			}
+			n.W = targetW
+			n.H = math.Round(targetW * ratio)
+			if curY > minY && curY-minY+n.H > maxColH {
+				curY = minY
+				curX += targetW + gap
+			}
+			n.X = curX
+			n.Y = curY
+			curY += n.H + gap
+		}
+		e.setNodes(nodes)
+		e.commitToWorkspace(true)
+		if !useSel {
+			e.FitToView()
+		}
+		return
 	case "rows":
 		targetH := 260.0
 		curX := minX
@@ -1472,6 +1535,270 @@ func (e *CanvasEngine) Arrange(mode string) {
 	}
 }
 
+func (e *CanvasEngine) SelectionBoundsWorld() (x, y, w, h float64, ok bool) {
+	if len(e.selectedIDs) == 0 {
+		return 0, 0, 0, 0, false
+	}
+	minX, minY := math.MaxFloat64, math.MaxFloat64
+	maxX, maxY := -math.MaxFloat64, -math.MaxFloat64
+	found := false
+	for _, id := range e.selectedIDs {
+		n, exists := e.NodeByID(id)
+		if !exists {
+			continue
+		}
+		found = true
+		if n.X < minX {
+			minX = n.X
+		}
+		if n.Y < minY {
+			minY = n.Y
+		}
+		if n.X+n.W > maxX {
+			maxX = n.X + n.W
+		}
+		if n.Y+n.H > maxY {
+			maxY = n.Y + n.H
+		}
+	}
+	if !found {
+		return 0, 0, 0, 0, false
+	}
+	return minX, minY, maxX - minX, maxY - minY, true
+}
+
+func (e *CanvasEngine) groupMemberIDs(groupID string) []string {
+	if groupID == "" {
+		return nil
+	}
+	var ids []string
+	for _, n := range e.nodes {
+		if n.GroupID == groupID {
+			ids = append(ids, n.ID)
+		}
+	}
+	return ids
+}
+
+func (e *CanvasEngine) pruneEmptyGroups() {
+	if len(e.groups) == 0 {
+		return
+	}
+	counts := make(map[string]int, len(e.groups))
+	for _, n := range e.nodes {
+		if n.GroupID != "" {
+			counts[n.GroupID]++
+		}
+	}
+	kept := make([]core.CanvasGroup, 0, len(e.groups))
+	for _, g := range e.groups {
+		if counts[g.ID] > 0 {
+			kept = append(kept, g)
+		}
+	}
+	e.groups = kept
+	e.hud.GroupsRev.Set(e.hud.GroupsRev.GetUntracked() + 1)
+}
+
+func (e *CanvasEngine) SelectionHasGroup() bool {
+	for _, id := range e.selectedIDs {
+		if n, ok := e.NodeByID(id); ok && n.GroupID != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *CanvasEngine) GroupSelected(label string) string {
+	e.finishInteraction()
+	if len(e.selectedIDs) < 2 {
+		return ""
+	}
+	selSet := make(map[string]bool, len(e.selectedIDs))
+	for _, id := range e.selectedIDs {
+		selSet[id] = true
+	}
+	e.pushUndo(e.snapshotHistory())
+	gid := fmt.Sprintf("grp_%d", time.Now().UnixNano())
+	if strings.TrimSpace(label) == "" {
+		label = fmt.Sprintf("Group %d", len(e.groups)+1)
+	}
+	e.groups = append(slices.Clone(e.groups), core.CanvasGroup{
+		ID:        gid,
+		Label:     strings.TrimSpace(label),
+		CreatedAt: time.Now().UnixMilli(),
+	})
+	updated := slices.Clone(e.nodes)
+	for i := range updated {
+		if selSet[updated[i].ID] {
+			updated[i].GroupID = gid
+		}
+	}
+	e.setNodes(updated)
+	e.pruneEmptyGroups()
+	e.commitToWorkspace(true)
+	return gid
+}
+
+func (e *CanvasEngine) UngroupSelected() {
+	e.finishInteraction()
+	if len(e.selectedIDs) == 0 {
+		return
+	}
+	targetGroups := make(map[string]bool)
+	for _, id := range e.selectedIDs {
+		if n, ok := e.NodeByID(id); ok && n.GroupID != "" {
+			targetGroups[n.GroupID] = true
+		}
+	}
+	if len(targetGroups) == 0 {
+		return
+	}
+	e.pushUndo(e.snapshotHistory())
+	updated := slices.Clone(e.nodes)
+	for i := range updated {
+		if targetGroups[updated[i].GroupID] {
+			updated[i].GroupID = ""
+		}
+	}
+	e.setNodes(updated)
+	e.pruneEmptyGroups()
+	e.commitToWorkspace(true)
+}
+
+func (e *CanvasEngine) StackSelected() {
+	e.finishInteraction()
+	if len(e.selectedIDs) < 2 {
+		return
+	}
+	selSet := make(map[string]bool, len(e.selectedIDs))
+	for _, id := range e.selectedIDs {
+		selSet[id] = true
+	}
+	targetIdx := make([]int, 0, len(e.selectedIDs))
+	anchorX, anchorY := math.MaxFloat64, math.MaxFloat64
+	maxZ := 0
+	for i, n := range e.nodes {
+		if n.ZOrder > maxZ {
+			maxZ = n.ZOrder
+		}
+		if selSet[n.ID] {
+			targetIdx = append(targetIdx, i)
+			if n.X < anchorX {
+				anchorX = n.X
+			}
+			if n.Y < anchorY {
+				anchorY = n.Y
+			}
+		}
+	}
+	if len(targetIdx) < 2 {
+		return
+	}
+	e.pushUndo(e.snapshotHistory())
+	updated := slices.Clone(e.nodes)
+	for k, idx := range targetIdx {
+		maxZ++
+		updated[idx].X = math.Round(anchorX + float64(k)*16.0)
+		updated[idx].Y = math.Round(anchorY + float64(k)*12.0)
+		updated[idx].ZOrder = maxZ
+	}
+	e.setNodes(sortCanvasNodesByZ(updated))
+	e.commitToWorkspace(true)
+}
+
+func (e *CanvasEngine) SetAIRefNodes(ids []string) {
+	kept := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
+			seen[id] = true
+			kept = append(kept, id)
+		}
+	}
+	e.hud.AIRefNodeIDs.Set(kept)
+}
+
+func (e *CanvasEngine) AddSelectedAsAIRefs() {
+	cur := slices.Clone(e.hud.AIRefNodeIDs.GetUntracked())
+	for _, id := range e.selectedIDs {
+		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
+			if !slices.Contains(cur, id) {
+				cur = append(cur, id)
+			}
+		}
+	}
+	e.hud.AIRefNodeIDs.Set(cur)
+	e.hud.AIBarOpen.Set(true)
+}
+
+func (e *CanvasEngine) RemoveAIRefNode(id string) {
+	cur := e.hud.AIRefNodeIDs.GetUntracked()
+	next := make([]string, 0, len(cur))
+	for _, existing := range cur {
+		if existing != id {
+			next = append(next, existing)
+		}
+	}
+	e.hud.AIRefNodeIDs.Set(next)
+}
+
+func (e *CanvasEngine) isAIRefCapableNode(n core.CanvasNode) bool {
+	if n.Status == core.CanvasNodeStatusGenerating || n.Status == core.CanvasNodeStatusError {
+		return false
+	}
+	if n.ItemID != "" && (n.MediaType == "" || n.MediaType == "image") {
+		return true
+	}
+	if n.Kind == core.CanvasNodeKindBoard && e.StrokeCountForNode(n.ID) > 0 {
+		return true
+	}
+	return false
+}
+
+func (e *CanvasEngine) EffectiveAIRefNodeIDs() []string {
+	explicit := e.hud.AIRefNodeIDs.GetUntracked()
+	var out []string
+	for _, id := range explicit {
+		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
+			out = append(out, id)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	for _, id := range e.selectedIDs {
+		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (e *CanvasEngine) EffectiveAIRefNodeIDsTracked() []string {
+	explicit := e.hud.AIRefNodeIDs.Get()
+	_ = e.hud.StrokesRev.Get()
+	var out []string
+	for _, id := range explicit {
+		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
+			out = append(out, id)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	sel := e.hud.SelectedIDs.Get()
+	for _, id := range sel {
+		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func (e *CanvasEngine) RemoveNodes(ids []string) {
 	e.finishInteraction()
 	if len(ids) == 0 {
@@ -1506,6 +1833,7 @@ func (e *CanvasEngine) RemoveNodes(ids []string) {
 	e.strokes = keptStrokes
 	e.rebuildStrokeCounts()
 	e.setNodes(keptNodes)
+	e.pruneEmptyGroups()
 	e.bumpStrokesRev(false)
 	e.setSelectedIDs(nil)
 	e.setSelectedEdgeID("")
@@ -1998,7 +2326,11 @@ func (e *CanvasEngine) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 				return
 			}
 			if !slices.Contains(e.selectedIDs, hitNode.ID) {
-				e.setSelectedIDs([]string{hitNode.ID})
+				if hitNode.GroupID != "" && !ev.Modifiers.Alt {
+					e.setSelectedIDs(e.groupMemberIDs(hitNode.GroupID))
+				} else {
+					e.setSelectedIDs([]string{hitNode.ID})
+				}
 			}
 			origins := make(map[string]core.CanvasStrokePoint, len(e.selectedIDs))
 			for _, id := range e.selectedIDs {
@@ -2583,6 +2915,43 @@ func (e *CanvasEngine) cancelInteraction() {
 	e.updateCursor(nsgocore.Point{}, false)
 }
 
+func (e *CanvasEngine) buildAIReferences(refNodeIDs []string) []core.AIImageReference {
+	var refs []core.AIImageReference
+	for _, rid := range refNodeIDs {
+		refNode, found := e.NodeByID(rid)
+		if !found {
+			continue
+		}
+		if refNode.ItemID != "" {
+			refs = append(refs, core.AIImageReference{
+				ItemID:  refNode.ItemID,
+				Strokes: e.strokesForNode(refNode.ID),
+			})
+		} else if refNode.Kind == core.CanvasNodeKindBoard {
+			refs = append(refs, core.AIImageReference{
+				Strokes: e.strokesForNode(refNode.ID),
+				Width:   refNode.W,
+				Height:  refNode.H,
+			})
+		}
+	}
+	return refs
+}
+
+func (e *CanvasEngine) resolveActiveAIModel(cfg core.AIImageSettings, preferred string) string {
+	m := strings.TrimSpace(preferred)
+	if m == "" {
+		m = strings.TrimSpace(e.hud.AIModel.GetUntracked())
+	}
+	if m == "" {
+		m = cfg.Model
+	}
+	if m == "" && len(cfg.Models) > 0 {
+		m = cfg.Models[0]
+	}
+	return m
+}
+
 func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 	e.finishInteraction()
 	if e.ws == nil || e.ws.svc == nil {
@@ -2604,39 +2973,37 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 		if !ok {
 			return
 		}
-		var refItemID string
-		var refStrokes []core.CanvasStroke
-		var refW, refH float64
-		if n.RefNodeID != "" {
-			if refNode, found := e.NodeByID(n.RefNodeID); found {
-				if refNode.ItemID != "" {
-					refItemID = refNode.ItemID
-					refStrokes = e.strokesForNode(refNode.ID)
-				} else if refNode.Kind == core.CanvasNodeKindBoard {
-					refStrokes = e.strokesForNode(refNode.ID)
-					refW, refH = refNode.W, refNode.H
-				}
-			}
+		refIDs := slices.Clone(n.RefNodeIDs)
+		if len(refIDs) == 0 && n.RefNodeID != "" {
+			refIDs = []string{n.RefNodeID}
 		}
+		refs := e.buildAIReferences(refIDs)
+		model := e.resolveActiveAIModel(cfg, n.Model)
 		updated := slices.Clone(e.nodes)
 		for i := range updated {
 			if updated[i].ID == retryNodeID {
 				updated[i].Status = core.CanvasNodeStatusGenerating
 				updated[i].Error = ""
+				updated[i].Model = model
 				break
 			}
 		}
 		e.setNodes(updated)
 		e.commitToWorkspace(true)
-		e.ws.RunCanvasAIGeneration(active.ID, retryNodeID, core.AIImageGenerateRequest{
+		req := core.AIImageGenerateRequest{
 			Prompt:     n.Prompt,
 			Size:       n.Size,
-			Model:      cfg.Model,
-			RefItemID:  refItemID,
-			RefStrokes: refStrokes,
-			RefWidth:   refW,
-			RefHeight:  refH,
-		})
+			Model:      model,
+			Operation:  n.Operation,
+			References: refs,
+		}
+		if len(refs) == 1 {
+			req.RefItemID = refs[0].ItemID
+			req.RefStrokes = refs[0].Strokes
+			req.RefWidth = refs[0].Width
+			req.RefHeight = refs[0].Height
+		}
+		e.ws.RunCanvasAIGeneration(active.ID, retryNodeID, req)
 		return
 	}
 
@@ -2648,35 +3015,35 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 	if size == "" {
 		size = cfg.DefaultSize
 	}
-	w, h := 320.0, 320.0
-	if size == "1024x1536" {
-		w, h = 280.0, 420.0
-	} else if size == "1536x1024" {
-		w, h = 420.0, 280.0
-	}
+	model := e.resolveActiveAIModel(cfg, "")
+	w, h := canvasNodeDimsForSize(size)
 
 	zoom := clampZoom(e.camera.Zoom)
 	posX := e.camera.X + (e.viewportW*0.5)/zoom - w*0.5
 	posY := e.camera.Y + (e.viewportH*0.5)/zoom - h*0.5
 
-	var refNodeID, refItemID string
-	var refStrokes []core.CanvasStroke
-	var refW, refH float64
-	if selID := e.SingleSelectedID(); selID != "" {
-		if refNode, ok := e.NodeByID(selID); ok {
-			if refNode.ItemID != "" {
-				refNodeID = refNode.ID
-				refItemID = refNode.ItemID
-				refStrokes = e.strokesForNode(refNode.ID)
-				posX = refNode.X + refNode.W + 36
-				posY = refNode.Y
-			} else if refNode.Kind == core.CanvasNodeKindBoard && e.StrokeCountForNode(refNode.ID) > 0 {
-				refNodeID = refNode.ID
-				refStrokes = e.strokesForNode(refNode.ID)
-				refW, refH = refNode.W, refNode.H
-				posX = refNode.X + refNode.W + 36
-				posY = refNode.Y
+	refNodeIDs := e.EffectiveAIRefNodeIDs()
+	refs := e.buildAIReferences(refNodeIDs)
+	var firstRefID string
+	if len(refNodeIDs) > 0 {
+		firstRefID = refNodeIDs[0]
+		maxRight := -math.MaxFloat64
+		minY := math.MaxFloat64
+		for _, rid := range refNodeIDs {
+			if rn, ok := e.NodeByID(rid); ok {
+				if rn.X+rn.W > maxRight {
+					maxRight = rn.X + rn.W
+				}
+				if rn.Y < minY {
+					minY = rn.Y
+				}
 			}
+		}
+		if maxRight > -math.MaxFloat64/2 {
+			posX = maxRight + 36
+		}
+		if minY < math.MaxFloat64/2 {
+			posY = minY
 		}
 	}
 
@@ -2688,19 +3055,24 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 	}
 	nodeID := fmt.Sprintf("ai_%d", time.Now().UnixNano())
 	newNode := core.CanvasNode{
-		ID:        nodeID,
-		Kind:      core.CanvasNodeKindAI,
-		X:         math.Round(posX),
-		Y:         math.Round(posY),
-		W:         w,
-		H:         h,
-		ZOrder:    maxZ + 1,
-		Prompt:    prompt,
-		Size:      size,
-		Model:     cfg.Model,
-		RefNodeID: refNodeID,
-		Status:    core.CanvasNodeStatusGenerating,
-		CreatedAt: time.Now().UnixMilli(),
+		ID:         nodeID,
+		Kind:       core.CanvasNodeKindAI,
+		X:          math.Round(posX),
+		Y:          math.Round(posY),
+		W:          w,
+		H:          h,
+		ZOrder:     maxZ + 1,
+		Prompt:     prompt,
+		Size:       size,
+		Model:      model,
+		Operation:  core.AIImageOpGenerate,
+		RefNodeID:  firstRefID,
+		RefNodeIDs: refNodeIDs,
+		Status:     core.CanvasNodeStatusGenerating,
+		CreatedAt:  time.Now().UnixMilli(),
+	}
+	if len(refs) > 0 {
+		newNode.Operation = core.AIImageOpEdit
 	}
 	e.pushUndo(e.snapshotHistory())
 	e.setNodes(append(slices.Clone(e.nodes), newNode))
@@ -2708,15 +3080,204 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 	e.hud.AIPrompt.Set("")
 	e.commitToWorkspace(true)
 
-	e.ws.RunCanvasAIGeneration(active.ID, nodeID, core.AIImageGenerateRequest{
+	req := core.AIImageGenerateRequest{
 		Prompt:     prompt,
 		Size:       size,
-		Model:      cfg.Model,
-		RefItemID:  refItemID,
-		RefStrokes: refStrokes,
-		RefWidth:   refW,
-		RefHeight:  refH,
+		Model:      model,
+		Operation:  newNode.Operation,
+		References: refs,
+	}
+	if len(refs) == 1 {
+		req.RefItemID = refs[0].ItemID
+		req.RefStrokes = refs[0].Strokes
+		req.RefWidth = refs[0].Width
+		req.RefHeight = refs[0].Height
+	}
+	e.ws.RunCanvasAIGeneration(active.ID, nodeID, req)
+}
+
+func canvasNodeDimsForSize(size string) (float64, float64) {
+	switch size {
+	case "1024x1536":
+		return 280.0, 420.0
+	case "1536x1024":
+		return 420.0, 280.0
+	default:
+		return 320.0, 320.0
+	}
+}
+
+func (e *CanvasEngine) TriggerAIEditFromModal(tr *i18n.Bundle, nodeID, prompt, model, size string) bool {
+	e.finishInteraction()
+	if e.ws == nil || e.ws.svc == nil {
+		return false
+	}
+	active := e.ws.activeCanvas.GetUntracked()
+	if active == nil {
+		return false
+	}
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return false
+	}
+	cfg := e.ws.svc.GetAIImageSettings()
+	if !cfg.Configured() {
+		e.ws.Toast(ui.ToastInfo, tr.T("canvas.aiNotConfigured"))
+		_ = e.ws.svc.OpenSettingsWindow()
+		return false
+	}
+	srcNode, ok := e.NodeByID(nodeID)
+	if !ok {
+		return false
+	}
+	if size == "" {
+		size = cfg.DefaultSize
+	}
+	useModel := e.resolveActiveAIModel(cfg, model)
+	w, h := srcNode.W, srcNode.H
+	if w <= 0 || h <= 0 {
+		w, h = canvasNodeDimsForSize(size)
+	}
+	maxZ := 0
+	for _, n := range e.nodes {
+		if n.ZOrder > maxZ {
+			maxZ = n.ZOrder
+		}
+	}
+	newID := fmt.Sprintf("ai_%d", time.Now().UnixNano())
+	newNode := core.CanvasNode{
+		ID:         newID,
+		Kind:       core.CanvasNodeKindAI,
+		X:          math.Round(srcNode.X + srcNode.W + 36),
+		Y:          math.Round(srcNode.Y),
+		W:          w,
+		H:          h,
+		ZOrder:     maxZ + 1,
+		Prompt:     prompt,
+		Size:       size,
+		Model:      useModel,
+		Operation:  core.AIImageOpEdit,
+		RefNodeID:  nodeID,
+		RefNodeIDs: []string{nodeID},
+		Status:     core.CanvasNodeStatusGenerating,
+		CreatedAt:  time.Now().UnixMilli(),
+	}
+	refs := e.buildAIReferences([]string{nodeID})
+	e.pushUndo(e.snapshotHistory())
+	e.setNodes(append(slices.Clone(e.nodes), newNode))
+	e.setSelectedIDs([]string{newID})
+	e.CloseDrawEditor()
+	e.commitToWorkspace(true)
+
+	req := core.AIImageGenerateRequest{
+		Prompt:     prompt,
+		Size:       size,
+		Model:      useModel,
+		Operation:  core.AIImageOpEdit,
+		References: refs,
+	}
+	if len(refs) == 1 {
+		req.RefItemID = refs[0].ItemID
+		req.RefStrokes = refs[0].Strokes
+		req.RefWidth = refs[0].Width
+		req.RefHeight = refs[0].Height
+	}
+	e.ws.RunCanvasAIGeneration(active.ID, newID, req)
+	return true
+}
+
+func (e *CanvasEngine) TriggerSingleImageOperation(tr *i18n.Bundle, nodeID, op, outpaintAspect string) bool {
+	e.finishInteraction()
+	if e.ws == nil || e.ws.svc == nil {
+		return false
+	}
+	active := e.ws.activeCanvas.GetUntracked()
+	if active == nil {
+		return false
+	}
+	cfg := e.ws.svc.GetAIImageSettings()
+	if !cfg.Configured() {
+		e.ws.Toast(ui.ToastInfo, tr.T("canvas.aiNotConfigured"))
+		_ = e.ws.svc.OpenSettingsWindow()
+		return false
+	}
+	srcNode, ok := e.NodeByID(nodeID)
+	if !ok || srcNode.ItemID == "" {
+		return false
+	}
+	useModel := e.resolveActiveAIModel(cfg, "")
+	size := e.hud.AISize.GetUntracked()
+	if size == "" {
+		size = cfg.DefaultSize
+	}
+	if op == core.AIImageOpUpscale {
+		size = "2048x2048"
+	} else if op == core.AIImageOpOutpaint {
+		switch outpaintAspect {
+		case "16:9":
+			size = "1536x1024"
+		case "9:16":
+			size = "1024x1536"
+		case "1:1":
+			size = "1024x1024"
+		}
+	}
+	label := tr.T("canvas.opEdit")
+	switch op {
+	case core.AIImageOpOutpaint:
+		label = tr.T("canvas.opOutpaint")
+	case core.AIImageOpUpscale:
+		label = tr.T("canvas.opUpscale")
+	case core.AIImageOpCutout:
+		label = tr.T("canvas.opCutout")
+	}
+
+	w, h := srcNode.W, srcNode.H
+	if w <= 0 || h <= 0 {
+		w, h = 320, 320
+	}
+	maxZ := 0
+	for _, n := range e.nodes {
+		if n.ZOrder > maxZ {
+			maxZ = n.ZOrder
+		}
+	}
+	newID := fmt.Sprintf("ai_%d", time.Now().UnixNano())
+	newNode := core.CanvasNode{
+		ID:         newID,
+		Kind:       core.CanvasNodeKindAI,
+		X:          math.Round(srcNode.X + srcNode.W + 36),
+		Y:          math.Round(srcNode.Y),
+		W:          w,
+		H:          h,
+		ZOrder:     maxZ + 1,
+		Label:      label,
+		Prompt:     label,
+		Size:       size,
+		Model:      useModel,
+		Operation:  op,
+		RefNodeID:  nodeID,
+		RefNodeIDs: []string{nodeID},
+		Status:     core.CanvasNodeStatusGenerating,
+		CreatedAt:  time.Now().UnixMilli(),
+	}
+	e.pushUndo(e.snapshotHistory())
+	e.setNodes(append(slices.Clone(e.nodes), newNode))
+	e.setSelectedIDs([]string{newID})
+	e.commitToWorkspace(true)
+
+	e.ws.RunCanvasAIGeneration(active.ID, newID, core.AIImageGenerateRequest{
+		Size:           size,
+		Model:          useModel,
+		Operation:      op,
+		OutpaintScale:  1.5,
+		OutpaintAspect: outpaintAspect,
+		RefItemID:      srcNode.ItemID,
+		References: []core.AIImageReference{
+			{ItemID: srcNode.ItemID},
+		},
 	})
+	return true
 }
 
 func (e *CanvasEngine) strokesForNode(nodeID string) []core.CanvasStroke {

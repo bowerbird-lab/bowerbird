@@ -119,3 +119,158 @@ func TestGenerateAIImageGenerationAndEdit(t *testing.T) {
 		t.Fatalf("unexpected edit result: path=%s res=%+v", lastPath, editRes)
 	}
 }
+
+func TestFetchAIImageModelsAndNormalization(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer sk-list" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]string{
+				{"id": "seedream-5.5"},
+				{"id": "gpt-image-1"},
+				{"id": "seedream-5.5"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	mgr := NewLibraryManager()
+	t.Cleanup(func() { _ = mgr.CloseLibrary() })
+	models, err := mgr.FetchAIImageModels(context.Background(), srv.URL+"/v1", "sk-list", false)
+	if err != nil {
+		t.Fatalf("FetchAIImageModels: %v", err)
+	}
+	if len(models) != 2 || models[0] != "gpt-image-1" || models[1] != "seedream-5.5" {
+		t.Fatalf("unexpected models: %v", models)
+	}
+
+	norm := NormalizeAIImageSettings(AIImageSettings{
+		BaseURL: srv.URL + "/v1/",
+		APIKey:  "sk-list",
+		Model:   "flux-pro",
+		Models:  []string{"gpt-image-1", "seedream-5.5", "gpt-image-1"},
+	})
+	if len(norm.Models) != 3 || norm.Models[0] != "flux-pro" {
+		t.Fatalf("unexpected normalized models: %+v", norm)
+	}
+}
+
+func TestGenerateAIImageMultiReferenceAndOperations(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	generatedPNG := makeTestPNG(32, 32, color.NRGBA{R: 120, G: 200, B: 80, A: 255})
+	b64 := base64.StdEncoding.EncodeToString(generatedPNG)
+
+	var lastImageCount int
+	var lastModel string
+	var lastDecodedW, lastDecodedH int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/images/edits" {
+			if err := r.ParseMultipartForm(16 << 20); err == nil {
+				lastModel = r.FormValue("model")
+				files := r.MultipartForm.File["image[]"]
+				if len(files) == 0 {
+					files = r.MultipartForm.File["image"]
+				}
+				lastImageCount = len(files)
+				if len(files) > 0 {
+					if f, err := files[0].Open(); err == nil {
+						if img, _, err := image.Decode(f); err == nil {
+							lastDecodedW = img.Bounds().Dx()
+							lastDecodedH = img.Bounds().Dy()
+						}
+						_ = f.Close()
+					}
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]string{{"b64_json": b64}},
+		})
+	}))
+	defer srv.Close()
+
+	mgr := NewLibraryManager()
+	t.Cleanup(func() { _ = mgr.CloseLibrary() })
+	if _, err := mgr.CreateLibrary(t.TempDir(), "AIImageMultiRefTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	if err := mgr.userData.SetAIImageSettings(AIImageSettings{
+		BaseURL:     srv.URL + "/v1",
+		APIKey:      "k",
+		Model:       "model-a",
+		Models:      []string{"model-a", "model-b"},
+		DefaultSize: "1024x1024",
+	}); err != nil {
+		t.Fatalf("SetAIImageSettings: %v", err)
+	}
+
+	it1, err := mgr.ImportFromBase64("ref1.png", base64.StdEncoding.EncodeToString(makeTestPNG(40, 40, color.NRGBA{R: 255, G: 0, B: 0, A: 255})))
+	if err != nil {
+		t.Fatalf("ImportFromBase64 1: %v", err)
+	}
+	it2, err := mgr.ImportFromBase64("ref2.png", base64.StdEncoding.EncodeToString(makeTestPNG(40, 40, color.NRGBA{R: 0, G: 0, B: 255, A: 255})))
+	if err != nil {
+		t.Fatalf("ImportFromBase64 2: %v", err)
+	}
+
+	res, err := mgr.GenerateAIImage(context.Background(), AIImageGenerateRequest{
+		Prompt: "combine both subjects",
+		Model:  "model-b",
+		References: []AIImageReference{
+			{
+				ItemID: it1.ID,
+				Strokes: []CanvasStroke{
+					{Tool: CanvasStrokeToolPin, Color: "#EF4444", Index: 1, Points: []CanvasStrokePoint{{X: 0.5, Y: 0.5}}},
+					{Tool: CanvasStrokeToolArrow, Color: "#22C55E", Width: 6, Points: []CanvasStrokePoint{{X: 0.2, Y: 0.2}, {X: 0.8, Y: 0.8}}},
+					{Tool: CanvasStrokeToolText, Color: "#FFFFFF", Text: "Sun", Points: []CanvasStrokePoint{{X: 0.3, Y: 0.3}}},
+				},
+			},
+			{ItemID: it2.ID},
+		},
+	})
+	if err != nil {
+		t.Fatalf("GenerateAIImage multi-ref: %v", err)
+	}
+	if res.Model != "model-b" || lastModel != "model-b" || lastImageCount != 2 {
+		t.Fatalf("expected model-b and 2 images, got res.Model=%s lastModel=%s count=%d", res.Model, lastModel, lastImageCount)
+	}
+
+	outRes, err := mgr.GenerateAIImage(context.Background(), AIImageGenerateRequest{
+		Operation:      AIImageOpOutpaint,
+		OutpaintScale:  1.5,
+		OutpaintAspect: "expand",
+		RefItemID:      it1.ID,
+	})
+	if err != nil {
+		t.Fatalf("GenerateAIImage outpaint: %v", err)
+	}
+	if outRes.Item == nil || lastDecodedW != 60 || lastDecodedH != 60 {
+		t.Fatalf("expected 60x60 expanded outpaint canvas, got %dx%d", lastDecodedW, lastDecodedH)
+	}
+
+	if _, err := mgr.GenerateAIImage(context.Background(), AIImageGenerateRequest{
+		Operation: AIImageOpUpscale,
+		RefItemID: it1.ID,
+	}); err != nil {
+		t.Fatalf("GenerateAIImage upscale: %v", err)
+	}
+	if _, err := mgr.GenerateAIImage(context.Background(), AIImageGenerateRequest{
+		Operation: AIImageOpCutout,
+		RefItemID: it1.ID,
+	}); err != nil {
+		t.Fatalf("GenerateAIImage cutout: %v", err)
+	}
+}
