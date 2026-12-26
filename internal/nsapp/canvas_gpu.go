@@ -1010,15 +1010,18 @@ func (r *canvasGPURenderer) OnFrame(frame *gpu.Frame) {
 		}
 	}
 
-	if curTool == canvasToolBrush || curTool == canvasToolEraser {
+	stylusSnap := currentStylusSnapshot()
+	showPenCursor := curTool == canvasToolBrush || curTool == canvasToolEraser || (curTool == canvasToolSelect && stylusSnap.HasTablet)
+	if showPenCursor {
 		if r.ctrl.hasCursor {
 			cp := r.ctrl.cursorPt
 			bw := r.ctrl.brushWidth.GetUntracked()
+			isEraserCursor := curTool == canvasToolEraser || (stylusSnap.HasTablet && stylusSnap.IsEraser)
 			var rad float32
-			if curTool == canvasToolBrush {
-				rad = float32(bw * zoom * 0.5)
-			} else {
+			if isEraserCursor {
 				rad = float32(max(12.0, bw*0.75))
+			} else {
+				rad = float32(bw * zoom * 0.5)
 			}
 			if rad < 3 {
 				rad = 3
@@ -1026,7 +1029,7 @@ func (r *canvasGPURenderer) OnFrame(frame *gpu.Frame) {
 			cxPt := float32(cp.X)
 			cyPt := float32(cp.Y)
 			appendRing(&r.scratchVtx, cxPt, cyPt, rad, 2.2, 1, 1, 1, 0.85, 24)
-			if curTool == canvasToolEraser {
+			if isEraserCursor {
 				dr, dg, db, _ := colorToRGBAf(r.colors.Danger())
 				appendRing(&r.scratchVtx, cxPt, cyPt, rad, 1.2, dr, dg, db, 0.9, 24)
 			} else {

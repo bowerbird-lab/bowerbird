@@ -105,8 +105,15 @@ func TestWorkspace_CanvasesNavigationAndAIGeneration(t *testing.T) {
 	if app.Exists("id:canvas-ai-bar-settings") {
 		t.Fatal("expected AI API settings button removed from canvas AI bar")
 	}
-	app.Press("id:canvas-tool-brush")
+	app.Press("id:canvas-dock-add-board")
+	app.Press("id:canvas-edit-node-btn")
+	app.Find("id:canvas-draw-overlay")
 	app.Find("id:canvas-brush-subbar")
+	assertNoRawI18nKeys(t, "CanvasDrawOverlay", app.Texts())
+	app.Press("id:canvas-draw-done")
+	if app.Exists("id:canvas-draw-overlay") {
+		t.Fatal("expected draw overlay to close after clicking Done")
+	}
 	assertNoRawI18nKeys(t, "CanvasEditor", app.Texts())
 
 	ws.MutateActiveCanvas(func(d *core.CanvasData) {
@@ -557,8 +564,8 @@ func TestCanvasWhiteboard_SketchEraseSmartTargetAndComposite(t *testing.T) {
 	}
 
 	ctrl.SetTool(canvasToolBrush)
-	if ctrl.brushTarget.GetUntracked() != brushTargetImage {
-		t.Fatalf("expected locked node target when board is selected, got %s", ctrl.brushTarget.GetUntracked())
+	if ctrl.brushTarget.GetUntracked() != brushTargetCanvas {
+		t.Fatalf("expected freehand canvas brush target by default, got %s", ctrl.brushTarget.GetUntracked())
 	}
 
 	cx, cy := ctrl.worldToScreen(board.X+120, board.Y+120)
@@ -673,5 +680,112 @@ func TestCanvasToolPersistenceAndTextZoomLOD(t *testing.T) {
 	ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "escape"})
 	if ctrl.editingTextNodeID.GetUntracked() != "" {
 		t.Fatalf("expected Escape to exit text edit mode")
+	}
+}
+
+func TestCanvasDrawModal_FocusedSketchAndSync(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasDrawModalTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	var ctrl *canvasController
+	var modalSt *drawModalState
+	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		ws.Bind(cx)
+		ctrl = newCanvasController(cx, ws)
+		cx.Cleanup(ctrl.Dispose)
+		return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+			if id := ctrl.editingDrawNodeID.Get(); id != "" {
+				modalSt = newDrawModalState(cx, ws, ctrl, id)
+			}
+			return nsgocore.View{TestID: "draw-modal-test-root"}
+		})
+	}), nsgotest.Size(1200, 800))
+	_ = app
+
+	ws.CreateAndOpenCanvas("Focused Draw")
+	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	board := ctrl.AddBoardNode("Board", "")
+	ctrl.OpenDrawEditor(board.ID)
+	if modalSt == nil {
+		t.Fatalf("expected draw modal state to initialize")
+	}
+	modalSt.HandleLayout(nsgocore.Bounds{Size: nsgocore.Size{Width: 1200, Height: 800}})
+	nx, ny, nw, nh := modalSt.nodeRectOnScreen(board)
+	modalSt.HandleMouseDown(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: nsgocore.Points(nx + nw*0.25), Y: nsgocore.Points(ny + nh*0.25)},
+		Clicks:   1,
+	})
+	modalSt.HandleMouseMove(nsgocore.MouseEvent{
+		Position:      nsgocore.Point{X: nsgocore.Points(nx + nw*0.75), Y: nsgocore.Points(ny + nh*0.75)},
+		PressedButton: nsgocore.MouseButtonLeft,
+	})
+	modalSt.HandleMouseUp(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: nsgocore.Points(nx + nw*0.75), Y: nsgocore.Points(ny + nh*0.75)},
+		Clicks:   1,
+	})
+	if len(nodeStrokes(ctrl.strokes, board.ID)) != 1 {
+		t.Fatalf("expected draw modal stroke to sync back to canvas board node")
+	}
+	modalSt.Undo()
+	if len(nodeStrokes(ctrl.strokes, board.ID)) != 0 {
+		t.Fatalf("expected draw modal undo to clear synced stroke")
+	}
+	modalSt.Redo()
+	if len(nodeStrokes(ctrl.strokes, board.ID)) != 1 {
+		t.Fatalf("expected draw modal redo to restore synced stroke")
+	}
+	ctrl.CloseDrawEditor()
+	if ctrl.editingDrawNodeID.GetUntracked() != "" {
+		t.Fatalf("expected draw editor to close")
+	}
+
+	ctrl.SetTool(canvasToolSelect)
+	recordStylusSample(0.6, true, false)
+	defer recordStylusSample(0, false, false)
+	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 80, Y: 80},
+		Clicks:   1,
+	})
+	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+		Position:      nsgocore.Point{X: 180, Y: 120},
+		PressedButton: nsgocore.MouseButtonLeft,
+	})
+	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 180, Y: 120},
+		Clicks:   1,
+	})
+	if len(ctrl.strokes) < 2 {
+		t.Fatalf("expected stylus pen in select tool to draw directly, strokes=%d", len(ctrl.strokes))
+	}
+
+	recordStylusSample(0.7, true, true)
+	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 80, Y: 60},
+		Clicks:   1,
+	})
+	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+		Position:      nsgocore.Point{X: 120, Y: 140},
+		PressedButton: nsgocore.MouseButtonLeft,
+	})
+	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 120, Y: 140},
+		Clicks:   1,
+	})
+	if len(ctrl.strokes) != 1 {
+		t.Fatalf("expected stylus eraser tip in select tool to erase directly, strokes=%d", len(ctrl.strokes))
 	}
 }

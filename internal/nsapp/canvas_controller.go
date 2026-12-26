@@ -249,6 +249,7 @@ type canvasController struct {
 	edgesSig          *nsgocore.Signal[[]core.CanvasEdge]
 	selectedEdgeID    *nsgocore.Signal[string]
 	editingTextNodeID *nsgocore.Signal[string]
+	editingDrawNodeID *nsgocore.Signal[string]
 	hoverNodeID       *nsgocore.Signal[string]
 	hoverPortSig      *nsgocore.Signal[canvasPortHit]
 	strokesRev        *nsgocore.Signal[int]
@@ -335,6 +336,7 @@ func newCanvasController(cx *nsgocore.Scope, ws *Workspace) *canvasController {
 		edgesSig:          nsgocore.NewSignalFunc[[]core.CanvasEdge](cx, nil, nil),
 		selectedEdgeID:    nsgocore.NewSignal(cx, ""),
 		editingTextNodeID: nsgocore.NewSignal(cx, ""),
+		editingDrawNodeID: nsgocore.NewSignal(cx, ""),
 		hoverNodeID:       nsgocore.NewSignal(cx, ""),
 		hoverPortSig:      nsgocore.NewSignal(cx, canvasPortHit{}),
 		strokesRev:        nsgocore.NewSignal(cx, 0),
@@ -398,6 +400,7 @@ func (c *canvasController) syncFromActiveCanvas(cur *core.Canvas, rev int) {
 			c.selectedIDs.Set(nil)
 			c.selectedEdgeID.Set("")
 			c.editingTextNodeID.Set("")
+			c.editingDrawNodeID.Set("")
 			c.applyToolState(nil)
 			c.cameraSig.Set(core.CanvasCamera{Zoom: 1})
 			c.nodesSig.Set(nil)
@@ -418,6 +421,7 @@ func (c *canvasController) syncFromActiveCanvas(cur *core.Canvas, rev int) {
 		c.selectedIDs.Set(nil)
 		c.selectedEdgeID.Set("")
 		c.editingTextNodeID.Set("")
+		c.editingDrawNodeID.Set("")
 		c.applyToolState(cur.Data.ToolState)
 	} else if c.lastSyncedRev == rev {
 		return
@@ -701,18 +705,6 @@ func (c *canvasController) SetTool(t string) {
 	c.finishInteraction()
 	c.editingTextNodeID.Set("")
 	c.tool.Set(t)
-	if t == canvasToolBrush {
-		if selID := c.singleSelectedID(); selID != "" {
-			if nd, _, ok := findCanvasNode(c.nodesSig.GetUntracked(), selID); ok &&
-				(nd.Kind == core.CanvasNodeKindBoard || (nd.Kind == core.CanvasNodeKindItem && nd.ItemID != "")) {
-				c.brushTarget.Set(brushTargetImage)
-			} else {
-				c.brushTarget.Set(brushTargetCanvas)
-			}
-		} else {
-			c.brushTarget.Set(brushTargetCanvas)
-		}
-	}
 	if t != canvasToolBrush && t != canvasToolEraser {
 		c.hasCursor = false
 		c.markRenderDirty()
@@ -1113,6 +1105,12 @@ func (c *canvasController) updateCursor(pos nsgocore.Point, hasPos bool) {
 		c.cursorStyleSig.Set(nsgocore.CursorCrosshair)
 		return
 	}
+	if tool == canvasToolSelect && currentStylusSnapshot().HasTablet {
+		c.hoverHandleSig.Set(resizeHandleNone)
+		c.hoverPortSig.Set(canvasPortHit{})
+		c.cursorStyleSig.Set(nsgocore.CursorCrosshair)
+		return
+	}
 	if hasPos && tool == canvasToolSelect {
 		_, h := c.hitTestResizeHandle(float64(pos.X), float64(pos.Y))
 		c.hoverHandleSig.Set(h)
@@ -1352,6 +1350,61 @@ func (c *canvasController) ClearAllStrokes() {
 	}
 	c.pushUndo(c.snapshotData())
 	c.strokes = nil
+	c.rebuildStrokeCounts()
+	c.strokesRev.Set(c.strokesRev.GetUntracked() + 1)
+	c.commitToWorkspace(true)
+}
+
+func (c *canvasController) CanDrawEditNode(nodeID string) bool {
+	if nodeID == "" {
+		return false
+	}
+	nd, _, ok := findCanvasNode(c.nodesSig.GetUntracked(), nodeID)
+	if !ok || nd.Status == core.CanvasNodeStatusGenerating || nd.Status == core.CanvasNodeStatusError {
+		return false
+	}
+	if nd.Kind == core.CanvasNodeKindBoard {
+		return true
+	}
+	if nd.Kind == core.CanvasNodeKindItem && nd.ItemID != "" {
+		return nd.MediaType == "" || nd.MediaType == "image"
+	}
+	return false
+}
+
+func (c *canvasController) OpenDrawEditor(nodeID string) {
+	if !c.CanDrawEditNode(nodeID) {
+		return
+	}
+	c.finishInteraction()
+	c.editingTextNodeID.Set("")
+	c.editingDrawNodeID.Set(nodeID)
+}
+
+func (c *canvasController) CloseDrawEditor() {
+	if c.editingDrawNodeID.GetUntracked() != "" {
+		c.editingDrawNodeID.Set("")
+		c.markRenderDirty()
+	}
+}
+
+func (c *canvasController) ReplaceNodeStrokes(nodeID string, strokes []core.CanvasStroke) {
+	if nodeID == "" {
+		return
+	}
+	kept := make([]core.CanvasStroke, 0, len(c.strokes)+len(strokes))
+	for _, sk := range c.strokes {
+		if sk.TargetItemID != nodeID {
+			kept = append(kept, sk)
+		}
+	}
+	for _, sk := range strokes {
+		sc := sk
+		sc.TargetItemID = nodeID
+		sc.Points = slices.Clone(sk.Points)
+		kept = append(kept, sc)
+	}
+	c.strokes = kept
 	c.rebuildStrokeCounts()
 	c.strokesRev.Set(c.strokesRev.GetUntracked() + 1)
 	c.commitToWorkspace(true)
@@ -1652,6 +1705,27 @@ func (c *canvasController) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 		c.hasCursor = true
 		c.markRenderDirty()
 	case canvasToolSelect:
+		if snap := currentStylusSnapshot(); snap.HasTablet {
+			c.editingTextNodeID.Set("")
+			c.selectedEdgeID.Set("")
+			if snap.IsEraser {
+				c.mode = canvasModeErase
+				c.activeButton = ev.Button
+				c.eraseSnapshot = nil
+				c.eraseChanged = false
+				c.lastErasePos = ev.Position
+				c.hasLastErasePos = true
+				c.eraseSegment(sx, sy, sx, sy)
+				c.cursorPt = ev.Position
+				c.hasCursor = true
+				c.markRenderDirty()
+				return
+			}
+			c.cursorPt = ev.Position
+			c.hasCursor = true
+			c.startBrushStroke(wx, wy, ev.Button, snap)
+			return
+		}
 		if n, handle := c.hitTestResizeHandle(sx, sy); handle != resizeHandleNone {
 			snap := c.snapshotData()
 			c.mode = canvasModeResizeNode
@@ -1694,6 +1768,10 @@ func (c *canvasController) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 				c.selectedIDs.Set([]string{hitNode.ID})
 				if hitNode.Kind == core.CanvasNodeKindText {
 					c.editingTextNodeID.Set(hitNode.ID)
+					return
+				}
+				if hitNode.Kind == core.CanvasNodeKindBoard {
+					c.OpenDrawEditor(hitNode.ID)
 					return
 				}
 				if hitNode.ItemID != "" {
@@ -1828,7 +1906,7 @@ func (c *canvasController) startBrushStroke(wx, wy float64, btn nsgocore.MouseBu
 
 func (c *canvasController) HandleMouseMove(ev nsgocore.MouseEvent) {
 	tool := c.tool.GetUntracked()
-	if tool == canvasToolBrush || tool == canvasToolEraser {
+	if tool == canvasToolBrush || tool == canvasToolEraser || (tool == canvasToolSelect && currentStylusSnapshot().HasTablet) {
 		c.cursorPt = ev.Position
 		c.hasCursor = true
 		c.markRenderDirty()
