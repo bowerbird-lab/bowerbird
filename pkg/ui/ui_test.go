@@ -1201,3 +1201,42 @@ func TestDesktopWindowLayout_FloatingPanelsPreserveContentBounds(t *testing.T) {
 		t.Fatalf("expected inline sidebar-slot beside content, not overlapping: side=%+v content=%+v", sideInline, inlineBounds)
 	}
 }
+
+func TestDesktopWindowLayout_InsetRailBorderNotClipped(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var floating *nsgocore.Signal[bool]
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		floating = nsgocore.NewSignal(cx, false)
+		return DesktopWindowLayout(cx, DesktopShellSpec{
+			TestID:              "test-inset-rail",
+			ShellLayout:         ShellLayoutInset,
+			Rail:                []nsgocore.Node{nsui.Text("R", 12, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			SidebarOpen:         func() bool { return true },
+			InspectorOpen:       func() bool { return true },
+			DefaultSidebarWidth: 220,
+			InspectorWidth:      func() nsgocore.Points { return 280 },
+			FloatingPanels:      floating.Get,
+			ReducedMotion:       func() bool { return true },
+		})
+	}, nsgotest.Size(1200, 720), nsgotest.Environment(nsgocore.Environment{
+		OS:           nsgocore.OSMacOS,
+		Idiom:        nsgocore.IdiomDesktop,
+		ReduceMotion: true,
+	}))
+
+	content := app.Find("id:content")
+	if content.Style.BorderWidth != 1 || content.Style.BorderColor == 0 || content.Style.CornerRadius <= 0 {
+		t.Fatalf("expected inset content to use inner BorderWidth=1 with CornerRadius > 0, got %+v", content.Style)
+	}
+
+	floating.Set(true)
+	app.Settle()
+	if content := app.Find("id:content"); content.Style.BorderWidth != 1 || content.Style.BorderColor == 0 {
+		t.Fatalf("expected floating inset content to keep BorderWidth=1, got %+v", content.Style)
+	}
+}

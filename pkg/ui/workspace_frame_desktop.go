@@ -437,8 +437,8 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 			if spec.ShellLayout == ShellLayoutInset {
 				st.Background = colors.Background()
 				st.CornerRadius = sheetRadius
-				st.OutlineWidth = 1
-				st.OutlineColor = colors.Border()
+				st.BorderWidth = 1
+				st.BorderColor = colors.Border()
 				st.Overflow = nsgocore.Hidden
 				st.Shadows = []nsgocore.BoxShadow{
 					{Offset: nsgocore.Point{Y: 1}, Blur: 2, Color: ui.Black(0.04)},
@@ -574,8 +574,8 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 					Direction:    nsgocore.Row,
 					Background:   colors.Background(),
 					CornerRadius: sheetRadius,
-					OutlineWidth: 1,
-					OutlineColor: colors.Border(),
+					BorderWidth:  1,
+					BorderColor:  colors.Border(),
 					Overflow:     nsgocore.Hidden,
 					Shadows: []nsgocore.BoxShadow{
 						{Offset: nsgocore.Point{Y: 1}, Blur: 2, Color: ui.Black(0.04)},
@@ -595,10 +595,15 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 	case ShellLayoutInset:
 		stage := nsgocore.View{
 			TestID: "workspace-stage",
-			Style: ui.FillRest.Merge(nsgocore.Style{
-				Direction: nsgocore.Row,
-				Overflow:  nsgocore.Hidden,
-			}),
+			StyleFunc: func() nsgocore.Style {
+				st := ui.FillRest.Merge(nsgocore.Style{
+					Direction: nsgocore.Row,
+				})
+				if floating() {
+					st.Overflow = nsgocore.Hidden
+				}
+				return st
+			},
 			Children: stageChildren,
 		}
 		body = nsgocore.View{
