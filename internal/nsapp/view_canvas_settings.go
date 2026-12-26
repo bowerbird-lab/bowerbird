@@ -1,6 +1,9 @@
 package nsapp
 
 import (
+	"fmt"
+	"math"
+
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
 	appui "bowerbird/pkg/ui"
@@ -10,6 +13,105 @@ import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
+
+func renderCanvasSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) ui.SettingsCategory {
+	var svc *core.Service
+	if host != nil {
+		svc = host.svc
+	}
+	if svc == nil && ws != nil {
+		svc = ws.svc
+	}
+	initial := core.DefaultCanvasBrushSettings()
+	if svc != nil {
+		initial = svc.GetCanvasBrushSettings()
+	}
+	stabEnabled := nsgocore.NewSignal(cx, initial.StabilizationEnabled)
+	stabStrength := nsgocore.NewSignal(cx, float64(initial.StabilizationStrength))
+	preserveCorners := nsgocore.NewSignal(cx, initial.PreserveCorners)
+
+	persist := func() {
+		if svc == nil {
+			return
+		}
+		_ = svc.SetCanvasBrushSettings(core.CanvasBrushSettings{
+			StabilizationEnabled:  stabEnabled.GetUntracked(),
+			StabilizationStrength: int(math.Round(stabStrength.GetUntracked())),
+			PreserveCorners:       preserveCorners.GetUntracked(),
+		})
+	}
+
+	return ui.SettingsCategory{
+		ID:    "canvas",
+		Title: tr.T("settings.nav.canvas"),
+		Icon:  settingsCatIcon(icons.Infinity),
+		Groups: []ui.SettingsGroup{
+			{
+				ID:    "canvas-brush",
+				Title: tr.T("canvas.brushSettingsTitle"),
+				Items: []ui.SettingsItem{
+					{
+						ID:          "canvas-stabilization-enabled",
+						Title:       tr.T("canvas.stabilizationEnabled"),
+						Description: tr.T("canvas.stabilizationEnabledDesc"),
+						Keywords:    []string{"canvas", "brush", "stabilization", "smoothing", "jitter", "streamline", "画布", "画笔", "防抖", "平滑"},
+						Control: appSwitch(cx, host, ws, "settings-canvas-stabilization-enabled", stabEnabled.Get, func(v bool) {
+							stabEnabled.Set(v)
+							persist()
+						}),
+					},
+					{
+						ID:          "canvas-stabilization-strength",
+						Title:       tr.T("canvas.stabilizationStrength"),
+						Description: tr.T("canvas.stabilizationStrengthDesc"),
+						Keywords:    []string{"canvas", "brush", "stabilization", "strength", "smoothing", "画布", "画笔", "防抖", "强度"},
+						Control: nsgocore.View{
+							Style: nsgocore.Style{
+								Direction:  nsgocore.Row,
+								AlignItems: nsgocore.AlignCenter,
+								Gap:        10,
+								Width:      nsgocore.Pt(220),
+							},
+							Children: []nsgocore.Node{
+								nsgocore.View{
+									Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(120)},
+									Children: []nsgocore.Node{
+										appui.Slider(appui.SliderSpec{
+											TestID:    "settings-canvas-stabilization-strength",
+											Min:       0,
+											Max:       100,
+											Step:      5,
+											Value:     stabStrength.Get,
+											Disabled:  func() bool { return !stabEnabled.Get() },
+											ShowValue: true,
+											FormatValue: func(v float64) string {
+												return fmt.Sprintf("%d%%", int(math.Round(v)))
+											},
+											OnChange: func(v float64) {
+												stabStrength.Set(math.Round(v))
+												persist()
+											},
+										}),
+									},
+								},
+							},
+						},
+					},
+					{
+						ID:          "canvas-preserve-corners",
+						Title:       tr.T("canvas.preserveCorners"),
+						Description: tr.T("canvas.preserveCornersDesc"),
+						Keywords:    []string{"canvas", "brush", "corner", "sharp", "stabilization", "画布", "画笔", "拐点", "锐角", "防抖"},
+						Control: appSwitch(cx, host, ws, "settings-canvas-preserve-corners", preserveCorners.Get, func(v bool) {
+							preserveCorners.Set(v)
+							persist()
+						}),
+					},
+				},
+			},
+		},
+	}
+}
 
 func renderAIImageSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) ui.SettingsCategory {
 	var svc *core.Service

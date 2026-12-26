@@ -450,6 +450,20 @@ func (s *Service) SetAIImageSettings(settings AIImageSettings) error {
 	return s.mgr.userData.SetAIImageSettings(settings)
 }
 
+func (s *Service) GetCanvasBrushSettings() CanvasBrushSettings {
+	if s.mgr == nil || s.mgr.userData == nil {
+		return DefaultCanvasBrushSettings()
+	}
+	return s.mgr.userData.GetCanvasBrushSettings()
+}
+
+func (s *Service) SetCanvasBrushSettings(settings CanvasBrushSettings) error {
+	if s.mgr == nil || s.mgr.userData == nil {
+		return ErrCoreNotInitialized
+	}
+	return s.mgr.userData.SetCanvasBrushSettings(settings)
+}
+
 func (s *Service) GenerateAIImage(ctx context.Context, req AIImageGenerateRequest) (*AIImageGenerateResult, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized

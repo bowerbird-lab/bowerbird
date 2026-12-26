@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -80,6 +81,8 @@ func TestWorkspace_CanvasesNavigationAndAIGeneration(t *testing.T) {
 		t.Fatalf("unexpected active canvas: %+v", cur)
 	}
 	app.Find("id:canvas-stage")
+	app.Find("id:canvas-world-overlay-layer")
+	app.Find("id:canvas-tools-layer")
 	app.Find("id:canvas-toolbar")
 	if app.Exists("id:canvas-header-ai-settings") || app.Exists("id:canvas-sidebar-ai-settings") {
 		t.Fatal("expected AI API settings removed from canvas chrome and moved to Settings")
@@ -146,9 +149,9 @@ func TestWorkspace_CanvasesNavigationAndAIGeneration(t *testing.T) {
 		})
 	}, true)
 	ws.RunCanvasAIGeneration(cur.ID, aiNodeID, core.AIImageGenerateRequest{
-		Prompt:    "test prompt",
-		Size:      "1024x1024",
-		RefItemID: it.ID,
+		Prompt:     "test prompt",
+		Size:       "1024x1024",
+		RefItemID:  it.ID,
 		RefStrokes: ws.activeCanvas.Get().Data.Strokes,
 	})
 
@@ -164,7 +167,7 @@ func TestWorkspace_CanvasesNavigationAndAIGeneration(t *testing.T) {
 	}
 }
 
-func TestCanvasController_GesturesSelectionDragResizeBrushAndEraser(t *testing.T) {
+func TestCanvasEngine_GesturesSelectionDragResizeBrushAndEraser(t *testing.T) {
 	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
 	t.Setenv("BOWERBIRD_API_PORT", "0")
 
@@ -176,11 +179,11 @@ func TestCanvasController_GesturesSelectionDragResizeBrushAndEraser(t *testing.T
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
-	var ctrl *canvasController
+	var eng *CanvasEngine
 	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
-		ctrl = newCanvasController(cx, ws)
-		cx.Cleanup(ctrl.Dispose)
+		eng = NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
 		return nsgocore.View{TestID: "test-root"}
 	}), nsgotest.Size(1000, 700))
 	_ = app
@@ -189,162 +192,162 @@ func TestCanvasController_GesturesSelectionDragResizeBrushAndEraser(t *testing.T
 	ws.MutateActiveCanvas(func(d *core.CanvasData) {
 		d.Camera = core.CanvasCamera{X: 0, Y: 0, Zoom: 1}
 		d.Nodes = []core.CanvasNode{
-			{ID: "n1", Kind: core.CanvasNodeKindItem, X: 100, Y: 100, W: 200, H: 100, ZOrder: 1},
+			{ID: "n1", Kind: core.CanvasNodeKindBoard, X: 100, Y: 100, W: 200, H: 100, ZOrder: 1},
 			{ID: "n2", Kind: core.CanvasNodeKindItem, X: 400, Y: 100, W: 160, H: 120, ZOrder: 2},
 		}
 	}, true)
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
 
-	ctrl.HandleWheel(nsgocore.WheelEvent{
+	eng.HandleWheel(nsgocore.WheelEvent{
 		Position: nsgocore.Point{X: 500, Y: 350},
 		Delta:    nsgocore.Point{X: 40, Y: -25},
 		Touchpad: true,
 	})
-	cam := ctrl.cameraSig.GetUntracked()
+	cam := eng.Camera()
 	if cam.X != -40 || cam.Y != 25 {
 		t.Fatalf("expected natural trackpad pan cam=(-40,25), got (%v,%v)", cam.X, cam.Y)
 	}
 
-	ctrl.cameraSig.Set(core.CanvasCamera{X: 0, Y: 0, Zoom: 1})
-	ctrl.HandlePinch(nsgocore.GestureEvent{
+	eng.setCamera(core.CanvasCamera{X: 0, Y: 0, Zoom: 1})
+	eng.HandlePinch(nsgocore.GestureEvent{
 		Phase:    nsgocore.GestureBegan,
 		Position: nsgocore.Point{X: 200, Y: 150},
 		Value:    1.0,
 	})
-	ctrl.HandlePinch(nsgocore.GestureEvent{
+	eng.HandlePinch(nsgocore.GestureEvent{
 		Phase:    nsgocore.GestureChanged,
 		Position: nsgocore.Point{X: 200, Y: 150},
 		Value:    2.0,
 	})
-	ctrl.HandlePinch(nsgocore.GestureEvent{
+	eng.HandlePinch(nsgocore.GestureEvent{
 		Phase:    nsgocore.GestureEnded,
 		Position: nsgocore.Point{X: 200, Y: 150},
 		Value:    2.0,
 	})
-	cam = ctrl.cameraSig.GetUntracked()
+	cam = eng.Camera()
 	if math.Abs(cam.Zoom-2.0) > 1e-4 || math.Abs(cam.X-100) > 1e-4 || math.Abs(cam.Y-75) > 1e-4 {
 		t.Fatalf("expected pinch zoom 2x around (200,150) => cam(100,75,2), got %+v", cam)
 	}
 
-	ctrl.cameraSig.Set(core.CanvasCamera{X: 0, Y: 0, Zoom: 1})
+	eng.setCamera(core.CanvasCamera{X: 0, Y: 0, Zoom: 1})
 
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 150, Y: 150},
 		Clicks:   1,
 	})
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: 210, Y: 180},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: 350, Y: 300},
 		PressedButton: nsgocore.MouseButtonNone,
 	})
-	if ctrl.mode != canvasModeIdle {
-		t.Fatalf("expected drag to finish when mouse button is no longer held, mode=%v", ctrl.mode)
+	if eng.mode != canvasModeIdle {
+		t.Fatalf("expected drag to finish when mouse button is no longer held, mode=%v", eng.mode)
 	}
-	n1, _, ok := findCanvasNode(ctrl.nodesSig.GetUntracked(), "n1")
+	n1, ok := eng.NodeByID("n1")
 	if !ok || n1.X != 160 || n1.Y != 130 {
 		t.Fatalf("expected n1 to stop at (160,130) after button release, got (%v,%v)", n1.X, n1.Y)
 	}
 
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 360, Y: 230},
 		Clicks:   1,
 	})
-	if ctrl.mode != canvasModeResizeNode || ctrl.resizeHandle != resizeHandleSE {
-		t.Fatalf("expected SE resize handle hit, mode=%v handle=%v", ctrl.mode, ctrl.resizeHandle)
+	if eng.mode != canvasModeResizeNode || eng.resizeHandle != resizeHandleSE {
+		t.Fatalf("expected SE resize handle hit, mode=%v handle=%v", eng.mode, eng.resizeHandle)
 	}
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: 460, Y: 280},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 460, Y: 280},
 		Clicks:   1,
 	})
-	n1, _, _ = findCanvasNode(ctrl.nodesSig.GetUntracked(), "n1")
+	n1, _ = eng.NodeByID("n1")
 	if n1.W != 300 || n1.H != 150 {
 		t.Fatalf("expected resized n1=(300x150), got (%vx%v)", n1.W, n1.H)
 	}
 
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 10, Y: 10},
 		Clicks:   1,
 	})
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: 600, Y: 300},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 600, Y: 300},
 		Clicks:   1,
 	})
-	if got := ctrl.selectedIDs.GetUntracked(); len(got) != 2 {
-		t.Fatalf("expected marquee to select 2 nodes, got %v", got)
+	if len(eng.selectedIDs) != 2 {
+		t.Fatalf("expected marquee to select 2 nodes, got %v", eng.selectedIDs)
 	}
 
-	ctrl.SetTool(canvasToolBrush)
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	eng.SetTool(canvasToolBrush)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 50, Y: 400},
 		Clicks:   1,
 	})
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: 250, Y: 400},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 250, Y: 400},
 		Clicks:   1,
 	})
-	if len(ctrl.strokes) != 1 || len(ctrl.strokes[0].Points) < 2 {
-		t.Fatalf("expected 1 committed brush stroke, got %d", len(ctrl.strokes))
+	if len(eng.strokes) != 1 || len(eng.strokes[0].stroke.Points) < 2 {
+		t.Fatalf("expected 1 committed brush stroke, got %d", len(eng.strokes))
 	}
 
-	ctrl.SetTool(canvasToolEraser)
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	eng.SetTool(canvasToolEraser)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 150, Y: 340},
 		Clicks:   1,
 	})
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: 150, Y: 460},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 150, Y: 460},
 		Clicks:   1,
 	})
-	if len(ctrl.strokes) != 0 {
-		t.Fatalf("expected fast vertical swipe eraser to erase horizontal stroke, remaining=%d", len(ctrl.strokes))
+	if len(eng.strokes) != 0 {
+		t.Fatalf("expected fast vertical swipe eraser to erase horizontal stroke, remaining=%d", len(eng.strokes))
 	}
 
-	ctrl.Undo()
-	if len(ctrl.strokes) != 1 {
-		t.Fatalf("expected undo to restore erased stroke, got %d", len(ctrl.strokes))
+	eng.Undo()
+	if len(eng.strokes) != 1 {
+		t.Fatalf("expected undo to restore erased stroke, got %d", len(eng.strokes))
 	}
 
-	ctrl.SetTool(canvasToolBrush)
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	eng.SetTool(canvasToolBrush)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 60, Y: 500},
 		Clicks:   1,
 	})
-	ctrl.SetTool(canvasToolSelect)
-	if ctrl.tool.GetUntracked() != canvasToolSelect || ctrl.mode != canvasModeIdle {
-		t.Fatalf("expected SetTool mid-drag to switch cleanly, tool=%s mode=%v", ctrl.tool.GetUntracked(), ctrl.mode)
+	eng.SetTool(canvasToolSelect)
+	if eng.tool != canvasToolSelect || eng.mode != canvasModeIdle {
+		t.Fatalf("expected SetTool mid-drag to switch cleanly, tool=%s mode=%v", eng.tool, eng.mode)
 	}
 }
 
-func TestCanvasGPU_RenderingStylusPressureAndStrokeSmoothing(t *testing.T) {
+func TestCanvasGPU_RenderingStylusPressureAndIncrementalCapsules(t *testing.T) {
 	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
 	t.Setenv("BOWERBIRD_API_PORT", "0")
 
@@ -402,7 +405,7 @@ func TestCanvasGPU_RenderingStylusPressureAndStrokeSmoothing(t *testing.T) {
 		totalDraws += fr.DrawsCount
 	}
 	if totalDraws < 3 {
-		t.Fatalf("expected grid + card + stroke GPU draw calls (>=3), got %d", totalDraws)
+		t.Fatalf("expected grid + card + instanced capsule stroke GPU draw calls (>=3), got %d", totalDraws)
 	}
 
 	recordStylusSample(0.25, true, false)
@@ -422,13 +425,104 @@ func TestCanvasGPU_RenderingStylusPressureAndStrokeSmoothing(t *testing.T) {
 		t.Fatalf("expected Catmull-Rom subdivision to produce smooth intermediate points, got %d", len(sub))
 	}
 
-	var vtx []byte
-	tessellateScreenStroke(&vtx, sub, 6.0, 1, 0, 0, 1)
-	if len(vtx) == 0 || len(vtx)%gpuStrokeVertexStride != 0 {
-		t.Fatalf("expected aligned GPU ribbon vertices, got %d bytes", len(vtx))
+	stream := newLiveStrokeStream(core.CanvasStroke{
+		ID:      "live1",
+		Tool:    core.CanvasStrokeToolBrush,
+		Color:   "#EF4444",
+		Width:   12,
+		Opacity: 1,
+		Points:  []core.CanvasStrokePoint{{X: 0, Y: 0, P: 0.5}},
+	}, false)
+	for i := 1; i <= 50; i++ {
+		prevBaked := len(stream.bakedBytes)
+		stream.AppendPoint(core.CanvasStrokePoint{X: float64(i * 12), Y: math.Sin(float64(i)*0.2) * 40, P: 0.5 + 0.4*math.Sin(float64(i)*0.1)})
+		if i >= 4 && len(stream.bakedBytes) <= prevBaked {
+			t.Fatalf("expected incremental baked capsule bytes to grow at point %d", i)
+		}
+	}
+	if len(stream.bakedBytes)%gpuCapsuleInstanceStride != 0 || len(stream.tailBytes)%gpuCapsuleInstanceStride != 0 {
+		t.Fatalf("expected aligned GPU capsule instance buffers")
 	}
 
 	recordStylusSample(0, false, false)
+}
+
+func TestCanvasEngine_UIAndRenderLayerDecoupledOnHotPath(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasDecoupleTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	var eng *CanvasEngine
+	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		ws.Bind(cx)
+		eng = NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
+		return nsgocore.View{TestID: "decouple-root"}
+	}), nsgotest.Size(1200, 800))
+	_ = app
+
+	ws.CreateAndOpenCanvas("Pure GPU Canvas")
+	ws.MutateActiveCanvas(func(d *core.CanvasData) {
+		d.Nodes = []core.CanvasNode{
+			{ID: "img1", Kind: core.CanvasNodeKindItem, MediaType: "image", X: 100, Y: 100, W: 300, H: 200, ZOrder: 1},
+			{ID: "brd1", Kind: core.CanvasNodeKindBoard, MediaType: "board", X: 460, Y: 100, W: 480, H: 480, ZOrder: 2},
+		}
+	}, true)
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+
+	overlayRevBefore := eng.HUD().OverlayTransformRev.GetUntracked()
+	zoomPctBefore := eng.HUD().ZoomPercent.GetUntracked()
+	renderGenBefore := eng.RenderGen()
+
+	for i := 0; i < 60; i++ {
+		eng.HandleWheel(nsgocore.WheelEvent{
+			Position: nsgocore.Point{X: 400, Y: 300},
+			Delta:    nsgocore.Point{X: 12, Y: -8},
+			Touchpad: true,
+		})
+	}
+
+	if eng.HUD().OverlayTransformRev.GetUntracked() != overlayRevBefore {
+		t.Fatalf("expected 0 overlay UI invalidations when panning pure GPU canvas")
+	}
+	if eng.HUD().ZoomPercent.GetUntracked() != zoomPctBefore {
+		t.Fatalf("expected zoom percent UI signal untouched during pan")
+	}
+	if eng.RenderGen() <= renderGenBefore {
+		t.Fatalf("expected GPU renderGen to advance on pan")
+	}
+
+	eng.SetTool(canvasToolBrush)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 50, Y: 50},
+		Clicks:   1,
+	})
+	overlayRevBefore = eng.HUD().OverlayTransformRev.GetUntracked()
+	for i := 1; i <= 120; i++ {
+		eng.HandleMouseMove(nsgocore.MouseEvent{
+			Position:      nsgocore.Point{X: nsgocore.Points(50 + i*4), Y: nsgocore.Points(50 + i*2)},
+			PressedButton: nsgocore.MouseButtonLeft,
+		})
+	}
+	if eng.HUD().OverlayTransformRev.GetUntracked() != overlayRevBefore {
+		t.Fatalf("expected 0 overlay UI invalidations while drawing 120-point brush stroke")
+	}
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: 530, Y: 290},
+		Clicks:   1,
+	})
+	if !eng.strokesAppend {
+		t.Fatalf("expected committing a world brush stroke to use append-only GPU path")
+	}
 }
 
 func TestCanvasNodesAndChains_MultiModalAndMCP(t *testing.T) {
@@ -443,20 +537,20 @@ func TestCanvasNodesAndChains_MultiModalAndMCP(t *testing.T) {
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
-	var ctrl *canvasController
+	var eng *CanvasEngine
 	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
-		ctrl = newCanvasController(cx, ws)
-		cx.Cleanup(ctrl.Dispose)
+		eng = NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
 		return nsgocore.View{TestID: "chain-test-root"}
 	}), nsgotest.Size(1200, 800))
 	_ = app
 
 	ws.CreateAndOpenCanvas("Story Chain")
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
 
-	txtNode := ctrl.AddTextNode("Text", "Prompt for scene 1", "")
-	ctrl.UpdateNodeText(txtNode.ID, "Golden sunflowers in Van Gogh style")
+	txtNode := eng.AddTextNode("Text", "Prompt for scene 1", "")
+	eng.UpdateNodeText(txtNode.ID, "Golden sunflowers in Van Gogh style")
 
 	ws.MutateActiveCanvas(func(d *core.CanvasData) {
 		d.Nodes = append(d.Nodes,
@@ -464,36 +558,36 @@ func TestCanvasNodesAndChains_MultiModalAndMCP(t *testing.T) {
 			core.CanvasNode{ID: "vid1", Kind: core.CanvasNodeKindItem, MediaType: "video", Label: "cut.mp4", X: 760, Y: 180, W: 220, H: 160, ZOrder: 3},
 		)
 	}, true)
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
 
-	txt, _, ok := findCanvasNode(ctrl.nodesSig.GetUntracked(), txtNode.ID)
+	txt, ok := eng.NodeByID(txtNode.ID)
 	if !ok {
 		t.Fatalf("text node missing")
 	}
-	ctrl.selectedIDs.Set([]string{txt.ID})
-	rx, ry := ctrl.nodePortScreenPos(txt, portSideRight)
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	eng.setSelectedIDs([]string{txt.ID})
+	rx, ry := eng.nodePortScreenPos(txt, portSideRight)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: nsgocore.Points(rx), Y: nsgocore.Points(ry)},
 		Clicks:   1,
 	})
-	if ctrl.mode != canvasModeLink {
-		t.Fatalf("expected port drag to enter canvasModeLink, got %v", ctrl.mode)
+	if eng.mode != canvasModeLink {
+		t.Fatalf("expected port drag to enter canvasModeLink, got %v", eng.mode)
 	}
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: 500, Y: 260},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 500, Y: 260},
 		Clicks:   1,
 	})
-	if !ctrl.AddEdge("img1", "vid1") {
+	if !eng.AddEdge("img1", "vid1") {
 		t.Fatalf("expected img1 -> vid1 edge creation to succeed")
 	}
 
-	edges := ctrl.edgesSig.GetUntracked()
+	edges := eng.Edges()
 	if len(edges) != 2 {
 		t.Fatalf("expected 2 edges forming chain, got %d", len(edges))
 	}
@@ -520,13 +614,13 @@ func TestCanvasNodesAndChains_MultiModalAndMCP(t *testing.T) {
 		t.Fatalf("expected text and video nodes with link metadata in MCP state, foundText=%v foundVideo=%v", foundText, foundVideo)
 	}
 
-	ctrl.RemoveEdge(edges[1].ID)
-	if len(ctrl.edgesSig.GetUntracked()) != 1 {
-		t.Fatalf("expected 1 edge after removing edge, got %d", len(ctrl.edgesSig.GetUntracked()))
+	eng.RemoveEdge(edges[1].ID)
+	if len(eng.Edges()) != 1 {
+		t.Fatalf("expected 1 edge after removing edge, got %d", len(eng.Edges()))
 	}
-	ctrl.Undo()
-	if len(ctrl.edgesSig.GetUntracked()) != 2 {
-		t.Fatalf("expected undo to restore removed edge, got %d", len(ctrl.edgesSig.GetUntracked()))
+	eng.Undo()
+	if len(eng.Edges()) != 2 {
+		t.Fatalf("expected undo to restore removed edge, got %d", len(eng.Edges()))
 	}
 }
 
@@ -542,52 +636,52 @@ func TestCanvasWhiteboard_SketchEraseSmartTargetAndComposite(t *testing.T) {
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
-	var ctrl *canvasController
+	var eng *CanvasEngine
 	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
-		ctrl = newCanvasController(cx, ws)
-		cx.Cleanup(ctrl.Dispose)
+		eng = NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
 		return nsgocore.View{TestID: "board-test-root"}
 	}), nsgotest.Size(1200, 800))
 	_ = app
 
 	ws.CreateAndOpenCanvas("Character Sketch")
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
 
-	ctrl.selectedIDs.Set(nil)
-	ctrl.SetTool(canvasToolBrush)
-	if ctrl.brushTarget.GetUntracked() != brushTargetCanvas {
-		t.Fatalf("expected freehand canvas target when nothing selected, got %s", ctrl.brushTarget.GetUntracked())
+	eng.setSelectedIDs(nil)
+	eng.SetTool(canvasToolBrush)
+	if eng.brushTarget != brushTargetCanvas {
+		t.Fatalf("expected freehand canvas target when nothing selected, got %s", eng.brushTarget)
 	}
 
-	board := ctrl.AddBoardNode("Board", "")
+	board := eng.AddBoardNode("Board", "")
 	if board.Kind != core.CanvasNodeKindBoard || board.W != 480 || board.H != 480 {
 		t.Fatalf("unexpected board node: %+v", board)
 	}
 
-	ctrl.SetTool(canvasToolBrush)
-	if ctrl.brushTarget.GetUntracked() != brushTargetCanvas {
-		t.Fatalf("expected freehand canvas brush target by default, got %s", ctrl.brushTarget.GetUntracked())
+	eng.SetTool(canvasToolBrush)
+	if eng.brushTarget != brushTargetCanvas {
+		t.Fatalf("expected freehand canvas brush target by default, got %s", eng.brushTarget)
 	}
 
-	cx, cy := ctrl.worldToScreen(board.X+120, board.Y+120)
-	ex, ey := ctrl.worldToScreen(board.X+300, board.Y+280)
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	cx, cy := eng.WorldToScreen(board.X+120, board.Y+120)
+	ex, ey := eng.WorldToScreen(board.X+300, board.Y+280)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: nsgocore.Points(cx), Y: nsgocore.Points(cy)},
 		Clicks:   1,
 	})
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: nsgocore.Points(ex), Y: nsgocore.Points(ey)},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: nsgocore.Points(ex), Y: nsgocore.Points(ey)},
 		Clicks:   1,
 	})
 
-	boardStrokes := nodeStrokes(ctrl.strokes, board.ID)
+	boardStrokes := eng.strokesForNode(board.ID)
 	if len(boardStrokes) != 1 {
 		t.Fatalf("expected 1 stroke bound to whiteboard, got %d", len(boardStrokes))
 	}
@@ -597,23 +691,23 @@ func TestCanvasWhiteboard_SketchEraseSmartTargetAndComposite(t *testing.T) {
 		t.Fatalf("CompositeWhiteboardImage failed: err=%v len=%d", err, len(pngBytes))
 	}
 
-	ctrl.SetTool(canvasToolEraser)
-	mx, my := ctrl.worldToScreen(board.X+210, board.Y+200)
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	eng.SetTool(canvasToolEraser)
+	mx, my := eng.WorldToScreen(board.X+210, board.Y+200)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: nsgocore.Points(mx - 40), Y: nsgocore.Points(my + 40)},
 		Clicks:   1,
 	})
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: nsgocore.Points(mx + 40), Y: nsgocore.Points(my - 40)},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: nsgocore.Points(mx + 40), Y: nsgocore.Points(my - 40)},
 		Clicks:   1,
 	})
-	if len(nodeStrokes(ctrl.strokes, board.ID)) != 0 {
+	if len(eng.strokesForNode(board.ID)) != 0 {
 		t.Fatalf("expected eraser to remove whiteboard stroke")
 	}
 }
@@ -630,57 +724,57 @@ func TestCanvasToolPersistenceAndTextZoomLOD(t *testing.T) {
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
-	var ctrl *canvasController
+	var eng *CanvasEngine
 	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
-		ctrl = newCanvasController(cx, ws)
-		cx.Cleanup(ctrl.Dispose)
+		eng = NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
 		return nsgocore.View{TestID: "prefs-test-root"}
 	}), nsgotest.Size(1200, 800))
 	_ = app
 
 	ws.CreateAndOpenCanvas("Board A")
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
 	canvasAID := ws.activeCanvas.Get().ID
 
-	ctrl.SetTool(canvasToolBrush)
-	ctrl.SetBrushColor("#3B82F6")
-	ctrl.SetBrushWidth(16)
+	eng.SetTool(canvasToolBrush)
+	eng.SetBrushColor("#3B82F6")
+	eng.SetBrushWidth(16)
 	ws.FlushCanvasSave()
 
 	ws.CreateAndOpenCanvas("Board B")
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
-	if ctrl.tool.GetUntracked() != canvasToolSelect || ctrl.brushColor.GetUntracked() != defaultBrushColor || ctrl.brushWidth.GetUntracked() != defaultBrushWidth {
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	if eng.tool != canvasToolSelect || eng.brushColor != defaultBrushColor || eng.brushWidth != defaultBrushWidth {
 		t.Fatalf("expected new canvas to use default tool state, got tool=%s color=%s width=%v",
-			ctrl.tool.GetUntracked(), ctrl.brushColor.GetUntracked(), ctrl.brushWidth.GetUntracked())
+			eng.tool, eng.brushColor, eng.brushWidth)
 	}
 
 	ws.OpenCanvas(canvasAID)
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
-	if ctrl.tool.GetUntracked() != canvasToolBrush || ctrl.brushColor.GetUntracked() != "#3B82F6" || ctrl.brushWidth.GetUntracked() != 16 {
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	if eng.tool != canvasToolBrush || eng.brushColor != "#3B82F6" || eng.brushWidth != 16 {
 		t.Fatalf("expected reopened Board A to restore tool state, got tool=%s color=%s width=%v",
-			ctrl.tool.GetUntracked(), ctrl.brushColor.GetUntracked(), ctrl.brushWidth.GetUntracked())
+			eng.tool, eng.brushColor, eng.brushWidth)
 	}
 
-	ctrl.SetTool(canvasToolEraser)
-	ctrl.SetBrushWidth(28)
+	eng.SetTool(canvasToolEraser)
+	eng.SetBrushWidth(28)
 	ws.FlushCanvasSave()
 	ws.CreateAndOpenCanvas("Board C")
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
 	ws.OpenCanvas(canvasAID)
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
-	if ctrl.tool.GetUntracked() != canvasToolEraser || ctrl.brushWidth.GetUntracked() != 28 {
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	if eng.tool != canvasToolEraser || eng.brushWidth != 28 {
 		t.Fatalf("expected updated Board A tool state to persist, got tool=%s width=%v",
-			ctrl.tool.GetUntracked(), ctrl.brushWidth.GetUntracked())
+			eng.tool, eng.brushWidth)
 	}
 
-	ctrl.SetTool(canvasToolSelect)
-	txt := ctrl.AddTextNode("Text", "Body content", "")
-	if ctrl.editingTextNodeID.GetUntracked() != txt.ID {
+	eng.SetTool(canvasToolSelect)
+	txt := eng.AddTextNode("Text", "Body content", "")
+	if eng.HUD().EditingTextNodeID.GetUntracked() != txt.ID {
 		t.Fatalf("expected newly added text node to enter edit mode")
 	}
-	ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "escape"})
-	if ctrl.editingTextNodeID.GetUntracked() != "" {
+	eng.HandleKeyDown(nsgocore.KeyEvent{Key: "escape"})
+	if eng.HUD().EditingTextNodeID.GetUntracked() != "" {
 		t.Fatalf("expected Escape to exit text edit mode")
 	}
 }
@@ -697,15 +791,15 @@ func TestCanvasDrawModal_FocusedSketchAndSync(t *testing.T) {
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
-	var ctrl *canvasController
-	var modalSt *drawModalState
+	var eng *CanvasEngine
+	var modalSt *DrawModalEngine
 	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
-		ctrl = newCanvasController(cx, ws)
-		cx.Cleanup(ctrl.Dispose)
+		eng = NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
 		return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-			if id := ctrl.editingDrawNodeID.Get(); id != "" {
-				modalSt = newDrawModalState(cx, ws, ctrl, id)
+			if id := eng.HUD().EditingDrawNodeID.Get(); id != "" {
+				modalSt = NewDrawModalEngine(cx, ws, eng, id)
 			}
 			return nsgocore.View{TestID: "draw-modal-test-root"}
 		})
@@ -713,14 +807,14 @@ func TestCanvasDrawModal_FocusedSketchAndSync(t *testing.T) {
 	_ = app
 
 	ws.CreateAndOpenCanvas("Focused Draw")
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
-	board := ctrl.AddBoardNode("Board", "")
-	ctrl.OpenDrawEditor(board.ID)
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	board := eng.AddBoardNode("Board", "")
+	eng.OpenDrawEditor(board.ID)
 	if modalSt == nil {
-		t.Fatalf("expected draw modal state to initialize")
+		t.Fatalf("expected draw modal engine to initialize")
 	}
 	modalSt.HandleLayout(nsgocore.Bounds{Size: nsgocore.Size{Width: 1200, Height: 800}})
-	nx, ny, nw, nh := modalSt.nodeRectOnScreen(board)
+	nx, ny, nw, nh := modalSt.NodeRectOnScreen(board)
 	modalSt.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: nsgocore.Points(nx + nw*0.25), Y: nsgocore.Points(ny + nh*0.25)},
@@ -735,60 +829,60 @@ func TestCanvasDrawModal_FocusedSketchAndSync(t *testing.T) {
 		Position: nsgocore.Point{X: nsgocore.Points(nx + nw*0.75), Y: nsgocore.Points(ny + nh*0.75)},
 		Clicks:   1,
 	})
-	if len(nodeStrokes(ctrl.strokes, board.ID)) != 1 {
+	if len(eng.strokesForNode(board.ID)) != 1 {
 		t.Fatalf("expected draw modal stroke to sync back to canvas board node")
 	}
 	modalSt.Undo()
-	if len(nodeStrokes(ctrl.strokes, board.ID)) != 0 {
+	if len(eng.strokesForNode(board.ID)) != 0 {
 		t.Fatalf("expected draw modal undo to clear synced stroke")
 	}
 	modalSt.Redo()
-	if len(nodeStrokes(ctrl.strokes, board.ID)) != 1 {
+	if len(eng.strokesForNode(board.ID)) != 1 {
 		t.Fatalf("expected draw modal redo to restore synced stroke")
 	}
-	ctrl.CloseDrawEditor()
-	if ctrl.editingDrawNodeID.GetUntracked() != "" {
+	eng.CloseDrawEditor()
+	if eng.HUD().EditingDrawNodeID.GetUntracked() != "" {
 		t.Fatalf("expected draw editor to close")
 	}
 
-	ctrl.SetTool(canvasToolSelect)
+	eng.SetTool(canvasToolSelect)
 	recordStylusSample(0.6, true, false)
 	defer recordStylusSample(0, false, false)
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 80, Y: 80},
 		Clicks:   1,
 	})
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: 180, Y: 120},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 180, Y: 120},
 		Clicks:   1,
 	})
-	if len(ctrl.strokes) < 2 {
-		t.Fatalf("expected stylus pen in select tool to draw directly, strokes=%d", len(ctrl.strokes))
+	if len(eng.strokes) < 2 {
+		t.Fatalf("expected stylus pen in select tool to draw directly, strokes=%d", len(eng.strokes))
 	}
 
 	recordStylusSample(0.7, true, true)
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 80, Y: 60},
 		Clicks:   1,
 	})
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: 120, Y: 140},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: 120, Y: 140},
 		Clicks:   1,
 	})
-	if len(ctrl.strokes) != 1 {
-		t.Fatalf("expected stylus eraser tip in select tool to erase directly, strokes=%d", len(ctrl.strokes))
+	if len(eng.strokes) != 1 {
+		t.Fatalf("expected stylus eraser tip in select tool to erase directly, strokes=%d", len(eng.strokes))
 	}
 }
 
@@ -805,20 +899,20 @@ func TestCanvasTextNode_SkeletonOnZoomOut(t *testing.T) {
 	ws := NewWorkspace(host, svc)
 	tr := i18n.New("en")
 
-	var ctrl *canvasController
+	var eng *CanvasEngine
 	var nodeID string
 	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
-		ctrl = newCanvasController(cx, ws)
-		cx.Cleanup(ctrl.Dispose)
+		eng = NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
 		colors := ui.ColorsOf(cx)
 		item := func() core.CanvasNode {
-			n, _, _ := findCanvasNode(ctrl.nodesSig.Get(), nodeID)
+			n, _ := eng.NodeByID(nodeID)
 			return n
 		}
 		key := canvasNodeContentKey{id: "txt_skel", kind: core.CanvasNodeKindText, label: "Text 1"}
 		nodeID = key.id
-		ctrl.nodesSig.Set([]core.CanvasNode{{
+		eng.setNodes([]core.CanvasNode{{
 			ID:        key.id,
 			Kind:      core.CanvasNodeKindText,
 			MediaType: "text",
@@ -830,7 +924,7 @@ func TestCanvasTextNode_SkeletonOnZoomOut(t *testing.T) {
 			H:         220,
 			Status:    core.CanvasNodeStatusDone,
 		}})
-		return renderCanvasOverlayNodeInner(cx, ctrl, tr, colors, key, item)
+		return renderCanvasOverlayNodeInner(cx, eng, tr, colors, key, item)
 	}), nsgotest.Size(400, 400))
 
 	app.Find("id:canvas-text-preview-txt_skel")
@@ -838,14 +932,14 @@ func TestCanvasTextNode_SkeletonOnZoomOut(t *testing.T) {
 		t.Fatalf("expected normal zoom to show preview, not skeleton")
 	}
 
-	ctrl.cameraSig.Set(core.CanvasCamera{Zoom: 0.3})
+	eng.setCamera(core.CanvasCamera{Zoom: 0.3})
 	app.Advance(16 * time.Millisecond)
 	app.Find("id:canvas-text-skeleton-txt_skel")
 	if app.Exists("id:canvas-text-preview-txt_skel") {
 		t.Fatalf("expected zoomed-out text node to render skeleton instead of preview")
 	}
 
-	ctrl.nodesSig.Set([]core.CanvasNode{{
+	eng.setNodes([]core.CanvasNode{{
 		ID:        "txt_skel",
 		Kind:      core.CanvasNodeKindText,
 		MediaType: "text",
@@ -863,18 +957,18 @@ func TestCanvasTextNode_SkeletonOnZoomOut(t *testing.T) {
 		t.Fatalf("expected resizing a text node while zoomed out to keep skeleton mode")
 	}
 
-	ctrl.editingTextNodeID.Set("txt_skel")
+	eng.HUD().EditingTextNodeID.Set("txt_skel")
 	app.Advance(16 * time.Millisecond)
 	app.Find("id:canvas-text-input-txt_skel")
 	if app.Exists("id:canvas-text-skeleton-txt_skel") {
 		t.Fatalf("expected active edit mode to bypass skeleton")
 	}
 
-	ctrl.editingTextNodeID.Set("")
+	eng.HUD().EditingTextNodeID.Set("")
 	app.Advance(16 * time.Millisecond)
 	app.Find("id:canvas-text-skeleton-txt_skel")
 
-	ctrl.cameraSig.Set(core.CanvasCamera{Zoom: 0.5})
+	eng.setCamera(core.CanvasCamera{Zoom: 0.5})
 	app.Advance(16 * time.Millisecond)
 	app.Find("id:canvas-text-preview-txt_skel")
 	if app.Exists("id:canvas-text-skeleton-txt_skel") {
@@ -894,81 +988,81 @@ func TestCanvasLinkDrag_EmptySpaceOpensAddMenu(t *testing.T) {
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
-	var ctrl *canvasController
+	var eng *CanvasEngine
 	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
-		ctrl = newCanvasController(cx, ws)
-		cx.Cleanup(ctrl.Dispose)
+		eng = NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
 		return nsgocore.View{TestID: "link-menu-test-root"}
 	}), nsgotest.Size(1200, 800))
 	_ = app
 
 	ws.CreateAndOpenCanvas("Link Menu Board")
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
 
-	src := ctrl.AddTextNode("Text", "Source", "")
-	ctrl.editingTextNodeID.Set("")
-	ctrl.selectedIDs.Set([]string{src.ID})
+	src := eng.AddTextNode("Text", "Source", "")
+	eng.HUD().EditingTextNodeID.Set("")
+	eng.setSelectedIDs([]string{src.ID})
 
-	rx, ry := ctrl.nodePortScreenPos(src, portSideRight)
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	rx, ry := eng.nodePortScreenPos(src, portSideRight)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: nsgocore.Points(rx), Y: nsgocore.Points(ry)},
 		Clicks:   1,
 	})
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: nsgocore.Points(rx + 180), Y: nsgocore.Points(ry + 40)},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: nsgocore.Points(rx + 180), Y: nsgocore.Points(ry + 40)},
 		Clicks:   1,
 	})
 
-	pm := ctrl.pendingLinkMenu.GetUntracked()
+	pm := eng.HUD().PendingLinkMenu.GetUntracked()
 	if pm == nil || pm.FromNodeID != src.ID || pm.FromSide != portSideRight {
 		t.Fatalf("expected pendingLinkMenu from right port, got %+v", pm)
 	}
 
-	added := ctrl.AddTextNodeAt("Text", "Next", pm.FromNodeID, pm.FromSide, pm.WorldX, pm.WorldY)
-	if ctrl.pendingLinkMenu.GetUntracked() != nil {
+	added := eng.AddTextNodeAt("Text", "Next", pm.FromNodeID, pm.FromSide, pm.WorldX, pm.WorldY)
+	if eng.HUD().PendingLinkMenu.GetUntracked() != nil {
 		t.Fatalf("expected pendingLinkMenu to clear after creating node")
 	}
-	edges := ctrl.edgesSig.GetUntracked()
+	edges := eng.Edges()
 	if len(edges) != 1 || edges[0].FromNodeID != src.ID || edges[0].ToNodeID != added.ID {
 		t.Fatalf("expected edge %s -> %s, got %+v", src.ID, added.ID, edges)
 	}
 
-	ctrl.selectedIDs.Set([]string{src.ID})
-	lx, ly := ctrl.nodePortScreenPos(src, portSideLeft)
-	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+	eng.setSelectedIDs([]string{src.ID})
+	lx, ly := eng.nodePortScreenPos(src, portSideLeft)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: nsgocore.Points(lx), Y: nsgocore.Points(ly)},
 		Clicks:   1,
 	})
-	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+	eng.HandleMouseMove(nsgocore.MouseEvent{
 		Position:      nsgocore.Point{X: nsgocore.Points(lx - 140), Y: nsgocore.Points(ly)},
 		PressedButton: nsgocore.MouseButtonLeft,
 	})
-	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 		Button:   nsgocore.MouseButtonLeft,
 		Position: nsgocore.Point{X: nsgocore.Points(lx - 140), Y: nsgocore.Points(ly)},
 		Clicks:   1,
 	})
-	pm = ctrl.pendingLinkMenu.GetUntracked()
+	pm = eng.HUD().PendingLinkMenu.GetUntracked()
 	if pm == nil || pm.FromNodeID != src.ID || pm.FromSide != portSideLeft {
 		t.Fatalf("expected pendingLinkMenu from left port, got %+v", pm)
 	}
-	board := ctrl.AddBoardNodeAt("Board", pm.FromNodeID, pm.FromSide, pm.WorldX, pm.WorldY)
-	edges = ctrl.edgesSig.GetUntracked()
+	board := eng.AddBoardNodeAt("Board", pm.FromNodeID, pm.FromSide, pm.WorldX, pm.WorldY)
+	edges = eng.Edges()
 	if len(edges) != 2 || edges[1].FromNodeID != board.ID || edges[1].ToNodeID != src.ID {
 		t.Fatalf("expected edge %s -> %s, got %+v", board.ID, src.ID, edges)
 	}
 
-	ctrl.pendingLinkMenu.Set(&canvasPendingLinkMenu{FromNodeID: src.ID, FromSide: portSideRight})
-	ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "escape"})
-	if ctrl.pendingLinkMenu.GetUntracked() != nil {
+	eng.HUD().PendingLinkMenu.Set(&canvasPendingLinkMenu{FromNodeID: src.ID, FromSide: portSideRight})
+	eng.HandleKeyDown(nsgocore.KeyEvent{Key: "escape"})
+	if eng.HUD().PendingLinkMenu.GetUntracked() != nil {
 		t.Fatalf("expected Escape to dismiss pendingLinkMenu")
 	}
 }
@@ -985,47 +1079,47 @@ func TestCanvasResize_FreeForTextAndBoardLockedForMedia(t *testing.T) {
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
-	var ctrl *canvasController
+	var eng *CanvasEngine
 	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
-		ctrl = newCanvasController(cx, ws)
-		cx.Cleanup(ctrl.Dispose)
+		eng = NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
 		return nsgocore.View{TestID: "resize-policy-test-root"}
 	}), nsgotest.Size(1200, 800))
 	_ = app
 
 	ws.CreateAndOpenCanvas("Resize Policy")
-	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
 
-	ctrl.nodesSig.Set([]core.CanvasNode{
+	eng.setNodes([]core.CanvasNode{
 		{ID: "txt1", Kind: core.CanvasNodeKindText, MediaType: "text", X: 100, Y: 100, W: 200, H: 200},
 		{ID: "brd1", Kind: core.CanvasNodeKindBoard, MediaType: "board", X: 400, Y: 100, W: 200, H: 200},
 		{ID: "img1", Kind: core.CanvasNodeKindItem, MediaType: "image", X: 700, Y: 100, W: 300, H: 200},
 	})
-	ctrl.cameraSig.Set(core.CanvasCamera{Zoom: 1})
+	eng.setCamera(core.CanvasCamera{Zoom: 1})
 
 	dragSE := func(nodeID string, dx, dy float64) core.CanvasNode {
-		ctrl.selectedIDs.Set([]string{nodeID})
-		n, _, ok := findCanvasNode(ctrl.nodesSig.GetUntracked(), nodeID)
+		eng.setSelectedIDs([]string{nodeID})
+		n, ok := eng.NodeByID(nodeID)
 		if !ok {
 			t.Fatalf("node %s missing", nodeID)
 		}
-		sx, sy := ctrl.worldToScreen(n.X+n.W, n.Y+n.H)
-		ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+		sx, sy := eng.WorldToScreen(n.X+n.W, n.Y+n.H)
+		eng.HandleMouseDown(nsgocore.MouseButtonEvent{
 			Button:   nsgocore.MouseButtonLeft,
 			Position: nsgocore.Point{X: nsgocore.Points(sx), Y: nsgocore.Points(sy)},
 			Clicks:   1,
 		})
-		ctrl.HandleMouseMove(nsgocore.MouseEvent{
+		eng.HandleMouseMove(nsgocore.MouseEvent{
 			Position:      nsgocore.Point{X: nsgocore.Points(sx + dx), Y: nsgocore.Points(sy + dy)},
 			PressedButton: nsgocore.MouseButtonLeft,
 		})
-		ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+		eng.HandleMouseUp(nsgocore.MouseButtonEvent{
 			Button:   nsgocore.MouseButtonLeft,
 			Position: nsgocore.Point{X: nsgocore.Points(sx + dx), Y: nsgocore.Points(sy + dy)},
 			Clicks:   1,
 		})
-		updated, _, _ := findCanvasNode(ctrl.nodesSig.GetUntracked(), nodeID)
+		updated, _ := eng.NodeByID(nodeID)
 		return updated
 	}
 
@@ -1041,9 +1135,121 @@ func TestCanvasResize_FreeForTextAndBoardLockedForMedia(t *testing.T) {
 	if img.W != 300 || img.H != 200 {
 		t.Fatalf("expected image node to disallow resizing and stay 300x200, got %vx%v", img.W, img.H)
 	}
-	ctrl.selectedIDs.Set([]string{"img1"})
-	sx, sy := ctrl.worldToScreen(img.X+img.W, img.Y+img.H)
-	if _, h := ctrl.hitTestResizeHandle(sx, sy); h != resizeHandleNone {
+	eng.setSelectedIDs([]string{"img1"})
+	sx, sy := eng.WorldToScreen(img.X+img.W, img.Y+img.H)
+	if _, h := eng.hitTestResizeHandle(sx, sy); h != resizeHandleNone {
 		t.Fatalf("expected no resize handle on image node, got %v", h)
+	}
+}
+
+func TestCanvasBrushStabilization_JitterReductionCornerPreservationAndSettings(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, _ := setupIsolatedService(t)
+	def := svc.GetCanvasBrushSettings()
+	if !def.StabilizationEnabled || def.StabilizationStrength != 45 || !def.PreserveCorners {
+		t.Fatalf("unexpected default brush settings: %+v", def)
+	}
+	if err := svc.SetCanvasBrushSettings(core.CanvasBrushSettings{
+		StabilizationEnabled:  true,
+		StabilizationStrength: 80,
+		PreserveCorners:       true,
+	}); err != nil {
+		t.Fatalf("SetCanvasBrushSettings: %v", err)
+	}
+	got := svc.GetCanvasBrushSettings()
+	if !got.StabilizationEnabled || got.StabilizationStrength != 80 || !got.PreserveCorners {
+		t.Fatalf("unexpected persisted brush settings: %+v", got)
+	}
+
+	rawJitter := func(cfg core.CanvasBrushSettings) float64 {
+		sm := newStrokeSmootherWithSettings(false, 1.0, cfg)
+		pts := make([]core.CanvasStrokePoint, 0, 64)
+		for i := 0; i < 64; i++ {
+			x := float64(i) * 5.0
+			jitter := 3.5
+			if i%2 == 0 {
+				jitter = -3.5
+			}
+			y := 100.0 + jitter
+			pts = append(pts, sm.Sample(x, y, 0.7, true, float64(i)*0.008))
+		}
+		pts = smoothStrokePostProcess(pts, cfg)
+		var sumDev float64
+		for _, p := range pts[4 : len(pts)-4] {
+			sumDev += math.Abs(p.Y - 100.0)
+		}
+		return sumDev / float64(len(pts)-8)
+	}
+
+	devOff := rawJitter(core.CanvasBrushSettings{StabilizationEnabled: false, StabilizationStrength: 0})
+	devHigh := rawJitter(core.CanvasBrushSettings{StabilizationEnabled: true, StabilizationStrength: 80, PreserveCorners: true})
+	if devHigh >= devOff*0.35 {
+		t.Fatalf("expected stabilization to cut hand jitter by >65%%, devOff=%.3f devHigh=%.3f", devOff, devHigh)
+	}
+
+	cornerPts := []core.CanvasStrokePoint{
+		{X: 0, Y: 0, P: 0.8},
+		{X: 30, Y: 0, P: 0.8},
+		{X: 60, Y: 0, P: 0.8},
+		{X: 60, Y: 30, P: 0.8},
+		{X: 60, Y: 60, P: 0.8},
+	}
+	preserved := smoothStrokePostProcess(cornerPts, core.CanvasBrushSettings{
+		StabilizationEnabled:  true,
+		StabilizationStrength: 90,
+		PreserveCorners:       true,
+	})
+	if math.Hypot(preserved[2].X-60, preserved[2].Y-0) > 1e-6 {
+		t.Fatalf("expected sharp 90-degree corner to be pinned, got (%v,%v)", preserved[2].X, preserved[2].Y)
+	}
+}
+
+func BenchmarkLiveStrokeAppendPoint(b *testing.B) {
+	stream := newLiveStrokeStream(core.CanvasStroke{
+		ID:      "bench_live",
+		Tool:    core.CanvasStrokeToolBrush,
+		Color:   "#EF4444",
+		Width:   10,
+		Opacity: 1,
+		Points:  []core.CanvasStrokePoint{{X: 0, Y: 0, P: 0.6}},
+	}, false)
+	for i := 1; i < 500; i++ {
+		stream.AppendPoint(core.CanvasStrokePoint{X: float64(i * 4), Y: math.Sin(float64(i)*0.1) * 50, P: 0.7})
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		stream.AppendPoint(core.CanvasStrokePoint{X: float64((500 + i) * 4), Y: math.Sin(float64(i)*0.1) * 50, P: 0.7})
+	}
+}
+
+func BenchmarkEraserAABB1000Strokes(b *testing.B) {
+	entries := make([]strokeEntry, 1000)
+	for i := 0; i < 1000; i++ {
+		ox := float64((i % 50) * 120)
+		oy := float64((i / 50) * 120)
+		pts := make([]core.CanvasStrokePoint, 32)
+		for j := range pts {
+			pts[j] = core.CanvasStrokePoint{X: ox + float64(j*3), Y: oy + math.Sin(float64(j)*0.3)*20, P: 0.7}
+		}
+		entries[i] = newStrokeEntry(core.CanvasStroke{
+			ID:     fmt.Sprintf("s_%d", i),
+			Tool:   core.CanvasStrokeToolBrush,
+			Color:  "#EF4444",
+			Width:  8,
+			Points: pts,
+		})
+	}
+	eng := &CanvasEngine{
+		camera:       core.CanvasCamera{X: 0, Y: 0, Zoom: 1},
+		strokes:      entries,
+		nodeIndex:    make(map[string]int),
+		strokeCounts: make(map[string]int),
+		brushWidth:   12,
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		eng.eraseSegment(-500, -500, -450, -450)
 	}
 }

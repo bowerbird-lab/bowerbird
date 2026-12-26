@@ -19,31 +19,32 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-type drawModalState struct {
+type DrawModalEngine struct {
 	ws     *Workspace
-	ctrl   *canvasController
+	parent *CanvasEngine
 	nodeID string
 	ref    *nsgocore.Ref
 
-	tool       *nsgocore.Signal[string]
-	brushColor *nsgocore.Signal[string]
-	brushWidth *nsgocore.Signal[float64]
-	zoomSig    *nsgocore.Signal[float64]
-	cursorSig  *nsgocore.Signal[nsgocore.Cursor]
+	toolSig       *nsgocore.Signal[string]
+	brushColorSig *nsgocore.Signal[string]
+	brushWidthSig *nsgocore.Signal[float64]
+	cursorSig     *nsgocore.Signal[nsgocore.Cursor]
 
-	camX      float64
-	camY      float64
-	zoom      float64
+	tool       string
+	brushColor string
+	brushWidth float64
+
+	camera    core.CanvasCamera
 	viewportW float64
 	viewportH float64
 	fitted    bool
 
-	strokes       []core.CanvasStroke
-	strokesRev    int
-	liveStroke    *core.CanvasStroke
-	undoStack     [][]core.CanvasStroke
-	redoStack     [][]core.CanvasStroke
-	eraseSnapshot []core.CanvasStroke
+	strokes       []strokeEntry
+	strokesRev    uint64
+	liveStream    *liveStrokeStream
+	undoStack     [][]strokeEntry
+	redoStack     [][]strokeEntry
+	eraseSnapshot []strokeEntry
 	eraseChanged  bool
 
 	mode            canvasInteractionMode
@@ -64,56 +65,73 @@ type drawModalState struct {
 	renderGen atomic.Uint64
 }
 
-func cloneStrokesSlice(src []core.CanvasStroke) []core.CanvasStroke {
-	if len(src) == 0 {
-		return nil
-	}
-	out := make([]core.CanvasStroke, len(src))
-	for i, s := range src {
-		sc := s
-		sc.Points = slices.Clone(s.Points)
-		out[i] = sc
-	}
-	return out
-}
-
-func newDrawModalState(cx *nsgocore.Scope, ws *Workspace, ctrl *canvasController, nodeID string) *drawModalState {
+func NewDrawModalEngine(cx *nsgocore.Scope, ws *Workspace, parent *CanvasEngine, nodeID string) *DrawModalEngine {
 	ensureStylusMonitor()
-	initialColor := ctrl.brushColor.GetUntracked()
+	initialColor := parent.brushColor
 	if initialColor == "" {
 		initialColor = defaultBrushColor
 	}
-	initialWidth := ctrl.brushWidth.GetUntracked()
+	initialWidth := parent.brushWidth
 	if initialWidth <= 0 {
 		initialWidth = defaultBrushWidth
 	}
-	s := &drawModalState{
-		ws:         ws,
-		ctrl:       ctrl,
-		nodeID:     nodeID,
-		ref:        &nsgocore.Ref{},
-		tool:       nsgocore.NewSignal(cx, canvasToolBrush),
-		brushColor: nsgocore.NewSignal(cx, initialColor),
-		brushWidth: nsgocore.NewSignal(cx, initialWidth),
-		zoomSig:    nsgocore.NewSignal(cx, 1.0),
-		cursorSig:  nsgocore.NewSignal(cx, nsgocore.CursorCrosshair),
-		zoom:       1.0,
-		viewportW:  900,
-		viewportH:  640,
-		strokes:    cloneStrokesSlice(nodeStrokes(ctrl.strokes, nodeID)),
-		strokesRev: 1,
+	var initialStrokes []strokeEntry
+	for _, ent := range parent.strokes {
+		if ent.stroke.TargetItemID == nodeID {
+			initialStrokes = append(initialStrokes, ent)
+		}
+	}
+	s := &DrawModalEngine{
+		ws:            ws,
+		parent:        parent,
+		nodeID:        nodeID,
+		ref:           &nsgocore.Ref{},
+		toolSig:       nsgocore.NewSignal(cx, canvasToolBrush),
+		brushColorSig: nsgocore.NewSignal(cx, initialColor),
+		brushWidthSig: nsgocore.NewSignal(cx, initialWidth),
+		cursorSig:     nsgocore.NewSignal(cx, nsgocore.CursorCrosshair),
+		tool:          canvasToolBrush,
+		brushColor:    initialColor,
+		brushWidth:    initialWidth,
+		camera:        core.CanvasCamera{Zoom: 1.0},
+		viewportW:     900,
+		viewportH:     640,
+		strokes:       initialStrokes,
+		strokesRev:    1,
 	}
 	s.renderGen.Add(1)
 	return s
 }
 
-func (s *drawModalState) node() (core.CanvasNode, bool) {
-	n, _, ok := findCanvasNode(s.ctrl.nodesSig.GetUntracked(), s.nodeID)
-	return n, ok
+func (s *DrawModalEngine) RenderMode() CanvasRenderMode { return CanvasRenderModeFocusedDraw }
+func (s *DrawModalEngine) RenderGen() uint64            { return s.renderGen.Load() }
+func (s *DrawModalEngine) ViewportSize() (float64, float64) {
+	return s.viewportW, s.viewportH
+}
+func (s *DrawModalEngine) Camera() core.CanvasCamera           { return s.camera }
+func (s *DrawModalEngine) Nodes() []core.CanvasNode            { return nil }
+func (s *DrawModalEngine) NodeByID(string) (core.CanvasNode, bool) {
+	return s.FocusedNode()
+}
+func (s *DrawModalEngine) Edges() []core.CanvasEdge        { return nil }
+func (s *DrawModalEngine) StrokeEntries() []strokeEntry    { return s.strokes }
+func (s *DrawModalEngine) StrokesState() (uint64, bool)    { return s.strokesRev, false }
+func (s *DrawModalEngine) LiveStream() *liveStrokeStream   { return s.liveStream }
+func (s *DrawModalEngine) SelectionState() ([]string, string) {
+	return nil, ""
+}
+func (s *DrawModalEngine) OverlayInteractionState() (string, string, canvasPortHit, canvasResizeHandle, *canvasMarqueeRect, *canvasLiveLink, *canvasPendingLinkMenu) {
+	return s.tool, "", canvasPortHit{}, resizeHandleNone, nil, nil, nil
+}
+func (s *DrawModalEngine) BrushCursorState() (bool, nsgocore.Point, string, float64, string) {
+	return s.hasCursor, s.cursorPt, s.brushColor, s.brushWidth, s.tool
+}
+func (s *DrawModalEngine) FocusedNode() (core.CanvasNode, bool) {
+	return s.parent.NodeByID(s.nodeID)
 }
 
-func (s *drawModalState) fitToViewport() {
-	n, ok := s.node()
+func (s *DrawModalEngine) fitToViewport() {
+	n, ok := s.FocusedNode()
 	if !ok || n.W <= 0 || n.H <= 0 || s.viewportW < 40 || s.viewportH < 40 {
 		return
 	}
@@ -123,63 +141,68 @@ func (s *drawModalState) fitToViewport() {
 	availH := max(120.0, s.viewportH-padY*2)
 	z := min(availW/n.W, availH/n.H)
 	z = max(0.15, min(6.0, z))
-	s.zoom = z
-	s.camX = n.W*0.5 - (s.viewportW*0.5)/z
-	s.camY = n.H*0.5 - ((s.viewportH-32)*0.5)/z
-	s.zoomSig.Set(z)
+	s.camera = core.CanvasCamera{
+		X:    n.W*0.5 - (s.viewportW*0.5)/z,
+		Y:    n.H*0.5 - ((s.viewportH-32)*0.5)/z,
+		Zoom: z,
+	}
 	s.fitted = true
 	s.renderGen.Add(1)
 }
 
-func (s *drawModalState) screenToNodeLocal(sx, sy float64) (float64, float64) {
-	return sx/s.zoom + s.camX, sy/s.zoom + s.camY
+func (s *DrawModalEngine) screenToNodeLocal(sx, sy float64) (float64, float64) {
+	return sx/s.camera.Zoom + s.camera.X, sy/s.camera.Zoom + s.camera.Y
 }
 
-func (s *drawModalState) nodeRectOnScreen(n core.CanvasNode) (x, y, w, h float64) {
-	return (0 - s.camX) * s.zoom, (0 - s.camY) * s.zoom, n.W * s.zoom, n.H * s.zoom
+func (s *DrawModalEngine) NodeRectOnScreen(n core.CanvasNode) (x, y, w, h float64) {
+	return (0 - s.camera.X) * s.camera.Zoom, (0 - s.camera.Y) * s.camera.Zoom, n.W * s.camera.Zoom, n.H * s.camera.Zoom
 }
 
-func (s *drawModalState) syncBackToCanvas() {
-	s.ctrl.ReplaceNodeStrokes(s.nodeID, s.strokes)
+func (s *DrawModalEngine) syncBackToCanvas() {
+	out := make([]core.CanvasStroke, len(s.strokes))
+	for i := range s.strokes {
+		out[i] = s.strokes[i].stroke
+	}
+	s.parent.ReplaceNodeStrokes(s.nodeID, out)
 }
 
-func (s *drawModalState) pushUndo(snap []core.CanvasStroke) {
-	s.undoStack = append(s.undoStack, cloneStrokesSlice(snap))
+func (s *DrawModalEngine) pushUndo(snap []strokeEntry) {
+	s.undoStack = append(s.undoStack, slices.Clone(snap))
 	if len(s.undoStack) > 50 {
 		s.undoStack = s.undoStack[len(s.undoStack)-50:]
 	}
 	s.redoStack = nil
 }
 
-func (s *drawModalState) Undo() {
+func (s *DrawModalEngine) Undo() {
 	s.finishInteraction()
 	if len(s.undoStack) == 0 {
 		return
 	}
 	prev := s.undoStack[len(s.undoStack)-1]
 	s.undoStack = s.undoStack[:len(s.undoStack)-1]
-	s.redoStack = append(s.redoStack, cloneStrokesSlice(s.strokes))
+	s.redoStack = append(s.redoStack, slices.Clone(s.strokes))
 	s.strokes = prev
 	s.strokesRev++
 	s.renderGen.Add(1)
 	s.syncBackToCanvas()
 }
 
-func (s *drawModalState) Redo() {
+func (s *DrawModalEngine) Redo() {
 	s.finishInteraction()
 	if len(s.redoStack) == 0 {
 		return
 	}
 	next := s.redoStack[len(s.redoStack)-1]
 	s.redoStack = s.redoStack[:len(s.redoStack)-1]
-	s.undoStack = append(s.undoStack, cloneStrokesSlice(s.strokes))
+	s.undoStack = append(s.undoStack, slices.Clone(s.strokes))
 	s.strokes = next
 	s.strokesRev++
 	s.renderGen.Add(1)
 	s.syncBackToCanvas()
 }
 
-func (s *drawModalState) ClearAll() {
+func (s *DrawModalEngine) ClearAll() {
 	s.finishInteraction()
 	if len(s.strokes) == 0 {
 		return
@@ -191,9 +214,10 @@ func (s *drawModalState) ClearAll() {
 	s.syncBackToCanvas()
 }
 
-func (s *drawModalState) SetTool(t string) {
+func (s *DrawModalEngine) SetTool(t string) {
 	s.finishInteraction()
-	s.tool.Set(t)
+	s.tool = t
+	s.toolSig.Set(t)
 	if t != canvasToolBrush && t != canvasToolEraser {
 		s.hasCursor = false
 	}
@@ -201,54 +225,58 @@ func (s *drawModalState) SetTool(t string) {
 	s.renderGen.Add(1)
 }
 
-func (s *drawModalState) SetColor(hex string) {
-	s.brushColor.Set(hex)
-	s.ctrl.SetBrushColor(hex)
-	if s.tool.GetUntracked() != canvasToolBrush {
+func (s *DrawModalEngine) SetColor(hex string) {
+	s.brushColor = hex
+	s.brushColorSig.Set(hex)
+	s.parent.SetBrushColor(hex)
+	if s.tool != canvasToolBrush {
 		s.SetTool(canvasToolBrush)
 		return
 	}
 	s.renderGen.Add(1)
 }
 
-func (s *drawModalState) SetWidth(w float64) {
-	s.brushWidth.Set(w)
-	s.ctrl.SetBrushWidth(w)
+func (s *DrawModalEngine) SetWidth(w float64) {
+	s.brushWidth = w
+	s.brushWidthSig.Set(w)
+	s.parent.SetBrushWidth(w)
 	s.renderGen.Add(1)
 }
 
-func (s *drawModalState) updateCursor() {
+func (s *DrawModalEngine) updateCursor() {
+	var cur nsgocore.Cursor
 	if s.mode == canvasModePan {
-		s.cursorSig.Set(nsgocore.CursorGrabbing)
-		return
+		cur = nsgocore.CursorGrabbing
+	} else if s.spaceHeld || s.tool == canvasToolPan {
+		cur = nsgocore.CursorGrab
+	} else {
+		cur = nsgocore.CursorCrosshair
 	}
-	t := s.tool.GetUntracked()
-	if s.spaceHeld || t == canvasToolPan {
-		s.cursorSig.Set(nsgocore.CursorGrab)
-		return
+	if s.cursorSig.GetUntracked() != cur {
+		s.cursorSig.Set(cur)
 	}
-	s.cursorSig.Set(nsgocore.CursorCrosshair)
 }
 
-func (s *drawModalState) zoomAround(sx, sy, factor float64) {
+func (s *DrawModalEngine) zoomAround(sx, sy, factor float64) {
 	if factor <= 0 || math.IsNaN(factor) || math.IsInf(factor, 0) {
 		return
 	}
-	oldZoom := s.zoom
+	oldZoom := s.camera.Zoom
 	newZoom := max(0.15, min(8.0, oldZoom*factor))
 	if math.Abs(newZoom-oldZoom) < 1e-4 {
 		return
 	}
-	wx := sx/oldZoom + s.camX
-	wy := sy/oldZoom + s.camY
-	s.zoom = newZoom
-	s.camX = wx - sx/newZoom
-	s.camY = wy - sy/newZoom
-	s.zoomSig.Set(newZoom)
+	wx := sx/oldZoom + s.camera.X
+	wy := sy/oldZoom + s.camera.Y
+	s.camera = core.CanvasCamera{
+		X:    wx - sx/newZoom,
+		Y:    wy - sy/newZoom,
+		Zoom: newZoom,
+	}
 	s.renderGen.Add(1)
 }
 
-func (s *drawModalState) HandleLayout(b nsgocore.Bounds) {
+func (s *DrawModalEngine) HandleLayout(b nsgocore.Bounds) {
 	if b.Size.Width > 0 && b.Size.Height > 0 {
 		s.viewportW = float64(b.Size.Width)
 		s.viewportH = float64(b.Size.Height)
@@ -260,7 +288,7 @@ func (s *drawModalState) HandleLayout(b nsgocore.Bounds) {
 	}
 }
 
-func (s *drawModalState) HandleWheel(ev nsgocore.WheelEvent) {
+func (s *DrawModalEngine) HandleWheel(ev nsgocore.WheelEvent) {
 	if ev.Modifiers.Control || ev.Modifiers.Platform || !ev.Touchpad {
 		dy := float64(ev.Delta.Y)
 		if dy == 0 && ev.Modifiers.Shift {
@@ -271,31 +299,31 @@ func (s *drawModalState) HandleWheel(ev nsgocore.WheelEvent) {
 		}
 		return
 	}
-	s.camX -= float64(ev.Delta.X) / s.zoom
-	s.camY -= float64(ev.Delta.Y) / s.zoom
+	s.camera.X -= float64(ev.Delta.X) / s.camera.Zoom
+	s.camera.Y -= float64(ev.Delta.Y) / s.camera.Zoom
 	s.renderGen.Add(1)
 }
 
-func (s *drawModalState) HandlePinch(ev nsgocore.GestureEvent) {
+func (s *DrawModalEngine) HandlePinch(ev nsgocore.GestureEvent) {
 	switch ev.Phase {
 	case nsgocore.GestureBegan:
 		s.pinchActive = true
-		s.pinchBaseZoom = s.zoom
+		s.pinchBaseZoom = s.camera.Zoom
 	case nsgocore.GestureChanged:
 		if !s.pinchActive || s.pinchBaseZoom <= 0 {
 			s.pinchActive = true
-			s.pinchBaseZoom = s.zoom
+			s.pinchBaseZoom = s.camera.Zoom
 		}
 		if ev.Value > 0 {
 			target := max(0.15, min(8.0, s.pinchBaseZoom*float64(ev.Value)))
-			s.zoomAround(float64(ev.Position.X), float64(ev.Position.Y), target/s.zoom)
+			s.zoomAround(float64(ev.Position.X), float64(ev.Position.Y), target/s.camera.Zoom)
 		}
 	case nsgocore.GestureEnded, nsgocore.GestureCancelled:
 		s.pinchActive = false
 	}
 }
 
-func (s *drawModalState) HandleKeyDown(ev nsgocore.KeyEvent) bool {
+func (s *DrawModalEngine) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 	key := strings.ToLower(strings.TrimSpace(ev.Key))
 	switch key {
 	case "space":
@@ -309,39 +337,49 @@ func (s *drawModalState) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 			s.finishInteraction()
 			return true
 		}
-		s.ctrl.CloseDrawEditor()
+		s.parent.CloseDrawEditor()
 		return true
 	}
 	return false
 }
 
-func (s *drawModalState) HandleKeyUp(ev nsgocore.KeyEvent) {
+func (s *DrawModalEngine) HandleKeyUp(ev nsgocore.KeyEvent) {
 	if strings.ToLower(strings.TrimSpace(ev.Key)) == "space" && s.spaceHeld {
 		s.spaceHeld = false
-		if s.mode == canvasModePan && s.activeButton == nsgocore.MouseButtonLeft && s.tool.GetUntracked() != canvasToolPan {
+		if s.mode == canvasModePan && s.activeButton == nsgocore.MouseButtonLeft && s.tool != canvasToolPan {
 			s.finishInteraction()
 		}
 		s.updateCursor()
 	}
 }
 
-func (s *drawModalState) eraseSegment(ax, ay, bx, by float64) {
+func (s *DrawModalEngine) eraseSegment(ax, ay, bx, by float64) {
 	if len(s.strokes) == 0 {
 		return
 	}
-	n, ok := s.node()
+	n, ok := s.FocusedNode()
 	if !ok || n.W <= 0 || n.H <= 0 {
 		return
 	}
-	nx, ny, nw, nh := s.nodeRectOnScreen(n)
-	baseRadius := max(12.0, s.brushWidth.GetUntracked()*0.75)
+	nx, ny, nw, nh := s.NodeRectOnScreen(n)
+	baseRadius := max(12.0, s.brushWidth*0.75)
 	scale := max(0.4, min(n.W, n.H)/320.0)
 
-	strokeHit := func(st core.CanvasStroke) bool {
+	minNX := (min(ax, bx) - nx) / max(1.0, nw)
+	maxNX := (max(ax, bx) - nx) / max(1.0, nw)
+	minNY := (min(ay, by) - ny) / max(1.0, nh)
+	maxNY := (max(ay, by) - ny) / max(1.0, nh)
+
+	strokeHit := func(ent strokeEntry) bool {
+		st := ent.stroke
 		if len(st.Points) == 0 {
 			return false
 		}
-		hitRadius := baseRadius + st.Width*scale*s.zoom*0.5
+		hitRadius := baseRadius + st.Width*scale*s.camera.Zoom*0.5
+		padNorm := hitRadius / max(1.0, min(nw, nh))
+		if !ent.bounds.intersects(minNX, minNY, maxNX, maxNY, padNorm) {
+			return false
+		}
 		if len(st.Points) == 1 {
 			px := nx + st.Points[0].X*nw
 			py := ny + st.Points[0].Y*nh
@@ -359,24 +397,25 @@ func (s *drawModalState) eraseSegment(ax, ay, bx, by float64) {
 		return false
 	}
 
-	anyHit := false
-	for _, sk := range s.strokes {
-		if strokeHit(sk) {
-			anyHit = true
+	firstHit := -1
+	for i := range s.strokes {
+		if strokeHit(s.strokes[i]) {
+			firstHit = i
 			break
 		}
 	}
-	if !anyHit {
+	if firstHit < 0 {
 		return
 	}
 	if !s.eraseChanged {
-		s.eraseSnapshot = cloneStrokesSlice(s.strokes)
+		s.eraseSnapshot = slices.Clone(s.strokes)
 		s.eraseChanged = true
 	}
-	kept := make([]core.CanvasStroke, 0, len(s.strokes))
-	for _, sk := range s.strokes {
-		if !strokeHit(sk) {
-			kept = append(kept, sk)
+	kept := make([]strokeEntry, 0, len(s.strokes)-1)
+	kept = append(kept, s.strokes[:firstHit]...)
+	for i := firstHit + 1; i < len(s.strokes); i++ {
+		if !strokeHit(s.strokes[i]) {
+			kept = append(kept, s.strokes[i])
 		}
 	}
 	s.strokes = kept
@@ -384,27 +423,33 @@ func (s *drawModalState) eraseSegment(ax, ay, bx, by float64) {
 	s.renderGen.Add(1)
 }
 
-func (s *drawModalState) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
+func (s *DrawModalEngine) brushSettings() core.CanvasBrushSettings {
+	if s.ws != nil && s.ws.svc != nil {
+		return s.ws.svc.GetCanvasBrushSettings()
+	}
+	return core.DefaultCanvasBrushSettings()
+}
+
+func (s *DrawModalEngine) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 	if s.ref != nil {
 		s.ref.Focus()
 	}
 	if s.mode != canvasModeIdle {
 		s.finishInteraction()
 	}
-	t := s.tool.GetUntracked()
-	if ev.Button == nsgocore.MouseButtonMiddle || (ev.Button == nsgocore.MouseButtonLeft && (t == canvasToolPan || s.spaceHeld)) {
+	if ev.Button == nsgocore.MouseButtonMiddle || (ev.Button == nsgocore.MouseButtonLeft && (s.tool == canvasToolPan || s.spaceHeld)) {
 		s.mode = canvasModePan
 		s.activeButton = ev.Button
 		s.dragStartScreen = ev.Position
-		s.dragStartCamX = s.camX
-		s.dragStartCamY = s.camY
+		s.dragStartCamX = s.camera.X
+		s.dragStartCamY = s.camera.Y
 		s.updateCursor()
 		return
 	}
 	if ev.Button != nsgocore.MouseButtonLeft {
 		return
 	}
-	n, ok := s.node()
+	n, ok := s.FocusedNode()
 	if !ok || n.W <= 0 || n.H <= 0 {
 		return
 	}
@@ -414,7 +459,7 @@ func (s *drawModalState) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 	s.hasCursor = true
 
 	snap := currentStylusSnapshot()
-	if t == canvasToolEraser || (snap.HasTablet && snap.IsEraser) {
+	if s.tool == canvasToolEraser || (snap.HasTablet && snap.IsEraser) {
 		s.mode = canvasModeErase
 		s.activeButton = ev.Button
 		s.eraseSnapshot = nil
@@ -432,7 +477,8 @@ func (s *drawModalState) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 	}
 	rawX := max(0.0, min(1.0, lx/n.W))
 	rawY := max(0.0, min(1.0, ly/n.H))
-	s.smoother = newStrokeSmoother(true)
+	ppu := max(1.0, min(n.W, n.H)*s.camera.Zoom)
+	s.smoother = newStrokeSmootherWithSettings(true, ppu, s.brushSettings())
 	s.strokeStartTime = time.Now()
 	pt := s.smoother.Sample(rawX, rawY, snap.Pressure, snap.HasTablet, 0)
 	pt.X = max(0.0, min(1.0, pt.X))
@@ -441,22 +487,21 @@ func (s *drawModalState) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 	pts[0] = pt
 	s.mode = canvasModeBrush
 	s.activeButton = ev.Button
-	s.liveStroke = &core.CanvasStroke{
+	s.liveStream = newLiveStrokeStream(core.CanvasStroke{
 		ID:           fmt.Sprintf("st_%d", time.Now().UnixNano()),
 		Tool:         core.CanvasStrokeToolBrush,
-		Color:        s.brushColor.GetUntracked(),
-		Width:        s.brushWidth.GetUntracked(),
+		Color:        s.brushColor,
+		Width:        s.brushWidth,
 		Opacity:      1,
 		TargetItemID: s.nodeID,
 		Points:       pts,
 		CreatedAt:    time.Now().UnixMilli(),
-	}
+	}, true)
 	s.renderGen.Add(1)
 }
 
-func (s *drawModalState) HandleMouseMove(ev nsgocore.MouseEvent) {
-	t := s.tool.GetUntracked()
-	if t == canvasToolBrush || t == canvasToolEraser {
+func (s *DrawModalEngine) HandleMouseMove(ev nsgocore.MouseEvent) {
+	if s.tool == canvasToolBrush || s.tool == canvasToolEraser {
 		s.cursorPt = ev.Position
 		s.hasCursor = true
 		s.renderGen.Add(1)
@@ -469,15 +514,15 @@ func (s *drawModalState) HandleMouseMove(ev nsgocore.MouseEvent) {
 	case canvasModePan:
 		dx := float64(ev.Position.X - s.dragStartScreen.X)
 		dy := float64(ev.Position.Y - s.dragStartScreen.Y)
-		s.camX = s.dragStartCamX - dx/s.zoom
-		s.camY = s.dragStartCamY - dy/s.zoom
+		s.camera.X = s.dragStartCamX - dx/s.camera.Zoom
+		s.camera.Y = s.dragStartCamY - dy/s.camera.Zoom
 		s.renderGen.Add(1)
 	case canvasModeBrush:
-		live := s.liveStroke
+		live := s.liveStream
 		if live == nil {
 			return
 		}
-		n, ok := s.node()
+		n, ok := s.FocusedNode()
 		if !ok || n.W <= 0 || n.H <= 0 {
 			return
 		}
@@ -487,18 +532,19 @@ func (s *drawModalState) HandleMouseMove(ev nsgocore.MouseEvent) {
 		snap := currentStylusSnapshot()
 		tSec := time.Since(s.strokeStartTime).Seconds()
 		if s.smoother == nil {
-			s.smoother = newStrokeSmoother(true)
+			ppu := max(1.0, min(n.W, n.H)*s.camera.Zoom)
+			s.smoother = newStrokeSmootherWithSettings(true, ppu, s.brushSettings())
 		}
 		np := s.smoother.Sample(rawX, rawY, snap.Pressure, snap.HasTablet, tSec)
 		np.X = max(0.0, min(1.0, np.X))
 		np.Y = max(0.0, min(1.0, np.Y))
-		if cnt := len(live.Points); cnt > 0 {
-			last := live.Points[cnt-1]
-			if math.Hypot(np.X-last.X, np.Y-last.Y) < 0.002 {
+		if cnt := len(live.stroke.Points); cnt > 0 {
+			last := live.stroke.Points[cnt-1]
+			if math.Hypot(np.X-last.X, np.Y-last.Y) < 0.0015 {
 				return
 			}
 		}
-		live.Points = append(live.Points, np)
+		live.AppendPoint(np)
 		s.renderGen.Add(1)
 	case canvasModeErase:
 		sx := float64(ev.Position.X)
@@ -514,7 +560,7 @@ func (s *drawModalState) HandleMouseMove(ev nsgocore.MouseEvent) {
 	}
 }
 
-func (s *drawModalState) HandleMouseLeave(ev nsgocore.MouseEvent) {
+func (s *DrawModalEngine) HandleMouseLeave(ev nsgocore.MouseEvent) {
 	if s.hasCursor {
 		s.hasCursor = false
 		s.renderGen.Add(1)
@@ -524,7 +570,7 @@ func (s *drawModalState) HandleMouseLeave(ev nsgocore.MouseEvent) {
 	}
 }
 
-func (s *drawModalState) HandleMouseUp(ev nsgocore.MouseButtonEvent) {
+func (s *DrawModalEngine) HandleMouseUp(ev nsgocore.MouseButtonEvent) {
 	if s.mode == canvasModeIdle {
 		return
 	}
@@ -533,22 +579,31 @@ func (s *drawModalState) HandleMouseUp(ev nsgocore.MouseButtonEvent) {
 	}
 }
 
-func (s *drawModalState) finishInteraction() {
+func (s *DrawModalEngine) finishInteraction() {
 	mode := s.mode
 	s.mode = canvasModeIdle
 	s.activeButton = nsgocore.MouseButtonNone
 	s.hasLastErasePos = false
+	sm := s.smoother
 	s.smoother = nil
 
 	switch mode {
 	case canvasModeBrush:
-		live := s.liveStroke
-		s.liveStroke = nil
-		if live != nil && len(live.Points) > 0 {
+		live := s.liveStream
+		s.liveStream = nil
+		if live != nil && len(live.stroke.Points) > 0 {
+			if sm != nil {
+				if tailPt, ok := sm.CatchUpPoint(); ok {
+					tailPt.X = max(0.0, min(1.0, tailPt.X))
+					tailPt.Y = max(0.0, min(1.0, tailPt.Y))
+					live.AppendPoint(tailPt)
+				}
+			}
 			s.pushUndo(s.strokes)
-			finished := *live
-			finished.Points = simplifyStrokePoints(slices.Clone(live.Points), 0.0016)
-			s.strokes = append(s.strokes, finished)
+			finished := live.stroke
+			finished.Points = smoothStrokePostProcess(live.stroke.Points, s.brushSettings())
+			finished.Points = simplifyStrokePoints(finished.Points, 0.0014)
+			s.strokes = append(s.strokes, newStrokeEntry(finished))
 			s.strokesRev++
 			s.syncBackToCanvas()
 		}
@@ -565,472 +620,20 @@ func (s *drawModalState) finishInteraction() {
 	s.updateCursor()
 }
 
-type drawModalGPURenderer struct {
-	cx     *nsgocore.Scope
-	ws     *Workspace
-	state  *drawModalState
-	colors ui.Colors
-
-	dev         *gpu.Device
-	cardPipe    *gpu.Pipeline
-	strokePipe  *gpu.Pipeline
-	uniformRing *gpu.RingBuffer
-	cardDynBG   *gpu.BindGroup
-	strokeBG    *gpu.BindGroup
-	cardTexBGL  *gpu.BindGroupLayout
-	sampler     *gpu.Sampler
-	fallbackTex *gpu.Texture
-	fallbackBG  *gpu.BindGroup
-	texCache    map[string]*gpuTextureEntry
-
-	committedBuf     *gpu.Buffer
-	committedBufCap  uint64
-	committedBytes   []byte
-	cachedStrokesRev int
-	committedCount   uint32
-
-	dynBuf     *gpu.Buffer
-	dynBufCap  uint64
-	scratchVtx []byte
-
-	physW   int
-	physH   int
-	dirty   bool
-	lastGen uint64
-}
-
-func newDrawModalGPURenderer(cx *nsgocore.Scope, ws *Workspace, st *drawModalState, colors ui.Colors) *drawModalGPURenderer {
-	return &drawModalGPURenderer{
-		cx:               cx,
-		ws:               ws,
-		state:            st,
-		colors:           colors,
-		texCache:         make(map[string]*gpuTextureEntry),
-		cachedStrokesRev: -1,
-		dirty:            true,
-	}
-}
-
-func (r *drawModalGPURenderer) OnResize(w, h int) {
-	if w > 0 && h > 0 && (w != r.physW || h != r.physH) {
-		r.physW = w
-		r.physH = h
-		r.dirty = true
-	}
-}
-
-func (r *drawModalGPURenderer) OnDeviceLost(_ gpu.DeviceLostEvent) {
-	r.dev = nil
-	r.cardPipe = nil
-	r.strokePipe = nil
-	r.uniformRing = nil
-	r.committedBuf = nil
-	r.committedBufCap = 0
-	r.cachedStrokesRev = -1
-	r.dynBuf = nil
-	r.dynBufCap = 0
-	clear(r.texCache)
-	r.dirty = true
-}
-
-func (r *drawModalGPURenderer) OnReady(dev *gpu.Device) {
-	r.dev = dev
-	r.committedBuf = nil
-	r.committedBufCap = 0
-	r.cachedStrokesRev = -1
-	r.dynBuf = nil
-	r.dynBufCap = 0
-	clear(r.texCache)
-	r.dirty = true
-
-	_, cardMod, strokeMod := canvasGPUShaderModules()
-	fmtColor := dev.SurfaceFormat()
-
-	ring, err := dev.CreateRingBuffer(r.cx, gpu.RingBufferDesc{
-		Label:    "draw-modal-uniform-ring",
-		SlotSize: 64 * 1024,
-		Usage:    gpu.UsageUniform,
-		Retained: true,
-	})
-	if err != nil {
-		return
-	}
-	r.uniformRing = ring
-
-	dynUniformBGL, err := dev.CreateBindGroupLayout(r.cx, []gpu.BindGroupLayoutEntry{
-		{Binding: 0, Visibility: gpu.StageVertex | gpu.StageFragment, Type: gpu.BindingUniform, HasDynamicOffset: true},
-	})
-	if err != nil {
-		return
-	}
-	cardTexBGL, err := dev.CreateBindGroupLayout(r.cx, []gpu.BindGroupLayoutEntry{
-		{Binding: 0, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
-		{Binding: 1, Visibility: gpu.StageFragment, Type: gpu.BindingSampler},
-	})
-	if err != nil {
-		return
-	}
-	r.cardTexBGL = cardTexBGL
-
-	r.cardDynBG, err = dev.CreateBindGroup(r.cx, dynUniformBGL, []gpu.BindGroupEntry{
-		{Binding: 0, Buffer: ring.Buffer(), Size: 80},
-	})
-	if err != nil {
-		return
-	}
-	r.strokeBG, err = dev.CreateBindGroup(r.cx, dynUniformBGL, []gpu.BindGroupEntry{
-		{Binding: 0, Buffer: ring.Buffer(), Size: 32},
-	})
-	if err != nil {
-		return
-	}
-
-	r.sampler, err = dev.CreateSampler(r.cx, gpu.SamplerDesc{
-		Label:        "draw-modal-sampler",
-		MinFilter:    gpu.FilterLinear,
-		MagFilter:    gpu.FilterLinear,
-		MipmapFilter: gpu.FilterLinear,
-		AddressU:     gpu.AddressClampToEdge,
-		AddressV:     gpu.AddressClampToEdge,
-		Retained:     true,
-	})
-	if err != nil {
-		return
-	}
-	r.fallbackTex, err = dev.CreateTexture(r.cx, gpu.TextureDesc{
-		Label:    "draw-modal-fallback",
-		Width:    1,
-		Height:   1,
-		Format:   gpu.FormatRGBA8Unorm,
-		Usage:    gpu.TextureSampled | gpu.TextureCopyDst,
-		Retained: true,
-	})
-	if err != nil {
-		return
-	}
-	r.fallbackBG, err = dev.CreateBindGroup(r.cx, cardTexBGL, []gpu.BindGroupEntry{
-		{Binding: 0, Texture: r.fallbackTex},
-		{Binding: 1, Sampler: r.sampler},
-	})
-	if err != nil {
-		return
-	}
-
-	r.cardPipe, err = dev.CreatePipeline(r.cx, gpu.PipelineDesc{
-		Label:    "draw-modal-card-pipe",
-		Vertex:   gpu.ShaderStage{Module: cardMod, EntryPoint: "vs_main"},
-		Fragment: gpu.ShaderStage{Module: cardMod, EntryPoint: "fs_main"},
-		Layouts:  []*gpu.BindGroupLayout{dynUniformBGL, cardTexBGL},
-		Primitive: gpu.PrimitiveState{
-			Topology: gpu.TopologyTriangleList,
-		},
-		Targets: []gpu.ColorTargetState{{
-			Format: fmtColor,
-			Blend:  gpu.BlendAlpha(),
-		}},
-	})
-	if err != nil {
-		return
-	}
-	r.strokePipe, err = dev.CreatePipeline(r.cx, gpu.PipelineDesc{
-		Label:    "draw-modal-stroke-pipe",
-		Vertex:   gpu.ShaderStage{Module: strokeMod, EntryPoint: "vs_main"},
-		Fragment: gpu.ShaderStage{Module: strokeMod, EntryPoint: "fs_main"},
-		Layouts:  []*gpu.BindGroupLayout{dynUniformBGL},
-		VertexBuffers: []gpu.VertexBufferLayout{{
-			Stride: gpuStrokeVertexStride,
-			Attributes: []gpu.VertexAttribute{
-				{Location: 0, Offset: 0, Format: gpu.VertexFloat32x2},
-				{Location: 1, Offset: 2 * 4, Format: gpu.VertexFloat32x2},
-				{Location: 2, Offset: 4 * 4, Format: gpu.VertexFloat32x4},
-			},
-		}},
-		Primitive: gpu.PrimitiveState{
-			Topology: gpu.TopologyTriangleList,
-		},
-		Targets: []gpu.ColorTargetState{{
-			Format: fmtColor,
-			Blend:  gpu.BlendAlpha(),
-		}},
-	})
-	if err != nil {
-		return
-	}
-}
-
-func (r *drawModalGPURenderer) ensureBuffer(buf **gpu.Buffer, capPtr *uint64, needed uint64, label string) bool {
-	if needed == 0 || r.dev == nil {
-		return false
-	}
-	if *buf != nil && *capPtr >= needed {
-		return true
-	}
-	capBytes := max(uint64(128*1024), needed*2)
-	b, err := r.dev.CreateBuffer(r.cx, gpu.BufferDesc{
-		Label: label,
-		Size:  capBytes,
-		Usage: gpu.UsageVertex | gpu.UsageCopyDst,
-	})
-	if err != nil {
-		return false
-	}
-	*buf = b
-	*capPtr = capBytes
-	return true
-}
-
-func (r *drawModalGPURenderer) textureForPath(path string) (*gpu.BindGroup, float32, bool) {
-	if path == "" || r.dev == nil || r.cardTexBGL == nil || r.sampler == nil {
-		return r.fallbackBG, 1, false
-	}
-	if ent, ok := r.texCache[path]; ok {
-		if ent.bg != nil {
-			return ent.bg, ent.aspect, true
-		}
-		return r.fallbackBG, 1, false
-	}
-	ent := &gpuTextureEntry{loading: true}
-	r.texCache[path] = ent
-	dev := r.dev
-	run := func() {
-		rgba, aspect, ok := decodeFileToRGBA(path, 2048)
-		upload := func() {
-			if r.cx.Disposed() || r.dev != dev {
-				return
-			}
-			ent.loading = false
-			if !ok || rgba == nil {
-				ent.failed = true
-				return
-			}
-			tex, err := dev.CreateTexture(r.cx, gpu.TextureDesc{
-				Label:    "draw-modal-tex",
-				Width:    uint32(rgba.Bounds().Dx()),
-				Height:   uint32(rgba.Bounds().Dy()),
-				Format:   gpu.FormatRGBA8Unorm,
-				Usage:    gpu.TextureSampled | gpu.TextureCopyDst,
-				Retained: true,
-			})
-			if err != nil {
-				ent.failed = true
-				return
-			}
-			dev.WriteTextureRGBA(tex, 0, 0, rgba)
-			bg, err := dev.CreateBindGroup(r.cx, r.cardTexBGL, []gpu.BindGroupEntry{
-				{Binding: 0, Texture: tex},
-				{Binding: 1, Sampler: r.sampler},
-			})
-			if err != nil {
-				ent.failed = true
-				return
-			}
-			ent.tex = tex
-			ent.bg = bg
-			ent.aspect = aspect
-			r.dirty = true
-		}
-		if r.ws != nil && !r.ws.syncLoad {
-			r.ws.postUI(upload)
-		} else {
-			upload()
-		}
-	}
-	if r.ws != nil && r.ws.syncLoad {
-		run()
-	} else {
-		go run()
-	}
-	if ent.bg != nil {
-		return ent.bg, ent.aspect, true
-	}
-	return r.fallbackBG, 1, false
-}
-
-func (r *drawModalGPURenderer) rebuildCommitted() {
-	if r.state.strokesRev == r.cachedStrokesRev && (len(r.committedBytes) == 0 || r.committedBuf != nil) {
-		return
-	}
-	r.cachedStrokesRev = r.state.strokesRev
-	r.committedBytes = r.committedBytes[:0]
-	for _, sk := range r.state.strokes {
-		if len(sk.Points) == 0 {
-			continue
-		}
-		cr, cg, cb, ca := colorToRGBAf(parseCanvasColor(sk.Color, sk.Opacity))
-		tessellateStroke(&r.committedBytes, sk.Points, sk.Width*0.5, 0.012, cr, cg, cb, ca)
-	}
-	r.committedCount = uint32(len(r.committedBytes) / gpuStrokeVertexStride)
-	if len(r.committedBytes) > 0 && r.ensureBuffer(&r.committedBuf, &r.committedBufCap, uint64(len(r.committedBytes)), "draw-modal-committed") {
-		r.dev.WriteBuffer(r.committedBuf, 0, r.committedBytes)
-	}
-}
-
-func (r *drawModalGPURenderer) OnFrame(frame *gpu.Frame) {
-	if r.dev == nil || r.cardPipe == nil || r.strokePipe == nil || r.uniformRing == nil {
-		return
-	}
-	gen := r.state.renderGen.Load()
-	if !r.dirty && gen == r.lastGen {
-		return
-	}
-	r.dirty = false
-	r.lastGen = gen
-
-	n, ok := r.state.node()
-	if !ok {
-		return
-	}
-	vw := float32(max(1.0, r.state.viewportW))
-	vh := float32(max(1.0, r.state.viewportH))
-	surfW, surfH := r.dev.SurfaceSize()
-	if surfW <= 0 || surfH <= 0 {
-		surfW, surfH = r.physW, r.physH
-	}
-	if surfW <= 0 || surfH <= 0 {
-		surfW = int(math.Ceil(float64(vw)))
-		surfH = int(math.Ceil(float64(vh)))
-	}
-	scaleX := float64(surfW) / float64(vw)
-	scaleY := float64(surfH) / float64(vh)
-
-	nx, ny, nw, nh := r.state.nodeRectOnScreen(n)
-	r.rebuildCommitted()
-
-	var imgPath string
-	if n.Kind != core.CanvasNodeKindBoard && n.ItemID != "" && r.ws != nil {
-		if it, found := r.ws.CanvasItemByID(n.ItemID); found {
-			imgPath = r.ws.ItemImagePathCached(it)
-		}
-	}
-	texBG, aspect, hasTex := r.textureForPath(imgPath)
-	cardU, cardOff, err := r.uniformRing.Alloc(80)
-	if err != nil {
-		return
-	}
-	bR, bG, bB, bA := colorToRGBAf(r.colors.Border())
-	hasTexF := float32(0.0)
-	fR, fG, fB, fA := float32(1), float32(1), float32(1), float32(1)
-	if n.Kind != core.CanvasNodeKindBoard && hasTex {
-		hasTexF = 1.0
-	} else if n.Kind != core.CanvasNodeKindBoard {
-		fR, fG, fB, fA = colorToRGBAf(r.colors.Surface())
-	}
-	packFloats(cardU.Data,
-		vw, vh, 0, 0,
-		float32(nx), float32(ny), float32(nw), float32(nh),
-		10.0, 1.0, aspect, hasTexF,
-		bR, bG, bB, bA,
-		fR, fG, fB, fA,
-	)
-
-	strokeScale := max(0.4, min(n.W, n.H)/320.0) * r.state.zoom
-	committedU, committedOff, err := r.uniformRing.Alloc(32)
-	if err != nil {
-		return
-	}
-	packFloats(committedU.Data, vw, vh, float32(nx), float32(ny), float32(nw), float32(nh), float32(strokeScale), 0)
-
-	screenU, screenOff, err := r.uniformRing.Alloc(32)
-	if err != nil {
-		return
-	}
-	packFloats(screenU.Data, vw, vh, 0, 0, 1, 1, 1, 0)
-
-	r.scratchVtx = r.scratchVtx[:0]
-	var liveCount uint32
-	if live := r.state.liveStroke; live != nil && len(live.Points) > 0 {
-		cr, cg, cb, ca := colorToRGBAf(parseCanvasColor(live.Color, live.Opacity))
-		pts := make([]core.CanvasStrokePoint, len(live.Points))
-		for i, p := range live.Points {
-			pts[i] = core.CanvasStrokePoint{X: nx + p.X*nw, Y: ny + p.Y*nh, P: p.P}
-		}
-		tessellateScreenStroke(&r.scratchVtx, pts, live.Width*strokeScale*0.5, cr, cg, cb, ca)
-		liveCount = uint32(len(r.scratchVtx) / gpuStrokeVertexStride)
-	}
-	cursorStart := liveCount
-	if r.state.hasCursor {
-		t := r.state.tool.GetUntracked()
-		if t == canvasToolBrush || t == canvasToolEraser {
-			bw := r.state.brushWidth.GetUntracked()
-			rad := float32(bw * strokeScale * 0.5)
-			if t == canvasToolEraser {
-				rad = float32(max(12.0, bw*0.75))
-			}
-			if rad < 3 {
-				rad = 3
-			}
-			cxPt := float32(r.state.cursorPt.X)
-			cyPt := float32(r.state.cursorPt.Y)
-			appendRing(&r.scratchVtx, cxPt, cyPt, rad, 2.2, 1, 1, 1, 0.85, 24)
-			if t == canvasToolEraser {
-				dr, dg, db, _ := colorToRGBAf(r.colors.Danger())
-				appendRing(&r.scratchVtx, cxPt, cyPt, rad, 1.2, dr, dg, db, 0.9, 24)
-			} else {
-				br, bg, bb, _ := colorToRGBAf(parseCanvasColor(r.state.brushColor.GetUntracked(), 1))
-				appendRing(&r.scratchVtx, cxPt, cyPt, rad, 1.2, br, bg, bb, 0.95, 24)
-			}
-		}
-	}
-	cursorCount := uint32(len(r.scratchVtx)/gpuStrokeVertexStride) - cursorStart
-	hasDyn := len(r.scratchVtx) > 0 && r.ensureBuffer(&r.dynBuf, &r.dynBufCap, uint64(len(r.scratchVtx)), "draw-modal-dyn")
-	if hasDyn {
-		r.dev.WriteBuffer(r.dynBuf, 0, r.scratchVtx)
-	}
-
-	scX := max(int32(0), int32(math.Floor(max(0, nx)*scaleX)))
-	scY := max(int32(0), int32(math.Floor(max(0, ny)*scaleY)))
-	scR := min(int32(surfW), int32(math.Ceil(min(float64(vw), nx+nw)*scaleX)))
-	scB := min(int32(surfH), int32(math.Ceil(min(float64(vh), ny+nh)*scaleY)))
-	hasValidScissor := scR > scX && scB > scY
-
-	backdrop := nsgocore.Color(0x0E0E12F2)
-	if !r.cx.Dark() {
-		backdrop = nsgocore.Color(0xF3F4F6F5)
-	}
-
-	pass := frame.BeginRenderPass(gpu.RenderPassDesc{})
-	pass.ClearColor(backdrop)
-
-	pass.SetPipeline(r.cardPipe)
-	pass.SetBindGroup(0, r.cardDynBG, cardOff)
-	pass.SetBindGroup(1, texBG)
-	pass.Draw(6, 0)
-
-	if hasValidScissor && r.committedBuf != nil && r.committedCount > 0 {
-		pass.SetPipeline(r.strokePipe)
-		pass.SetScissor(scX, scY, scR-scX, scB-scY)
-		pass.SetBindGroup(0, r.strokeBG, committedOff)
-		pass.SetVertexBuffer(0, r.committedBuf, 0)
-		pass.Draw(r.committedCount, 0)
-	}
-
-	if hasDyn {
-		pass.SetPipeline(r.strokePipe)
-		pass.SetBindGroup(0, r.strokeBG, screenOff)
-		pass.SetVertexBuffer(0, r.dynBuf, 0)
-		if liveCount > 0 && hasValidScissor {
-			pass.SetScissor(scX, scY, scR-scX, scB-scY)
-			pass.Draw(liveCount, 0)
-		}
-		if cursorCount > 0 {
-			pass.SetScissor(0, 0, int32(max(1, surfW)), int32(max(1, surfH)))
-			pass.Draw(cursorCount, cursorStart)
-		}
-	}
-
-	pass.End()
-	frame.Submit()
-}
-
-func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *canvasController, tr *i18n.Bundle) nsgocore.Node {
+func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent *CanvasEngine, tr *i18n.Bundle) nsgocore.Node {
+	hud := parent.HUD()
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-		nodeID := ctrl.editingDrawNodeID.Get()
+		nodeID := hud.EditingDrawNodeID.Get()
 		if nodeID == "" {
 			return nil
 		}
 		colors := ui.ColorsOf(cx)
-		st := newDrawModalState(cx, ws, ctrl, nodeID)
-		renderer := newDrawModalGPURenderer(cx, ws, st, colors)
+		st := NewDrawModalEngine(cx, ws, parent, nodeID)
+		renderer := NewCanvasRenderer(cx, ws, st, colors)
+		cx.Effect(func() {
+			_ = cx.Dark()
+			renderer.MarkDirty()
+		})
 
 		cx.OnKey("b", func() { st.SetTool(canvasToolBrush) })
 		cx.OnKey("e", func() { st.SetTool(canvasToolEraser) })
@@ -1039,7 +642,7 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *
 		cx.OnKey("mod+shift+z", func() { st.Redo() })
 
 		title := tr.T("canvas.editDraw")
-		if nd, ok := st.node(); ok && nd.Label != "" {
+		if nd, ok := st.FocusedNode(); ok && nd.Label != "" {
 			title = nd.Label
 		}
 
@@ -1103,7 +706,7 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *
 					JustifyContent: nsgocore.JustifyCenter,
 				},
 				StyleFunc: func() nsgocore.Style {
-					if st.brushColor.Get() == colHex {
+					if st.brushColorSig.Get() == colHex {
 						return nsgocore.Style{Background: colors.Accent().Faded(0.22)}
 					}
 					return nsgocore.Style{
@@ -1122,7 +725,7 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *
 							BorderWidth:  1.5,
 						},
 						StyleFunc: func() nsgocore.Style {
-							if st.brushColor.Get() == colHex {
+							if st.brushColorSig.Get() == colHex {
 								return nsgocore.Style{BorderColor: colors.Accent()}
 							}
 							return nsgocore.Style{BorderColor: colors.Border()}
@@ -1154,7 +757,7 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *
 					JustifyContent: nsgocore.JustifyCenter,
 				},
 				StyleFunc: func() nsgocore.Style {
-					if st.brushWidth.Get() == wVal {
+					if st.brushWidthSig.Get() == wVal {
 						return nsgocore.Style{Background: colors.Pressed()}
 					}
 					return nsgocore.Style{
@@ -1265,7 +868,7 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *
 						},
 						appui.PrimaryButton("canvas-draw-done", tr.T("canvas.drawDone"), icons.Check, func() {
 							st.finishInteraction()
-							ctrl.CloseDrawEditor()
+							parent.CloseDrawEditor()
 						}),
 					},
 				},
@@ -1299,9 +902,9 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, ctrl *
 								return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
 							},
 							Children: []nsgocore.Node{
-								toolBtn("canvas-draw-tool-brush", tr.T("canvas.toolBrush"), icons.Brush, func() bool { return st.tool.Get() == canvasToolBrush }, func() { st.SetTool(canvasToolBrush) }),
-								toolBtn("canvas-draw-tool-eraser", tr.T("canvas.toolEraser"), icons.Eraser, func() bool { return st.tool.Get() == canvasToolEraser }, func() { st.SetTool(canvasToolEraser) }),
-								toolBtn("canvas-draw-tool-pan", tr.T("canvas.toolPan"), icons.Hand, func() bool { return st.tool.Get() == canvasToolPan }, func() { st.SetTool(canvasToolPan) }),
+								toolBtn("canvas-draw-tool-brush", tr.T("canvas.toolBrush"), icons.Brush, func() bool { return st.toolSig.Get() == canvasToolBrush }, func() { st.SetTool(canvasToolBrush) }),
+								toolBtn("canvas-draw-tool-eraser", tr.T("canvas.toolEraser"), icons.Eraser, func() bool { return st.toolSig.Get() == canvasToolEraser }, func() { st.SetTool(canvasToolEraser) }),
+								toolBtn("canvas-draw-tool-pan", tr.T("canvas.toolPan"), icons.Hand, func() bool { return st.toolSig.Get() == canvasToolPan }, func() { st.SetTool(canvasToolPan) }),
 								nsgocore.View{
 									Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(18), Margin: nsgocore.Symmetric(0, 4)},
 									StyleFunc: ui.Filled(colors.Border),

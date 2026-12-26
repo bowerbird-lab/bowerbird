@@ -77,6 +77,29 @@ type CanvasCamera struct {
 	Zoom float64 `json:"zoom"`
 }
 
+type CanvasBrushSettings struct {
+	StabilizationEnabled  bool `json:"stabilizationEnabled"`
+	StabilizationStrength int  `json:"stabilizationStrength"`
+	PreserveCorners       bool `json:"preserveCorners"`
+}
+
+func DefaultCanvasBrushSettings() CanvasBrushSettings {
+	return CanvasBrushSettings{
+		StabilizationEnabled:  true,
+		StabilizationStrength: 45,
+		PreserveCorners:       true,
+	}
+}
+
+func NormalizeCanvasBrushSettings(s CanvasBrushSettings) CanvasBrushSettings {
+	if s.StabilizationStrength < 0 {
+		s.StabilizationStrength = 0
+	} else if s.StabilizationStrength > 100 {
+		s.StabilizationStrength = 100
+	}
+	return s
+}
+
 type CanvasToolState struct {
 	Tool        string  `json:"tool,omitempty"`
 	BrushTarget string  `json:"brushTarget,omitempty"`

@@ -37,8 +37,9 @@ type UserData struct {
 	Shortcuts              *ShortcutSettings   `json:"shortcuts,omitempty"`
 	Screenshot             *ScreenshotSettings `json:"screenshot,omitempty"`
 	DropZone               *DropZoneSettings   `json:"dropZone,omitempty"`
-	AIImage                *AIImageSettings    `json:"aiImage,omitempty"`
-	UpdatedAt              int64               `json:"updatedAt"`
+	AIImage                *AIImageSettings     `json:"aiImage,omitempty"`
+	CanvasBrush            *CanvasBrushSettings `json:"canvasBrush,omitempty"`
+	UpdatedAt              int64                `json:"updatedAt"`
 }
 
 type UserDataStore struct {
@@ -747,6 +748,24 @@ func (s *UserDataStore) SetAIImageSettings(settings AIImageSettings) error {
 	defer s.mu.Unlock()
 	norm := NormalizeAIImageSettings(settings)
 	s.data.AIImage = &norm
+	s.data.UpdatedAt = time.Now().Unix()
+	return s.saveLocked()
+}
+
+func (s *UserDataStore) GetCanvasBrushSettings() CanvasBrushSettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.data.CanvasBrush == nil {
+		return DefaultCanvasBrushSettings()
+	}
+	return NormalizeCanvasBrushSettings(*s.data.CanvasBrush)
+}
+
+func (s *UserDataStore) SetCanvasBrushSettings(settings CanvasBrushSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	norm := NormalizeCanvasBrushSettings(settings)
+	s.data.CanvasBrush = &norm
 	s.data.UpdatedAt = time.Now().Unix()
 	return s.saveLocked()
 }

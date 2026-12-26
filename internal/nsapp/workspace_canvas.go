@@ -284,12 +284,7 @@ func cloneCanvasData(src core.CanvasData) core.CanvasData {
 		out.Edges = []core.CanvasEdge{}
 	}
 	if src.Strokes != nil {
-		out.Strokes = make([]core.CanvasStroke, len(src.Strokes))
-		for i, s := range src.Strokes {
-			sc := s
-			sc.Points = slices.Clone(s.Points)
-			out.Strokes[i] = sc
-		}
+		out.Strokes = slices.Clone(src.Strokes)
 	} else {
 		out.Strokes = []core.CanvasStroke{}
 	}
