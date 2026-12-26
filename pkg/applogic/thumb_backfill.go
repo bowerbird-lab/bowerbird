@@ -373,6 +373,9 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 		if imagePath == "" {
 			return nil, errors.New("plugin returned no imagePath")
 		}
+		if cleanup, _ := out["cleanup"].(bool); cleanup {
+			defer os.Remove(imagePath)
+		}
 		data, err := os.ReadFile(imagePath)
 		if err != nil {
 			return nil, err

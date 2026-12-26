@@ -1997,6 +1997,16 @@ func (w *Workspace) applyThumbnailUpdate(updated *core.Item) {
 		delete(w.thumbPathCache, updated.ItemPath)
 		w.thumbPathMu.Unlock()
 	}
+	w.canvasItemCacheMu.Lock()
+	if w.canvasItemCache != nil {
+		if _, ok := w.canvasItemCache[updated.ID]; ok {
+			w.canvasItemCache[updated.ID] = *updated
+		}
+	}
+	w.canvasItemCacheMu.Unlock()
+	if w.canvasRev != nil && w.nav != nil && w.nav.Get() == NavCanvases {
+		w.canvasRev.Set(w.canvasRev.Get() + 1)
+	}
 	items := w.items.Get()
 	idx := -1
 	w.itemIndexMu.RLock()

@@ -255,6 +255,21 @@ export interface ThumbnailResult {
   imagePath: string;
   width?: number;
   height?: number;
+  cleanup?: boolean;
+}
+
+export interface HostScene3DThumbnailOptions {
+  width?: number;
+  height?: number;
+  yaw?: number;
+  pitch?: number;
+  distance?: number;
+  grid?: boolean;
+  background?: string;
+}
+
+export interface HostScene3DAPI {
+  renderThumbnail(filePath: string, options?: HostScene3DThumbnailOptions): ThumbnailResult | null;
 }
 
 export interface HostFetchInit {
@@ -275,6 +290,7 @@ export interface PluginHost {
   settings: HostSettings;
   spawn(command: string, args?: string[]): string;
   platformOpen?(url: string): void;
+  scene3d?: HostScene3DAPI;
   log(message: string, detail?: string): void;
   log(level: PluginLogLevel, message: string, detail?: string): void;
 }

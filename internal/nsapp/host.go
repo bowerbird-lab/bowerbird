@@ -103,6 +103,7 @@ func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, a
 	h.app = app
 	h.systemAccentReader = platformSystemAccent
 	ph := plugin.NewHost(filepath.Join(userDataDir, "plugins"))
+	ph.SetRender3DThumbnailFunc(RenderGLTFThumbnail)
 	if cwd, err := os.Getwd(); err == nil {
 		localPlugins := filepath.Join(cwd, "plugins")
 		if info, statErr := os.Stat(localPlugins); statErr == nil && info.IsDir() {
@@ -159,6 +160,7 @@ func NewTestHost(svc *core.Service, userDataDir string) *Host {
 	}
 	h := newHostBase(mgr, svc, userDataDir, HostAssets{}, true)
 	ph := plugin.NewHost(filepath.Join(userDataDir, "plugins"))
+	ph.SetRender3DThumbnailFunc(RenderGLTFThumbnail)
 	ph.RegisterBuiltin(plugin.OfficialManifests()...)
 	h.pluginHost = ph
 	h.SyncPlugins()

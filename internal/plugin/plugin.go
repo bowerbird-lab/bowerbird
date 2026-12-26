@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"net/http"
 	"net/url"
@@ -38,20 +39,34 @@ type Plugin struct {
 	urlPatterns []*regexp.Regexp
 }
 
+type Render3DThumbnailOptions struct {
+	Width      int
+	Height     int
+	Yaw        *float64
+	Pitch      *float64
+	Distance   *float64
+	ShowGrid   *bool
+	Background string
+}
+
+type Render3DThumbnailFunc func(filePath string, opts Render3DThumbnailOptions) (*image.RGBA, error)
+
 type Host struct {
-	mu         sync.RWMutex
-	baseDir    string
-	localDirs  []string
-	builtins   map[string]*Plugin
-	plugins    map[string]*Plugin
-	states     map[string]pluginState
-	urlIndex   *urlMatchIndex
-	indexPath  string
-	timeout    time.Duration
-	httpClient *http.Client
-	modMu      sync.Mutex
-	modules    map[string]cachedModule
-	httpMu     sync.RWMutex
+	mu            sync.RWMutex
+	baseDir       string
+	localDirs     []string
+	builtins      map[string]*Plugin
+	plugins       map[string]*Plugin
+	states        map[string]pluginState
+	urlIndex      *urlMatchIndex
+	indexPath     string
+	timeout       time.Duration
+	httpClient    *http.Client
+	modMu         sync.Mutex
+	modules       map[string]cachedModule
+	httpMu        sync.RWMutex
+	render3DMu    sync.RWMutex
+	render3DThumb Render3DThumbnailFunc
 }
 
 type pluginState struct {
@@ -97,6 +112,19 @@ func (h *Host) SetHTTPClient(client *http.Client) {
 	h.httpMu.Lock()
 	h.httpClient = client
 	h.httpMu.Unlock()
+}
+
+func (h *Host) SetRender3DThumbnailFunc(fn Render3DThumbnailFunc) {
+	h.render3DMu.Lock()
+	h.render3DThumb = fn
+	h.render3DMu.Unlock()
+}
+
+func (h *Host) currentRender3DThumbnailFunc() Render3DThumbnailFunc {
+	h.render3DMu.RLock()
+	fn := h.render3DThumb
+	h.render3DMu.RUnlock()
+	return fn
 }
 
 func (h *Host) currentHTTPClient() *http.Client {

@@ -373,7 +373,11 @@ func (w *Workspace) CanvasItemByID(itemID string) (core.Item, bool) {
 		if ok {
 			list := w.items.Get()
 			if idx >= 0 && idx < len(list) && list[idx].ID == itemID {
-				return list[idx], true
+				it := list[idx]
+				if (!it.HasThumbnail || it.DominantColor == "") && !w.syncLoad && w.thumbQueue != nil {
+					w.thumbQueue.Backfill([]core.Item{it})
+				}
+				return it, true
 			}
 		}
 	}
@@ -390,6 +394,9 @@ func (w *Workspace) CanvasItemByID(itemID string) (core.Item, bool) {
 	}
 	w.canvasItemCache[itemID] = *it
 	w.canvasItemCacheMu.Unlock()
+	if (!it.HasThumbnail || it.DominantColor == "") && !w.syncLoad && w.thumbQueue != nil {
+		w.thumbQueue.Backfill([]core.Item{*it})
+	}
 	return *it, true
 }
 

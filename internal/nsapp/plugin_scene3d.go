@@ -2,12 +2,16 @@ package nsapp
 
 import (
 	"encoding/binary"
+	"errors"
 	"image"
 	"math"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"bowerbird/core"
+	"bowerbird/internal/plugin"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
@@ -149,6 +153,7 @@ type pluginScene3D struct {
 	showGrid   bool
 	wireframe  bool
 	autoRotate bool
+	clearColor nsgocore.Color
 
 	dragging     bool
 	panning      bool
@@ -659,6 +664,7 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 	target := s.target
 	showGrid := s.showGrid
 	wireframe := s.wireframe
+	clearColor := s.clearColor
 	s.mu.Unlock()
 
 	surfW, surfH := frame.Size()
@@ -704,7 +710,7 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 		ColorAttachments: []gpu.ColorAttachment{{
 			LoadOp:     gpu.LoadClear,
 			StoreOp:    gpu.StoreStore,
-			ClearColor: nsgocore.RGBA(0x000000, 0),
+			ClearColor: clearColor,
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			DepthLoadOp:  gpu.LoadClear,
@@ -759,6 +765,120 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 	}
 
 	pass.End()
+}
+
+func RenderGLTFThumbnail(filePath string, opts plugin.Render3DThumbnailOptions) (*image.RGBA, error) {
+	scene, err := core.ReadGLTFScene(filePath)
+	if err != nil {
+		return nil, err
+	}
+	if scene == nil || len(scene.Primitives) == 0 {
+		return nil, errors.New("scene has no renderable primitives")
+	}
+
+	w := opts.Width
+	if w <= 0 {
+		w = 480
+	}
+	if w < 64 {
+		w = 64
+	}
+	if w > 1024 {
+		w = 1024
+	}
+	h := opts.Height
+	if h <= 0 {
+		h = 480
+	}
+	if h < 64 {
+		h = 64
+	}
+	if h > 1024 {
+		h = 1024
+	}
+
+	cx := nsgocore.NewRoot(nsgocore.RootOptions{})
+	defer cx.Dispose()
+
+	s3d := newPluginScene3D(cx)
+	defer s3d.Close()
+
+	dx := float64(scene.BoundsMax[0] - scene.BoundsMin[0])
+	dy := float64(scene.BoundsMax[1] - scene.BoundsMin[1])
+	dz := float64(scene.BoundsMax[2] - scene.BoundsMin[2])
+	maxDim := math.Max(dx, math.Max(dy, dz))
+	sc := 1.0
+	if maxDim > 1e-5 {
+		sc = 1.6 / maxDim
+	}
+
+	s3d.mu.Lock()
+	s3d.yaw = 0.65
+	s3d.pitch = 0.35
+	s3d.distance = 2.35
+	s3d.target = [3]float64{0, dy * sc * 0.5, 0}
+	s3d.showGrid = false
+	s3d.clearColor = parseHexColorOrDefault(opts.Background, nsgocore.RGBA(0x262930, 1))
+	if opts.Yaw != nil {
+		s3d.yaw = *opts.Yaw
+	}
+	if opts.Pitch != nil {
+		s3d.pitch = math.Max(-1.45, math.Min(1.45, *opts.Pitch))
+	}
+	if opts.Distance != nil {
+		s3d.distance = math.Max(0.4, math.Min(30.0, *opts.Distance))
+	}
+	if opts.ShowGrid != nil {
+		s3d.showGrid = *opts.ShowGrid
+	}
+	s3d.mu.Unlock()
+	s3d.SetScene(scene)
+
+	sw := gpu.NewSoftwareRendererWithConfig(w, h, gpu.FormatRGBA8Unorm, gpu.FormatDepth24Plus, 4)
+	defer sw.Close()
+
+	dev := sw.Device()
+	s3d.OnReady(dev)
+	s3d.OnResize(w, h)
+
+	frame := dev.BeginFrame(time.Now())
+	s3d.OnFrame(frame)
+	frame.Submit()
+	dev.EndFrame(frame)
+	sw.WaitIdle()
+
+	if err := sw.LastError(); err != nil {
+		return nil, err
+	}
+	src := sw.Image()
+	if src == nil {
+		return nil, errors.New("software renderer produced nil image")
+	}
+	out := image.NewRGBA(src.Bounds())
+	copy(out.Pix, src.Pix)
+	return out, nil
+}
+
+func parseHexColorOrDefault(raw string, fallback nsgocore.Color) nsgocore.Color {
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "#")
+	switch len(s) {
+	case 6:
+		v, err := strconv.ParseUint(s, 16, 32)
+		if err != nil {
+			return fallback
+		}
+		return nsgocore.RGBA(uint32(v), 1)
+	case 8:
+		v, err := strconv.ParseUint(s, 16, 32)
+		if err != nil {
+			return fallback
+		}
+		rgb := uint32(v >> 8)
+		a := float32(v&0xff) / 255.0
+		return nsgocore.RGBA(rgb, a)
+	default:
+		return fallback
+	}
 }
 
 func buildScene3DGridLines(halfCount int, step float32) ([]byte, uint32) {

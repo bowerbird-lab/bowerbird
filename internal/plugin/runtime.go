@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"net"
 	"net/http"
 	"os"
@@ -316,6 +317,78 @@ func (h *Host) installGlobals(rt *moejs.Runtime, p *Plugin, hook string) error {
 	if p.Manifest.Permissions.OpenExternal {
 		host["platformOpen"] = platformOpen
 	}
+	if hasAssetPermission(p.Manifest, "read") {
+		if render3D := h.currentRender3DThumbnailFunc(); render3D != nil {
+			host["scene3d"] = map[string]any{
+				"renderThumbnail": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+					filePath := strings.TrimSpace(moejs.Arg(args, 0).String())
+					if filePath == "" {
+						return moejs.Null(), errors.New("filePath is required")
+					}
+					var opts Render3DThumbnailOptions
+					if len(args) > 1 && args[1].IsObject() {
+						if raw, err := rt.ToGo(args[1]); err == nil {
+							if m, ok := raw.(map[string]any); ok {
+								if v, ok := toIntOpt(m["width"]); ok {
+									opts.Width = v
+								}
+								if v, ok := toIntOpt(m["height"]); ok {
+									opts.Height = v
+								}
+								if v, ok := toFloatOpt(m["yaw"]); ok {
+									opts.Yaw = &v
+								}
+								if v, ok := toFloatOpt(m["pitch"]); ok {
+									opts.Pitch = &v
+								}
+								if v, ok := toFloatOpt(m["distance"]); ok {
+									opts.Distance = &v
+								}
+								if v, ok := m["grid"].(bool); ok {
+									opts.ShowGrid = &v
+								}
+								if v, ok := m["background"].(string); ok {
+									opts.Background = strings.TrimSpace(v)
+								}
+							}
+						}
+					}
+					started := time.Now()
+					img, err := render3D(filePath, opts)
+					if err != nil {
+						h.logPlugin("error", p, "api.scene3d.renderThumbnail", fmt.Sprintf("hook=%s err=%s", hook, err.Error()), time.Since(started).Milliseconds())
+						return moejs.Undefined(), err
+					}
+					if img == nil {
+						return moejs.Null(), nil
+					}
+					tmp, err := os.CreateTemp("", "bb-thumb-*.png")
+					if err != nil {
+						return moejs.Undefined(), err
+					}
+					tmpPath := tmp.Name()
+					encErr := png.Encode(tmp, img)
+					closeErr := tmp.Close()
+					if encErr != nil {
+						_ = os.Remove(tmpPath)
+						return moejs.Undefined(), encErr
+					}
+					if closeErr != nil {
+						_ = os.Remove(tmpPath)
+						return moejs.Undefined(), closeErr
+					}
+					b := img.Bounds()
+					h.logPlugin("info", p, "api.scene3d.renderThumbnail", fmt.Sprintf("hook=%s size=%dx%d", hook, b.Dx(), b.Dy()), time.Since(started).Milliseconds())
+					return rt.FromGo(map[string]any{
+						"imagePath": tmpPath,
+						"width":     b.Dx(),
+						"height":    b.Dy(),
+						"cleanup":   true,
+					})
+				}),
+			}
+		}
+	}
 	if err := rt.SetGlobal("host", host); err != nil {
 		return err
 	}
@@ -398,6 +471,36 @@ func (h *Host) logPlugin(level string, p *Plugin, message, detail string, durati
 		id = p.Manifest.ID
 	}
 	core.RecordLog(level, "plugin", "["+id+"] "+message, detail, durationMs)
+}
+
+func toIntOpt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	case float32:
+		return int(n), true
+	default:
+		return 0, false
+	}
+}
+
+func toFloatOpt(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	default:
+		return 0, false
+	}
 }
 
 func summarizeBytes(data []byte) string {
