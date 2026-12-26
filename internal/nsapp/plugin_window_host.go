@@ -373,7 +373,7 @@ func pluginWindowControlsStart(cx *nsgocore.Scope) nsgocore.Points {
 }
 
 func isRemotePluginTab(tab pluginWindowTab) bool {
-	return tab.Entry.Entry == "" && strings.TrimSpace(tab.Entry.URL) != ""
+	return tab.Entry.Entry == "" && tab.Entry.NativeEntry == "" && strings.TrimSpace(tab.Entry.URL) != ""
 }
 
 func (h *Host) OpenPluginWindow(pluginID, windowID string, item *core.Item) error {
@@ -1312,6 +1312,27 @@ func renderPluginWindowSheet(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, pl
 		Children: []nsgocore.Node{
 			nsgocore.Each(sess.tabs.Get, func(t pluginWindowTab) string { return t.ID }, func(cx *nsgocore.Scope, tabGet func() pluginWindowTab, _ func() int) nsgocore.Node {
 				tab := tabGet()
+				if isNativePluginTab(tab) {
+					return nsgocore.View{
+						TestID: "plugin-webview-pane-" + tab.ID,
+						Style: nsgocore.Style{
+							Position: nsgocore.Absolute,
+							Top:      nsgocore.Pt(0),
+							Left:     nsgocore.Pt(0),
+							Right:    nsgocore.Pt(0),
+							Bottom:   nsgocore.Pt(0),
+						},
+						StyleFunc: func() nsgocore.Style {
+							if sess.activeTabID.Get() == tab.ID {
+								return nsgocore.Style{ZIndex: 2, Visibility: nsgocore.VisibilityVisible}
+							}
+							return nsgocore.Style{ZIndex: 1, Visibility: nsgocore.VisibilityHidden}
+						},
+						Children: []nsgocore.Node{
+							renderNativePluginWindowPane(cx, host, pl, tab),
+						},
+					}
+				}
 				var source nsgocore.WebSource
 				var injected string
 				var onMsg func(string)

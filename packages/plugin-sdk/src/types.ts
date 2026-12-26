@@ -508,19 +508,54 @@ export interface NativeCodecAPI {
   compositeDocument(handle: GpuHandle, overrides?: NativeLayerOverride[]): Promise<boolean>;
 }
 
+export interface NativeUIOption {
+  value: string;
+  label?: string;
+}
+
 export interface NativeUINode {
-  type: "panel" | "column" | "row" | "scroll" | "spacer" | "divider" | "text" | "badge" | "button" | "toggle";
+  type:
+    | "window"
+    | "root"
+    | "panel"
+    | "card"
+    | "box"
+    | "column"
+    | "row"
+    | "scroll"
+    | "spacer"
+    | "divider"
+    | "text"
+    | "badge"
+    | "button"
+    | "toggle"
+    | "input"
+    | "textarea"
+    | "select"
+    | "image";
   title?: string;
   text?: string;
   subtext?: string;
   actionId?: string;
+  placeholder?: string;
+  value?: string | number;
+  src?: string;
+  fit?: "contain" | "cover";
+  options?: NativeUIOption[];
   checked?: boolean;
   disabled?: boolean;
   active?: boolean;
-  align?: "start" | "between";
+  wrap?: boolean;
+  selectable?: boolean;
+  align?: "start" | "between" | "stretch";
   position?: "left" | "right";
   width?: number;
+  height?: number;
+  minWidth?: number;
+  maxWidth?: number;
   maxHeight?: number;
+  flexGrow?: number;
+  radius?: number;
   gap?: number;
   padding?: number;
   fontSize?: number;
@@ -533,12 +568,30 @@ export interface NativeUINode {
 export interface NativeUIAPI {
   render(node: NativeUINode | null): void;
   clear(): void;
+  setImage?(id: string, data: ArrayBuffer | ArrayBufferView | string | null): void;
+  clearImage?(id: string): void;
+}
+
+export interface NativeAssetSaveRequest {
+  mode: "create" | "replace" | "variant" | "page";
+  filename: string;
+  bytes?: ArrayBuffer | ArrayBufferView;
+  bodyBase64?: string;
+  prompt?: string;
+  note?: string;
 }
 
 export interface NativeAssetsAPI {
   current(): PluginItem;
   readBytes(offset?: number, length?: number): Promise<ArrayBuffer>;
   readThumbBytes(): Promise<ArrayBuffer | null>;
+  save?(req: NativeAssetSaveRequest): Promise<PluginUISaveAssetResponse>;
+}
+
+export interface NativeStorageAPI {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
+  remove(key: string): Promise<void>;
 }
 
 export interface NativeViewportDimensions {
@@ -635,6 +688,7 @@ export interface NativePluginContext {
   viewport: NativeViewportAPI;
   ui: NativeUIAPI;
   assets: NativeAssetsAPI;
+  storage?: NativeStorageAPI;
   settings: HostSettings;
   log(level: PluginLogLevel, message: string, detail?: string): void;
   setStatus(text: string): void;

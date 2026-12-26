@@ -1,45 +1,79 @@
 package nsapp
 
 import (
+	"bytes"
+	"encoding/base64"
 	"errors"
+	"image"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"bowerbird/internal/plugin"
+	appui "bowerbird/pkg/ui"
 
 	"github.com/MoeForge/moejs"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
+type pluginUIOption struct {
+	Value string
+	Label string
+}
+
 type pluginUINode struct {
-	Type      string
-	Title     string
-	Text      string
-	Subtext  string
-	ActionID string
-	Checked  bool
-	Disabled bool
-	Active   bool
-	Align    string
-	Position string
-	Width    float64
-	MaxHeight float64
-	Gap      float64
-	Padding  float64
-	FontSize float64
-	Weight   string
-	Tone     string
-	Variant  string
-	Value    float64
-	Min      float64
-	Max      float64
-	Children []pluginUINode
+	Type        string
+	Title       string
+	Text        string
+	Subtext     string
+	ActionID    string
+	Placeholder string
+	TextValue   string
+	HasTextVal  bool
+	Src         string
+	Fit         string
+	Checked     bool
+	Disabled    bool
+	Active      bool
+	Wrap        bool
+	Selectable  bool
+	Align       string
+	Position    string
+	Width       float64
+	Height      float64
+	MinWidth    float64
+	MaxWidth    float64
+	MaxHeight   float64
+	FlexGrow    float64
+	Radius      float64
+	Gap         float64
+	Padding     float64
+	FontSize    float64
+	Weight      string
+	Tone        string
+	Variant     string
+	Value       float64
+	Min         float64
+	Max         float64
+	Options     []pluginUIOption
+	Children    []pluginUINode
 }
 
 type pluginUIHost struct {
-	rootSig *nsgocore.Signal[*pluginUINode]
-	postUI  func(func())
-	onAct   func(actionID string, value any)
+	cx       *nsgocore.Scope
+	rootSig  *nsgocore.Signal[*pluginUINode]
+	imageVer *nsgocore.Signal[uint64]
+	postUI   func(func())
+	onAct    func(actionID string, value any)
+
+	imagesMu   sync.RWMutex
+	images     map[string]nsgocore.ImageSource
+	nextImgVer atomic.Uint64
+
+	inputsMu    sync.Mutex
+	inputSigs   map[string]*nsgocore.Signal[string]
+	inputSynced map[string]string
 }
 
 func newPluginUIHost(cx *nsgocore.Scope, postUI func(func()), onAct func(actionID string, value any)) *pluginUIHost {
@@ -51,9 +85,14 @@ func newPluginUIHost(cx *nsgocore.Scope, postUI func(func()), onAct func(actionI
 		}
 	}
 	return &pluginUIHost{
-		rootSig: nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
-		postUI:  postUI,
-		onAct:   onAct,
+		cx:          cx,
+		rootSig:     nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
+		imageVer:    nsgocore.NewSignal(cx, uint64(0)),
+		postUI:      postUI,
+		onAct:       onAct,
+		images:      make(map[string]nsgocore.ImageSource),
+		inputSigs:   make(map[string]*nsgocore.Signal[string]),
+		inputSynced: make(map[string]string),
 	}
 }
 
@@ -86,10 +125,110 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 		return moejs.Undefined(), nil
 	})
 
+	setImageFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		id := strings.TrimSpace(moejs.Arg(args, 0).String())
+		if id == "" {
+			return moejs.Undefined(), errors.New("ui.setImage requires an image id")
+		}
+		if len(args) < 2 || args[1].IsNull() || args[1].IsUndefined() {
+			u.clearImageByID(id)
+			return moejs.Undefined(), nil
+		}
+		var data []byte
+		if args[1].IsString() {
+			rawStr := strings.TrimSpace(args[1].String())
+			if idx := strings.Index(rawStr, ";base64,"); idx >= 0 {
+				rawStr = rawStr[idx+len(";base64,"):]
+			}
+			decoded, err := base64.StdEncoding.DecodeString(rawStr)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			data = decoded
+		} else {
+			b, err := extractJSBytes(rt, args[1])
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			data = b
+		}
+		if len(data) == 0 {
+			u.clearImageByID(id)
+			return moejs.Undefined(), nil
+		}
+		rgba, err := decodePluginUIImageBytes(data)
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		ver := u.nextImgVer.Add(1)
+		u.imagesMu.Lock()
+		u.images[id] = nsgocore.ImageSource{
+			Pixels:  rgba,
+			Version: ver,
+		}
+		u.imagesMu.Unlock()
+		u.postUI(func() {
+			u.imageVer.Set(ver)
+		})
+		return moejs.Undefined(), nil
+	})
+
+	clearImageFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		id := strings.TrimSpace(moejs.Arg(args, 0).String())
+		if id != "" {
+			u.clearImageByID(id)
+		}
+		return moejs.Undefined(), nil
+	})
+
 	return map[string]any{
-		"render": renderFn,
-		"clear":  clearFn,
+		"render":     renderFn,
+		"clear":      clearFn,
+		"setImage":   setImageFn,
+		"clearImage": clearImageFn,
 	}
+}
+
+func (u *pluginUIHost) clearImageByID(id string) {
+	u.imagesMu.Lock()
+	delete(u.images, id)
+	u.imagesMu.Unlock()
+	ver := u.nextImgVer.Add(1)
+	u.postUI(func() {
+		u.imageVer.Set(ver)
+	})
+}
+
+func extractJSBytes(rt *moejs.Runtime, v moejs.Value) ([]byte, error) {
+	raw, err := rt.ToGo(v)
+	if err != nil {
+		return nil, err
+	}
+	switch b := raw.(type) {
+	case []byte:
+		return b, nil
+	case string:
+		return []byte(b), nil
+	default:
+		return nil, errors.New("expected binary bytes")
+	}
+}
+
+func decodePluginUIImageBytes(data []byte) (*image.RGBA, error) {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.HasPrefix(trimmed, []byte("<svg")) || (bytes.HasPrefix(trimmed, []byte("<?xml")) && bytes.Contains(trimmed, []byte("<svg"))) {
+		rgba, _, _, err := rasterizeSVGBytes(data)
+		return rgba, err
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	rgba := imageToRGBA(img)
+	if rgba == nil {
+		return nil, errors.New("decoded image is nil")
+	}
+	return rgba, nil
 }
 
 func (u *pluginUIHost) HasContent() bool {
@@ -133,9 +272,77 @@ func (u *pluginUIHost) RenderEmbedded(cx *nsgocore.Scope) nsgocore.Node {
 	})
 }
 
+func (u *pluginUIHost) RenderWindow(cx *nsgocore.Scope) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		root := u.rootSig.Get()
+		if root == nil {
+			return nil
+		}
+		return u.renderNode(cx, *root, false)
+	})
+}
+
+func (u *pluginUIHost) ensureInputSignal(actionID string, initial string, hasInitial bool) *nsgocore.Signal[string] {
+	u.inputsMu.Lock()
+	defer u.inputsMu.Unlock()
+	sig, ok := u.inputSigs[actionID]
+	if !ok {
+		sig = nsgocore.NewSignal(u.cx, initial)
+		u.inputSigs[actionID] = sig
+		u.inputSynced[actionID] = initial
+		return sig
+	}
+	if hasInitial && u.inputSynced[actionID] != initial {
+		u.inputSynced[actionID] = initial
+		sig.Set(initial)
+	}
+	return sig
+}
+
+func applyBoxSizing(st *nsgocore.Style, n pluginUINode) {
+	if n.Width > 0 {
+		st.Width = nsgocore.Pt(nsgocore.Points(n.Width))
+	}
+	if n.Height > 0 {
+		st.Height = nsgocore.Pt(nsgocore.Points(n.Height))
+	}
+	if n.MinWidth > 0 {
+		st.MinWidth = nsgocore.Pt(nsgocore.Points(n.MinWidth))
+	}
+	if n.MaxWidth > 0 {
+		st.MaxWidth = nsgocore.Pt(nsgocore.Points(n.MaxWidth))
+	}
+	if n.MaxHeight > 0 {
+		st.MaxHeight = nsgocore.Pt(nsgocore.Points(n.MaxHeight))
+	}
+	if n.FlexGrow > 0 {
+		st.FlexGrow = float32(n.FlexGrow)
+	}
+}
+
 func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded bool) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	switch strings.ToLower(strings.TrimSpace(n.Type)) {
+	case "window", "root":
+		pad := n.Padding
+		if pad <= 0 {
+			pad = 16
+		}
+		gap := n.Gap
+		if gap <= 0 {
+			gap = 12
+		}
+		return nsgocore.View{
+			TestID: "plugin-native-ui-window",
+			Style: ui.FillRest.Merge(nsgocore.Style{
+				Direction:  nsgocore.Column,
+				Gap:        nsgocore.Points(gap),
+				Padding:    nsgocore.All(nsgocore.Points(pad)),
+				Background: colors.Background(),
+			}),
+			Children: u.renderChildren(cx, n.Children, false),
+		}
+
 	case "panel":
 		gap := n.Gap
 		if gap <= 0 {
@@ -185,17 +392,53 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			Children: u.renderChildren(cx, n.Children, false),
 		}
 
+	case "card", "box":
+		radius := n.Radius
+		if radius <= 0 {
+			radius = 10
+		}
+		pad := n.Padding
+		if pad <= 0 {
+			pad = 12
+		}
+		style := nsgocore.Style{
+			Direction:    nsgocore.Column,
+			Gap:          nsgocore.Points(n.Gap),
+			Padding:      nsgocore.All(nsgocore.Points(pad)),
+			CornerRadius: nsgocore.Points(radius),
+			Background:   colors.Surface(),
+			BorderWidth:  1,
+			BorderColor:  ternaryColor(n.Active, colors.Accent(), colors.Border()),
+		}
+		applyBoxSizing(&style, n)
+		actionID := n.ActionID
+		if actionID != "" {
+			return nsgocore.View{
+				Role:     nsgocore.RoleButton,
+				Style:    style,
+				Children: u.renderChildren(cx, n.Children, embedded),
+				OnPress: func(nsgocore.PressEvent) {
+					if u.onAct != nil {
+						u.onAct(actionID, nil)
+					}
+				},
+			}
+		}
+		return nsgocore.View{
+			Style:    style,
+			Children: u.renderChildren(cx, n.Children, embedded),
+		}
+
 	case "column":
 		style := nsgocore.Style{
 			Direction: nsgocore.Column,
 			Gap:       nsgocore.Points(n.Gap),
+			MinWidth:  nsgocore.Pt(0),
 		}
 		if n.Padding > 0 {
 			style.Padding = nsgocore.All(nsgocore.Points(n.Padding))
 		}
-		if n.Width > 0 {
-			style.Width = nsgocore.Pt(nsgocore.Points(n.Width))
-		}
+		applyBoxSizing(&style, n)
 		return nsgocore.View{
 			Style:    style,
 			Children: u.renderChildren(cx, n.Children, embedded),
@@ -210,9 +453,18 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		if n.Padding > 0 {
 			style.Padding = nsgocore.All(nsgocore.Points(n.Padding))
 		}
-		if strings.EqualFold(n.Align, "between") {
-			style.JustifyContent = nsgocore.JustifySpaceBetween
+		if n.Wrap {
+			style.Wrap = nsgocore.Wrap
 		}
+		switch strings.ToLower(strings.TrimSpace(n.Align)) {
+		case "between":
+			style.JustifyContent = nsgocore.JustifySpaceBetween
+		case "stretch":
+			style.AlignItems = nsgocore.AlignStretch
+		case "start":
+			style.AlignItems = nsgocore.AlignStart
+		}
+		applyBoxSizing(&style, n)
 		return nsgocore.View{
 			Style:    style,
 			Children: u.renderChildren(cx, n.Children, embedded),
@@ -235,9 +487,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			MinHeight: nsgocore.Pt(0),
 			Gap:       nsgocore.Points(n.Gap),
 		}
-		if n.MaxHeight > 0 {
-			style.MaxHeight = nsgocore.Pt(nsgocore.Points(n.MaxHeight))
-		}
+		applyBoxSizing(&style, n)
 		return nsgocore.Scroll{
 			Style:    style,
 			Children: u.renderChildren(cx, n.Children, false),
@@ -280,6 +530,16 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		case "accent":
 			col = colors.Accent
 		}
+		if n.Selectable {
+			return nsgocore.Text{
+				Content:    n.Text,
+				Selectable: nsgocore.SelectableOn,
+				Style: nsgocore.Style{
+					FontSize: nsgocore.Points(sz),
+				},
+				StyleFunc: ui.Colored(col),
+			}
+		}
 		return ui.Text(n.Text, nsgocore.Points(sz), weight, col)
 
 	case "badge":
@@ -304,9 +564,12 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		}
 		actionID := n.ActionID
 		disabled := n.Disabled
+		style := nsgocore.Style{}
+		applyBoxSizing(&style, n)
 		return ui.Button{
 			Text:     n.Text,
 			Variant:  variant,
+			Style:    style,
 			Disabled: func() bool { return disabled },
 			OnPress: func() {
 				if u.onAct != nil && actionID != "" {
@@ -314,6 +577,120 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				}
 			},
 		}
+
+	case "input", "textarea":
+		multiline := strings.EqualFold(n.Type, "textarea")
+		actionID := n.ActionID
+		sig := u.ensureInputSignal(actionID, n.TextValue, n.HasTextVal)
+		style := nsgocore.Style{CornerRadius: 8}
+		if multiline {
+			h := n.Height
+			if h <= 0 {
+				h = 84
+			}
+			style.Height = nsgocore.Pt(nsgocore.Points(h))
+		}
+		applyBoxSizing(&style, n)
+		return appui.Input(appui.InputSpec{
+			TestID:      "plugin-native-input-" + actionID,
+			Placeholder: n.Placeholder,
+			Value:       sig.Get,
+			Multiline:   multiline,
+			FullWidth:   n.Width <= 0,
+			Width:       nsgocore.Points(n.Width),
+			Style:       style,
+			OnChange: func(v string) {
+				u.inputsMu.Lock()
+				u.inputSynced[actionID] = v
+				u.inputsMu.Unlock()
+				sig.Set(v)
+				if u.onAct != nil && actionID != "" {
+					u.onAct(actionID, v)
+				}
+			},
+		})
+
+	case "select":
+		actionID := n.ActionID
+		opts := make([]ui.Option[string], 0, len(n.Options))
+		for _, opt := range n.Options {
+			lbl := opt.Label
+			if lbl == "" {
+				lbl = opt.Value
+			}
+			opts = append(opts, ui.Option[string]{Value: opt.Value, Label: lbl})
+		}
+		current := n.TextValue
+		style := nsgocore.Style{CornerRadius: 8}
+		applyBoxSizing(&style, n)
+		return appui.StyledSelect(cx, appui.SelectSpec[string]{
+			TestID:      "plugin-native-select-" + actionID,
+			Placeholder: n.Placeholder,
+			Value:       func() string { return current },
+			Options:     opts,
+			Width:       nsgocore.Points(n.Width),
+			Disabled:    func() bool { return n.Disabled },
+			Style:       style,
+			OnChange: func(v string) {
+				if u.onAct != nil && actionID != "" {
+					u.onAct(actionID, v)
+				}
+			},
+		})
+
+	case "image":
+		src := strings.TrimSpace(n.Src)
+		resizeMode := nsgocore.Contain
+		if strings.EqualFold(strings.TrimSpace(n.Fit), "cover") {
+			resizeMode = nsgocore.Cover
+		}
+		radius := n.Radius
+		if radius <= 0 {
+			radius = 8
+		}
+		style := nsgocore.Style{
+			CornerRadius: nsgocore.Points(radius),
+			Background:   colors.Inset(),
+			Overflow:     nsgocore.Hidden,
+		}
+		if n.Width <= 0 {
+			style.Width = nsgocore.Pct(100)
+		}
+		if n.Height <= 0 && n.FlexGrow <= 0 {
+			style.Height = nsgocore.Pt(220)
+		}
+		applyBoxSizing(&style, n)
+		imgNode := nsgocore.Image{
+			ResizeMode: resizeMode,
+			Style:      style,
+			SourceFunc: func() nsgocore.ImageSource {
+				if strings.HasPrefix(src, "image:") {
+					_ = u.imageVer.Get()
+					id := strings.TrimPrefix(src, "image:")
+					u.imagesMu.RLock()
+					imgSrc := u.images[id]
+					u.imagesMu.RUnlock()
+					return imgSrc
+				}
+				if src != "" {
+					return nsgocore.Src(src)
+				}
+				return nsgocore.ImageSource{}
+			},
+		}
+		if n.ActionID != "" {
+			actionID := n.ActionID
+			return nsgocore.View{
+				Role:     nsgocore.RoleButton,
+				Children: []nsgocore.Node{imgNode},
+				OnPress: func(nsgocore.PressEvent) {
+					if u.onAct != nil {
+						u.onAct(actionID, nil)
+					}
+				},
+			}
+		}
+		return imgNode
 
 	case "toggle":
 		actionID := n.ActionID
@@ -416,28 +793,54 @@ func parsePluginUINode(raw any) (pluginUINode, bool) {
 		return pluginUINode{}, false
 	}
 	n := pluginUINode{
-		Type:      strVal(m["type"]),
-		Title:     strVal(m["title"]),
-		Text:      strVal(m["text"]),
-		Subtext:   strVal(m["subtext"]),
-		ActionID:  strVal(m["actionId"]),
-		Align:     strVal(m["align"]),
-		Position:  strVal(m["position"]),
-		Width:     numVal(m["width"]),
-		MaxHeight: numVal(m["maxHeight"]),
-		Gap:       numVal(m["gap"]),
-		Padding:   numVal(m["padding"]),
-		FontSize:  numVal(m["fontSize"]),
-		Weight:    strVal(m["weight"]),
-		Tone:      strVal(m["tone"]),
-		Variant:   strVal(m["variant"]),
-		Value:     numVal(m["value"]),
-		Min:       numVal(m["min"]),
-		Max:       numVal(m["max"]),
+		Type:        strVal(m["type"]),
+		Title:       strVal(m["title"]),
+		Text:        strVal(m["text"]),
+		Subtext:     strVal(m["subtext"]),
+		ActionID:    strVal(m["actionId"]),
+		Placeholder: strVal(m["placeholder"]),
+		Src:         strVal(m["src"]),
+		Fit:         strVal(m["fit"]),
+		Align:       strVal(m["align"]),
+		Position:    strVal(m["position"]),
+		Width:       numVal(m["width"]),
+		Height:      numVal(m["height"]),
+		MinWidth:    numVal(m["minWidth"]),
+		MaxWidth:    numVal(m["maxWidth"]),
+		MaxHeight:   numVal(m["maxHeight"]),
+		FlexGrow:    numVal(m["flexGrow"]),
+		Radius:      numVal(m["radius"]),
+		Gap:         numVal(m["gap"]),
+		Padding:     numVal(m["padding"]),
+		FontSize:    numVal(m["fontSize"]),
+		Weight:      strVal(m["weight"]),
+		Tone:        strVal(m["tone"]),
+		Variant:     strVal(m["variant"]),
+		Value:       numVal(m["value"]),
+		Min:         numVal(m["min"]),
+		Max:         numVal(m["max"]),
+	}
+	if s, ok := m["value"].(string); ok {
+		n.TextValue = s
+		n.HasTextVal = true
 	}
 	n.Checked, _ = m["checked"].(bool)
 	n.Disabled, _ = m["disabled"].(bool)
 	n.Active, _ = m["active"].(bool)
+	n.Wrap, _ = m["wrap"].(bool)
+	n.Selectable, _ = m["selectable"].(bool)
+	if rawOpts, ok := m["options"].([]any); ok {
+		n.Options = make([]pluginUIOption, 0, len(rawOpts))
+		for _, item := range rawOpts {
+			if om, ok := item.(map[string]any); ok {
+				val := strVal(om["value"])
+				lbl := strVal(om["label"])
+				if val != "" || lbl != "" {
+					n.Options = append(n.Options, pluginUIOption{Value: val, Label: lbl})
+				}
+			}
+		}
+	}
 	if rawChildren, ok := m["children"].([]any); ok {
 		n.Children = make([]pluginUINode, 0, len(rawChildren))
 		for _, ch := range rawChildren {

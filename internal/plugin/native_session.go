@@ -295,6 +295,14 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 			return nil, err
 		}
 		for k, v := range extra {
+			if existing, ok := ctxObj[k].(map[string]any); ok {
+				if added, ok := v.(map[string]any); ok {
+					for subK, subV := range added {
+						existing[subK] = subV
+					}
+					continue
+				}
+			}
 			ctxObj[k] = v
 		}
 	}

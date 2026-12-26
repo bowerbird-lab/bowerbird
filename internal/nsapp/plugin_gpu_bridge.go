@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"io"
 	"math"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1866,6 +1869,8 @@ func decodeAssetToRGBA(item core.Item) (*image.RGBA, int, int, error) {
 	switch ext {
 	case "psd", "psb", "hsj", "ipv", "pntr":
 		return decodeRasterPreview(ext)(path)
+	case "svg":
+		return decodeSVGAssetToRGBA(path)
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -1881,6 +1886,85 @@ func decodeAssetToRGBA(item core.Item) (*image.RGBA, int, int, error) {
 		return nil, 0, 0, errors.New("decoded image is nil")
 	}
 	return rgba, rgba.Bounds().Dx(), rgba.Bounds().Dy(), nil
+}
+
+const maxSVGAssetBytes = 16 << 20
+
+var (
+	svgTagRe     = regexp.MustCompile(`(?is)<svg\b[^>]*>`)
+	svgViewBoxRe = regexp.MustCompile(`(?i)\bviewBox\s*=\s*["']\s*[-+0-9.eE]+[,\s]+[-+0-9.eE]+[,\s]+([+0-9.eE]+)[,\s]+([+0-9.eE]+)\s*["']`)
+	svgWidthRe   = regexp.MustCompile(`(?i)\bwidth\s*=\s*["']\s*([0-9.]+)\s*(?:px)?\s*["']`)
+	svgHeightRe  = regexp.MustCompile(`(?i)\bheight\s*=\s*["']\s*([0-9.]+)\s*(?:px)?\s*["']`)
+)
+
+func decodeSVGAssetToRGBA(path string) (*image.RGBA, int, int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxSVGAssetBytes+1))
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if len(data) > maxSVGAssetBytes {
+		return nil, 0, 0, errors.New("svg asset exceeds max size")
+	}
+	return rasterizeSVGBytes(data)
+}
+
+func rasterizeSVGBytes(data []byte) (*image.RGBA, int, int, error) {
+	svg, err := nsgocore.ParseSVG(data)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("parse svg: %w", err)
+	}
+	w, h := inferSVGRasterSize(data, 1600)
+	rgba, err := nsgocore.RasterizeSVG(svg, w, h, nsgocore.RGB(0x111111))
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("rasterize svg: %w", err)
+	}
+	return rgba, rgba.Bounds().Dx(), rgba.Bounds().Dy(), nil
+}
+
+func inferSVGRasterSize(data []byte, targetMax int) (int, int) {
+	header := data
+	if len(header) > 4096 {
+		header = header[:4096]
+	}
+	var vw, vh float64
+	if tag := svgTagRe.Find(header); len(tag) > 0 {
+		if m := svgViewBoxRe.FindSubmatch(tag); len(m) == 3 {
+			vw, _ = strconv.ParseFloat(string(m[1]), 64)
+			vh, _ = strconv.ParseFloat(string(m[2]), 64)
+		}
+		if vw <= 0 || vh <= 0 {
+			if mw := svgWidthRe.FindSubmatch(tag); len(mw) == 2 {
+				if mh := svgHeightRe.FindSubmatch(tag); len(mh) == 2 {
+					vw, _ = strconv.ParseFloat(string(mw[1]), 64)
+					vh, _ = strconv.ParseFloat(string(mh[1]), 64)
+				}
+			}
+		}
+	}
+	if vw <= 0 || vh <= 0 {
+		return 1024, 1024
+	}
+	scale := float64(targetMax) / math.Max(vw, vh)
+	w := int(math.Round(vw * scale))
+	h := int(math.Round(vh * scale))
+	if w < 64 {
+		w = 64
+	}
+	if h < 64 {
+		h = 64
+	}
+	if w > 2048 {
+		w = 2048
+	}
+	if h > 2048 {
+		h = 2048
+	}
+	return w, h
 }
 
 func stageClearColor(stage *pluginGPUStage) nsgocore.Color {
