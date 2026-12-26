@@ -5,6 +5,7 @@ import (
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	nsui "github.com/nsgo-dev/nsgo/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 func GlassCapsuleGroup(cx *nsgocore.Scope, glass func() bool, testID string, gap nsgocore.Points, glassPadding nsgocore.Edges, children ...nsgocore.Node) nsgocore.Node {
@@ -158,7 +159,7 @@ func HairlineDivider(cx *nsgocore.Scope, margin nsgocore.Edges) nsgocore.Node {
 	}
 }
 
-func EmptyState(cx *nsgocore.Scope, icon func() *nsgocore.SVG, title, subtitle, actionLabel string, onAction func(), testID string) nsgocore.Node {
+func EmptyState(cx *nsgocore.Scope, icon func() *icons.Icon, title, subtitle, actionLabel string, onAction func(), testID string) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	badgeSize := AdaptivePoints(cx, 52, 60)
 	iconSize := AdaptivePoints(cx, 24, 28)
@@ -182,7 +183,7 @@ func EmptyState(cx *nsgocore.Scope, icon func() *nsgocore.SVG, title, subtitle, 
 					BorderColor: colors.Border(),
 				}
 			},
-			Children: []nsgocore.Node{nsui.Icon(icon, iconSize, colors.Muted)},
+			Children: []nsgocore.Node{icons.Node(icon, iconSize, colors.Muted)},
 		})
 	}
 	if title != "" {

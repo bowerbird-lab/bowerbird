@@ -215,7 +215,7 @@ func formatImportProgressCount(st ImportProgressState) string {
 	return fmt.Sprintf("%d%%", pct)
 }
 
-func importProgressIcon(phase ImportProgressPhase) func() *nsgocore.SVG {
+func importProgressIcon(phase ImportProgressPhase) func() *icons.Icon {
 	switch phase {
 	case ImportPhaseResolving:
 		return icons.Sparkles
@@ -268,7 +268,7 @@ func renderImportProgressBar(cx *nsgocore.Scope, _ *Host, ws *Workspace, tr *i18
 							Gap:        10,
 						},
 						Children: []nsgocore.Node{
-							ui.IconOf(func() *nsgocore.SVG {
+							icons.Node(func() *icons.Icon {
 								return importProgressIcon(ws.importProgress.Get().Phase)()
 							}, 13, colors.Muted),
 							nsgocore.Text{

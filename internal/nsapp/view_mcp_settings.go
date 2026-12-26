@@ -24,7 +24,7 @@ type mcpAgentSpec struct {
 	Name          string
 	NameKey       string
 	DescKey       string
-	Icon          func() *nsgocore.SVG
+	Icon          func() *icons.Icon
 	SkillTargetID string
 }
 
@@ -290,7 +290,7 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 	return ui.SettingsCategory{
 		ID:    "mcp",
 		Title: tr.T("settings.nav.mcp"),
-		Icon:  icons.PuzzlePiece,
+		Icon:  settingsCatIcon(icons.PuzzlePiece),
 		Groups: []ui.SettingsGroup{
 			{
 				ID:    "mcp-quick-connect",
@@ -415,7 +415,7 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 								if a.SkillTargetID != "" && installedMap[a.SkillTargetID] {
 									rightChildren = append(rightChildren, appui.Badge("Skill", ui.BadgeAccent))
 								}
-								rightChildren = append(rightChildren, ui.Icon(icons.ChevronRight, 14, colors.Muted))
+								rightChildren = append(rightChildren, icons.Node(icons.ChevronRight, 14, colors.Muted))
 
 								rows = append(rows, nsgocore.View{
 									TestID: "settings-mcp-agent-" + a.ID,
@@ -461,7 +461,7 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 														}
 													},
 													Children: []nsgocore.Node{
-														ui.Icon(a.Icon, 14, colors.Text),
+														icons.Node(a.Icon, 14, colors.Text),
 													},
 												},
 												nsgocore.View{
@@ -963,7 +963,7 @@ func renderMCPAgentSubpageCategory(
 	return ui.SettingsCategory{
 		ID:     "mcp",
 		Title:  tr.T("settings.nav.mcp"),
-		Icon:   icons.PuzzlePiece,
+		Icon:   settingsCatIcon(icons.PuzzlePiece),
 		Groups: groups,
 	}
 }

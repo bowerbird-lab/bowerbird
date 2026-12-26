@@ -20,10 +20,8 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-var eyedropperSVG, _ = nsgocore.ParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 22l1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4z"/></svg>`))
-
-func eyedropperIcon() *nsgocore.SVG {
-	return eyedropperSVG
+func eyedropperIcon() *icons.Icon {
+	return icons.Pipette()
 }
 
 func dedupeFilterColors(primary, presets []string) []string {
@@ -382,7 +380,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 							},
 							OnPress: func(nsgocore.PressEvent) { ws.ClearFilters() },
 							Children: []nsgocore.Node{
-								nsgocore.Icon{SVG: icons.X(), Style: nsgocore.Style{Width: nsgocore.Pt(12), Height: nsgocore.Pt(12), Color: p.fg3}},
+								icons.Static(icons.X(), 12, p.fg3),
 								nsgocore.Text{Content: tr.T("mobile.reset"), Style: nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium, Color: p.fg3}},
 							},
 						})
@@ -520,7 +518,7 @@ func renderColorFilterPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 		TestID:       "filter-color",
 		Open:         open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
-		Trigger:      appui.SmallButton(variant, "filter-color-btn", label, icons.Palette, nil),
+		Trigger:      appui.SmallButtonFor(cx, variant, "filter-color-btn", label, icons.Palette, nil),
 		Width:        220,
 		Gap:          8,
 		Children:     popChildren,
@@ -557,7 +555,7 @@ func renderManageFiltersPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 		TestID:       "filter-manage",
 		Open:         open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
-		Trigger:      appui.SmallButton(ui.ButtonGhost, "filter-manage-btn", tr.T("filters.manageFilters"), icons.SlidersHorizontal, nil),
+		Trigger:      appui.SmallButtonFor(cx, ui.ButtonGhost, "filter-manage-btn", tr.T("filters.manageFilters"), icons.SlidersHorizontal, nil),
 		Width:        190,
 		Gap:          6,
 		Children:     rows,
@@ -698,7 +696,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 								},
 								Children: func() []nsgocore.Node {
 									if selectedColor == "" {
-										return []nsgocore.Node{ui.Icon(icons.Palette, 13, colors.Muted)}
+										return []nsgocore.Node{icons.Node(icons.Palette, 13, colors.Muted)}
 									}
 									return nil
 								}(),
@@ -824,7 +822,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 							Hover:       &nsgocore.Style{Background: colors.Hover()},
 						}
 					},
-					Children: []nsgocore.Node{ui.Icon(eyedropperIcon, 13, colors.Muted)},
+					Children: []nsgocore.Node{icons.Node(eyedropperIcon, 13, colors.Muted)},
 				},
 			},
 		}
@@ -1073,7 +1071,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 		)
 
 		triggerChildren := []nsgocore.Node{
-			ui.Icon(icons.SlidersHorizontal, 14, func() nsgocore.Color {
+			icons.Node(icons.SlidersHorizontal, 14, func() nsgocore.Color {
 				if count > 0 || open.Get() {
 					return colors.Text()
 				}
@@ -1202,7 +1200,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 				},
 			}
 		} else {
-			previewNode = ui.Icon(icons.Image, 13, colors.Accent)
+			previewNode = icons.Node(icons.Image, 13, colors.Accent)
 		}
 		return nsgocore.View{
 			TestID: "header-ai-ref-chip",
@@ -1247,7 +1245,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 						return nsgocore.Style{Hover: &nsgocore.Style{Background: colors.Hover()}}
 					},
 					Children: []nsgocore.Node{
-						ui.Icon(icons.X, 11, colors.Muted),
+						icons.Node(icons.X, 11, colors.Muted),
 					},
 				},
 			},
@@ -1329,7 +1327,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					}
 				},
 				Children: []nsgocore.Node{
-					ui.Icon(icons.Sparkles, 13, func() nsgocore.Color {
+					icons.Node(icons.Sparkles, 13, func() nsgocore.Color {
 						if active {
 							return colors.Accent()
 						}
@@ -1374,7 +1372,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 				}
 				return nsgocore.View{
 					Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
-					Children: []nsgocore.Node{ui.Icon(iconFn, 15, colFn)},
+					Children: []nsgocore.Node{icons.Node(iconFn, 15, colFn)},
 				}
 			}),
 			aiRefChip,
@@ -1558,7 +1556,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					nsgocore.View{
 						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6, FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
 						Children: []nsgocore.Node{
-							ui.Icon(icons.Sparkles, 13, colors.Accent),
+							icons.Node(icons.Sparkles, 13, colors.Accent),
 							nsgocore.Text{
 								Content:   msg,
 								MaxLines:  1,

@@ -595,7 +595,7 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoc
 		}
 	})
 
-	navBtn := func(testID string, icon func() *nsgocore.SVG, label string, delta int) nsgocore.Node {
+	navBtn := func(testID string, icon func() *icons.Icon, label string, delta int) nsgocore.Node {
 		return nsgocore.View{
 			Style: nsgocore.Style{
 				FlexShrink:     nsgocore.NoShrink,

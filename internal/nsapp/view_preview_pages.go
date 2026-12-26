@@ -51,7 +51,7 @@ func renderVariantSortControls(
 					Style: nsgocore.Style{Width: nsgocore.Pt(14), AlignItems: nsgocore.AlignCenter},
 					Children: func() []nsgocore.Node {
 						if active {
-							return []nsgocore.Node{ui.Icon(icons.Check, 12, colors.Text)}
+							return []nsgocore.Node{icons.Node(icons.Check, 12, colors.Text)}
 						}
 						return nil
 					}(),
@@ -85,7 +85,7 @@ func renderVariantSortControls(
 				Hover:      &nsgocore.Style{Background: colors.Hover()},
 			}
 		},
-		Children: []nsgocore.Node{ui.Icon(icons.SlidersHorizontal, 13, colors.Muted)},
+		Children: []nsgocore.Node{icons.Node(icons.SlidersHorizontal, 13, colors.Muted)},
 	}
 
 	sortPopover := base.Popover{

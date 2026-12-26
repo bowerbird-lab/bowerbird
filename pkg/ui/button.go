@@ -5,13 +5,29 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/nsgo-dev/nsgo/base"
+	"github.com/owocc/bowerbird/shared/icons"
 )
+
+func buttonIconColor(cx *nsgocore.Scope, variant nsui.ButtonVariant) func() nsgocore.Color {
+	colors := nsui.ColorsOf(cx)
+	switch variant {
+	case nsui.ButtonPrimary:
+		return colors.OnAccent
+	case nsui.ButtonTinted:
+		return colors.Accent
+	case nsui.ButtonDanger:
+		return colors.Danger
+	default:
+		return colors.Text
+	}
+}
 
 type ButtonSpec struct {
 	TestID     string
+	Label      string
 	Text       string
 	TextFunc   func() string
-	Icon       func() *nsgocore.SVG
+	Icon       func() *icons.Icon
 	Variant    nsui.ButtonVariant
 	Size       nsui.Size
 	FullWidth  bool
@@ -25,7 +41,7 @@ type ButtonSpec struct {
 	ReducedMotion func() bool
 }
 
-func Button(spec ButtonSpec) nsui.Button {
+func ButtonFor(cx *nsgocore.Scope, spec ButtonSpec) nsui.Button {
 	st := spec.Style
 	if spec.FullWidth {
 		st.Width = nsgocore.Pct(100)
@@ -33,7 +49,7 @@ func Button(spec ButtonSpec) nsui.Button {
 	if spec.AlignStart {
 		st.JustifyContent = nsgocore.JustifyStart
 	}
-	if IsMobile() {
+	if IsMobile() || (cx != nil && IsMobileScope(cx)) {
 		floor := MobileButtonMinHeight
 		if spec.Size == nsui.SizeSmall {
 			floor = MobileSmallButtonHeight
@@ -50,17 +66,31 @@ func Button(spec ButtonSpec) nsui.Button {
 			}
 		}
 	}
+	var iconFn func() *nsgocore.SVG
+	if spec.Icon != nil && cx != nil {
+		fg := buttonIconColor(cx, spec.Variant)
+		iconFn = func() *nsgocore.SVG { return icons.SVG(spec.Icon, fg()) }
+	} else if spec.Icon != nil {
+		iconFn = func() *nsgocore.SVG { return icons.SVG(spec.Icon, 0) }
+	}
 	return nsui.Button{
 		TestID:   spec.TestID,
+		Label:    spec.Label,
 		Text:     spec.Text,
 		TextFunc: spec.TextFunc,
-		Icon:     spec.Icon,
+		Icon:     iconFn,
 		Variant:  spec.Variant,
 		Size:     spec.Size,
 		Disabled: spec.Disabled,
 		Style:    st,
 		OnPress:  spec.OnPress,
 	}
+}
+
+func Button(spec ButtonSpec) nsgocore.Node {
+	return nsgocore.Func(func(cx *nsgocore.Scope) nsgocore.Node {
+		return ButtonFor(cx, spec)
+	})
 }
 
 func ButtonNode(spec ButtonSpec) nsgocore.Node {
@@ -96,7 +126,7 @@ func nativeButtonNode(cx *nsgocore.Scope, spec ButtonSpec) nsgocore.Node {
 		fontSize = 12
 		padX = 9
 	}
-	if IsMobileScope(cx) {
+	if IsMobile() || (cx != nil && IsMobileScope(cx)) {
 		height = MinPoints(height, MobileButtonMinHeight)
 	}
 	st := nsgocore.Style{
@@ -121,7 +151,7 @@ func nativeButtonNode(cx *nsgocore.Scope, spec ButtonSpec) nsgocore.Node {
 
 	var children []nsgocore.Node
 	if spec.Icon != nil {
-		children = append(children, nsui.Icon(spec.Icon, 14, func() nsgocore.Color { return textColor }))
+		children = append(children, icons.Node(spec.Icon, 14, func() nsgocore.Color { return textColor }))
 	}
 	text := spec.Text
 	textFunc := spec.TextFunc
@@ -161,7 +191,7 @@ func nativeButtonNode(cx *nsgocore.Scope, spec ButtonSpec) nsgocore.Node {
 	}
 }
 
-func PrimaryButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+func PrimaryButton(testID, text string, icon func() *icons.Icon, onPress func()) nsgocore.Node {
 	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
@@ -171,7 +201,7 @@ func PrimaryButton(testID, text string, icon func() *nsgocore.SVG, onPress func(
 	})
 }
 
-func OutlineButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+func OutlineButton(testID, text string, icon func() *icons.Icon, onPress func()) nsgocore.Node {
 	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
@@ -181,7 +211,7 @@ func OutlineButton(testID, text string, icon func() *nsgocore.SVG, onPress func(
 	})
 }
 
-func GhostButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+func GhostButton(testID, text string, icon func() *icons.Icon, onPress func()) nsgocore.Node {
 	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
@@ -191,7 +221,7 @@ func GhostButton(testID, text string, icon func() *nsgocore.SVG, onPress func())
 	})
 }
 
-func DangerButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+func DangerButton(testID, text string, icon func() *icons.Icon, onPress func()) nsgocore.Node {
 	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
@@ -201,7 +231,7 @@ func DangerButton(testID, text string, icon func() *nsgocore.SVG, onPress func()
 	})
 }
 
-func SecondaryButton(testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+func SecondaryButton(testID, text string, icon func() *icons.Icon, onPress func()) nsgocore.Node {
 	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
@@ -211,7 +241,18 @@ func SecondaryButton(testID, text string, icon func() *nsgocore.SVG, onPress fun
 	})
 }
 
-func SmallButton(variant nsui.ButtonVariant, testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+func SmallButtonFor(cx *nsgocore.Scope, variant nsui.ButtonVariant, testID, text string, icon func() *icons.Icon, onPress func()) nsui.Button {
+	return ButtonFor(cx, ButtonSpec{
+		TestID:  testID,
+		Text:    text,
+		Icon:    icon,
+		Variant: variant,
+		Size:    nsui.SizeSmall,
+		OnPress: onPress,
+	})
+}
+
+func SmallButton(variant nsui.ButtonVariant, testID, text string, icon func() *icons.Icon, onPress func()) nsgocore.Node {
 	return Button(ButtonSpec{
 		TestID:  testID,
 		Text:    text,
@@ -222,7 +263,7 @@ func SmallButton(variant nsui.ButtonVariant, testID, text string, icon func() *n
 	})
 }
 
-func FullWidthButton(variant nsui.ButtonVariant, testID, text string, icon func() *nsgocore.SVG, onPress func()) nsui.Button {
+func FullWidthButton(variant nsui.ButtonVariant, testID, text string, icon func() *icons.Icon, onPress func()) nsgocore.Node {
 	return Button(ButtonSpec{
 		TestID:    testID,
 		Text:      text,

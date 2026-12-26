@@ -56,7 +56,7 @@ func styledAlert(cx *nsgocore.Scope, spec AlertSpec) nsgocore.Node {
 	}
 
 	content := []nsgocore.Node{
-		nsui.Icon(icon, 16, func() nsgocore.Color { return tint }),
+		icons.Node(icon, 16, func() nsgocore.Color { return tint }),
 		nsgocore.View{
 			Style: nsgocore.Style{FlexGrow: 1, Gap: 2},
 			Children: []nsgocore.Node{
@@ -116,7 +116,7 @@ func nativeAlert(cx *nsgocore.Scope, spec AlertSpec) nsgocore.Node {
 		descFunc = func() string { return desc }
 	}
 	children := []nsgocore.Node{
-		nsui.Icon(icon, 16, func() nsgocore.Color { return tint }),
+		icons.Node(icon, 16, func() nsgocore.Color { return tint }),
 		nsgocore.View{
 			Style: nsgocore.Style{FlexGrow: 1, Gap: 2},
 			Children: []nsgocore.Node{
@@ -150,7 +150,7 @@ func nativeAlert(cx *nsgocore.Scope, spec AlertSpec) nsgocore.Node {
 	}
 }
 
-func alertTint(cx *nsgocore.Scope, variant AlertVariant) (nsgocore.Color, func() *nsgocore.SVG) {
+func alertTint(cx *nsgocore.Scope, variant AlertVariant) (nsgocore.Color, func() *icons.Icon) {
 	colors := nsui.ColorsOf(cx)
 	switch variant {
 	case AlertSuccess:

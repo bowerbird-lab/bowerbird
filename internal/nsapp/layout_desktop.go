@@ -64,6 +64,7 @@ func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, 
 					Icon:     icons.ChevronLeft,
 					Label:    tr.T("common.back"),
 					Variant:  ui.IconButtonGhost,
+					IconSize: 16,
 					Disabled: func() bool { return !ws.CanGoBack() },
 					OnPress:  func() { ws.GoHistory(-1) },
 				}),
@@ -72,6 +73,7 @@ func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, 
 					Icon:     icons.ChevronRight,
 					Label:    tr.T("common.forward"),
 					Variant:  ui.IconButtonGhost,
+					IconSize: 16,
 					Disabled: func() bool { return !ws.CanGoForward() },
 					OnPress:  func() { ws.GoHistory(1) },
 				}),
@@ -96,7 +98,7 @@ func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, 
 	colors := ui.ColorsOf(cx)
 	open := nsgocore.NewSignal(cx, false)
 
-	layoutIcon := func(mode string) func() *nsgocore.SVG {
+	layoutIcon := func(mode string) func() *icons.Icon {
 		switch mode {
 		case "grid":
 			return icons.LayoutGrid
@@ -143,12 +145,12 @@ func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, 
 						nsgocore.Show{
 							When: isActive,
 							Then: func(*nsgocore.Scope) nsgocore.Node {
-								return ui.Icon(icons.Check, 13, colors.Text)
+								return icons.Node(icons.Check, 13, colors.Text)
 							},
 						},
 					},
 				},
-				ui.Icon(layoutIcon(mode), 14, func() nsgocore.Color {
+				icons.Node(layoutIcon(mode), 14, func() nsgocore.Color {
 					if isActive() {
 						return colors.Text()
 					}
@@ -198,7 +200,7 @@ func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, 
 					nsgocore.Show{
 						When: showNamesActive,
 						Then: func(*nsgocore.Scope) nsgocore.Node {
-							return ui.Icon(icons.Check, 13, colors.Text)
+							return icons.Node(icons.Check, 13, colors.Text)
 						},
 					},
 				},
@@ -222,7 +224,7 @@ func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, 
 				JustifyContent: nsgocore.JustifyCenter,
 			},
 			Children: []nsgocore.Node{
-				ui.Icon(layoutIcon(mode), 16, colors.Text),
+				icons.Node(layoutIcon(mode), 16, colors.Text),
 			},
 		}
 	})
@@ -331,9 +333,9 @@ func (desktopLayout) RenderPreviewHeaderActions(
 
 	if previewSupportsZoom(host, cur, kind) {
 		actions = append(actions,
-			appui.GhostIconButton("preview-zoom-out", icons.ZoomOut, tr.T("workspace.zoomOut"), 0, ws.PreviewZoomOut),
+			appui.IconButton(appui.IconButtonSpec{TestID: "preview-zoom-out", Icon: icons.ZoomOut, Label: tr.T("workspace.zoomOut"), IconSize: 16, OnPress: ws.PreviewZoomOut}),
 			renderPreviewZoomDropdown(cx, host, ws, tr),
-			appui.GhostIconButton("preview-zoom-in", icons.ZoomIn, tr.T("workspace.zoomIn"), 0, ws.PreviewZoomIn),
+			appui.IconButton(appui.IconButtonSpec{TestID: "preview-zoom-in", Icon: icons.ZoomIn, Label: tr.T("workspace.zoomIn"), IconSize: 16, OnPress: ws.PreviewZoomIn}),
 		)
 	}
 
@@ -395,7 +397,7 @@ func renderPreviewZoomDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 						nsgocore.Show{
 							When: func() bool { return active != nil && active() },
 							Then: func(*nsgocore.Scope) nsgocore.Node {
-								return ui.Icon(icons.Check, 12, colors.Text)
+								return icons.Node(icons.Check, 12, colors.Text)
 							},
 						},
 					},
@@ -611,7 +613,7 @@ func buildSettingsSidebarFooter(cx *nsgocore.Scope, host *Host) nsgocore.Node {
 			},
 		}
 	} else {
-		iconNode = ui.Icon(icons.Sparkles, 14, colors.Accent)
+		iconNode = icons.Node(icons.Sparkles, 14, colors.Accent)
 	}
 	return nsgocore.View{
 		Style: nsgocore.Style{

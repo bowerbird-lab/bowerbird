@@ -3,11 +3,12 @@ package ui
 import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	nsui "github.com/nsgo-dev/nsgo/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 type EmptySpec struct {
 	TestID      string
-	Icon        func() *nsgocore.SVG
+	Icon        func() *icons.Icon
 	Title       string
 	Description string
 	ActionLabel string
@@ -41,7 +42,7 @@ func styledEmpty(cx *nsgocore.Scope, spec EmptySpec) nsgocore.Node {
 				JustifyContent: nsgocore.JustifyCenter,
 			},
 			Children: []nsgocore.Node{
-				nsui.Icon(spec.Icon, AdaptivePoints(cx, 20, 24), colors.Muted),
+				icons.Node(spec.Icon, AdaptivePoints(cx, 20, 24), colors.Muted),
 			},
 		})
 	}
@@ -83,7 +84,7 @@ func nativeEmpty(cx *nsgocore.Scope, spec EmptySpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	children := make([]nsgocore.Node, 0, 4)
 	if spec.Icon != nil {
-		children = append(children, nsui.Icon(spec.Icon, 20, colors.Muted))
+		children = append(children, icons.Node(spec.Icon, 20, colors.Muted))
 	}
 	children = append(children, nsui.Text(spec.Title, 13, nsui.Regular, colors.Text))
 	if spec.Description != "" {

@@ -101,7 +101,7 @@ func styledAccordion(cx *nsgocore.Scope, spec AccordionSpec) nsgocore.Node {
 						}
 					},
 					Children: []nsgocore.Node{
-						nsui.Icon(icons.ChevronRight, 14, colors.Muted),
+						icons.Node(icons.ChevronRight, 14, colors.Muted),
 					},
 				},
 			},

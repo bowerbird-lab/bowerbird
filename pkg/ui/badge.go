@@ -56,7 +56,7 @@ func Badge(text string, variant nsui.BadgeVariant) nsui.Badge {
 	}
 }
 
-func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active func() bool, onPress func(), onRemove func(), testID string) nsgocore.Node {
+func Chip(cx *nsgocore.Scope, icon func() *icons.Icon, label string, active func() bool, onPress func(), onRemove func(), testID string) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	isActive := func() bool { return active != nil && active() }
 
@@ -84,7 +84,7 @@ func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active fu
 	if icon != nil {
 		children = append(children, nsgocore.View{
 			Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
-			Children: []nsgocore.Node{nsui.Icon(icon, iconSize, fg)},
+			Children: []nsgocore.Node{icons.Node(icon, iconSize, fg)},
 		})
 	}
 	children = append(children, nsgocore.Text{
@@ -113,7 +113,7 @@ func Chip(cx *nsgocore.Scope, icon func() *nsgocore.SVG, label string, active fu
 				JustifyContent: nsgocore.JustifyCenter,
 				FlexShrink:     nsgocore.NoShrink,
 			},
-			Children: []nsgocore.Node{nsui.Icon(icons.X, removeIconSize, fg)},
+			Children: []nsgocore.Node{icons.Node(icons.X, removeIconSize, fg)},
 		})
 	}
 

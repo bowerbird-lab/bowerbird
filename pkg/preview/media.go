@@ -494,7 +494,7 @@ func renderAudioPreview(cx *nsgocore.Scope, labels Labels, item Item) nsgocore.N
 			nsgocore.View{
 				Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 10},
 				Children: []nsgocore.Node{
-					ui.Icon(icons.Music, 24, colors.Accent),
+					icons.Node(icons.Music, 24, colors.Accent),
 					nsgocore.View{
 						Style: nsgocore.Style{Gap: 2},
 						Children: []nsgocore.Node{

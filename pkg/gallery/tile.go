@@ -453,7 +453,7 @@ func renderVirtualSlot(
 						ext := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(it.Extension), "."))
 						badgeChildren := make([]nsgocore.Node, 0, 2)
 						if k == "video" || k == "audio" {
-							badgeChildren = append(badgeChildren, ui.Icon(thumb.MediaKindIcon(k), 10, func() nsgocore.Color { return nsgocore.RGB(0xFFFFFF) }))
+							badgeChildren = append(badgeChildren, icons.Node(thumb.MediaKindIcon(k), 10, func() nsgocore.Color { return nsgocore.RGB(0xFFFFFF) }))
 						}
 						if ext != "" {
 							badgeChildren = append(badgeChildren, nsgocore.Text{
@@ -513,7 +513,7 @@ func renderVirtualSlot(
 								nsgocore.Show{
 									When: selMemo.Get,
 									Then: func(*nsgocore.Scope) nsgocore.Node {
-										return ui.Icon(icons.Check, 13, func() nsgocore.Color { return nsgocore.RGB(0xFFFFFF) })
+										return icons.Node(icons.Check, 13, func() nsgocore.Color { return nsgocore.RGB(0xFFFFFF) })
 									},
 								},
 							},
@@ -536,7 +536,7 @@ func renderVirtualSlot(
 							},
 							StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Text().Faded(0.65)} },
 							Children: []nsgocore.Node{
-								ui.Icon(icons.Star, 10, colors.Warn),
+								icons.Node(icons.Star, 10, colors.Warn),
 								nsgocore.Text{
 									ContentFunc: func() string { return fmt.Sprintf("%d", itemMemo.Get().Rating) },
 									Style:       nsgocore.Style{FontSize: 10, FontWeight: ui.Semibold},
@@ -673,7 +673,7 @@ func renderVirtualSlot(
 									CornerRadius: 4,
 								},
 								StyleFunc: ui.Filled(colors.Inset),
-								Children:  []nsgocore.Node{ui.Icon(icons.Layers, 10, colors.Muted)},
+								Children:  []nsgocore.Node{icons.Node(icons.Layers, 10, colors.Muted)},
 							}
 						}
 						return nil
@@ -686,7 +686,7 @@ func renderVirtualSlot(
 					return nsgocore.View{
 						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 2},
 						Children: []nsgocore.Node{
-							ui.Icon(icons.Star, 11, colors.Warn),
+							icons.Node(icons.Star, 11, colors.Warn),
 							nsgocore.Text{
 								ContentFunc: func() string { return fmt.Sprintf("%d", itemMemo.Get().Rating) },
 								Style:       nsgocore.Style{FontSize: 11, FontWeight: ui.Semibold},
@@ -1349,7 +1349,7 @@ func renderPooledListRow(
 									CornerRadius: 4,
 								},
 								StyleFunc: ui.Filled(colors.Inset),
-								Children:  []nsgocore.Node{ui.Icon(icons.Layers, 10, colors.Muted)},
+								Children:  []nsgocore.Node{icons.Node(icons.Layers, 10, colors.Muted)},
 							}
 						}
 						return nil
@@ -1362,7 +1362,7 @@ func renderPooledListRow(
 					return nsgocore.View{
 						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 2},
 						Children: []nsgocore.Node{
-							ui.Icon(icons.Star, 11, colors.Warn),
+							icons.Node(icons.Star, 11, colors.Warn),
 							nsgocore.Text{
 								ContentFunc: func() string { return displayMemo.Get().ratingText },
 								Style:       nsgocore.Style{FontSize: 11, FontWeight: ui.Semibold},

@@ -21,19 +21,14 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-var (
-	pinIconSVG, _    = nsgocore.ParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>`))
-	pinOffIconSVG, _ = nsgocore.ParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"/><line x1="12" y1="17" x2="12" y2="22"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h12"/><path d="M15 9.34V6h1a2 2 0 0 0 0-4H7.89"/></svg>`))
-)
-
-func pinIcon() *nsgocore.SVG    { return pinIconSVG }
-func pinOffIcon() *nsgocore.SVG { return pinOffIconSVG }
+func pinIcon() *icons.Icon    { return icons.Pin() }
+func pinOffIcon() *icons.Icon { return icons.PinOff() }
 
 type railActionDef struct {
 	id     string
 	testID string
 	label  string
-	icon   func() *nsgocore.SVG
+	icon   func() *icons.Icon
 	active func() bool
 	run    func()
 }
@@ -143,7 +138,7 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 						}
 					},
 					Children: []nsgocore.Node{
-						ui.Icon(def.icon, 16, func() nsgocore.Color {
+						icons.Node(def.icon, 16, func() nsgocore.Color {
 							if def.active != nil && def.active() {
 								return colors.Text()
 							}
@@ -224,7 +219,7 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 					TestID:   "rail-more-btn",
 					Label:    tr.T("sidebar.more"),
 					Style:    nsgocore.Style{Width: nsgocore.Pt(32), Height: nsgocore.Pt(32), AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifyCenter},
-					Children: []nsgocore.Node{ui.Icon(icons.Ellipsis, 16, colors.Muted)},
+					Children: []nsgocore.Node{icons.Node(icons.Ellipsis, 16, colors.Muted)},
 				},
 				Children: []nsgocore.Node{
 					nsgocore.View{
@@ -346,9 +341,9 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 											JustifyContent: nsgocore.JustifyCenter,
 											Cursor:         nsgocore.CursorGrab,
 										},
-										Children: []nsgocore.Node{ui.Icon(icons.GripVertical, 12, colors.Muted)},
+										Children: []nsgocore.Node{icons.Node(icons.GripVertical, 12, colors.Muted)},
 									},
-									ui.Icon(def.icon, 15, func() nsgocore.Color {
+									icons.Node(def.icon, 15, func() nsgocore.Color {
 										if def.active != nil && def.active() {
 											return colors.Text()
 										}
@@ -392,7 +387,7 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 												ws.SavePrefs(func(pf *Prefs) { pf.RailPinned = next })
 											}
 										},
-										Children: []nsgocore.Node{ui.Icon(pinSVG, 13, pinColor)},
+										Children: []nsgocore.Node{icons.Node(pinSVG, 13, pinColor)},
 									},
 								},
 							}
@@ -447,7 +442,13 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 							pinnedList,
 							morePopover,
 							nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}},
-							appui.GhostIconButton("sidebar-settings-btn", icons.Settings, tr.T("appMenu.settings"), 32, func() { _ = ws.svc.OpenSettingsWindow() }),
+							railBtn(railActionDef{
+								id:     "settings",
+								testID: "sidebar-settings-btn",
+								label:  tr.T("appMenu.settings"),
+								icon:   icons.Settings,
+								run:    func() { _ = ws.svc.OpenSettingsWindow() },
+							}),
 						},
 					},
 				},
@@ -522,8 +523,8 @@ func renderMobileLibraryTrigger(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bund
 							},
 						},
 						nsgocore.Icon{
-							SVG:   icons.ChevronsUpDown(),
-							Style: nsgocore.Style{Width: nsgocore.Pt(14), Height: nsgocore.Pt(14), Color: p.fg3, FlexShrink: nsgocore.NoShrink},
+							SVG:   icons.ChevronsUpDown().SVG(p.fg3),
+							Style: nsgocore.Style{Width: nsgocore.Pt(14), Height: nsgocore.Pt(14), FlexShrink: nsgocore.NoShrink},
 						},
 					},
 				}
@@ -614,8 +615,8 @@ func renderMobilePeerStatusPill(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 					},
 				},
 				nsgocore.Icon{
-					SVG:   icons.ChevronRight(),
-					Style: nsgocore.Style{Width: nsgocore.Pt(14), Height: nsgocore.Pt(14), Color: p.fg3, FlexShrink: nsgocore.NoShrink},
+					SVG:   icons.ChevronRight().SVG(p.fg3),
+					Style: nsgocore.Style{Width: nsgocore.Pt(14), Height: nsgocore.Pt(14), FlexShrink: nsgocore.NoShrink},
 				},
 			},
 		}
@@ -729,7 +730,7 @@ func renderSidebarFooter(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 	return []nsgocore.Node{
 		langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 			p := resolveMobilePalette(colors)
-			circleBtn := func(testID, label string, iconFn func() *nsgocore.SVG, onPress func()) nsgocore.Node {
+			circleBtn := func(testID, label string, iconFn func() *icons.Icon, onPress func()) nsgocore.Node {
 				return nsgocore.View{
 					TestID: testID,
 					Label:  label,
@@ -752,7 +753,7 @@ func renderSidebarFooter(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 						}
 					},
 					Children: []nsgocore.Node{
-						nsgocore.Icon{SVG: iconFn(), Style: nsgocore.Style{Width: nsgocore.Pt(18), Height: nsgocore.Pt(18), Color: p.fg2}},
+						icons.Static(iconFn(), 18, p.fg2),
 					},
 				}
 			}
@@ -792,7 +793,7 @@ func renderSidebarFooter(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 							}
 						},
 						Children: []nsgocore.Node{
-							nsgocore.Icon{SVG: icons.Search(), Style: nsgocore.Style{Width: nsgocore.Pt(15), Height: nsgocore.Pt(15), Color: p.fg3}},
+							icons.Static(icons.Search(), 15, p.fg3),
 							nsgocore.Text{
 								Content:   tr.T("common.search"),
 								Style:     nsgocore.Style{FontSize: 14},
@@ -810,7 +811,7 @@ func renderSidebarFooter(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgoco
 	}
 }
 
-func libraryIconSVG(lib *core.LibraryInfo) func() *nsgocore.SVG {
+func libraryIconSVG(lib *core.LibraryInfo) func() *icons.Icon {
 	if lib == nil {
 		return icons.Library
 	}
@@ -851,7 +852,7 @@ func renderLibraryAvatar(cx *nsgocore.Scope, lib *core.LibraryInfo, size nsgocor
 		},
 		StyleFunc: ui.Filled(colors.Inset),
 		Children: []nsgocore.Node{
-			ui.Icon(libraryIconSVG(lib), size*0.54, colors.Text),
+			icons.Node(libraryIconSVG(lib), size*0.54, colors.Text),
 		},
 	}
 }
@@ -905,12 +906,12 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ui.Semibold, FlexGrow: 1},
 					StyleFunc: ui.Colored(colors.Text),
 				},
-				ui.Icon(icons.ChevronsUpDown, 13, colors.Muted),
+				icons.Node(icons.ChevronsUpDown, 13, colors.Muted),
 			},
 		}
 	})
 
-	actionRow := func(testID, label string, icon func() *nsgocore.SVG, onPress func()) nsgocore.Node {
+	actionRow := func(testID, label string, icon func() *icons.Icon, onPress func()) nsgocore.Node {
 		return appui.MenuActionRow(cx, testID, label, icon, onPress)
 	}
 
@@ -1021,7 +1022,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 						Children: []nsgocore.Node{
 							nsgocore.View{
 								Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
-								Children: []nsgocore.Node{ui.Icon(icons.Search, 14, colors.Muted)},
+								Children: []nsgocore.Node{icons.Node(icons.Search, 14, colors.Muted)},
 							},
 							nsgocore.View{
 								Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
@@ -1094,7 +1095,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 										JustifyContent: nsgocore.JustifyCenter,
 										Cursor:         nsgocore.CursorGrab,
 									},
-									Children: []nsgocore.Node{ui.Icon(icons.GripVertical, 12, colors.Muted)},
+									Children: []nsgocore.Node{icons.Node(icons.GripVertical, 12, colors.Muted)},
 								}
 							} else {
 								gripNode = nsgocore.View{Style: nsgocore.Style{Width: nsgocore.Pt(14), Height: nsgocore.Pt(24)}}
@@ -1333,7 +1334,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 }
 
 func renderSmartNavSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
-	itemRow := func(navID, testID, label string, icon func() *nsgocore.SVG, countFn func() int, drop ...appui.DropBinding) nsgocore.Node {
+	itemRow := func(navID, testID, label string, icon func() *icons.Icon, countFn func() int, drop ...appui.DropBinding) nsgocore.Node {
 		return appui.SidebarNavButton(
 			cx,
 			testID,

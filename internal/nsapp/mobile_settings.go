@@ -101,10 +101,7 @@ func mobileSettingsNavBar(colors ui.Colors, leftTestID, leftLabel string, onLeft
 					}
 				},
 				Children: []nsgocore.Node{
-					nsgocore.Icon{
-						SVG:   icons.ChevronLeft(),
-						Style: nsgocore.Style{Width: nsgocore.Pt(18), Height: nsgocore.Pt(18), Color: p.accent},
-					},
+					icons.Static(icons.ChevronLeft(), 18, p.accent),
 					nsgocore.Text{
 						Content:  leftLabel,
 						MaxLines: 1,
@@ -187,7 +184,7 @@ func mobileSettingsNavRow(
 	colors ui.Colors,
 	testID string,
 	badgeBg nsgocore.Color,
-	iconFn func() *nsgocore.SVG,
+	iconFn func() *icons.Icon,
 	label string,
 	value nsgocore.Node,
 	onPress func(),
@@ -207,10 +204,7 @@ func mobileSettingsNavRow(
 				FlexShrink:     nsgocore.NoShrink,
 			},
 			Children: []nsgocore.Node{
-				nsgocore.Icon{
-					SVG:   iconFn(),
-					Style: nsgocore.Style{Width: nsgocore.Pt(14), Height: nsgocore.Pt(14), Color: nsgocore.RGB(0xFFFFFF)},
-				},
+				icons.Static(iconFn(), 14, nsgocore.RGB(0xFFFFFF)),
 			},
 		})
 	}
@@ -223,8 +217,8 @@ func mobileSettingsNavRow(
 		kids = append(kids, value)
 	}
 	kids = append(kids, nsgocore.Icon{
-		SVG:   icons.ChevronRight(),
-		Style: nsgocore.Style{Width: nsgocore.Pt(16), Height: nsgocore.Pt(16), Color: p.fg3, Opacity: nsgocore.Alpha(0.55), FlexShrink: nsgocore.NoShrink},
+		SVG:   icons.ChevronRight().SVG(p.fg3),
+		Style: nsgocore.Style{Width: nsgocore.Pt(16), Height: nsgocore.Pt(16), Opacity: nsgocore.Alpha(0.55), FlexShrink: nsgocore.NoShrink},
 	})
 	return nsgocore.View{
 		TestID: testID,
@@ -397,8 +391,8 @@ func renderMobileSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 			},
 			Children: []nsgocore.Node{
 				nsgocore.Icon{
-					SVG:   icons.Search(),
-					Style: nsgocore.Style{Width: nsgocore.Pt(15), Height: nsgocore.Pt(15), Color: p.fg3, FlexShrink: nsgocore.NoShrink},
+					SVG:   icons.Search().SVG(p.fg3),
+					Style: nsgocore.Style{Width: nsgocore.Pt(15), Height: nsgocore.Pt(15), FlexShrink: nsgocore.NoShrink},
 				},
 				nsgocore.View{
 					Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
@@ -429,7 +423,7 @@ func renderMobileSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 			id      string
 			testID  string
 			badge   nsgocore.Color
-			icon    func() *nsgocore.SVG
+			icon    func() *icons.Icon
 			label   string
 			valNode nsgocore.Node
 			action  func()
@@ -538,7 +532,7 @@ func renderMobileSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 						JustifyContent: nsgocore.JustifyCenter,
 					},
 					Children: []nsgocore.Node{
-						nsgocore.Icon{SVG: icons.Layers(), Style: nsgocore.Style{Width: nsgocore.Pt(11), Height: nsgocore.Pt(11), Color: p.fg2}},
+						icons.Static(icons.Layers(), 11, p.fg2),
 					},
 				},
 				nsgocore.Text{
@@ -881,7 +875,7 @@ func renderMobileSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 									FlexShrink:     nsgocore.NoShrink,
 								},
 								Children: []nsgocore.Node{
-									nsgocore.Icon{SVG: icons.Monitor(), Style: nsgocore.Style{Width: nsgocore.Pt(22), Height: nsgocore.Pt(22), Color: nsgocore.RGB(0xFFFFFF)}},
+									icons.Static(icons.Monitor(), 22, nsgocore.RGB(0xFFFFFF)),
 								},
 							},
 							nsgocore.View{
@@ -955,7 +949,7 @@ func renderMobileSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 							FlexShrink:     nsgocore.NoShrink,
 						},
 						Children: []nsgocore.Node{
-							nsgocore.Icon{SVG: icons.Monitor(), Style: nsgocore.Style{Width: nsgocore.Pt(22), Height: nsgocore.Pt(22), Color: p.fg2}},
+							icons.Static(icons.Monitor(), 22, p.fg2),
 						},
 					},
 					nsgocore.View{
@@ -1022,7 +1016,7 @@ func renderMobileSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 								FlexShrink:     nsgocore.NoShrink,
 							},
 							Children: []nsgocore.Node{
-								nsgocore.Icon{SVG: icons.Monitor(), Style: nsgocore.Style{Width: nsgocore.Pt(17), Height: nsgocore.Pt(17), Color: p.fg1}},
+								icons.Static(icons.Monitor(), 17, p.fg1),
 							},
 						},
 						nsgocore.View{
@@ -1134,7 +1128,7 @@ func renderMobileSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 							},
 							OnPress: func(nsgocore.PressEvent) { triggerPair() },
 							Children: []nsgocore.Node{
-								nsgocore.Icon{SVG: icons.ScanQrCode(), Style: nsgocore.Style{Width: nsgocore.Pt(17), Height: nsgocore.Pt(17), Color: p.btnPrimaryFg}},
+								icons.Static(icons.ScanQrCode(), 17, p.btnPrimaryFg),
 								nsgocore.Text{Content: ctaLabel, Style: nsgocore.Style{FontSize: 14.5, FontWeight: ui.Semibold, Color: p.btnPrimaryFg}},
 							},
 						},

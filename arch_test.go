@@ -76,8 +76,17 @@ func TestArchSharedModuleIsolation(t *testing.T) {
 			}
 		}
 	}
-	if len(directRequires) != 1 || directRequires[0] != "github.com/nsgo-dev/nsgo" {
-		t.Fatalf("shared/go.mod direct requires = %v, want only [github.com/nsgo-dev/nsgo]", directRequires)
+	allowed := map[string]bool{
+		"github.com/nsgo-dev/nsgo":                   true,
+		"github.com/kubai087/kubai-icons/packages/nsgo": true,
+	}
+	for _, req := range directRequires {
+		if !allowed[req] {
+			t.Fatalf("shared/go.mod direct requires = %v, unexpected %q", directRequires, req)
+		}
+	}
+	if len(directRequires) == 0 {
+		t.Fatalf("shared/go.mod direct requires is empty")
 	}
 
 	forbiddenSubstrings := []string{

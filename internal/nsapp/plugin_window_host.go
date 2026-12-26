@@ -589,7 +589,7 @@ func renderPluginWindow(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin, sess 
 	}
 }
 
-func pluginChromeIconBtn(cx *nsgocore.Scope, testID, label string, iconFn func() *nsgocore.SVG, size nsgocore.Points, disabled func() bool, onPress func()) nsgocore.Node {
+func pluginChromeIconBtn(cx *nsgocore.Scope, testID, label string, iconFn func() *icons.Icon, size nsgocore.Points, disabled func() bool, onPress func()) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	return nsgocore.View{
 		TestID:  testID,
@@ -623,7 +623,7 @@ func pluginChromeIconBtn(cx *nsgocore.Scope, testID, label string, iconFn func()
 			}
 		},
 		Children: []nsgocore.Node{
-			ui.Icon(iconFn, size, func() nsgocore.Color {
+			icons.Node(iconFn, size, func() nsgocore.Color {
 				return colors.Text()
 			}),
 		},
@@ -783,7 +783,7 @@ func renderPluginWindowMoreMenu(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle,
 		},
 		Width: 210,
 		Gap:   2,
-		Trigger: ui.Button{
+		Trigger: appui.ButtonFor(cx, appui.ButtonSpec{
 			TestID:  "plugin-window-more",
 			Label:   tr.T("pluginWindow.moreActions"),
 			Variant: ui.ButtonGhost,
@@ -794,11 +794,11 @@ func renderPluginWindowMoreMenu(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle,
 				Height:  nsgocore.Pt(26),
 				Padding: nsgocore.All(0),
 			},
-		},
+		}),
 		Children: []nsgocore.Node{
 			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 				colors := ui.ColorsOf(cx)
-				menuRow := func(testID, label string, icon func() *nsgocore.SVG, danger bool, onSelect func()) nsgocore.Node {
+				menuRow := func(testID, label string, icon func() *icons.Icon, danger bool, onSelect func()) nsgocore.Node {
 					fg := colors.Text
 					if danger {
 						fg = colors.Danger
@@ -825,7 +825,7 @@ func renderPluginWindowMoreMenu(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle,
 							return nsgocore.Style{Hover: &nsgocore.Style{Background: colors.Hover()}}
 						},
 						Children: []nsgocore.Node{
-							ui.Icon(icon, 14, fg),
+							icons.Node(icon, 14, fg),
 							nsgocore.Text{
 								Content:   label,
 								MaxLines:  1,
@@ -1000,7 +1000,7 @@ func renderPluginWindowSidebar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 		var tile nsgocore.Node
 		tileChildren := make([]nsgocore.Node, 0, 2)
 		if t.Pinned {
-			tileChildren = append(tileChildren, ui.Icon(icons.Bookmark, 13, func() nsgocore.Color {
+			tileChildren = append(tileChildren, icons.Node(icons.Bookmark, 13, func() nsgocore.Color {
 				if isActive() {
 					return colors.Accent()
 				}
@@ -1122,7 +1122,7 @@ func renderPluginWindowSidebar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 					sess.closeTab(t.ID)
 				},
 				Children: []nsgocore.Node{
-					ui.Icon(icons.X, 10.5, colors.Muted),
+					icons.Node(icons.X, 10.5, colors.Muted),
 				},
 			})
 		}

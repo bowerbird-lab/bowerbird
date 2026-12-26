@@ -128,7 +128,7 @@ func nativeSelectNode[T comparable](cx *nsgocore.Scope, spec SelectSpec[T]) nsgo
 		},
 		Children: []nsgocore.Node{
 			nsui.Textf(currentLabel, AdaptivePoints(cx, 13, 14), nsui.Regular, colors.Text),
-			nsui.Icon(icons.ChevronDown, 12, colors.Muted),
+			icons.Node(icons.ChevronDown, 12, colors.Muted),
 		},
 	}
 }
@@ -293,7 +293,7 @@ func StyledSelect[T comparable](cx *nsgocore.Scope, spec SelectSpec[T]) nsgocore
 					nsgocore.Show{
 						When: func() bool { return isSelected },
 						Then: func(*nsgocore.Scope) nsgocore.Node {
-							return nsui.Icon(icons.Check, 12, colors.Text)
+							return icons.Node(icons.Check, 12, colors.Text)
 						},
 					},
 				},
@@ -425,7 +425,7 @@ func StyledSelect[T comparable](cx *nsgocore.Scope, spec SelectSpec[T]) nsgocore
 			},
 			Children: []nsgocore.Node{
 				labelNode,
-				nsui.Icon(icons.ChevronDown, 12, colors.Muted),
+				icons.Node(icons.ChevronDown, 12, colors.Muted),
 			},
 		},
 		Children: popChildren,

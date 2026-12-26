@@ -130,7 +130,7 @@ func settingsCardRows(cx *nsgocore.Scope, rows []nsgocore.Node) nsgocore.Node {
 	return settingsCard(cx, children...)
 }
 
-func settingsIconBox(cx *nsgocore.Scope, icon func() *nsgocore.SVG, tint nsgocore.Color, boxSize, iconSize, radius nsgocore.Points) nsgocore.Node {
+func settingsIconBox(cx *nsgocore.Scope, icon func() *icons.Icon, tint nsgocore.Color, boxSize, iconSize, radius nsgocore.Points) nsgocore.Node {
 	return nsgocore.View{
 		Style: nsgocore.Style{
 			Width:          nsgocore.Pt(boxSize),
@@ -147,7 +147,7 @@ func settingsIconBox(cx *nsgocore.Scope, icon func() *nsgocore.SVG, tint nsgocor
 			}
 		},
 		Children: []nsgocore.Node{
-			ui.Icon(icon, iconSize, func() nsgocore.Color { return tint }),
+			icons.Node(icon, iconSize, func() nsgocore.Color { return tint }),
 		},
 	}
 }
@@ -248,7 +248,7 @@ func settingsDangerActionPill(cx *nsgocore.Scope, testID, text string, onPress f
 				Style:     nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium},
 				StyleFunc: ui.Colored(colors.Danger),
 			},
-			ui.Icon(icons.ChevronRight, 12, colors.Danger),
+			icons.Node(icons.ChevronRight, 12, colors.Danger),
 		},
 	}
 }
@@ -358,7 +358,7 @@ func settingsHistoryPill(
 	onFwd func(),
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	btn := func(testID, label string, icon func() *nsgocore.SVG, enabled func() bool, action func()) nsgocore.Node {
+	btn := func(testID, label string, icon func() *icons.Icon, enabled func() bool, action func()) nsgocore.Node {
 		isEnabled := func() bool { return enabled != nil && enabled() }
 		return nsgocore.View{
 			TestID:   testID,
@@ -387,7 +387,7 @@ func settingsHistoryPill(
 				return nsgocore.Style{}
 			},
 			Children: []nsgocore.Node{
-				ui.Icon(icon, 13, func() nsgocore.Color {
+				icons.Node(icon, 13, func() nsgocore.Color {
 					if isEnabled() {
 						return colors.Text()
 					}
@@ -453,7 +453,7 @@ func settingsNavSearch(cx *nsgocore.Scope, testID, placeholder string, value fun
 			}
 		},
 		Children: []nsgocore.Node{
-			ui.Icon(icons.Search, 13, colors.Muted),
+			icons.Node(icons.Search, 13, colors.Muted),
 			base.Input{
 				TestID:      testID,
 				Placeholder: placeholder,

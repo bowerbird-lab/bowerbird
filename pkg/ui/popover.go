@@ -122,7 +122,7 @@ func FolderPickerPopover(cx *nsgocore.Scope, glass func() bool, spec FolderPicke
 		TestID:       spec.TestID,
 		Open:         spec.Open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { spec.Open.Set(v) },
-		Trigger: Button(ButtonSpec{
+		Trigger: ButtonFor(cx, ButtonSpec{
 			TestID:     spec.TriggerTestID,
 			Text:       spec.TriggerText,
 			Icon:       icons.FolderPlus,

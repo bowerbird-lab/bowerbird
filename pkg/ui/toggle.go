@@ -115,7 +115,7 @@ func nativeCheckboxNode(cx *nsgocore.Scope, spec CheckboxSpec) nsgocore.Node {
 	}
 	var indicator nsgocore.Node
 	if checked() {
-		indicator = nsui.Icon(icons.Check, size-4, func() nsgocore.Color { return colors.OnAccent() })
+		indicator = icons.Node(icons.Check, size-4, func() nsgocore.Color { return colors.OnAccent() })
 	}
 	return base.Checkbox{
 		TestID:    spec.TestID,

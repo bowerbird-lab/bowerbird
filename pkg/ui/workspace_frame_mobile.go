@@ -186,7 +186,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 	if spec.OnToggleSidebar != nil {
 		toggleNode := mobileFloatingCirclePill(colors, ui.IconButton{
 			TestID:   "sidebar-toggle",
-			Icon:     icons.SidebarLeft,
+			Icon:     func() *nsgocore.SVG { return icons.SVG(icons.SidebarLeft, colors.Text()) },
 			Label:    spec.ToggleLabel,
 			Size:     40,
 			IconSize: 18,

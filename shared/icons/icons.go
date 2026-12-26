@@ -1,41 +1,172 @@
 package icons
 
 import (
-	"embed"
-	"io/fs"
-	"path"
 	"sort"
 	"strings"
 	"sync"
 
+	"github.com/kubai087/kubai-icons/packages/nsgo/line"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-//go:embed svg/outline/*.svg
-var svgFS embed.FS
-
-var FS fs.FS = svgFS
-
-type lazyIcon struct {
-	once sync.Once
+type Icon struct {
+	line *line.Icon
 	svg  *core.SVG
 }
 
-func (i *lazyIcon) get(name string) *core.SVG {
-	i.once.Do(func() {
-		data, ok := Raw(name)
-		if !ok {
-			panic("icons: missing embedded svg/outline/" + normalizeName(name) + ".svg")
-		}
-		i.svg = core.MustParseSVG(data)
-	})
-	return i.svg
+func FromLine(ic *line.Icon) *Icon {
+	if ic == nil {
+		return nil
+	}
+	return &Icon{line: ic}
+}
+
+func FromSVG(svg *core.SVG) *Icon {
+	if svg == nil {
+		return nil
+	}
+	return &Icon{svg: svg}
+}
+
+func (ic *Icon) Line() *line.Icon {
+	if ic == nil {
+		return nil
+	}
+	return ic.line
+}
+
+func (ic *Icon) IsCustomSVG() bool {
+	return ic != nil && ic.svg != nil
+}
+
+type svgCacheKey struct {
+	icon *line.Icon
+	rgb  uint32
 }
 
 var (
-	dynamicMu    sync.RWMutex
-	dynamicCache = map[string]*core.SVG{}
+	svgCacheMu sync.RWMutex
+	svgCache   = map[svgCacheKey]*core.SVG{}
 )
+
+func opaqueColor(c core.Color) (core.Color, uint32, float32) {
+	if c == 0 {
+		return core.RGB(0), 0, 1
+	}
+	r, g, b, a := c.Components()
+	ri := uint32(r*255 + 0.5)
+	gi := uint32(g*255 + 0.5)
+	bi := uint32(b*255 + 0.5)
+	rgb := (ri << 16) | (gi << 8) | bi
+	return core.RGB(rgb), rgb, float32(a)
+}
+
+func (ic *Icon) SVG(color core.Color) *core.SVG {
+	if ic == nil {
+		return nil
+	}
+	if ic.svg != nil {
+		return ic.svg
+	}
+	if ic.line == nil {
+		return nil
+	}
+	opaque, rgb, _ := opaqueColor(color)
+	key := svgCacheKey{icon: ic.line, rgb: rgb}
+	svgCacheMu.RLock()
+	cached := svgCache[key]
+	svgCacheMu.RUnlock()
+	if cached != nil {
+		return cached
+	}
+	rendered := ic.line.SVG(line.Options{
+		Color:   opaque,
+		Variant: line.Outline,
+	}, false)
+	svgCacheMu.Lock()
+	if existing := svgCache[key]; existing != nil {
+		svgCacheMu.Unlock()
+		return existing
+	}
+	svgCache[key] = rendered
+	svgCacheMu.Unlock()
+	return rendered
+}
+
+func SVG(fn func() *Icon, color core.Color) *core.SVG {
+	if fn == nil {
+		return nil
+	}
+	return fn().SVG(color)
+}
+
+func Node(fn func() *Icon, size core.Points, tint func() core.Color) core.Node {
+	if fn == nil {
+		return nil
+	}
+	colorOf := func() core.Color {
+		if tint == nil {
+			return 0
+		}
+		return tint()
+	}
+	return core.Icon{
+		SVGFunc: func() *core.SVG {
+			ic := fn()
+			if ic == nil {
+				return nil
+			}
+			return ic.SVG(colorOf())
+		},
+		Style: core.Style{
+			Width:  core.Pt(size),
+			Height: core.Pt(size),
+		},
+		StyleFunc: func() core.Style {
+			ic := fn()
+			c := colorOf()
+			if ic != nil && ic.svg != nil {
+				return core.Style{Color: c}
+			}
+			_, _, a := opaqueColor(c)
+			if a < 0.999 {
+				return core.Style{Opacity: core.Alpha(a)}
+			}
+			return core.Style{}
+		},
+	}
+}
+
+func Static(ic *Icon, size core.Points, color core.Color) core.Node {
+	if ic == nil {
+		return nil
+	}
+	st := core.Style{
+		Width:  core.Pt(size),
+		Height: core.Pt(size),
+	}
+	if ic.svg != nil {
+		st.Color = color
+	} else if _, _, a := opaqueColor(color); a < 0.999 {
+		st.Opacity = core.Alpha(a)
+	}
+	return core.Icon{
+		SVG:   ic.SVG(color),
+		Style: st,
+	}
+}
+
+type lazyIcon struct {
+	once sync.Once
+	icon *Icon
+}
+
+func (l *lazyIcon) get(fn func() *line.Icon) *Icon {
+	l.once.Do(func() {
+		l.icon = FromLine(fn())
+	})
+	return l.icon
+}
 
 func normalizeName(name string) string {
 	n := strings.TrimSpace(name)
@@ -45,58 +176,109 @@ func normalizeName(name string) string {
 	return strings.ToLower(n)
 }
 
-func Raw(name string) ([]byte, bool) {
-	norm := normalizeName(name)
-	if norm == "" || strings.Contains(norm, "/") || strings.Contains(norm, "\\") || strings.Contains(norm, "..") {
-		return nil, false
-	}
-	data, err := svgFS.ReadFile(path.Join("svg", "outline", norm+".svg"))
-	if err != nil {
-		return nil, false
-	}
-	return data, true
+var registry = map[string]func() *Icon{
+	"arrow-left":         ArrowLeft,
+	"arrow-left-right":   ArrowLeftRight,
+	"arrow-right":        ArrowRight,
+	"bookmark":           Bookmark,
+	"check":              Check,
+	"chevron-down":       ChevronDown,
+	"chevron-left":       ChevronLeft,
+	"chevron-right":      ChevronRight,
+	"chevrons-up-down":   ChevronsUpDown,
+	"clock":              Clock,
+	"columns-3":          Columns3,
+	"copy":               Copy,
+	"crown":              Crown,
+	"download":           Download,
+	"ellipsis":           Ellipsis,
+	"external-link":      ExternalLink,
+	"eye":                Eye,
+	"file":               File,
+	"file-text":          FileText,
+	"film":               Film,
+	"folder":             Folder,
+	"folder-open":        FolderOpen,
+	"folder-plus":        FolderPlus,
+	"gauge":              Gauge,
+	"grip-vertical":      GripVertical,
+	"hard-drive":         HardDrive,
+	"heart":              Heart,
+	"image":              Image,
+	"image-plus":         ImagePlus,
+	"inbox":              Inbox,
+	"info":               Info,
+	"keyboard":           Keyboard,
+	"layers":             Layers,
+	"layout-grid":        LayoutGrid,
+	"library":            Library,
+	"list":               List,
+	"list-filter":        ListFilter,
+	"log-out":            LogOut,
+	"menu":               Menu,
+	"monitor":            Monitor,
+	"music":              Music,
+	"palette":            Palette,
+	"panel-right":        PanelRight,
+	"pencil":             Pencil,
+	"pin":                Pin,
+	"pin-off":            PinOff,
+	"pipette":            Pipette,
+	"plus":               Plus,
+	"puzzle-piece":       PuzzlePiece,
+	"refresh-cw":         RefreshCw,
+	"rotate-ccw":         RotateCcw,
+	"scan-qr-code":       ScanQrCode,
+	"search":             Search,
+	"settings":           Settings,
+	"share-2":            Share2,
+	"sidebar-left":       SidebarLeft,
+	"sidebar-outline":    SidebarOutline,
+	"sidebar-right":      SidebarRight,
+	"sliders-horizontal": SlidersHorizontal,
+	"sparkles":           Sparkles,
+	"star":               Star,
+	"tag":                Tag,
+	"terminal":           Terminal,
+	"trash":              Trash,
+	"unlink":             Unlink,
+	"upload":             Upload,
+	"wifi":               Wifi,
+	"x":                  X,
+	"zoom-in":            ZoomIn,
+	"zoom-out":           ZoomOut,
 }
 
-func Load(name string) *core.SVG {
+var aliases = map[string]func() *Icon{
+	"columns":         Columns3,
+	"eyedropper":      Pipette,
+	"filter":          ListFilter,
+	"more-horizontal": Ellipsis,
+	"puzzle":          PuzzlePiece,
+	"rotate-cw":       RefreshCw,
+	"scan-qr":         ScanQrCode,
+	"sidebar":         SidebarLeft,
+	"sliders":         SlidersHorizontal,
+}
+
+func Load(name string) *Icon {
 	norm := normalizeName(name)
-	if norm == "" {
+	if norm == "" || strings.Contains(norm, "/") || strings.Contains(norm, "\\") || strings.Contains(norm, "..") {
 		return nil
 	}
-	dynamicMu.RLock()
-	cached := dynamicCache[norm]
-	dynamicMu.RUnlock()
-	if cached != nil {
-		return cached
+	if fn, ok := registry[norm]; ok {
+		return fn()
 	}
-	data, ok := Raw(norm)
-	if !ok {
-		return nil
+	if fn, ok := aliases[norm]; ok {
+		return fn()
 	}
-	parsed, err := core.ParseSVG(data)
-	if err != nil {
-		return nil
-	}
-	dynamicMu.Lock()
-	if existing := dynamicCache[norm]; existing != nil {
-		dynamicMu.Unlock()
-		return existing
-	}
-	dynamicCache[norm] = parsed
-	dynamicMu.Unlock()
-	return parsed
+	return nil
 }
 
 func Names() []string {
-	entries, err := fs.ReadDir(svgFS, "svg/outline")
-	if err != nil {
-		return nil
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".svg") {
-			continue
-		}
-		names = append(names, strings.TrimSuffix(entry.Name(), ".svg"))
+	names := make([]string, 0, len(registry))
+	for name := range registry {
+		names = append(names, name)
 	}
 	sort.Strings(names)
 	return names
@@ -104,7 +286,7 @@ func Names() []string {
 
 type NamedIcon struct {
 	Name string
-	Icon func() *core.SVG
+	Icon func() *Icon
 }
 
 var LibraryChoices = []NamedIcon{
@@ -119,7 +301,7 @@ var LibraryChoices = []NamedIcon{
 	{Name: "book", Icon: Bookmark},
 }
 
-func LibraryIcon(name string) func() *core.SVG {
+func LibraryIcon(name string) func() *Icon {
 	switch name {
 	case "folder":
 		return Folder
@@ -187,6 +369,9 @@ var (
 	cachePalette           lazyIcon
 	cachePanelRight        lazyIcon
 	cachePencil            lazyIcon
+	cachePin               lazyIcon
+	cachePinOff            lazyIcon
+	cachePipette           lazyIcon
 	cachePlus              lazyIcon
 	cachePuzzlePiece       lazyIcon
 	cacheRefreshCw         lazyIcon
@@ -212,70 +397,73 @@ var (
 	cacheZoomOut           lazyIcon
 )
 
-func ArrowLeft() *core.SVG         { return cacheArrowLeft.get("arrow-left") }
-func ArrowLeftRight() *core.SVG    { return cacheArrowLeftRight.get("arrow-left-right") }
-func ArrowRight() *core.SVG        { return cacheArrowRight.get("arrow-right") }
-func Bookmark() *core.SVG          { return cacheBookmark.get("bookmark") }
-func Check() *core.SVG             { return cacheCheck.get("check") }
-func ChevronDown() *core.SVG       { return cacheChevronDown.get("chevron-down") }
-func ChevronLeft() *core.SVG       { return cacheChevronLeft.get("chevron-left") }
-func ChevronRight() *core.SVG      { return cacheChevronRight.get("chevron-right") }
-func ChevronsUpDown() *core.SVG    { return cacheChevronsUpDown.get("chevrons-up-down") }
-func Clock() *core.SVG             { return cacheClock.get("clock") }
-func Columns3() *core.SVG          { return cacheColumns3.get("columns-3") }
-func Copy() *core.SVG              { return cacheCopy.get("copy") }
-func Crown() *core.SVG             { return cacheCrown.get("crown") }
-func Download() *core.SVG          { return cacheDownload.get("download") }
-func Ellipsis() *core.SVG          { return cacheEllipsis.get("ellipsis") }
-func ExternalLink() *core.SVG      { return cacheExternalLink.get("external-link") }
-func Eye() *core.SVG               { return cacheEye.get("eye") }
-func File() *core.SVG              { return cacheFile.get("file") }
-func FileText() *core.SVG          { return cacheFileText.get("file-text") }
-func Film() *core.SVG              { return cacheFilm.get("film") }
-func Folder() *core.SVG            { return cacheFolder.get("folder") }
-func FolderOpen() *core.SVG        { return cacheFolderOpen.get("folder-open") }
-func FolderPlus() *core.SVG        { return cacheFolderPlus.get("folder-plus") }
-func Gauge() *core.SVG             { return cacheGauge.get("gauge") }
-func GripVertical() *core.SVG      { return cacheGripVertical.get("grip-vertical") }
-func HardDrive() *core.SVG         { return cacheHardDrive.get("hard-drive") }
-func Heart() *core.SVG             { return cacheHeart.get("heart") }
-func Image() *core.SVG             { return cacheImage.get("image") }
-func ImagePlus() *core.SVG         { return cacheImagePlus.get("image-plus") }
-func Inbox() *core.SVG             { return cacheInbox.get("inbox") }
-func Info() *core.SVG              { return cacheInfo.get("info") }
-func Keyboard() *core.SVG          { return cacheKeyboard.get("keyboard") }
-func Layers() *core.SVG            { return cacheLayers.get("layers") }
-func LayoutGrid() *core.SVG        { return cacheLayoutGrid.get("layout-grid") }
-func Library() *core.SVG           { return cacheLibrary.get("library") }
-func List() *core.SVG              { return cacheList.get("list") }
-func ListFilter() *core.SVG        { return cacheListFilter.get("list-filter") }
-func LogOut() *core.SVG            { return cacheLogOut.get("log-out") }
-func Menu() *core.SVG              { return cacheMenu.get("menu") }
-func Monitor() *core.SVG           { return cacheMonitor.get("monitor") }
-func Music() *core.SVG             { return cacheMusic.get("music") }
-func Palette() *core.SVG           { return cachePalette.get("palette") }
-func PanelRight() *core.SVG        { return cachePanelRight.get("panel-right") }
-func Pencil() *core.SVG            { return cachePencil.get("pencil") }
-func Plus() *core.SVG              { return cachePlus.get("plus") }
-func PuzzlePiece() *core.SVG       { return cachePuzzlePiece.get("puzzle-piece") }
-func RefreshCw() *core.SVG         { return cacheRefreshCw.get("refresh-cw") }
-func RotateCcw() *core.SVG         { return cacheRotateCcw.get("rotate-ccw") }
-func ScanQrCode() *core.SVG        { return cacheScanQrCode.get("scan-qr-code") }
-func Search() *core.SVG            { return cacheSearch.get("search") }
-func Settings() *core.SVG          { return cacheSettings.get("settings") }
-func Share2() *core.SVG            { return cacheShare2.get("share-2") }
-func SidebarLeft() *core.SVG       { return cacheSidebarLeft.get("sidebar-left") }
-func SidebarOutline() *core.SVG    { return cacheSidebarOutline.get("sidebar-outline") }
-func SidebarRight() *core.SVG      { return cacheSidebarRight.get("sidebar-right") }
-func SlidersHorizontal() *core.SVG { return cacheSlidersHorizontal.get("sliders-horizontal") }
-func Sparkles() *core.SVG          { return cacheSparkles.get("sparkles") }
-func Star() *core.SVG              { return cacheStar.get("star") }
-func Tag() *core.SVG               { return cacheTag.get("tag") }
-func Terminal() *core.SVG          { return cacheTerminal.get("terminal") }
-func Trash() *core.SVG             { return cacheTrash.get("trash") }
-func Unlink() *core.SVG            { return cacheUnlink.get("unlink") }
-func Upload() *core.SVG            { return cacheUpload.get("upload") }
-func Wifi() *core.SVG              { return cacheWifi.get("wifi") }
-func X() *core.SVG                 { return cacheX.get("x") }
-func ZoomIn() *core.SVG            { return cacheZoomIn.get("zoom-in") }
-func ZoomOut() *core.SVG           { return cacheZoomOut.get("zoom-out") }
+func ArrowLeft() *Icon         { return cacheArrowLeft.get(line.ArrowLeft) }
+func ArrowLeftRight() *Icon    { return cacheArrowLeftRight.get(line.ArrowLeftRight) }
+func ArrowRight() *Icon        { return cacheArrowRight.get(line.ArrowRight) }
+func Bookmark() *Icon          { return cacheBookmark.get(line.Bookmark) }
+func Check() *Icon             { return cacheCheck.get(line.Check) }
+func ChevronDown() *Icon       { return cacheChevronDown.get(line.ChevronDown) }
+func ChevronLeft() *Icon       { return cacheChevronLeft.get(line.ChevronLeft) }
+func ChevronRight() *Icon      { return cacheChevronRight.get(line.ChevronRight) }
+func ChevronsUpDown() *Icon    { return cacheChevronsUpDown.get(line.ChevronsUpDown) }
+func Clock() *Icon             { return cacheClock.get(line.Clock) }
+func Columns3() *Icon          { return cacheColumns3.get(line.Columns) }
+func Copy() *Icon              { return cacheCopy.get(line.Copy) }
+func Crown() *Icon             { return cacheCrown.get(line.Crown) }
+func Download() *Icon          { return cacheDownload.get(line.Download) }
+func Ellipsis() *Icon          { return cacheEllipsis.get(line.MoreHorizontal) }
+func ExternalLink() *Icon      { return cacheExternalLink.get(line.ExternalLink) }
+func Eye() *Icon               { return cacheEye.get(line.Eye) }
+func File() *Icon              { return cacheFile.get(line.File) }
+func FileText() *Icon          { return cacheFileText.get(line.FileText) }
+func Film() *Icon              { return cacheFilm.get(line.Film) }
+func Folder() *Icon            { return cacheFolder.get(line.Folder) }
+func FolderOpen() *Icon        { return cacheFolderOpen.get(line.FolderOpen) }
+func FolderPlus() *Icon        { return cacheFolderPlus.get(line.FolderPlus) }
+func Gauge() *Icon             { return cacheGauge.get(line.Gauge) }
+func GripVertical() *Icon      { return cacheGripVertical.get(line.GripVertical) }
+func HardDrive() *Icon         { return cacheHardDrive.get(line.HardDrive) }
+func Heart() *Icon             { return cacheHeart.get(line.Heart) }
+func Image() *Icon             { return cacheImage.get(line.Image) }
+func ImagePlus() *Icon         { return cacheImagePlus.get(line.ImagePlus) }
+func Inbox() *Icon             { return cacheInbox.get(line.Inbox) }
+func Info() *Icon              { return cacheInfo.get(line.Info) }
+func Keyboard() *Icon          { return cacheKeyboard.get(line.Keyboard) }
+func Layers() *Icon            { return cacheLayers.get(line.Layers) }
+func LayoutGrid() *Icon        { return cacheLayoutGrid.get(line.LayoutGrid) }
+func Library() *Icon           { return cacheLibrary.get(line.Library) }
+func List() *Icon              { return cacheList.get(line.List) }
+func ListFilter() *Icon        { return cacheListFilter.get(line.Filter) }
+func LogOut() *Icon            { return cacheLogOut.get(line.LogOut) }
+func Menu() *Icon              { return cacheMenu.get(line.Menu) }
+func Monitor() *Icon           { return cacheMonitor.get(line.Monitor) }
+func Music() *Icon             { return cacheMusic.get(line.Music) }
+func Palette() *Icon           { return cachePalette.get(line.Palette) }
+func PanelRight() *Icon        { return cachePanelRight.get(line.PanelRight) }
+func Pencil() *Icon            { return cachePencil.get(line.Pencil) }
+func Pin() *Icon               { return cachePin.get(line.Pin) }
+func PinOff() *Icon            { return cachePinOff.get(line.PinOff) }
+func Pipette() *Icon           { return cachePipette.get(line.Pipette) }
+func Plus() *Icon              { return cachePlus.get(line.Plus) }
+func PuzzlePiece() *Icon       { return cachePuzzlePiece.get(line.Puzzle) }
+func RefreshCw() *Icon         { return cacheRefreshCw.get(line.RotateCw) }
+func RotateCcw() *Icon         { return cacheRotateCcw.get(line.RotateCcw) }
+func ScanQrCode() *Icon        { return cacheScanQrCode.get(line.ScanQR) }
+func Search() *Icon            { return cacheSearch.get(line.Search) }
+func Settings() *Icon          { return cacheSettings.get(line.Settings) }
+func Share2() *Icon            { return cacheShare2.get(line.Share2) }
+func SidebarLeft() *Icon       { return cacheSidebarLeft.get(line.Sidebar) }
+func SidebarOutline() *Icon    { return cacheSidebarOutline.get(line.Sidebar) }
+func SidebarRight() *Icon      { return cacheSidebarRight.get(line.PanelRight) }
+func SlidersHorizontal() *Icon { return cacheSlidersHorizontal.get(line.Sliders) }
+func Sparkles() *Icon          { return cacheSparkles.get(line.Sparkles) }
+func Star() *Icon              { return cacheStar.get(line.Star) }
+func Tag() *Icon               { return cacheTag.get(line.Tag) }
+func Terminal() *Icon          { return cacheTerminal.get(line.Terminal) }
+func Trash() *Icon             { return cacheTrash.get(line.Trash) }
+func Unlink() *Icon            { return cacheUnlink.get(line.Unlink) }
+func Upload() *Icon            { return cacheUpload.get(line.Upload) }
+func Wifi() *Icon              { return cacheWifi.get(line.Wifi) }
+func X() *Icon                 { return cacheX.get(line.X) }
+func ZoomIn() *Icon            { return cacheZoomIn.get(line.ZoomIn) }
+func ZoomOut() *Icon           { return cacheZoomOut.get(line.ZoomOut) }

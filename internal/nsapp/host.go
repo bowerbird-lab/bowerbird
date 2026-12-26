@@ -315,10 +315,11 @@ func (h *Host) ResolveFileIcon(ext, mediaKind string) thumb.FileIconStyle {
 	if cfg.Icon != "" {
 		if strings.HasSuffix(strings.ToLower(cfg.Icon), ".svg") || strings.Contains(cfg.Icon, "/") {
 			if svg := h.loadPluginSVG(pluginDir, cfg.Icon); svg != nil {
-				style.Icon = func() *nsgocore.SVG { return svg }
+				ic := icons.FromSVG(svg)
+				style.Icon = func() *icons.Icon { return ic }
 			}
-		} else if svg := icons.Load(cfg.Icon); svg != nil {
-			style.Icon = func() *nsgocore.SVG { return svg }
+		} else if ic := icons.Load(cfg.Icon); ic != nil {
+			style.Icon = func() *icons.Icon { return ic }
 		}
 	}
 	return style

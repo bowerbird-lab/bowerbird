@@ -185,15 +185,8 @@ func WelcomeView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.No
 	}
 }
 
-func welcomeIcon(svg *nsgocore.SVG, size nsgocore.Points, color nsgocore.Color) nsgocore.Node {
-	return nsgocore.Icon{
-		SVG: svg,
-		Style: nsgocore.Style{
-			Width:  nsgocore.Pt(size),
-			Height: nsgocore.Pt(size),
-			Color:  color,
-		},
-	}
+func welcomeIcon(ic *icons.Icon, size nsgocore.Points, color nsgocore.Color) nsgocore.Node {
+	return icons.Static(ic, size, color)
 }
 
 func welcomeLiveDot(p welcomePalette) nsgocore.Node {
@@ -209,7 +202,7 @@ func welcomeLiveDot(p welcomePalette) nsgocore.Node {
 	}
 }
 
-func welcomeCircleBtn(testID string, svg *nsgocore.SVG, label string, p welcomePalette, onPress func()) nsgocore.Node {
+func welcomeCircleBtn(testID string, svg *icons.Icon, label string, p welcomePalette, onPress func()) nsgocore.Node {
 	return nsgocore.View{
 		TestID: testID,
 		Label:  label,
@@ -286,7 +279,7 @@ func welcomeMiniTag(text string, bg, fg nsgocore.Color, rotate float32, height n
 	}
 }
 
-func welcomePrimaryArrowCTA(testID, text string, svg *nsgocore.SVG, height, badgeSize nsgocore.Points, p welcomePalette, disabled func() bool, onPress func()) nsgocore.Node {
+func welcomePrimaryArrowCTA(testID, text string, svg *icons.Icon, height, badgeSize nsgocore.Points, p welcomePalette, disabled func() bool, onPress func()) nsgocore.Node {
 	return nsgocore.View{
 		TestID: testID,
 		Label:  text,
@@ -1555,7 +1548,7 @@ func renderWelcomeDetail(_ *nsgocore.Scope, p welcomePalette, ctrl *welcomeContr
 		}
 	}
 
-	statCol := func(iconBg nsgocore.Color, svg *nsgocore.SVG, label, val string, withDivider bool) nsgocore.Node {
+	statCol := func(iconBg nsgocore.Color, svg *icons.Icon, label, val string, withDivider bool) nsgocore.Node {
 		st := nsgocore.Style{
 			FlexGrow:   1,
 			AlignItems: nsgocore.AlignCenter,

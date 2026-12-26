@@ -5,14 +5,16 @@ import (
 	nsui "github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/nsgo-dev/nsgo/base"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 type IconButtonSpec struct {
 	TestID   string
-	Icon     func() *nsgocore.SVG
+	Icon     func() *icons.Icon
 	Label    string
 	Variant  nsui.IconButtonVariant
 	Size     nsgocore.Points
+	IconSize nsgocore.Points
 	Disabled func() bool
 	Selected func() bool
 	OnPress  func()
@@ -22,21 +24,39 @@ type IconButtonSpec struct {
 	ReducedMotion func() bool
 }
 
-func IconButton(spec IconButtonSpec) nsui.IconButton {
+func IconButtonFor(cx *nsgocore.Scope, spec IconButtonSpec) nsui.IconButton {
 	size := spec.Size
-	if IsMobile() {
+	if IsMobile() || (cx != nil && IsMobileScope(cx)) {
 		size = MinPoints(size, MobileIconButtonMinSize)
+	}
+	var iconFn func() *nsgocore.SVG
+	if spec.Icon != nil && cx != nil {
+		colors := nsui.ColorsOf(cx)
+		fg := colors.Text
+		if spec.Variant == nsui.IconButtonPrimary {
+			fg = colors.OnAccent
+		}
+		iconFn = func() *nsgocore.SVG { return icons.SVG(spec.Icon, fg()) }
+	} else if spec.Icon != nil {
+		iconFn = func() *nsgocore.SVG { return icons.SVG(spec.Icon, 0) }
 	}
 	return nsui.IconButton{
 		TestID:   spec.TestID,
-		Icon:     spec.Icon,
+		Icon:     iconFn,
 		Label:    spec.Label,
 		Variant:  spec.Variant,
 		Size:     size,
+		IconSize: spec.IconSize,
 		Disabled: spec.Disabled,
 		Selected: spec.Selected,
 		OnPress:  spec.OnPress,
 	}
+}
+
+func IconButton(spec IconButtonSpec) nsgocore.Node {
+	return nsgocore.Func(func(cx *nsgocore.Scope) nsgocore.Node {
+		return IconButtonFor(cx, spec)
+	})
 }
 
 func IconButtonNode(spec IconButtonSpec) nsgocore.Node {
@@ -60,9 +80,12 @@ func nativeIconButtonNode(cx *nsgocore.Scope, spec IconButtonSpec) nsgocore.Node
 			size = 28
 		}
 	}
-	iconSize := size * 0.6
-	if spec.Variant != nsui.IconButtonGhost {
-		iconSize = size * 0.45
+	iconSize := spec.IconSize
+	if iconSize <= 0 {
+		iconSize = size * 0.6
+		if spec.Variant != nsui.IconButtonGhost {
+			iconSize = size * 0.45
+		}
 	}
 	background := nsgocore.Transparent
 	border := nsgocore.Transparent
@@ -101,7 +124,7 @@ func nativeIconButtonNode(cx *nsgocore.Scope, spec IconButtonSpec) nsgocore.Node
 			}
 		},
 		Children: []nsgocore.Node{
-			nsui.Icon(spec.Icon, iconSize, func() nsgocore.Color {
+			icons.Node(spec.Icon, iconSize, func() nsgocore.Color {
 				if spec.Selected != nil && spec.Selected() {
 					return colors.Text()
 				}
@@ -111,7 +134,7 @@ func nativeIconButtonNode(cx *nsgocore.Scope, spec IconButtonSpec) nsgocore.Node
 	}
 }
 
-func GhostIconButton(testID string, icon func() *nsgocore.SVG, label string, size nsgocore.Points, onPress func()) nsui.IconButton {
+func GhostIconButton(testID string, icon func() *icons.Icon, label string, size nsgocore.Points, onPress func()) nsgocore.Node {
 	return IconButton(IconButtonSpec{
 		TestID:  testID,
 		Icon:    icon,
@@ -122,7 +145,7 @@ func GhostIconButton(testID string, icon func() *nsgocore.SVG, label string, siz
 	})
 }
 
-func FilledIconButton(testID string, icon func() *nsgocore.SVG, label string, onPress func()) nsui.IconButton {
+func FilledIconButton(testID string, icon func() *icons.Icon, label string, onPress func()) nsgocore.Node {
 	return IconButton(IconButtonSpec{
 		TestID:  testID,
 		Icon:    icon,

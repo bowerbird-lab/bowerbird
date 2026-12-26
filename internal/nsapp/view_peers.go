@@ -492,7 +492,7 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 	return ui.SettingsCategory{
 		ID:    "mobile",
 		Title: tr.T("settings.nav.mobile"),
-		Icon:  icons.ScanQrCode,
+		Icon:  settingsCatIcon(icons.ScanQrCode),
 		Groups: []ui.SettingsGroup{
 			{
 				ID:    "mobile-server",

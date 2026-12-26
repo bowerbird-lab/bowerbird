@@ -267,10 +267,7 @@ func (mobileLayout) RenderGalleryHeaderActions(cx *nsgocore.Scope, _ *Host, ws *
 										case gallery.ModeJustified:
 											ic = icons.Columns3()
 										}
-										return nsgocore.Icon{
-											SVG:   ic,
-											Style: nsgocore.Style{Width: nsgocore.Pt(17), Height: nsgocore.Pt(17), Color: p.fg1},
-										}
+										return icons.Static(ic, 17, p.fg1)
 									}),
 								},
 							}
@@ -299,19 +296,13 @@ func (mobileLayout) RenderGalleryHeaderActions(cx *nsgocore.Scope, _ *Host, ws *
 										},
 										OnPress: func(nsgocore.PressEvent) { ws.ToggleMobileFilters() },
 										Children: []nsgocore.Node{
-											nsgocore.Icon{
-												SVG:   icons.ListFilter(),
-												Style: nsgocore.Style{Width: nsgocore.Pt(17), Height: nsgocore.Pt(17), Color: p.fg1},
-											},
+											icons.Static(icons.ListFilter(), 17, p.fg1),
 										},
 									}
 								}
 								white := nsgocore.RGB(0xFFFFFF)
 								pillKids := []nsgocore.Node{
-									nsgocore.Icon{
-										SVG:   icons.ListFilter(),
-										Style: nsgocore.Style{Width: nsgocore.Pt(14), Height: nsgocore.Pt(14), Color: white},
-									},
+									icons.Static(icons.ListFilter(), 14, white),
 									nsgocore.Text{
 										Content: tr.T("mobile.filterBtn"),
 										Style:   nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, Color: white},
@@ -373,7 +364,7 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 			return nsgocore.Show{
 				When: ws.IsMobileSelectMode,
 				Then: func(*nsgocore.Scope) nsgocore.Node {
-					batchBtn := func(testID, label string, iconFn func() *nsgocore.SVG, danger bool, onPress func()) nsgocore.Node {
+					batchBtn := func(testID, label string, iconFn func() *icons.Icon, danger bool, onPress func()) nsgocore.Node {
 						fg := p.fg2
 						if danger {
 							fg = p.danger
@@ -398,10 +389,7 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 								}
 							},
 							Children: []nsgocore.Node{
-								nsgocore.Icon{
-									SVG:   iconFn(),
-									Style: nsgocore.Style{Width: nsgocore.Pt(18), Height: nsgocore.Pt(18), Color: fg},
-								},
+								icons.Static(iconFn(), 18, fg),
 								nsgocore.Text{
 									Content: label,
 									Style:   nsgocore.Style{FontSize: 10.5, FontWeight: ui.Medium, Color: fg},
@@ -496,8 +484,8 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 								},
 								Children: []nsgocore.Node{
 									nsgocore.Icon{
-										SVG:   icons.Search(),
-										Style: nsgocore.Style{Width: nsgocore.Pt(17), Height: nsgocore.Pt(17), Color: p.accent, FlexShrink: nsgocore.NoShrink},
+										SVG:   icons.Search().SVG(p.accent),
+										Style: nsgocore.Style{Width: nsgocore.Pt(17), Height: nsgocore.Pt(17), FlexShrink: nsgocore.NoShrink},
 									},
 									nsgocore.View{
 										Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
@@ -534,17 +522,14 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 											ws.SetMobileSearchExpanded(false)
 										},
 										Children: []nsgocore.Node{
-											nsgocore.Icon{
-												SVG:   icons.X(),
-												Style: nsgocore.Style{Width: nsgocore.Pt(15), Height: nsgocore.Pt(15), Color: p.fg2},
-											},
+											icons.Static(icons.X(), 15, p.fg2),
 										},
 									},
 								},
 							}
 						},
 						Else: func(*nsgocore.Scope) nsgocore.Node {
-							dockTab := func(testID, label string, iconFn func() *nsgocore.SVG, active func() bool, onPress func()) nsgocore.Node {
+							dockTab := func(testID, label string, iconFn func() *icons.Icon, active func() bool, onPress func()) nsgocore.Node {
 								return nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
 									isActive := active != nil && active()
 									fg := p.fg3
@@ -558,12 +543,12 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 										padH = 14
 										width = nsgocore.Length{}
 										kids = append(kids,
-											nsgocore.Icon{SVG: iconFn(), Style: nsgocore.Style{Width: nsgocore.Pt(17), Height: nsgocore.Pt(17), Color: fg}},
+											icons.Static(iconFn(), 17, fg),
 											nsgocore.Text{Content: label, Style: nsgocore.Style{FontSize: 12.5, FontWeight: ui.Medium, Color: fg}},
 										)
 									} else {
 										kids = append(kids,
-											nsgocore.Icon{SVG: iconFn(), Style: nsgocore.Style{Width: nsgocore.Pt(17), Height: nsgocore.Pt(17), Color: fg}},
+											icons.Static(iconFn(), 17, fg),
 										)
 									}
 									return nsgocore.View{
@@ -661,10 +646,7 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 											ws.PickAndImportFiles()
 										},
 										Children: []nsgocore.Node{
-											nsgocore.Icon{
-												SVG:   icons.Plus(),
-												Style: nsgocore.Style{Width: nsgocore.Pt(20), Height: nsgocore.Pt(20), Color: p.btnPrimaryFg},
-											},
+											icons.Static(icons.Plus(), 20, p.btnPrimaryFg),
 										},
 									},
 								},

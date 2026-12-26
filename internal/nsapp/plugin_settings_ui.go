@@ -461,10 +461,11 @@ func performPluginUninstall(
 }
 
 func renderPluginIcon(cx *nsgocore.Scope, host *Host, pluginID string, runtimePl *plugin.Plugin, boxSize, iconSize, radius nsgocore.Points) nsgocore.Node {
-	var svgFn func() *nsgocore.SVG
+	var svgFn func() *icons.Icon
 	if host != nil && runtimePl != nil && runtimePl.Manifest.Icon != "" && runtimePl.Dir != "" {
 		if loaded := host.loadPluginSVG(runtimePl.Dir, runtimePl.Manifest.Icon); loaded != nil {
-			svgFn = func() *nsgocore.SVG { return loaded }
+			ic := icons.FromSVG(loaded)
+			svgFn = func() *icons.Icon { return ic }
 		}
 	}
 	if svgFn == nil {
@@ -496,7 +497,7 @@ func renderPluginIcon(cx *nsgocore.Scope, host *Host, pluginID string, runtimePl
 			return nsgocore.Style{Background: pal.lightBg}
 		},
 		Children: []nsgocore.Node{
-			ui.Icon(svgFn, iconSize, func() nsgocore.Color {
+			icons.Node(svgFn, iconSize, func() nsgocore.Color {
 				if cx != nil && cx.Dark() {
 					return pal.darkFg
 				}
@@ -680,7 +681,7 @@ func renderPluginsSectionWithState(
 				}
 			},
 			Children: []nsgocore.Node{
-				ui.Icon(icons.Search, 13, colors.Muted),
+				icons.Node(icons.Search, 13, colors.Muted),
 				base.Input{
 					TestID:      "plugins-search",
 					Placeholder: tr.T("settings.plugins.searchPlaceholder"),
@@ -732,7 +733,7 @@ func renderPluginsSectionWithState(
 				}
 			},
 			Children: []nsgocore.Node{
-				ui.Icon(icons.RefreshCw, 14, colors.Text),
+				icons.Node(icons.RefreshCw, 14, colors.Text),
 			},
 		}
 
@@ -762,7 +763,7 @@ func renderPluginsSectionWithState(
 				}
 			},
 			Children: []nsgocore.Node{
-				ui.Icon(icons.Plus, 13, colors.Text),
+				icons.Node(icons.Plus, 13, colors.Text),
 				ui.Text(tr.T("settings.plugins.customBtn"), 12.5, ui.Medium, colors.Text),
 			},
 		}
@@ -897,7 +898,7 @@ func renderPluginsSectionWithState(
 								Cursor:     nsgocore.CursorPointer,
 							},
 							Children: []nsgocore.Node{
-								ui.Icon(icons.FolderOpen, 13, colors.Muted),
+								icons.Node(icons.FolderOpen, 13, colors.Muted),
 								ui.Text(tr.T("settings.plugins.openFolder"), 11.5, ui.Medium, colors.Muted),
 							},
 						},
@@ -1082,7 +1083,7 @@ func renderPluginsDiscoverEmpty(cx *nsgocore.Scope, tr *i18n.Bundle, uiState *pl
 					}
 				},
 				Children: []nsgocore.Node{
-					ui.Icon(icons.Plus, 13, colors.Text),
+					icons.Node(icons.Plus, 13, colors.Text),
 					ui.Text(tr.T("settings.plugins.customBtn"), 12.5, ui.Medium, colors.Text),
 				},
 			},
@@ -1167,7 +1168,7 @@ func renderPluginMinimalRow(
 		},
 	}
 	if runtimePl != nil && len(runtimePl.Manifest.UI.Windows) > 0 {
-		nameLine = append(nameLine, ui.Icon(icons.Monitor, 12, colors.Muted))
+		nameLine = append(nameLine, icons.Node(icons.Monitor, 12, colors.Muted))
 	}
 
 	descText := strings.TrimSpace(p.Description)
@@ -1195,7 +1196,7 @@ func renderPluginMinimalRow(
 		})
 	}
 
-	menuRow := func(testID, label string, icon func() *nsgocore.SVG, danger bool, onSelect func()) nsgocore.Node {
+	menuRow := func(testID, label string, icon func() *icons.Icon, danger bool, onSelect func()) nsgocore.Node {
 		fg := colors.Text
 		if danger {
 			fg = colors.Danger
@@ -1225,7 +1226,7 @@ func renderPluginMinimalRow(
 				}
 			},
 			Children: []nsgocore.Node{
-				ui.Icon(icon, 14, fg),
+				icons.Node(icon, 14, fg),
 				nsgocore.Text{
 					Content:   label,
 					MaxLines:  1,
@@ -1325,7 +1326,7 @@ func renderPluginMinimalRow(
 				JustifyContent: nsgocore.JustifyCenter,
 			},
 			Children: []nsgocore.Node{
-				ui.Icon(icons.Ellipsis, 16, colors.Muted),
+				icons.Node(icons.Ellipsis, 16, colors.Muted),
 			},
 		},
 		Children: menuItems,
@@ -1979,7 +1980,7 @@ func renderCustomPluginDialog(
 										}
 									},
 									Children: []nsgocore.Node{
-										ui.Icon(icons.FolderOpen, 13, colors.Text),
+										icons.Node(icons.FolderOpen, 13, colors.Text),
 										ui.Text(tr.T("settings.plugins.openFolder"), 12.5, ui.Medium, colors.Text),
 									},
 								},
@@ -2007,7 +2008,7 @@ func renderCustomPluginDialog(
 										}
 									},
 									Children: []nsgocore.Node{
-										ui.Icon(icons.RefreshCw, 13, colors.Text),
+										icons.Node(icons.RefreshCw, 13, colors.Text),
 										ui.Text(tr.T("settings.plugins.refresh"), 12.5, ui.Medium, colors.Text),
 									},
 								},

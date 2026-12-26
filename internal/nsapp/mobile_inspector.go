@@ -130,7 +130,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 					ws.RefreshAll()
 				},
 				Children: []nsgocore.Node{
-					nsgocore.Icon{SVG: icons.Heart(), Style: nsgocore.Style{Width: nsgocore.Pt(17), Height: nsgocore.Pt(17), Color: favTint}},
+					icons.Static(icons.Heart(), 17, favTint),
 				},
 			})
 		}
@@ -149,7 +149,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 			},
 			OnPress: func(nsgocore.PressEvent) { ws.ToggleInspector() },
 			Children: []nsgocore.Node{
-				nsgocore.Icon{SVG: icons.X(), Style: nsgocore.Style{Width: nsgocore.Pt(16), Height: nsgocore.Pt(16), Color: p.fg1}},
+				icons.Static(icons.X(), 16, p.fg1),
 			},
 		})
 
@@ -353,7 +353,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 					},
 					OnPress: func(nsgocore.PressEvent) { addingTag.Set(!addingTag.Get()) },
 					Children: []nsgocore.Node{
-						nsgocore.Icon{SVG: icons.Plus(), Style: nsgocore.Style{Width: nsgocore.Pt(11), Height: nsgocore.Pt(11), Color: p.accent}},
+						icons.Static(icons.Plus(), 11, p.accent),
 						nsgocore.Text{Content: tr.T("mobile.previewAdd"), Style: nsgocore.Style{FontSize: 12.5, Color: p.accent}},
 					},
 				})
@@ -622,7 +622,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 					},
 					OnPress: func(nsgocore.PressEvent) { ws.CopyItemIDs([]string{curItem.ID}, tr) },
 					Children: []nsgocore.Node{
-						nsgocore.Icon{SVG: icons.Share2(), Style: nsgocore.Style{Width: nsgocore.Pt(15), Height: nsgocore.Pt(15), Color: p.btnSecondaryFg}},
+						icons.Static(icons.Share2(), 15, p.btnSecondaryFg),
 						nsgocore.Text{Content: tr.T("mobile.previewShare"), Style: nsgocore.Style{FontSize: 14, FontWeight: ui.Medium, Color: p.btnSecondaryFg}},
 					},
 				},
@@ -643,7 +643,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 					},
 					OnPress: func(nsgocore.PressEvent) { primaryAction() },
 					Children: []nsgocore.Node{
-						nsgocore.Icon{SVG: primaryIcon(), Style: nsgocore.Style{Width: nsgocore.Pt(15), Height: nsgocore.Pt(15), Color: p.btnPrimaryFg}},
+						icons.Static(primaryIcon(), 15, p.btnPrimaryFg),
 						nsgocore.Text{Content: primaryLabel, Style: nsgocore.Style{FontSize: 14, FontWeight: ui.Medium, Color: p.btnPrimaryFg}},
 					},
 				},

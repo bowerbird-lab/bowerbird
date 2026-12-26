@@ -309,7 +309,7 @@ func renderHUDOverlay(
 													},
 													StyleFunc: func() nsgocore.Style { return nsgocore.Style{Background: colors.Text().Faded(0.65)} },
 													Children: []nsgocore.Node{
-														ui.Icon(icons.Star, 10, colors.Warn),
+														icons.Node(icons.Star, 10, colors.Warn),
 														nsgocore.Text{
 															ContentFunc: func() string { return fmt.Sprintf("%d", itemFn().rating) },
 															Style:       nsgocore.Style{FontSize: 10, FontWeight: ui.Semibold},
@@ -603,7 +603,7 @@ func renderHUDOverlay(
 				st.syncHUD(spec)
 				st.markDirty()
 			}
-			menuRow := func(testID string, icon func() *nsgocore.SVG, labelKey string, onPress func()) nsgocore.Node {
+			menuRow := func(testID string, icon func() *icons.Icon, labelKey string, onPress func()) nsgocore.Node {
 				return nsgocore.View{
 					TestID: testID,
 					Role:   nsgocore.RoleButton,
@@ -623,7 +623,7 @@ func renderHUDOverlay(
 					},
 					OnPress: func(nsgocore.PressEvent) { onPress() },
 					Children: []nsgocore.Node{
-						ui.Icon(icon, 13, colors.Muted),
+						icons.Node(icon, 13, colors.Muted),
 						nsgocore.Text{
 							ContentFunc: func() string {
 								return freeformHUDLabel(spec, labelKey, st.hudCam.Get().selectedCount)
@@ -635,7 +635,7 @@ func renderHUDOverlay(
 					},
 				}
 			}
-			btn := func(testID string, icon func() *nsgocore.SVG, onPress func()) nsgocore.Node {
+			btn := func(testID string, icon func() *icons.Icon, onPress func()) nsgocore.Node {
 				return nsgocore.View{
 					TestID: testID,
 					Role:   nsgocore.RoleButton,
@@ -654,7 +654,7 @@ func renderHUDOverlay(
 					},
 					OnPress: func(nsgocore.PressEvent) { onPress() },
 					Children: []nsgocore.Node{
-						ui.Icon(icon, 13, colors.Text),
+						icons.Node(icon, 13, colors.Text),
 					},
 				}
 			}
@@ -737,7 +737,7 @@ func renderHUDOverlay(
 													}
 												},
 												Children: []nsgocore.Node{
-													ui.Icon(icons.Search, 13, colors.Muted),
+													icons.Node(icons.Search, 13, colors.Muted),
 													base.Input{
 														TestID:      "gallery-freeform-search-input",
 														Ref:         searchInputRef,
@@ -783,7 +783,7 @@ func renderHUDOverlay(
 																	focusSearchInput()
 																},
 																Children: []nsgocore.Node{
-																	ui.Icon(icons.X, 11, colors.Muted),
+																	icons.Node(icons.X, 11, colors.Muted),
 																},
 															}
 														},
@@ -832,7 +832,7 @@ func renderHUDOverlay(
 															Style:      nsgocore.Style{Width: nsgocore.Pt(28), Height: nsgocore.Pt(28)},
 														}
 													} else {
-														thumbNode = ui.Icon(icons.Image, 13, colors.Muted)
+														thumbNode = icons.Node(icons.Image, 13, colors.Muted)
 													}
 													textChildren := []nsgocore.Node{
 														nsgocore.Text{
@@ -954,7 +954,7 @@ func renderHUDOverlay(
 							}
 						},
 						Children: []nsgocore.Node{
-							ui.Icon(icons.Search, 14, colors.Text),
+							icons.Node(icons.Search, 14, colors.Text),
 						},
 					},
 					nsgocore.Show{
@@ -1082,7 +1082,7 @@ func renderHUDOverlay(
 									menuOpen.Set(!menuOpen.Get())
 								},
 								Children: []nsgocore.Node{
-									ui.Icon(icons.LayoutGrid, 13, colors.Text),
+									icons.Node(icons.LayoutGrid, 13, colors.Text),
 									nsgocore.Text{
 										ContentFunc: func() string {
 											return freeformHUDLabel(spec, "arrange", st.hudCam.Get().selectedCount)
@@ -1091,7 +1091,7 @@ func renderHUDOverlay(
 										Style:     nsgocore.Style{FontSize: 11, FontWeight: ui.Medium},
 										StyleFunc: ui.Colored(colors.Text),
 									},
-									ui.Icon(icons.ChevronDown, 11, colors.Muted),
+									icons.Node(icons.ChevronDown, 11, colors.Muted),
 								},
 							},
 							nsgocore.View{

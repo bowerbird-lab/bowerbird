@@ -3,13 +3,14 @@ package ui
 import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	nsui "github.com/nsgo-dev/nsgo/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 type SegmentedOption struct {
 	Value  string
 	TestID string
 	Label  string
-	Icon   func() *nsgocore.SVG
+	Icon   func() *icons.Icon
 }
 
 type SegmentedSpec struct {
@@ -34,13 +35,18 @@ func SegmentedControlNode(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Node 
 }
 
 func nativeSegmentedControl(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Node {
+	colors := nsui.ColorsOf(cx)
 	opts := make([]nsui.Option[string], 0, len(spec.Options))
 	for _, o := range spec.Options {
 		opt := o
+		var iconFn func() *nsgocore.SVG
+		if opt.Icon != nil {
+			iconFn = func() *nsgocore.SVG { return icons.SVG(opt.Icon, colors.Text()) }
+		}
 		opts = append(opts, nsui.Option[string]{
 			Value:  opt.Value,
 			Label:  opt.Label,
-			Icon:   opt.Icon,
+			Icon:   iconFn,
 			TestID: opt.TestID,
 		})
 	}
@@ -82,7 +88,7 @@ func segmentedControlStyled(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Nod
 		if o.Icon != nil && o.Label != "" {
 			btnStyle.Padding = nsgocore.Symmetric(0, AdaptivePoints(cx, 10, 12))
 			itemChildren = []nsgocore.Node{
-				nsui.Icon(o.Icon, iconSize, func() nsgocore.Color {
+				icons.Node(o.Icon, iconSize, func() nsgocore.Color {
 					if isActive() {
 						return colors.Text()
 					}
@@ -103,7 +109,7 @@ func segmentedControlStyled(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Nod
 		} else if o.Icon != nil {
 			btnStyle.Width = nsgocore.Pt(btnW)
 			itemChildren = []nsgocore.Node{
-				nsui.Icon(o.Icon, iconSize, func() nsgocore.Color {
+				icons.Node(o.Icon, iconSize, func() nsgocore.Color {
 					if isActive() {
 						return colors.Text()
 					}

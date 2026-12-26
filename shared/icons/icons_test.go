@@ -1,47 +1,35 @@
 package icons
 
 import (
-	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-func TestAllEmbeddedSVGsParse(t *testing.T) {
+func TestAllRegisteredIconsLoadAndRender(t *testing.T) {
 	names := Names()
 	if len(names) == 0 {
-		t.Fatal("Names() returned no embedded SVG icons")
+		t.Fatal("Names() returned no icons")
 	}
-
-	entries, err := fs.ReadDir(FS, "svg/outline")
-	if err != nil {
-		t.Fatalf("ReadDir(svg/outline): %v", err)
-	}
-	var svgCount int
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".svg") {
-			svgCount++
-		}
-	}
-	if len(names) != svgCount {
-		t.Fatalf("Names() len = %d, want %d", len(names), svgCount)
+	if !slices.IsSorted(names) {
+		t.Fatal("Names() is not sorted")
 	}
 
 	for _, name := range names {
-		raw, ok := Raw(name)
-		if !ok || len(raw) == 0 {
-			t.Fatalf("Raw(%q) failed", name)
-		}
-		if _, err := core.ParseSVG(raw); err != nil {
-			t.Fatalf("ParseSVG(%q) failed: %v", name, err)
-		}
-		loaded := Load(name)
-		if loaded == nil {
+		ic := Load(name)
+		if ic == nil {
 			t.Fatalf("Load(%q) returned nil", name)
 		}
-		if again := Load(name + ".svg"); again != loaded {
-			t.Fatalf("Load(%q) did not return cached *core.SVG", name)
+		if ic.Line() == nil {
+			t.Fatalf("Load(%q).Line() returned nil", name)
+		}
+		if again := Load(name + ".svg"); again != ic {
+			t.Fatalf("Load(%q.svg) did not return same icon instance", name)
+		}
+		if svg := ic.SVG(core.RGB(0x112233)); svg == nil {
+			t.Fatalf("%s.SVG() returned nil", name)
 		}
 	}
 }
@@ -49,7 +37,7 @@ func TestAllEmbeddedSVGsParse(t *testing.T) {
 func TestTypedAccessorsAndCaching(t *testing.T) {
 	accessors := []struct {
 		name string
-		fn   func() *core.SVG
+		fn   func() *Icon
 	}{
 		{"arrow-left", ArrowLeft},
 		{"arrow-left-right", ArrowLeftRight},
@@ -95,6 +83,9 @@ func TestTypedAccessorsAndCaching(t *testing.T) {
 		{"palette", Palette},
 		{"panel-right", PanelRight},
 		{"pencil", Pencil},
+		{"pin", Pin},
+		{"pin-off", PinOff},
+		{"pipette", Pipette},
 		{"plus", Plus},
 		{"puzzle-piece", PuzzlePiece},
 		{"refresh-cw", RefreshCw},
@@ -121,7 +112,7 @@ func TestTypedAccessorsAndCaching(t *testing.T) {
 	}
 
 	if got, want := len(accessors), len(Names()); got != want {
-		t.Fatalf("typed accessor count = %d, svg file count = %d", got, want)
+		t.Fatalf("typed accessor count = %d, registry count = %d", got, want)
 	}
 
 	for _, tc := range accessors {
@@ -130,18 +121,45 @@ func TestTypedAccessorsAndCaching(t *testing.T) {
 			t.Fatalf("%s() returned nil", tc.name)
 		}
 		if second := tc.fn(); second != first {
-			t.Fatalf("%s() did not return cached *core.SVG", tc.name)
+			t.Fatalf("%s() did not return cached *Icon", tc.name)
+		}
+		red := first.SVG(core.RGB(0xFF0000))
+		if red == nil {
+			t.Fatalf("%s().SVG(red) returned nil", tc.name)
+		}
+		if red2 := first.SVG(core.RGB(0xFF0000)); red2 != red {
+			t.Fatalf("%s().SVG(red) did not return cached *core.SVG", tc.name)
+		}
+		if Load(tc.name) != first {
+			t.Fatalf("Load(%q) != %s()", tc.name, tc.name)
 		}
 	}
 }
 
 func TestLoadRejectsInvalidAndPathTraversal(t *testing.T) {
 	for _, bad := range []string{"", "../theme/presets/default-dark.json", "does-not-exist", "foo/bar"} {
-		if _, ok := Raw(bad); ok {
-			t.Errorf("Raw(%q) unexpectedly succeeded", bad)
-		}
 		if Load(bad) != nil {
 			t.Errorf("Load(%q) unexpectedly returned non-nil", bad)
+		}
+	}
+}
+
+func TestLoadAliases(t *testing.T) {
+	cases := map[string]func() *Icon{
+		"columns":         Columns3,
+		"eyedropper":      Pipette,
+		"filter":          ListFilter,
+		"more-horizontal": Ellipsis,
+		"puzzle":          PuzzlePiece,
+		"rotate-cw":       RefreshCw,
+		"scan-qr":         ScanQrCode,
+		"sidebar":         SidebarLeft,
+		"sliders":         SlidersHorizontal,
+		"svg/outline/folder.svg": Folder,
+	}
+	for alias, want := range cases {
+		if Load(alias) != want() {
+			t.Errorf("Load(%q) != expected icon", alias)
 		}
 	}
 }
@@ -158,7 +176,7 @@ func TestLibraryIconAndChoices(t *testing.T) {
 			t.Errorf("LibraryIcon(%q) mismatch with LibraryChoices", c.Name)
 		}
 	}
-	aliases := map[string]func() *core.SVG{
+	aliasMap := map[string]func() *Icon{
 		"":         Library,
 		"unknown":  Library,
 		"photo":    Image,
@@ -168,47 +186,73 @@ func TestLibraryIconAndChoices(t *testing.T) {
 		"audio":    Music,
 		"bookmark": Bookmark,
 	}
-	for alias, want := range aliases {
+	for alias, want := range aliasMap {
 		if LibraryIcon(alias)() != want() {
 			t.Errorf("LibraryIcon(%q) != expected icon", alias)
 		}
 	}
 }
 
-func TestAllEmbeddedSVGsUseCurrentColor(t *testing.T) {
-	tint := core.RGB(0xFF0000)
+func TestAllIconsRasterizeInRequestedColor(t *testing.T) {
+	red := core.RGB(0xFF0000)
+	blue := core.RGB(0x0000FF)
 	for _, name := range Names() {
-		raw, ok := Raw(name)
-		if !ok {
-			t.Fatalf("Raw(%q) failed", name)
+		ic := Load(name)
+		if ic == nil {
+			t.Fatalf("Load(%q) returned nil", name)
 		}
-		src := string(raw)
-		if !strings.Contains(src, "currentColor") {
-			t.Errorf("%s.svg does not use currentColor", name)
-		}
-		if strings.Contains(src, `fill="#`) || strings.Contains(src, `stroke="#`) {
-			t.Errorf("%s.svg contains hardcoded hex color", name)
-		}
-		img, err := core.RasterizeSVG(Load(name), 24, 24, tint)
+		imgRed, err := core.RasterizeSVG(ic.SVG(red), 24, 24, 0)
 		if err != nil {
-			t.Fatalf("RasterizeSVG(%q): %v", name, err)
+			t.Fatalf("RasterizeSVG(%q, red): %v", name, err)
 		}
-		tinted := false
-		for i := 0; i < len(img.Pix); i += 4 {
-			r, g, b, a := img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3]
+		hasRed := false
+		for i := 0; i < len(imgRed.Pix); i += 4 {
+			r, g, b, a := imgRed.Pix[i], imgRed.Pix[i+1], imgRed.Pix[i+2], imgRed.Pix[i+3]
 			if a == 0 {
 				continue
 			}
 			if r > 0 {
-				tinted = true
+				hasRed = true
 			}
 			if g > 0 || b > 0 || (a > 16 && r == 0) {
-				t.Errorf("%s.svg rendered untinted pixel rgba(%d,%d,%d,%d)", name, r, g, b, a)
+				t.Errorf("%s rendered unexpected red pixel rgba(%d,%d,%d,%d)", name, r, g, b, a)
 				break
 			}
 		}
-		if !tinted {
-			t.Errorf("%s.svg rendered no tinted pixels", name)
+		if !hasRed {
+			t.Errorf("%s rendered no red pixels", name)
 		}
+		imgBlue, err := core.RasterizeSVG(ic.SVG(blue), 24, 24, 0)
+		if err != nil {
+			t.Fatalf("RasterizeSVG(%q, blue): %v", name, err)
+		}
+		hasBlue := false
+		for i := 0; i < len(imgBlue.Pix); i += 4 {
+			r, g, b, a := imgBlue.Pix[i], imgBlue.Pix[i+1], imgBlue.Pix[i+2], imgBlue.Pix[i+3]
+			if a == 0 {
+				continue
+			}
+			if b > 0 {
+				hasBlue = true
+			}
+			if r > 0 || g > 0 || (a > 16 && b == 0) {
+				t.Errorf("%s rendered unexpected blue pixel rgba(%d,%d,%d,%d)", name, r, g, b, a)
+				break
+			}
+		}
+		if !hasBlue {
+			t.Errorf("%s rendered no blue pixels", name)
+		}
+	}
+}
+
+func TestCustomSVGIconsPreserveCurrentColor(t *testing.T) {
+	svg := core.MustParseSVG([]byte(strings.TrimSpace(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>`)))
+	ic := FromSVG(svg)
+	if !ic.IsCustomSVG() {
+		t.Fatal("expected IsCustomSVG() == true")
+	}
+	if ic.SVG(core.RGB(0xFF0000)) != svg {
+		t.Fatal("expected FromSVG to return original SVG")
 	}
 }

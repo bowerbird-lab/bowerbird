@@ -12,7 +12,7 @@ import (
 type MenuActionRowSpec struct {
 	TestID   string
 	Label    string
-	Icon     func() *nsgocore.SVG
+	Icon     func() *icons.Icon
 	OnPress  func()
 	Disabled func() bool
 	Style    nsgocore.Style
@@ -65,7 +65,7 @@ func menuActionRowStyled(cx *nsgocore.Scope, spec MenuActionRowSpec) nsgocore.No
 			}
 		},
 		Children: []nsgocore.Node{
-			nsui.Icon(spec.Icon, iconSize, colors.Muted),
+			icons.Node(spec.Icon, iconSize, colors.Muted),
 			nsgocore.Text{
 				Content:   spec.Label,
 				MaxLines:  1,
@@ -106,13 +106,13 @@ func nativeMenuActionRow(cx *nsgocore.Scope, spec MenuActionRowSpec) nsgocore.No
 			}
 		},
 		Children: []nsgocore.Node{
-			nsui.Icon(spec.Icon, AdaptivePoints(cx, 14, 16), colors.Muted),
+			icons.Node(spec.Icon, AdaptivePoints(cx, 14, 16), colors.Muted),
 			nsui.Text(spec.Label, AdaptivePoints(cx, 12, 14), nsui.Regular, colors.Text),
 		},
 	}
 }
 
-func MenuActionRow(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, onPress func()) nsgocore.Node {
+func MenuActionRow(cx *nsgocore.Scope, testID, label string, icon func() *icons.Icon, onPress func()) nsgocore.Node {
 	return MenuActionRowNode(cx, MenuActionRowSpec{
 		TestID:  testID,
 		Label:   label,
@@ -124,7 +124,7 @@ func MenuActionRow(cx *nsgocore.Scope, testID, label string, icon func() *nsgoco
 type SidebarItemButtonSpec struct {
 	TestID   string
 	Label    string
-	Icon     func() *nsgocore.SVG
+	Icon     func() *icons.Icon
 	Selected func() bool
 	CountFn  func() int
 	OnPress  func()
@@ -159,7 +159,7 @@ func sidebarItemButtonStyled(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 
 	var children []nsgocore.Node
 	if spec.Icon != nil {
-		children = append(children, nsui.Icon(spec.Icon, iconSize, colors.Muted))
+		children = append(children, icons.Node(spec.Icon, iconSize, colors.Muted))
 	}
 	children = append(children, lbl)
 	if spec.CountFn != nil {
@@ -212,7 +212,7 @@ func nativeSidebarItemButton(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 	rowMinHeight := AdaptivePoints(cx, 30, MobileRowMinHeight)
 	children := make([]nsgocore.Node, 0, 3)
 	if spec.Icon != nil {
-		children = append(children, nsui.Icon(spec.Icon, AdaptivePoints(cx, 16, 18), colors.Muted))
+		children = append(children, icons.Node(spec.Icon, AdaptivePoints(cx, 16, 18), colors.Muted))
 	}
 	children = append(children, nsui.Text(spec.Label, AdaptivePoints(cx, 13, 15), nsui.Regular, colors.Text))
 	if spec.CountFn != nil {
@@ -251,7 +251,7 @@ func nativeSidebarItemButton(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 	}
 }
 
-func SidebarItemButton(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, selected func() bool, countFn func() int, onPress func()) nsgocore.Node {
+func SidebarItemButton(cx *nsgocore.Scope, testID, label string, icon func() *icons.Icon, selected func() bool, countFn func() int, onPress func()) nsgocore.Node {
 	return SidebarItemButtonNode(cx, SidebarItemButtonSpec{
 		TestID:   testID,
 		Label:    label,
@@ -265,7 +265,7 @@ func SidebarItemButton(cx *nsgocore.Scope, testID, label string, icon func() *ns
 type SidebarNavButtonSpec struct {
 	TestID   string
 	Label    string
-	Icon     func() *nsgocore.SVG
+	Icon     func() *icons.Icon
 	Selected func() bool
 	CountFn  func() int
 	OnPress  func()
@@ -311,7 +311,7 @@ func SidebarNavButtonNode(cx *nsgocore.Scope, spec SidebarNavButtonSpec) nsgocor
 	return row
 }
 
-func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsgocore.SVG, selected func() bool, countFn func() int, onPress func(), drop ...DropBinding) nsgocore.Node {
+func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *icons.Icon, selected func() bool, countFn func() int, onPress func(), drop ...DropBinding) nsgocore.Node {
 	var binding *DropBinding
 	if len(drop) > 0 {
 		binding = &drop[0]
@@ -329,34 +329,40 @@ func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *nsg
 
 func SidebarToggle(label string, onPress func()) nsgocore.Node {
 	size := nsgocore.Points(32)
-	iconSize := nsgocore.Points(18)
+	iconSize := nsgocore.Points(16)
 	if IsMobile() {
 		size = MobileIconButtonMinSize
 		iconSize = 18
 	}
-	return nsui.IconButton{
-		TestID:   "sidebar-toggle",
-		Icon:     icons.SidebarLeft,
-		Label:    label,
-		Size:     size,
-		IconSize: iconSize,
-		OnPress:  onPress,
-	}
+	return nsgocore.Func(func(cx *nsgocore.Scope) nsgocore.Node {
+		colors := nsui.ColorsOf(cx)
+		return nsui.IconButton{
+			TestID:   "sidebar-toggle",
+			Icon:     func() *nsgocore.SVG { return icons.SVG(icons.SidebarLeft, colors.Text()) },
+			Label:    label,
+			Size:     size,
+			IconSize: iconSize,
+			OnPress:  onPress,
+		}
+	})
 }
 
 func InspectorToggle(label string, onPress func()) nsgocore.Node {
 	size := nsgocore.Points(32)
-	iconSize := nsgocore.Points(18)
+	iconSize := nsgocore.Points(16)
 	if IsMobile() {
 		size = MobileIconButtonMinSize
 		iconSize = 18
 	}
-	return nsui.IconButton{
-		TestID:   "inspector-toggle",
-		Icon:     icons.SidebarRight,
-		Label:    label,
-		Size:     size,
-		IconSize: iconSize,
-		OnPress:  onPress,
-	}
+	return nsgocore.Func(func(cx *nsgocore.Scope) nsgocore.Node {
+		colors := nsui.ColorsOf(cx)
+		return nsui.IconButton{
+			TestID:   "inspector-toggle",
+			Icon:     func() *nsgocore.SVG { return icons.SVG(icons.SidebarRight, colors.Text()) },
+			Label:    label,
+			Size:     size,
+			IconSize: iconSize,
+			OnPress:  onPress,
+		}
+	})
 }

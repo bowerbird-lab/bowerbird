@@ -347,10 +347,7 @@ func renderMobileLibrarySwitcherSheet(cx *nsgocore.Scope, host *Host, ws *Worksp
 											},
 											OnPress: func(nsgocore.PressEvent) { closeSheet() },
 											Children: []nsgocore.Node{
-												nsgocore.Icon{
-													SVG:   icons.X(),
-													Style: nsgocore.Style{Width: nsgocore.Pt(15), Height: nsgocore.Pt(15), Color: p.btnSecondaryFg},
-												},
+												icons.Static(icons.X(), 15, p.btnSecondaryFg),
 											},
 										},
 									},
@@ -401,10 +398,7 @@ func renderMobileLibrarySwitcherSheet(cx *nsgocore.Scope, host *Host, ws *Worksp
 												}
 											},
 											Children: []nsgocore.Node{
-												nsgocore.Icon{
-													SVG:   icons.ScanQrCode(),
-													Style: nsgocore.Style{Width: nsgocore.Pt(16), Height: nsgocore.Pt(16), Color: p.btnPrimaryFg},
-												},
+												icons.Static(icons.ScanQrCode(), 16, p.btnPrimaryFg),
 												nsgocore.Text{
 													Content: tr.T("mobile.pairComputerLibrary"),
 													Style:   nsgocore.Style{FontSize: 13.5, FontWeight: ui.Semibold, Color: p.btnPrimaryFg},
@@ -432,10 +426,7 @@ func renderMobileLibrarySwitcherSheet(cx *nsgocore.Scope, host *Host, ws *Worksp
 												ws.createLibOpen.Set(true)
 											},
 											Children: []nsgocore.Node{
-												nsgocore.Icon{
-													SVG:   icons.Plus(),
-													Style: nsgocore.Style{Width: nsgocore.Pt(16), Height: nsgocore.Pt(16), Color: p.btnSecondaryFg},
-												},
+												icons.Static(icons.Plus(), 16, p.btnSecondaryFg),
 												nsgocore.Text{
 													Content: tr.T("mobile.newLocalLibrary"),
 													Style:   nsgocore.Style{FontSize: 13.5, FontWeight: ui.Semibold, Color: p.btnSecondaryFg},
@@ -483,7 +474,7 @@ func renderMobileLibrarySwitcherSheet(cx *nsgocore.Scope, host *Host, ws *Worksp
 
 func mobileLibrarySheetRow(
 	testID, name, sub string,
-	iconFn func() *nsgocore.SVG,
+	iconFn func() *icons.Icon,
 	tileBg nsgocore.Color,
 	active, remote, online bool,
 	badge string,
@@ -495,10 +486,7 @@ func mobileLibrarySheetRow(
 		rowBg = p.surf2
 	}
 	tileChildren := []nsgocore.Node{
-		nsgocore.Icon{
-			SVG:   iconFn(),
-			Style: nsgocore.Style{Width: nsgocore.Pt(18), Height: nsgocore.Pt(18), Color: nsgocore.RGB(0x111111)},
-		},
+		icons.Static(iconFn(), 18, nsgocore.RGB(0x111111)),
 	}
 	if remote && online {
 		tileChildren = append(tileChildren, nsgocore.View{
@@ -582,10 +570,7 @@ func mobileLibrarySheetRow(
 				FlexShrink:     nsgocore.NoShrink,
 			},
 			Children: []nsgocore.Node{
-				nsgocore.Icon{
-					SVG:   icons.Check(),
-					Style: nsgocore.Style{Width: nsgocore.Pt(13), Height: nsgocore.Pt(13), Color: p.btnPrimaryFg},
-				},
+				icons.Static(icons.Check(), 13, p.btnPrimaryFg),
 			},
 		})
 	}
@@ -736,7 +721,7 @@ func renderMobileBatchActionSheet(cx *nsgocore.Scope, host *Host, ws *Workspace)
 									ws.Toast(ui.ToastSuccess, tr.Tf("mobile.movedToFolder", map[string]any{"count": len(sel)}))
 								},
 								Children: []nsgocore.Node{
-									nsgocore.Icon{SVG: icons.Folder(), Style: nsgocore.Style{Width: nsgocore.Pt(16), Height: nsgocore.Pt(16), Color: p.fg2}},
+									icons.Static(icons.Folder(), 16, p.fg2),
 									nsgocore.Text{Content: fOpt.Name, MaxLines: 1, Style: nsgocore.Style{FontSize: 14, FontWeight: ui.Medium, Color: p.fg1, FlexGrow: 1}},
 								},
 							})
@@ -826,7 +811,7 @@ func renderMobileBatchActionSheet(cx *nsgocore.Scope, host *Host, ws *Workspace)
 											},
 											OnPress: func(nsgocore.PressEvent) { closeSheet() },
 											Children: []nsgocore.Node{
-												nsgocore.Icon{SVG: icons.X(), Style: nsgocore.Style{Width: nsgocore.Pt(14), Height: nsgocore.Pt(14), Color: p.btnSecondaryFg}},
+												icons.Static(icons.X(), 14, p.btnSecondaryFg),
 											},
 										},
 									},

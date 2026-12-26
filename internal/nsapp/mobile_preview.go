@@ -168,7 +168,7 @@ func renderMobilePreview(
 									},
 									OnPress: func(nsgocore.PressEvent) { ws.ClosePreview() },
 									Children: []nsgocore.Node{
-										nsgocore.Icon{SVG: icons.ChevronLeft(), Style: nsgocore.Style{Width: nsgocore.Pt(19), Height: nsgocore.Pt(19), Color: fgPrimary}},
+										icons.Static(icons.ChevronLeft(), 19, fgPrimary),
 									},
 								},
 								nsgocore.View{
@@ -230,16 +230,12 @@ func renderMobilePreview(
 											},
 											OnPress: func(nsgocore.PressEvent) { ws.ToggleInspector() },
 											Children: []nsgocore.Node{
-												nsgocore.Icon{
-													SVG: icons.Info(),
-													StyleFunc: func() nsgocore.Style {
-														c := fgPrimary
-														if ws.IsInspectorOpen() {
-															c = white
-														}
-														return nsgocore.Style{Width: nsgocore.Pt(17), Height: nsgocore.Pt(17), Color: c}
-													},
-												},
+												icons.Node(icons.Info, 17, func() nsgocore.Color {
+													if ws.IsInspectorOpen() {
+														return white
+													}
+													return fgPrimary
+												}),
 											},
 										},
 										base.Popover{
@@ -272,7 +268,7 @@ func renderMobilePreview(
 													Pressed:        &nsgocore.Style{Opacity: nsgocore.Alpha(0.7)},
 												},
 												Children: []nsgocore.Node{
-													nsgocore.Icon{SVG: icons.Ellipsis(), Style: nsgocore.Style{Width: nsgocore.Pt(17), Height: nsgocore.Pt(17), Color: fgPrimary}},
+													icons.Static(icons.Ellipsis(), 17, fgPrimary),
 												},
 											},
 											Children: moreItems,
@@ -287,7 +283,7 @@ func renderMobilePreview(
 				bottomOverlay := nsgocore.Show{
 					When: ws.IsMobilePreviewChromeVisible,
 					Then: func(cx *nsgocore.Scope) nsgocore.Node {
-						actionBtn := func(testID, label string, iconFn func() *nsgocore.SVG, tint nsgocore.Color, onPress func()) nsgocore.Node {
+						actionBtn := func(testID, label string, iconFn func() *icons.Icon, tint nsgocore.Color, onPress func()) nsgocore.Node {
 							return nsgocore.View{
 								TestID: testID,
 								Label:  label,
@@ -308,7 +304,7 @@ func renderMobilePreview(
 									}
 								},
 								Children: []nsgocore.Node{
-									nsgocore.Icon{SVG: iconFn(), Style: nsgocore.Style{Width: nsgocore.Pt(18), Height: nsgocore.Pt(18), Color: tint}},
+									icons.Static(iconFn(), 18, tint),
 									nsgocore.Text{Content: label, Style: nsgocore.Style{FontSize: 10, FontWeight: ui.Medium, Color: tint}},
 								},
 							}
@@ -437,7 +433,7 @@ func renderMobilePreview(
 	}
 }
 
-func mobilePreviewMenuRow(testID, label string, iconFn func() *nsgocore.SVG, onPress func()) nsgocore.Node {
+func mobilePreviewMenuRow(testID, label string, iconFn func() *icons.Icon, onPress func()) nsgocore.Node {
 	return nsgocore.View{
 		TestID: testID,
 		Role:   nsgocore.RoleButton,
@@ -456,7 +452,7 @@ func mobilePreviewMenuRow(testID, label string, iconFn func() *nsgocore.SVG, onP
 			}
 		},
 		Children: []nsgocore.Node{
-			nsgocore.Icon{SVG: iconFn(), Style: nsgocore.Style{Width: nsgocore.Pt(15), Height: nsgocore.Pt(15), Color: nsgocore.RGB(0xE4E4E7)}},
+			icons.Static(iconFn(), 15, nsgocore.RGB(0xE4E4E7)),
 			nsgocore.Text{Content: label, Style: nsgocore.Style{FontSize: 13.5, Color: nsgocore.RGB(0xF4F4F5)}},
 		},
 	}
@@ -554,7 +550,7 @@ func renderMobilePreviewFilmstrip(
 		},
 		OnPress: func(nsgocore.PressEvent) { ws.PickAndAddVariantFile(primaryID) },
 		Children: []nsgocore.Node{
-			nsgocore.Icon{SVG: icons.Plus(), Style: nsgocore.Style{Width: nsgocore.Pt(16), Height: nsgocore.Pt(16), Color: fgMuted}},
+			icons.Static(icons.Plus(), 16, fgMuted),
 		},
 	})
 

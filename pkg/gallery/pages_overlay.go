@@ -329,7 +329,7 @@ func renderPagesOverlay(
 					}
 				},
 				Children: []nsgocore.Node{
-					ui.Icon(icons.Layers, 13, colors.Muted),
+					icons.Node(icons.Layers, 13, colors.Muted),
 					nsgocore.Text{
 						Content:   title,
 						MaxLines:  1,
@@ -374,7 +374,7 @@ func renderPagesOverlay(
 						closePagesOverlay()
 					}
 				},
-				Children: []nsgocore.Node{ui.Icon(icons.X, 14, colors.Text)},
+				Children: []nsgocore.Node{icons.Node(icons.X, 14, colors.Text)},
 			},
 		},
 	}

@@ -64,7 +64,7 @@ func renderPreviewHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 			TestID: "preview-header-actions",
 			Style:  nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
 			Children: []nsgocore.Node{
-				appui.GhostIconButton("preview-close", icons.X, tr.T("common.close"), 0, ws.ClosePreview),
+				appui.IconButton(appui.IconButtonSpec{TestID: "preview-close", Icon: icons.X, Label: tr.T("common.close"), IconSize: 16, OnPress: ws.ClosePreview}),
 			},
 		}
 	}

@@ -3,7 +3,6 @@ package thumb
 import (
 	"math"
 	"strings"
-	"sync"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	nsui "github.com/nsgo-dev/nsgo/ui"
@@ -12,33 +11,14 @@ import (
 
 type FileIconStyle struct {
 	Color nsgocore.Color
-	Icon  func() *nsgocore.SVG
+	Icon  func() *icons.Icon
 }
 
 type FileIconResolver func(ext, mediaKind string) FileIconStyle
 
-var (
-	fileDocSVGOnce sync.Once
-	fileDocSVGDoc  *nsgocore.SVG
-)
-
-func fileDocSVG() *nsgocore.SVG {
-	fileDocSVGOnce.Do(func() {
-		fileDocSVGDoc = coreMustParseFileDocSVG()
-	})
-	return fileDocSVGDoc
-}
-
-func coreMustParseFileDocSVG() *nsgocore.SVG {
-	return nsgocore.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 84 100">` +
-		`<path fill="currentColor" d="M12 0H60L84 24V88A12 12 0 0 1 72 100H12A12 12 0 0 1 0 88V12A12 12 0 0 1 12 0Z"/>` +
-		`<path fill="#FFFFFF" fill-opacity="0.35" d="M60 0V16A8 8 0 0 0 68 24H84Z"/>` +
-		`</svg>`))
-}
-
 type formatStyleSpec struct {
 	color uint32
-	icon  func() *nsgocore.SVG
+	icon  func() *icons.Icon
 }
 
 var (
@@ -79,7 +59,7 @@ var defaultFormatStyles = map[string]formatStyleSpec{
 	"dmg": archiveStyle, "iso": archiveStyle,
 }
 
-func MediaKindIcon(kind string) func() *nsgocore.SVG {
+func MediaKindIcon(kind string) func() *icons.Icon {
 	switch kind {
 	case "video":
 		return icons.Film
@@ -163,15 +143,38 @@ func FileIconFunc(cx *nsgocore.Scope, ext, mediaKind string, sizeFn func() nsgoc
 	}
 
 	children := []nsgocore.Node{
-		nsgocore.SVGView{
-			SVG: fileDocSVG(),
+		nsgocore.View{
+			PointerEvents: nsgocore.PointerEventsNone,
 			StyleFunc: func() nsgocore.Style {
 				w, h := dims()
 				return nsgocore.Style{
-					Width:  nsgocore.Pt(w),
-					Height: nsgocore.Pt(h),
-					Color:  style.Color,
+					Width:        nsgocore.Pt(w),
+					Height:       nsgocore.Pt(h),
+					Background:   style.Color,
+					CornerRadius: nsgocore.Points(math.Round(float64(h) * 0.12)),
+					BorderCurve:  nsgocore.BorderCurveContinuous,
+					Overflow:     nsgocore.Hidden,
 				}
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					PointerEvents: nsgocore.PointerEventsNone,
+					Style: nsgocore.Style{
+						Position: nsgocore.Absolute,
+						Top:      nsgocore.Pt(0),
+						Right:    nsgocore.Pt(0),
+					},
+					StyleFunc: func() nsgocore.Style {
+						_, h := dims()
+						fold := nsgocore.Points(math.Round(float64(h) * 0.24))
+						return nsgocore.Style{
+							Width:        nsgocore.Pt(fold),
+							Height:       nsgocore.Pt(fold),
+							Background:   nsgocore.RGBA(0xFFFFFF, 0.35),
+							CornerRadii:  nsgocore.Corners{BottomLeft: nsgocore.Points(math.Round(float64(h) * 0.08))},
+						}
+					},
+				},
 			},
 		},
 	}
@@ -191,7 +194,9 @@ func FileIconFunc(cx *nsgocore.Scope, ext, mediaKind string, sizeFn func() nsgoc
 			},
 			Children: []nsgocore.Node{
 				nsgocore.Icon{
-					SVG: style.Icon(),
+					SVGFunc: func() *nsgocore.SVG {
+						return icons.SVG(style.Icon, nsgocore.RGB(0xFFFFFF))
+					},
 					StyleFunc: func() nsgocore.Style {
 						_, h := dims()
 						innerSize := nsgocore.Points(math.Round(float64(h) * 0.28))

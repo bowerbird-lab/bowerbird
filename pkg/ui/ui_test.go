@@ -607,17 +607,17 @@ func TestMobileAdaptation_TouchTargetsAndControls(t *testing.T) {
 	restore := SetMobileOverrideForTest(true)
 	defer restore()
 
-	btn := PrimaryButton("m-btn", "Continue", nil, func() {})
+	btn := ButtonFor(nil, ButtonSpec{TestID: "m-btn", Text: "Continue", Variant: nsui.ButtonPrimary, OnPress: func() {}})
 	if btn.Style.MinHeight != nsgocore.Pt(MobileButtonMinHeight) {
 		t.Fatalf("mobile PrimaryButton MinHeight = %+v, want %+v", btn.Style.MinHeight, nsgocore.Pt(MobileButtonMinHeight))
 	}
 
-	sbtn := SmallButton(nsui.ButtonOutline, "m-sbtn", "Small", nil, func() {})
+	sbtn := SmallButtonFor(nil, nsui.ButtonOutline, "m-sbtn", "Small", nil, func() {})
 	if sbtn.Style.MinHeight != nsgocore.Pt(MobileSmallButtonHeight) {
 		t.Fatalf("mobile SmallButton MinHeight = %+v, want %+v", sbtn.Style.MinHeight, nsgocore.Pt(MobileSmallButtonHeight))
 	}
 
-	ibtn := GhostIconButton("m-ibtn", icons.Plus, "Add", 24, func() {})
+	ibtn := IconButtonFor(nil, IconButtonSpec{TestID: "m-ibtn", Icon: icons.Plus, Label: "Add", Variant: nsui.IconButtonGhost, Size: 24, OnPress: func() {}})
 	if ibtn.Size < MobileIconButtonMinSize {
 		t.Fatalf("mobile GhostIconButton Size = %v, want >= %v", ibtn.Size, MobileIconButtonMinSize)
 	}

@@ -15,6 +15,12 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
+func settingsCatIcon(fn func() *icons.Icon) func() *nsgocore.SVG {
+	return func() *nsgocore.SVG {
+		return icons.SVG(fn, nsgocore.RGB(0xFFFFFF))
+	}
+}
+
 func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		ws.Bind(cx)
@@ -457,7 +463,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "appearance",
 					Title: tr.T("settings.nav.appearance"),
-					Icon:  icons.SlidersHorizontal,
+					Icon:  settingsCatIcon(icons.SlidersHorizontal),
 					Groups: []ui.SettingsGroup{
 						{
 							ID:    "layout",
@@ -484,7 +490,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "general",
 					Title: tr.T("settings.nav.general"),
-					Icon:  icons.HardDrive,
+					Icon:  settingsCatIcon(icons.HardDrive),
 					Groups: []ui.SettingsGroup{
 						{
 							ID:    "general-group",
@@ -657,7 +663,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "performance",
 					Title: tr.T("settings.performance"),
-					Icon:  icons.Gauge,
+					Icon:  settingsCatIcon(icons.Gauge),
 					Groups: []ui.SettingsGroup{
 						{
 							ID:    "perf-preset",
@@ -807,13 +813,13 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:     "shortcuts",
 					Title:  tr.T("settings.nav.shortcuts"),
-					Icon:   icons.Keyboard,
+					Icon:   settingsCatIcon(icons.Keyboard),
 					Groups: shortcutGroups,
 				},
 				{
 					ID:    "plugins",
 					Title: tr.T("settings.nav.plugins"),
-					Icon:  icons.Sparkles,
+					Icon:  settingsCatIcon(icons.Sparkles),
 					Groups: []ui.SettingsGroup{
 						{
 							ID: "plugin-list",
@@ -837,7 +843,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				{
 					ID:    "data",
 					Title: tr.T("settings.nav.data"),
-					Icon:  icons.Terminal,
+					Icon:  settingsCatIcon(icons.Terminal),
 					Groups: []ui.SettingsGroup{
 						{
 							ID:    "data-storage",
@@ -1349,7 +1355,7 @@ func AboutView(host *Host) func(cx *nsgocore.Scope) nsgocore.Node {
 				},
 				StyleFunc: ui.Filled(colors.Background),
 				Children: []nsgocore.Node{
-					ui.Icon(icons.Sparkles, 32, colors.Accent),
+					icons.Node(icons.Sparkles, 32, colors.Accent),
 					ui.Text("Bowerbird", 20, ui.Bold, colors.Text),
 					ui.Text(tr.T("settings.aboutText"), 13, ui.Regular, colors.Muted),
 					appui.OutlineButton("about-close", tr.T("common.close"), nil, func() { host.CloseWindow("about") }),

@@ -111,7 +111,7 @@ func themeInfoTooltip(cx *nsgocore.Scope, testID, text string) nsgocore.Node {
 				JustifyContent: nsgocore.JustifyCenter,
 			},
 			Children: []nsgocore.Node{
-				ui.Icon(icons.Info, 14, colors.Muted),
+				icons.Node(icons.Info, 14, colors.Muted),
 			},
 		},
 	}
@@ -212,7 +212,7 @@ func buildThemesSettingsCategory(
 		return ui.SettingsCategory{
 			ID:    "themes",
 			Title: tr.T("settings.nav.themes"),
-			Icon:  icons.Palette,
+			Icon:  settingsCatIcon(icons.Palette),
 			Groups: []ui.SettingsGroup{
 				{
 					ID: "theme-editor-page",
@@ -236,7 +236,7 @@ func buildThemesSettingsCategory(
 	return ui.SettingsCategory{
 		ID:    "themes",
 		Title: tr.T("settings.nav.themes"),
-		Icon:  icons.Palette,
+		Icon:  settingsCatIcon(icons.Palette),
 		Groups: []ui.SettingsGroup{
 			{
 				ID:    "theme-selection",
@@ -386,7 +386,7 @@ func buildThemesSettingsCategory(
 										appui.OutlineButton("settings-theme-open-editor", tr.T("settings.themes.editTheme"), nil, func() {
 											state.editingPage.Set(true)
 										}),
-										ui.Icon(icons.ChevronRight, 14, ui.ColorsOf(cx).Muted),
+										icons.Node(icons.ChevronRight, 14, ui.ColorsOf(cx).Muted),
 									},
 								},
 							},

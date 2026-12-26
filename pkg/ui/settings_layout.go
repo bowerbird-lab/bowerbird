@@ -3,12 +3,13 @@ package ui
 import (
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	nsui "github.com/nsgo-dev/nsgo/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 type SettingsNavItem struct {
 	ID    string
 	Label string
-	Icon  func() *nsgocore.SVG
+	Icon  func() *icons.Icon
 	Badge string
 }
 
@@ -62,7 +63,7 @@ func styledSettingsLayout(cx *nsgocore.Scope, spec SettingsLayoutSpec) nsgocore.
 			selected := func() bool { return spec.Active != nil && spec.Active() == it.ID }
 			rowChildren := make([]nsgocore.Node, 0, 3)
 			if it.Icon != nil {
-				rowChildren = append(rowChildren, nsui.Icon(it.Icon, 15, func() nsgocore.Color {
+				rowChildren = append(rowChildren, icons.Node(it.Icon, 15, func() nsgocore.Color {
 					if selected() {
 						return colors.Accent()
 					}

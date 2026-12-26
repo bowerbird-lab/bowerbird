@@ -531,7 +531,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 					JustifyContent: nsgocore.JustifyCenter,
 				},
 				StyleFunc: ui.Filled(colors.Inset),
-				Children:  []nsgocore.Node{ui.Icon(icons.Folder, 18, colors.Accent)},
+				Children:  []nsgocore.Node{icons.Node(icons.Folder, 18, colors.Accent)},
 			}
 			if len(pv.Items) > 0 {
 				if p := ws.ItemImagePathCached(pv.Items[0]); p != "" {
@@ -679,7 +679,7 @@ func renderSubfolderCanvas(cx *nsgocore.Scope, host *Host, ws *Workspace, canvas
 				return nsgocore.Style{Hover: &nsgocore.Style{Background: colors.Hover()}}
 			},
 			Children: []nsgocore.Node{
-				ui.Icon(chev, 13, colors.Muted),
+				icons.Node(chev, 13, colors.Muted),
 				ui.Text(tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}), 12, ui.Semibold, colors.Text),
 			},
 		}
@@ -732,7 +732,7 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 				AlignItems:     nsgocore.AlignCenter,
 				JustifyContent: nsgocore.JustifyCenter,
 			},
-			Children: []nsgocore.Node{ui.Icon(icons.Folder, 28, colors.Accent)},
+			Children: []nsgocore.Node{icons.Node(icons.Folder, 28, colors.Accent)},
 		}
 	case 1:
 		thumbContent = renderFolderPreviewTile(cx, ws, pv.Items[0], 46)
@@ -753,7 +753,7 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 							AlignItems:     nsgocore.AlignCenter,
 							JustifyContent: nsgocore.JustifyCenter,
 						},
-						Children: []nsgocore.Node{ui.Icon(icons.Folder, 12, func() nsgocore.Color { return colors.Muted().Faded(0.45) })},
+						Children: []nsgocore.Node{icons.Node(icons.Folder, 12, func() nsgocore.Color { return colors.Muted().Faded(0.45) })},
 					}
 				}
 				cells = append(cells, nsgocore.View{
@@ -809,7 +809,7 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 			Gap:        5,
 		},
 		Children: []nsgocore.Node{
-			ui.Icon(icons.Folder, 13, colors.Muted),
+			icons.Node(icons.Folder, 13, colors.Muted),
 			nsgocore.Text{
 				Content:   c.Name,
 				MaxLines:  1,

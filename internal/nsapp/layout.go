@@ -66,9 +66,9 @@ func layoutFor(host *Host) uiLayout {
 func previewBaseNavActions(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, idx, total int) []nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	return []nsgocore.Node{
-		appui.GhostIconButton("preview-prev", icons.ChevronLeft, tr.T("preview.previous"), 0, func() { ws.StepPreview(-1) }),
+		appui.IconButton(appui.IconButtonSpec{TestID: "preview-prev", Icon: icons.ChevronLeft, Label: tr.T("preview.previous"), IconSize: 16, OnPress: func() { ws.StepPreview(-1) }}),
 		ui.Text(fmt.Sprintf("%d / %d", idx+1, total), 12, ui.Medium, colors.Muted),
-		appui.GhostIconButton("preview-next", icons.ChevronRight, tr.T("preview.next"), 0, func() { ws.StepPreview(1) }),
+		appui.IconButton(appui.IconButtonSpec{TestID: "preview-next", Icon: icons.ChevronRight, Label: tr.T("preview.next"), IconSize: 16, OnPress: func() { ws.StepPreview(1) }}),
 	}
 }
 
@@ -81,6 +81,6 @@ func appendPreviewOverlayAndCloseActions(cx *nsgocore.Scope, ws *Workspace, tr *
 		}
 	}
 	return append(actions,
-		appui.GhostIconButton("preview-close", icons.X, tr.T("common.close"), 0, ws.ClosePreview),
+		appui.IconButton(appui.IconButtonSpec{TestID: "preview-close", Icon: icons.X, Label: tr.T("common.close"), IconSize: 16, OnPress: ws.ClosePreview}),
 	)
 }

@@ -53,7 +53,7 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 				{Value: "pages", TestID: "inspector-tab-pages", Label: tr.T("inspector.tabPages")},
 			}, ws.InspectorTab, ws.SetInspectorTab)
 
-			menuRow := func(testID, label string, icon func() *nsgocore.SVG, danger bool, onPress func()) nsgocore.Node {
+			menuRow := func(testID, label string, icon func() *icons.Icon, danger bool, onPress func()) nsgocore.Node {
 				fg := colors.Text
 				iconFg := colors.Muted
 				if danger {
@@ -85,7 +85,7 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 						}
 					},
 					Children: []nsgocore.Node{
-						ui.Icon(icon, 14, iconFg),
+						icons.Node(icon, 14, iconFg),
 						nsgocore.Text{
 							Content:   label,
 							MaxLines:  1,
@@ -192,7 +192,7 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 					TestID:   "inspector-more-btn",
 					Label:    tr.T("inspector.title"),
 					Style:    nsgocore.Style{Width: nsgocore.Pt(28), Height: nsgocore.Pt(28), AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifyCenter},
-					Children: []nsgocore.Node{ui.Icon(icons.Ellipsis, 15, colors.Muted)},
+					Children: []nsgocore.Node{icons.Node(icons.Ellipsis, 15, colors.Muted)},
 				},
 				Children: moreItems,
 			}
@@ -452,7 +452,7 @@ func renderInspectorPagesTab(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 				}
 			},
 			Children: append([]nsgocore.Node{
-				ui.Icon(icons.GripVertical, 12, colors.Faint),
+				icons.Node(icons.GripVertical, 12, colors.Faint),
 				thumbView,
 				nsgocore.View{
 					Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0), Gap: 2},
@@ -528,7 +528,7 @@ func renderInspectorPagesTab(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 		OnFileDrop:      pagesDrop.OnFileDrop,
 		Desktop:         pagesDrop.DesktopProps(),
 		Children: []nsgocore.Node{
-			ui.Icon(icons.ImagePlus, 16, colors.Muted),
+			icons.Node(icons.ImagePlus, 16, colors.Muted),
 			ui.Text(tr.T("variants.dropToAddPages"), 11.5, ui.Regular, colors.Muted),
 		},
 	}
@@ -635,7 +635,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			},
 			OnPress: func(nsgocore.PressEvent) { choosePresetIcon(c.Name) },
 			Children: []nsgocore.Node{
-				ui.Icon(c.Icon, 16, func() nsgocore.Color {
+				icons.Node(c.Icon, 16, func() nsgocore.Color {
 					if active {
 						return colors.Accent()
 					}
@@ -793,7 +793,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 		},
 		Children: []nsgocore.Node{
 			ui.Text(strings.ToUpper(tr.T("inspector.libraryPath")), 10.5, ui.Semibold, colors.Faint),
-			ui.Button{
+			appui.Button(appui.ButtonSpec{
 				TestID:  "inspector-library-open",
 				Variant: ui.ButtonGhost,
 				Size:    ui.SizeSmall,
@@ -805,7 +805,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 						ws.Toast(ui.ToastError, err.Error())
 					}
 				},
-			},
+			}),
 		},
 	}
 
@@ -877,7 +877,7 @@ func renderInspectorFolder(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, f
 							FlexShrink:     nsgocore.NoShrink,
 						},
 						StyleFunc: ui.Filled(colors.Inset),
-						Children:  []nsgocore.Node{ui.Icon(icons.Folder, 20, colors.Accent)},
+						Children:  []nsgocore.Node{icons.Node(icons.Folder, 20, colors.Accent)},
 					},
 					nsgocore.Text{
 						Content:   folder.Name,
@@ -1229,7 +1229,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			Children: []nsgocore.Node{
 				nsgocore.View{
 					Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
-					Children: []nsgocore.Node{ui.Icon(icons.Folder, 14, colors.Muted)},
+					Children: []nsgocore.Node{icons.Node(icons.Folder, 14, colors.Muted)},
 				},
 				nsgocore.View{
 					Style:    nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0), Gap: 1, Overflow: nsgocore.Hidden},
@@ -1257,7 +1257,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 						_ = ws.svc.RemoveItemFromFolder(item.ID, id)
 						ws.RefreshAll()
 					},
-					Children: []nsgocore.Node{ui.Icon(icons.X, 11, colors.Muted)},
+					Children: []nsgocore.Node{icons.Node(icons.X, 11, colors.Muted)},
 				},
 			},
 		})
@@ -1394,7 +1394,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				TestID:   "inspector-add-folder-btn",
 				Label:    tr.T("inspector.addToFolder"),
 				Style:    nsgocore.Style{Width: nsgocore.Pt(22), Height: nsgocore.Pt(22), AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifyCenter},
-				Children: []nsgocore.Node{ui.Icon(icons.Plus, 13, colors.Muted)},
+				Children: []nsgocore.Node{icons.Node(icons.Plus, 13, colors.Muted)},
 			},
 			Children: folderRows,
 		}
