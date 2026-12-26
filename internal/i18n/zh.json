@@ -1771,6 +1771,7 @@
     "textNodePlaceholder": "输入笔记、提示词或描述…",
     "addNextTextNode": "添加下游文本节点",
     "addNextBoardNode": "添加下游白板节点",
+    "linkAddNodeTitle": "添加节点",
     "clearNodeLinks": "断开节点连线",
     "removeLink": "删除连线",
     "mediaVideo": "视频",

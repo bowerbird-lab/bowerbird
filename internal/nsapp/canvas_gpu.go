@@ -137,18 +137,22 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	let uvRaw = clamp(in.localPt / max(size, vec2<f32>(1.0, 1.0)), vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0));
 	let boxAspect = size.x / max(size.y, 1.0);
 	var uv = uvRaw;
+	var insideTex = 1.0;
 	if (texAspect > 0.001) {
 		if (texAspect > boxAspect) {
-			let scale = boxAspect / texAspect;
-			uv.x = (uvRaw.x - 0.5) * scale + 0.5;
-		} else {
 			let scale = texAspect / boxAspect;
 			uv.y = (uvRaw.y - 0.5) * scale + 0.5;
+		} else {
+			let scale = boxAspect / texAspect;
+			uv.x = (uvRaw.x - 0.5) * scale + 0.5;
+		}
+		if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+			insideTex = 0.0;
 		}
 	}
-	let sampled = textureSample(cardTex, cardSamp, uv);
+	let sampled = textureSample(cardTex, cardSamp, clamp(uv, vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0)));
 	var baseCol = u.fillColor;
-	if (hasTex > 0.5) {
+	if (hasTex > 0.5 && insideTex > 0.5) {
 		baseCol = sampled;
 	}
 
@@ -933,6 +937,21 @@ func (r *canvasGPURenderer) OnFrame(frame *gpu.Frame) {
 			}
 			appendEdgeBezier(&r.scratchVtx, sx0, sy0, sx1, sy1, 2.2, accR, accG, accB, 0.92, true)
 		}
+	} else if pm := r.ctrl.pendingLinkMenu.GetUntracked(); pm != nil {
+		if fromN, ok := nodeMap[pm.FromNodeID]; ok {
+			tx := float32((pm.WorldX - cam.X) * zoom)
+			ty := float32((pm.WorldY - cam.Y) * zoom)
+			sx0 := float32((fromN.X + fromN.W - cam.X) * zoom)
+			sy0 := float32((fromN.Y + fromN.H*0.5 - cam.Y) * zoom)
+			sx1, sy1 := tx, ty
+			if pm.FromSide == portSideLeft {
+				sx1 = float32((fromN.X - cam.X) * zoom)
+				sy1 = float32((fromN.Y + fromN.H*0.5 - cam.Y) * zoom)
+				sx0, sy0 = tx, ty
+			}
+			appendEdgeBezier(&r.scratchVtx, sx0, sy0, sx1, sy1, 2.2, accR, accG, accB, 0.92, true)
+			appendDisc(&r.scratchVtx, tx, ty, 3.6, accR, accG, accB, 0.95, 12)
+		}
 	}
 
 	hoverNodeID := r.ctrl.hoverNodeID.GetUntracked()
@@ -941,6 +960,9 @@ func (r *canvasGPURenderer) OnFrame(frame *gpu.Frame) {
 	if r.ctrl.liveLink != nil {
 		snapLinkID = r.ctrl.liveLink.SnapNodeID
 	}
+	surfPR, surfPG, surfPB, _ := colorToRGBAf(r.colors.Surface())
+	mutedPR, mutedPG, mutedPB, _ := colorToRGBAf(r.colors.Muted())
+	bdrPR, bdrPG, bdrPB, bdrPA := colorToRGBAf(r.colors.Border())
 	if curTool == canvasToolSelect {
 		for _, nd := range nodes {
 			if nd.Status == core.CanvasNodeStatusGenerating {
@@ -955,16 +977,23 @@ func (r *canvasGPURenderer) OnFrame(frame *gpu.Frame) {
 			rx := float32((nd.X + nd.W - cam.X) * zoom)
 			ry := ly
 			drawPort := func(px, py float32, active bool) {
-				rad := float32(4.2)
+				rad := float32(8.0)
 				if active {
-					rad = 6.0
+					rad = 9.5
+					appendDisc(&r.scratchVtx, px, py, rad+1.2, accR, accG, accB, 0.95, 18)
+					appendDisc(&r.scratchVtx, px, py, rad, accR, accG, accB, 1.0, 18)
+					arm := rad * 0.48
+					thick := float32(1.6)
+					appendFilledRect(&r.scratchVtx, px-arm, py-thick*0.5, arm*2, thick, 1, 1, 1, 1)
+					appendFilledRect(&r.scratchVtx, px-thick*0.5, py-arm, thick, arm*2, 1, 1, 1, 1)
+					return
 				}
-				appendDisc(&r.scratchVtx, px, py, rad+1.6, accR, accG, accB, 0.95, 14)
-				if active {
-					appendDisc(&r.scratchVtx, px, py, rad-0.2, accR, accG, accB, 1.0, 14)
-				} else {
-					appendDisc(&r.scratchVtx, px, py, rad-0.2, 1.0, 1.0, 1.0, 1.0, 14)
-				}
+				appendDisc(&r.scratchVtx, px, py, rad+1.0, bdrPR, bdrPG, bdrPB, max(0.85, bdrPA), 18)
+				appendDisc(&r.scratchVtx, px, py, rad, surfPR, surfPG, surfPB, 0.98, 18)
+				arm := rad * 0.48
+				thick := float32(1.5)
+				appendFilledRect(&r.scratchVtx, px-arm, py-thick*0.5, arm*2, thick, mutedPR, mutedPG, mutedPB, 0.95)
+				appendFilledRect(&r.scratchVtx, px-thick*0.5, py-arm, thick, arm*2, mutedPR, mutedPG, mutedPB, 0.95)
 			}
 			drawPort(lx, ly, (hoverPort.NodeID == nd.ID && hoverPort.Side == portSideLeft) || (snapLinkID == nd.ID && r.ctrl.liveLink != nil && r.ctrl.liveLink.FromSide == portSideRight))
 			drawPort(rx, ry, (hoverPort.NodeID == nd.ID && hoverPort.Side == portSideRight) || (snapLinkID == nd.ID && r.ctrl.liveLink != nil && r.ctrl.liveLink.FromSide == portSideLeft))
@@ -972,7 +1001,7 @@ func (r *canvasGPURenderer) OnFrame(frame *gpu.Frame) {
 	}
 
 	if curTool == canvasToolSelect && len(selIDs) == 1 {
-		if nd, ok := nodeMap[selIDs[0]]; ok && nd.Status != core.CanvasNodeStatusGenerating {
+		if nd, ok := nodeMap[selIDs[0]]; ok && nd.Status != core.CanvasNodeStatusGenerating && canvasNodeResizable(nd) {
 			x0 := float32((nd.X - cam.X) * zoom)
 			y0 := float32((nd.Y - cam.Y) * zoom)
 			x1 := float32((nd.X + nd.W - cam.X) * zoom)

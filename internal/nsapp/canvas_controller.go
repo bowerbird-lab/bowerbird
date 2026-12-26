@@ -76,6 +76,13 @@ type canvasLiveLink struct {
 	SnapNodeID string
 }
 
+type canvasPendingLinkMenu struct {
+	FromNodeID string
+	FromSide   canvasPortSide
+	WorldX     float64
+	WorldY     float64
+}
+
 type canvasResizeHandle uint8
 
 const (
@@ -250,6 +257,7 @@ type canvasController struct {
 	selectedEdgeID    *nsgocore.Signal[string]
 	editingTextNodeID *nsgocore.Signal[string]
 	editingDrawNodeID *nsgocore.Signal[string]
+	pendingLinkMenu   *nsgocore.Signal[*canvasPendingLinkMenu]
 	hoverNodeID       *nsgocore.Signal[string]
 	hoverPortSig      *nsgocore.Signal[canvasPortHit]
 	strokesRev        *nsgocore.Signal[int]
@@ -337,6 +345,7 @@ func newCanvasController(cx *nsgocore.Scope, ws *Workspace) *canvasController {
 		selectedEdgeID:    nsgocore.NewSignal(cx, ""),
 		editingTextNodeID: nsgocore.NewSignal(cx, ""),
 		editingDrawNodeID: nsgocore.NewSignal(cx, ""),
+		pendingLinkMenu:   nsgocore.NewSignal[*canvasPendingLinkMenu](cx, nil),
 		hoverNodeID:       nsgocore.NewSignal(cx, ""),
 		hoverPortSig:      nsgocore.NewSignal(cx, canvasPortHit{}),
 		strokesRev:        nsgocore.NewSignal(cx, 0),
@@ -701,8 +710,16 @@ func (c *canvasController) Redo() {
 	c.applyData(next, true)
 }
 
+func (c *canvasController) clearPendingLinkMenu() {
+	if c.pendingLinkMenu.GetUntracked() != nil {
+		c.pendingLinkMenu.Set(nil)
+		c.markRenderDirty()
+	}
+}
+
 func (c *canvasController) SetTool(t string) {
 	c.finishInteraction()
+	c.clearPendingLinkMenu()
 	c.editingTextNodeID.Set("")
 	c.tool.Set(t)
 	if t != canvasToolBrush && t != canvasToolEraser {
@@ -909,7 +926,18 @@ func (c *canvasController) nodeHasEdges(nodeID string) bool {
 }
 
 func (c *canvasController) AddBoardNode(defaultLabelPrefix, connectFromNodeID string) core.CanvasNode {
+	var pos *core.CanvasStrokePoint
+	return c.addBoardNodeInternal(defaultLabelPrefix, connectFromNodeID, portSideRight, pos)
+}
+
+func (c *canvasController) AddBoardNodeAt(defaultLabelPrefix, connectNodeID string, connectSide canvasPortSide, wx, wy float64) core.CanvasNode {
+	pos := core.CanvasStrokePoint{X: wx, Y: wy}
+	return c.addBoardNodeInternal(defaultLabelPrefix, connectNodeID, connectSide, &pos)
+}
+
+func (c *canvasController) addBoardNodeInternal(defaultLabelPrefix, connectNodeID string, connectSide canvasPortSide, dropPos *core.CanvasStrokePoint) core.CanvasNode {
 	c.finishInteraction()
+	c.clearPendingLinkMenu()
 	nodes := c.nodesSig.GetUntracked()
 	boardCount := 0
 	maxZ := 0
@@ -926,8 +954,15 @@ func (c *canvasController) AddBoardNode(defaultLabelPrefix, connectFromNodeID st
 	zoom := clampZoom(cam.Zoom)
 	posX := cam.X + (c.viewportW*0.5)/zoom - w*0.5
 	posY := cam.Y + (c.viewportH*0.5)/zoom - h*0.5
-	if connectFromNodeID != "" {
-		if src, _, ok := findCanvasNode(nodes, connectFromNodeID); ok {
+	if dropPos != nil {
+		if connectSide == portSideLeft {
+			posX = dropPos.X - w
+		} else {
+			posX = dropPos.X
+		}
+		posY = dropPos.Y - h*0.5
+	} else if connectNodeID != "" {
+		if src, _, ok := findCanvasNode(nodes, connectNodeID); ok {
 			posX = src.X + src.W + 84
 			posY = src.Y
 		}
@@ -948,12 +983,16 @@ func (c *canvasController) AddBoardNode(defaultLabelPrefix, connectFromNodeID st
 	}
 	c.pushUndo(c.snapshotData())
 	c.nodesSig.Set(append(slices.Clone(nodes), newNode))
-	if connectFromNodeID != "" {
+	if connectNodeID != "" {
+		fromID, toID := connectNodeID, newNode.ID
+		if connectSide == portSideLeft {
+			fromID, toID = newNode.ID, connectNodeID
+		}
 		edges := c.edgesSig.GetUntracked()
 		c.edgesSig.Set(append(slices.Clone(edges), core.CanvasEdge{
 			ID:         fmt.Sprintf("edge_%d", time.Now().UnixNano()),
-			FromNodeID: connectFromNodeID,
-			ToNodeID:   newNode.ID,
+			FromNodeID: fromID,
+			ToNodeID:   toID,
 			CreatedAt:  time.Now().UnixMilli(),
 		}))
 	}
@@ -965,7 +1004,18 @@ func (c *canvasController) AddBoardNode(defaultLabelPrefix, connectFromNodeID st
 }
 
 func (c *canvasController) AddTextNode(defaultLabelPrefix, text, connectFromNodeID string) core.CanvasNode {
+	var pos *core.CanvasStrokePoint
+	return c.addTextNodeInternal(defaultLabelPrefix, text, connectFromNodeID, portSideRight, pos)
+}
+
+func (c *canvasController) AddTextNodeAt(defaultLabelPrefix, text, connectNodeID string, connectSide canvasPortSide, wx, wy float64) core.CanvasNode {
+	pos := core.CanvasStrokePoint{X: wx, Y: wy}
+	return c.addTextNodeInternal(defaultLabelPrefix, text, connectNodeID, connectSide, &pos)
+}
+
+func (c *canvasController) addTextNodeInternal(defaultLabelPrefix, text, connectNodeID string, connectSide canvasPortSide, dropPos *core.CanvasStrokePoint) core.CanvasNode {
 	c.finishInteraction()
+	c.clearPendingLinkMenu()
 	nodes := c.nodesSig.GetUntracked()
 	textCount := 0
 	maxZ := 0
@@ -982,8 +1032,15 @@ func (c *canvasController) AddTextNode(defaultLabelPrefix, text, connectFromNode
 	zoom := clampZoom(cam.Zoom)
 	posX := cam.X + (c.viewportW*0.5)/zoom - w*0.5
 	posY := cam.Y + (c.viewportH*0.5)/zoom - h*0.5
-	if connectFromNodeID != "" {
-		if src, _, ok := findCanvasNode(nodes, connectFromNodeID); ok {
+	if dropPos != nil {
+		if connectSide == portSideLeft {
+			posX = dropPos.X - w
+		} else {
+			posX = dropPos.X
+		}
+		posY = dropPos.Y - h*0.5
+	} else if connectNodeID != "" {
+		if src, _, ok := findCanvasNode(nodes, connectNodeID); ok {
 			posX = src.X + src.W + 84
 			posY = src.Y
 		}
@@ -1005,12 +1062,16 @@ func (c *canvasController) AddTextNode(defaultLabelPrefix, text, connectFromNode
 	}
 	c.pushUndo(c.snapshotData())
 	c.nodesSig.Set(append(slices.Clone(nodes), newNode))
-	if connectFromNodeID != "" {
+	if connectNodeID != "" {
+		fromID, toID := connectNodeID, newNode.ID
+		if connectSide == portSideLeft {
+			fromID, toID = newNode.ID, connectNodeID
+		}
 		edges := c.edgesSig.GetUntracked()
 		c.edgesSig.Set(append(slices.Clone(edges), core.CanvasEdge{
 			ID:         fmt.Sprintf("edge_%d", time.Now().UnixNano()),
-			FromNodeID: connectFromNodeID,
-			ToNodeID:   newNode.ID,
+			FromNodeID: fromID,
+			ToNodeID:   toID,
 			CreatedAt:  time.Now().UnixMilli(),
 		}))
 	}
@@ -1042,6 +1103,10 @@ func (c *canvasController) UpdateNodeText(nodeID, text string) {
 	c.commitToWorkspace(true)
 }
 
+func canvasNodeResizable(n core.CanvasNode) bool {
+	return n.Kind == core.CanvasNodeKindText || n.Kind == core.CanvasNodeKindBoard
+}
+
 func (c *canvasController) hitTestResizeHandle(sx, sy float64) (core.CanvasNode, canvasResizeHandle) {
 	if c.tool.GetUntracked() != canvasToolSelect {
 		return core.CanvasNode{}, resizeHandleNone
@@ -1051,7 +1116,7 @@ func (c *canvasController) hitTestResizeHandle(sx, sy float64) (core.CanvasNode,
 		return core.CanvasNode{}, resizeHandleNone
 	}
 	n, _, ok := findCanvasNode(c.nodesSig.GetUntracked(), selID)
-	if !ok || n.Status == core.CanvasNodeStatusGenerating {
+	if !ok || n.Status == core.CanvasNodeStatusGenerating || !canvasNodeResizable(n) {
 		return core.CanvasNode{}, resizeHandleNone
 	}
 	x0, y0 := c.worldToScreen(n.X, n.Y)
@@ -1612,6 +1677,10 @@ func (c *canvasController) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 		}
 		return true
 	case "escape":
+		if c.pendingLinkMenu.GetUntracked() != nil {
+			c.clearPendingLinkMenu()
+			return true
+		}
 		if c.editingTextNodeID.GetUntracked() != "" {
 			c.editingTextNodeID.Set("")
 			return true
@@ -1657,6 +1726,7 @@ func (c *canvasController) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 	if c.mode != canvasModeIdle {
 		c.finishInteraction()
 	}
+	c.clearPendingLinkMenu()
 
 	sx := float64(ev.Position.X)
 	sy := float64(ev.Position.Y)
@@ -1747,6 +1817,7 @@ func (c *canvasController) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 		if pn, pside := c.hitTestPort(sx, sy); pside != portSideNone {
 			c.mode = canvasModeLink
 			c.activeButton = ev.Button
+			c.dragStartScreen = ev.Position
 			c.selectedEdgeID.Set("")
 			c.liveLink = &canvasLiveLink{
 				FromNodeID: pn.ID,
@@ -1964,7 +2035,9 @@ func (c *canvasController) HandleMouseMove(ev nsgocore.MouseEvent) {
 			return
 		}
 		start := c.resizeStartNode
-		aspect := max(0.1, c.resizeAspect)
+		if !canvasNodeResizable(start) {
+			return
+		}
 		dwx := dx / zoom
 		dwy := dy / zoom
 
@@ -1972,30 +2045,22 @@ func (c *canvasController) HandleMouseMove(ev nsgocore.MouseEvent) {
 		switch c.resizeHandle {
 		case resizeHandleSE:
 			newW = max(canvasMinNodeW, start.W+dwx)
-			newH = max(canvasMinNodeH, math.Round(newW/aspect))
-			newW = math.Round(newH * aspect)
+			newH = max(canvasMinNodeH, start.H+dwy)
 			newX = start.X
 			newY = start.Y
 		case resizeHandleNE:
 			newW = max(canvasMinNodeW, start.W+dwx)
-			newH = max(canvasMinNodeH, math.Round(newW/aspect))
-			newW = math.Round(newH * aspect)
+			newH = max(canvasMinNodeH, start.H-dwy)
 			newX = start.X
 			newY = start.Y + start.H - newH
 		case resizeHandleSW:
 			newW = max(canvasMinNodeW, start.W-dwx)
-			newH = max(canvasMinNodeH, math.Round(newW/aspect))
-			newW = math.Round(newH * aspect)
+			newH = max(canvasMinNodeH, start.H+dwy)
 			newX = start.X + start.W - newW
 			newY = start.Y
 		case resizeHandleNW:
-			delta := dwx
-			if math.Abs(dwy*aspect) > math.Abs(dwx) {
-				delta = dwy * aspect
-			}
-			newW = max(canvasMinNodeW, start.W-delta)
-			newH = max(canvasMinNodeH, math.Round(newW/aspect))
-			newW = math.Round(newH * aspect)
+			newW = max(canvasMinNodeW, start.W-dwx)
+			newH = max(canvasMinNodeH, start.H-dwy)
 			newX = start.X + start.W - newW
 			newY = start.Y + start.H - newH
 		}
@@ -2174,11 +2239,23 @@ func (c *canvasController) finishInteraction() {
 		lk := c.liveLink
 		c.liveLink = nil
 		c.markRenderDirty()
-		if lk != nil && lk.SnapNodeID != "" && lk.SnapNodeID != lk.FromNodeID {
-			if lk.FromSide == portSideLeft {
-				c.AddEdge(lk.SnapNodeID, lk.FromNodeID)
-			} else {
-				c.AddEdge(lk.FromNodeID, lk.SnapNodeID)
+		if lk != nil {
+			if lk.SnapNodeID != "" && lk.SnapNodeID != lk.FromNodeID {
+				c.clearPendingLinkMenu()
+				if lk.FromSide == portSideLeft {
+					c.AddEdge(lk.SnapNodeID, lk.FromNodeID)
+				} else {
+					c.AddEdge(lk.FromNodeID, lk.SnapNodeID)
+				}
+			} else if math.Hypot(lk.CurX-float64(c.dragStartScreen.X), lk.CurY-float64(c.dragStartScreen.Y)) >= 12 {
+				wx, wy := c.screenToWorld(lk.CurX, lk.CurY)
+				c.pendingLinkMenu.Set(&canvasPendingLinkMenu{
+					FromNodeID: lk.FromNodeID,
+					FromSide:   lk.FromSide,
+					WorldX:     wx,
+					WorldY:     wy,
+				})
+				c.markRenderDirty()
 			}
 		}
 	}

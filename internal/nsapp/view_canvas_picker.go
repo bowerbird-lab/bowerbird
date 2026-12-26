@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -24,6 +25,8 @@ type canvasPickerState struct {
 	items       *nsgocore.Signal[[]core.Item]
 	total       *nsgocore.Signal[int]
 	loading     *nsgocore.Signal[bool]
+	scrollY     *nsgocore.Signal[float64]
+	viewportH   *nsgocore.Signal[float64]
 	loadedOnce  bool
 	loadSeq     int
 	searchTimer *time.Timer
@@ -31,12 +34,14 @@ type canvasPickerState struct {
 
 func newCanvasPickerState(cx *nsgocore.Scope) *canvasPickerState {
 	p := &canvasPickerState{
-		open:     nsgocore.NewSignal(cx, false),
-		query:    nsgocore.NewSignal(cx, ""),
-		folderID: nsgocore.NewSignal(cx, ""),
-		items:    nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil),
-		total:    nsgocore.NewSignal(cx, 0),
-		loading:  nsgocore.NewSignal(cx, false),
+		open:      nsgocore.NewSignal(cx, false),
+		query:     nsgocore.NewSignal(cx, ""),
+		folderID:  nsgocore.NewSignal(cx, ""),
+		items:     nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil),
+		total:     nsgocore.NewSignal(cx, 0),
+		loading:   nsgocore.NewSignal(cx, false),
+		scrollY:   nsgocore.NewSignal(cx, 0.0),
+		viewportH: nsgocore.NewSignal(cx, 300.0),
 	}
 	cx.Cleanup(func() {
 		if p.searchTimer != nil {
@@ -93,6 +98,8 @@ func (p *canvasPickerState) reload(ws *Workspace, appendPage bool) {
 	if appendPage {
 		existing = p.items.Get()
 		offset = len(existing)
+	} else {
+		p.scrollY.Set(0)
 	}
 	var scope []string
 	if folderID != "" && ws.FolderIndex() != nil {
@@ -257,10 +264,47 @@ func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *c
 			}
 		})
 
-		grid := ui.ScrollView{
-			TestID:       "canvas-picker-scroll",
-			Style:        ui.FillRest,
-			ContentStyle: nsgocore.Style{Padding: nsgocore.Edges{Top: 2, Left: 10, Right: 10, Bottom: 10}, Gap: 8},
+		type pickerRowRange struct {
+			start int
+			end   int
+			total int
+		}
+		const pickerCols = 3
+		const pickerTileGap = 6.0
+		const pickerTileSize = 84.0
+		const pickerRowPitch = pickerTileSize + pickerTileGap
+		const pickerOverscan = 2
+		rowRange := nsgocore.NewMemo(cx, func() pickerRowRange {
+			n := len(p.items.Get())
+			totalRows := (n + pickerCols - 1) / pickerCols
+			if totalRows == 0 {
+				return pickerRowRange{}
+			}
+			sy := p.scrollY.Get()
+			vh := max(pickerTileSize, p.viewportH.Get())
+			start := max(0, int(math.Floor(sy/pickerRowPitch))-pickerOverscan)
+			end := min(totalRows, int(math.Ceil((sy+vh)/pickerRowPitch))+pickerOverscan)
+			return pickerRowRange{start: start, end: end, total: totalRows}
+		})
+
+		grid := nsgocore.Scroll{
+			TestID: "canvas-picker-scroll",
+			Style:  ui.FillRest.Merge(nsgocore.Style{Padding: nsgocore.Edges{Top: 2, Left: 10, Right: 10, Bottom: 10}}),
+			OnScroll: func(ev nsgocore.ScrollEvent) {
+				if ev.Stale {
+					return
+				}
+				p.scrollY.Set(max(0.0, float64(ev.Offset.Y)))
+				if ev.Size.Height > 0 {
+					p.viewportH.Set(float64(ev.Size.Height))
+				}
+				if ev.ContentSize.Height > 0 && ev.Size.Height > 0 &&
+					float64(ev.Offset.Y+ev.Size.Height) >= float64(ev.ContentSize.Height)-pickerRowPitch*2 {
+					if !p.loading.GetUntracked() && len(p.items.GetUntracked()) < p.total.GetUntracked() {
+						p.reload(ws, true)
+					}
+				}
+			},
 			Children: []nsgocore.Node{
 				nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 					list := p.items.Get()
@@ -280,12 +324,16 @@ func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *c
 						}
 					}
 
-					const cols = 3
-					const tileGap = 6.0
-					const tileSize = 84.0
-					rows := make([]nsgocore.Node, 0, (len(list)+cols-1)/cols)
-					for start := 0; start < len(list); start += cols {
-						end := min(len(list), start+cols)
+					rng := rowRange.Get()
+					containerH := float64(rng.total)*pickerRowPitch - pickerTileGap
+					if containerH < pickerTileSize {
+						containerH = pickerTileSize
+					}
+
+					children := make([]nsgocore.Node, 0, max(0, rng.end-rng.start))
+					for rowIdx := rng.start; rowIdx < rng.end; rowIdx++ {
+						start := rowIdx * pickerCols
+						end := min(len(list), start+pickerCols)
 						cells := make([]nsgocore.Node, 0, end-start)
 						for _, raw := range list[start:end] {
 							it := raw
@@ -293,13 +341,20 @@ func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *c
 
 							var thumbNode nsgocore.Node
 							if imgPath != "" {
-								thumbNode = nsgocore.Image{
-									Source:     nsgocore.Src(imgPath),
-									ResizeMode: nsgocore.Cover,
-									Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
+								thumbNode = nsgocore.View{
+									PointerEvents: nsgocore.PointerEventsNone,
+									Style:         nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
+									Children: []nsgocore.Node{
+										nsgocore.Image{
+											Source:     nsgocore.Src(imgPath),
+											ResizeMode: nsgocore.Cover,
+											Style:      nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pct(100)},
+										},
+									},
 								}
 							} else {
 								thumbNode = nsgocore.View{
+									PointerEvents: nsgocore.PointerEventsNone,
 									Style: ui.FillRest.Merge(nsgocore.Style{
 										AlignItems:     nsgocore.AlignCenter,
 										JustifyContent: nsgocore.JustifyCenter,
@@ -316,8 +371,8 @@ func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *c
 								TestID: "canvas-picker-item-" + it.ID,
 								Label:  it.Name,
 								Style: nsgocore.Style{
-									Width:        nsgocore.Pt(tileSize),
-									Height:       nsgocore.Pt(tileSize),
+									Width:        nsgocore.Pt(pickerTileSize),
+									Height:       nsgocore.Pt(pickerTileSize),
 									CornerRadius: 7,
 									Overflow:     nsgocore.Hidden,
 									BorderWidth:  1,
@@ -350,9 +405,11 @@ func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *c
 									if dx*dx+dy*dy >= 16 {
 										dragging = true
 										downActive = false
-										ws.StartSingleItemDrag(cx, it, func() {
+										if !ws.StartSingleItemDrag(cx, it, func() {
 											dragging = false
-										})
+										}) {
+											dragging = false
+										}
 									}
 								},
 								OnMouseUp: func(nsgocore.MouseButtonEvent) {
@@ -362,44 +419,24 @@ func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *c
 								Children: []nsgocore.Node{thumbNode},
 							})
 						}
-						rows = append(rows, nsgocore.View{
-							Style:    nsgocore.Style{Direction: nsgocore.Row, Gap: tileGap},
+						children = append(children, nsgocore.View{
+							Style: nsgocore.Style{
+								Position:  nsgocore.Absolute,
+								Left:      nsgocore.Pt(0),
+								Right:     nsgocore.Pt(0),
+								Top:       nsgocore.Pt(nsgocore.Points(float64(rowIdx) * pickerRowPitch)),
+								Direction: nsgocore.Row,
+								Gap:       pickerTileGap,
+							},
 							Children: cells,
 						})
 					}
 
-					total := p.total.Get()
-					if len(list) < total {
-						remaining := total - len(list)
-						rows = append(rows, nsgocore.View{
-							Style: nsgocore.Style{Padding: nsgocore.Edges{Top: 4}},
-							Children: []nsgocore.Node{
-								appui.FullWidthButton(ui.ButtonOutline, "canvas-picker-load-more", tr.Tf("canvas.pickerLoadMore", map[string]any{"remaining": remaining}), nil, func() {
-									p.reload(ws, true)
-								}),
-							},
-						})
+					return nsgocore.View{
+						Style:    nsgocore.Style{Height: nsgocore.Pt(nsgocore.Points(containerH))},
+						Children: children,
 					}
-					return nsgocore.View{Style: nsgocore.Style{Gap: tileGap}, Children: rows}
 				}),
-			},
-		}
-
-		hintBar := nsgocore.View{
-			Style: nsgocore.Style{
-				Padding:    nsgocore.Symmetric(7, 10),
-				FlexShrink: nsgocore.NoShrink,
-				Borders:    nsgocore.Edges{Top: 1},
-			},
-			StyleFunc: func() nsgocore.Style {
-				return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Top: colors.Border()}}
-			},
-			Children: []nsgocore.Node{
-				nsgocore.Text{
-					Content:   tr.T("canvas.pickerDragHint"),
-					Style:     nsgocore.Style{FontSize: 10.5, TextAlign: nsgocore.TextAlignCenter},
-					StyleFunc: ui.Colored(colors.Faint),
-				},
 			},
 		}
 
@@ -407,21 +444,21 @@ func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *c
 			TestID: "canvas-asset-picker",
 			Style: nsgocore.Style{
 				Position:     nsgocore.Absolute,
-				Left:         nsgocore.Pt(12),
-				Top:          nsgocore.Pt(12),
-				Bottom:       nsgocore.Pt(76),
-				Width:        nsgocore.Pt(288),
+				Left:         nsgocore.Pt(70),
+				Bottom:       nsgocore.Pt(74),
+				Width:        nsgocore.Pt(292),
+				Height:       nsgocore.Pt(380),
+				ZIndex:       30,
 				CornerRadius: 12,
 				BorderWidth:  1,
-				Overflow:     nsgocore.Hidden,
-				Shadows: []nsgocore.BoxShadow{
-					{Offset: nsgocore.Point{Y: 6}, Blur: 22, Color: ui.Black(0.18)},
-				},
 			},
 			StyleFunc: func() nsgocore.Style {
-				return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
+				return nsgocore.Style{
+					Background:  colors.Surface(),
+					BorderColor: colors.Border(),
+				}
 			},
-			Children: []nsgocore.Node{header, searchRow, folderStrip, grid, hintBar},
+			Children: []nsgocore.Node{header, searchRow, folderStrip, grid},
 		}
 	})
 }

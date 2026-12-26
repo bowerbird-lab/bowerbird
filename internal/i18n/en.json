@@ -1771,6 +1771,7 @@
     "textNodePlaceholder": "Write notes, prompts, or descriptions…",
     "addNextTextNode": "Add Linked Text Node",
     "addNextBoardNode": "Add Linked Whiteboard",
+    "linkAddNodeTitle": "Add node",
     "clearNodeLinks": "Disconnect Links",
     "removeLink": "Remove Link",
     "mediaVideo": "VIDEO",

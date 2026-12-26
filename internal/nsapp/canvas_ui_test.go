@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"bowerbird/core"
+	"bowerbird/internal/i18n"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
+	"github.com/nsgo-dev/nsgo/ui"
 )
 
 func TestWorkspace_CanvasesNavigationAndAIGeneration(t *testing.T) {
@@ -787,5 +789,261 @@ func TestCanvasDrawModal_FocusedSketchAndSync(t *testing.T) {
 	})
 	if len(ctrl.strokes) != 1 {
 		t.Fatalf("expected stylus eraser tip in select tool to erase directly, strokes=%d", len(ctrl.strokes))
+	}
+}
+
+func TestCanvasTextNode_SkeletonOnZoomOut(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasTextSkeletonTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+	tr := i18n.New("en")
+
+	var ctrl *canvasController
+	var nodeID string
+	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		ws.Bind(cx)
+		ctrl = newCanvasController(cx, ws)
+		cx.Cleanup(ctrl.Dispose)
+		colors := ui.ColorsOf(cx)
+		item := func() core.CanvasNode {
+			n, _, _ := findCanvasNode(ctrl.nodesSig.Get(), nodeID)
+			return n
+		}
+		key := canvasNodeContentKey{id: "txt_skel", kind: core.CanvasNodeKindText, label: "Text 1"}
+		nodeID = key.id
+		ctrl.nodesSig.Set([]core.CanvasNode{{
+			ID:        key.id,
+			Kind:      core.CanvasNodeKindText,
+			MediaType: "text",
+			Label:     key.label,
+			Text:      "Sample body",
+			X:         0,
+			Y:         0,
+			W:         240,
+			H:         220,
+			Status:    core.CanvasNodeStatusDone,
+		}})
+		return renderCanvasOverlayNodeInner(cx, ctrl, tr, colors, key, item)
+	}), nsgotest.Size(400, 400))
+
+	app.Find("id:canvas-text-preview-txt_skel")
+	if app.Exists("id:canvas-text-skeleton-txt_skel") {
+		t.Fatalf("expected normal zoom to show preview, not skeleton")
+	}
+
+	ctrl.cameraSig.Set(core.CanvasCamera{Zoom: 0.3})
+	app.Advance(16 * time.Millisecond)
+	app.Find("id:canvas-text-skeleton-txt_skel")
+	if app.Exists("id:canvas-text-preview-txt_skel") {
+		t.Fatalf("expected zoomed-out text node to render skeleton instead of preview")
+	}
+
+	ctrl.nodesSig.Set([]core.CanvasNode{{
+		ID:        "txt_skel",
+		Kind:      core.CanvasNodeKindText,
+		MediaType: "text",
+		Label:     "Text 1",
+		Text:      "Sample body",
+		X:         0,
+		Y:         0,
+		W:         900,
+		H:         800,
+		Status:    core.CanvasNodeStatusDone,
+	}})
+	app.Advance(16 * time.Millisecond)
+	app.Find("id:canvas-text-skeleton-txt_skel")
+	if app.Exists("id:canvas-text-preview-txt_skel") {
+		t.Fatalf("expected resizing a text node while zoomed out to keep skeleton mode")
+	}
+
+	ctrl.editingTextNodeID.Set("txt_skel")
+	app.Advance(16 * time.Millisecond)
+	app.Find("id:canvas-text-input-txt_skel")
+	if app.Exists("id:canvas-text-skeleton-txt_skel") {
+		t.Fatalf("expected active edit mode to bypass skeleton")
+	}
+
+	ctrl.editingTextNodeID.Set("")
+	app.Advance(16 * time.Millisecond)
+	app.Find("id:canvas-text-skeleton-txt_skel")
+
+	ctrl.cameraSig.Set(core.CanvasCamera{Zoom: 0.5})
+	app.Advance(16 * time.Millisecond)
+	app.Find("id:canvas-text-preview-txt_skel")
+	if app.Exists("id:canvas-text-skeleton-txt_skel") {
+		t.Fatalf("expected zooming back in to restore preview")
+	}
+}
+
+func TestCanvasLinkDrag_EmptySpaceOpensAddMenu(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasLinkMenuTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	var ctrl *canvasController
+	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		ws.Bind(cx)
+		ctrl = newCanvasController(cx, ws)
+		cx.Cleanup(ctrl.Dispose)
+		return nsgocore.View{TestID: "link-menu-test-root"}
+	}), nsgotest.Size(1200, 800))
+	_ = app
+
+	ws.CreateAndOpenCanvas("Link Menu Board")
+	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+
+	src := ctrl.AddTextNode("Text", "Source", "")
+	ctrl.editingTextNodeID.Set("")
+	ctrl.selectedIDs.Set([]string{src.ID})
+
+	rx, ry := ctrl.nodePortScreenPos(src, portSideRight)
+	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: nsgocore.Points(rx), Y: nsgocore.Points(ry)},
+		Clicks:   1,
+	})
+	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+		Position:      nsgocore.Point{X: nsgocore.Points(rx + 180), Y: nsgocore.Points(ry + 40)},
+		PressedButton: nsgocore.MouseButtonLeft,
+	})
+	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: nsgocore.Points(rx + 180), Y: nsgocore.Points(ry + 40)},
+		Clicks:   1,
+	})
+
+	pm := ctrl.pendingLinkMenu.GetUntracked()
+	if pm == nil || pm.FromNodeID != src.ID || pm.FromSide != portSideRight {
+		t.Fatalf("expected pendingLinkMenu from right port, got %+v", pm)
+	}
+
+	added := ctrl.AddTextNodeAt("Text", "Next", pm.FromNodeID, pm.FromSide, pm.WorldX, pm.WorldY)
+	if ctrl.pendingLinkMenu.GetUntracked() != nil {
+		t.Fatalf("expected pendingLinkMenu to clear after creating node")
+	}
+	edges := ctrl.edgesSig.GetUntracked()
+	if len(edges) != 1 || edges[0].FromNodeID != src.ID || edges[0].ToNodeID != added.ID {
+		t.Fatalf("expected edge %s -> %s, got %+v", src.ID, added.ID, edges)
+	}
+
+	ctrl.selectedIDs.Set([]string{src.ID})
+	lx, ly := ctrl.nodePortScreenPos(src, portSideLeft)
+	ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: nsgocore.Points(lx), Y: nsgocore.Points(ly)},
+		Clicks:   1,
+	})
+	ctrl.HandleMouseMove(nsgocore.MouseEvent{
+		Position:      nsgocore.Point{X: nsgocore.Points(lx - 140), Y: nsgocore.Points(ly)},
+		PressedButton: nsgocore.MouseButtonLeft,
+	})
+	ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: nsgocore.Points(lx - 140), Y: nsgocore.Points(ly)},
+		Clicks:   1,
+	})
+	pm = ctrl.pendingLinkMenu.GetUntracked()
+	if pm == nil || pm.FromNodeID != src.ID || pm.FromSide != portSideLeft {
+		t.Fatalf("expected pendingLinkMenu from left port, got %+v", pm)
+	}
+	board := ctrl.AddBoardNodeAt("Board", pm.FromNodeID, pm.FromSide, pm.WorldX, pm.WorldY)
+	edges = ctrl.edgesSig.GetUntracked()
+	if len(edges) != 2 || edges[1].FromNodeID != board.ID || edges[1].ToNodeID != src.ID {
+		t.Fatalf("expected edge %s -> %s, got %+v", board.ID, src.ID, edges)
+	}
+
+	ctrl.pendingLinkMenu.Set(&canvasPendingLinkMenu{FromNodeID: src.ID, FromSide: portSideRight})
+	ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "escape"})
+	if ctrl.pendingLinkMenu.GetUntracked() != nil {
+		t.Fatalf("expected Escape to dismiss pendingLinkMenu")
+	}
+}
+
+func TestCanvasResize_FreeForTextAndBoardLockedForMedia(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasResizePolicyTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	var ctrl *canvasController
+	app := nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		ws.Bind(cx)
+		ctrl = newCanvasController(cx, ws)
+		cx.Cleanup(ctrl.Dispose)
+		return nsgocore.View{TestID: "resize-policy-test-root"}
+	}), nsgotest.Size(1200, 800))
+	_ = app
+
+	ws.CreateAndOpenCanvas("Resize Policy")
+	ctrl.syncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+
+	ctrl.nodesSig.Set([]core.CanvasNode{
+		{ID: "txt1", Kind: core.CanvasNodeKindText, MediaType: "text", X: 100, Y: 100, W: 200, H: 200},
+		{ID: "brd1", Kind: core.CanvasNodeKindBoard, MediaType: "board", X: 400, Y: 100, W: 200, H: 200},
+		{ID: "img1", Kind: core.CanvasNodeKindItem, MediaType: "image", X: 700, Y: 100, W: 300, H: 200},
+	})
+	ctrl.cameraSig.Set(core.CanvasCamera{Zoom: 1})
+
+	dragSE := func(nodeID string, dx, dy float64) core.CanvasNode {
+		ctrl.selectedIDs.Set([]string{nodeID})
+		n, _, ok := findCanvasNode(ctrl.nodesSig.GetUntracked(), nodeID)
+		if !ok {
+			t.Fatalf("node %s missing", nodeID)
+		}
+		sx, sy := ctrl.worldToScreen(n.X+n.W, n.Y+n.H)
+		ctrl.HandleMouseDown(nsgocore.MouseButtonEvent{
+			Button:   nsgocore.MouseButtonLeft,
+			Position: nsgocore.Point{X: nsgocore.Points(sx), Y: nsgocore.Points(sy)},
+			Clicks:   1,
+		})
+		ctrl.HandleMouseMove(nsgocore.MouseEvent{
+			Position:      nsgocore.Point{X: nsgocore.Points(sx + dx), Y: nsgocore.Points(sy + dy)},
+			PressedButton: nsgocore.MouseButtonLeft,
+		})
+		ctrl.HandleMouseUp(nsgocore.MouseButtonEvent{
+			Button:   nsgocore.MouseButtonLeft,
+			Position: nsgocore.Point{X: nsgocore.Points(sx + dx), Y: nsgocore.Points(sy + dy)},
+			Clicks:   1,
+		})
+		updated, _, _ := findCanvasNode(ctrl.nodesSig.GetUntracked(), nodeID)
+		return updated
+	}
+
+	txt := dragSE("txt1", 120, 20)
+	if txt.W != 320 || txt.H != 220 {
+		t.Fatalf("expected text node free resize to 320x220, got %vx%v", txt.W, txt.H)
+	}
+	brd := dragSE("brd1", 40, 140)
+	if brd.W != 240 || brd.H != 340 {
+		t.Fatalf("expected board node free resize to 240x340, got %vx%v", brd.W, brd.H)
+	}
+	img := dragSE("img1", 150, 10)
+	if img.W != 300 || img.H != 200 {
+		t.Fatalf("expected image node to disallow resizing and stay 300x200, got %vx%v", img.W, img.H)
+	}
+	ctrl.selectedIDs.Set([]string{"img1"})
+	sx, sy := ctrl.worldToScreen(img.X+img.W, img.Y+img.H)
+	if _, h := ctrl.hitTestResizeHandle(sx, sy); h != resizeHandleNone {
+		t.Fatalf("expected no resize handle on image node, got %v", h)
 	}
 }
