@@ -1419,6 +1419,13 @@ func TestWorkspace_CanvasAssetPickerWithManyFolders(t *testing.T) {
 	app.Find("id:canvas-picker-item-" + it2.ID)
 }
 
+func TestCanvasGPUShaderModulesCompile(t *testing.T) {
+	gridMod, cardMod, capsuleMod, flatMod := canvasGPUShaderModules()
+	if gridMod == nil || cardMod == nil || capsuleMod == nil || flatMod == nil {
+		t.Fatal("expected all canvas GPU shader modules to compile")
+	}
+}
+
 func BenchmarkLiveStrokeAppendPoint(b *testing.B) {
 	stream := newLiveStrokeStream(core.CanvasStroke{
 		ID:      "bench_live",

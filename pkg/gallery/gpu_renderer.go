@@ -193,7 +193,7 @@ fn sdRoundBox(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
 	return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - cr;
 }
 
-fn sampleAtlas(useLo: bool, slotIdx: f32, uvExtent: vec2<f32>, localUv: vec2<f32>) -> vec3<f32> {
+fn sampleAtlas(useLo: bool, slotIdx: f32, uvExtent: vec2<f32>, localUv: vec2<f32>) -> vec4<f32> {
 	let gridN = select(u.grids.x, u.grids.z, useLo);
 	let tilePx = select(u.grids.y, u.grids.w, useLo);
 	let row = floor(slotIdx / gridN);
@@ -202,9 +202,9 @@ fn sampleAtlas(useLo: bool, slotIdx: f32, uvExtent: vec2<f32>, localUv: vec2<f32
 	let safeUv = clamp(localUv * uvExtent, vec2<f32>(pad, pad), max(uvExtent - vec2<f32>(pad, pad), vec2<f32>(pad, pad)));
 	let atlasUv = (vec2<f32>(col, row) + safeUv) / gridN;
 	if (useLo) {
-		return textureSampleLevel(atlasLo, atlasSamp, atlasUv, 0.0).rgb;
+		return textureSampleLevel(atlasLo, atlasSamp, atlasUv, 0.0);
 	}
-	return textureSampleLevel(atlasHi, atlasSamp, atlasUv, 0.0).rgb;
+	return textureSampleLevel(atlasHi, atlasSamp, atlasUv, 0.0);
 }
 
 @fragment
@@ -255,6 +255,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	if (d <= aa) {
 		let cardMask = 1.0 - smoothstep(-aa, aa, d);
 		var cardRGB = in.surface.rgb;
+		var cardAlpha = 1.0;
 
 		if (hasHi || hasLo) {
 			let uv01 = (in.local + in.halfSize) / max(in.halfSize * 2.0, vec2<f32>(1.0, 1.0));
@@ -271,13 +272,14 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 			let maxDimPx = max(in.halfSize.x, in.halfSize.y) * 2.0 * dpr;
 			let useLo = (!hasHi) || (hasLo && maxDimPx <= 68.0) || isPrivacy;
 			let slotIdx = select(in.uvInfo.x, in.uvInfo.y, useLo);
-			var texRGB = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, coverUv);
+			let texSample = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, coverUv);
+			let texA = clamp(in.extra.x, 0.0, 1.0);
 			if (isPrivacy) {
-				let c0 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.22, 0.24));
-				let c1 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.78, 0.26));
-				let c2 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.26, 0.76));
-				let c3 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.74, 0.74));
-				let c4 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.50, 0.50));
+				let c0 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.22, 0.24)).rgb;
+				let c1 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.78, 0.26)).rgb;
+				let c2 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.26, 0.76)).rgb;
+				let c3 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.74, 0.74)).rgb;
+				let c4 = sampleAtlas(useLo, slotIdx, in.uvInfo.zw, vec2<f32>(0.50, 0.50)).rgb;
 				let seedA = fract(sin(slotIdx * 12.9898 + 1.23) * 43758.5453);
 				let seedB = fract(sin(slotIdx * 78.233 + 4.56) * 24634.6345);
 				let warp = vec2<f32>(
@@ -292,10 +294,17 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 				wash = mix(vec3<f32>(luma, luma, luma), wash, 0.35);
 				let gSeed = dot(floor(uv01 * vec2<f32>(48.0, 48.0)) + vec2<f32>(slotIdx * 17.3, slotIdx * 9.1), vec2<f32>(12.9898, 78.233));
 				let noise = (fract(sin(gSeed) * 43758.5453) - 0.5) * 0.16;
-				texRGB = clamp(mix(wash, in.surface.rgb, 0.56) + vec3<f32>(noise, noise, noise), vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
+				let texRGB = clamp(mix(wash, in.surface.rgb, 0.56) + vec3<f32>(noise, noise, noise), vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
+				cardRGB = mix(cardRGB, texRGB, texA);
+			} else {
+				let blended = mix(vec4<f32>(in.surface.rgb, 1.0), texSample, texA);
+				cardAlpha = clamp(blended.a, 0.0, 1.0);
+				if (blended.a > 0.0001) {
+					cardRGB = min(blended.rgb / blended.a, vec3<f32>(1.0, 1.0, 1.0));
+				} else {
+					cardRGB = vec3<f32>(0.0, 0.0, 0.0);
+				}
 			}
-			let texA = clamp(in.extra.x, 0.0, 1.0);
-			cardRGB = mix(cardRGB, texRGB, texA);
 		}
 
 		if (isCollage) {
@@ -307,7 +316,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 			cardRGB = mix(cardRGB, vec3<f32>(1.0, 1.0, 1.0), 0.04);
 		}
 
-		let cardA = cardMask * alpha;
+		let cardA = cardMask * alpha * cardAlpha;
+		outA = shadowA * cardAlpha;
 		outRGB = mix(outRGB, cardRGB, cardA);
 		outA = max(outA, cardA);
 	}

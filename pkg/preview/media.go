@@ -44,17 +44,40 @@ func RenderContent(cx *nsgocore.Scope, rawSpec Spec, ctrl *Controller) nsgocore.
 	case KindImage:
 		return renderImagePreview(cx, spec, ctrl, item)
 	case KindVideo:
-		return nsgocore.Video{
-			TestID:     "preview-video",
-			Source:     item.FilePath,
-			Controls:   true,
-			ResizeMode: nsgocore.Contain,
+		return nsgocore.View{
 			StyleFunc: func() nsgocore.Style {
 				st := vp()
 				return nsgocore.Style{
-					Width:  nsgocore.Pt(nsgocore.Points(st.StageWidth)),
-					Height: nsgocore.Pt(nsgocore.Points(st.StageHeight)),
+					Width:      nsgocore.Pt(nsgocore.Points(st.StageWidth)),
+					Height:     nsgocore.Pt(nsgocore.Points(st.StageHeight)),
+					Background: nsgocore.Transparent,
+					Overflow:   nsgocore.Hidden,
 				}
+			},
+			Children: []nsgocore.Node{
+				nsgocore.Video{
+					TestID:     "preview-video",
+					Source:     item.FilePath,
+					Controls:   true,
+					ResizeMode: nsgocore.Contain,
+					OnLoad: func(info nsgocore.VideoInfo) {
+						if info.Size.Width > 0 && info.Size.Height > 0 {
+							ctrl.SetNaturalSize(float64(info.Size.Width), float64(info.Size.Height))
+						}
+					},
+					StyleFunc: func() nsgocore.Style {
+						st := vp()
+						rect := st.ImageRect()
+						return nsgocore.Style{
+							Position:   nsgocore.Absolute,
+							Left:       nsgocore.Pt(rect.Origin.X),
+							Top:        nsgocore.Pt(rect.Origin.Y),
+							Width:      nsgocore.Pt(rect.Size.Width),
+							Height:     nsgocore.Pt(rect.Size.Height),
+							Background: nsgocore.Transparent,
+						}
+					},
+				},
 			},
 		}
 	case KindAudio:

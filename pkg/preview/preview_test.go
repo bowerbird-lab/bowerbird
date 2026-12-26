@@ -417,3 +417,25 @@ func TestControllerPageNavigationAndZoomPanPrecedence(t *testing.T) {
 		t.Fatalf("expected vertical pan offset < 0 after Down, got %v", ctrl.StateUntracked().OffsetY)
 	}
 }
+
+func TestVideoPreviewFitsAspectWithoutBlackBackground(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		return Render(cx, Spec{
+			Item: Item{
+				ID:       "vid-1",
+				Kind:     KindVideo,
+				FilePath: "/tmp/demo.mp4",
+				Width:    600,
+				Height:   1200,
+			},
+		})
+	}, nsgotest.Size(800, 600))
+	v := app.Find("id:preview-video")
+	if v.Style.Background != nsgocore.Transparent {
+		t.Fatalf("expected transparent video background, got %v", v.Style.Background)
+	}
+	b := v.Bounds()
+	if b.Size.Width >= 700 {
+		t.Fatalf("expected portrait video to fit aspect ratio instead of spanning stage width, got %.1fx%.1f", b.Size.Width, b.Size.Height)
+	}
+}

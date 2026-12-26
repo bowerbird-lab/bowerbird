@@ -152,9 +152,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		}
 	}
 	let sampled = textureSample(cardTex, cardSamp, clamp(uv, vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0)));
-	var baseCol = u.fillColor;
+	var basePremul = vec4<f32>(u.fillColor.rgb * u.fillColor.a, u.fillColor.a);
 	if (hasTex > 0.5 && insideTex > 0.5) {
-		baseCol = sampled;
+		basePremul = sampled;
 	}
 
 	let d = sdRoundedBox(p, halfSize, radius);
@@ -168,9 +168,14 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		innerMask = 1.0 - smoothstep(-0.75, 0.75, d + borderW);
 		borderMask = clamp(fillMask - innerMask, 0.0, 1.0);
 	}
-	let bodyRgb = mix(baseCol.rgb, u.borderColor.rgb, borderMask * u.borderColor.a);
-	let bodyA = max(baseCol.a * innerMask, u.borderColor.a * borderMask);
-	return vec4<f32>(bodyRgb, bodyA);
+	let inner = basePremul * innerMask;
+	let borderA = u.borderColor.a * borderMask;
+	let border = vec4<f32>(u.borderColor.rgb * borderA, borderA);
+	let outCol = border + inner * (1.0 - border.a);
+	if (outCol.a <= 0.001) {
+		discard;
+	}
+	return outCol;
 }
 `
 
@@ -682,7 +687,7 @@ func (r *CanvasRenderer) OnReady(dev *gpu.Device) {
 		},
 		Targets: []gpu.ColorTargetState{{
 			Format: fmtColor,
-			Blend:  gpu.BlendAlpha(),
+			Blend:  gpu.BlendPremultipliedAlpha(),
 		}},
 	})
 	if err != nil {
@@ -1417,7 +1422,6 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 	var cards []cardDraw
 	borderDefR, borderDefG, borderDefB, borderDefA := colorToRGBAf(r.colors.Border())
 	insetR, insetG, insetB, insetA := colorToRGBAf(r.colors.Inset())
-	surfR, surfG, surfB, surfA := colorToRGBAf(r.colors.Surface())
 
 	for _, n := range nodes {
 		if n.Kind == core.CanvasNodeKindText || n.Status == core.CanvasNodeStatusGenerating || n.Status == core.CanvasNodeStatusError {
@@ -1456,7 +1460,7 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 			hasTexF = 0.0
 		} else if hasTex {
 			hasTexF = 1.0
-			fr, fg, fb, fa = surfR, surfG, surfB, surfA
+			fr, fg, fb, fa = 0, 0, 0, 0
 		}
 		packFloats(uSlice.Data,
 			vw, vh, 0, 0,
@@ -1613,6 +1617,7 @@ func (r *CanvasRenderer) renderFocusedDrawFrame(frame *gpu.Frame) {
 	fR, fG, fB, fA := float32(1), float32(1), float32(1), float32(1)
 	if n.Kind != core.CanvasNodeKindBoard && hasTex {
 		hasTexF = 1.0
+		fR, fG, fB, fA = 0, 0, 0, 0
 	} else if n.Kind != core.CanvasNodeKindBoard {
 		fR, fG, fB, fA = colorToRGBAf(r.colors.Surface())
 	}
