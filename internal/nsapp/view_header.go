@@ -12,7 +12,7 @@ import (
 )
 
 func isGalleryBrowseNav(nav string) bool {
-	return nav != NavTags
+	return nav != NavTags && nav != NavCanvases
 }
 
 func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.HeaderSlot {
@@ -54,6 +54,9 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 				if ws.previewOpen != nil && ws.previewOpen.Get() {
 					return renderPreviewHeaderContent(cx, host, ws, tr)
 				}
+				if ws.nav.Get() == NavCanvases {
+					return renderCanvasHeaderContent(cx, host, ws, tr)
+				}
 				if !isGalleryBrowseNav(ws.nav.Get()) {
 					return nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}}
 				}
@@ -64,6 +67,9 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				if ws.previewOpen != nil && ws.previewOpen.Get() {
 					return renderPreviewHeaderActions(cx, host, ws, tr)
+				}
+				if ws.nav.Get() == NavCanvases {
+					return renderCanvasHeaderActions(cx, ws, tr)
 				}
 				if !isGalleryBrowseNav(ws.nav.Get()) {
 					return nil

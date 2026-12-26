@@ -20,7 +20,7 @@ const (
 
 var (
 	ErrReadOnly          = errors.New("MCP write operations are disabled; enable write mode in Bowerbird Settings -> MCP")
-	ErrTrashDisabled     = errors.New("MCP move-to-trash permission is disabled; enable Move to Trash permission in Bowerbird Settings -> MCP")
+	ErrTrashDisabled     = errors.New("MCP delete/trash operations are disabled by default; enable Move to Trash / Delete permission in Bowerbird Settings -> MCP")
 	ErrNoActiveLibrary   = errors.New("no active library is open in Bowerbird")
 	ErrLibraryNotFound   = errors.New("requested library was not found")
 	ErrLibraryMismatch   = errors.New("item reference library does not match library parameter")
@@ -393,6 +393,120 @@ type WorkspaceContext struct {
 	SelectedIDs      []string          `json:"selectedIds"`
 	ActiveItemID     string            `json:"activeItemId,omitempty"`
 	SelectedItems    []ItemSummary     `json:"selectedItems,omitempty"`
+	CanvasState      *CanvasState      `json:"canvasState,omitempty"`
+}
+
+type CanvasSummary struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	SortOrder   int    `json:"sortOrder"`
+	ItemCount   int    `json:"itemCount"`
+	StrokeCount int    `json:"strokeCount"`
+	CreatedAt   int64  `json:"createdAt"`
+	UpdatedAt   int64  `json:"updatedAt"`
+}
+
+type CanvasStrokePoint struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+type CanvasStroke struct {
+	ID           string              `json:"id"`
+	Tool         string              `json:"tool"`
+	Color        string              `json:"color"`
+	Width        float64             `json:"width"`
+	TargetItemID string              `json:"targetItemId,omitempty"`
+	Points       []CanvasStrokePoint `json:"points"`
+	CreatedAt    int64               `json:"createdAt,omitempty"`
+}
+
+type CanvasCamera struct {
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	Zoom float64 `json:"zoom"`
+}
+
+type CanvasNodeInfo struct {
+	ID           string         `json:"id"`
+	Kind         string         `json:"kind"`
+	ItemID       string         `json:"itemId,omitempty"`
+	QualifiedID  string         `json:"qualifiedId,omitempty"`
+	X            float64        `json:"x"`
+	Y            float64        `json:"y"`
+	W            float64        `json:"w"`
+	H            float64        `json:"h"`
+	ZOrder       int            `json:"zOrder,omitempty"`
+	Prompt       string         `json:"prompt,omitempty"`
+	Model        string         `json:"model,omitempty"`
+	Status       string         `json:"status,omitempty"`
+	HasStrokes   bool           `json:"hasStrokes,omitempty"`
+	StrokeCount  int            `json:"strokeCount,omitempty"`
+	Strokes      []CanvasStroke `json:"strokes,omitempty"`
+	Item         *ItemSummary   `json:"item,omitempty"`
+	VariantCount int            `json:"variantCount,omitempty"`
+	VariantOf    string         `json:"variantOf,omitempty"`
+	FilePath     string         `json:"filePath,omitempty"`
+}
+
+type CanvasState struct {
+	WindowKey       string           `json:"windowKey,omitempty"`
+	LibraryID       string           `json:"libraryId,omitempty"`
+	CanvasID        string           `json:"canvasId"`
+	CanvasName      string           `json:"canvasName"`
+	Camera          CanvasCamera     `json:"camera"`
+	NodeCount       int              `json:"nodeCount"`
+	StrokeCount     int              `json:"strokeCount"`
+	SelectedNodeIDs []string         `json:"selectedNodeIds"`
+	SelectedNodes   []CanvasNodeInfo `json:"selectedNodes,omitempty"`
+	Nodes           []CanvasNodeInfo `json:"nodes,omitempty"`
+}
+
+type CanvasAddResult struct {
+	Canvas     *CanvasState `json:"canvas"`
+	AddedItems []ItemDetail `json:"addedItems,omitempty"`
+}
+
+type CanvasImportParams struct {
+	Library    string
+	CanvasID   string
+	FilePath   string
+	URL        string
+	Base64     string
+	Filename   string
+	Name       string
+	Note       string
+	Prompt     string
+	Tags       []string
+	FolderIDs  []string
+	X          *float64
+	Y          *float64
+	PlaceRight string
+}
+
+type CanvasVersionParams struct {
+	Library     string
+	CanvasID    string
+	TargetID    string
+	NewItemID   string
+	FilePath    string
+	URL         string
+	Base64      string
+	Filename    string
+	Name        string
+	Note        string
+	Prompt      string
+	Tags        []string
+	FolderIDs   []string
+	AddToCanvas bool
+	PlaceNearID string
+}
+
+type CanvasVersionResult struct {
+	PrimaryItem  *ItemDetail   `json:"primaryItem"`
+	NewItem      *ItemDetail   `json:"newItem"`
+	VariantGroup *VariantGroup `json:"variantGroup"`
+	Canvas       *CanvasState  `json:"canvas,omitempty"`
 }
 
 type WorkspaceViewUpdate struct {
@@ -411,6 +525,8 @@ type WorkspaceBridge interface {
 	GetWorkspaceContext(includeItems bool) (*WorkspaceContext, error)
 	GetWindowContext(windowKey string, includeItems bool) (*WorkspaceContext, error)
 	SetWorkspaceView(update WorkspaceViewUpdate) (*WorkspaceContext, error)
+	GetCanvasState(windowKey string) (*CanvasState, error)
+	RefreshActiveCanvas(canvasID string)
 }
 
 type Backend interface {
@@ -449,6 +565,14 @@ type Backend interface {
 
 	TrashItems(ctx context.Context, library string, itemIDs []string) (int, error)
 	RestoreItems(ctx context.Context, library string, itemIDs []string) (int, error)
+
+	ListCanvases(ctx context.Context, library string) ([]CanvasSummary, error)
+	CreateCanvas(ctx context.Context, library string, name string, itemIDs []string) (*CanvasState, error)
+	GetCanvas(ctx context.Context, library string, canvasID string) (*CanvasState, error)
+	AddItemsToCanvas(ctx context.Context, library string, canvasID string, itemIDs []string) (*CanvasAddResult, error)
+	ImportItemToCanvas(ctx context.Context, params CanvasImportParams) (*CanvasAddResult, error)
+	CreateCanvasItemVersion(ctx context.Context, params CanvasVersionParams) (*CanvasVersionResult, error)
+	GetAnnotatedNodeImage(ctx context.Context, library string, canvasID string, nodeID string) (*ItemImage, error)
 
 	WorkspaceBridge() WorkspaceBridge
 }

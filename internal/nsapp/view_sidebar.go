@@ -41,9 +41,17 @@ func railActionDefs(ws *Workspace, tr *i18n.Bundle) map[string]railActionDef {
 			label:  tr.T("sidebar.allItems"),
 			icon:   icons.LayoutGrid,
 			active: func() bool {
-				return ws.nav.Get() != NavTags && ws.nav.Get() != NavRecent && ws.nav.Get() != NavTrash
+				return ws.nav.Get() != NavTags && ws.nav.Get() != NavRecent && ws.nav.Get() != NavTrash && ws.nav.Get() != NavCanvases
 			},
 			run: func() { ws.Navigate(NavAll, "") },
+		},
+		RailItemCanvases: {
+			id:     RailItemCanvases,
+			testID: "rail-nav-canvases",
+			label:  tr.T("canvas.nav"),
+			icon:   icons.Infinity,
+			active: func() bool { return ws.nav.Get() == NavCanvases },
+			run:    func() { ws.Navigate(NavCanvases, "") },
 		},
 		RailItemTags: {
 			id:     RailItemTags,
@@ -670,6 +678,9 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 					},
 				}
 			}
+			if !isMobile && ws.nav.Get() == NavCanvases {
+				return renderCanvasSidebar(cx, host, ws, tr)
+			}
 			topNode := nsgocore.View{
 				TestID: "sidebar-lib-header",
 				Style: nsgocore.Style{
@@ -717,6 +728,7 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 						Children: []nsgocore.Node{
 							renderSmartNavSection(cx, ws, tr),
 							renderFolderTreeSection(cx, ws, tr),
+							renderLibraryCanvasSection(cx, ws, tr),
 						},
 					},
 				},

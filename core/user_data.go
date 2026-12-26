@@ -37,6 +37,7 @@ type UserData struct {
 	Shortcuts              *ShortcutSettings   `json:"shortcuts,omitempty"`
 	Screenshot             *ScreenshotSettings `json:"screenshot,omitempty"`
 	DropZone               *DropZoneSettings   `json:"dropZone,omitempty"`
+	AIImage                *AIImageSettings    `json:"aiImage,omitempty"`
 	UpdatedAt              int64               `json:"updatedAt"`
 }
 
@@ -728,6 +729,24 @@ func (s *UserDataStore) SetMCPSettings(settings MCPSettings) error {
 	defer s.mu.Unlock()
 	cp := mcpserver.NormalizeSettings(settings)
 	s.data.MCP = &cp
+	s.data.UpdatedAt = time.Now().Unix()
+	return s.saveLocked()
+}
+
+func (s *UserDataStore) GetAIImageSettings() AIImageSettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.data.AIImage == nil {
+		return DefaultAIImageSettings()
+	}
+	return NormalizeAIImageSettings(*s.data.AIImage)
+}
+
+func (s *UserDataStore) SetAIImageSettings(settings AIImageSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	norm := NormalizeAIImageSettings(settings)
+	s.data.AIImage = &norm
 	s.data.UpdatedAt = time.Now().Unix()
 	return s.saveLocked()
 }

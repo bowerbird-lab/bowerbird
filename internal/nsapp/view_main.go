@@ -83,7 +83,15 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 								return renderTagsView(cx, host, ws)
 							},
 							Else: func(cx *nsgocore.Scope) nsgocore.Node {
-								return renderGallery(cx, host, ws)
+								return nsgocore.Show{
+									When: func() bool { return ws.nav.Get() == NavCanvases },
+									Then: func(cx *nsgocore.Scope) nsgocore.Node {
+										return renderCanvasView(cx, host, ws)
+									},
+									Else: func(cx *nsgocore.Scope) nsgocore.Node {
+										return renderGallery(cx, host, ws)
+									},
+								}
 							},
 						},
 					},
@@ -127,7 +135,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				return host != nil && host.IsMobile() && ws.IsMobileSelectMode()
 			},
 			FloatingPanels: func() bool {
-				return ws.prefs.Get().LayoutMode == gallery.ModeFreeform
+				return ws.prefs.Get().LayoutMode == gallery.ModeFreeform && ws.nav.Get() != NavCanvases
 			},
 			ToggleLabel: tr.T("common.toggleSidebar"),
 			RightLabel:  tr.T("inspector.title"),
@@ -349,6 +357,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 				},
 			}),
 			renderPeersModal(cx, host, ws),
+			renderCanvasModals(cx, host, ws, tr),
 		}
 	})
 }

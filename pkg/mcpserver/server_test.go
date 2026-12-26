@@ -40,6 +40,12 @@ func (f *fakeBridge) GetWorkspaceContext(includeItems bool) (*WorkspaceContext, 
 	return f.GetWindowContext("", includeItems)
 }
 
+func (f *fakeBridge) GetCanvasState(string) (*CanvasState, error) {
+	return f.ctx.CanvasState, nil
+}
+
+func (f *fakeBridge) RefreshActiveCanvas(string) {}
+
 func (f *fakeBridge) GetWindowContext(windowKey string, includeItems bool) (*WorkspaceContext, error) {
 	if windowKey != "" && windowKey != f.ctx.WindowKey {
 		for _, w := range f.windows {
@@ -303,6 +309,40 @@ func (f *fakeBackend) RestoreItems(_ context.Context, _ string, ids []string) (i
 	return len(ids), nil
 }
 
+func (f *fakeBackend) ListCanvases(_ context.Context, _ string) ([]CanvasSummary, error) {
+	return []CanvasSummary{{ID: "cv1", Name: "Board", ItemCount: 1}}, nil
+}
+
+func (f *fakeBackend) CreateCanvas(_ context.Context, _ string, name string, itemIDs []string) (*CanvasState, error) {
+	return &CanvasState{CanvasID: "cv-new", CanvasName: name, NodeCount: len(itemIDs)}, nil
+}
+
+func (f *fakeBackend) GetCanvas(_ context.Context, _ string, canvasID string) (*CanvasState, error) {
+	return &CanvasState{CanvasID: canvasID, CanvasName: "Board", NodeCount: 1}, nil
+}
+
+func (f *fakeBackend) AddItemsToCanvas(_ context.Context, _ string, canvasID string, itemIDs []string) (*CanvasAddResult, error) {
+	return &CanvasAddResult{Canvas: &CanvasState{CanvasID: canvasID, CanvasName: "Board", NodeCount: len(itemIDs)}}, nil
+}
+
+func (f *fakeBackend) ImportItemToCanvas(_ context.Context, params CanvasImportParams) (*CanvasAddResult, error) {
+	return &CanvasAddResult{
+		Canvas:     &CanvasState{CanvasID: params.CanvasID, CanvasName: "Board", NodeCount: 1},
+		AddedItems: []ItemDetail{{ID: "imp1", Name: params.Name}},
+	}, nil
+}
+
+func (f *fakeBackend) CreateCanvasItemVersion(_ context.Context, params CanvasVersionParams) (*CanvasVersionResult, error) {
+	return &CanvasVersionResult{
+		PrimaryItem: &ItemDetail{ID: params.TargetID},
+		NewItem:     &ItemDetail{ID: "ver2", Name: params.Name},
+	}, nil
+}
+
+func (f *fakeBackend) GetAnnotatedNodeImage(_ context.Context, _ string, _ string, _ string) (*ItemImage, error) {
+	return &ItemImage{MimeType: "image/png", Data: []byte("png"), Kind: "annotated"}, nil
+}
+
 func (f *fakeBackend) WorkspaceBridge() WorkspaceBridge { return f.bridge }
 
 func connectHTTPTestClient(t *testing.T, url string, token string) *mcp.ClientSession {
@@ -463,6 +503,38 @@ func TestMCPServerSkillToolsAndAuth(t *testing.T) {
 	})
 	if err != nil || !trashBlocked.IsError {
 		t.Fatalf("expected trash_items to be blocked when AllowTrash=false, err=%v res=%+v", err, trashBlocked)
+	}
+	delTagBlocked, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "delete_tag",
+		Arguments: map[string]any{"name": "hero"},
+	})
+	if err != nil || !delTagBlocked.IsError {
+		t.Fatalf("expected delete_tag to be blocked when AllowTrash=false, err=%v res=%+v", err, delTagBlocked)
+	}
+	delFolderBlocked, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "delete_folder",
+		Arguments: map[string]any{"folder_id": "f1"},
+	})
+	if err != nil || !delFolderBlocked.IsError {
+		t.Fatalf("expected delete_folder to be blocked when AllowTrash=false, err=%v res=%+v", err, delFolderBlocked)
+	}
+	listCanvasRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_canvases"})
+	if err != nil || listCanvasRes.IsError {
+		t.Fatalf("list_canvases failed: err=%v res=%+v", err, listCanvasRes)
+	}
+	impCanvasRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "import_to_canvas",
+		Arguments: map[string]any{"canvas_id": "cv1", "base64": "AAAA", "name": "New Art"},
+	})
+	if err != nil || impCanvasRes.IsError {
+		t.Fatalf("import_to_canvas failed: err=%v res=%+v", err, impCanvasRes)
+	}
+	verCanvasRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "create_canvas_item_version",
+		Arguments: map[string]any{"canvas_id": "cv1", "target_item_id": "item1", "base64": "BBBB", "name": "Art v2"},
+	})
+	if err != nil || verCanvasRes.IsError {
+		t.Fatalf("create_canvas_item_version failed: err=%v res=%+v", err, verCanvasRes)
 	}
 
 	backend.settings.AllowTrash = true

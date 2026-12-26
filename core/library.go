@@ -1135,6 +1135,15 @@ func (m *LibraryManager) initSchema(db *sql.DB) error {
 		PRIMARY KEY (scope_key, item_id)
 	)`)
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_canvas_positions_scope ON canvas_positions(scope_key)`)
+	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS canvases (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		data_json TEXT NOT NULL DEFAULT '{}',
+		sort_order INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	)`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_canvases_sort ON canvases(sort_order, updated_at DESC)`)
 	return nil
 }
 
@@ -3313,6 +3322,7 @@ func (m *LibraryManager) DeleteItem(id string) error {
 
 	_, _ = db.Exec("DELETE FROM item_folders WHERE item_id = ?", id)
 	_, _ = db.Exec("DELETE FROM canvas_positions WHERE item_id = ?", id)
+	m.removeItemFromCanvases(id)
 	_, err := db.Exec("DELETE FROM items WHERE id = ?", id)
 	m.deleteItemEmbeddingsIfPresent(id)
 	m.removeCachedItem(id)

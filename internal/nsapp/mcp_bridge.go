@@ -327,7 +327,148 @@ func (w *Workspace) snapshotMCPContext(winKey string, includeItems bool) *mcpser
 		ctxSnap.SelectedItems = summaries
 	}
 
+	if w.nav.Get() == NavCanvases {
+		ctxSnap.CanvasState = w.snapshotCanvasMCPState(winKey)
+	}
+
 	return ctxSnap
+}
+
+func (w *Workspace) snapshotCanvasMCPState(winKey string) *mcpserver.CanvasState {
+	if w == nil || !w.bound || w.activeCanvas == nil {
+		return nil
+	}
+	c := w.activeCanvas.Get()
+	if c == nil {
+		return nil
+	}
+	libID := ""
+	if lib := w.library.Get(); lib != nil {
+		libID = lib.ID
+	}
+	var selIDs []string
+	if w.canvasSelectedNodeIDs != nil {
+		selIDs = slices.Clone(w.canvasSelectedNodeIDs.Get())
+	}
+	if selIDs == nil {
+		selIDs = []string{}
+	}
+	selSet := make(map[string]bool, len(selIDs))
+	for _, id := range selIDs {
+		selSet[id] = true
+	}
+	strokesByNode := make(map[string][]mcpserver.CanvasStroke)
+	for _, st := range c.Data.Strokes {
+		if st.TargetItemID == "" {
+			continue
+		}
+		pts := make([]mcpserver.CanvasStrokePoint, len(st.Points))
+		for i, p := range st.Points {
+			pts[i] = mcpserver.CanvasStrokePoint{X: p.X, Y: p.Y}
+		}
+		strokesByNode[st.TargetItemID] = append(strokesByNode[st.TargetItemID], mcpserver.CanvasStroke{
+			ID:           st.ID,
+			Tool:         st.Tool,
+			Color:        st.Color,
+			Width:        st.Width,
+			TargetItemID: st.TargetItemID,
+			Points:       pts,
+			CreatedAt:    st.CreatedAt,
+		})
+	}
+	nodes := make([]mcpserver.CanvasNodeInfo, 0, len(c.Data.Nodes))
+	selNodes := make([]mcpserver.CanvasNodeInfo, 0)
+	for _, n := range c.Data.Nodes {
+		info := mcpserver.CanvasNodeInfo{
+			ID:          n.ID,
+			Kind:        n.Kind,
+			ItemID:      n.ItemID,
+			X:           n.X,
+			Y:           n.Y,
+			W:           n.W,
+			H:           n.H,
+			ZOrder:      n.ZOrder,
+			Prompt:      n.Prompt,
+			Model:       n.Model,
+			Status:      n.Status,
+			Strokes:     strokesByNode[n.ID],
+			StrokeCount: len(strokesByNode[n.ID]),
+			HasStrokes:  len(strokesByNode[n.ID]) > 0,
+		}
+		if n.ItemID != "" && libID != "" {
+			info.QualifiedID = mcpserver.FormatQualifiedID(libID, n.ItemID)
+		}
+		if n.ItemID != "" {
+			if it, ok := w.CanvasItemByID(n.ItemID); ok {
+				sum := core.ToMCPItemSummaryWithLibrary(it, libID)
+				info.Item = &sum
+				info.VariantCount = len(it.Variants)
+				info.VariantOf = it.VariantOf
+				info.FilePath = it.FilePath
+			}
+		}
+		nodes = append(nodes, info)
+		if selSet[n.ID] {
+			selNodes = append(selNodes, info)
+		}
+	}
+	return &mcpserver.CanvasState{
+		WindowKey:       winKey,
+		LibraryID:       libID,
+		CanvasID:        c.ID,
+		CanvasName:      c.Name,
+		Camera:          mcpserver.CanvasCamera{X: c.Data.Camera.X, Y: c.Data.Camera.Y, Zoom: c.Data.Camera.Zoom},
+		NodeCount:       len(c.Data.Nodes),
+		StrokeCount:     len(c.Data.Strokes),
+		SelectedNodeIDs: selIDs,
+		SelectedNodes:   selNodes,
+		Nodes:           nodes,
+	}
+}
+
+func (h *Host) GetCanvasState(windowKey string) (*mcpserver.CanvasState, error) {
+	var (
+		winKey string
+		ws     *Workspace
+	)
+	if strings.TrimSpace(windowKey) != "" {
+		winKey, ws = h.workspaceByKey(windowKey)
+		if ws == nil {
+			return nil, fmt.Errorf("%w: %s", mcpserver.ErrWindowNotFound, strings.TrimSpace(windowKey))
+		}
+	} else {
+		winKey, ws = h.activeWorkspace()
+		if ws == nil {
+			return nil, mcpserver.ErrWorkspaceInactive
+		}
+	}
+	var st *mcpserver.CanvasState
+	h.RunOnMain(func() {
+		st = ws.snapshotCanvasMCPState(winKey)
+	})
+	return st, nil
+}
+
+func (h *Host) RefreshActiveCanvas(canvasID string) {
+	if h == nil {
+		return
+	}
+	h.Post(func() {
+		h.mu.RLock()
+		list := make([]*Workspace, 0, len(h.workspaces))
+		for _, ws := range h.workspaces {
+			if ws != nil && ws.bound {
+				list = append(list, ws)
+			}
+		}
+		h.mu.RUnlock()
+		for _, ws := range list {
+			ws.RefreshCanvases()
+			if canvasID != "" && ws.canvasID != nil && ws.canvasID.Get() == canvasID {
+				ws.OpenCanvas(canvasID)
+			}
+		}
+	})
 }
 
 func hasActiveFilters(f applogic.Filters) bool {

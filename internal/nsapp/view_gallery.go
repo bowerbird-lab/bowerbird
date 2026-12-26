@@ -1420,6 +1420,29 @@ func itemContextMenu(ws *Workspace, tr *i18n.Bundle, item core.Item) []desktop.M
 		items = append(items, desktop.MenuItem{Label: tr.T("contextMenu.addToFolder"), Items: sub})
 	}
 
+	canvasSub := make([]desktop.MenuItem, 0, len(ws.canvases.Get())+2)
+	for _, cv := range ws.canvases.Get() {
+		c := cv
+		canvasSub = append(canvasSub, desktop.MenuItem{
+			Label: c.Name,
+			OnSelect: func() {
+				ws.AddItemsToCanvasByID(c.ID, sel)
+			},
+		})
+	}
+	if len(canvasSub) > 0 {
+		canvasSub = append(canvasSub, desktop.MenuItem{Separator: true})
+	}
+	canvasSub = append(canvasSub, desktop.MenuItem{
+		Label: tr.T("canvas.createFromSelection"),
+		OnSelect: func() {
+			ws.createCanvasItemIDs.Set(slices.Clone(sel))
+			ws.canvasNameDraft.Set("")
+			ws.createCanvasOpen.Set(true)
+		},
+	})
+	items = append(items, desktop.MenuItem{Label: tr.T("canvas.sendToCanvas"), Items: canvasSub})
+
 	if ws.nav.Get() == NavFolder && ws.folderID.Get() != "" {
 		curFolder := ws.folderID.Get()
 		items = append(items, desktop.MenuItem{

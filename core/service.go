@@ -366,6 +366,97 @@ func (s *Service) ClearCanvasPositions(scopeKey string) error {
 	return s.mgr.ClearCanvasPositions(scopeKey)
 }
 
+func (s *Service) ListCanvases() ([]CanvasSummary, error) {
+	if s.mgr == nil {
+		return []CanvasSummary{}, nil
+	}
+	return s.mgr.ListCanvases()
+}
+
+func (s *Service) GetCanvas(id string) (*Canvas, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.GetCanvas(id)
+}
+
+func (s *Service) CreateCanvas(name string, itemIDs ...string) (*Canvas, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.CreateCanvas(name, itemIDs...)
+}
+
+func (s *Service) RenameCanvas(id, name string) error {
+	if s.mgr == nil {
+		return ErrCoreNotInitialized
+	}
+	return s.mgr.RenameCanvas(id, name)
+}
+
+func (s *Service) DuplicateCanvas(id, newName string) (*Canvas, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.DuplicateCanvas(id, newName)
+}
+
+func (s *Service) DeleteCanvas(id string) error {
+	if s.mgr == nil {
+		return ErrCoreNotInitialized
+	}
+	return s.mgr.DeleteCanvas(id)
+}
+
+func (s *Service) SaveCanvasData(id string, data CanvasData) error {
+	if s.mgr == nil {
+		return ErrCoreNotInitialized
+	}
+	return s.mgr.SaveCanvasData(id, data)
+}
+
+func (s *Service) AddItemsToCanvas(id string, itemIDs []string) (*Canvas, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.AddItemsToCanvas(id, itemIDs)
+}
+
+func (s *Service) AddItemsToCanvasAt(id string, itemIDs []string, worldX, worldY float64) (*Canvas, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.AddItemsToCanvasAt(id, itemIDs, worldX, worldY)
+}
+
+func (s *Service) ReorderCanvases(orderedIDs []string) error {
+	if s.mgr == nil {
+		return ErrCoreNotInitialized
+	}
+	return s.mgr.ReorderCanvases(orderedIDs)
+}
+
+func (s *Service) GetAIImageSettings() AIImageSettings {
+	if s.mgr == nil || s.mgr.userData == nil {
+		return DefaultAIImageSettings()
+	}
+	return s.mgr.userData.GetAIImageSettings()
+}
+
+func (s *Service) SetAIImageSettings(settings AIImageSettings) error {
+	if s.mgr == nil || s.mgr.userData == nil {
+		return ErrCoreNotInitialized
+	}
+	return s.mgr.userData.SetAIImageSettings(settings)
+}
+
+func (s *Service) GenerateAIImage(ctx context.Context, req AIImageGenerateRequest) (*AIImageGenerateResult, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.GenerateAIImage(ctx, req)
+}
+
 func (s *Service) ShrinkDBMemory() {
 	if s == nil {
 		return

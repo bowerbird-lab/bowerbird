@@ -46,16 +46,17 @@ const (
 	ShellLayoutInset  = "inset"
 	ShellLayoutFramed = "framed"
 
-	RailItemAll    = "all"
-	RailItemTags   = "tags"
-	RailItemRecent = "recent"
-	RailItemTrash  = "trash"
-	RailItemLogs   = "logs"
+	RailItemAll      = "all"
+	RailItemCanvases = "canvases"
+	RailItemTags     = "tags"
+	RailItemRecent   = "recent"
+	RailItemTrash    = "trash"
+	RailItemLogs     = "logs"
 )
 
 var (
-	DefaultRailOrder  = []string{RailItemAll, RailItemTags, RailItemRecent, RailItemTrash, RailItemLogs}
-	DefaultRailPinned = []string{RailItemAll, RailItemTags, RailItemRecent, RailItemTrash}
+	DefaultRailOrder  = []string{RailItemAll, RailItemCanvases, RailItemTags, RailItemRecent, RailItemTrash, RailItemLogs}
+	DefaultRailPinned = []string{RailItemAll, RailItemCanvases, RailItemTags, RailItemRecent, RailItemTrash}
 )
 
 func normalizeRailOrder(order []string) []string {

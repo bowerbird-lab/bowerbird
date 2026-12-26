@@ -329,6 +329,8 @@ var (
 	cacheArrowLeftRight    lazyIcon
 	cacheArrowRight        lazyIcon
 	cacheBookmark          lazyIcon
+	cacheBrush             lazyIcon
+	cacheBringToFront      lazyIcon
 	cacheCheck             lazyIcon
 	cacheChevronDown       lazyIcon
 	cacheChevronLeft       lazyIcon
@@ -338,8 +340,10 @@ var (
 	cacheColumns3          lazyIcon
 	cacheCopy              lazyIcon
 	cacheCrown             lazyIcon
+	cacheCursor            lazyIcon
 	cacheDownload          lazyIcon
 	cacheEllipsis          lazyIcon
+	cacheEraser            lazyIcon
 	cacheExternalLink      lazyIcon
 	cacheEye               lazyIcon
 	cacheFile              lazyIcon
@@ -348,14 +352,18 @@ var (
 	cacheFolder            lazyIcon
 	cacheFolderOpen        lazyIcon
 	cacheFolderPlus        lazyIcon
+	cacheFrame             lazyIcon
 	cacheGauge             lazyIcon
 	cacheGripVertical      lazyIcon
+	cacheHand              lazyIcon
 	cacheHardDrive         lazyIcon
 	cacheHeart             lazyIcon
 	cacheImage             lazyIcon
 	cacheImagePlus         lazyIcon
 	cacheInbox             lazyIcon
+	cacheInfinity          lazyIcon
 	cacheInfo              lazyIcon
+	cacheKey               lazyIcon
 	cacheKeyboard          lazyIcon
 	cacheLayers            lazyIcon
 	cacheLayoutGrid        lazyIcon
@@ -363,7 +371,9 @@ var (
 	cacheList              lazyIcon
 	cacheListFilter        lazyIcon
 	cacheLogOut            lazyIcon
+	cacheMaximize          lazyIcon
 	cacheMenu              lazyIcon
+	cacheMinus             lazyIcon
 	cacheMonitor           lazyIcon
 	cacheMusic             lazyIcon
 	cachePalette           lazyIcon
@@ -374,10 +384,13 @@ var (
 	cachePipette           lazyIcon
 	cachePlus              lazyIcon
 	cachePuzzlePiece       lazyIcon
+	cacheRedo              lazyIcon
 	cacheRefreshCw         lazyIcon
 	cacheRotateCcw         lazyIcon
 	cacheScanQrCode        lazyIcon
 	cacheSearch            lazyIcon
+	cacheSend              lazyIcon
+	cacheSendToBack        lazyIcon
 	cacheSettings          lazyIcon
 	cacheShare2            lazyIcon
 	cacheSidebarLeft       lazyIcon
@@ -389,8 +402,10 @@ var (
 	cacheTag               lazyIcon
 	cacheTerminal          lazyIcon
 	cacheTrash             lazyIcon
+	cacheUndo              lazyIcon
 	cacheUnlink            lazyIcon
 	cacheUpload            lazyIcon
+	cacheWandSparkles      lazyIcon
 	cacheWifi              lazyIcon
 	cacheX                 lazyIcon
 	cacheZoomIn            lazyIcon
@@ -401,6 +416,8 @@ func ArrowLeft() *Icon         { return cacheArrowLeft.get(line.ArrowLeft) }
 func ArrowLeftRight() *Icon    { return cacheArrowLeftRight.get(line.ArrowLeftRight) }
 func ArrowRight() *Icon        { return cacheArrowRight.get(line.ArrowRight) }
 func Bookmark() *Icon          { return cacheBookmark.get(line.Bookmark) }
+func Brush() *Icon             { return cacheBrush.get(line.Brush) }
+func BringToFront() *Icon      { return cacheBringToFront.get(line.BringToFront) }
 func Check() *Icon             { return cacheCheck.get(line.Check) }
 func ChevronDown() *Icon       { return cacheChevronDown.get(line.ChevronDown) }
 func ChevronLeft() *Icon       { return cacheChevronLeft.get(line.ChevronLeft) }
@@ -410,8 +427,10 @@ func Clock() *Icon             { return cacheClock.get(line.Clock) }
 func Columns3() *Icon          { return cacheColumns3.get(line.Columns) }
 func Copy() *Icon              { return cacheCopy.get(line.Copy) }
 func Crown() *Icon             { return cacheCrown.get(line.Crown) }
+func Cursor() *Icon            { return cacheCursor.get(line.Cursor) }
 func Download() *Icon          { return cacheDownload.get(line.Download) }
 func Ellipsis() *Icon          { return cacheEllipsis.get(line.MoreHorizontal) }
+func Eraser() *Icon            { return cacheEraser.get(line.Eraser) }
 func ExternalLink() *Icon      { return cacheExternalLink.get(line.ExternalLink) }
 func Eye() *Icon               { return cacheEye.get(line.Eye) }
 func File() *Icon              { return cacheFile.get(line.File) }
@@ -420,14 +439,18 @@ func Film() *Icon              { return cacheFilm.get(line.Film) }
 func Folder() *Icon            { return cacheFolder.get(line.Folder) }
 func FolderOpen() *Icon        { return cacheFolderOpen.get(line.FolderOpen) }
 func FolderPlus() *Icon        { return cacheFolderPlus.get(line.FolderPlus) }
+func Frame() *Icon             { return cacheFrame.get(line.Frame) }
 func Gauge() *Icon             { return cacheGauge.get(line.Gauge) }
 func GripVertical() *Icon      { return cacheGripVertical.get(line.GripVertical) }
+func Hand() *Icon              { return cacheHand.get(line.Hand) }
 func HardDrive() *Icon         { return cacheHardDrive.get(line.HardDrive) }
 func Heart() *Icon             { return cacheHeart.get(line.Heart) }
 func Image() *Icon             { return cacheImage.get(line.Image) }
 func ImagePlus() *Icon         { return cacheImagePlus.get(line.ImagePlus) }
 func Inbox() *Icon             { return cacheInbox.get(line.Inbox) }
+func Infinity() *Icon          { return cacheInfinity.get(line.Infinity) }
 func Info() *Icon              { return cacheInfo.get(line.Info) }
+func Key() *Icon               { return cacheKey.get(line.Key) }
 func Keyboard() *Icon          { return cacheKeyboard.get(line.Keyboard) }
 func Layers() *Icon            { return cacheLayers.get(line.Layers) }
 func LayoutGrid() *Icon        { return cacheLayoutGrid.get(line.LayoutGrid) }
@@ -435,7 +458,9 @@ func Library() *Icon           { return cacheLibrary.get(line.Library) }
 func List() *Icon              { return cacheList.get(line.List) }
 func ListFilter() *Icon        { return cacheListFilter.get(line.Filter) }
 func LogOut() *Icon            { return cacheLogOut.get(line.LogOut) }
+func Maximize() *Icon          { return cacheMaximize.get(line.Maximize) }
 func Menu() *Icon              { return cacheMenu.get(line.Menu) }
+func Minus() *Icon             { return cacheMinus.get(line.Minus) }
 func Monitor() *Icon           { return cacheMonitor.get(line.Monitor) }
 func Music() *Icon             { return cacheMusic.get(line.Music) }
 func Palette() *Icon           { return cachePalette.get(line.Palette) }
@@ -446,10 +471,13 @@ func PinOff() *Icon            { return cachePinOff.get(line.PinOff) }
 func Pipette() *Icon           { return cachePipette.get(line.Pipette) }
 func Plus() *Icon              { return cachePlus.get(line.Plus) }
 func PuzzlePiece() *Icon       { return cachePuzzlePiece.get(line.Puzzle) }
+func Redo() *Icon              { return cacheRedo.get(line.Redo) }
 func RefreshCw() *Icon         { return cacheRefreshCw.get(line.RotateCw) }
 func RotateCcw() *Icon         { return cacheRotateCcw.get(line.RotateCcw) }
 func ScanQrCode() *Icon        { return cacheScanQrCode.get(line.ScanQR) }
 func Search() *Icon            { return cacheSearch.get(line.Search) }
+func Send() *Icon              { return cacheSend.get(line.Send) }
+func SendToBack() *Icon        { return cacheSendToBack.get(line.SendToBack) }
 func Settings() *Icon          { return cacheSettings.get(line.Settings) }
 func Share2() *Icon            { return cacheShare2.get(line.Share2) }
 func SidebarLeft() *Icon       { return cacheSidebarLeft.get(line.Sidebar) }
@@ -461,8 +489,10 @@ func Star() *Icon              { return cacheStar.get(line.Star) }
 func Tag() *Icon               { return cacheTag.get(line.Tag) }
 func Terminal() *Icon          { return cacheTerminal.get(line.Terminal) }
 func Trash() *Icon             { return cacheTrash.get(line.Trash) }
+func Undo() *Icon              { return cacheUndo.get(line.Undo) }
 func Unlink() *Icon            { return cacheUnlink.get(line.Unlink) }
 func Upload() *Icon            { return cacheUpload.get(line.Upload) }
+func WandSparkles() *Icon      { return cacheWandSparkles.get(line.WandSparkles) }
 func Wifi() *Icon              { return cacheWifi.get(line.Wifi) }
 func X() *Icon                 { return cacheX.get(line.X) }
 func ZoomIn() *Icon            { return cacheZoomIn.get(line.ZoomIn) }
