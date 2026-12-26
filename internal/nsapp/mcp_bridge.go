@@ -376,30 +376,55 @@ func (w *Workspace) snapshotCanvasMCPState(winKey string) *mcpserver.CanvasState
 			CreatedAt:    st.CreatedAt,
 		})
 	}
+	incomingByNode := make(map[string][]string)
+	outgoingByNode := make(map[string][]string)
+	edges := make([]mcpserver.CanvasEdgeInfo, 0, len(c.Data.Edges))
+	for _, e := range c.Data.Edges {
+		edges = append(edges, mcpserver.CanvasEdgeInfo{
+			ID:         e.ID,
+			FromNodeID: e.FromNodeID,
+			ToNodeID:   e.ToNodeID,
+			Label:      e.Label,
+			CreatedAt:  e.CreatedAt,
+		})
+		outgoingByNode[e.FromNodeID] = append(outgoingByNode[e.FromNodeID], e.ToNodeID)
+		incomingByNode[e.ToNodeID] = append(incomingByNode[e.ToNodeID], e.FromNodeID)
+	}
 	nodes := make([]mcpserver.CanvasNodeInfo, 0, len(c.Data.Nodes))
 	selNodes := make([]mcpserver.CanvasNodeInfo, 0)
 	for _, n := range c.Data.Nodes {
 		info := mcpserver.CanvasNodeInfo{
-			ID:          n.ID,
-			Kind:        n.Kind,
-			ItemID:      n.ItemID,
-			X:           n.X,
-			Y:           n.Y,
-			W:           n.W,
-			H:           n.H,
-			ZOrder:      n.ZOrder,
-			Prompt:      n.Prompt,
-			Model:       n.Model,
-			Status:      n.Status,
-			Strokes:     strokesByNode[n.ID],
-			StrokeCount: len(strokesByNode[n.ID]),
-			HasStrokes:  len(strokesByNode[n.ID]) > 0,
+			ID:              n.ID,
+			Kind:            n.Kind,
+			MediaType:       n.MediaType,
+			Label:           n.Label,
+			Text:            n.Text,
+			ItemID:          n.ItemID,
+			X:               n.X,
+			Y:               n.Y,
+			W:               n.W,
+			H:               n.H,
+			ZOrder:          n.ZOrder,
+			Prompt:          n.Prompt,
+			Model:           n.Model,
+			Status:          n.Status,
+			Strokes:         strokesByNode[n.ID],
+			StrokeCount:     len(strokesByNode[n.ID]),
+			HasStrokes:      len(strokesByNode[n.ID]) > 0,
+			IncomingNodeIDs: incomingByNode[n.ID],
+			OutgoingNodeIDs: outgoingByNode[n.ID],
 		}
 		if n.ItemID != "" && libID != "" {
 			info.QualifiedID = mcpserver.FormatQualifiedID(libID, n.ItemID)
 		}
 		if n.ItemID != "" {
 			if it, ok := w.CanvasItemByID(n.ItemID); ok {
+				if info.MediaType == "" {
+					info.MediaType = core.DetectCanvasMediaType(&it)
+				}
+				if info.Label == "" {
+					info.Label = it.Name
+				}
 				sum := core.ToMCPItemSummaryWithLibrary(it, libID)
 				info.Item = &sum
 				info.VariantCount = len(it.Variants)
@@ -419,10 +444,13 @@ func (w *Workspace) snapshotCanvasMCPState(winKey string) *mcpserver.CanvasState
 		CanvasName:      c.Name,
 		Camera:          mcpserver.CanvasCamera{X: c.Data.Camera.X, Y: c.Data.Camera.Y, Zoom: c.Data.Camera.Zoom},
 		NodeCount:       len(c.Data.Nodes),
+		EdgeCount:       len(c.Data.Edges),
 		StrokeCount:     len(c.Data.Strokes),
 		SelectedNodeIDs: selIDs,
 		SelectedNodes:   selNodes,
 		Nodes:           nodes,
+		Edges:           edges,
+		Chains:          core.ComputeCanvasChains(c.Data.Nodes, c.Data.Edges),
 	}
 }
 

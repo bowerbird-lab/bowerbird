@@ -62,6 +62,8 @@ type AIImageGenerateRequest struct {
 	Model      string         `json:"model,omitempty"`
 	RefItemID  string         `json:"refItemId,omitempty"`
 	RefStrokes []CanvasStroke `json:"refStrokes,omitempty"`
+	RefWidth   float64        `json:"refWidth,omitempty"`
+	RefHeight  float64        `json:"refHeight,omitempty"`
 }
 
 type AIImageGenerateResult struct {
@@ -151,6 +153,79 @@ func drawThickSegment(dst *image.NRGBA, x0, y0, x1, y1, radius float64, c color.
 	}
 }
 
+func renderStrokesOnNRGBA(out *image.NRGBA, strokes []CanvasStroke) {
+	if len(strokes) == 0 {
+		return
+	}
+	w := out.Bounds().Dx()
+	h := out.Bounds().Dy()
+	layer := image.NewNRGBA(image.Rect(0, 0, w, h))
+	scale := math.Min(float64(w), float64(h)) / 320.0
+	if scale < 0.5 {
+		scale = 0.5
+	}
+	pressureScale := func(p float64) float64 {
+		if p <= 0 {
+			return 1.0
+		}
+		if p > 1 {
+			p = 1
+		}
+		return 0.18 + 0.82*math.Pow(p, 0.85)
+	}
+	for _, s := range strokes {
+		if len(s.Points) == 0 {
+			continue
+		}
+		erase := s.Tool == CanvasStrokeToolEraser
+		col := parseHexColorRGBA(s.Color)
+		if s.Opacity > 0 && s.Opacity < 1 {
+			col.A = uint8(float64(col.A) * s.Opacity)
+		}
+		sw := s.Width
+		if sw <= 0 {
+			sw = 4
+		}
+		radius := (sw * scale) * 0.5
+		if len(s.Points) == 1 {
+			px := s.Points[0].X * float64(w)
+			py := s.Points[0].Y * float64(h)
+			drawThickSegment(layer, px, py, px, py, radius*pressureScale(s.Points[0].P), col, erase)
+			continue
+		}
+		for i := 1; i < len(s.Points); i++ {
+			x0 := s.Points[i-1].X * float64(w)
+			y0 := s.Points[i-1].Y * float64(h)
+			x1 := s.Points[i].X * float64(w)
+			y1 := s.Points[i].Y * float64(h)
+			pAvg := 0.5 * (pressureScale(s.Points[i-1].P) + pressureScale(s.Points[i].P))
+			drawThickSegment(layer, x0, y0, x1, y1, radius*pAvg, col, erase)
+		}
+	}
+	draw.Draw(out, out.Bounds(), layer, image.Point{}, draw.Over)
+}
+
+func CompositeWhiteboardImage(boardW, boardH float64, strokes []CanvasStroke) ([]byte, error) {
+	if boardW <= 0 {
+		boardW = 512
+	}
+	if boardH <= 0 {
+		boardH = 512
+	}
+	maxSide := 1024.0
+	scale := maxSide / math.Max(boardW, boardH)
+	w := max(64, int(math.Round(boardW*scale)))
+	h := max(64, int(math.Round(boardH*scale)))
+	out := image.NewNRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(out, out.Bounds(), &image.Uniform{C: color.NRGBA{R: 255, G: 255, B: 255, A: 255}}, image.Point{}, draw.Src)
+	renderStrokesOnNRGBA(out, strokes)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, out); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func CompositeAnnotatedImage(imagePath string, strokes []CanvasStroke) ([]byte, error) {
 	f, err := os.Open(imagePath)
 	if err != nil {
@@ -166,43 +241,7 @@ func CompositeAnnotatedImage(imagePath string, strokes []CanvasStroke) ([]byte, 
 	h := bounds.Dy()
 	out := image.NewNRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(out, out.Bounds(), src, bounds.Min, draw.Src)
-
-	if len(strokes) > 0 {
-		layer := image.NewNRGBA(image.Rect(0, 0, w, h))
-		scale := math.Min(float64(w), float64(h)) / 320.0
-		if scale < 0.5 {
-			scale = 0.5
-		}
-		for _, s := range strokes {
-			if len(s.Points) == 0 {
-				continue
-			}
-			erase := s.Tool == CanvasStrokeToolEraser
-			col := parseHexColorRGBA(s.Color)
-			if s.Opacity > 0 && s.Opacity < 1 {
-				col.A = uint8(float64(col.A) * s.Opacity)
-			}
-			sw := s.Width
-			if sw <= 0 {
-				sw = 4
-			}
-			radius := (sw * scale) * 0.5
-			if len(s.Points) == 1 {
-				px := s.Points[0].X * float64(w)
-				py := s.Points[0].Y * float64(h)
-				drawThickSegment(layer, px, py, px, py, radius, col, erase)
-				continue
-			}
-			for i := 1; i < len(s.Points); i++ {
-				x0 := s.Points[i-1].X * float64(w)
-				y0 := s.Points[i-1].Y * float64(h)
-				x1 := s.Points[i].X * float64(w)
-				y1 := s.Points[i].Y * float64(h)
-				drawThickSegment(layer, x0, y0, x1, y1, radius, col, erase)
-			}
-		}
-		draw.Draw(out, out.Bounds(), layer, image.Point{}, draw.Over)
-	}
+	renderStrokesOnNRGBA(out, strokes)
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, out); err != nil {
@@ -295,6 +334,12 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 		pngBytes, compErr := CompositeAnnotatedImage(imgPath, req.RefStrokes)
 		if compErr != nil {
 			return nil, fmt.Errorf("prepare reference image: %w", compErr)
+		}
+		rawBody, err = postAIImageEdit(ctx, client, cfg, model, prompt, size, pngBytes)
+	} else if len(req.RefStrokes) > 0 {
+		pngBytes, compErr := CompositeWhiteboardImage(req.RefWidth, req.RefHeight, req.RefStrokes)
+		if compErr != nil {
+			return nil, fmt.Errorf("prepare whiteboard sketch: %w", compErr)
 		}
 		rawBody, err = postAIImageEdit(ctx, client, cfg, model, prompt, size, pngBytes)
 	} else {

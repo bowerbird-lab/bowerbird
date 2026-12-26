@@ -427,26 +427,39 @@ type CanvasCamera struct {
 	Zoom float64 `json:"zoom"`
 }
 
+type CanvasEdgeInfo struct {
+	ID         string `json:"id"`
+	FromNodeID string `json:"fromNodeId"`
+	ToNodeID   string `json:"toNodeId"`
+	Label      string `json:"label,omitempty"`
+	CreatedAt  int64  `json:"createdAt,omitempty"`
+}
+
 type CanvasNodeInfo struct {
-	ID           string         `json:"id"`
-	Kind         string         `json:"kind"`
-	ItemID       string         `json:"itemId,omitempty"`
-	QualifiedID  string         `json:"qualifiedId,omitempty"`
-	X            float64        `json:"x"`
-	Y            float64        `json:"y"`
-	W            float64        `json:"w"`
-	H            float64        `json:"h"`
-	ZOrder       int            `json:"zOrder,omitempty"`
-	Prompt       string         `json:"prompt,omitempty"`
-	Model        string         `json:"model,omitempty"`
-	Status       string         `json:"status,omitempty"`
-	HasStrokes   bool           `json:"hasStrokes,omitempty"`
-	StrokeCount  int            `json:"strokeCount,omitempty"`
-	Strokes      []CanvasStroke `json:"strokes,omitempty"`
-	Item         *ItemSummary   `json:"item,omitempty"`
-	VariantCount int            `json:"variantCount,omitempty"`
-	VariantOf    string         `json:"variantOf,omitempty"`
-	FilePath     string         `json:"filePath,omitempty"`
+	ID              string         `json:"id"`
+	Kind            string         `json:"kind"`
+	MediaType       string         `json:"mediaType,omitempty"`
+	Label           string         `json:"label,omitempty"`
+	Text            string         `json:"text,omitempty"`
+	ItemID          string         `json:"itemId,omitempty"`
+	QualifiedID     string         `json:"qualifiedId,omitempty"`
+	X               float64        `json:"x"`
+	Y               float64        `json:"y"`
+	W               float64        `json:"w"`
+	H               float64        `json:"h"`
+	ZOrder          int            `json:"zOrder,omitempty"`
+	Prompt          string         `json:"prompt,omitempty"`
+	Model           string         `json:"model,omitempty"`
+	Status          string         `json:"status,omitempty"`
+	HasStrokes      bool           `json:"hasStrokes,omitempty"`
+	StrokeCount     int            `json:"strokeCount,omitempty"`
+	Strokes         []CanvasStroke `json:"strokes,omitempty"`
+	IncomingNodeIDs []string       `json:"incomingNodeIds,omitempty"`
+	OutgoingNodeIDs []string       `json:"outgoingNodeIds,omitempty"`
+	Item            *ItemSummary   `json:"item,omitempty"`
+	VariantCount    int            `json:"variantCount,omitempty"`
+	VariantOf       string         `json:"variantOf,omitempty"`
+	FilePath        string         `json:"filePath,omitempty"`
 }
 
 type CanvasState struct {
@@ -456,10 +469,13 @@ type CanvasState struct {
 	CanvasName      string           `json:"canvasName"`
 	Camera          CanvasCamera     `json:"camera"`
 	NodeCount       int              `json:"nodeCount"`
+	EdgeCount       int              `json:"edgeCount"`
 	StrokeCount     int              `json:"strokeCount"`
 	SelectedNodeIDs []string         `json:"selectedNodeIds"`
 	SelectedNodes   []CanvasNodeInfo `json:"selectedNodes,omitempty"`
 	Nodes           []CanvasNodeInfo `json:"nodes,omitempty"`
+	Edges           []CanvasEdgeInfo `json:"edges,omitempty"`
+	Chains          [][]string       `json:"chains,omitempty"`
 }
 
 type CanvasAddResult struct {

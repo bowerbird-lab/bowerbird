@@ -269,10 +269,19 @@ func (w *Workspace) syncCanvasSummaryCounts(id string, itemCount, strokeCount in
 
 func cloneCanvasData(src core.CanvasData) core.CanvasData {
 	out := src
+	if src.ToolState != nil {
+		ts := *src.ToolState
+		out.ToolState = &ts
+	}
 	if src.Nodes != nil {
 		out.Nodes = slices.Clone(src.Nodes)
 	} else {
 		out.Nodes = []core.CanvasNode{}
+	}
+	if src.Edges != nil {
+		out.Edges = slices.Clone(src.Edges)
+	} else {
+		out.Edges = []core.CanvasEdge{}
 	}
 	if src.Strokes != nil {
 		out.Strokes = make([]core.CanvasStroke, len(src.Strokes))

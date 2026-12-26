@@ -11,8 +11,10 @@ import (
 )
 
 const (
-	CanvasNodeKindItem = "item"
-	CanvasNodeKindAI   = "ai_gen"
+	CanvasNodeKindItem  = "item"
+	CanvasNodeKindAI    = "ai_gen"
+	CanvasNodeKindText  = "text"
+	CanvasNodeKindBoard = "board"
 
 	CanvasNodeStatusIdle       = "idle"
 	CanvasNodeStatusGenerating = "generating"
@@ -26,6 +28,7 @@ const (
 type CanvasStrokePoint struct {
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
+	P float64 `json:"p,omitempty"`
 }
 
 type CanvasStroke struct {
@@ -43,12 +46,14 @@ type CanvasNode struct {
 	ID        string  `json:"id"`
 	Kind      string  `json:"kind"`
 	ItemID    string  `json:"itemId,omitempty"`
+	MediaType string  `json:"mediaType,omitempty"`
 	X         float64 `json:"x"`
 	Y         float64 `json:"y"`
 	W         float64 `json:"w"`
 	H         float64 `json:"h"`
 	ZOrder    int     `json:"zOrder,omitempty"`
 	Label     string  `json:"label,omitempty"`
+	Text      string  `json:"text,omitempty"`
 	Prompt    string  `json:"prompt,omitempty"`
 	Size      string  `json:"size,omitempty"`
 	Model     string  `json:"model,omitempty"`
@@ -58,17 +63,34 @@ type CanvasNode struct {
 	CreatedAt int64   `json:"createdAt,omitempty"`
 }
 
+type CanvasEdge struct {
+	ID         string `json:"id"`
+	FromNodeID string `json:"fromNodeId"`
+	ToNodeID   string `json:"toNodeId"`
+	Label      string `json:"label,omitempty"`
+	CreatedAt  int64  `json:"createdAt,omitempty"`
+}
+
 type CanvasCamera struct {
 	X    float64 `json:"x"`
 	Y    float64 `json:"y"`
 	Zoom float64 `json:"zoom"`
 }
 
+type CanvasToolState struct {
+	Tool        string  `json:"tool,omitempty"`
+	BrushTarget string  `json:"brushTarget,omitempty"`
+	BrushColor  string  `json:"brushColor,omitempty"`
+	BrushWidth  float64 `json:"brushWidth,omitempty"`
+}
+
 type CanvasData struct {
-	Version int            `json:"version"`
-	Camera  CanvasCamera   `json:"camera"`
-	Nodes   []CanvasNode   `json:"nodes,omitempty"`
-	Strokes []CanvasStroke `json:"strokes,omitempty"`
+	Version   int              `json:"version"`
+	Camera    CanvasCamera     `json:"camera"`
+	ToolState *CanvasToolState `json:"toolState,omitempty"`
+	Nodes     []CanvasNode     `json:"nodes,omitempty"`
+	Edges     []CanvasEdge     `json:"edges,omitempty"`
+	Strokes   []CanvasStroke   `json:"strokes,omitempty"`
 }
 
 type Canvas struct {
@@ -97,6 +119,7 @@ func defaultCanvasData() CanvasData {
 		Version: 1,
 		Camera:  CanvasCamera{X: 0, Y: 0, Zoom: 1},
 		Nodes:   []CanvasNode{},
+		Edges:   []CanvasEdge{},
 		Strokes: []CanvasStroke{},
 	}
 }
@@ -116,6 +139,9 @@ func normalizeCanvasData(d CanvasData) CanvasData {
 	}
 	if d.Nodes == nil {
 		d.Nodes = []CanvasNode{}
+	}
+	if d.Edges == nil {
+		d.Edges = []CanvasEdge{}
 	}
 	if d.Strokes == nil {
 		d.Strokes = []CanvasStroke{}
@@ -141,11 +167,7 @@ func decodeCanvasData(raw string) CanvasData {
 }
 
 func canvasCounts(d CanvasData) (itemCount, strokeCount int) {
-	for _, n := range d.Nodes {
-		if n.Kind == CanvasNodeKindItem || n.Kind == CanvasNodeKindAI || n.ItemID != "" {
-			itemCount++
-		}
-	}
+	itemCount = len(d.Nodes)
 	strokeCount = len(d.Strokes)
 	return itemCount, strokeCount
 }
@@ -467,6 +489,87 @@ func (m *LibraryManager) AddItemsToCanvas(id string, itemIDs []string) (*Canvas,
 	return c, nil
 }
 
+func DetectCanvasMediaType(it *Item) string {
+	if it == nil {
+		return "file"
+	}
+	mime := strings.ToLower(strings.TrimSpace(it.MimeType))
+	if strings.HasPrefix(mime, "video/") {
+		return "video"
+	}
+	if strings.HasPrefix(mime, "audio/") {
+		return "audio"
+	}
+	if strings.HasPrefix(mime, "image/") {
+		return "image"
+	}
+	ext := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(it.Extension), "."))
+	switch ext {
+	case "mp4", "mov", "webm", "mkv", "avi", "m4v", "wmv", "flv":
+		return "video"
+	case "mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma":
+		return "audio"
+	case "jpg", "jpeg", "png", "gif", "webp", "bmp", "tiff", "tif", "svg", "heic", "heif", "avif", "ico", "psd":
+		return "image"
+	}
+	return "file"
+}
+
+func ComputeCanvasChains(nodes []CanvasNode, edges []CanvasEdge) [][]string {
+	if len(edges) == 0 {
+		return nil
+	}
+	nodeSet := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		nodeSet[n.ID] = true
+	}
+	outMap := make(map[string][]string)
+	inCount := make(map[string]int)
+	for _, e := range edges {
+		if !nodeSet[e.FromNodeID] || !nodeSet[e.ToNodeID] || e.FromNodeID == e.ToNodeID {
+			continue
+		}
+		outMap[e.FromNodeID] = append(outMap[e.FromNodeID], e.ToNodeID)
+		inCount[e.ToNodeID]++
+	}
+	if len(outMap) == 0 {
+		return nil
+	}
+	var chains [][]string
+	visited := make(map[string]bool)
+	var dfs func(cur string, path []string, inPath map[string]bool)
+	dfs = func(cur string, path []string, inPath map[string]bool) {
+		visited[cur] = true
+		nexts := outMap[cur]
+		extended := false
+		for _, nxt := range nexts {
+			if inPath[nxt] {
+				continue
+			}
+			extended = true
+			inPath[nxt] = true
+			dfs(nxt, append(path, nxt), inPath)
+			delete(inPath, nxt)
+		}
+		if !extended && len(path) >= 2 {
+			cp := make([]string, len(path))
+			copy(cp, path)
+			chains = append(chains, cp)
+		}
+	}
+	for _, n := range nodes {
+		if inCount[n.ID] == 0 && len(outMap[n.ID]) > 0 {
+			dfs(n.ID, []string{n.ID}, map[string]bool{n.ID: true})
+		}
+	}
+	for _, n := range nodes {
+		if !visited[n.ID] && len(outMap[n.ID]) > 0 {
+			dfs(n.ID, []string{n.ID}, map[string]bool{n.ID: true})
+		}
+	}
+	return chains
+}
+
 func (m *LibraryManager) AddItemsToCanvasAt(id string, itemIDs []string, worldX, worldY float64) (*Canvas, error) {
 	if len(itemIDs) == 0 {
 		return m.GetCanvas(id)
@@ -489,12 +592,20 @@ func (m *LibraryManager) AddItemsToCanvasAt(id string, itemIDs []string, worldX,
 			continue
 		}
 		w, h := m.defaultCanvasNodeDims(itemID)
+		mediaType := "image"
+		label := ""
+		if it, getErr := m.GetItem(itemID); getErr == nil && it != nil {
+			mediaType = DetectCanvasMediaType(it)
+			label = it.Name
+		}
 		maxZ++
 		offset := float64(added) * 24.0
 		c.Data.Nodes = append(c.Data.Nodes, CanvasNode{
 			ID:        newCanvasID("cn"),
 			Kind:      CanvasNodeKindItem,
 			ItemID:    itemID,
+			MediaType: mediaType,
+			Label:     label,
 			X:         math.Round(worldX - w*0.5 + offset),
 			Y:         math.Round(worldY - h*0.5 + offset),
 			W:         w,
@@ -592,6 +703,14 @@ func (m *LibraryManager) removeItemFromCanvases(itemID string) {
 		if !changed {
 			continue
 		}
+		keptEdges := make([]CanvasEdge, 0, len(d.Edges))
+		for _, e := range d.Edges {
+			if removedNodeIDs[e.FromNodeID] || removedNodeIDs[e.ToNodeID] {
+				continue
+			}
+			keptEdges = append(keptEdges, e)
+		}
+		d.Edges = keptEdges
 		keptStrokes := make([]CanvasStroke, 0, len(d.Strokes))
 		for _, s := range d.Strokes {
 			if s.TargetItemID != "" && (removedNodeIDs[s.TargetItemID] || s.TargetItemID == itemID) {
