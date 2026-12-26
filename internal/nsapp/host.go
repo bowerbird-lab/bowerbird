@@ -278,6 +278,17 @@ func (h *Host) ConsumePendingSettingsRoute() (string, string) {
 	return cat, pid
 }
 
+func (h *Host) MatchPreviewNative(item core.Item) *plugin.Plugin {
+	if h == nil || h.pluginHost == nil {
+		return nil
+	}
+	pl := h.pluginHost.MatchPreviewNative(item.Extension, item.MimeType)
+	if pl == nil || pl.Dir == "" {
+		return nil
+	}
+	return pl
+}
+
 func (h *Host) MatchPreviewWebView(item core.Item) *plugin.Plugin {
 	if h == nil || h.pluginHost == nil {
 		return nil

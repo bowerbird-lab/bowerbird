@@ -1,0 +1,528 @@
+package plugin
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"bowerbird/core"
+
+	"github.com/MoeForge/moejs"
+	"github.com/MoeForge/moejs/eventloop"
+	"github.com/MoeForge/moejs/webapi"
+)
+
+const (
+	maxNativeAssetReadBytes = 128 << 20
+	nativeUnmountTimeout    = 150 * time.Millisecond
+)
+
+type NativeSessionOptions struct {
+	Plugin    *Plugin
+	Entry     string
+	Item      core.Item
+	ThumbPath string
+	Bindings  func(rt *moejs.Runtime, loop *eventloop.Loop) (map[string]any, error)
+	OnStatus  func(text string)
+	OnError   func(err error)
+	OnClose   func()
+}
+
+type NativeSession struct {
+	host        *Host
+	plugin      *Plugin
+	rt          *moejs.Runtime
+	loop        *eventloop.Loop
+	api         *webapi.API
+	holdDone    func(func(*moejs.Runtime))
+	removeRoots func()
+	onError     func(error)
+	onClose     func()
+
+	hooksMu     sync.Mutex
+	hooksObj    moejs.Value
+	onEventFn   moejs.Value
+	onFrameFn   moejs.Value
+	onUnmountFn moejs.Value
+	hasHooks    bool
+
+	closed    atomic.Bool
+	closeOnce sync.Once
+}
+
+func (h *Host) StartNativeSession(opts NativeSessionOptions) (*NativeSession, error) {
+	if opts.Plugin == nil || opts.Plugin.Dir == "" {
+		return nil, errors.New("native plugin session requires a valid plugin")
+	}
+	cleanEntry, err := core.CleanRelativePluginPath(strings.TrimSpace(opts.Entry))
+	if err != nil {
+		return nil, err
+	}
+	mod, err := h.compilePluginFile(opts.Plugin, cleanEntry)
+	if err != nil {
+		return nil, err
+	}
+
+	rt := moejs.NewRuntime(moejs.Options{
+		MemoryLimit:        pluginMemoryLimit,
+		DisableDynamicCode: true,
+	})
+	sess := &NativeSession{
+		host:    h,
+		plugin:  opts.Plugin,
+		rt:      rt,
+		onError: opts.OnError,
+		onClose: opts.OnClose,
+	}
+	loop, err := eventloop.New(rt, eventloop.Options{
+		OnError: func(err error) {
+			sess.reportError("event loop", err)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	sess.loop = loop
+
+	api, err := webapi.Install(loop, webapi.Options{
+		Client: h.currentHTTPClient(),
+		Allow:  h.fetchAllowFunc(opts.Plugin, "native"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	sess.api = api
+
+	if err := h.installGlobals(rt, opts.Plugin, "native"); err != nil {
+		api.Close()
+		return nil, err
+	}
+
+	sess.removeRoots = rt.AddLiveRoots(func(add func(moejs.Value)) {
+		sess.hooksMu.Lock()
+		defer sess.hooksMu.Unlock()
+		if sess.hasHooks {
+			add(sess.hooksObj)
+			add(sess.onEventFn)
+			add(sess.onFrameFn)
+			add(sess.onUnmountFn)
+		}
+	})
+
+	sess.holdDone = loop.Hold()
+	if err := loop.Start(); err != nil {
+		sess.holdDone(nil)
+		if sess.removeRoots != nil {
+			sess.removeRoots()
+		}
+		api.Close()
+		return nil, err
+	}
+
+	ctxObj, err := sess.buildContextObject(opts)
+	if err != nil {
+		sess.Close()
+		return nil, err
+	}
+
+	initDone := make(chan error, 1)
+	ok := loop.RunOnLoop(func(rt *moejs.Runtime) {
+		if err := rt.Load(mod); err != nil {
+			initDone <- err
+			return
+		}
+		mountVal, found := rt.Export("mount")
+		if !found {
+			if def, hasDef := rt.Export("default"); hasDef {
+				mountVal = def
+				found = true
+			}
+		}
+		if !found {
+			initDone <- errors.New("native plugin entry must export mount(ctx)")
+			return
+		}
+		ctxVal, err := rt.FromGo(ctxObj)
+		if err != nil {
+			initDone <- err
+			return
+		}
+		res, err := rt.CallFunction(mountVal, moejs.Undefined(), ctxVal)
+		if err != nil {
+			initDone <- err
+			return
+		}
+		sess.captureHooksOrPromise(rt, res)
+		initDone <- nil
+	})
+	if !ok {
+		sess.Close()
+		return nil, errors.New("native plugin loop failed to accept mount task")
+	}
+	if err := <-initDone; err != nil {
+		sess.Close()
+		return nil, err
+	}
+	return sess, nil
+}
+
+func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[string]any, error) {
+	settings := map[string]string{}
+	for _, setting := range opts.Plugin.Manifest.Settings {
+		if setting.Default != "" {
+			settings[setting.Key] = setting.Default
+		}
+	}
+	for k, v := range opts.Plugin.Settings {
+		settings[k] = v
+	}
+	getSetting := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		key := moejs.Arg(args, 0).String()
+		value := settings[key]
+		if len(args) > 1 && value == "" {
+			value = moejs.Arg(args, 1).String()
+		}
+		return moejs.String(value), nil
+	})
+	logFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		level := "info"
+		msg := ""
+		detail := ""
+		if len(args) >= 2 {
+			level = strings.ToLower(moejs.Arg(args, 0).String())
+			msg = moejs.Arg(args, 1).String()
+			if len(args) >= 3 {
+				detail = moejs.Arg(args, 2).String()
+			}
+		} else if len(args) == 1 {
+			msg = moejs.Arg(args, 0).String()
+		}
+		s.host.logPlugin(level, opts.Plugin, msg, "native "+detail, 0)
+		return moejs.Undefined(), nil
+	})
+	setStatus := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if opts.OnStatus != nil {
+			opts.OnStatus(moejs.Arg(args, 0).String())
+		}
+		return moejs.Undefined(), nil
+	})
+
+	itemSnapshot := pluginItemSnapshot(opts.Item)
+	canReadAsset := hasAssetPermission(opts.Plugin.Manifest, "read")
+	currentAsset := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		return s.rt.FromGo(itemSnapshot)
+	})
+	readBytes := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		p, settle := s.loop.NewPromise()
+		if !canReadAsset {
+			settle(func(*moejs.Runtime) (moejs.Value, error) {
+				return moejs.Undefined(), errors.New("asset read permission denied")
+			})
+			return p, nil
+		}
+		var offset int64
+		var length int64 = -1
+		if len(args) > 0 && args[0].IsNumber() {
+			if raw, err := s.rt.ToGo(args[0]); err == nil {
+				offset = toInt64(raw)
+			}
+		}
+		if len(args) > 1 && args[1].IsNumber() {
+			if raw, err := s.rt.ToGo(args[1]); err == nil {
+				length = toInt64(raw)
+			}
+		}
+		filePath := opts.Item.FilePath
+		go func() {
+			data, err := readFileSlice(filePath, offset, length, maxNativeAssetReadBytes)
+			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+				if err != nil {
+					return moejs.Undefined(), err
+				}
+				return rt.FromGo(data)
+			})
+		}()
+		return p, nil
+	})
+	readThumbBytes := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		p, settle := s.loop.NewPromise()
+		if !canReadAsset {
+			settle(func(*moejs.Runtime) (moejs.Value, error) {
+				return moejs.Undefined(), errors.New("asset read permission denied")
+			})
+			return p, nil
+		}
+		thumbPath := strings.TrimSpace(opts.ThumbPath)
+		go func() {
+			if thumbPath == "" {
+				settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+					return rt.FromGo(nil)
+				})
+				return
+			}
+			data, err := readFileSlice(thumbPath, 0, -1, maxNativeAssetReadBytes)
+			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+				if err != nil {
+					return rt.FromGo(nil)
+				}
+				return rt.FromGo(data)
+			})
+		}()
+		return p, nil
+	})
+
+	ctxObj := map[string]any{
+		"item": itemSnapshot,
+		"assets": map[string]any{
+			"current":        currentAsset,
+			"readBytes":      readBytes,
+			"readThumbBytes": readThumbBytes,
+		},
+		"settings": map[string]any{
+			"get": getSetting,
+		},
+		"log":       logFn,
+		"setStatus": setStatus,
+	}
+	if opts.Bindings != nil {
+		extra, err := opts.Bindings(s.rt, s.loop)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range extra {
+			ctxObj[k] = v
+		}
+	}
+	return ctxObj, nil
+}
+
+func (s *NativeSession) captureHooksOrPromise(rt *moejs.Runtime, res moejs.Value) {
+	if state, val, ok := moejs.PromiseResult(res); ok {
+		switch state {
+		case moejs.PromiseFulfilled:
+			s.captureHooks(rt, val)
+			return
+		case moejs.PromiseRejected:
+			reason, _ := rt.ToGo(val)
+			s.reportError("mount rejected", fmt.Errorf("%v", reason))
+			return
+		default:
+			thenFn, err := rt.Get(res, "then")
+			if err != nil || !thenFn.IsObject() {
+				return
+			}
+			onFulfilled := rt.Function("onMounted", 1, func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+				s.captureHooks(rt, moejs.Arg(args, 0))
+				return moejs.Undefined(), nil
+			})
+			onRejected := rt.Function("onMountError", 1, func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+				reason, _ := rt.ToGo(moejs.Arg(args, 0))
+				s.reportError("mount rejected", fmt.Errorf("%v", reason))
+				return moejs.Undefined(), nil
+			})
+			_, _ = rt.CallFunction(thenFn, res, onFulfilled, onRejected)
+			return
+		}
+	}
+	s.captureHooks(rt, res)
+}
+
+func (s *NativeSession) captureHooks(rt *moejs.Runtime, val moejs.Value) {
+	if !val.IsObject() {
+		return
+	}
+	onEvent, _ := rt.Get(val, "onEvent")
+	onFrame, _ := rt.Get(val, "onFrame")
+	onUnmount, _ := rt.Get(val, "onUnmount")
+
+	s.hooksMu.Lock()
+	s.hooksObj = val
+	s.onEventFn = onEvent
+	s.onFrameFn = onFrame
+	s.onUnmountFn = onUnmount
+	s.hasHooks = true
+	s.hooksMu.Unlock()
+}
+
+func (s *NativeSession) DispatchEvent(event map[string]any) {
+	if s == nil || s.closed.Load() || s.loop == nil {
+		return
+	}
+	s.loop.RunOnLoop(func(rt *moejs.Runtime) {
+		s.hooksMu.Lock()
+		hooksObj := s.hooksObj
+		fn := s.onEventFn
+		has := s.hasHooks
+		s.hooksMu.Unlock()
+		if !has || !fn.IsObject() {
+			return
+		}
+		arg, err := rt.FromGo(event)
+		if err != nil {
+			s.reportError("event encode", err)
+			return
+		}
+		if _, err := rt.CallFunction(fn, hooksObj, arg); err != nil {
+			s.reportError("onEvent", err)
+		}
+	})
+}
+
+func (s *NativeSession) DispatchFrame(dt float64, width, height float64) {
+	if s == nil || s.closed.Load() || s.loop == nil {
+		return
+	}
+	s.loop.RunOnLoop(func(rt *moejs.Runtime) {
+		s.hooksMu.Lock()
+		hooksObj := s.hooksObj
+		fn := s.onFrameFn
+		has := s.hasHooks
+		s.hooksMu.Unlock()
+		if !has || !fn.IsObject() {
+			return
+		}
+		dtVal, _ := rt.FromGo(dt)
+		wVal, _ := rt.FromGo(width)
+		hVal, _ := rt.FromGo(height)
+		if _, err := rt.CallFunction(fn, hooksObj, dtVal, wVal, hVal); err != nil {
+			s.reportError("onFrame", err)
+		}
+	})
+}
+
+func (s *NativeSession) Close() {
+	if s == nil {
+		return
+	}
+	s.closeOnce.Do(func() {
+		s.closed.Store(true)
+		if s.loop != nil {
+			done := make(chan struct{})
+			posted := s.loop.RunOnLoop(func(rt *moejs.Runtime) {
+				defer close(done)
+				s.hooksMu.Lock()
+				hooksObj := s.hooksObj
+				fn := s.onUnmountFn
+				has := s.hasHooks
+				s.hasHooks = false
+				s.hooksObj = moejs.Undefined()
+				s.onEventFn = moejs.Undefined()
+				s.onFrameFn = moejs.Undefined()
+				s.onUnmountFn = moejs.Undefined()
+				s.hooksMu.Unlock()
+				if has && fn.IsObject() {
+					_, _ = rt.CallFunction(fn, hooksObj)
+				}
+			})
+			if posted {
+				select {
+				case <-done:
+				case <-time.After(nativeUnmountTimeout):
+					s.loop.Interrupt("unmount timeout")
+				}
+			}
+			if s.holdDone != nil {
+				s.holdDone(nil)
+			}
+			s.loop.Terminate()
+		}
+		if s.removeRoots != nil {
+			s.removeRoots()
+		}
+		if s.api != nil {
+			s.api.Close()
+		}
+		if s.onClose != nil {
+			s.onClose()
+		}
+	})
+}
+
+func (s *NativeSession) reportError(stage string, err error) {
+	if err == nil {
+		return
+	}
+	if s.host != nil && s.plugin != nil {
+		s.host.logPlugin("error", s.plugin, "native "+stage, err.Error(), 0)
+	}
+	if s.onError != nil {
+		s.onError(err)
+	}
+}
+
+func hasAssetPermission(m Manifest, perm string) bool {
+	for _, p := range m.Permissions.Assets {
+		if strings.EqualFold(strings.TrimSpace(p), perm) {
+			return true
+		}
+	}
+	return false
+}
+
+func pluginItemSnapshot(item core.Item) map[string]any {
+	return map[string]any{
+		"id":           item.ID,
+		"name":         item.Name,
+		"filename":     item.Filename,
+		"extension":    item.Extension,
+		"mimeType":     item.MimeType,
+		"size":         item.Size,
+		"width":        item.Width,
+		"height":       item.Height,
+		"hasThumbnail": item.HasThumbnail,
+		"filePath":     item.FilePath,
+	}
+}
+
+func readFileSlice(path string, offset, length, maxBytes int64) ([]byte, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("asset path is empty")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return nil, err
+		}
+	}
+	limit := maxBytes
+	if length >= 0 && length < limit {
+		limit = length
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		if length >= 0 {
+			data = data[:limit]
+		} else {
+			return nil, fmt.Errorf("asset exceeds max read size (%d bytes)", maxBytes)
+		}
+	}
+	return data, nil
+}
+
+func toInt64(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case float64:
+		return int64(n)
+	default:
+		return 0
+	}
+}

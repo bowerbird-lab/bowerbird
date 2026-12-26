@@ -15,6 +15,11 @@ export interface ManifestValidationResult {
 
 const KINDS: PluginKind[] = ["preview", "metadata", "resolver", "action"];
 const HOOKS: PluginHookName[] = ["resolveUrl", "inspect", "actions", "runAction", "thumbnail", "settingOptions"];
+const RENDER_MODES = ["auto", "native", "webview"] as const;
+
+function isSafeRelativePath(p: string): boolean {
+  return Boolean(p) && !p.startsWith("/") && !p.includes("\\") && p !== ".." && !p.startsWith("../") && !p.includes("/../");
+}
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string");
@@ -45,6 +50,17 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
 
   const preview = m.preview as Record<string, unknown> | undefined;
   const previewEntry = preview && typeof preview.entry === "string" ? preview.entry.trim() : "";
+  const previewNativeEntry = preview && typeof preview.nativeEntry === "string" ? preview.nativeEntry.trim() : "";
+  const previewMode = preview && typeof preview.mode === "string" ? preview.mode.trim().toLowerCase() : "";
+  if (previewMode && !RENDER_MODES.includes(previewMode as (typeof RENDER_MODES)[number])) {
+    errors.push(`Invalid 'preview.mode': expected one of ${RENDER_MODES.join(", ")}`);
+  }
+  if (previewNativeEntry && !isSafeRelativePath(previewNativeEntry)) {
+    errors.push(`Plugin preview nativeEntry must stay inside its directory: '${previewNativeEntry}'`);
+  }
+  if (previewEntry && !isSafeRelativePath(previewEntry)) {
+    errors.push(`Plugin preview entry must stay inside its directory: '${previewEntry}'`);
+  }
   const native = m.native ?? (preview && preview.renderer);
   if (native !== undefined && (typeof native !== "string" || !native.trim())) {
     errors.push("Invalid 'native': must be a non-empty renderer id");
@@ -58,8 +74,8 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
     inspector?: Array<Record<string, unknown>>;
   } | undefined;
   const hasUI = Boolean(ui && ((Array.isArray(ui.panels) && ui.panels.length > 0) || (Array.isArray(ui.windows) && ui.windows.length > 0)));
-  if (m.main === undefined && native === undefined && !previewEntry && !hasUI) {
-    errors.push("A plugin must declare 'main' (JS hooks), 'preview.entry'/'native' (preview), or 'ui' (WebView panels/windows)");
+  if (m.main === undefined && native === undefined && !previewEntry && !previewNativeEntry && !hasUI) {
+    errors.push("A plugin must declare 'main' (JS hooks), 'preview.entry'/'preview.nativeEntry'/'native' (preview), or 'ui' (panels/windows)");
   }
 
   const windowIds = new Set<string>();
@@ -80,11 +96,19 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
         if (groupName === "windows") windowIds.add(id);
         const rawUrl = typeof entry.url === "string" ? entry.url : "";
         const rawEntry = typeof entry.entry === "string" ? entry.entry : "";
+        const rawNativeEntry = typeof entry.nativeEntry === "string" ? entry.nativeEntry : "";
+        const rawMode = typeof entry.mode === "string" ? entry.mode.trim().toLowerCase() : "";
+        if (rawMode && !RENDER_MODES.includes(rawMode as (typeof RENDER_MODES)[number])) {
+          errors.push(`Invalid plugin UI mode '${rawMode}' in ui.${groupName} '${id}'`);
+        }
+        if (rawNativeEntry && !isSafeRelativePath(rawNativeEntry)) {
+          errors.push(`Plugin UI nativeEntry must stay inside its directory: '${rawNativeEntry}'`);
+        }
         if (rawUrl) {
           if (groupName === "panels") {
             errors.push(`Plugin UI panel '${id}' cannot use an external url`);
-          } else if (rawEntry) {
-            errors.push(`Plugin UI window '${id}' cannot specify both entry and url`);
+          } else if (rawEntry || rawNativeEntry) {
+            errors.push(`Plugin UI window '${id}' cannot specify both entry/nativeEntry and url`);
           } else {
             try {
               const parsed = new URL(rawUrl);
@@ -97,7 +121,11 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
           }
           continue;
         }
-        if (!rawEntry || rawEntry.startsWith("/") || rawEntry.includes("\\") || rawEntry === ".." || rawEntry.startsWith("../") || rawEntry.includes("/../")) {
+        if (!rawEntry && !rawNativeEntry) {
+          errors.push(`Plugin UI entry '${id}' must specify entry or nativeEntry`);
+          continue;
+        }
+        if (rawEntry && !isSafeRelativePath(rawEntry)) {
           errors.push(`Plugin UI entry must stay inside its directory: '${rawEntry}'`);
         }
       }

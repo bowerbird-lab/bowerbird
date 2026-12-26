@@ -38,8 +38,12 @@ export interface PluginSetting {
   optionsHook?: string;
 }
 
+export type PluginRenderMode = "auto" | "native" | "webview";
+
 export interface PreviewContribution {
+  mode?: PluginRenderMode;
   renderer?: "webview" | NativeRenderer;
+  nativeEntry?: string;
   entry?: string;
   extensions?: string[];
   mimePrefixes?: string[];
@@ -50,6 +54,8 @@ export interface PreviewContribution {
 
 export interface PluginUIEntry {
   id: string;
+  mode?: PluginRenderMode;
+  nativeEntry?: string;
   entry?: string;
   url?: string;
   interceptDownloads?: boolean;
@@ -357,6 +363,139 @@ export interface PluginUINetworkResponse {
 export interface PluginUISettingResponse {
   value: string;
 }
+
+export type GpuHandle = number;
+
+export interface GpuShaderDesc {
+  wgsl: string;
+  label?: string;
+}
+
+export interface GpuBufferDesc {
+  size?: number;
+  usage: "vertex" | "index" | "uniform" | "storage";
+  data?: ArrayBuffer | ArrayBufferView;
+}
+
+export interface GpuTextureDesc {
+  width: number;
+  height: number;
+  format?: "rgba8" | "bgra8";
+  mipmaps?: boolean;
+}
+
+export interface GpuSamplerDesc {
+  filter?: "linear" | "nearest";
+  address?: "clamp" | "repeat";
+}
+
+export interface GpuPipelineDesc {
+  shader: GpuShaderDesc | GpuHandle;
+  vertexEntry?: string;
+  fragmentEntry?: string;
+  blend?: "opaque" | "alpha" | "premultiplied" | "additive" | "multiply";
+  topology?: "triangle-list" | "triangle-strip" | "line-list";
+  cull?: "none" | "front" | "back";
+  depthTest?: boolean;
+  depthWrite?: boolean;
+}
+
+export interface GpuBindGroupEntry {
+  binding: number;
+  buffer?: GpuHandle;
+  texture?: GpuHandle;
+  sampler?: GpuHandle;
+}
+
+export interface GpuStageLayer {
+  texture: GpuHandle;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  opacity?: number;
+  visible?: boolean;
+  blend?: "normal" | "multiply" | "screen" | "additive";
+}
+
+export interface GpuStageState {
+  width: number;
+  height: number;
+  checkerboard?: boolean;
+  background?: [number, number, number, number];
+  layers: GpuStageLayer[];
+}
+
+export type GpuCommand =
+  | { op: "clear"; color: [number, number, number, number] }
+  | { op: "setPipeline"; pipeline: GpuHandle }
+  | { op: "setBindGroup"; index: number; group: GpuHandle }
+  | { op: "setVertexBuffer"; slot: number; buffer: GpuHandle }
+  | { op: "setIndexBuffer"; buffer: GpuHandle; format?: "uint16" | "uint32" }
+  | { op: "draw"; vertexCount: number; instanceCount?: number; firstVertex?: number }
+  | { op: "drawIndexed"; indexCount: number; instanceCount?: number; firstIndex?: number };
+
+export interface NativeGpuAPI {
+  createShader(desc: GpuShaderDesc | string): GpuHandle;
+  createPipeline(desc: GpuPipelineDesc): GpuHandle;
+  createBuffer(desc: GpuBufferDesc): GpuHandle;
+  writeBuffer(handle: GpuHandle, offset: number, data: ArrayBuffer | ArrayBufferView): void;
+  createTexture(desc: GpuTextureDesc, rgba?: ArrayBuffer | ArrayBufferView): GpuHandle;
+  createSampler(desc?: GpuSamplerDesc): GpuHandle;
+  createBindGroup(pipeline: GpuHandle, groupIndex: number, entries: GpuBindGroupEntry[]): GpuHandle;
+  release(handle: GpuHandle): void;
+  setStage(stage: GpuStageState): void;
+  resetViewport(): void;
+  submit(commands: GpuCommand[]): void;
+  requestRender(): void;
+}
+
+export interface NativeDecodedTexture {
+  width: number;
+  height: number;
+  texture: GpuHandle;
+}
+
+export interface NativeCodecAPI {
+  decodeImage(bytes: ArrayBuffer | ArrayBufferView): Promise<NativeDecodedTexture>;
+  decodeCurrentAsset(): Promise<NativeDecodedTexture>;
+}
+
+export interface NativeAssetsAPI {
+  current(): PluginItem;
+  readBytes(offset?: number, length?: number): Promise<ArrayBuffer>;
+  readThumbBytes(): Promise<ArrayBuffer | null>;
+}
+
+export interface NativeViewportEvent {
+  type: "resize" | "pointerDown" | "pointerMove" | "pointerUp" | "wheel" | "doubleClick" | "action";
+  width?: number;
+  height?: number;
+  x?: number;
+  y?: number;
+  deltaX?: number;
+  deltaY?: number;
+  zoom?: number;
+  actionId?: string;
+}
+
+export interface NativePluginContext {
+  item: PluginItem;
+  gpu: NativeGpuAPI;
+  codec: NativeCodecAPI;
+  assets: NativeAssetsAPI;
+  settings: HostSettings;
+  log(level: PluginLogLevel, message: string, detail?: string): void;
+  setStatus(text: string): void;
+}
+
+export interface NativePluginHooks {
+  onEvent?(event: NativeViewportEvent): void | Promise<void>;
+  onFrame?(dt: number, width: number, height: number): void;
+  onUnmount?(): void;
+}
+
+export type NativePluginMount = (ctx: NativePluginContext) => NativePluginHooks | void | Promise<NativePluginHooks | void>;
 
 declare global {
   // eslint-disable-next-line no-var

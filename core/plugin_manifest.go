@@ -47,7 +47,9 @@ type FormatIconConfig struct {
 }
 
 type PreviewContribution struct {
+	Mode         string   `json:"mode,omitempty"`
 	Renderer     string   `json:"renderer,omitempty"`
+	NativeEntry  string   `json:"nativeEntry,omitempty"`
 	Entry        string   `json:"entry,omitempty"`
 	Extensions   []string `json:"extensions,omitempty"`
 	MimePrefixes []string `json:"mimePrefixes,omitempty"`
@@ -73,6 +75,8 @@ type PluginUIEntry struct {
 	ID                 string `json:"id"`
 	Title              string `json:"title,omitempty"`
 	Location           string `json:"location,omitempty"`
+	Mode               string `json:"mode,omitempty"`
+	NativeEntry        string `json:"nativeEntry,omitempty"`
 	Entry              string `json:"entry,omitempty"`
 	URL                string `json:"url,omitempty"`
 	InterceptDownloads bool   `json:"interceptDownloads,omitempty"`
@@ -164,6 +168,21 @@ func ValidatePluginManifest(m *PluginManifest) error {
 		}
 		m.Main = cleanMain
 	}
+	if m.Preview.Mode != "" {
+		m.Preview.Mode = strings.ToLower(strings.TrimSpace(m.Preview.Mode))
+		switch m.Preview.Mode {
+		case "auto", "native", "webview":
+		default:
+			return fmt.Errorf("invalid preview mode %q: must be 'auto', 'native', or 'webview'", m.Preview.Mode)
+		}
+	}
+	if m.Preview.NativeEntry != "" {
+		cleanNative, err := CleanRelativePluginPath(m.Preview.NativeEntry)
+		if err != nil {
+			return fmt.Errorf("plugin preview nativeEntry must stay inside its directory: %q", m.Preview.NativeEntry)
+		}
+		m.Preview.NativeEntry = cleanNative
+	}
 	if m.Preview.Entry != "" {
 		cleanEntry, err := CleanRelativePluginPath(m.Preview.Entry)
 		if err != nil {
@@ -180,12 +199,27 @@ func ValidatePluginManifest(m *PluginManifest) error {
 				return fmt.Errorf("invalid or duplicate plugin UI id %q", entry.ID)
 			}
 			seen[entry.ID] = true
+			if entry.Mode != "" {
+				entry.Mode = strings.ToLower(strings.TrimSpace(entry.Mode))
+				switch entry.Mode {
+				case "auto", "native", "webview":
+				default:
+					return fmt.Errorf("invalid plugin UI mode %q for %q", entry.Mode, entry.ID)
+				}
+			}
+			if entry.NativeEntry != "" {
+				cleanNative, err := CleanRelativePluginPath(entry.NativeEntry)
+				if err != nil {
+					return fmt.Errorf("plugin UI nativeEntry must stay inside its directory: %q", entry.NativeEntry)
+				}
+				entry.NativeEntry = cleanNative
+			}
 			if entry.URL != "" {
 				if !isWindow {
 					return fmt.Errorf("plugin UI panel %q cannot use an external url", entry.ID)
 				}
-				if entry.Entry != "" {
-					return fmt.Errorf("plugin UI window %q cannot specify both entry and url", entry.ID)
+				if entry.Entry != "" || entry.NativeEntry != "" {
+					return fmt.Errorf("plugin UI window %q cannot specify both entry/nativeEntry and url", entry.ID)
 				}
 				parsed, err := url.Parse(entry.URL)
 				if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
@@ -193,11 +227,16 @@ func ValidatePluginManifest(m *PluginManifest) error {
 				}
 				continue
 			}
-			cleanEntry, err := CleanRelativePluginPath(entry.Entry)
-			if err != nil || entry.Entry == "" {
-				return fmt.Errorf("plugin UI entry must stay inside its directory: %q", entry.Entry)
+			if entry.Entry == "" && entry.NativeEntry == "" {
+				return fmt.Errorf("plugin UI entry must specify entry or nativeEntry: %q", entry.ID)
 			}
-			entry.Entry = cleanEntry
+			if entry.Entry != "" {
+				cleanEntry, err := CleanRelativePluginPath(entry.Entry)
+				if err != nil {
+					return fmt.Errorf("plugin UI entry must stay inside its directory: %q", entry.Entry)
+				}
+				entry.Entry = cleanEntry
+			}
 		}
 	}
 	windowIDs := make(map[string]bool, len(m.UI.Windows))
@@ -232,7 +271,7 @@ func ValidatePluginManifest(m *PluginManifest) error {
 		return errors.New("invalid native renderer id")
 	}
 	if m.Kind == "" {
-		if m.Native != "" || m.Preview.Entry != "" {
+		if m.Native != "" || m.Preview.Entry != "" || m.Preview.NativeEntry != "" {
 			m.Kind = "preview"
 		} else {
 			m.Kind = "metadata"
@@ -290,8 +329,8 @@ func ValidatePluginManifest(m *PluginManifest) error {
 		normalizedHooks = append(normalizedHooks, hook)
 	}
 	m.Hooks = normalizedHooks
-	if m.Main == "" && m.Native == "" && m.Preview.Entry == "" && len(m.UI.Windows) == 0 && len(m.UI.Panels) == 0 {
-		return errors.New("plugin must declare at least one of main, preview.entry, native, or ui (windows/panels)")
+	if m.Main == "" && m.Native == "" && m.Preview.Entry == "" && m.Preview.NativeEntry == "" && len(m.UI.Windows) == 0 && len(m.UI.Panels) == 0 {
+		return errors.New("plugin must declare at least one of main, preview.entry, preview.nativeEntry, native, or ui (windows/panels)")
 	}
 	if m.Main != "" && len(m.Hooks) == 0 {
 		return errors.New("JavaScript plugins must declare hooks in plugin.json")

@@ -162,7 +162,11 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 }
 
 func (h *Host) compilePluginModule(p *Plugin) (*moejs.Module, error) {
-	path := filepath.Join(p.Dir, p.Manifest.Main)
+	return h.compilePluginFile(p, p.Manifest.Main)
+}
+
+func (h *Host) compilePluginFile(p *Plugin, relPath string) (*moejs.Module, error) {
+	path := filepath.Join(p.Dir, filepath.FromSlash(relPath))
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -178,7 +182,7 @@ func (h *Host) compilePluginModule(p *Plugin) (*moejs.Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := p.Manifest.ID + "/" + p.Manifest.Main
+	name := p.Manifest.ID + "/" + relPath
 	var mod *moejs.Module
 	if strings.HasSuffix(strings.ToLower(path), ".ts") || strings.HasSuffix(strings.ToLower(path), ".tsx") {
 		mod, err = moejs.CompileTS(name, string(source))

@@ -312,7 +312,7 @@ func loadPlugin(dir string) (*Plugin, error) {
 	if err := validateManifest(&m); err != nil {
 		return nil, err
 	}
-	if m.Main == "" && m.Native == "" && m.Preview.Entry == "" && len(m.UI.Panels) == 0 && len(m.UI.Windows) == 0 {
+	if m.Main == "" && m.Native == "" && m.Preview.Entry == "" && m.Preview.NativeEntry == "" && len(m.UI.Panels) == 0 && len(m.UI.Windows) == 0 {
 		m.Main = "index.js"
 	}
 	if m.Main != "" {
@@ -441,12 +441,40 @@ func (h *Host) HasNativePreview(renderer, extension, mimeType string) bool {
 	return pl != nil && strings.EqualFold(strings.TrimSpace(pl.Manifest.Native), strings.TrimSpace(renderer))
 }
 
+func (h *Host) MatchPreviewNative(extension, mimeType string) *Plugin {
+	var best *Plugin
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, p := range h.plugins {
+		if !p.Enabled || p.Manifest.Preview.NativeEntry == "" || p.Manifest.Kind != "preview" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(p.Manifest.Preview.Mode), "webview") {
+			continue
+		}
+		if !manifestMatchesItem(p.Manifest, extension, mimeType) {
+			continue
+		}
+		if best == nil || p.Manifest.Priority > best.Manifest.Priority {
+			best = p
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	cp := *best
+	return &cp
+}
+
 func (h *Host) MatchPreviewWebView(extension, mimeType string) *Plugin {
 	var best *Plugin
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, p := range h.plugins {
 		if !p.Enabled || p.Manifest.Preview.Entry == "" || p.Manifest.Kind != "preview" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(p.Manifest.Preview.Mode), "native") {
 			continue
 		}
 		if !manifestMatchesItem(p.Manifest, extension, mimeType) {

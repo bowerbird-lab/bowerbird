@@ -1,0 +1,1676 @@
+package nsapp
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"image"
+	"math"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"bowerbird/core"
+	"bowerbird/internal/plugin"
+
+	"github.com/MoeForge/moejs"
+	"github.com/MoeForge/moejs/eventloop"
+	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+	"github.com/nsgo-dev/nsgo/ui"
+)
+
+const pluginStageCheckerWGSL = `
+struct CheckerUniforms {
+	viewport: vec4<f32>,
+	rect: vec4<f32>,
+	colorA: vec4<f32>,
+	colorB: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> u: CheckerUniforms;
+
+struct VertexOut {
+	@builtin(position) pos: vec4<f32>,
+	@location(0) localPt: vec2<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> VertexOut {
+	var uv = vec2<f32>(0.0, 0.0);
+	if (vid == 1u || vid == 4u) {
+		uv = vec2<f32>(1.0, 0.0);
+	} else if (vid == 2u || vid == 3u) {
+		uv = vec2<f32>(0.0, 1.0);
+	} else if (vid == 5u) {
+		uv = vec2<f32>(1.0, 1.0);
+	}
+	let pt = u.rect.xy + uv * u.rect.zw;
+	let ndcX = (pt.x / max(u.viewport.x, 1.0)) * 2.0 - 1.0;
+	let ndcY = 1.0 - (pt.y / max(u.viewport.y, 1.0)) * 2.0;
+	var out: VertexOut;
+	out.pos = vec4<f32>(ndcX, ndcY, 0.0, 1.0);
+	out.localPt = uv * u.rect.zw;
+	return out;
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+	let cell = max(u.viewport.z, 4.0);
+	let gx = floor(in.localPt.x / cell);
+	let gy = floor(in.localPt.y / cell);
+	let odd = (gx + gy) - floor((gx + gy) * 0.5) * 2.0;
+	if (odd > 0.5) {
+		return u.colorB;
+	}
+	return u.colorA;
+}
+`
+
+const pluginStageLayerWGSL = `
+struct LayerUniforms {
+	viewport: vec4<f32>,
+	rect: vec4<f32>,
+	params: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> u: LayerUniforms;
+@group(1) @binding(0) var layerTex: texture_2d<f32>;
+@group(1) @binding(1) var layerSamp: sampler;
+
+struct VertexOut {
+	@builtin(position) pos: vec4<f32>,
+	@location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> VertexOut {
+	var uv = vec2<f32>(0.0, 0.0);
+	if (vid == 1u || vid == 4u) {
+		uv = vec2<f32>(1.0, 0.0);
+	} else if (vid == 2u || vid == 3u) {
+		uv = vec2<f32>(0.0, 1.0);
+	} else if (vid == 5u) {
+		uv = vec2<f32>(1.0, 1.0);
+	}
+	let pt = u.rect.xy + uv * u.rect.zw;
+	let ndcX = (pt.x / max(u.viewport.x, 1.0)) * 2.0 - 1.0;
+	let ndcY = 1.0 - (pt.y / max(u.viewport.y, 1.0)) * 2.0;
+	var out: VertexOut;
+	out.pos = vec4<f32>(ndcX, ndcY, 0.0, 1.0);
+	out.uv = uv;
+	return out;
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+	let c = textureSample(layerTex, layerSamp, in.uv);
+	let opacity = clamp(u.params.x, 0.0, 1.0);
+	return vec4<f32>(c.rgb, c.a * opacity);
+}
+`
+
+var (
+	pluginStageShaderOnce sync.Once
+	pluginCheckerMod      *gpu.ShaderModule
+	pluginLayerMod        *gpu.ShaderModule
+)
+
+func pluginStageShaderModules() (*gpu.ShaderModule, *gpu.ShaderModule) {
+	pluginStageShaderOnce.Do(func() {
+		pluginCheckerMod = gpu.MustCompileWGSL(pluginStageCheckerWGSL)
+		pluginLayerMod = gpu.MustCompileWGSL(pluginStageLayerWGSL)
+	})
+	return pluginCheckerMod, pluginLayerMod
+}
+
+type pluginGPUStageLayer struct {
+	Texture uint32
+	X       float64
+	Y       float64
+	Width   float64
+	Height  float64
+	Opacity float64
+	Visible bool
+	Blend   string
+}
+
+type pluginGPUStage struct {
+	Width        float64
+	Height       float64
+	Checkerboard bool
+	HasBG        bool
+	Background   [4]float32
+	Layers       []pluginGPUStageLayer
+}
+
+type pluginGPUCommand struct {
+	Op            string
+	Color         [4]float32
+	Pipeline      uint32
+	Index         uint32
+	Group         uint32
+	Slot          uint32
+	Buffer        uint32
+	IndexFormat   gpu.IndexFormat
+	VertexCount   uint32
+	IndexCount    uint32
+	InstanceCount uint32
+	FirstVertex   uint32
+	FirstIndex    uint32
+}
+
+type pluginGPUOpKind uint8
+
+const (
+	gpuOpCreateBuffer pluginGPUOpKind = iota
+	gpuOpWriteBuffer
+	gpuOpCreateTexture
+	gpuOpCreateSampler
+	gpuOpCreatePipeline
+	gpuOpCreateBindGroup
+	gpuOpRelease
+)
+
+type pluginGPUPendingOp struct {
+	Kind       pluginGPUOpKind
+	Handle     uint32
+	Offset     uint64
+	Bytes      []byte
+	RGBA       *image.RGBA
+	Width      uint32
+	Height     uint32
+	Mipmaps    bool
+	Usage      gpu.BufferUsage
+	Size       uint64
+	Filter     gpu.FilterMode
+	Address    gpu.AddressMode
+	Shader     *gpu.ShaderModule
+	VertEntry  string
+	FragEntry  string
+	Blend      string
+	Topology   gpu.PrimitiveTopology
+	Cull       gpu.CullMode
+	DepthTest  bool
+	DepthWrite bool
+	PipelineID uint32
+	GroupIndex uint32
+	Entries    []pluginGPUBindEntrySpec
+}
+
+type pluginGPUBindEntrySpec struct {
+	Binding uint32
+	Buffer  uint32
+	Texture uint32
+	Sampler uint32
+}
+
+type pluginGPUBridge struct {
+	cx       *nsgocore.Scope
+	item     core.Item
+	supportsZoom bool
+
+	nextHandle atomic.Uint32
+
+	mu           sync.Mutex
+	closed       bool
+	dirty        bool
+	pendingOps   []pluginGPUPendingOp
+	shaders      map[uint32]*gpu.ShaderModule
+	buffers      map[uint32]*gpu.Buffer
+	textures     map[uint32]*gpu.Texture
+	texBindCache map[uint32]*gpu.BindGroup
+	samplers     map[uint32]*gpu.Sampler
+	pipelines    map[uint32]*gpu.Pipeline
+	pipeLayouts  map[uint32][]*gpu.BindGroupLayout
+	bindGroups   map[uint32]*gpu.BindGroup
+
+	stage    *pluginGPUStage
+	commands []pluginGPUCommand
+
+	zoom       float64
+	panX       float64
+	panY       float64
+	dragging   bool
+	lastMouseX float64
+	lastMouseY float64
+	pinchBase  float64
+	viewW      float64
+	viewH      float64
+
+	dev            *gpu.Device
+	uniformRing    *gpu.RingBuffer
+	checkerPipe    *gpu.Pipeline
+	layerPipeAlpha *gpu.Pipeline
+	layerPipeAdd   *gpu.Pipeline
+	layerPipeMul   *gpu.Pipeline
+	uniformBGL     *gpu.BindGroupLayout
+	texBGL         *gpu.BindGroupLayout
+	checkerBG      *gpu.BindGroup
+	layerUniformBG *gpu.BindGroup
+	defaultSampler *gpu.Sampler
+	physW          int
+	physH          int
+
+	sessionMu sync.RWMutex
+	session   *plugin.NativeSession
+}
+
+func newPluginGPUBridge(cx *nsgocore.Scope, item core.Item, supportsZoom bool) *pluginGPUBridge {
+	return &pluginGPUBridge{
+		cx:           cx,
+		item:         item,
+		supportsZoom: supportsZoom,
+		dirty:        true,
+		zoom:         1.0,
+		shaders:      map[uint32]*gpu.ShaderModule{},
+		buffers:      map[uint32]*gpu.Buffer{},
+		textures:     map[uint32]*gpu.Texture{},
+		texBindCache: map[uint32]*gpu.BindGroup{},
+		samplers:     map[uint32]*gpu.Sampler{},
+		pipelines:    map[uint32]*gpu.Pipeline{},
+		pipeLayouts:  map[uint32][]*gpu.BindGroupLayout{},
+		bindGroups:   map[uint32]*gpu.BindGroup{},
+	}
+}
+
+func (b *pluginGPUBridge) setSession(s *plugin.NativeSession) {
+	b.sessionMu.Lock()
+	b.session = s
+	b.sessionMu.Unlock()
+}
+
+func (b *pluginGPUBridge) getSession() *plugin.NativeSession {
+	b.sessionMu.RLock()
+	s := b.session
+	b.sessionMu.RUnlock()
+	return s
+}
+
+func (b *pluginGPUBridge) allocHandle() uint32 {
+	return b.nextHandle.Add(1)
+}
+
+func (b *pluginGPUBridge) markDirty() {
+	b.mu.Lock()
+	b.dirty = true
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) closeResources() {
+	b.mu.Lock()
+	b.closed = true
+	b.pendingOps = nil
+	clear(b.shaders)
+	clear(b.buffers)
+	clear(b.textures)
+	clear(b.texBindCache)
+	clear(b.samplers)
+	clear(b.pipelines)
+	clear(b.pipeLayouts)
+	clear(b.bindGroups)
+	b.stage = nil
+	b.commands = nil
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loop) (map[string]any, error) {
+	createShader := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		var wgsl string
+		if len(args) > 0 && args[0].IsString() {
+			wgsl = args[0].String()
+		} else if len(args) > 0 && args[0].IsObject() {
+			raw, err := rt.ToGo(args[0])
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			if m, ok := raw.(map[string]any); ok {
+				wgsl, _ = m["wgsl"].(string)
+			}
+		}
+		if strings.TrimSpace(wgsl) == "" {
+			return moejs.Undefined(), errors.New("gpu.createShader requires wgsl source")
+		}
+		mod, err := gpu.CompileWGSL(wgsl)
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		id := b.allocHandle()
+		b.mu.Lock()
+		b.shaders[id] = mod
+		b.mu.Unlock()
+		return rt.FromGo(int64(id))
+	})
+
+	createBuffer := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		raw, err := rt.ToGo(moejs.Arg(args, 0))
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return moejs.Undefined(), errors.New("gpu.createBuffer requires descriptor object")
+		}
+		usage := parseBufferUsage(strVal(m["usage"]))
+		var data []byte
+		if rawBytes, ok := m["data"].([]byte); ok {
+			data = append([]byte(nil), rawBytes...)
+		}
+		size := uint64(numVal(m["size"]))
+		if size == 0 {
+			size = uint64(len(data))
+		}
+		if size == 0 {
+			return moejs.Undefined(), errors.New("gpu.createBuffer requires non-zero size or data")
+		}
+		id := b.allocHandle()
+		b.mu.Lock()
+		b.pendingOps = append(b.pendingOps, pluginGPUPendingOp{
+			Kind:   gpuOpCreateBuffer,
+			Handle: id,
+			Usage:  usage,
+			Size:   size,
+			Bytes:  data,
+		})
+		b.dirty = true
+		b.mu.Unlock()
+		return rt.FromGo(int64(id))
+	})
+
+	writeBuffer := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		handle := uint32(argInt64(rt, args, 0))
+		offset := uint64(max(0, argInt64(rt, args, 1)))
+		raw, err := rt.ToGo(moejs.Arg(args, 2))
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		data, ok := raw.([]byte)
+		if !ok {
+			return moejs.Undefined(), errors.New("gpu.writeBuffer requires ArrayBuffer or TypedArray")
+		}
+		b.mu.Lock()
+		b.pendingOps = append(b.pendingOps, pluginGPUPendingOp{
+			Kind:   gpuOpWriteBuffer,
+			Handle: handle,
+			Offset: offset,
+			Bytes:  append([]byte(nil), data...),
+		})
+		b.dirty = true
+		b.mu.Unlock()
+		return moejs.Undefined(), nil
+	})
+
+	createTexture := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		raw, err := rt.ToGo(moejs.Arg(args, 0))
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return moejs.Undefined(), errors.New("gpu.createTexture requires descriptor object")
+		}
+		w := uint32(max(1, int64(numVal(m["width"]))))
+		h := uint32(max(1, int64(numVal(m["height"]))))
+		mips, _ := m["mipmaps"].(bool)
+		var rgba *image.RGBA
+		if len(args) > 1 && !args[1].IsUndefined() && !args[1].IsNull() {
+			rawBytes, err := rt.ToGo(args[1])
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			if pix, ok := rawBytes.([]byte); ok && len(pix) >= int(w*h*4) {
+				rgba = &image.RGBA{
+					Pix:    append([]byte(nil), pix[:int(w*h*4)]...),
+					Stride: int(w * 4),
+					Rect:   image.Rect(0, 0, int(w), int(h)),
+				}
+			}
+		}
+		id := b.allocHandle()
+		b.mu.Lock()
+		b.pendingOps = append(b.pendingOps, pluginGPUPendingOp{
+			Kind:    gpuOpCreateTexture,
+			Handle:  id,
+			Width:   w,
+			Height:  h,
+			Mipmaps: mips,
+			RGBA:    rgba,
+		})
+		b.dirty = true
+		b.mu.Unlock()
+		return rt.FromGo(int64(id))
+	})
+
+	createSampler := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		filter := gpu.FilterLinear
+		addr := gpu.AddressClampToEdge
+		if len(args) > 0 && args[0].IsObject() {
+			if raw, err := rt.ToGo(args[0]); err == nil {
+				if m, ok := raw.(map[string]any); ok {
+					if strings.EqualFold(strVal(m["filter"]), "nearest") {
+						filter = gpu.FilterNearest
+					}
+					if strings.EqualFold(strVal(m["address"]), "repeat") {
+						addr = gpu.AddressRepeat
+					}
+				}
+			}
+		}
+		id := b.allocHandle()
+		b.mu.Lock()
+		b.pendingOps = append(b.pendingOps, pluginGPUPendingOp{
+			Kind:    gpuOpCreateSampler,
+			Handle:  id,
+			Filter:  filter,
+			Address: addr,
+		})
+		b.dirty = true
+		b.mu.Unlock()
+		return rt.FromGo(int64(id))
+	})
+
+	createPipeline := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		raw, err := rt.ToGo(moejs.Arg(args, 0))
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return moejs.Undefined(), errors.New("gpu.createPipeline requires descriptor object")
+		}
+		var mod *gpu.ShaderModule
+		switch sh := m["shader"].(type) {
+		case int64:
+			b.mu.Lock()
+			mod = b.shaders[uint32(sh)]
+			b.mu.Unlock()
+		case float64:
+			b.mu.Lock()
+			mod = b.shaders[uint32(sh)]
+			b.mu.Unlock()
+		case map[string]any:
+			wgsl := strVal(sh["wgsl"])
+			if strings.TrimSpace(wgsl) != "" {
+				compiled, err := gpu.CompileWGSL(wgsl)
+				if err != nil {
+					return moejs.Undefined(), err
+				}
+				mod = compiled
+			}
+		}
+		if mod == nil {
+			return moejs.Undefined(), errors.New("gpu.createPipeline requires valid shader handle or wgsl")
+		}
+		vertEntry := strVal(m["vertexEntry"])
+		if vertEntry == "" {
+			vertEntry = "vs_main"
+		}
+		fragEntry := strVal(m["fragmentEntry"])
+		if fragEntry == "" {
+			fragEntry = "fs_main"
+		}
+		depthTest, _ := m["depthTest"].(bool)
+		depthWrite, _ := m["depthWrite"].(bool)
+		id := b.allocHandle()
+		b.mu.Lock()
+		b.pendingOps = append(b.pendingOps, pluginGPUPendingOp{
+			Kind:       gpuOpCreatePipeline,
+			Handle:     id,
+			Shader:     mod,
+			VertEntry:  vertEntry,
+			FragEntry:  fragEntry,
+			Blend:      strVal(m["blend"]),
+			Topology:   parseTopology(strVal(m["topology"])),
+			Cull:       parseCullMode(strVal(m["cull"])),
+			DepthTest:  depthTest,
+			DepthWrite: depthWrite,
+		})
+		b.dirty = true
+		b.mu.Unlock()
+		return rt.FromGo(int64(id))
+	})
+
+	createBindGroup := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		pipeID := uint32(argInt64(rt, args, 0))
+		groupIdx := uint32(max(0, argInt64(rt, args, 1)))
+		raw, err := rt.ToGo(moejs.Arg(args, 2))
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		list, ok := raw.([]any)
+		if !ok {
+			return moejs.Undefined(), errors.New("gpu.createBindGroup requires entries array")
+		}
+		entries := make([]pluginGPUBindEntrySpec, 0, len(list))
+		for _, item := range list {
+			em, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			entries = append(entries, pluginGPUBindEntrySpec{
+				Binding: uint32(max(0, int64(numVal(em["binding"])))),
+				Buffer:  uint32(max(0, int64(numVal(em["buffer"])))),
+				Texture: uint32(max(0, int64(numVal(em["texture"])))),
+				Sampler: uint32(max(0, int64(numVal(em["sampler"])))),
+			})
+		}
+		id := b.allocHandle()
+		b.mu.Lock()
+		b.pendingOps = append(b.pendingOps, pluginGPUPendingOp{
+			Kind:       gpuOpCreateBindGroup,
+			Handle:     id,
+			PipelineID: pipeID,
+			GroupIndex: groupIdx,
+			Entries:    entries,
+		})
+		b.dirty = true
+		b.mu.Unlock()
+		return rt.FromGo(int64(id))
+	})
+
+	releaseHandle := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		id := uint32(argInt64(rt, args, 0))
+		b.mu.Lock()
+		b.pendingOps = append(b.pendingOps, pluginGPUPendingOp{
+			Kind:   gpuOpRelease,
+			Handle: id,
+		})
+		b.dirty = true
+		b.mu.Unlock()
+		return moejs.Undefined(), nil
+	})
+
+	setStage := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		raw, err := rt.ToGo(moejs.Arg(args, 0))
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return moejs.Undefined(), errors.New("gpu.setStage requires stage object")
+		}
+		stage := &pluginGPUStage{
+			Width:  numVal(m["width"]),
+			Height: numVal(m["height"]),
+		}
+		if cb, ok := m["checkerboard"].(bool); ok {
+			stage.Checkerboard = cb
+		}
+		if bg, ok := parseColor4(m["background"]); ok {
+			stage.HasBG = true
+			stage.Background = bg
+		}
+		if rawLayers, ok := m["layers"].([]any); ok {
+			stage.Layers = make([]pluginGPUStageLayer, 0, len(rawLayers))
+			for _, item := range rawLayers {
+				lm, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				vis := true
+				if v, ok := lm["visible"].(bool); ok {
+					vis = v
+				}
+				opacity := 1.0
+				if _, hasOp := lm["opacity"]; hasOp {
+					opacity = numVal(lm["opacity"])
+				}
+				w := numVal(lm["width"])
+				h := numVal(lm["height"])
+				if w <= 0 {
+					w = stage.Width
+				}
+				if h <= 0 {
+					h = stage.Height
+				}
+				stage.Layers = append(stage.Layers, pluginGPUStageLayer{
+					Texture: uint32(max(0, int64(numVal(lm["texture"])))),
+					X:       numVal(lm["x"]),
+					Y:       numVal(lm["y"]),
+					Width:   w,
+					Height:  h,
+					Opacity: opacity,
+					Visible: vis,
+					Blend:   strVal(lm["blend"]),
+				})
+			}
+		}
+		b.mu.Lock()
+		b.stage = stage
+		b.dirty = true
+		b.mu.Unlock()
+		return moejs.Undefined(), nil
+	})
+
+	resetViewport := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		b.ResetViewport()
+		return moejs.Undefined(), nil
+	})
+
+	submit := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		raw, err := rt.ToGo(moejs.Arg(args, 0))
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		list, ok := raw.([]any)
+		if !ok {
+			return moejs.Undefined(), errors.New("gpu.submit requires commands array")
+		}
+		cmds := make([]pluginGPUCommand, 0, len(list))
+		for _, item := range list {
+			cm, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			cmd := pluginGPUCommand{
+				Op:            strVal(cm["op"]),
+				Pipeline:      uint32(max(0, int64(numVal(cm["pipeline"])))),
+				Index:         uint32(max(0, int64(numVal(cm["index"])))),
+				Group:         uint32(max(0, int64(numVal(cm["group"])))),
+				Slot:          uint32(max(0, int64(numVal(cm["slot"])))),
+				Buffer:        uint32(max(0, int64(numVal(cm["buffer"])))),
+				VertexCount:   uint32(max(0, int64(numVal(cm["vertexCount"])))),
+				IndexCount:    uint32(max(0, int64(numVal(cm["indexCount"])))),
+				InstanceCount: uint32(max(1, int64(numVal(cm["instanceCount"])))),
+				FirstVertex:   uint32(max(0, int64(numVal(cm["firstVertex"])))),
+				FirstIndex:    uint32(max(0, int64(numVal(cm["firstIndex"])))),
+				IndexFormat:   gpu.IndexUint16,
+			}
+			if strings.EqualFold(strVal(cm["format"]), "uint32") {
+				cmd.IndexFormat = gpu.IndexUint32
+			}
+			if col, ok := parseColor4(cm["color"]); ok {
+				cmd.Color = col
+			}
+			cmds = append(cmds, cmd)
+		}
+		b.mu.Lock()
+		b.commands = cmds
+		b.dirty = true
+		b.mu.Unlock()
+		return moejs.Undefined(), nil
+	})
+
+	requestRender := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		b.markDirty()
+		return moejs.Undefined(), nil
+	})
+
+	decodeImage := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		p, settle := loop.NewPromise()
+		raw, err := rt.ToGo(moejs.Arg(args, 0))
+		if err != nil {
+			settle(func(*moejs.Runtime) (moejs.Value, error) {
+				return moejs.Undefined(), err
+			})
+			return p, nil
+		}
+		data, ok := raw.([]byte)
+		if !ok || len(data) == 0 {
+			settle(func(*moejs.Runtime) (moejs.Value, error) {
+				return moejs.Undefined(), errors.New("codec.decodeImage requires non-empty bytes")
+			})
+			return p, nil
+		}
+		copied := append([]byte(nil), data...)
+		go func() {
+			img, _, err := image.Decode(bytes.NewReader(copied))
+			if err != nil {
+				settle(func(*moejs.Runtime) (moejs.Value, error) {
+					return moejs.Undefined(), err
+				})
+				return
+			}
+			rgba := imageToRGBA(img)
+			if rgba == nil {
+				settle(func(*moejs.Runtime) (moejs.Value, error) {
+					return moejs.Undefined(), errors.New("decoded image is empty")
+				})
+				return
+			}
+			handle := b.queueTextureFromRGBA(rgba, true)
+			w := rgba.Bounds().Dx()
+			h := rgba.Bounds().Dy()
+			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+				return rt.FromGo(map[string]any{
+					"width":   w,
+					"height":  h,
+					"texture": int64(handle),
+				})
+			})
+		}()
+		return p, nil
+	})
+
+	decodeCurrentAsset := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		p, settle := loop.NewPromise()
+		item := b.item
+		go func() {
+			rgba, w, h, err := decodeAssetToRGBA(item)
+			if err != nil {
+				settle(func(*moejs.Runtime) (moejs.Value, error) {
+					return moejs.Undefined(), err
+				})
+				return
+			}
+			handle := b.queueTextureFromRGBA(rgba, true)
+			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+				return rt.FromGo(map[string]any{
+					"width":   w,
+					"height":  h,
+					"texture": int64(handle),
+				})
+			})
+		}()
+		return p, nil
+	})
+
+	return map[string]any{
+		"gpu": map[string]any{
+			"createShader":    createShader,
+			"createBuffer":    createBuffer,
+			"writeBuffer":     writeBuffer,
+			"createTexture":   createTexture,
+			"createSampler":   createSampler,
+			"createPipeline":  createPipeline,
+			"createBindGroup": createBindGroup,
+			"release":         releaseHandle,
+			"setStage":        setStage,
+			"resetViewport":   resetViewport,
+			"submit":          submit,
+			"requestRender":   requestRender,
+		},
+		"codec": map[string]any{
+			"decodeImage":        decodeImage,
+			"decodeCurrentAsset": decodeCurrentAsset,
+		},
+	}, nil
+}
+
+func (b *pluginGPUBridge) queueTextureFromRGBA(rgba *image.RGBA, mipmaps bool) uint32 {
+	id := b.allocHandle()
+	b.mu.Lock()
+	if !b.closed {
+		b.pendingOps = append(b.pendingOps, pluginGPUPendingOp{
+			Kind:    gpuOpCreateTexture,
+			Handle:  id,
+			Width:   uint32(rgba.Bounds().Dx()),
+			Height:  uint32(rgba.Bounds().Dy()),
+			Mipmaps: mipmaps,
+			RGBA:    rgba,
+		})
+		b.dirty = true
+	}
+	b.mu.Unlock()
+	return id
+}
+
+func (b *pluginGPUBridge) ResetViewport() {
+	b.mu.Lock()
+	b.zoom = 1.0
+	b.panX = 0
+	b.panY = 0
+	b.dirty = true
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) HandleWheel(ev nsgocore.WheelEvent) {
+	if !b.supportsZoom {
+		if s := b.getSession(); s != nil {
+			s.DispatchEvent(map[string]any{
+				"type":   "wheel",
+				"x":      float64(ev.Position.X),
+				"y":      float64(ev.Position.Y),
+				"deltaX": float64(ev.Delta.X),
+				"deltaY": float64(ev.Delta.Y),
+			})
+		}
+		return
+	}
+	b.mu.Lock()
+	if ev.Modifiers.Control || ev.Modifiers.Platform || !ev.Touchpad {
+		factor := math.Exp(-float64(ev.Delta.Y) * 0.0025)
+		b.zoom = math.Max(0.1, math.Min(32.0, b.zoom*factor))
+	} else {
+		b.panX -= float64(ev.Delta.X)
+		b.panY -= float64(ev.Delta.Y)
+	}
+	zoom := b.zoom
+	b.dirty = true
+	b.mu.Unlock()
+	if s := b.getSession(); s != nil {
+		s.DispatchEvent(map[string]any{
+			"type":   "wheel",
+			"x":      float64(ev.Position.X),
+			"y":      float64(ev.Position.Y),
+			"deltaX": float64(ev.Delta.X),
+			"deltaY": float64(ev.Delta.Y),
+			"zoom":   zoom,
+		})
+	}
+}
+
+func (b *pluginGPUBridge) HandlePinch(ev nsgocore.GestureEvent) {
+	if !b.supportsZoom {
+		return
+	}
+	b.mu.Lock()
+	if ev.Phase == nsgocore.GestureBegan {
+		b.pinchBase = b.zoom
+	} else if b.pinchBase > 0 && ev.Value > 0 {
+		b.zoom = math.Max(0.1, math.Min(32.0, b.pinchBase*float64(ev.Value)))
+		b.dirty = true
+	}
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
+	if ev.Clicks >= 2 && b.supportsZoom {
+		b.ResetViewport()
+		if s := b.getSession(); s != nil {
+			s.DispatchEvent(map[string]any{
+				"type": "doubleClick",
+				"x":    float64(ev.Position.X),
+				"y":    float64(ev.Position.Y),
+			})
+		}
+		return
+	}
+	b.mu.Lock()
+	b.dragging = true
+	b.lastMouseX = float64(ev.Position.X)
+	b.lastMouseY = float64(ev.Position.Y)
+	b.mu.Unlock()
+	if s := b.getSession(); s != nil {
+		s.DispatchEvent(map[string]any{
+			"type": "pointerDown",
+			"x":    float64(ev.Position.X),
+			"y":    float64(ev.Position.Y),
+		})
+	}
+}
+
+func (b *pluginGPUBridge) HandleMouseMove(ev nsgocore.MouseEvent) {
+	b.mu.Lock()
+	if b.dragging && b.supportsZoom {
+		dx := float64(ev.Position.X) - b.lastMouseX
+		dy := float64(ev.Position.Y) - b.lastMouseY
+		b.lastMouseX = float64(ev.Position.X)
+		b.lastMouseY = float64(ev.Position.Y)
+		b.panX += dx
+		b.panY += dy
+		b.dirty = true
+	}
+	b.mu.Unlock()
+	if s := b.getSession(); s != nil {
+		s.DispatchEvent(map[string]any{
+			"type": "pointerMove",
+			"x":    float64(ev.Position.X),
+			"y":    float64(ev.Position.Y),
+		})
+	}
+}
+
+func (b *pluginGPUBridge) HandleMouseUp(ev nsgocore.MouseButtonEvent) {
+	b.mu.Lock()
+	b.dragging = false
+	b.mu.Unlock()
+	if s := b.getSession(); s != nil {
+		s.DispatchEvent(map[string]any{
+			"type": "pointerUp",
+			"x":    float64(ev.Position.X),
+			"y":    float64(ev.Position.Y),
+		})
+	}
+}
+
+func (b *pluginGPUBridge) OnReady(dev *gpu.Device) {
+	b.mu.Lock()
+	b.dev = dev
+	clear(b.texBindCache)
+	b.dirty = true
+	b.mu.Unlock()
+
+	checkerMod, layerMod := pluginStageShaderModules()
+	fmtColor := dev.SurfaceFormat()
+
+	ring, err := dev.CreateRingBuffer(b.cx, gpu.RingBufferDesc{
+		Label:    "plugin-gpu-uniform-ring",
+		SlotSize: 64 * 1024,
+		Usage:    gpu.UsageUniform,
+		Retained: true,
+	})
+	if err != nil {
+		return
+	}
+	uniformBGL, err := dev.CreateBindGroupLayout(b.cx, []gpu.BindGroupLayoutEntry{
+		{Binding: 0, Visibility: gpu.StageVertex | gpu.StageFragment, Type: gpu.BindingUniform, HasDynamicOffset: true},
+	})
+	if err != nil {
+		return
+	}
+	texBGL, err := dev.CreateBindGroupLayout(b.cx, []gpu.BindGroupLayoutEntry{
+		{Binding: 0, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+		{Binding: 1, Visibility: gpu.StageFragment, Type: gpu.BindingSampler},
+	})
+	if err != nil {
+		return
+	}
+	checkerBG, err := dev.CreateBindGroup(b.cx, uniformBGL, []gpu.BindGroupEntry{
+		{Binding: 0, Buffer: ring.Buffer(), Size: 64},
+	})
+	if err != nil {
+		return
+	}
+	layerUniformBG, err := dev.CreateBindGroup(b.cx, uniformBGL, []gpu.BindGroupEntry{
+		{Binding: 0, Buffer: ring.Buffer(), Size: 48},
+	})
+	if err != nil {
+		return
+	}
+	samp, err := dev.CreateSampler(b.cx, gpu.SamplerDesc{
+		Label:     "plugin-stage-sampler",
+		MinFilter: gpu.FilterLinear,
+		MagFilter: gpu.FilterLinear,
+		AddressU:  gpu.AddressClampToEdge,
+		AddressV:  gpu.AddressClampToEdge,
+		Retained:  true,
+	})
+	if err != nil {
+		return
+	}
+	checkerPipe, err := dev.CreatePipeline(b.cx, gpu.PipelineDesc{
+		Label:    "plugin-stage-checker",
+		Vertex:   gpu.ShaderStage{Module: checkerMod, EntryPoint: "vs_main"},
+		Fragment: gpu.ShaderStage{Module: checkerMod, EntryPoint: "fs_main"},
+		Layouts:  []*gpu.BindGroupLayout{uniformBGL},
+		Primitive: gpu.PrimitiveState{
+			Topology: gpu.TopologyTriangleList,
+		},
+		Targets: []gpu.ColorTargetState{
+			{Format: fmtColor, Blend: gpu.BlendAlpha(), WriteMask: gpu.ColorWriteAll},
+		},
+		Retained: true,
+	})
+	if err != nil {
+		return
+	}
+	makeLayerPipe := func(label string, blend *gpu.BlendState) (*gpu.Pipeline, error) {
+		return dev.CreatePipeline(b.cx, gpu.PipelineDesc{
+			Label:    label,
+			Vertex:   gpu.ShaderStage{Module: layerMod, EntryPoint: "vs_main"},
+			Fragment: gpu.ShaderStage{Module: layerMod, EntryPoint: "fs_main"},
+			Layouts:  []*gpu.BindGroupLayout{uniformBGL, texBGL},
+			Primitive: gpu.PrimitiveState{
+				Topology: gpu.TopologyTriangleList,
+			},
+			Targets: []gpu.ColorTargetState{
+				{Format: fmtColor, Blend: blend, WriteMask: gpu.ColorWriteAll},
+			},
+			Retained: true,
+		})
+	}
+	alphaPipe, err := makeLayerPipe("plugin-stage-layer-alpha", gpu.BlendAlpha())
+	if err != nil {
+		return
+	}
+	addPipe, err := makeLayerPipe("plugin-stage-layer-add", gpu.BlendAdditive())
+	if err != nil {
+		return
+	}
+	mulPipe, err := makeLayerPipe("plugin-stage-layer-mul", gpu.BlendMultiply())
+	if err != nil {
+		return
+	}
+
+	b.mu.Lock()
+	b.uniformRing = ring
+	b.uniformBGL = uniformBGL
+	b.texBGL = texBGL
+	b.checkerBG = checkerBG
+	b.layerUniformBG = layerUniformBG
+	b.defaultSampler = samp
+	b.checkerPipe = checkerPipe
+	b.layerPipeAlpha = alphaPipe
+	b.layerPipeAdd = addPipe
+	b.layerPipeMul = mulPipe
+	b.dirty = true
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) OnResize(width, height int) {
+	b.mu.Lock()
+	b.physW = width
+	b.physH = height
+	b.dirty = true
+	b.mu.Unlock()
+	if s := b.getSession(); s != nil {
+		s.DispatchEvent(map[string]any{
+			"type":   "resize",
+			"width":  width,
+			"height": height,
+		})
+	}
+}
+
+func (b *pluginGPUBridge) OnDeviceLost(_ gpu.DeviceLostEvent) {
+	b.mu.Lock()
+	b.dev = nil
+	clear(b.texBindCache)
+	b.dirty = true
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
+	b.mu.Lock()
+	dev := b.dev
+	if dev == nil || b.closed {
+		b.mu.Unlock()
+		return
+	}
+	ops := b.pendingOps
+	b.pendingOps = nil
+	dirty := b.dirty || len(ops) > 0
+	b.dirty = false
+	b.mu.Unlock()
+
+	if len(ops) > 0 {
+		b.applyPendingOps(dev, ops)
+	}
+	if !dirty {
+		return
+	}
+
+	b.mu.Lock()
+	stage := b.stage
+	cmds := b.commands
+	zoom := b.zoom
+	panX := b.panX
+	panY := b.panY
+	ring := b.uniformRing
+	checkerPipe := b.checkerPipe
+	layerPipeAlpha := b.layerPipeAlpha
+	layerPipeAdd := b.layerPipeAdd
+	layerPipeMul := b.layerPipeMul
+	checkerBG := b.checkerBG
+	layerUniformBG := b.layerUniformBG
+	b.mu.Unlock()
+
+	if len(cmds) > 0 {
+		b.executeCommandBatch(frame, cmds)
+		return
+	}
+	if stage == nil || ring == nil || checkerPipe == nil || layerPipeAlpha == nil {
+		return
+	}
+
+	surfW, surfH := frame.Size()
+	if surfW <= 0 || surfH <= 0 {
+		surfW, surfH = b.physW, b.physH
+	}
+	if surfW <= 0 || surfH <= 0 {
+		return
+	}
+	vw := float32(surfW)
+	vh := float32(surfH)
+
+	pass := frame.BeginRenderPass(gpu.RenderPassDesc{
+		ColorAttachments: []gpu.ColorAttachment{{
+			LoadOp:     gpu.LoadClear,
+			StoreOp:    gpu.StoreStore,
+			ClearColor: stageClearColor(stage),
+		}},
+	})
+
+	docW := stage.Width
+	docH := stage.Height
+	if docW <= 0 {
+		docW = float64(vw)
+	}
+	if docH <= 0 {
+		docH = float64(vh)
+	}
+	fitScale := math.Min(float64(vw)*0.94/docW, float64(vh)*0.94/docH)
+	if fitScale <= 0 {
+		fitScale = 1.0
+	}
+	scale := fitScale * zoom
+	drawW := docW * scale
+	drawH := docH * scale
+	originX := (float64(vw)-drawW)*0.5 + panX
+	originY := (float64(vh)-drawH)*0.5 + panY
+
+	if stage.Checkerboard {
+		var buf [64]byte
+		putFloat32s(buf[:],
+			vw, vh, 16, 0,
+			float32(originX), float32(originY), float32(drawW), float32(drawH),
+			0.22, 0.22, 0.24, 1.0,
+			0.16, 0.16, 0.18, 1.0,
+		)
+		if _, off, err := ring.Write(buf[:]); err == nil {
+			pass.SetPipeline(checkerPipe)
+			pass.SetBindGroup(0, checkerBG, off)
+			pass.Draw(6, 0)
+		}
+	}
+
+	for _, layer := range stage.Layers {
+		if !layer.Visible || layer.Opacity <= 0 || layer.Texture == 0 {
+			continue
+		}
+		texBG := b.ensureStageTexBindGroup(dev, layer.Texture)
+		if texBG == nil {
+			continue
+		}
+		lx := originX + layer.X*scale
+		ly := originY + layer.Y*scale
+		lw := layer.Width * scale
+		lh := layer.Height * scale
+		var buf [48]byte
+		putFloat32s(buf[:],
+			vw, vh, 0, 0,
+			float32(lx), float32(ly), float32(lw), float32(lh),
+			float32(layer.Opacity), 0, 0, 0,
+		)
+		_, off, err := ring.Write(buf[:])
+		if err != nil {
+			continue
+		}
+		pipe := layerPipeAlpha
+		switch strings.ToLower(layer.Blend) {
+		case "additive", "screen":
+			pipe = layerPipeAdd
+		case "multiply":
+			pipe = layerPipeMul
+		}
+		pass.SetPipeline(pipe)
+		pass.SetBindGroup(0, layerUniformBG, off)
+		pass.SetBindGroup(1, texBG)
+		pass.Draw(6, 0)
+	}
+
+	pass.End()
+}
+
+func (b *pluginGPUBridge) applyPendingOps(dev *gpu.Device, ops []pluginGPUPendingOp) {
+	for _, op := range ops {
+		switch op.Kind {
+		case gpuOpCreateBuffer:
+			buf, err := dev.CreateBuffer(b.cx, gpu.BufferDesc{
+				Usage:    op.Usage,
+				Size:     op.Size,
+				Data:     op.Bytes,
+				Retained: true,
+			})
+			if err == nil {
+				b.mu.Lock()
+				b.buffers[op.Handle] = buf
+				b.mu.Unlock()
+			}
+		case gpuOpWriteBuffer:
+			b.mu.Lock()
+			buf := b.buffers[op.Handle]
+			b.mu.Unlock()
+			if buf != nil {
+				dev.WriteBuffer(buf, op.Offset, op.Bytes)
+			}
+		case gpuOpCreateTexture:
+			mipLevels := uint32(1)
+			var mips []*image.RGBA
+			if op.RGBA != nil && op.Mipmaps {
+				mips = gpu.GenerateMipChainRGBA(op.RGBA, gpu.MaxMipLevels(op.Width, op.Height))
+				mipLevels = uint32(len(mips))
+			}
+			tex, err := dev.CreateTexture(b.cx, gpu.TextureDesc{
+				Dimension: gpu.Dim2D,
+				Width:     op.Width,
+				Height:    op.Height,
+				MipLevels: mipLevels,
+				Format:    gpu.FormatRGBA8Unorm,
+				Usage:     gpu.TextureSampled | gpu.TextureCopyDst,
+				Retained:  true,
+			})
+			if err == nil {
+				if len(mips) > 0 {
+					for lvl, img := range mips {
+						dev.WriteTextureRGBA(tex, uint32(lvl), 0, img)
+					}
+				} else if op.RGBA != nil {
+					dev.WriteTextureRGBA(tex, 0, 0, op.RGBA)
+				}
+				b.mu.Lock()
+				b.textures[op.Handle] = tex
+				delete(b.texBindCache, op.Handle)
+				b.mu.Unlock()
+			}
+		case gpuOpCreateSampler:
+			samp, err := dev.CreateSampler(b.cx, gpu.SamplerDesc{
+				MinFilter: op.Filter,
+				MagFilter: op.Filter,
+				AddressU:  op.Address,
+				AddressV:  op.Address,
+				Retained:  true,
+			})
+			if err == nil {
+				b.mu.Lock()
+				b.samplers[op.Handle] = samp
+				b.mu.Unlock()
+			}
+		case gpuOpCreatePipeline:
+			blend := parseBlendState(op.Blend)
+			var depth *gpu.DepthStencilState
+			if op.DepthTest || op.DepthWrite {
+				depth = &gpu.DepthStencilState{
+					Format:          gpu.FormatDepth24Plus,
+					DepthWrite:      op.DepthWrite,
+					DepthCompare:    gpu.CompareLessEqual,
+				}
+			}
+			pipe, err := dev.CreatePipeline(b.cx, gpu.PipelineDesc{
+				Vertex:   gpu.ShaderStage{Module: op.Shader, EntryPoint: op.VertEntry},
+				Fragment: gpu.ShaderStage{Module: op.Shader, EntryPoint: op.FragEntry},
+				Primitive: gpu.PrimitiveState{
+					Topology: op.Topology,
+					CullMode: op.Cull,
+				},
+				DepthStencil: depth,
+				Targets: []gpu.ColorTargetState{{
+					Format:    dev.SurfaceFormat(),
+					Blend:     blend,
+					WriteMask: gpu.ColorWriteAll,
+				}},
+				Retained: true,
+			})
+			if err == nil {
+				b.mu.Lock()
+				b.pipelines[op.Handle] = pipe
+				b.mu.Unlock()
+			}
+		case gpuOpCreateBindGroup:
+			layoutEntries := make([]gpu.BindGroupLayoutEntry, 0, len(op.Entries))
+			bgEntries := make([]gpu.BindGroupEntry, 0, len(op.Entries))
+			b.mu.Lock()
+			for _, e := range op.Entries {
+				switch {
+				case e.Buffer != 0:
+					if buf := b.buffers[e.Buffer]; buf != nil {
+						layoutEntries = append(layoutEntries, gpu.BindGroupLayoutEntry{
+							Binding:    e.Binding,
+							Visibility: gpu.StageVertex | gpu.StageFragment,
+							Type:       gpu.BindingUniform,
+						})
+						bgEntries = append(bgEntries, gpu.BindGroupEntry{Binding: e.Binding, Buffer: buf})
+					}
+				case e.Texture != 0:
+					if tex := b.textures[e.Texture]; tex != nil {
+						layoutEntries = append(layoutEntries, gpu.BindGroupLayoutEntry{
+							Binding:    e.Binding,
+							Visibility: gpu.StageFragment,
+							Type:       gpu.BindingTexture,
+						})
+						bgEntries = append(bgEntries, gpu.BindGroupEntry{Binding: e.Binding, Texture: tex})
+					}
+				case e.Sampler != 0:
+					if samp := b.samplers[e.Sampler]; samp != nil {
+						layoutEntries = append(layoutEntries, gpu.BindGroupLayoutEntry{
+							Binding:    e.Binding,
+							Visibility: gpu.StageFragment,
+							Type:       gpu.BindingSampler,
+						})
+						bgEntries = append(bgEntries, gpu.BindGroupEntry{Binding: e.Binding, Sampler: samp})
+					}
+				}
+			}
+			b.mu.Unlock()
+			if len(bgEntries) == 0 {
+				continue
+			}
+			layout, err := dev.CreateBindGroupLayout(b.cx, layoutEntries)
+			if err != nil {
+				continue
+			}
+			bg, err := dev.CreateBindGroup(b.cx, layout, bgEntries)
+			if err == nil {
+				b.mu.Lock()
+				b.bindGroups[op.Handle] = bg
+				b.mu.Unlock()
+			}
+		case gpuOpRelease:
+			b.mu.Lock()
+			delete(b.shaders, op.Handle)
+			delete(b.buffers, op.Handle)
+			delete(b.textures, op.Handle)
+			delete(b.texBindCache, op.Handle)
+			delete(b.samplers, op.Handle)
+			delete(b.pipelines, op.Handle)
+			delete(b.pipeLayouts, op.Handle)
+			delete(b.bindGroups, op.Handle)
+			b.mu.Unlock()
+		}
+	}
+}
+
+func (b *pluginGPUBridge) ensureStageTexBindGroup(dev *gpu.Device, texHandle uint32) *gpu.BindGroup {
+	b.mu.Lock()
+	if cached := b.texBindCache[texHandle]; cached != nil {
+		b.mu.Unlock()
+		return cached
+	}
+	tex := b.textures[texHandle]
+	texBGL := b.texBGL
+	samp := b.defaultSampler
+	b.mu.Unlock()
+	if tex == nil || texBGL == nil || samp == nil {
+		return nil
+	}
+	bg, err := dev.CreateBindGroup(b.cx, texBGL, []gpu.BindGroupEntry{
+		{Binding: 0, Texture: tex},
+		{Binding: 1, Sampler: samp},
+	})
+	if err != nil {
+		return nil
+	}
+	b.mu.Lock()
+	b.texBindCache[texHandle] = bg
+	b.mu.Unlock()
+	return bg
+}
+
+func (b *pluginGPUBridge) executeCommandBatch(frame *gpu.Frame, cmds []pluginGPUCommand) {
+	clearColor := nsgocore.RGBA(0x000000, 0)
+	for _, cmd := range cmds {
+		if cmd.Op == "clear" {
+			clearColor = float4ToColor(cmd.Color)
+			break
+		}
+	}
+	pass := frame.BeginRenderPass(gpu.RenderPassDesc{
+		ColorAttachments: []gpu.ColorAttachment{{
+			LoadOp:     gpu.LoadClear,
+			StoreOp:    gpu.StoreStore,
+			ClearColor: clearColor,
+		}},
+	})
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, cmd := range cmds {
+		switch cmd.Op {
+		case "setPipeline":
+			if p := b.pipelines[cmd.Pipeline]; p != nil {
+				pass.SetPipeline(p)
+			}
+		case "setBindGroup":
+			if bg := b.bindGroups[cmd.Group]; bg != nil {
+				pass.SetBindGroup(cmd.Index, bg)
+			}
+		case "setVertexBuffer":
+			if buf := b.buffers[cmd.Buffer]; buf != nil {
+				pass.SetVertexBuffer(cmd.Slot, buf, 0)
+			}
+		case "setIndexBuffer":
+			if buf := b.buffers[cmd.Buffer]; buf != nil {
+				pass.SetIndexBuffer(buf, cmd.IndexFormat, 0)
+			}
+		case "draw":
+			if cmd.InstanceCount > 1 {
+				pass.DrawInstanced(cmd.VertexCount, cmd.InstanceCount, cmd.FirstVertex, 0)
+			} else {
+				pass.Draw(cmd.VertexCount, cmd.FirstVertex)
+			}
+		case "drawIndexed":
+			if cmd.InstanceCount > 1 {
+				pass.DrawIndexedInstanced(cmd.IndexCount, cmd.InstanceCount, cmd.FirstIndex, 0, 0)
+			} else {
+				pass.DrawIndexed(cmd.IndexCount, cmd.FirstIndex, 0)
+			}
+		}
+	}
+	pass.End()
+}
+
+func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin, item core.Item, thumbPath string) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	statusText := nsgocore.NewSignal(cx, "")
+	bridge := newPluginGPUBridge(cx, item, pl.Manifest.SupportsZoom)
+
+	sess, err := host.pluginHost.StartNativeSession(plugin.NativeSessionOptions{
+		Plugin:    pl,
+		Entry:     pl.Manifest.Preview.NativeEntry,
+		Item:      item,
+		ThumbPath: thumbPath,
+		Bindings:  bridge.installBindings,
+		OnStatus: func(text string) {
+			statusText.Set(text)
+		},
+		OnError: func(err error) {
+			if err != nil {
+				statusText.Set(err.Error())
+			}
+		},
+		OnClose: func() {
+			bridge.closeResources()
+		},
+	})
+	if err != nil {
+		statusText.Set(err.Error())
+	} else {
+		bridge.setSession(sess)
+		cx.Cleanup(func() {
+			sess.Close()
+		})
+	}
+
+	gpuSurface := gpu.View(cx, gpu.ViewProps{
+		TestID:          "preview-plugin-gpu",
+		RetainResources: true,
+		FramesInFlight:  2,
+		Style: nsgocore.Style{
+			Position:      nsgocore.Absolute,
+			Left:          nsgocore.Pt(0),
+			Top:           nsgocore.Pt(0),
+			Right:         nsgocore.Pt(0),
+			Bottom:        nsgocore.Pt(0),
+			PointerEvents: nsgocore.PointerEventsNone,
+		},
+		OnReady:      bridge.OnReady,
+		OnResize:     bridge.OnResize,
+		OnDeviceLost: bridge.OnDeviceLost,
+		OnFrame:      bridge.OnFrame,
+	})
+
+	statusOverlay := nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+		msg := strings.TrimSpace(statusText.Get())
+		if msg == "" {
+			return nil
+		}
+		return nsgocore.View{
+			TestID: "preview-plugin-gpu-status",
+			Style: nsgocore.Style{
+				Position:      nsgocore.Absolute,
+				Left:          nsgocore.Pt(0),
+				Top:           nsgocore.Pt(0),
+				Right:         nsgocore.Pt(0),
+				Bottom:        nsgocore.Pt(0),
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				PointerEvents: nsgocore.PointerEventsNone,
+			},
+			Children: []nsgocore.Node{
+				ui.Text(msg, 12, ui.Medium, colors.Muted),
+			},
+		}
+	})
+
+	return nsgocore.View{
+		TestID: "preview-plugin-native",
+		Style: nsgocore.Style{
+			Position: nsgocore.Relative,
+			FlexGrow: 1,
+			Width:    nsgocore.Pct(100),
+			Height:   nsgocore.Pct(100),
+		},
+		OnWheel:     bridge.HandleWheel,
+		OnPinch:     bridge.HandlePinch,
+		OnMouseDown: bridge.HandleMouseDown,
+		OnMouseMove: bridge.HandleMouseMove,
+		OnMouseUp:   bridge.HandleMouseUp,
+		Children: []nsgocore.Node{
+			gpuSurface,
+			statusOverlay,
+		},
+	}
+}
+
+func decodeAssetToRGBA(item core.Item) (*image.RGBA, int, int, error) {
+	ext := itemExtension(item)
+	path := strings.TrimSpace(item.FilePath)
+	if path == "" {
+		return nil, 0, 0, errors.New("asset file path is empty")
+	}
+	switch ext {
+	case "psd", "psb", "hsj", "ipv", "pntr":
+		return decodeRasterPreview(ext)(path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	defer f.Close()
+	img, _, err := image.Decode(f)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("decode image %s: %w", ext, err)
+	}
+	rgba := imageToRGBA(img)
+	if rgba == nil {
+		return nil, 0, 0, errors.New("decoded image is nil")
+	}
+	return rgba, rgba.Bounds().Dx(), rgba.Bounds().Dy(), nil
+}
+
+func stageClearColor(stage *pluginGPUStage) nsgocore.Color {
+	if stage != nil && stage.HasBG {
+		return float4ToColor(stage.Background)
+	}
+	return nsgocore.RGBA(0x000000, 0)
+}
+
+func float4ToColor(c [4]float32) nsgocore.Color {
+	clampU8 := func(v float32) uint32 {
+		if v <= 0 {
+			return 0
+		}
+		if v >= 1 {
+			return 255
+		}
+		return uint32(math.Round(float64(v) * 255))
+	}
+	alpha := c[3]
+	if alpha < 0 {
+		alpha = 0
+	} else if alpha > 1 {
+		alpha = 1
+	}
+	hex := (clampU8(c[0]) << 16) | (clampU8(c[1]) << 8) | clampU8(c[2])
+	return nsgocore.RGBA(hex, alpha)
+}
+
+func putFloat32s(dst []byte, vals ...float32) {
+	for i, v := range vals {
+		binary.LittleEndian.PutUint32(dst[i*4:], math.Float32bits(v))
+	}
+}
+
+func parseBufferUsage(s string) gpu.BufferUsage {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "index":
+		return gpu.UsageIndex
+	case "uniform":
+		return gpu.UsageUniform
+	case "storage":
+		return gpu.UsageStorage
+	default:
+		return gpu.UsageVertex
+	}
+}
+
+func parseTopology(s string) gpu.PrimitiveTopology {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "triangle-strip":
+		return gpu.TopologyTriangleStrip
+	case "line-list":
+		return gpu.TopologyLineList
+	default:
+		return gpu.TopologyTriangleList
+	}
+}
+
+func parseCullMode(s string) gpu.CullMode {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "front":
+		return gpu.CullFront
+	case "back":
+		return gpu.CullBack
+	default:
+		return gpu.CullNone
+	}
+}
+
+func parseBlendState(s string) *gpu.BlendState {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "opaque":
+		return gpu.BlendOpaque()
+	case "premultiplied":
+		return gpu.BlendPremultipliedAlpha()
+	case "additive":
+		return gpu.BlendAdditive()
+	case "multiply":
+		return gpu.BlendMultiply()
+	default:
+		return gpu.BlendAlpha()
+	}
+}
+
+func parseColor4(v any) ([4]float32, bool) {
+	list, ok := v.([]any)
+	if !ok || len(list) < 4 {
+		return [4]float32{}, false
+	}
+	return [4]float32{
+		float32(numVal(list[0])),
+		float32(numVal(list[1])),
+		float32(numVal(list[2])),
+		float32(numVal(list[3])),
+	}, true
+}
+
+func strVal(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func numVal(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case int64:
+		return float64(n)
+	case int:
+		return float64(n)
+	default:
+		return 0
+	}
+}
+
+func argInt64(rt *moejs.Runtime, args []moejs.Value, idx int) int64 {
+	if idx >= len(args) {
+		return 0
+	}
+	raw, err := rt.ToGo(args[idx])
+	if err != nil {
+		return 0
+	}
+	return int64(numVal(raw))
+}

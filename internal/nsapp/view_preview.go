@@ -238,6 +238,15 @@ func buildPreviewItem(host *Host, ws *Workspace, item core.Item, kind string) pr
 		}
 	}
 
+	if pl := host.MatchPreviewNative(item); pl != nil {
+		matched := pl
+		out.Kind = preview.KindCustom
+		out.CustomRender = func(cx *nsgocore.Scope, _ func() preview.ViewportState) nsgocore.Node {
+			return renderNativePluginPreview(cx, host, matched, item, thumbPath)
+		}
+		return out
+	}
+
 	if pl := host.MatchPreviewWebView(item); pl != nil {
 		out.Kind = preview.KindWebView
 		out.WebView = buildPluginWebViewConfig(host, pl, item)
@@ -361,6 +370,9 @@ func isDocumentPreviewExt(ext string) bool {
 }
 
 func previewSupportsZoom(host *Host, item core.Item, kind string) bool {
+	if host.MatchPreviewNative(item) != nil {
+		return false
+	}
 	if host.MatchPreviewWebView(item) != nil {
 		return false
 	}
