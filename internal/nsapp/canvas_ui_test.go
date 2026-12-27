@@ -1390,6 +1390,19 @@ func TestWorkspace_CanvasAssetPickerWithManyFolders(t *testing.T) {
 	app.Press("id:canvas-empty-add-assets")
 
 	pickerRect := app.Find("id:canvas-asset-picker").Bounds()
+	toggleRect := app.Find("id:canvas-picker-toggle").Bounds()
+	sidebarRect := app.Find("id:canvas-sidebar").Bounds()
+	if pickerRect.Origin.Y+pickerRect.Size.Height > toggleRect.Origin.Y+1 {
+		t.Fatalf("expected picker to float above toolbar toggle: picker=%+v toggle=%+v", pickerRect, toggleRect)
+	}
+	pickerCenterX := pickerRect.Origin.X + pickerRect.Size.Width*0.5
+	toggleCenterX := toggleRect.Origin.X + toggleRect.Size.Width*0.5
+	if math.Abs(float64(pickerCenterX-toggleCenterX)) > 60 {
+		t.Fatalf("expected picker horizontally anchored to toolbar toggle: picker=%+v toggle=%+v", pickerRect, toggleRect)
+	}
+	if pickerRect.Origin.X < sidebarRect.Origin.X+sidebarRect.Size.Width {
+		t.Fatalf("expected picker clear of floating sidebar: picker=%+v sidebar=%+v", pickerRect, sidebarRect)
+	}
 	scrollRect := app.Find("id:canvas-picker-scroll").Bounds()
 	if scrollRect.Size.Height < 200 {
 		t.Fatalf("expected picker scroll grid height >= 200 with 41 folders, got %.1f", scrollRect.Size.Height)

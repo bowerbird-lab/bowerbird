@@ -2254,9 +2254,6 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 					CornerRadius: 16,
 					BorderWidth:  1,
 					Gap:          10,
-					Shadows: []nsgocore.BoxShadow{
-						{Offset: nsgocore.Point{Y: 8}, Blur: 26, Color: ui.Black(0.28)},
-					},
 				},
 				StyleFunc: func() nsgocore.Style {
 					if aiDropOver.Get() {
@@ -2458,8 +2455,8 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 										},
 									},
 									nsgocore.View{
-										TestID: "canvas-ai-ref-expanded-grid",
-										Style:  nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 8},
+										TestID:   "canvas-ai-ref-expanded-grid",
+										Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 8},
 										Children: cards,
 									},
 									promptInput,
@@ -2791,6 +2788,96 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 			}
 		})
 
+		pickerTr, pickerOrigin, pickerStart, pickerEnd := overlayPopupMotion(cx, host, ws, nsgocore.PlaceTop, nsgocore.AlignCenter)
+		pickerPopover := base.Popover{
+			TestID:                "canvas-picker-popover",
+			Open:                  picker.open.Get,
+			Placement:             nsgocore.PlaceTop,
+			Align:                 nsgocore.AlignCenter,
+			Offset:                12,
+			Margin:                12,
+			NoCloseOnPressOutside: true,
+			OnOpenChange: func(v bool, _ base.Reason) {
+				if v {
+					picker.show(ws)
+				} else {
+					picker.close()
+				}
+			},
+			Style: nsgocore.Style{CornerRadius: 7},
+			PopupStyle: nsgocore.Style{
+				Width:           nsgocore.Pt(292),
+				Height:          nsgocore.Pt(380),
+				CornerRadius:    12,
+				BorderWidth:     1,
+				Overflow:        nsgocore.Hidden,
+				TransformOrigin: pickerOrigin,
+				Transition:      pickerTr,
+			},
+			PopupStyleFunc: func() nsgocore.Style {
+				t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceTop, nsgocore.AlignCenter)
+				return nsgocore.Style{
+					Background:      colors.Surface(),
+					BorderColor:     colors.Border(),
+					Color:           colors.Text(),
+					TransformOrigin: o,
+					Transition:      t,
+				}
+			},
+			StartingStyle: pickerStart,
+			EndingStyle:   pickerEnd,
+			Trigger: nsgocore.View{
+				TestID: "canvas-picker-toggle",
+				Label:  tr.T("canvas.pickerOpen"),
+				Style: nsgocore.Style{
+					Height:       nsgocore.Pt(30),
+					Padding:      nsgocore.Symmetric(0, 9),
+					CornerRadius: 7,
+					Direction:    nsgocore.Row,
+					AlignItems:   nsgocore.AlignCenter,
+					Gap:          5,
+				},
+				StyleFunc: func() nsgocore.Style {
+					if picker.open.Get() {
+						return nsgocore.Style{Background: colors.Accent().Faded(0.18)}
+					}
+					return nsgocore.Style{
+						Background: nsgocore.Transparent,
+						Hover:      &nsgocore.Style{Background: colors.Hover()},
+					}
+				},
+				Children: []nsgocore.Node{
+					icons.Node(icons.ImagePlus, 14, func() nsgocore.Color {
+						if picker.open.Get() {
+							return colors.Accent()
+						}
+						return colors.Text()
+					}),
+					nsgocore.Text{
+						Content: tr.T("canvas.pickerOpen"),
+						Style:   nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
+						StyleFunc: func() nsgocore.Style {
+							if picker.open.Get() {
+								return nsgocore.Style{Color: colors.Accent()}
+							}
+							return nsgocore.Style{Color: colors.Text()}
+						},
+					},
+				},
+			},
+			Children: []nsgocore.Node{
+				renderCanvasAssetPicker(cx, host, ws, picker, tr, func(itemID string) {
+					if targetSub := picker.targetSubjectNodeID.GetUntracked(); targetSub != "" {
+						engine.AddItemsToSubject(targetSub, []string{itemID})
+						return
+					}
+					if hud.AIBarOpen.GetUntracked() {
+						engine.AddItemIDsAsAIRefs([]string{itemID})
+					}
+				}),
+			},
+		}
+
 		toolbar := nsgocore.View{
 			TestID: "canvas-toolbar",
 			Style: nsgocore.Style{
@@ -2867,49 +2954,7 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 					Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(18), Margin: nsgocore.Symmetric(0, 4)},
 					StyleFunc: ui.Filled(colors.Border),
 				},
-				nsgocore.View{
-					TestID: "canvas-picker-toggle",
-					Label:  tr.T("canvas.pickerOpen"),
-					Role:   nsgocore.RoleButton,
-					OnPress: func(nsgocore.PressEvent) {
-						picker.toggle(ws)
-					},
-					Style: nsgocore.Style{
-						Height:       nsgocore.Pt(30),
-						Padding:      nsgocore.Symmetric(0, 9),
-						CornerRadius: 7,
-						Direction:    nsgocore.Row,
-						AlignItems:   nsgocore.AlignCenter,
-						Gap:          5,
-					},
-					StyleFunc: func() nsgocore.Style {
-						if picker.open.Get() {
-							return nsgocore.Style{Background: colors.Accent().Faded(0.18)}
-						}
-						return nsgocore.Style{
-							Background: nsgocore.Transparent,
-							Hover:      &nsgocore.Style{Background: colors.Hover()},
-						}
-					},
-					Children: []nsgocore.Node{
-						icons.Node(icons.ImagePlus, 14, func() nsgocore.Color {
-							if picker.open.Get() {
-								return colors.Accent()
-							}
-							return colors.Text()
-						}),
-						nsgocore.Text{
-							Content: tr.T("canvas.pickerOpen"),
-							Style:   nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
-							StyleFunc: func() nsgocore.Style {
-								if picker.open.Get() {
-									return nsgocore.Style{Color: colors.Accent()}
-								}
-								return nsgocore.Style{Color: colors.Text()}
-							},
-						},
-					},
-				},
+				pickerPopover,
 				nsgocore.View{
 					Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(18), Margin: nsgocore.Symmetric(0, 4)},
 					StyleFunc: ui.Filled(colors.Border),
@@ -3656,8 +3701,8 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 		}
 
 		return nsgocore.View{
-			TestID: "canvas-stage",
-			Style:  ui.FillRest.Merge(nsgocore.Style{Overflow: nsgocore.Hidden}),
+			TestID:          "canvas-stage",
+			Style:           ui.FillRest.Merge(nsgocore.Style{Overflow: nsgocore.Hidden}),
 			OnFileDragEnter: func() { canvasDropOver.Set(true) },
 			OnFileDragLeave: func() { canvasDropOver.Set(false) },
 			OnFileDrop:      handleCanvasFileDrop,
@@ -3693,15 +3738,6 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 						leftCreationDock,
 						floatingNodeEditBtn,
 						linkAddMenu,
-						renderCanvasAssetPicker(cx, host, ws, picker, tr, func(itemID string) {
-							if targetSub := picker.targetSubjectNodeID.GetUntracked(); targetSub != "" {
-								engine.AddItemsToSubject(targetSub, []string{itemID})
-								return
-							}
-							if hud.AIBarOpen.GetUntracked() {
-								engine.AddItemIDsAsAIRefs([]string{itemID})
-							}
-						}),
 						hudContainer,
 						dropHighlightOverlay,
 					},
