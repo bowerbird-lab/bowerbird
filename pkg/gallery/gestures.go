@@ -159,10 +159,15 @@ func renderGestureLayer(
 		viewOriginX     float64
 		viewOriginY     float64
 		hasViewOrigin   bool
-		pressDownX        float64
-		pressDownY        float64
-		pressDownValid    bool
-		suppressNextPress bool
+		pressDownX         float64
+		pressDownY         float64
+		pressDownValid     bool
+		pendingMouseClick  bool
+		mouseDownX         float64
+		mouseDownY         float64
+		mouseDownClicks    int
+		mouseDownModifiers nsgocore.Modifiers
+		suppressNextPress  bool
 	)
 
 	recordViewOrigin := func(pos, page nsgocore.Point) {
@@ -265,6 +270,40 @@ func renderGestureLayer(
 		return true
 	}
 
+	handlePress := func(px, py float64, clicks int, mods nsgocore.Modifiers) {
+		if focusGallery != nil {
+			focusGallery()
+		}
+		if activePagesID != nil && activePagesID.Get() != "" {
+			return
+		}
+		hit := st.scene.HitTestScreen(px, py, st.cam)
+		if hit != nil {
+			isRange := mods.Shift
+			additive := mods.Control || mods.Platform
+			if spec.SelectItem != nil {
+				spec.SelectItem(hit.id, additive, isRange)
+			}
+			if spec.OnActivate != nil && (clicks >= 2 || (spec.SingleClickActivate && !additive && !isRange)) {
+				spec.OnActivate(hit.id)
+			}
+			st.markDirty()
+			return
+		}
+		if closePagesOverlay != nil {
+			closePagesOverlay()
+		}
+		if spec.ClearSelect != nil {
+			spec.ClearSelect()
+		}
+		if modeMemo.Get() == ModeFreeform && clicks >= 2 {
+			if minX, minY, maxX, maxY, ok := st.scene.WorldBounds(); ok {
+				st.cam.FitWorldBounds(minX, minY, maxX, maxY, 60, motionOn())
+			}
+		}
+		st.markDirty()
+	}
+
 	return nsgocore.View{
 		TestID: "gallery-gpu-input",
 		Style: nsgocore.Style{
@@ -279,6 +318,7 @@ func renderGestureLayer(
 		OnPress: func(ev nsgocore.PressEvent) {
 			recordViewOrigin(ev.Position, ev.PagePosition)
 			pressDownValid = false
+			pendingMouseClick = false
 			if suppressNextPress {
 				suppressNextPress = false
 				return
@@ -286,43 +326,14 @@ func renderGestureLayer(
 			if marqueeActive || pointerDragItem || freeformDrag || middlePanActive || panKind != panNone {
 				return
 			}
-			if focusGallery != nil {
-				focusGallery()
-			}
-			if activePagesID != nil && activePagesID.Get() != "" {
-				return
-			}
-			hit := st.scene.HitTestScreen(float64(ev.Position.X), float64(ev.Position.Y), st.cam)
-			if hit != nil {
-				isRange := ev.Modifiers.Shift
-				additive := ev.Modifiers.Control || ev.Modifiers.Platform
-				if spec.SelectItem != nil {
-					spec.SelectItem(hit.id, additive, isRange)
-				}
-				if spec.OnActivate != nil && (ev.Clicks >= 2 || (spec.SingleClickActivate && !additive && !isRange)) {
-					spec.OnActivate(hit.id)
-				}
-				st.markDirty()
-				return
-			}
-			if closePagesOverlay != nil {
-				closePagesOverlay()
-			}
-			if spec.ClearSelect != nil {
-				spec.ClearSelect()
-			}
-			if modeMemo.Get() == ModeFreeform && ev.Clicks >= 2 {
-				if minX, minY, maxX, maxY, ok := st.scene.WorldBounds(); ok {
-					st.cam.FitWorldBounds(minX, minY, maxX, maxY, 60, motionOn())
-				}
-			}
-			st.markDirty()
+			handlePress(float64(ev.Position.X), float64(ev.Position.Y), ev.Clicks, ev.Modifiers)
 		},
 		OnLongPress: func(ev nsgocore.PressEvent) {
 			recordViewOrigin(ev.Position, ev.PagePosition)
 			if !touchEnabled() || (activePagesID != nil && activePagesID.Get() != "") {
 				return
 			}
+			pendingMouseClick = false
 			hit := st.scene.HitTestScreen(float64(ev.Position.X), float64(ev.Position.Y), st.cam)
 			if hit != nil {
 				if spec.IsSelected != nil && !spec.IsSelected(hit.id) && spec.SelectItem != nil {
@@ -381,6 +392,7 @@ func renderGestureLayer(
 			isTouch := touchEnabled() && (ev.Pointer == nsgocore.PointerTouch || spec.SingleClickActivate)
 			switch ev.Phase {
 			case nsgocore.GestureBegan:
+				pendingMouseClick = false
 				lastPanTX = float64(ev.Translation.X)
 				lastPanTY = float64(ev.Translation.Y)
 				curX, curY := panLocalPos(ev)
@@ -517,6 +529,7 @@ func renderGestureLayer(
 		OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
 			recordViewOrigin(ev.Position, ev.PagePosition)
 			pressDownValid = false
+			pendingMouseClick = false
 			suppressNextPress = false
 			if freeformDrag {
 				st.scene.CancelFreeformDrag(false)
@@ -560,6 +573,10 @@ func renderGestureLayer(
 			if st.scrollbarDragging || inScrollbarGutter(px) {
 				return
 			}
+			pendingMouseClick = true
+			mouseDownX, mouseDownY = px, py
+			mouseDownClicks = ev.Clicks
+			mouseDownModifiers = ev.Modifiers
 			hit := st.scene.HitTestScreen(px, py, st.cam)
 			if hit != nil {
 				pressDownX, pressDownY = px, py
@@ -608,6 +625,7 @@ func renderGestureLayer(
 			}
 			if marqueePending && !marqueeActive {
 				if math.Hypot(px-marqueeStartSX, py-marqueeStartSY) >= 4.0 {
+					pendingMouseClick = false
 					marqueeActive = true
 					if !marqueeAdditive {
 						if closePagesOverlay != nil {
@@ -639,6 +657,7 @@ func renderGestureLayer(
 			pressDownValid = false
 			if middlePanActive && (ev.Button == nsgocore.MouseButtonMiddle || ev.Button == 0) {
 				middlePanActive = false
+				pendingMouseClick = false
 				panKind = panNone
 				suppressNextPress = true
 				st.cam.SetDragging(false)
@@ -647,10 +666,29 @@ func renderGestureLayer(
 			marqueePending = false
 			if marqueeActive {
 				marqueeActive = false
+				pendingMouseClick = false
 				st.marquee.active = false
 				marqueeBase = nil
 				suppressNextPress = true
 				st.markDirty()
+				return
+			}
+			if pendingMouseClick && (ev.Button == nsgocore.MouseButtonLeft || ev.Button == 0) {
+				pendingMouseClick = false
+				if !pointerDragItem && !freeformDrag && panKind == panNone {
+					px, py := float64(ev.Position.X), float64(ev.Position.Y)
+					if math.Hypot(px-mouseDownX, py-mouseDownY) < 8.0 {
+						clicks := ev.Clicks
+						if clicks <= 0 {
+							clicks = mouseDownClicks
+						}
+						if clicks <= 0 {
+							clicks = 1
+						}
+						suppressNextPress = true
+						handlePress(px, py, clicks, mouseDownModifiers)
+					}
+				}
 			}
 		},
 	}

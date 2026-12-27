@@ -1160,3 +1160,73 @@ func TestMarqueeReleaseTrailingPressPreservesMultiSelection(t *testing.T) {
 		}
 	})
 }
+
+func TestGPUCanvasMouseUpSelectsWhenOnPressDropped(t *testing.T) {
+	items := []Item{
+		{ID: "item-1", Name: "One", Width: 200, Height: 200},
+		{ID: "item-2", Name: "Two", Width: 200, Height: 200},
+	}
+	var selected []string
+	selectCalls := 0
+	activateCalls := 0
+	spec := Spec{
+		Count:      func() int { return len(items) },
+		IDAt:       func(i int) string { return items[i].ID },
+		DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+		LayoutMode: func() string { return ModeJustified },
+		SelectItem: func(id string, _, _ bool) {
+			selectCalls++
+			selected = []string{id}
+		},
+		OnActivate: func(string) {
+			activateCalls++
+		},
+	}
+
+	var st *gpuCanvasState
+	var inputNode nsgocore.View
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		st.cam.setViewport(800, 600)
+		plan := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160}, []float32{1, 1}, 800, len(items), items[0].ID)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeJustified,
+			plan:      plan,
+			itemCount: len(items),
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+		modeMemo := nsgocore.NewMemo(cx, func() string { return ModeJustified })
+		activePagesID := nsgocore.NewSignal(cx, "")
+		inputNode = renderGestureLayer(cx, &spec, st, activePagesID, func() {}, func() {}, modeMemo).(nsgocore.View)
+		return inputNode
+	})
+	defer st.atlas.Close()
+	app.Settle()
+
+	n1 := st.scene.byID["item-1"]
+	n2 := st.scene.byID["item-2"]
+	c1 := nsgocore.Point{X: nsgocore.Points(n1.x.target + n1.w.target*0.5), Y: nsgocore.Points(n1.y.target + n1.h.target*0.5)}
+	c2 := nsgocore.Point{X: nsgocore.Points(n2.x.target + n2.w.target*0.5), Y: nsgocore.Points(n2.y.target + n2.h.target*0.5)}
+
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: c1, Clicks: 1})
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: c1, Clicks: 1})
+	inputNode.OnPress(nsgocore.PressEvent{Position: c1, Clicks: 1})
+	if selectCalls != 1 || !slices.Equal(selected, []string{"item-1"}) {
+		t.Fatalf("expected single selection for item-1 without double-fire, calls=%d selected=%v", selectCalls, selected)
+	}
+
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: c2, Clicks: 1})
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: c2, Clicks: 1})
+	if selectCalls != 2 || !slices.Equal(selected, []string{"item-2"}) {
+		t.Fatalf("expected MouseDown+MouseUp without OnPress to select item-2, calls=%d selected=%v", selectCalls, selected)
+	}
+
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: c2, Clicks: 2})
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: c2, Clicks: 2})
+	inputNode.OnPress(nsgocore.PressEvent{Position: c2, Clicks: 2})
+	if activateCalls != 1 {
+		t.Fatalf("expected double-click to activate once, got %d", activateCalls)
+	}
+}
