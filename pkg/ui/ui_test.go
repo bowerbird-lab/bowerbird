@@ -1240,3 +1240,91 @@ func TestDesktopWindowLayout_InsetRailBorderNotClipped(t *testing.T) {
 		t.Fatalf("expected floating inset content to keep BorderWidth=1, got %+v", content.Style)
 	}
 }
+
+func TestMobileContextMenuBottomSheetHeightCapAndSubmenu(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var ctrl *ContextMenuController
+	var rootScope *nsgocore.Scope
+	var picked string
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		rootScope = cx
+		ctrl = NewContextMenuController(cx)
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(390), Height: nsgocore.Pt(844)},
+			Children: []nsgocore.Node{
+				ContextMenuHost(cx, ctrl, ContextMenuHostOptions{
+					BackLabel:  func() string { return "Back" },
+					CloseLabel: func() string { return "Close" },
+					Title:      func() string { return "More actions" },
+				}),
+			},
+		}
+	}, nsgotest.Size(390, 844), nsgotest.Environment(nsgocore.Environment{
+		OS:    nsgocore.OSIOS,
+		Idiom: nsgocore.IdiomPhone,
+	}))
+
+	items := make([]desktop.MenuItem, 0, 26)
+	items = append(items, desktop.MenuItem{
+		Label: "Add to Folder",
+		Items: []desktop.MenuItem{
+			{Label: "Refs Folder", OnSelect: func() { picked = "refs" }},
+		},
+	})
+	for i := 0; i < 24; i++ {
+		if i == 8 || i == 16 {
+			items = append(items, desktop.MenuItem{Separator: true})
+		}
+		label := "Action " + string(rune('A'+(i%26)))
+		items = append(items, desktop.MenuItem{Label: label, OnSelect: func() { picked = label }})
+	}
+
+	app.Post(func() {
+		ctrl.Show(rootScope, items, nsgocore.Point{X: 120, Y: 300}, UIStyleDefault)
+	})
+	app.Settle()
+
+	sheet := app.Find("id:app-context-menu")
+	bounds := sheet.Bounds()
+	if bounds.Size.Height > 844*0.66 {
+		t.Fatalf("expected mobile context menu sheet height capped <= 66%% of 844pt, got %.1f", bounds.Size.Height)
+	}
+	if bounds.Origin.Y < 260 {
+		t.Fatalf("expected mobile context menu sheet to stay well below top status bar, got Origin.Y=%.1f", bounds.Origin.Y)
+	}
+	app.Find("id:app-context-menu-scroll")
+
+	app.Press("text:Add to Folder")
+	app.Settle()
+	app.Find("id:app-context-menu-back")
+	app.Find("text:Refs Folder")
+
+	app.Press("id:app-context-menu-back")
+	app.Settle()
+	if app.Exists("id:app-context-menu-back") {
+		t.Fatal("expected back button to return to root context menu")
+	}
+
+	app.Press("text:Add to Folder")
+	app.Settle()
+	app.Press("text:Refs Folder")
+	app.Settle()
+	if picked != "refs" {
+		t.Fatalf("picked = %q, want refs", picked)
+	}
+	if ctrl.IsOpen() || app.Exists("id:app-context-menu") {
+		t.Fatal("expected selecting submenu action to close mobile context menu sheet")
+	}
+
+	app.Post(func() {
+		ctrl.Show(rootScope, items, nsgocore.Point{X: 120, Y: 300}, UIStyleDefault)
+	})
+	app.Settle()
+	app.Press("id:app-context-menu-close")
+	app.Settle()
+	if ctrl.IsOpen() || app.Exists("id:app-context-menu") {
+		t.Fatal("expected close button to dismiss mobile context menu sheet")
+	}
+}

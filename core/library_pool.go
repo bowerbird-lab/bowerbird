@@ -226,3 +226,22 @@ func (p *LibraryPool) AnyActive() *LibraryManager {
 	}
 	return nil
 }
+
+func (p *LibraryPool) ActiveLibraries() []*LibraryInfo {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]*LibraryInfo, 0, len(p.entries))
+	for _, entry := range p.entries {
+		if entry == nil || entry.mgr == nil {
+			continue
+		}
+		if info := entry.mgr.GetActiveLibrary(); info != nil {
+			cp := *info
+			out = append(out, &cp)
+		}
+	}
+	return out
+}

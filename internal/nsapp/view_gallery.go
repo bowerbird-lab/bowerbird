@@ -305,7 +305,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		OnActivate:          ws.OpenPreview,
 		OnToggleVariants:    ws.ToggleVariantExpanded,
 		VariantPagesAt: func(id string) []gallery.Item {
-			if ws.svc == nil || id == "" {
+			if ws.IsRemote() || ws.svc == nil || id == "" {
 				return nil
 			}
 			primary, variants, err := ws.svc.GetVariantGroup(id)

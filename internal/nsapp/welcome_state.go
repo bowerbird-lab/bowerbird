@@ -592,9 +592,12 @@ func (c *welcomeController) probeAndConnect(svc connect.Service) {
 			})
 			return
 		}
-		name := probe.Status.Name
+		name := strings.TrimSpace(probe.Status.HostName)
 		if name == "" {
-			name = svc.Name
+			name = strings.TrimSpace(probe.Status.Name)
+		}
+		if name == "" {
+			name = strings.TrimSpace(svc.Name)
 		}
 		rec := connect.PeerRecord{
 			ID:          probe.Status.DeviceID,

@@ -5,6 +5,7 @@ import (
 	"image"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -213,7 +214,7 @@ func ViewportImage(
 	sourceFunc func() nsgocore.ImageSource,
 	onError func(error),
 ) nsgocore.Node {
-	return renderViewportImage(ctrl, sourceFunc, onError)
+	return renderViewportImage(ctrl, sourceFunc, nsgocore.ImageSource{}, onError)
 }
 
 type ImageFrameHost struct {
@@ -296,6 +297,7 @@ func (h *ImageFrameHost) Render(onError func(error)) nsgocore.Node {
 func renderViewportImage(
 	ctrl *Controller,
 	sourceFunc func() nsgocore.ImageSource,
+	placeholder nsgocore.ImageSource,
 	onError func(error),
 ) nsgocore.Node {
 	vp := ctrl.State
@@ -311,9 +313,10 @@ func renderViewportImage(
 		},
 		Children: []nsgocore.Node{
 			nsgocore.Image{
-				TestID:     "preview-image",
-				SourceFunc: sourceFunc,
-				ResizeMode: nsgocore.Contain,
+				TestID:      "preview-image",
+				SourceFunc:  sourceFunc,
+				Placeholder: placeholder,
+				ResizeMode:  nsgocore.Contain,
 				StyleFunc: func() nsgocore.Style {
 					st := vp()
 					rect := st.ImageRect()
@@ -352,6 +355,11 @@ func renderImagePreview(cx *nsgocore.Scope, spec Spec, ctrl *Controller, item It
 		return wrapCenteredStage(ctrl.State, renderFallbackState(cx, spec, item, spec.Labels.ImageLoadFailed, ctrl.State))
 	}
 
+	var placeholder nsgocore.ImageSource
+	if thumbPath != "" && thumbPath != primaryPath {
+		placeholder = nsgocore.Src(thumbPath)
+	}
+
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		if msg := loadErr.Get(); msg != "" {
 			return wrapCenteredStage(ctrl.State, renderFallbackState(cx, spec, item, msg, ctrl.State))
@@ -364,6 +372,7 @@ func renderImagePreview(cx *nsgocore.Scope, spec Spec, ctrl *Controller, item It
 				}
 				return nsgocore.Src(primaryPath)
 			},
+			placeholder,
 			func(err error) {
 				if !useFallback.Get() && thumbPath != "" && thumbPath != primaryPath {
 					useFallback.Set(true)
@@ -467,6 +476,7 @@ func renderRasterPreview(cx *nsgocore.Scope, spec Spec, ctrl *Controller, item I
 					Version: verSig.Get(),
 				}
 			},
+			nsgocore.ImageSource{},
 			func(err error) {
 				if !useThumbFallback.Get() && thumbPath != "" {
 					useThumbFallback.Set(true)
@@ -563,7 +573,20 @@ func renderDocumentPreview(cx *nsgocore.Scope, spec Spec, vp func() ViewportStat
 	})
 }
 
+var previewHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 func readFilePrefix(path string, limit int64) ([]byte, error) {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		resp, err := previewHTTPClient.Get(path)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		return io.ReadAll(io.LimitReader(resp.Body, limit))
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err

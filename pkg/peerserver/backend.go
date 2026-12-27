@@ -143,6 +143,9 @@ type ItemDetail struct {
 
 type StatusResponse struct {
 	Name            string   `json:"name"`
+	HostName        string   `json:"hostName,omitempty"`
+	LibraryID       string   `json:"libraryId,omitempty"`
+	LibraryPath     string   `json:"libraryPath,omitempty"`
 	Version         string   `json:"version"`
 	ItemCount       int64    `json:"itemCount"`
 	PairingRequired bool     `json:"pairingRequired"`

@@ -245,6 +245,10 @@ func pluginPreviewAPI(host *Host, pl *plugin.Plugin, selected core.Item) http.Ha
 		return pl.Manifest.Kind == "preview" && host.pluginHost.IsEnabled(pluginID)
 	}
 	resolveSelected := func() (*core.Item, bool) {
+		if isRemoteAssetURL(selected.FilePath) {
+			cp := selected
+			return &cp, true
+		}
 		if host != nil && host.svc != nil && selected.ID != "" {
 			if loaded, err := host.svc.GetItem(selected.ID); err == nil && loaded != nil {
 				return loaded, true
@@ -290,7 +294,15 @@ func pluginPreviewAPI(host *Host, pl *plugin.Plugin, selected core.Item) http.Ha
 			http.Error(w, "asset not found", http.StatusNotFound)
 			return
 		}
-		f, err := os.Open(item.FilePath)
+		localPath, cleanup, err := materializeAssetFile(item.FilePath, itemExtension(*item))
+		if err != nil {
+			http.Error(w, "cannot read asset", http.StatusInternalServerError)
+			return
+		}
+		if cleanup != nil {
+			defer cleanup()
+		}
+		f, err := os.Open(localPath)
 		if err != nil {
 			http.Error(w, "cannot read asset", http.StatusInternalServerError)
 			return
@@ -325,7 +337,15 @@ func pluginPreviewAPI(host *Host, pl *plugin.Plugin, selected core.Item) http.Ha
 			http.Error(w, "asset not found", http.StatusNotFound)
 			return
 		}
-		f, err := os.Open(item.FilePath)
+		localPath, cleanup, err := materializeAssetFile(item.FilePath, itemExtension(*item))
+		if err != nil {
+			http.Error(w, "cannot read asset", http.StatusInternalServerError)
+			return
+		}
+		if cleanup != nil {
+			defer cleanup()
+		}
+		f, err := os.Open(localPath)
 		if err != nil {
 			http.Error(w, "cannot read asset", http.StatusInternalServerError)
 			return

@@ -116,9 +116,12 @@ func (s *peerViewState) pairAndSave(targetAddr, code string) {
 			}
 			token = pr.Token
 		}
-		name := probe.Status.Name
+		name := strings.TrimSpace(probe.Status.HostName)
 		if name == "" {
-			name = payload.Name
+			name = strings.TrimSpace(probe.Status.Name)
+		}
+		if name == "" {
+			name = strings.TrimSpace(payload.Name)
 		}
 		rec := connect.PeerRecord{
 			ID:          probe.Status.DeviceID,

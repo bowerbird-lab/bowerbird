@@ -1,9 +1,12 @@
 package nsapp
 
 import (
+	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
@@ -87,14 +90,8 @@ func renderMobilePreview(
 				}
 				sub := strings.Join(subParts, " · ")
 
-				isFav := slices.Contains(cur.Tags, core.FavoriteTagName)
-				if act := ws.activeItem.Get(); act != nil && act.ID == cur.ID {
-					isFav = slices.Contains(act.Tags, core.FavoriteTagName)
-				}
-
 				stage := nsgocore.View{
-					Style:   ui.FillRest,
-					OnPress: func(nsgocore.PressEvent) { ws.ToggleMobilePreviewChrome() },
+					Style: ui.FillRest,
 					Children: []nsgocore.Node{
 						renderPreviewStage(cx, host, ws, ctrl, tr, cur, kind, overlayCtx),
 					},
@@ -103,18 +100,19 @@ func renderMobilePreview(
 				topBar := nsgocore.Show{
 					When: ws.IsMobilePreviewChromeVisible,
 					Then: func(cx *nsgocore.Scope) nsgocore.Node {
-						moreItems := []nsgocore.Node{
-							mobilePreviewMenuRow("preview-more-open", tr.T("mobile.previewOpenOriginal"), icons.ExternalLink, func() {
+						moreItems := []nsgocore.Node{}
+						if !ws.IsRemote() {
+							moreItems = append(moreItems, mobilePreviewMenuRow("preview-more-open", tr.T("mobile.previewOpenOriginal"), icons.ExternalLink, func() {
 								moreOpen.Set(false)
 								if ws.svc != nil && cur.ID != "" {
 									_ = ws.svc.OpenWithDefaultApp(cur.ID)
 								}
-							}),
-							mobilePreviewMenuRow("preview-more-copy-id", tr.T("inspector.copyId"), icons.Copy, func() {
-								moreOpen.Set(false)
-								ws.CopyItemIDs([]string{cur.ID}, tr)
-							}),
+							}))
 						}
+						moreItems = append(moreItems, mobilePreviewMenuRow("preview-more-copy-id", tr.T("inspector.copyId"), icons.Copy, func() {
+							moreOpen.Set(false)
+							ws.CopyItemIDs([]string{cur.ID}, tr)
+						}))
 						if len(items) > 1 {
 							moreItems = append(moreItems,
 								mobilePreviewMenuRow("preview-more-prev", tr.T("preview.previous"), icons.ChevronLeft, func() {
@@ -127,6 +125,82 @@ func renderMobilePreview(
 								}),
 							)
 						}
+
+						rightPillKids := make([]nsgocore.Node, 0, 4)
+						for _, ov := range ws.PreviewOverlays() {
+							if !ov.Visible(overlayCtx) {
+								continue
+							}
+							if btn := ov.HeaderButton(cx, overlayCtx); btn != nil {
+								rightPillKids = append(rightPillKids, btn)
+							}
+						}
+						rightPillKids = append(rightPillKids,
+							nsgocore.View{
+								TestID: "inspector-toggle",
+								Label:  tr.T("inspector.title"),
+								Role:   nsgocore.RoleButton,
+								StyleFunc: func() nsgocore.Style {
+									bg := nsgocore.Transparent
+									if ws.IsInspectorOpen() {
+										bg = accentBlue
+									}
+									return nsgocore.Style{
+										Width:          nsgocore.Pt(34),
+										Height:         nsgocore.Pt(34),
+										CornerRadius:   999,
+										Background:     bg,
+										AlignItems:     nsgocore.AlignCenter,
+										JustifyContent: nsgocore.JustifyCenter,
+										Pressed:        &nsgocore.Style{Opacity: nsgocore.Alpha(0.7)},
+									}
+								},
+								OnPress: func(nsgocore.PressEvent) { ws.ToggleInspector() },
+								Children: []nsgocore.Node{
+									icons.Node(icons.Info, 17, func() nsgocore.Color {
+										if ws.IsInspectorOpen() {
+											return white
+										}
+										return fgPrimary
+									}),
+								},
+							},
+							base.Popover{
+								TestID:       "mobile-preview-more-menu",
+								Open:         moreOpen.Get,
+								Placement:    nsgocore.PlaceBottom,
+								Align:        nsgocore.AlignEnd,
+								Offset:       6,
+								Margin:       10,
+								OnOpenChange: func(v bool, _ base.Reason) { moreOpen.Set(v) },
+								PopupStyle: nsgocore.Style{
+									Width:        nsgocore.Pt(188),
+									Padding:      nsgocore.All(6),
+									CornerRadius: 12,
+									Background:   nsgocore.RGB(0x1C1C20),
+									BorderWidth:  0.5,
+									BorderColor:  pillBorder,
+									Gap:          2,
+								},
+								Trigger: nsgocore.View{
+									TestID: "mobile-preview-more",
+									Label:  tr.T("common.more"),
+									Role:   nsgocore.RoleButton,
+									Style: nsgocore.Style{
+										Width:          nsgocore.Pt(34),
+										Height:         nsgocore.Pt(34),
+										CornerRadius:   999,
+										AlignItems:     nsgocore.AlignCenter,
+										JustifyContent: nsgocore.JustifyCenter,
+										Pressed:        &nsgocore.Style{Opacity: nsgocore.Alpha(0.7)},
+									},
+									Children: []nsgocore.Node{
+										icons.Static(icons.Ellipsis(), 17, fgPrimary),
+									},
+								},
+								Children: moreItems,
+							},
+						)
 
 						return nsgocore.View{
 							TestID: "mobile-preview-header",
@@ -208,72 +282,7 @@ func renderMobilePreview(
 										FlexShrink:    nsgocore.NoShrink,
 										PointerEvents: nsgocore.PointerEventsAuto,
 									},
-									Children: []nsgocore.Node{
-										nsgocore.View{
-											TestID: "inspector-toggle",
-											Label:  tr.T("inspector.title"),
-											Role:   nsgocore.RoleButton,
-											StyleFunc: func() nsgocore.Style {
-												bg := nsgocore.Transparent
-												if ws.IsInspectorOpen() {
-													bg = accentBlue
-												}
-												return nsgocore.Style{
-													Width:          nsgocore.Pt(34),
-													Height:         nsgocore.Pt(34),
-													CornerRadius:   999,
-													Background:     bg,
-													AlignItems:     nsgocore.AlignCenter,
-													JustifyContent: nsgocore.JustifyCenter,
-													Pressed:        &nsgocore.Style{Opacity: nsgocore.Alpha(0.7)},
-												}
-											},
-											OnPress: func(nsgocore.PressEvent) { ws.ToggleInspector() },
-											Children: []nsgocore.Node{
-												icons.Node(icons.Info, 17, func() nsgocore.Color {
-													if ws.IsInspectorOpen() {
-														return white
-													}
-													return fgPrimary
-												}),
-											},
-										},
-										base.Popover{
-											TestID:       "mobile-preview-more-menu",
-											Open:         moreOpen.Get,
-											Placement:    nsgocore.PlaceBottom,
-											Align:        nsgocore.AlignEnd,
-											Offset:       6,
-											Margin:       10,
-											OnOpenChange: func(v bool, _ base.Reason) { moreOpen.Set(v) },
-											PopupStyle: nsgocore.Style{
-												Width:        nsgocore.Pt(188),
-												Padding:      nsgocore.All(6),
-												CornerRadius: 12,
-												Background:   nsgocore.RGB(0x1C1C20),
-												BorderWidth:  0.5,
-												BorderColor:  pillBorder,
-												Gap:          2,
-											},
-											Trigger: nsgocore.View{
-												TestID: "mobile-preview-more",
-												Label:  tr.T("common.more"),
-												Role:   nsgocore.RoleButton,
-												Style: nsgocore.Style{
-													Width:          nsgocore.Pt(34),
-													Height:         nsgocore.Pt(34),
-													CornerRadius:   999,
-													AlignItems:     nsgocore.AlignCenter,
-													JustifyContent: nsgocore.JustifyCenter,
-													Pressed:        &nsgocore.Style{Opacity: nsgocore.Alpha(0.7)},
-												},
-												Children: []nsgocore.Node{
-													icons.Static(icons.Ellipsis(), 17, fgPrimary),
-												},
-											},
-											Children: moreItems,
-										},
-									},
+									Children: rightPillKids,
 								},
 							},
 						}
@@ -310,13 +319,6 @@ func renderMobilePreview(
 							}
 						}
 
-						favLabel := tr.T("mobile.previewFavorite")
-						favColor := fgSecondary
-						if isFav {
-							favLabel = tr.T("mobile.previewFavorited")
-							favColor = favRed
-						}
-
 						zoomPill := nsgocore.View{
 							TestID: "preview-zoom-pill",
 							Role:   nsgocore.RoleButton,
@@ -334,8 +336,13 @@ func renderMobilePreview(
 								Margin:         nsgocore.Edges{Bottom: 10},
 							},
 							OnPress: func(nsgocore.PressEvent) {
-								if ctrl != nil {
+								if ctrl == nil {
+									return
+								}
+								if math.Abs(ctrl.StateUntracked().Zoom-1.0) > 0.05 {
 									ctrl.Reset()
+								} else {
+									ctrl.SetZoom(2.0)
 								}
 							},
 							Children: []nsgocore.Node{
@@ -358,44 +365,74 @@ func renderMobilePreview(
 							filmstripNode = renderMobilePreviewFilmstrip(cx, host, ws, tr, cur, accentBlue, fgMuted)
 						}
 
-						actionBar := nsgocore.View{
-							TestID: "mobile-preview-action-bar",
-							Style: nsgocore.Style{
-								Direction:      nsgocore.Row,
-								AlignItems:     nsgocore.AlignCenter,
-								JustifyContent: nsgocore.JustifySpaceAround,
-								Height:         nsgocore.Pt(52),
-								Padding:        nsgocore.Symmetric(0, 6),
-								CornerRadius:   14,
-								Background:     barBg,
-								BorderWidth:    0.5,
-								BorderColor:    barBorder,
-								PointerEvents:  nsgocore.PointerEventsAuto,
-							},
-							Children: []nsgocore.Node{
-								actionBtn("mobile-preview-favorite", favLabel, icons.Heart, favColor, func() {
-									if ws.svc == nil || cur.ID == "" {
-										return
-									}
-									_, _ = ws.svc.ToggleFavorite(cur.ID)
-									if loaded, err := ws.svc.GetItem(cur.ID); err == nil && loaded != nil {
-										ws.activeItem.Set(loaded)
-									}
-									ws.RefreshAll()
-								}),
-								actionBtn("mobile-preview-tag", tr.T("mobile.previewTag"), icons.Tag, fgSecondary, func() {
-									ws.SelectItem(cur.ID, false)
-									ws.SetMobileBatchSheet("tag")
-								}),
-								actionBtn("mobile-preview-share", tr.T("mobile.previewShare"), icons.Share2, fgSecondary, func() {
-									ws.CopyItemIDs([]string{cur.ID}, tr)
-								}),
-								actionBtn("mobile-preview-delete", tr.T("mobile.previewDelete"), icons.Trash, fgSecondary, func() {
-									ws.SelectItem(cur.ID, false)
-									ws.RequestDeleteSelected()
-								}),
-							},
-						}
+						actionBar := nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+							isFav := slices.Contains(cur.Tags, core.FavoriteTagName)
+							if act := ws.activeItem.Get(); act != nil && act.ID == cur.ID {
+								isFav = slices.Contains(act.Tags, core.FavoriteTagName)
+							}
+							favLabel := tr.T("mobile.previewFavorite")
+							favColor := fgSecondary
+							if isFav {
+								favLabel = tr.T("mobile.previewFavorited")
+								favColor = favRed
+							}
+							return nsgocore.View{
+								TestID: "mobile-preview-action-bar",
+								Style: nsgocore.Style{
+									Direction:      nsgocore.Row,
+									AlignItems:     nsgocore.AlignCenter,
+									JustifyContent: nsgocore.JustifySpaceAround,
+									Height:         nsgocore.Pt(52),
+									Padding:        nsgocore.Symmetric(0, 6),
+									CornerRadius:   14,
+									Background:     barBg,
+									BorderWidth:    0.5,
+									BorderColor:    barBorder,
+									PointerEvents:  nsgocore.PointerEventsAuto,
+								},
+								Children: []nsgocore.Node{
+									actionBtn("mobile-preview-favorite", favLabel, icons.Heart, favColor, func() {
+										if cur.ID == "" {
+											return
+										}
+										if ws.IsRemote() && ws.remoteClient != nil {
+											client := ws.remoteClient
+											id := cur.ID
+											go func() {
+												ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+												defer cancel()
+												if err := client.AddTag(ctx, id, core.FavoriteTagName); err == nil {
+													ws.postUI(func() {
+														ws.hydrateRemoteItemDetail(cur)
+														ws.Toast(ui.ToastSuccess, tr.T("mobile.favorited"))
+													})
+												}
+											}()
+											return
+										}
+										if ws.svc == nil {
+											return
+										}
+										_, _ = ws.svc.ToggleFavorite(cur.ID)
+										if loaded, err := ws.svc.GetItem(cur.ID); err == nil && loaded != nil {
+											ws.activeItem.Set(loaded)
+										}
+										ws.RefreshAll()
+									}),
+									actionBtn("mobile-preview-tag", tr.T("mobile.previewTag"), icons.Tag, fgSecondary, func() {
+										ws.SelectItem(cur.ID, false)
+										ws.SetMobileBatchSheet("tag")
+									}),
+									actionBtn("mobile-preview-share", tr.T("mobile.previewShare"), icons.Share2, fgSecondary, func() {
+										ws.CopyItemIDs([]string{cur.ID}, tr)
+									}),
+									actionBtn("mobile-preview-delete", tr.T("mobile.previewDelete"), icons.Trash, fgSecondary, func() {
+										ws.SelectItem(cur.ID, false)
+										ws.RequestDeleteSelected()
+									}),
+								},
+							}
+						})
 
 						kids := []nsgocore.Node{zoomPill}
 						if filmstripNode != nil {

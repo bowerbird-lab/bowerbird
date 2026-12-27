@@ -1371,3 +1371,37 @@ func TestControllerDirectionalNavigation(t *testing.T) {
 		}
 	})
 }
+
+func TestGPUCanvasPrefetchTailRetriggersWhenCountGrows(t *testing.T) {
+	var prefetchCalls []int
+	spec := &Spec{
+		OnPrefetchRange: func(endIdx int) {
+			prefetchCalls = append(prefetchCalls, endIdx)
+		},
+	}
+
+	var st *gpuCanvasState
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		return nsgocore.View{}
+	})
+	defer st.atlas.Close()
+
+	app.Post(func() {
+		st.scene.nodes = make([]*cardSceneNode, 20)
+		st.visibleScratch = []int{0, 1, 15, 19}
+		st.maybePrefetchVisible(spec, false)
+		st.maybePrefetchVisible(spec, false)
+		if len(prefetchCalls) != 1 || prefetchCalls[0] != 19 {
+			t.Fatalf("prefetchCalls after initial 20 items = %v, want [19]", prefetchCalls)
+		}
+
+		st.scene.nodes = make([]*cardSceneNode, 40)
+		st.visibleScratch = []int{20, 25, 39}
+		st.maybePrefetchVisible(spec, false)
+		st.maybePrefetchVisible(spec, false)
+		if len(prefetchCalls) != 2 || prefetchCalls[1] != 39 {
+			t.Fatalf("prefetchCalls after growing to 40 items = %v, want [19 39]", prefetchCalls)
+		}
+	})
+}

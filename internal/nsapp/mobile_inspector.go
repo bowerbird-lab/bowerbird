@@ -310,7 +310,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 							},
 							Children: []nsgocore.Node{
 								thumb.Render(cx, thumb.Spec{
-									ImagePath:       ItemImagePath(curItem),
+									ImagePath:       ws.ItemImagePathCached(curItem),
 									Ext:             curItem.Extension,
 									MediaKind:       MediaKind(curItem),
 									BlurFn:          func() bool { return ws.prefs.Get().PrivacyMode },

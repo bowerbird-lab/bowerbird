@@ -59,6 +59,8 @@ func (mobileLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspace
 				Glass:      func() bool { return liquidGlassEnabled(cx, host, ws) },
 				MotionMode: ws.MotionMode,
 				BackLabel:  func() string { return host.Translator().T("common.back") },
+				CloseLabel: func() string { return host.Translator().T("common.close") },
+				Title:      func() string { return host.Translator().T("common.more") },
 			}),
 			ui.Toasts{Toaster: ws.toaster, Placement: ui.ToastBottomEnd},
 		},

@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
@@ -20,10 +21,16 @@ type Controller struct {
 	dragButton      nsgocore.MouseButton
 	panMode         uint8
 
-	pinchBaseZoom float64
-	rotationBase  float64
-	panBaseOffset nsgocore.Point
-	lastItemKey   string
+	pinchBaseZoom    float64
+	rotationBase     float64
+	panBaseOffset    nsgocore.Point
+	lastItemKey      string
+	lastTapAt        time.Time
+	lastTapPos       nsgocore.Point
+	suppressTapUntil time.Time
+	swipeActive      bool
+	swipeLastTX      float64
+	swipeLastTY      float64
 
 	nextSubID    uint64
 	subs         map[uint64]func(ViewportState)
@@ -472,6 +479,8 @@ func (c *Controller) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 			c.state.Zoom = newZoom
 		}
 		c.state.Dragging = false
+		c.lastTapAt = time.Time{}
+		c.suppressTapUntil = time.Now().Add(220 * time.Millisecond)
 		c.recomputeLocked()
 		next, subs := c.snapshotLocked()
 		c.mu.Unlock()
@@ -649,6 +658,7 @@ func (c *Controller) HandlePinch(ev nsgocore.GestureEvent) {
 		}
 	case nsgocore.GestureEnded, nsgocore.GestureCancelled:
 		c.state.Pinching = false
+		c.suppressTapUntil = time.Now().Add(160 * time.Millisecond)
 	}
 
 	c.recomputeLocked()
@@ -672,14 +682,61 @@ func (c *Controller) HandlePan(ev nsgocore.PanEvent) {
 		return
 	}
 	if !c.state.Zoomable || (!c.state.CanPan && !c.opts.PanWithoutZoom && !c.state.SpaceHeld) {
+		var navDelta int
+		if c.opts.EnableSwipeNav && c.opts.OnNavigate != nil && !c.state.Pinching {
+			switch ev.Phase {
+			case nsgocore.GestureBegan:
+				c.swipeActive = true
+				c.swipeLastTX = float64(ev.Translation.X)
+				c.swipeLastTY = float64(ev.Translation.Y)
+			case nsgocore.GestureChanged:
+				if c.swipeActive {
+					c.swipeLastTX = float64(ev.Translation.X)
+					c.swipeLastTY = float64(ev.Translation.Y)
+				}
+			case nsgocore.GestureEnded:
+				if c.swipeActive {
+					tx := float64(ev.Translation.X)
+					ty := float64(ev.Translation.Y)
+					if tx == 0 && ty == 0 {
+						tx = c.swipeLastTX
+						ty = c.swipeLastTY
+					}
+					vx := float64(ev.Velocity.X)
+					absTX := math.Abs(tx)
+					absTY := math.Abs(ty)
+					if absTX >= 48 && absTX > absTY*1.2 || (math.Abs(vx) >= 360 && absTX > absTY) {
+						if tx > 0 || (tx == 0 && vx > 0) {
+							navDelta = -1
+						} else {
+							navDelta = 1
+						}
+					}
+					c.swipeActive = false
+					c.swipeLastTX = 0
+					c.swipeLastTY = 0
+					c.suppressTapUntil = time.Now().Add(140 * time.Millisecond)
+				}
+			case nsgocore.GestureCancelled:
+				c.swipeActive = false
+				c.swipeLastTX = 0
+				c.swipeLastTY = 0
+				c.suppressTapUntil = time.Now().Add(140 * time.Millisecond)
+			}
+		}
+		onNav := c.opts.OnNavigate
 		c.state.Dragging = false
 		c.panMode = 0
 		next, subs := c.snapshotLocked()
 		c.mu.Unlock()
 		c.publish(next, subs)
+		if navDelta != 0 && onNav != nil {
+			onNav(navDelta)
+		}
 		return
 	}
 
+	c.swipeActive = false
 	switch ev.Phase {
 	case nsgocore.GestureBegan:
 		c.state.Dragging = true
@@ -703,6 +760,7 @@ func (c *Controller) HandlePan(ev nsgocore.PanEvent) {
 		if c.panMode == 2 {
 			c.state.Dragging = false
 			c.panMode = 0
+			c.suppressTapUntil = time.Now().Add(120 * time.Millisecond)
 		}
 	}
 
@@ -710,6 +768,61 @@ func (c *Controller) HandlePan(ev nsgocore.PanEvent) {
 	next, subs := c.snapshotLocked()
 	c.mu.Unlock()
 	c.publish(next, subs)
+}
+
+func (c *Controller) HandlePress(ev nsgocore.PressEvent) {
+	if c == nil {
+		return
+	}
+	now := time.Now()
+	c.mu.Lock()
+	if !c.suppressTapUntil.IsZero() && now.Before(c.suppressTapUntil) {
+		c.mu.Unlock()
+		return
+	}
+	isDoubleTap := ev.Clicks >= 2
+	if !isDoubleTap && !c.lastTapAt.IsZero() && now.Sub(c.lastTapAt) <= 300*time.Millisecond {
+		dx := float64(ev.Position.X - c.lastTapPos.X)
+		dy := float64(ev.Position.Y - c.lastTapPos.Y)
+		if math.Hypot(dx, dy) <= 32 {
+			isDoubleTap = true
+		}
+	}
+	if isDoubleTap && c.state.Zoomable && c.opts.DoubleClickZoom > 0 {
+		target := c.opts.DoubleClickZoom
+		if math.Abs(c.state.Zoom-1.0) > 0.05 {
+			c.state.Zoom = 1.0
+			c.state.OffsetX = 0
+			c.state.OffsetY = 0
+		} else {
+			oldZoom := c.state.Zoom
+			if oldZoom <= 0 {
+				oldZoom = 1.0
+			}
+			newZoom := clampFloat(target, c.opts.MinZoom, c.opts.MaxZoom, 1.0)
+			ratio := newZoom / oldZoom
+			cx := c.state.StageWidth / 2
+			cy := c.state.StageHeight / 2
+			c.state.OffsetX = float64(ev.Position.X) - cx - (float64(ev.Position.X)-cx-c.state.OffsetX)*ratio
+			c.state.OffsetY = float64(ev.Position.Y) - cy - (float64(ev.Position.Y)-cy-c.state.OffsetY)*ratio
+			c.state.Zoom = newZoom
+		}
+		c.state.Dragging = false
+		c.lastTapAt = time.Time{}
+		c.suppressTapUntil = time.Now().Add(220 * time.Millisecond)
+		c.recomputeLocked()
+		next, subs := c.snapshotLocked()
+		c.mu.Unlock()
+		c.publish(next, subs)
+		return
+	}
+	c.lastTapAt = now
+	c.lastTapPos = ev.Position
+	onTap := c.opts.OnTap
+	c.mu.Unlock()
+	if onTap != nil {
+		onTap(ev)
+	}
 }
 
 func (c *Controller) HandleRotation(ev nsgocore.GestureEvent) {

@@ -507,10 +507,12 @@ type gpuCanvasState struct {
 	scene *sceneEngine
 	atlas *canvasAtlas
 
-	dirtyFrames      int
-	frameSeq         uint64
-	dataRev          int
-	lastPrefetchPage int
+	dirtyFrames           int
+	frameSeq              uint64
+	dataRev               int
+	lastPrefetchPage      int
+	lastPrefetchCount     int
+	lastPrefetchTailCount int
 
 	scrollEnergy    float64
 	prevFrameCamX   float64
@@ -578,8 +580,10 @@ func newGPUCanvasState(cx *nsgocore.Scope) *gpuCanvasState {
 		cam:              newCamera2D(),
 		scene:            newSceneEngine(),
 		atlas:            newCanvasAtlas(),
-		dirtyFrames:      2,
-		lastPrefetchPage: -1,
+		dirtyFrames:           2,
+		lastPrefetchPage:      -1,
+		lastPrefetchCount:     -1,
+		lastPrefetchTailCount: -1,
 		hudCam:           nsgocore.NewSignal(cx, canvasHUDCamera{zoom: 1}),
 		hudItems:         nsgocore.NewSignalFunc[[]hudOverlayItem](cx, nil, nil),
 	}
@@ -1378,21 +1382,7 @@ func renderGPUCanvas(
 			centerWY := st.cam.y + st.cam.vpH/(2*z)
 			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage
 			st.scene.SyncVisibleMetadata(st.visibleScratch, st.dataRev, gpuMaxHydrateBudget, centerWX, centerWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
-			if spec.OnPrefetchRange != nil && !isFreeform && len(st.visibleScratch) > 0 && len(st.visibleScratch) <= gpuMaxHydrateBudget {
-				maxIdx := 0
-				for _, idx := range st.visibleScratch {
-					if idx > maxIdx {
-						maxIdx = idx
-					}
-				}
-				if endIdx := itemsPrefetchEnd(len(st.scene.nodes), maxIdx); endIdx >= 0 {
-					pg := endIdx / 96
-					if pg != st.lastPrefetchPage {
-						st.lastPrefetchPage = pg
-						spec.OnPrefetchRange(endIdx)
-					}
-				}
-			}
+			st.maybePrefetchVisible(spec, isFreeform)
 			allowHi := len(st.visibleScratch) <= gpuMaxHiResVisible && (!isFreeform || freeformBaseHeight*z*float64(dpr) >= 84.0)
 			decodeBudget := st.atlas.LoCapacity()
 			allowAllDecode := len(st.visibleScratch) <= decodeBudget
@@ -1702,5 +1692,33 @@ func renderGPUCanvas(
 			inputLayer,
 			hudLayer,
 		},
+	}
+}
+
+func (st *gpuCanvasState) maybePrefetchVisible(spec *Spec, isFreeform bool) {
+	if spec == nil || spec.OnPrefetchRange == nil || isFreeform || len(st.visibleScratch) == 0 || len(st.visibleScratch) > gpuMaxHydrateBudget {
+		return
+	}
+	nodeCount := len(st.scene.nodes)
+	if nodeCount != st.lastPrefetchCount {
+		st.lastPrefetchCount = nodeCount
+		st.lastPrefetchPage = -1
+	}
+	maxIdx := 0
+	for _, idx := range st.visibleScratch {
+		if idx > maxIdx {
+			maxIdx = idx
+		}
+	}
+	if endIdx := itemsPrefetchEnd(nodeCount, maxIdx); endIdx >= 0 {
+		pg := endIdx / 96
+		nearEnd := nodeCount > 0 && endIdx >= nodeCount-1 && st.lastPrefetchTailCount != nodeCount
+		if pg != st.lastPrefetchPage || nearEnd {
+			st.lastPrefetchPage = pg
+			if nearEnd {
+				st.lastPrefetchTailCount = nodeCount
+			}
+			spec.OnPrefetchRange(endIdx)
+		}
 	}
 }

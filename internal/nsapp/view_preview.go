@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"io"
 	"math"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -26,7 +29,8 @@ import (
 func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	mountStart := time.Now()
 	colors := ui.ColorsOf(cx)
-	ctrl := preview.NewController(cx, preview.Options{
+	isMobile := host != nil && host.IsMobile()
+	ctrlOpts := preview.Options{
 		MinZoom:        0.20,
 		MaxZoom:        8.0,
 		ZoomStep:       0.25,
@@ -34,7 +38,13 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		AutoFocus:      true,
 		OnNavigate:     func(delta int) { ws.StepPreview(delta) },
 		OnPageNavigate: func(delta int) bool { return ws.StepPreviewPage(delta) },
-	})
+	}
+	if isMobile {
+		ctrlOpts.StagePadding = -1
+		ctrlOpts.EnableSwipeNav = true
+		ctrlOpts.OnTap = func(nsgocore.PressEvent) { ws.ToggleMobilePreviewChrome() }
+	}
+	ctrl := preview.NewController(cx, ctrlOpts)
 	cx.RequestAnimationFrame(func(time.Time) {
 		ctrl.Focus()
 		if ws != nil && ws.monitor != nil {
@@ -164,6 +174,14 @@ func renderPreviewStage(
 	if host != nil {
 		postUI = host.Post
 	}
+	var onOpenExternal func(preview.Item)
+	if ws != nil && !ws.IsRemote() {
+		onOpenExternal = func(it preview.Item) {
+			if ws.svc != nil && it.ID != "" {
+				_ = ws.svc.OpenWithDefaultApp(it.ID)
+			}
+		}
+	}
 	spec := preview.Spec{
 		TestID:     "preview-stage",
 		Controller: ctrl,
@@ -179,11 +197,7 @@ func renderPreviewStage(
 		ResolveFileIcon: func(ext, mediaKind string) thumb.FileIconStyle {
 			return host.ResolveFileIcon(ext, mediaKind)
 		},
-		OnOpenExternal: func(it preview.Item) {
-			if ws.svc != nil && it.ID != "" {
-				_ = ws.svc.OpenWithDefaultApp(it.ID)
-			}
-		},
+		OnOpenExternal: onOpenExternal,
 		PostUI:   postUI,
 		SyncMode: host == nil || host.syncLoad,
 		OverlayLayers: func(cx *nsgocore.Scope, vp func() preview.ViewportState) []nsgocore.Node {
@@ -207,13 +221,22 @@ func renderPreviewStage(
 
 func buildPreviewItem(host *Host, ws *Workspace, ctrl *preview.Controller, item core.Item, kind string) preview.Item {
 	ext := itemExtension(item)
+	thumbPath := ""
+	if ws != nil {
+		thumbPath = ws.ItemImagePathCached(item)
+	}
+	if thumbPath == "" {
+		thumbPath = ItemImagePath(item)
+		if (ws == nil || !ws.IsRemote()) && item.HasThumbnail && item.ItemPath != "" {
+			thumbPath = core.ResolveThumbnailPath(item.ItemPath)
+		}
+	}
 	path := item.FilePath
 	if path == "" {
-		path = ItemImagePath(item)
+		path = thumbPath
 	}
-	thumbPath := ItemImagePath(item)
-	if item.HasThumbnail && item.ItemPath != "" {
-		thumbPath = core.ResolveThumbnailPath(item.ItemPath)
+	if path == "" {
+		path = ItemImagePath(item)
 	}
 
 	out := preview.Item{
@@ -292,22 +315,30 @@ func buildPluginWebViewConfig(host *Host, pl *plugin.Plugin, item core.Item) *pr
 
 func decodeRasterPreview(ext string) preview.PixelDecoder {
 	return func(path string) (*image.RGBA, int, int, error) {
+		localPath, cleanup, err := materializeAssetFile(path, ext)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		if cleanup != nil {
+			defer cleanup()
+		}
 		var img image.Image
 		var w, h int
-		var err error
 		switch ext {
 		case "psd", "psb":
 			var info *core.PSDInfo
-			info, img, err = core.ReadPSD(path)
+			info, img, err = core.ReadPSD(localPath)
 			if info != nil {
 				w, h = info.Width, info.Height
 			}
 		case "hsj":
-			img, w, h, err = core.ReadHSJ(path)
+			img, w, h, err = core.ReadHSJ(localPath)
 		case "ipv":
-			img, w, h, err = core.ReadIPV(path)
+			img, w, h, err = core.ReadIPV(localPath)
 		case "pntr":
-			img, w, h, err = core.ReadPNTR(path)
+			img, w, h, err = core.ReadPNTR(localPath)
+		case "svg":
+			return decodeSVGAssetToRGBA(localPath)
 		default:
 			return nil, 0, 0, fmt.Errorf("unsupported raster extension: %s", ext)
 		}
@@ -319,9 +350,59 @@ func decodeRasterPreview(ext string) preview.PixelDecoder {
 	}
 }
 
+var previewAssetHTTPClient = &http.Client{Timeout: 25 * time.Second}
+
+const maxRemotePreviewAssetBytes = 64 << 20
+
+func isRemoteAssetURL(path string) bool {
+	return strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://")
+}
+
+func materializeAssetFile(path, ext string) (string, func(), error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return "", nil, fmt.Errorf("asset path is empty")
+	}
+	if !isRemoteAssetURL(trimmed) {
+		return trimmed, nil, nil
+	}
+	resp, err := previewAssetHTTPClient.Get(trimmed)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	suffix := ""
+	if cleanExt := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ext)), "."); cleanExt != "" {
+		suffix = "." + cleanExt
+	}
+	tmp, err := os.CreateTemp("", "bowerbird-preview-*"+suffix)
+	if err != nil {
+		return "", nil, err
+	}
+	tmpPath := tmp.Name()
+	n, copyErr := io.Copy(tmp, io.LimitReader(resp.Body, maxRemotePreviewAssetBytes+1))
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		_ = os.Remove(tmpPath)
+		return "", nil, copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return "", nil, closeErr
+	}
+	if n > maxRemotePreviewAssetBytes {
+		_ = os.Remove(tmpPath)
+		return "", nil, fmt.Errorf("remote asset exceeds preview size limit")
+	}
+	return tmpPath, func() { _ = os.Remove(tmpPath) }, nil
+}
+
 func hydratePreviewItem(ws *Workspace, idx int) core.Item {
 	cur := ws.ItemAt(idx)
-	if ws.svc != nil && cur.ID != "" {
+	if !ws.IsRemote() && ws.svc != nil && cur.ID != "" {
 		start := time.Now()
 		if loaded, err := ws.svc.GetItem(cur.ID); err == nil && loaded != nil {
 			cur = *loaded
@@ -352,13 +433,24 @@ func nativeRasterDecoder(host *Host, ext string) (string, bool) {
 		renderer = "ipv"
 	case "pntr":
 		renderer = "pntr"
+	case "svg":
+		if host != nil && host.IsMobile() {
+			return "svg", true
+		}
+		return "", false
 	default:
 		return "", false
 	}
 	if host == nil || host.pluginHost == nil {
 		return renderer, true
 	}
-	return renderer, host.pluginHost.HasNativePreview(renderer, ext, "")
+	if host.pluginHost.HasNativePreview(renderer, ext, "") {
+		return renderer, true
+	}
+	if host.IsMobile() {
+		return renderer, true
+	}
+	return renderer, false
 }
 
 func isDocumentPreviewExt(ext string) bool {

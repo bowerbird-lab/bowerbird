@@ -946,7 +946,17 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 		p, settle := loop.NewPromise()
 		item := b.item
 		go func() {
-			doc, err := core.ReadPSDDocument(item.FilePath)
+			localPath, cleanup, err := materializeAssetFile(item.FilePath, itemExtension(item))
+			if err != nil {
+				settle(func(*moejs.Runtime) (moejs.Value, error) {
+					return moejs.Undefined(), err
+				})
+				return
+			}
+			if cleanup != nil {
+				defer cleanup()
+			}
+			doc, err := core.ReadPSDDocument(localPath)
 			if err != nil {
 				settle(func(*moejs.Runtime) (moejs.Value, error) {
 					return moejs.Undefined(), err
@@ -1872,7 +1882,14 @@ func decodeAssetToRGBA(item core.Item) (*image.RGBA, int, int, error) {
 	case "svg":
 		return decodeSVGAssetToRGBA(path)
 	}
-	f, err := os.Open(path)
+	localPath, cleanup, err := materializeAssetFile(path, ext)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	f, err := os.Open(localPath)
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -1898,7 +1915,14 @@ var (
 )
 
 func decodeSVGAssetToRGBA(path string) (*image.RGBA, int, int, error) {
-	f, err := os.Open(path)
+	localPath, cleanup, err := materializeAssetFile(path, "svg")
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	f, err := os.Open(localPath)
 	if err != nil {
 		return nil, 0, 0, err
 	}

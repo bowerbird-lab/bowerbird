@@ -129,10 +129,19 @@ type Workspace struct {
 	aiStatus        *nsgocore.Signal[core.AISearchStatus]
 	aiSearchTimer   *time.Timer
 
-	library        *nsgocore.Signal[*core.LibraryInfo]
-	remoteClient   *connect.Client
-	remotePeer     *connect.PeerRecord
-	recentLibs     *nsgocore.Signal[[]core.LibraryRef]
+	library             *nsgocore.Signal[*core.LibraryInfo]
+	remoteClient        *connect.Client
+	remotePeer          *connect.PeerRecord
+	remoteActiveLibID   string
+	remoteActiveLibPath string
+	remoteQuery         remotePageQuery
+	remoteLoadedCount   int
+	remoteTotalCount    int
+	remoteLoadingMore   bool
+	remoteExhausted     bool
+	remotePageSize      int
+	remotePeerLibs      *nsgocore.Signal[map[string]remotePeerLibrariesState]
+	recentLibs          *nsgocore.Signal[[]core.LibraryRef]
 	stats          *nsgocore.Signal[*core.WorkspaceStats]
 	folders        *nsgocore.Signal[[]core.Folder]
 	folderPreviews *nsgocore.Signal[map[string]core.FolderPreview]
@@ -377,6 +386,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	})
 
 	w.library = nsgocore.NewSignal[*core.LibraryInfo](cx, nil)
+	w.remotePeerLibs = nsgocore.NewSignalFunc[map[string]remotePeerLibrariesState](cx, map[string]remotePeerLibrariesState{}, nil)
 	w.recentLibs = nsgocore.NewSignalFunc[[]core.LibraryRef](cx, nil, nil)
 	w.stats = nsgocore.NewSignal[*core.WorkspaceStats](cx, &core.WorkspaceStats{})
 	w.folders = nsgocore.NewSignalFunc[[]core.Folder](cx, nil, nil)
@@ -757,6 +767,7 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
 	w.pagesOverlayCoverID = ""
+	w.resetRemotePagination()
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
@@ -1556,6 +1567,7 @@ func (w *Workspace) clearLibraryState() {
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
 	w.pagesOverlayCoverID = ""
+	w.resetRemotePagination()
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
@@ -1863,7 +1875,7 @@ func (w *Workspace) ItemAt(index int) core.Item {
 		return core.Item{}
 	}
 	item := items[index]
-	if w.svc != nil && w.pageCache != nil {
+	if w.remoteClient == nil && w.svc != nil && w.pageCache != nil {
 		page := index / applogic.WorkspacePageSize
 		if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
 			w.requestItemPage(page, items)
@@ -1928,7 +1940,7 @@ func (w *Workspace) GalleryItemByIndexOrID(index int, id string) core.Item {
 	}
 	item := items[found]
 	needsHydrate := item.FilePath == "" && ((!item.HasThumbnail && MediaKind(item) == "image") || (item.Name == "" && item.Filename == ""))
-	if needsHydrate && w.svc != nil && w.pageCache != nil {
+	if needsHydrate && w.remoteClient == nil && w.svc != nil && w.pageCache != nil {
 		page := found / applogic.WorkspacePageSize
 		if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
 			w.requestItemPage(page, items)
@@ -1938,7 +1950,11 @@ func (w *Workspace) GalleryItemByIndexOrID(index int, id string) core.Item {
 }
 
 func (w *Workspace) PrefetchPage(index int) {
-	if w.remoteClient != nil || w.svc == nil || w.pageCache == nil {
+	if w.remoteClient != nil {
+		w.prefetchRemotePage(index)
+		return
+	}
+	if w.svc == nil || w.pageCache == nil {
 		return
 	}
 	items := w.items.Get()
@@ -2133,17 +2149,29 @@ func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 	}
 
 	w.setSelectedIDs(next)
-	if len(next) == 1 && w.svc != nil {
-		if item, err := w.svc.GetItem(next[0]); err == nil && item != nil {
-			w.activeItem.Set(item)
-			w.LoadVariantGroup(item.ID)
+	if len(next) == 1 {
+		if w.remoteClient != nil {
+			if idx := w.indexOfItem(next[0], items); idx >= 0 {
+				cp := items[idx]
+				w.activeItem.Set(&cp)
+				w.hydrateRemoteItemDetail(cp)
+				return
+			}
+			w.activeItem.Set(nil)
 			return
 		}
-		if idx := w.indexOfItem(next[0], items); idx >= 0 {
-			cp := items[idx]
-			w.activeItem.Set(&cp)
-			w.LoadVariantGroup(cp.ID)
-			return
+		if w.svc != nil {
+			if item, err := w.svc.GetItem(next[0]); err == nil && item != nil {
+				w.activeItem.Set(item)
+				w.LoadVariantGroup(item.ID)
+				return
+			}
+			if idx := w.indexOfItem(next[0], items); idx >= 0 {
+				cp := items[idx]
+				w.activeItem.Set(&cp)
+				w.LoadVariantGroup(cp.ID)
+				return
+			}
 		}
 	} else {
 		w.activeItem.Set(nil)
@@ -2740,7 +2768,7 @@ func (w *Workspace) OpenPreview(id string) {
 	findStart := time.Now()
 	idx := w.indexOfItem(id, items)
 	variantID := ""
-	if idx < 0 && w.svc != nil && id != "" {
+	if idx < 0 && w.remoteClient == nil && w.svc != nil && id != "" {
 		if loaded, err := w.svc.GetItem(id); err == nil && loaded != nil && loaded.VariantOf != "" {
 			if pIdx := w.indexOfItem(loaded.VariantOf, items); pIdx >= 0 {
 				idx = pIdx
@@ -3158,11 +3186,19 @@ func (w *Workspace) SwitchLibrary(path string) {
 	if w == nil || w.svc == nil || path == "" {
 		return
 	}
-	if cur := w.library.Get(); cur != nil && cur.Path == path {
-		return
+	if !w.IsRemote() {
+		if cur := w.library.Get(); cur != nil && cur.Path == path {
+			return
+		}
 	}
 	w.remoteClient = nil
 	w.remotePeer = nil
+	w.remoteActiveLibID = ""
+	w.remoteActiveLibPath = ""
+	w.resetRemotePagination()
+	if w.host != nil && w.host.PeerStore() != nil {
+		_ = w.host.PeerStore().SetActive("")
+	}
 	if _, err := w.svc.OpenLibrary(path); err != nil {
 		w.Toast(ui.ToastError, err.Error())
 		return
@@ -3170,6 +3206,7 @@ func (w *Workspace) SwitchLibrary(path string) {
 	w.clearLibraryState()
 	w.CloseMobileSidebar()
 	w.RefreshAll()
+	w.bumpPeerRev()
 	if w.host != nil {
 		w.host.ScheduleMemoryReclaim(true)
 	}

@@ -188,7 +188,7 @@ func hasPreviewOrUIRuntime(m *PluginManifest) bool {
 	if strings.TrimSpace(m.Native) != "" {
 		return true
 	}
-	if strings.TrimSpace(m.Preview.Renderer) != "" || strings.TrimSpace(m.Preview.Entry) != "" {
+	if strings.TrimSpace(m.Preview.Renderer) != "" || strings.TrimSpace(m.Preview.Entry) != "" || strings.TrimSpace(m.Preview.NativeEntry) != "" {
 		return true
 	}
 	if len(m.UI.Panels) > 0 || len(m.UI.Windows) > 0 {
@@ -625,6 +625,14 @@ func (pm *PluginManager) installFromStagingDir(stagingDir string, manifest *Plug
 		if info, err := os.Stat(previewPath); err != nil || info.IsDir() {
 			RecordLog("error", "plugin", fmt.Sprintf("[Phase 3/5] Plugin preview entry check failed: %q (err: %v)", manifest.Preview.Entry, err), "", 0)
 			return nil, fmt.Errorf("plugin preview entry %q not found or is a directory", manifest.Preview.Entry)
+		}
+	}
+
+	if manifest.Preview.NativeEntry != "" {
+		nativePath := filepath.Join(stagingDir, filepath.FromSlash(manifest.Preview.NativeEntry))
+		if info, err := os.Stat(nativePath); err != nil || info.IsDir() {
+			RecordLog("error", "plugin", fmt.Sprintf("[Phase 3/5] Plugin preview nativeEntry check failed: %q (err: %v)", manifest.Preview.NativeEntry, err), "", 0)
+			return nil, fmt.Errorf("plugin preview nativeEntry %q not found or is a directory", manifest.Preview.NativeEntry)
 		}
 	}
 

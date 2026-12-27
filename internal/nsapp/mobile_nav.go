@@ -178,6 +178,9 @@ func (w *Workspace) SetMobileLibrarySheetOpen(open bool) {
 		return
 	}
 	w.mobileLibrarySheetOpen.Set(open)
+	if open {
+		w.RefreshAllPeerLibraries()
+	}
 }
 
 func (w *Workspace) IsMobileSearchExpanded() bool {

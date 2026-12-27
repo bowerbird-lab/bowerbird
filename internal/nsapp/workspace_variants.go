@@ -35,7 +35,7 @@ func (w *Workspace) CurrentPreviewItem() core.Item {
 	if w.previewVariantID != nil {
 		if vid := w.previewVariantID.Get(); vid != "" {
 			if active := w.activeItem.Get(); active != nil && active.ID == vid {
-				if active.FilePath == "" && w.svc != nil {
+				if active.FilePath == "" && !w.IsRemote() && w.svc != nil {
 					if loaded, err := w.svc.GetItem(vid); err == nil && loaded != nil {
 						return *loaded
 					}
@@ -43,7 +43,7 @@ func (w *Workspace) CurrentPreviewItem() core.Item {
 				return *active
 			}
 			if vp := w.variantPrimary.Get(); vp != nil && vp.ID == vid {
-				if vp.FilePath == "" && w.svc != nil {
+				if vp.FilePath == "" && !w.IsRemote() && w.svc != nil {
 					if loaded, err := w.svc.GetItem(vid); err == nil && loaded != nil {
 						return *loaded
 					}
@@ -52,7 +52,7 @@ func (w *Workspace) CurrentPreviewItem() core.Item {
 			}
 			for _, vr := range w.variantItems.Get() {
 				if vr.ID == vid {
-					if vr.FilePath == "" && w.svc != nil {
+					if vr.FilePath == "" && !w.IsRemote() && w.svc != nil {
 						if loaded, err := w.svc.GetItem(vid); err == nil && loaded != nil {
 							return *loaded
 						}
@@ -60,7 +60,7 @@ func (w *Workspace) CurrentPreviewItem() core.Item {
 					return vr
 				}
 			}
-			if w.svc != nil {
+			if !w.IsRemote() && w.svc != nil {
 				if loaded, err := w.svc.GetItem(vid); err == nil && loaded != nil {
 					return *loaded
 				}
@@ -158,7 +158,7 @@ func (w *Workspace) SelectOrPreviewVariant(v core.Item) {
 		return
 	}
 	vCopy := v
-	if vCopy.FilePath == "" && w.svc != nil {
+	if vCopy.FilePath == "" && !w.IsRemote() && w.svc != nil {
 		if loaded, err := w.svc.GetItem(vCopy.ID); err == nil && loaded != nil {
 			vCopy = *loaded
 		}

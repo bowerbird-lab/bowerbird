@@ -499,7 +499,7 @@ func renderMobileLibraryTrigger(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bund
 					subParts = append(subParts, tr.Tf("mobile.libraryCount", map[string]any{"count": formatMobileCount(st.Total)}))
 				}
 				if ws.IsRemote() {
-					if peer := ws.RemotePeer(); peer != nil && peer.Name != "" {
+					if peer := ws.RemotePeer(); peer != nil && peer.Name != "" && peer.Name != name {
 						subParts = append(subParts, peer.Name)
 					} else {
 						subParts = append(subParts, tr.T("mobile.libraryLanOnline"))

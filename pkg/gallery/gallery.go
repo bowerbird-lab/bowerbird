@@ -423,6 +423,8 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 							scrollY = nextMax
 							syncBandNow(scrollY)
 							scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(scrollY)}, false)
+						} else if cur.itemCount > prevPlan.itemCount && cur.firstID == prevPlan.firstID {
+							syncBandNow(scrollY)
 						}
 					}
 				}
@@ -640,6 +642,8 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			prevGPULayoutRev = curLayoutRev
 			if switched {
 				gpuState.lastPrefetchPage = -1
+				gpuState.lastPrefetchCount = -1
+				gpuState.lastPrefetchTailCount = -1
 			}
 			gpuState.dataRev++
 			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage

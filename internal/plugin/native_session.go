@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -487,26 +488,54 @@ func pluginItemSnapshot(item core.Item) map[string]any {
 	}
 }
 
+var nativeAssetHTTPClient = &http.Client{Timeout: 25 * time.Second}
+
 func readFileSlice(path string, offset, length, maxBytes int64) ([]byte, error) {
-	if strings.TrimSpace(path) == "" {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
 		return nil, errors.New("asset path is empty")
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	if offset < 0 {
 		offset = 0
-	}
-	if offset > 0 {
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return nil, err
-		}
 	}
 	limit := maxBytes
 	if length >= 0 && length < limit {
 		limit = length
+	}
+	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+		resp, err := nativeAssetHTTPClient.Get(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		all, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(all)) > maxBytes {
+			return nil, fmt.Errorf("asset exceeds max read size (%d bytes)", maxBytes)
+		}
+		if offset >= int64(len(all)) {
+			return []byte{}, nil
+		}
+		sliced := all[offset:]
+		if length >= 0 && int64(len(sliced)) > length {
+			sliced = sliced[:length]
+		}
+		return sliced, nil
+	}
+	f, err := os.Open(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return nil, err
+		}
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {

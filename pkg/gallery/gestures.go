@@ -3,6 +3,7 @@ package gallery
 import (
 	"math"
 	"slices"
+	"time"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 )
@@ -168,6 +169,7 @@ func renderGestureLayer(
 		mouseDownClicks    int
 		mouseDownModifiers nsgocore.Modifiers
 		suppressNextPress  bool
+		suppressPressUntil time.Time
 	)
 
 	recordViewOrigin := func(pos, page nsgocore.Point) {
@@ -280,11 +282,12 @@ func renderGestureLayer(
 		hit := st.scene.HitTestScreen(px, py, st.cam)
 		if hit != nil {
 			isRange := mods.Shift
-			additive := mods.Control || mods.Platform
+			inMulti := spec.MultiSelect != nil && spec.MultiSelect()
+			additive := mods.Control || mods.Platform || inMulti
 			if spec.SelectItem != nil {
 				spec.SelectItem(hit.id, additive, isRange)
 			}
-			if spec.OnActivate != nil && (clicks >= 2 || (spec.SingleClickActivate && !additive && !isRange)) {
+			if !inMulti && spec.OnActivate != nil && (clicks >= 2 || (spec.SingleClickActivate && !additive && !isRange)) {
 				spec.OnActivate(hit.id)
 			}
 			st.markDirty()
@@ -321,7 +324,11 @@ func renderGestureLayer(
 			pendingMouseClick = false
 			if suppressNextPress {
 				suppressNextPress = false
-				return
+				if suppressPressUntil.IsZero() || time.Now().Before(suppressPressUntil) {
+					suppressPressUntil = time.Time{}
+					return
+				}
+				suppressPressUntil = time.Time{}
 			}
 			if marqueeActive || pointerDragItem || freeformDrag || middlePanActive || panKind != panNone {
 				return
@@ -493,6 +500,7 @@ func renderGestureLayer(
 			case nsgocore.GestureEnded, nsgocore.GestureCancelled:
 				if marqueeActive || panKind != panNone || freeformDrag || pointerDragItem {
 					suppressNextPress = true
+					suppressPressUntil = time.Now().Add(80 * time.Millisecond)
 				}
 				marqueePending = false
 				pressDownValid = false
@@ -531,6 +539,7 @@ func renderGestureLayer(
 			pressDownValid = false
 			pendingMouseClick = false
 			suppressNextPress = false
+			suppressPressUntil = time.Time{}
 			if freeformDrag {
 				st.scene.CancelFreeformDrag(false)
 				freeformDrag = false
