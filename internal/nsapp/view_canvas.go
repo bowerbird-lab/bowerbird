@@ -1690,12 +1690,25 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 			if !hud.AIBarOpen.Get() {
 				return nil
 			}
+			_ = host.AISettingsRev()
+			isVideoMode := hud.AIMediaKind.Get() == "video"
+
+			var cfg core.AIImageSettings
 			var availModels []string
 			if ws != nil && ws.svc != nil {
-				cfg := ws.svc.GetAIImageSettings()
-				availModels = cfg.AvailableModels()
-				if curM := strings.TrimSpace(hud.AIModel.GetUntracked()); curM == "" && cfg.Model != "" {
-					hud.AIModel.Set(cfg.Model)
+				cfg = core.NormalizeAIImageSettings(ws.svc.GetAIImageSettings())
+				if isVideoMode {
+					availModels = cfg.AvailableVideoModels()
+					curM := strings.TrimSpace(hud.AIVideoModel.GetUntracked())
+					if (curM == "" || (len(availModels) > 0 && !slices.Contains(availModels, curM))) && cfg.VideoModel != "" {
+						hud.AIVideoModel.Set(cfg.VideoModel)
+					}
+				} else {
+					availModels = cfg.AvailableModels()
+					curM := strings.TrimSpace(hud.AIModel.GetUntracked())
+					if (curM == "" || (len(availModels) > 0 && !slices.Contains(availModels, curM))) && cfg.Model != "" {
+						hud.AIModel.Set(cfg.Model)
+					}
 				}
 			}
 			modelOptions := make([]ui.Option[string], 0, len(availModels))
@@ -1703,31 +1716,11 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 				modelOptions = append(modelOptions, ui.Option[string]{Value: m, Label: m})
 			}
 
-			sizeLabel := func(sz string) string {
-				switch sz {
-				case "1024x1536":
-					return "2:3"
-				case "1536x1024":
-					return "3:2"
-				case "1536x1536":
-					return "1.5K"
-				case "2048x2048":
-					return "2K"
-				default:
-					return "1:1"
-				}
-			}
-
-			sizeBtns := make([]nsgocore.Node, 0, len(canvasAISizes))
-			for _, sz := range canvasAISizes {
-				sizeVal := sz
-				label := sizeLabel(sz)
-				sizeBtns = append(sizeBtns, nsgocore.View{
-					TestID: "canvas-ai-size-" + sizeVal,
-					Role:   nsgocore.RoleButton,
-					OnPress: func(nsgocore.PressEvent) {
-						hud.AISize.Set(sizeVal)
-					},
+			makeChipBtn := func(testID, label string, active func() bool, onPress func()) nsgocore.Node {
+				return nsgocore.View{
+					TestID:  testID,
+					Role:    nsgocore.RoleButton,
+					OnPress: func(nsgocore.PressEvent) { onPress() },
 					Style: nsgocore.Style{
 						Height:         nsgocore.Pt(26),
 						Padding:        nsgocore.Symmetric(0, 8),
@@ -1735,7 +1728,7 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 						JustifyContent: nsgocore.JustifyCenter,
 					},
 					StyleFunc: func() nsgocore.Style {
-						if hud.AISize.Get() == sizeVal {
+						if active() {
 							return nsgocore.Style{Background: colors.Accent().Faded(0.18)}
 						}
 						return nsgocore.Style{
@@ -1748,14 +1741,107 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 							Content: label,
 							Style:   nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium},
 							StyleFunc: func() nsgocore.Style {
-								if hud.AISize.Get() == sizeVal {
+								if active() {
 									return nsgocore.Style{Color: colors.Accent()}
 								}
 								return nsgocore.Style{Color: colors.Muted()}
 							},
 						},
 					},
-				})
+				}
+			}
+
+			aspectLabel := func(ar string) string {
+				if ar == "" || ar == "auto" {
+					return tr.T("canvas.aiOptAuto")
+				}
+				return ar
+			}
+			aspectBtns := make([]nsgocore.Node, 0, len(canvasAIAspectRatios))
+			for _, ar := range canvasAIAspectRatios {
+				val := ar
+				aspectBtns = append(aspectBtns, makeChipBtn("canvas-ai-aspect-"+val, aspectLabel(val), func() bool {
+					return hud.AIAspectRatio.Get() == val
+				}, func() {
+					hud.AIAspectRatio.Set(val)
+				}))
+			}
+			resBtns := make([]nsgocore.Node, 0, len(canvasAIResolutions))
+			for _, res := range canvasAIResolutions {
+				val := res
+				resBtns = append(resBtns, makeChipBtn("canvas-ai-res-"+val, val, func() bool {
+					return hud.AIResolution.Get() == val
+				}, func() {
+					hud.AIResolution.Set(val)
+				}))
+			}
+			qualityLabel := func(q string) string {
+				switch q {
+				case "low":
+					return tr.T("canvas.aiQualityLow")
+				case "medium":
+					return tr.T("canvas.aiQualityMedium")
+				case "high":
+					return tr.T("canvas.aiQualityHigh")
+				default:
+					return tr.T("canvas.aiOptAuto")
+				}
+			}
+			qualityBtns := make([]nsgocore.Node, 0, len(canvasAIQualities))
+			for _, q := range canvasAIQualities {
+				val := q
+				qualityBtns = append(qualityBtns, makeChipBtn("canvas-ai-quality-"+val, qualityLabel(val), func() bool {
+					return hud.AIQuality.Get() == val
+				}, func() {
+					hud.AIQuality.Set(val)
+				}))
+			}
+			bgLabel := func(bg string) string {
+				switch bg {
+				case "transparent":
+					return tr.T("canvas.aiBgTransparent")
+				case "opaque":
+					return tr.T("canvas.aiBgOpaque")
+				default:
+					return tr.T("canvas.aiOptAuto")
+				}
+			}
+			bgBtns := make([]nsgocore.Node, 0, len(canvasAIBackgrounds))
+			for _, bg := range canvasAIBackgrounds {
+				val := bg
+				bgBtns = append(bgBtns, makeChipBtn("canvas-ai-bg-"+val, bgLabel(val), func() bool {
+					return hud.AIBackground.Get() == val
+				}, func() {
+					hud.AIBackground.Set(val)
+				}))
+			}
+
+			videoAspectBtns := make([]nsgocore.Node, 0, len(canvasAIVideoAspectRatios))
+			for _, ar := range canvasAIVideoAspectRatios {
+				val := ar
+				videoAspectBtns = append(videoAspectBtns, makeChipBtn("canvas-ai-video-aspect-"+val, val, func() bool {
+					return hud.AIVideoAspect.Get() == val
+				}, func() {
+					hud.AIVideoAspect.Set(val)
+				}))
+			}
+			videoResBtns := make([]nsgocore.Node, 0, len(canvasAIVideoResolutions))
+			for _, res := range canvasAIVideoResolutions {
+				val := res
+				videoResBtns = append(videoResBtns, makeChipBtn("canvas-ai-video-res-"+val, val, func() bool {
+					return hud.AIVideoRes.Get() == val
+				}, func() {
+					hud.AIVideoRes.Set(val)
+				}))
+			}
+			videoDurBtns := make([]nsgocore.Node, 0, len(canvasAIVideoDurations))
+			for _, d := range canvasAIVideoDurations {
+				val := d
+				videoDurBtns = append(videoDurBtns, makeChipBtn(fmt.Sprintf("canvas-ai-video-dur-%d", val), fmt.Sprintf("%ds", val), func() bool {
+					return hud.AIVideoDuration.Get() == val
+				}, func() {
+					hud.AIVideoDuration.Set(val)
+				}))
 			}
 
 			renderRefThumb := func(ref canvasAIRef, w, h nsgocore.Points) nsgocore.Node {
@@ -1936,18 +2022,87 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 						icons.Node(icons.SlidersHorizontal, 13.5, colors.Text),
 						ui.Text(tr.T("canvas.aiCreationSettings"), 12, ui.Medium, colors.Text),
 						nsgocore.Text{
-							ContentFunc: func() string { return sizeLabel(hud.AISize.Get()) },
-							Style:       nsgocore.Style{FontSize: 11, FontWeight: ui.Medium},
-							StyleFunc:   ui.Colored(colors.Muted),
+							ContentFunc: func() string {
+								if isVideoMode {
+									return fmt.Sprintf("%s · %s · %ds", hud.AIVideoAspect.Get(), hud.AIVideoRes.Get(), hud.AIVideoDuration.Get())
+								}
+								return fmt.Sprintf("%s · %s", aspectLabel(hud.AIAspectRatio.Get()), hud.AIResolution.Get())
+							},
+							Style:     nsgocore.Style{FontSize: 11, FontWeight: ui.Medium},
+							StyleFunc: ui.Colored(colors.Muted),
 						},
 					},
 				},
+				Children: func() []nsgocore.Node {
+					if isVideoMode {
+						return []nsgocore.Node{
+							ui.Text(tr.T("canvas.aiAspectRatio"), 11, ui.Medium, colors.Muted),
+							nsgocore.View{
+								Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, AlignItems: nsgocore.AlignCenter, Gap: 4},
+								Children: videoAspectBtns,
+							},
+							ui.Text(tr.T("canvas.aiResolution"), 11, ui.Medium, colors.Muted),
+							nsgocore.View{
+								Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+								Children: videoResBtns,
+							},
+							ui.Text(tr.T("canvas.aiVideoDuration"), 11, ui.Medium, colors.Muted),
+							nsgocore.View{
+								Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+								Children: videoDurBtns,
+							},
+							nsgocore.View{
+								Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifySpaceBetween, Gap: 8},
+								Children: []nsgocore.Node{
+									ui.Text(tr.T("canvas.aiVideoAudio"), 11, ui.Medium, colors.Muted),
+									appSwitch(cx, host, ws, "canvas-ai-video-audio-switch", hud.AIVideoAudio.Get, hud.AIVideoAudio.Set),
+								},
+							},
+						}
+					}
+					return []nsgocore.Node{
+						ui.Text(tr.T("canvas.aiAspectRatio"), 11, ui.Medium, colors.Muted),
+						nsgocore.View{
+							Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, AlignItems: nsgocore.AlignCenter, Gap: 4, MaxWidth: nsgocore.Pt(280)},
+							Children: aspectBtns,
+						},
+						ui.Text(tr.T("canvas.aiResolution"), 11, ui.Medium, colors.Muted),
+						nsgocore.View{
+							Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+							Children: resBtns,
+						},
+						ui.Text(tr.T("canvas.aiQuality"), 11, ui.Medium, colors.Muted),
+						nsgocore.View{
+							Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+							Children: qualityBtns,
+						},
+						ui.Text(tr.T("canvas.aiBackground"), 11, ui.Medium, colors.Muted),
+						nsgocore.View{
+							Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+							Children: bgBtns,
+						},
+					}
+				}(),
+			}
+
+			mediaKindToggle := nsgocore.View{
+				Style: nsgocore.Style{
+					Direction:    nsgocore.Row,
+					AlignItems:   nsgocore.AlignCenter,
+					Padding:      nsgocore.All(2),
+					CornerRadius: 8,
+					Gap:          2,
+				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{Background: colors.Inset()}
+				},
 				Children: []nsgocore.Node{
-					ui.Text(tr.T("canvas.aiDefaultSize"), 11, ui.Medium, colors.Muted),
-					nsgocore.View{
-						Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
-						Children: sizeBtns,
-					},
+					makeChipBtn("canvas-ai-kind-image", tr.T("canvas.aiKindImage"), func() bool { return !isVideoMode }, func() {
+						hud.AIMediaKind.Set("image")
+					}),
+					makeChipBtn("canvas-ai-kind-video", tr.T("canvas.aiKindVideo"), func() bool { return isVideoMode }, func() {
+						hud.AIMediaKind.Set("video")
+					}),
 				},
 			}
 
@@ -1962,10 +2117,17 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 					nsgocore.View{
 						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
 						Children: []nsgocore.Node{
+							mediaKindToggle,
 							nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
 								refs := engine.EffectiveAIRefsTracked()
 								modeText := tr.T("canvas.aiModeText")
-								if len(refs) > 1 {
+								if isVideoMode {
+									if len(refs) > 0 {
+										modeText = tr.T("canvas.aiModeImg2Video")
+									} else {
+										modeText = tr.T("canvas.aiModeText2Video")
+									}
+								} else if len(refs) > 1 {
 									modeText = tr.Tf("canvas.aiModeMultiRef", map[string]any{"count": len(refs)})
 								} else if len(refs) == 1 {
 									if refs[0].NodeID != "" && engine.StrokeCountForNode(refs[0].NodeID) > 0 {
@@ -2000,14 +2162,20 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 						Children: func() []nsgocore.Node {
 							right := make([]nsgocore.Node, 0, 4)
 							if len(modelOptions) > 0 {
+								modelVal := hud.AIModel.Get
+								modelSet := hud.AIModel.Set
+								if isVideoMode {
+									modelVal = hud.AIVideoModel.Get
+									modelSet = hud.AIVideoModel.Set
+								}
 								right = append(right, nsgocore.View{
 									Style: nsgocore.Style{Width: nsgocore.Pt(156)},
 									Children: []nsgocore.Node{
 										appui.StyledSelect(cx, appui.SelectSpec[string]{
 											TestID:   "canvas-ai-model-select",
-											Value:    hud.AIModel.Get,
+											Value:    modelVal,
 											Options:  modelOptions,
-											OnChange: hud.AIModel.Set,
+											OnChange: modelSet,
 										}),
 									},
 								})

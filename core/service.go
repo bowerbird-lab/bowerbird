@@ -454,7 +454,12 @@ func (s *Service) SetAIImageSettings(settings AIImageSettings) error {
 	if s.mgr == nil || s.mgr.userData == nil {
 		return ErrCoreNotInitialized
 	}
-	return s.mgr.userData.SetAIImageSettings(settings)
+	norm := NormalizeAIImageSettings(settings)
+	if err := s.mgr.userData.SetAIImageSettings(norm); err != nil {
+		return err
+	}
+	s.emit(AIImageSettingsChangedEvent, norm)
+	return nil
 }
 
 func (s *Service) GetCanvasBrushSettings() CanvasBrushSettings {

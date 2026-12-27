@@ -444,6 +444,11 @@ func (w *Workspace) applyCanvasAIResult(canvasID, nodeID string, res *core.AIIma
 			if res != nil && res.Item != nil {
 				d.Nodes[i].Kind = core.CanvasNodeKindItem
 				d.Nodes[i].ItemID = res.Item.ID
+				if res.MediaKind == "video" || MediaKind(*res.Item) == "video" {
+					d.Nodes[i].MediaType = "video"
+				} else {
+					d.Nodes[i].MediaType = "image"
+				}
 				d.Nodes[i].Status = core.CanvasNodeStatusDone
 				d.Nodes[i].Error = ""
 				d.Nodes[i].Prompt = res.Prompt

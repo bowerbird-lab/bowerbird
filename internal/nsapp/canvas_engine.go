@@ -113,7 +113,15 @@ var canvasBrushColors = []string{
 
 var canvasBrushWidths = []float64{2, 4, 8, 16, 28}
 
-var canvasAISizes = []string{"1024x1024", "1024x1536", "1536x1024", "1536x1536", "2048x2048"}
+var (
+	canvasAIAspectRatios      = []string{"auto", "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"}
+	canvasAIResolutions       = []string{"1K", "2K", "4K"}
+	canvasAIQualities         = []string{"auto", "low", "medium", "high"}
+	canvasAIBackgrounds       = []string{"auto", "transparent", "opaque"}
+	canvasAIVideoAspectRatios = []string{"16:9", "9:16", "1:1"}
+	canvasAIVideoResolutions  = []string{"720p", "1080p"}
+	canvasAIVideoDurations    = []int{4, 8, 12}
+)
 
 func parseCanvasColor(hexStr string, opacity float64) nsgocore.Color {
 	s := strings.TrimPrefix(strings.TrimSpace(hexStr), "#")
@@ -296,8 +304,18 @@ type CanvasHUD struct {
 	AIRefFilter            *nsgocore.Signal[string]
 	AICreationSettingsOpen *nsgocore.Signal[bool]
 	AIPrompt               *nsgocore.Signal[string]
+	AIMediaKind            *nsgocore.Signal[string]
 	AISize                 *nsgocore.Signal[string]
+	AIAspectRatio          *nsgocore.Signal[string]
+	AIResolution           *nsgocore.Signal[string]
+	AIQuality              *nsgocore.Signal[string]
+	AIBackground           *nsgocore.Signal[string]
 	AIModel                *nsgocore.Signal[string]
+	AIVideoModel           *nsgocore.Signal[string]
+	AIVideoAspect          *nsgocore.Signal[string]
+	AIVideoRes             *nsgocore.Signal[string]
+	AIVideoDuration        *nsgocore.Signal[int]
+	AIVideoAudio           *nsgocore.Signal[bool]
 	AIRefs                 *nsgocore.Signal[[]canvasAIRef]
 	ArrangeOpen         *nsgocore.Signal[bool]
 	SelLayoutOpen       *nsgocore.Signal[bool]
@@ -395,14 +413,9 @@ type CanvasEngine struct {
 
 func NewCanvasEngine(cx *nsgocore.Scope, ws *Workspace) *CanvasEngine {
 	ensureStylusMonitor()
-	defaultSize := "1024x1024"
-	defaultModel := ""
+	cfg := core.DefaultAIImageSettings()
 	if ws != nil && ws.svc != nil {
-		cfg := ws.svc.GetAIImageSettings()
-		if cfg.DefaultSize != "" {
-			defaultSize = cfg.DefaultSize
-		}
-		defaultModel = cfg.Model
+		cfg = core.NormalizeAIImageSettings(ws.svc.GetAIImageSettings())
 	}
 	hud := &CanvasHUD{
 		Tool:                nsgocore.NewSignal(cx, canvasToolSelect),
@@ -421,8 +434,18 @@ func NewCanvasEngine(cx *nsgocore.Scope, ws *Workspace) *CanvasEngine {
 		AIRefFilter:            nsgocore.NewSignal(cx, "all"),
 		AICreationSettingsOpen: nsgocore.NewSignal(cx, false),
 		AIPrompt:               nsgocore.NewSignal(cx, ""),
-		AISize:                 nsgocore.NewSignal(cx, defaultSize),
-		AIModel:                nsgocore.NewSignal(cx, defaultModel),
+		AIMediaKind:            nsgocore.NewSignal(cx, "image"),
+		AISize:                 nsgocore.NewSignal(cx, cfg.DefaultSize),
+		AIAspectRatio:          nsgocore.NewSignal(cx, "auto"),
+		AIResolution:           nsgocore.NewSignal(cx, cfg.DefaultResolution),
+		AIQuality:              nsgocore.NewSignal(cx, cfg.Quality),
+		AIBackground:           nsgocore.NewSignal(cx, cfg.Background),
+		AIModel:                nsgocore.NewSignal(cx, cfg.Model),
+		AIVideoModel:           nsgocore.NewSignal(cx, cfg.VideoModel),
+		AIVideoAspect:          nsgocore.NewSignal(cx, cfg.VideoAspectRatio),
+		AIVideoRes:             nsgocore.NewSignal(cx, cfg.VideoResolution),
+		AIVideoDuration:        nsgocore.NewSignal(cx, cfg.VideoDuration),
+		AIVideoAudio:           nsgocore.NewSignal(cx, cfg.VideoAudioEnabled()),
 		AIRefs:                 nsgocore.NewSignalFunc[[]canvasAIRef](cx, nil, slices.Equal[[]canvasAIRef]),
 		ArrangeOpen:         nsgocore.NewSignal(cx, false),
 		SelLayoutOpen:       nsgocore.NewSignal(cx, false),
@@ -3600,6 +3623,20 @@ func (e *CanvasEngine) resolveActiveAIModel(cfg core.AIImageSettings, preferred 
 	return m
 }
 
+func (e *CanvasEngine) resolveActiveAIVideoModel(cfg core.AIImageSettings, preferred string) string {
+	m := strings.TrimSpace(preferred)
+	if m == "" {
+		m = strings.TrimSpace(e.hud.AIVideoModel.GetUntracked())
+	}
+	if m == "" {
+		m = cfg.VideoModel
+	}
+	if m == "" && len(cfg.VideoModels) > 0 {
+		m = cfg.VideoModels[0]
+	}
+	return m
+}
+
 func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 	e.finishInteraction()
 	if e.ws == nil || e.ws.svc == nil {
@@ -3609,16 +3646,23 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 	if active == nil {
 		return
 	}
-	cfg := e.ws.svc.GetAIImageSettings()
-	if !cfg.Configured() {
-		e.ws.Toast(ui.ToastInfo, tr.T("canvas.aiNotConfigured"))
-		_ = e.ws.svc.OpenSettingsWindow()
-		return
-	}
+	cfg := core.NormalizeAIImageSettings(e.ws.svc.GetAIImageSettings())
 
 	if retryNodeID != "" {
 		n, ok := e.NodeByID(retryNodeID)
 		if !ok {
+			return
+		}
+		isVideo := n.Operation == core.AIImageOpVideo || n.MediaType == "video"
+		if isVideo {
+			if !cfg.VideoConfigured() {
+				e.ws.Toast(ui.ToastInfo, tr.T("canvas.aiVideoNotConfigured"))
+				_ = e.ws.svc.OpenSettingsWindow()
+				return
+			}
+		} else if !cfg.Configured() {
+			e.ws.Toast(ui.ToastInfo, tr.T("canvas.aiNotConfigured"))
+			_ = e.ws.svc.OpenSettingsWindow()
 			return
 		}
 		refIDs := slices.Clone(n.RefNodeIDs)
@@ -3631,7 +3675,12 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 				refs = append(refs, core.AIImageReference{ItemID: itemID})
 			}
 		}
-		model := e.resolveActiveAIModel(cfg, n.Model)
+		var model string
+		if isVideo {
+			model = e.resolveActiveAIVideoModel(cfg, n.Model)
+		} else {
+			model = e.resolveActiveAIModel(cfg, n.Model)
+		}
 		updated := slices.Clone(e.nodes)
 		for i := range updated {
 			if updated[i].ID == retryNodeID {
@@ -3650,6 +3699,19 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 			Operation:  n.Operation,
 			References: refs,
 		}
+		if isVideo {
+			req.MediaKind = "video"
+			req.AspectRatio = e.hud.AIVideoAspect.GetUntracked()
+			req.Resolution = e.hud.AIVideoRes.GetUntracked()
+			req.Duration = e.hud.AIVideoDuration.GetUntracked()
+			audioOn := e.hud.AIVideoAudio.GetUntracked()
+			req.GenerateAudio = &audioOn
+		} else {
+			req.AspectRatio = e.hud.AIAspectRatio.GetUntracked()
+			req.Resolution = e.hud.AIResolution.GetUntracked()
+			req.Quality = e.hud.AIQuality.GetUntracked()
+			req.Background = e.hud.AIBackground.GetUntracked()
+		}
 		if len(refs) == 1 {
 			req.RefItemID = refs[0].ItemID
 			req.RefStrokes = refs[0].Strokes
@@ -3660,20 +3722,23 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 		return
 	}
 
+	isVideo := e.hud.AIMediaKind.GetUntracked() == "video"
+	if isVideo {
+		if !cfg.VideoConfigured() {
+			e.ws.Toast(ui.ToastInfo, tr.T("canvas.aiVideoNotConfigured"))
+			_ = e.ws.svc.OpenSettingsWindow()
+			return
+		}
+	} else if !cfg.Configured() {
+		e.ws.Toast(ui.ToastInfo, tr.T("canvas.aiNotConfigured"))
+		_ = e.ws.svc.OpenSettingsWindow()
+		return
+	}
+
 	prompt := strings.TrimSpace(e.hud.AIPrompt.GetUntracked())
 	if prompt == "" {
 		return
 	}
-	size := e.hud.AISize.GetUntracked()
-	if size == "" {
-		size = cfg.DefaultSize
-	}
-	model := e.resolveActiveAIModel(cfg, "")
-	w, h := canvasNodeDimsForSize(size)
-
-	zoom := clampZoom(e.camera.Zoom)
-	posX := e.camera.X + (e.viewportW*0.5)/zoom - w*0.5
-	posY := e.camera.Y + (e.viewportH*0.5)/zoom - h*0.5
 
 	activeRefs := e.EffectiveAIRefs()
 	if mentioned := e.ResolvePromptMentionNodes(prompt); len(mentioned) > 0 {
@@ -3689,6 +3754,45 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 			}
 		}
 	}
+
+	var model, aspectRatio, resolution, size string
+	var w, h float64
+	if isVideo {
+		model = e.resolveActiveAIVideoModel(cfg, "")
+		aspectRatio = e.hud.AIVideoAspect.GetUntracked()
+		if aspectRatio == "" {
+			aspectRatio = cfg.VideoAspectRatio
+		}
+		resolution = e.hud.AIVideoRes.GetUntracked()
+		if resolution == "" {
+			resolution = cfg.VideoResolution
+		}
+		ar, vw, vh := core.ResolveVideoDimensions(aspectRatio, resolution)
+		aspectRatio = ar
+		size = fmt.Sprintf("%dx%d", vw, vh)
+		w, h = canvasNodeDimsForAspect(aspectRatio, size)
+	} else {
+		model = e.resolveActiveAIModel(cfg, "")
+		aspectRatio = strings.TrimSpace(e.hud.AIAspectRatio.GetUntracked())
+		resolution = e.hud.AIResolution.GetUntracked()
+		if resolution == "" {
+			resolution = cfg.DefaultResolution
+		}
+		if aspectRatio == "" || aspectRatio == "auto" {
+			if rw, rh := e.firstRefDimensions(activeRefs); rw > 0 && rh > 0 {
+				aspectRatio = inferClosestAspectRatio(rw, rh)
+			} else {
+				aspectRatio = "1:1"
+			}
+		}
+		aspectRatio, size = core.ResolveImageAspectAndSize(aspectRatio, resolution, "", model)
+		w, h = canvasNodeDimsForAspect(aspectRatio, size)
+	}
+
+	zoom := clampZoom(e.camera.Zoom)
+	posX := e.camera.X + (e.viewportW*0.5)/zoom - w*0.5
+	posY := e.camera.Y + (e.viewportH*0.5)/zoom - h*0.5
+
 	refs := e.buildAIReferencesFromCanvasRefs(activeRefs)
 	var refNodeIDs []string
 	var refItemIDs []string
@@ -3729,9 +3833,18 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 		}
 	}
 	nodeID := fmt.Sprintf("ai_%d", time.Now().UnixNano())
+	op := core.AIImageOpGenerate
+	mediaType := ""
+	if isVideo {
+		op = core.AIImageOpVideo
+		mediaType = "video"
+	} else if len(refs) > 0 {
+		op = core.AIImageOpEdit
+	}
 	newNode := core.CanvasNode{
 		ID:         nodeID,
 		Kind:       core.CanvasNodeKindAI,
+		MediaType:  mediaType,
 		X:          math.Round(posX),
 		Y:          math.Round(posY),
 		W:          w,
@@ -3740,15 +3853,12 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 		Prompt:     prompt,
 		Size:       size,
 		Model:      model,
-		Operation:  core.AIImageOpGenerate,
+		Operation:  op,
 		RefNodeID:  firstRefID,
 		RefNodeIDs: refNodeIDs,
 		RefItemIDs: refItemIDs,
 		Status:     core.CanvasNodeStatusGenerating,
 		CreatedAt:  time.Now().UnixMilli(),
-	}
-	if len(refs) > 0 {
-		newNode.Operation = core.AIImageOpEdit
 	}
 	e.pushUndo(e.snapshotHistory())
 	e.setNodes(append(slices.Clone(e.nodes), newNode))
@@ -3757,11 +3867,22 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 	e.commitToWorkspace(true)
 
 	req := core.AIImageGenerateRequest{
-		Prompt:     prompt,
-		Size:       size,
-		Model:      model,
-		Operation:  newNode.Operation,
-		References: refs,
+		MediaKind:   mediaType,
+		Prompt:      prompt,
+		AspectRatio: aspectRatio,
+		Resolution:  resolution,
+		Size:        size,
+		Model:       model,
+		Operation:   op,
+		References:  refs,
+	}
+	if isVideo {
+		req.Duration = e.hud.AIVideoDuration.GetUntracked()
+		audioOn := e.hud.AIVideoAudio.GetUntracked()
+		req.GenerateAudio = &audioOn
+	} else {
+		req.Quality = e.hud.AIQuality.GetUntracked()
+		req.Background = e.hud.AIBackground.GetUntracked()
 	}
 	if len(refs) == 1 {
 		req.RefItemID = refs[0].ItemID
@@ -3772,13 +3893,101 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 	e.ws.RunCanvasAIGeneration(active.ID, nodeID, req)
 }
 
+func (e *CanvasEngine) firstRefDimensions(refs []canvasAIRef) (float64, float64) {
+	for _, r := range refs {
+		if r.NodeID != "" {
+			if nd, ok := e.NodeByID(r.NodeID); ok {
+				if nd.W > 0 && nd.H > 0 {
+					return nd.W, nd.H
+				}
+				if nd.ItemID != "" && e.ws != nil {
+					if it, found := e.ws.CanvasItemByID(nd.ItemID); found && it.Width > 0 && it.Height > 0 {
+						return float64(it.Width), float64(it.Height)
+					}
+				}
+			}
+		}
+		if r.ItemID != "" && e.ws != nil {
+			if it, found := e.ws.CanvasItemByID(r.ItemID); found && it.Width > 0 && it.Height > 0 {
+				return float64(it.Width), float64(it.Height)
+			}
+		}
+	}
+	return 0, 0
+}
+
+func inferClosestAspectRatio(w, h float64) string {
+	if w <= 0 || h <= 0 {
+		return "1:1"
+	}
+	ratio := w / h
+	type cand struct {
+		name string
+		val  float64
+	}
+	cands := []cand{
+		{"1:1", 1.0},
+		{"16:9", 16.0 / 9.0},
+		{"9:16", 9.0 / 16.0},
+		{"4:3", 4.0 / 3.0},
+		{"3:4", 3.0 / 4.0},
+		{"3:2", 3.0 / 2.0},
+		{"2:3", 2.0 / 3.0},
+		{"21:9", 21.0 / 9.0},
+	}
+	best := "1:1"
+	bestDiff := math.MaxFloat64
+	for _, c := range cands {
+		if d := math.Abs(ratio - c.val); d < bestDiff {
+			bestDiff = d
+			best = c.name
+		}
+	}
+	return best
+}
+
+func canvasNodeDimsForAspect(aspectRatio, legacySize string) (float64, float64) {
+	switch strings.TrimSpace(aspectRatio) {
+	case "16:9":
+		return 400.0, 225.0
+	case "9:16":
+		return 225.0, 400.0
+	case "4:3":
+		return 360.0, 270.0
+	case "3:4":
+		return 270.0, 360.0
+	case "3:2":
+		return 390.0, 260.0
+	case "2:3":
+		return 260.0, 390.0
+	case "21:9":
+		return 441.0, 189.0
+	case "5:4":
+		return 350.0, 280.0
+	case "4:5":
+		return 280.0, 350.0
+	case "1:1":
+		return 320.0, 320.0
+	}
+	return canvasNodeDimsForSize(legacySize)
+}
+
 func canvasNodeDimsForSize(size string) (float64, float64) {
-	switch size {
+	switch strings.TrimSpace(size) {
 	case "1024x1536":
-		return 280.0, 420.0
+		return 260.0, 390.0
 	case "1536x1024":
-		return 420.0, 280.0
+		return 390.0, 260.0
 	default:
+		parts := strings.Split(strings.ToLower(strings.TrimSpace(size)), "x")
+		if len(parts) == 2 {
+			w, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+			h, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+			if err1 == nil && err2 == nil && w > 0 && h > 0 {
+				scale := 360.0 / math.Max(w, h)
+				return math.Round(w * scale), math.Round(h * scale)
+			}
+		}
 		return 320.0, 320.0
 	}
 }
@@ -3806,13 +4015,19 @@ func (e *CanvasEngine) TriggerAIEditFromModal(tr *i18n.Bundle, nodeID, prompt, m
 	if !ok {
 		return false
 	}
-	if size == "" {
-		size = cfg.DefaultSize
-	}
 	useModel := e.resolveActiveAIModel(cfg, model)
-	w, h := srcNode.W, srcNode.H
-	if w <= 0 || h <= 0 {
-		w, h = canvasNodeDimsForSize(size)
+	reqRes := e.hud.AIResolution.GetUntracked()
+	if reqRes == "" {
+		reqRes = cfg.DefaultResolution
+	}
+	reqAspect := strings.TrimSpace(size)
+	if reqAspect == "" || reqAspect == "auto" {
+		reqAspect = inferClosestAspectRatio(srcNode.W, srcNode.H)
+	}
+	ar, resolvedSize := core.ResolveImageAspectAndSize(reqAspect, reqRes, reqAspect, useModel)
+	w, h := canvasNodeDimsForAspect(ar, resolvedSize)
+	if (strings.TrimSpace(size) == "" || strings.TrimSpace(size) == "auto") && srcNode.W > 0 && srcNode.H > 0 {
+		w, h = srcNode.W, srcNode.H
 	}
 	maxZ := 0
 	for _, n := range e.nodes {
@@ -3830,7 +4045,7 @@ func (e *CanvasEngine) TriggerAIEditFromModal(tr *i18n.Bundle, nodeID, prompt, m
 		H:          h,
 		ZOrder:     maxZ + 1,
 		Prompt:     prompt,
-		Size:       size,
+		Size:       resolvedSize,
 		Model:      useModel,
 		Operation:  core.AIImageOpEdit,
 		RefNodeID:  nodeID,
@@ -3846,11 +4061,15 @@ func (e *CanvasEngine) TriggerAIEditFromModal(tr *i18n.Bundle, nodeID, prompt, m
 	e.commitToWorkspace(true)
 
 	req := core.AIImageGenerateRequest{
-		Prompt:     prompt,
-		Size:       size,
-		Model:      useModel,
-		Operation:  core.AIImageOpEdit,
-		References: refs,
+		Prompt:      prompt,
+		AspectRatio: ar,
+		Resolution:  reqRes,
+		Size:        resolvedSize,
+		Quality:     e.hud.AIQuality.GetUntracked(),
+		Background:  e.hud.AIBackground.GetUntracked(),
+		Model:       useModel,
+		Operation:   core.AIImageOpEdit,
+		References:  refs,
 	}
 	if len(refs) == 1 {
 		req.RefItemID = refs[0].ItemID
@@ -3882,22 +4101,27 @@ func (e *CanvasEngine) TriggerSingleImageOperation(tr *i18n.Bundle, nodeID, op, 
 		return false
 	}
 	useModel := e.resolveActiveAIModel(cfg, "")
-	size := e.hud.AISize.GetUntracked()
-	if size == "" {
-		size = cfg.DefaultSize
+	reqAspect := inferClosestAspectRatio(srcNode.W, srcNode.H)
+	reqRes := e.hud.AIResolution.GetUntracked()
+	if reqRes == "" {
+		reqRes = cfg.DefaultResolution
+	}
+	w, h := srcNode.W, srcNode.H
+	if w <= 0 || h <= 0 {
+		w, h = 320, 320
 	}
 	if op == core.AIImageOpUpscale {
-		size = "2048x2048"
+		if reqRes == "1K" {
+			reqRes = "2K"
+		}
 	} else if op == core.AIImageOpOutpaint {
 		switch outpaintAspect {
-		case "16:9":
-			size = "1536x1024"
-		case "9:16":
-			size = "1024x1536"
-		case "1:1":
-			size = "1024x1024"
+		case "16:9", "9:16", "1:1", "4:3", "3:4":
+			reqAspect = outpaintAspect
+			w, h = canvasNodeDimsForAspect(outpaintAspect, "")
 		}
 	}
+	ar, size := core.ResolveImageAspectAndSize(reqAspect, reqRes, "", useModel)
 	label := tr.T("canvas.opEdit")
 	switch op {
 	case core.AIImageOpOutpaint:
@@ -3908,10 +4132,6 @@ func (e *CanvasEngine) TriggerSingleImageOperation(tr *i18n.Bundle, nodeID, op, 
 		label = tr.T("canvas.opCutout")
 	}
 
-	w, h := srcNode.W, srcNode.H
-	if w <= 0 || h <= 0 {
-		w, h = 320, 320
-	}
 	maxZ := 0
 	for _, n := range e.nodes {
 		if n.ZOrder > maxZ {
@@ -3943,6 +4163,8 @@ func (e *CanvasEngine) TriggerSingleImageOperation(tr *i18n.Bundle, nodeID, op, 
 	e.commitToWorkspace(true)
 
 	e.ws.RunCanvasAIGeneration(active.ID, newID, core.AIImageGenerateRequest{
+		AspectRatio:    ar,
+		Resolution:     reqRes,
 		Size:           size,
 		Model:          useModel,
 		Operation:      op,

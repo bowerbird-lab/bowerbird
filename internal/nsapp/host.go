@@ -58,9 +58,10 @@ type Host struct {
 	themeVer   *nsgocore.Signal[int]
 	vibrancy   *nsgocore.Signal[bool]
 	appearance *nsgocore.Signal[nsgocore.Appearance]
-	langVer     *nsgocore.Signal[int]
-	pluginVer   *nsgocore.Signal[int]
-	mcpActivity *nsgocore.Signal[mcpserver.ActivitySnapshot]
+	langVer       *nsgocore.Signal[int]
+	pluginVer     *nsgocore.Signal[int]
+	aiSettingsVer *nsgocore.Signal[int]
+	mcpActivity   *nsgocore.Signal[mcpserver.ActivitySnapshot]
 
 	engineGID     atomic.Uint64
 	quitting      atomic.Bool
@@ -410,11 +411,17 @@ func newHostBase(mgr *core.LibraryManager, svc *core.Service, userDataDir string
 		listeners:   make(map[uint64]func(name string, payload any)),
 	}
 	h.Subscribe(func(name string, payload any) {
-		if name != core.MCPActivityChangedEvent {
-			return
-		}
-		if snap, ok := payload.(mcpserver.ActivitySnapshot); ok && h.mcpActivity != nil {
-			h.mcpActivity.Set(snap)
+		switch name {
+		case core.MCPActivityChangedEvent:
+			if snap, ok := payload.(mcpserver.ActivitySnapshot); ok && h.mcpActivity != nil {
+				h.mcpActivity.Set(snap)
+			}
+		case core.AIImageSettingsChangedEvent:
+			h.Post(func() {
+				if h.aiSettingsVer != nil {
+					h.aiSettingsVer.Set(h.aiSettingsVer.GetUntracked() + 1)
+				}
+			})
 		}
 	})
 	return h
@@ -448,11 +455,19 @@ func (h *Host) BindScope(cx *nsgocore.Scope) {
 	h.appearance = nsgocore.NewSignal(cx, h.resolveInitialAppearance())
 	h.langVer = nsgocore.NewSignal(cx, 1)
 	h.pluginVer = nsgocore.NewSignal(cx, 1)
+	h.aiSettingsVer = nsgocore.NewSignal(cx, 1)
 	var initialMCP mcpserver.ActivitySnapshot
 	if h.svc != nil {
 		initialMCP = h.svc.GetMCPActivity()
 	}
 	h.mcpActivity = nsgocore.NewSignalFunc(cx, initialMCP, nil)
+}
+
+func (h *Host) AISettingsRev() int {
+	if h == nil || h.aiSettingsVer == nil {
+		return 0
+	}
+	return h.aiSettingsVer.Get()
 }
 
 func (h *Host) MCPActivity() mcpserver.ActivitySnapshot {

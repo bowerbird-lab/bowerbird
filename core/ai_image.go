@@ -37,34 +37,146 @@ const (
 	AIImageOpOutpaint = "outpaint"
 	AIImageOpUpscale  = "upscale"
 	AIImageOpCutout   = "cutout"
+	AIImageOpVideo    = "video"
+
+	AIAPIFormatAuto   = "auto"
+	AIAPIFormatOpenAI = "openai"
+	AIAPIFormatGemini = "gemini"
+
+	AIImageSettingsChangedEvent = "ai-image-settings-changed"
 )
 
 type AIImageSettings struct {
-	BaseURL     string   `json:"baseUrl"`
-	APIKey      string   `json:"apiKey"`
-	Model       string   `json:"model"`
-	Models      []string `json:"models,omitempty"`
-	DefaultSize string   `json:"defaultSize"`
-	UseProxy    bool     `json:"useProxy"`
+	BaseURL            string   `json:"baseUrl"`
+	APIKey             string   `json:"apiKey"`
+	APIFormat          string   `json:"apiFormat,omitempty"`
+	Model              string   `json:"model"`
+	Models             []string `json:"models,omitempty"`
+	DefaultSize        string   `json:"defaultSize"`
+	DefaultAspectRatio string   `json:"defaultAspectRatio,omitempty"`
+	DefaultResolution  string   `json:"defaultResolution,omitempty"`
+	Quality            string   `json:"quality,omitempty"`
+	Background         string   `json:"background,omitempty"`
+	OutputFormat       string   `json:"outputFormat,omitempty"`
+	InputFidelity      string   `json:"inputFidelity,omitempty"`
+	Moderation         string   `json:"moderation,omitempty"`
+	TimeoutSeconds     int      `json:"timeoutSeconds,omitempty"`
+	UseProxy           bool     `json:"useProxy"`
+
+	VideoBaseURL       string   `json:"videoBaseUrl,omitempty"`
+	VideoAPIKey        string   `json:"videoApiKey,omitempty"`
+	VideoAPIFormat     string   `json:"videoApiFormat,omitempty"`
+	VideoModel         string   `json:"videoModel,omitempty"`
+	VideoModels        []string `json:"videoModels,omitempty"`
+	VideoAspectRatio   string   `json:"videoAspectRatio,omitempty"`
+	VideoResolution    string   `json:"videoResolution,omitempty"`
+	VideoDuration      int      `json:"videoDuration,omitempty"`
+	VideoGenerateAudio *bool    `json:"videoGenerateAudio,omitempty"`
 }
+
+func boolPtr(v bool) *bool { return &v }
 
 func DefaultAIImageSettings() AIImageSettings {
 	return AIImageSettings{
-		DefaultSize: "1024x1024",
+		APIFormat:          AIAPIFormatAuto,
+		DefaultSize:        "1024x1024",
+		DefaultAspectRatio: "1:1",
+		DefaultResolution:  "1K",
+		Quality:            "auto",
+		Background:         "auto",
+		OutputFormat:       "png",
+		InputFidelity:      "auto",
+		Moderation:         "auto",
+		TimeoutSeconds:     180,
+		VideoAPIFormat:     AIAPIFormatAuto,
+		VideoAspectRatio:   "16:9",
+		VideoResolution:    "720p",
+		VideoDuration:      8,
+		VideoGenerateAudio: boolPtr(true),
 	}
 }
 
-func NormalizeAIImageSettings(s AIImageSettings) AIImageSettings {
-	s.BaseURL = strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
-	s.APIKey = strings.TrimSpace(s.APIKey)
-	s.Model = strings.TrimSpace(s.Model)
-	s.DefaultSize = strings.TrimSpace(s.DefaultSize)
-	if s.DefaultSize == "" {
-		s.DefaultSize = "1024x1024"
+func normalizeAIAPIFormat(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case AIAPIFormatOpenAI:
+		return AIAPIFormatOpenAI
+	case AIAPIFormatGemini:
+		return AIAPIFormatGemini
+	default:
+		return AIAPIFormatAuto
 	}
-	seen := make(map[string]bool, len(s.Models)+1)
-	models := make([]string, 0, len(s.Models)+1)
-	for _, m := range s.Models {
+}
+
+func normalizeAspectRatio(v string) string {
+	switch strings.TrimSpace(v) {
+	case "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "4:5", "5:4":
+		return strings.TrimSpace(v)
+	default:
+		return ""
+	}
+}
+
+func normalizeImageResolution(v string) string {
+	switch strings.ToUpper(strings.TrimSpace(v)) {
+	case "1K", "2K", "4K":
+		return strings.ToUpper(strings.TrimSpace(v))
+	default:
+		return "1K"
+	}
+}
+
+func inferAspectAndResFromSize(size string) (string, string) {
+	s := strings.TrimSpace(size)
+	if ar := normalizeAspectRatio(s); ar != "" {
+		return ar, "1K"
+	}
+	parts := strings.Split(strings.ToLower(s), "x")
+	if len(parts) != 2 {
+		return "1:1", "1K"
+	}
+	w, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+	h, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err1 != nil || err2 != nil || w <= 0 || h <= 0 {
+		return "1:1", "1K"
+	}
+	res := "1K"
+	maxDim := max(w, h)
+	if maxDim >= 3000 {
+		res = "4K"
+	} else if maxDim >= 1800 {
+		res = "2K"
+	}
+	ratio := float64(w) / float64(h)
+	type cand struct {
+		name string
+		val  float64
+	}
+	cands := []cand{
+		{"1:1", 1.0},
+		{"16:9", 16.0 / 9.0},
+		{"9:16", 9.0 / 16.0},
+		{"4:3", 4.0 / 3.0},
+		{"3:4", 3.0 / 4.0},
+		{"3:2", 3.0 / 2.0},
+		{"2:3", 2.0 / 3.0},
+		{"21:9", 21.0 / 9.0},
+	}
+	best := "1:1"
+	bestDiff := math.MaxFloat64
+	for _, c := range cands {
+		if d := math.Abs(ratio - c.val); d < bestDiff {
+			bestDiff = d
+			best = c.name
+		}
+	}
+	return best, res
+}
+
+func normalizeModelList(primary string, list []string) (string, []string) {
+	primary = strings.TrimSpace(primary)
+	seen := make(map[string]bool, len(list)+1)
+	models := make([]string, 0, len(list)+1)
+	for _, m := range list {
 		m = strings.TrimSpace(m)
 		if m == "" || seen[m] {
 			continue
@@ -72,13 +184,98 @@ func NormalizeAIImageSettings(s AIImageSettings) AIImageSettings {
 		seen[m] = true
 		models = append(models, m)
 	}
-	if s.Model != "" && !seen[s.Model] {
-		models = append([]string{s.Model}, models...)
+	if primary != "" && !seen[primary] {
+		models = append([]string{primary}, models...)
 	}
-	if s.Model == "" && len(models) > 0 {
-		s.Model = models[0]
+	if primary == "" && len(models) > 0 {
+		primary = models[0]
 	}
-	s.Models = models
+	return primary, models
+}
+
+func NormalizeAIImageSettings(s AIImageSettings) AIImageSettings {
+	s.BaseURL = strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
+	s.APIKey = strings.TrimSpace(s.APIKey)
+	s.APIFormat = normalizeAIAPIFormat(s.APIFormat)
+	s.Model, s.Models = normalizeModelList(s.Model, s.Models)
+
+	s.DefaultSize = strings.TrimSpace(s.DefaultSize)
+	if s.DefaultSize == "" {
+		s.DefaultSize = "1024x1024"
+	}
+	if ar := normalizeAspectRatio(s.DefaultAspectRatio); ar != "" {
+		s.DefaultAspectRatio = ar
+	} else {
+		infAR, infRes := inferAspectAndResFromSize(s.DefaultSize)
+		s.DefaultAspectRatio = infAR
+		if strings.TrimSpace(s.DefaultResolution) == "" {
+			s.DefaultResolution = infRes
+		}
+	}
+	s.DefaultResolution = normalizeImageResolution(s.DefaultResolution)
+
+	switch strings.ToLower(strings.TrimSpace(s.Quality)) {
+	case "low", "medium", "high":
+		s.Quality = strings.ToLower(strings.TrimSpace(s.Quality))
+	default:
+		s.Quality = "auto"
+	}
+	switch strings.ToLower(strings.TrimSpace(s.Background)) {
+	case "transparent", "opaque":
+		s.Background = strings.ToLower(strings.TrimSpace(s.Background))
+	default:
+		s.Background = "auto"
+	}
+	switch strings.ToLower(strings.TrimSpace(s.OutputFormat)) {
+	case "jpeg", "webp":
+		s.OutputFormat = strings.ToLower(strings.TrimSpace(s.OutputFormat))
+	default:
+		s.OutputFormat = "png"
+	}
+	switch strings.ToLower(strings.TrimSpace(s.InputFidelity)) {
+	case "low", "high":
+		s.InputFidelity = strings.ToLower(strings.TrimSpace(s.InputFidelity))
+	default:
+		s.InputFidelity = "auto"
+	}
+	switch strings.ToLower(strings.TrimSpace(s.Moderation)) {
+	case "low":
+		s.Moderation = "low"
+	default:
+		s.Moderation = "auto"
+	}
+	if s.TimeoutSeconds <= 0 {
+		s.TimeoutSeconds = 180
+	} else if s.TimeoutSeconds < 30 {
+		s.TimeoutSeconds = 30
+	} else if s.TimeoutSeconds > 900 {
+		s.TimeoutSeconds = 900
+	}
+
+	s.VideoBaseURL = strings.TrimRight(strings.TrimSpace(s.VideoBaseURL), "/")
+	s.VideoAPIKey = strings.TrimSpace(s.VideoAPIKey)
+	s.VideoAPIFormat = normalizeAIAPIFormat(s.VideoAPIFormat)
+	s.VideoModel, s.VideoModels = normalizeModelList(s.VideoModel, s.VideoModels)
+	switch strings.TrimSpace(s.VideoAspectRatio) {
+	case "16:9", "9:16", "1:1":
+		s.VideoAspectRatio = strings.TrimSpace(s.VideoAspectRatio)
+	default:
+		s.VideoAspectRatio = "16:9"
+	}
+	switch strings.ToLower(strings.TrimSpace(s.VideoResolution)) {
+	case "1080p":
+		s.VideoResolution = "1080p"
+	default:
+		s.VideoResolution = "720p"
+	}
+	switch s.VideoDuration {
+	case 4, 5, 6, 8, 10, 12, 16, 20:
+	default:
+		s.VideoDuration = 8
+	}
+	if s.VideoGenerateAudio == nil {
+		s.VideoGenerateAudio = boolPtr(true)
+	}
 	return s
 }
 
@@ -87,8 +284,145 @@ func (s AIImageSettings) AvailableModels() []string {
 	return norm.Models
 }
 
+func (s AIImageSettings) AvailableVideoModels() []string {
+	norm := NormalizeAIImageSettings(s)
+	return norm.VideoModels
+}
+
+func (s AIImageSettings) EffectiveVideoBaseURL() string {
+	if u := strings.TrimRight(strings.TrimSpace(s.VideoBaseURL), "/"); u != "" {
+		return u
+	}
+	return strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
+}
+
+func (s AIImageSettings) EffectiveVideoAPIKey() string {
+	if k := strings.TrimSpace(s.VideoAPIKey); k != "" {
+		return k
+	}
+	return strings.TrimSpace(s.APIKey)
+}
+
+func (s AIImageSettings) EffectiveVideoAPIFormat() string {
+	if f := normalizeAIAPIFormat(s.VideoAPIFormat); f != AIAPIFormatAuto {
+		return f
+	}
+	return normalizeAIAPIFormat(s.APIFormat)
+}
+
+func (s AIImageSettings) VideoAudioEnabled() bool {
+	if s.VideoGenerateAudio == nil {
+		return true
+	}
+	return *s.VideoGenerateAudio
+}
+
 func (s AIImageSettings) Configured() bool {
 	return s.BaseURL != "" && s.APIKey != "" && (s.Model != "" || len(s.Models) > 0)
+}
+
+func (s AIImageSettings) VideoConfigured() bool {
+	return s.EffectiveVideoBaseURL() != "" && s.EffectiveVideoAPIKey() != "" && (strings.TrimSpace(s.VideoModel) != "" || len(s.VideoModels) > 0)
+}
+
+func ResolveImageAspectAndSize(aspectRatio, resolution, legacySize, model string) (string, string) {
+	ar := normalizeAspectRatio(aspectRatio)
+	res := strings.ToUpper(strings.TrimSpace(resolution))
+	if ar == "" {
+		infAR, infRes := inferAspectAndResFromSize(legacySize)
+		ar = infAR
+		if res == "" {
+			res = infRes
+		}
+	}
+	res = normalizeImageResolution(res)
+
+	lm := strings.ToLower(strings.TrimSpace(model))
+	isLandscape := ar == "16:9" || ar == "3:2" || ar == "4:3" || ar == "21:9" || ar == "5:4"
+	isPortrait := ar == "9:16" || ar == "2:3" || ar == "3:4" || ar == "4:5"
+
+	if strings.HasPrefix(lm, "gpt-image-") {
+		if isLandscape {
+			return ar, "1536x1024"
+		}
+		if isPortrait {
+			return ar, "1024x1536"
+		}
+		return ar, "1024x1024"
+	}
+	if strings.Contains(lm, "dall-e-3") {
+		if isLandscape {
+			return ar, "1792x1024"
+		}
+		if isPortrait {
+			return ar, "1024x1792"
+		}
+		return ar, "1024x1024"
+	}
+
+	type dimPair struct{ w, h int }
+	table1K := map[string]dimPair{
+		"1:1":  {1024, 1024},
+		"16:9": {1344, 768},
+		"9:16": {768, 1344},
+		"4:3":  {1152, 896},
+		"3:4":  {896, 1152},
+		"3:2":  {1536, 1024},
+		"2:3":  {1024, 1536},
+		"21:9": {1536, 640},
+		"5:4":  {1280, 1024},
+		"4:5":  {1024, 1280},
+	}
+	table2K := map[string]dimPair{
+		"1:1":  {2048, 2048},
+		"16:9": {2048, 1152},
+		"9:16": {1152, 2048},
+		"4:3":  {2048, 1536},
+		"3:4":  {1536, 2048},
+		"3:2":  {2160, 1440},
+		"2:3":  {1440, 2160},
+		"21:9": {2560, 1080},
+		"5:4":  {2048, 1638},
+		"4:5":  {1638, 2048},
+	}
+	table4K := map[string]dimPair{
+		"1:1":  {4096, 4096},
+		"16:9": {3840, 2160},
+		"9:16": {2160, 3840},
+		"4:3":  {3200, 2400},
+		"3:4":  {2400, 3200},
+		"3:2":  {3456, 2304},
+		"2:3":  {2304, 3456},
+		"21:9": {3840, 1646},
+		"5:4":  {3200, 2560},
+		"4:5":  {2560, 3200},
+	}
+	var dp dimPair
+	var ok bool
+	switch res {
+	case "4K":
+		dp, ok = table4K[ar]
+	case "2K":
+		dp, ok = table2K[ar]
+	default:
+		dp, ok = table1K[ar]
+	}
+	if !ok {
+		dp = dimPair{1024, 1024}
+	}
+	return ar, fmt.Sprintf("%dx%d", dp.w, dp.h)
+}
+
+func resolveAIAPIFormat(configuredFormat, baseURL, model string) string {
+	f := normalizeAIAPIFormat(configuredFormat)
+	if f != AIAPIFormatAuto {
+		return f
+	}
+	lu := strings.ToLower(strings.TrimSpace(baseURL))
+	if strings.Contains(lu, "generativelanguage.googleapis.com") || strings.Contains(lu, "aiplatform.googleapis.com") {
+		return AIAPIFormatGemini
+	}
+	return AIAPIFormatOpenAI
 }
 
 type AIImageReference struct {
@@ -102,8 +436,17 @@ type AIImageReference struct {
 }
 
 type AIImageGenerateRequest struct {
+	MediaKind      string             `json:"mediaKind,omitempty"`
 	Prompt         string             `json:"prompt"`
 	Size           string             `json:"size,omitempty"`
+	AspectRatio    string             `json:"aspectRatio,omitempty"`
+	Resolution     string             `json:"resolution,omitempty"`
+	Quality        string             `json:"quality,omitempty"`
+	Background     string             `json:"background,omitempty"`
+	OutputFormat   string             `json:"outputFormat,omitempty"`
+	InputFidelity  string             `json:"inputFidelity,omitempty"`
+	Duration       int                `json:"duration,omitempty"`
+	GenerateAudio  *bool              `json:"generateAudio,omitempty"`
 	Model          string             `json:"model,omitempty"`
 	Operation      string             `json:"operation,omitempty"`
 	OutpaintScale  float64            `json:"outpaintScale,omitempty"`
@@ -116,10 +459,11 @@ type AIImageGenerateRequest struct {
 }
 
 type AIImageGenerateResult struct {
-	Item   *Item  `json:"item"`
-	Model  string `json:"model"`
-	Size   string `json:"size"`
-	Prompt string `json:"prompt"`
+	Item      *Item  `json:"item"`
+	Model     string `json:"model"`
+	Size      string `json:"size"`
+	Prompt    string `json:"prompt"`
+	MediaKind string `json:"mediaKind,omitempty"`
 }
 
 func parseHexColorRGBA(hexStr string) color.NRGBA {
@@ -508,15 +852,22 @@ func CompositeOutpaintImage(imagePath string, scale float64, aspect string) ([]b
 }
 
 func (m *LibraryManager) newAIImageHTTPClient(useProxy bool) *http.Client {
+	return m.newAIHTTPClientWithTimeout(useProxy, 180*time.Second)
+}
+
+func (m *LibraryManager) newAIHTTPClientWithTimeout(useProxy bool, timeout time.Duration) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if useProxy && m.userData != nil {
 		tr = CreateProxyTransport(m.userData.GetNetworkSettings())
 	} else {
 		tr.Proxy = nil
 	}
+	if timeout <= 0 {
+		timeout = 180 * time.Second
+	}
 	return &http.Client{
 		Transport: tr,
-		Timeout:   180 * time.Second,
+		Timeout:   timeout,
 	}
 }
 
@@ -530,14 +881,19 @@ func (m *LibraryManager) FetchAIImageModels(ctx context.Context, baseURL, apiKey
 		return nil, errors.New("base URL is required")
 	}
 	client := m.newAIImageHTTPClient(useProxy)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/models", nil)
+	isGemini := strings.Contains(strings.ToLower(baseURL), "generativelanguage.googleapis.com")
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/models", nil)
 	if err != nil {
 		return nil, err
 	}
 	if apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+apiKey)
+		if isGemini {
+			httpReq.Header.Set("x-goog-api-key", apiKey)
+		} else {
+			httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+		}
 	}
-	resp, err := client.Do(req)
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, err
 	}
@@ -562,6 +918,7 @@ func (m *LibraryManager) FetchAIImageModels(ctx context.Context, baseURL, apiKey
 	out := make([]string, 0, len(parsed.Data)+len(parsed.Models))
 	addModel := func(id string) {
 		id = strings.TrimSpace(id)
+		id = strings.TrimPrefix(id, "models/")
 		if id == "" || seen[id] {
 			return
 		}
@@ -656,6 +1013,9 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if strings.EqualFold(strings.TrimSpace(req.MediaKind), "video") || strings.TrimSpace(req.Operation) == AIImageOpVideo {
+		return m.GenerateAIVideo(ctx, req)
+	}
 	op := strings.TrimSpace(req.Operation)
 	prompt := strings.TrimSpace(req.Prompt)
 	if prompt == "" {
@@ -667,7 +1027,7 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 	if m.userData == nil {
 		return nil, errors.New("user data store unavailable")
 	}
-	cfg := m.userData.GetAIImageSettings()
+	cfg := NormalizeAIImageSettings(m.userData.GetAIImageSettings())
 	if !cfg.Configured() {
 		return nil, errors.New("AI image API is not configured (set Base URL, API Key, and Model)")
 	}
@@ -678,12 +1038,55 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 	if model == "" && len(cfg.Models) > 0 {
 		model = cfg.Models[0]
 	}
-	size := strings.TrimSpace(req.Size)
-	if size == "" {
-		size = cfg.DefaultSize
+
+	reqAspect := strings.TrimSpace(req.AspectRatio)
+	if reqAspect == "" && op == AIImageOpOutpaint {
+		reqAspect = normalizeAspectRatio(req.OutpaintAspect)
+	}
+	if reqAspect == "" && strings.TrimSpace(req.Size) == "" {
+		reqAspect = cfg.DefaultAspectRatio
+	}
+	reqRes := strings.TrimSpace(req.Resolution)
+	if reqRes == "" {
+		reqRes = cfg.DefaultResolution
+	}
+	if op == AIImageOpUpscale && reqRes == "1K" {
+		reqRes = "2K"
+	}
+	aspectRatio, size := ResolveImageAspectAndSize(reqAspect, reqRes, req.Size, model)
+
+	quality := strings.TrimSpace(req.Quality)
+	if quality == "" {
+		quality = cfg.Quality
+	}
+	background := strings.TrimSpace(req.Background)
+	if background == "" {
+		background = cfg.Background
+	}
+	if op == AIImageOpCutout && background == "auto" {
+		background = "transparent"
+	}
+	outputFormat := strings.TrimSpace(req.OutputFormat)
+	if outputFormat == "" {
+		outputFormat = cfg.OutputFormat
+	}
+	inputFidelity := strings.TrimSpace(req.InputFidelity)
+	if inputFidelity == "" {
+		inputFidelity = cfg.InputFidelity
 	}
 
-	client := m.newAIImageHTTPClient(cfg.UseProxy)
+	opts := aiImageCallOptions{
+		AspectRatio:   aspectRatio,
+		Resolution:    normalizeImageResolution(reqRes),
+		Size:          size,
+		Quality:       quality,
+		Background:    background,
+		OutputFormat:  outputFormat,
+		InputFidelity: inputFidelity,
+		Moderation:    cfg.Moderation,
+	}
+
+	client := m.newAIHTTPClientWithTimeout(cfg.UseProxy, time.Duration(cfg.TimeoutSeconds)*time.Second)
 
 	refs := make([]AIImageReference, 0, len(req.References)+1)
 	if len(req.References) > 0 {
@@ -803,68 +1206,80 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 		apiPrompt = prompt + "\n\nReference guide: " + strings.Join(guideParts, "; ") + suffix
 	}
 
-	var rawBody []byte
-	var err error
-	if len(refImages) > 0 {
-		rawBody, err = postAIImageEditMulti(ctx, client, cfg, model, apiPrompt, size, refImages)
-	} else {
-		rawBody, err = postAIImageGeneration(ctx, client, cfg, model, apiPrompt, size, true)
-		if err != nil && strings.Contains(strings.ToLower(err.Error()), "response_format") {
-			rawBody, err = postAIImageGeneration(ctx, client, cfg, model, apiPrompt, size, false)
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	var parsed struct {
-		Data []struct {
-			B64JSON string `json:"b64_json"`
-			URL     string `json:"url"`
-		} `json:"data"`
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(rawBody, &parsed); err != nil {
-		return nil, fmt.Errorf("decode AI image response: %w", err)
-	}
-	if parsed.Error != nil && parsed.Error.Message != "" {
-		return nil, errors.New(parsed.Error.Message)
-	}
-	if len(parsed.Data) == 0 {
-		return nil, errors.New("AI image API returned empty data")
-	}
-
 	var imgBytes []byte
 	var contentType string
-	first := parsed.Data[0]
-	if first.B64JSON != "" {
-		decoded, decErr := base64.StdEncoding.DecodeString(first.B64JSON)
-		if decErr != nil {
-			return nil, fmt.Errorf("decode image base64: %w", decErr)
-		}
-		imgBytes = decoded
-	} else if first.URL != "" {
-		dlReq, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, first.URL, nil)
-		if reqErr != nil {
-			return nil, reqErr
-		}
-		dlResp, dlErr := client.Do(dlReq)
-		if dlErr != nil {
-			return nil, fmt.Errorf("download generated image: %w", dlErr)
-		}
-		defer dlResp.Body.Close()
-		if dlResp.StatusCode < 200 || dlResp.StatusCode >= 300 {
-			return nil, fmt.Errorf("download generated image failed: HTTP %d", dlResp.StatusCode)
-		}
-		contentType = dlResp.Header.Get("Content-Type")
-		imgBytes, err = io.ReadAll(io.LimitReader(dlResp.Body, 64<<20))
+	var err error
+
+	apiFormat := resolveAIAPIFormat(cfg.APIFormat, cfg.BaseURL, model)
+	if apiFormat == AIAPIFormatGemini {
+		imgBytes, contentType, err = postGeminiImageGenerate(ctx, client, cfg, model, apiPrompt, opts, refImages)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		return nil, errors.New("AI image response missing image payload")
+		var rawBody []byte
+		if len(refImages) > 0 {
+			rawBody, err = postAIImageEditMulti(ctx, client, cfg, model, apiPrompt, opts, refImages, true)
+			if err != nil && isOptionalParamRejection(err) {
+				rawBody, err = postAIImageEditMulti(ctx, client, cfg, model, apiPrompt, opts, refImages, false)
+			}
+		} else {
+			rawBody, err = postAIImageGeneration(ctx, client, cfg, model, apiPrompt, opts, true, true)
+			if err != nil && (strings.Contains(strings.ToLower(err.Error()), "response_format") || isOptionalParamRejection(err)) {
+				rawBody, err = postAIImageGeneration(ctx, client, cfg, model, apiPrompt, opts, false, false)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+
+		var parsed struct {
+			Data []struct {
+				B64JSON string `json:"b64_json"`
+				URL     string `json:"url"`
+			} `json:"data"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(rawBody, &parsed); err != nil {
+			return nil, fmt.Errorf("decode AI image response: %w", err)
+		}
+		if parsed.Error != nil && parsed.Error.Message != "" {
+			return nil, errors.New(parsed.Error.Message)
+		}
+		if len(parsed.Data) == 0 {
+			return nil, errors.New("AI image API returned empty data")
+		}
+
+		first := parsed.Data[0]
+		if first.B64JSON != "" {
+			decoded, decErr := base64.StdEncoding.DecodeString(first.B64JSON)
+			if decErr != nil {
+				return nil, fmt.Errorf("decode image base64: %w", decErr)
+			}
+			imgBytes = decoded
+		} else if first.URL != "" {
+			dlReq, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, first.URL, nil)
+			if reqErr != nil {
+				return nil, reqErr
+			}
+			dlResp, dlErr := client.Do(dlReq)
+			if dlErr != nil {
+				return nil, fmt.Errorf("download generated image: %w", dlErr)
+			}
+			defer dlResp.Body.Close()
+			if dlResp.StatusCode < 200 || dlResp.StatusCode >= 300 {
+				return nil, fmt.Errorf("download generated image failed: HTTP %d", dlResp.StatusCode)
+			}
+			contentType = dlResp.Header.Get("Content-Type")
+			imgBytes, err = io.ReadAll(io.LimitReader(dlResp.Body, 64<<20))
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			return nil, errors.New("AI image response missing image payload")
+		}
 	}
 
 	ext := detectGeneratedImageExt(imgBytes, contentType)
@@ -873,29 +1288,80 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 	item, err := m.ImportFromBase64WithOptions(filename, b64, ImportItemOptions{
 		Name:   aiImageShortName(prompt),
 		Prompt: prompt,
-		Note:   fmt.Sprintf("Model: %s · Size: %s", model, size),
+		Note:   fmt.Sprintf("Model: %s · Ratio: %s · Size: %s", model, aspectRatio, size),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("save generated image to library: %w", err)
 	}
 	return &AIImageGenerateResult{
-		Item:   item,
-		Model:  model,
-		Size:   size,
-		Prompt: prompt,
+		Item:      item,
+		Model:     model,
+		Size:      size,
+		Prompt:    prompt,
+		MediaKind: "image",
 	}, nil
 }
 
-func postAIImageGeneration(ctx context.Context, client *http.Client, cfg AIImageSettings, model, prompt, size string, includeResponseFormat bool) ([]byte, error) {
+type aiImageCallOptions struct {
+	AspectRatio   string
+	Resolution    string
+	Size          string
+	Quality       string
+	Background    string
+	OutputFormat  string
+	InputFidelity string
+	Moderation    string
+}
+
+func isOptionalParamRejection(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unknown parameter") ||
+		strings.Contains(msg, "unrecognized") ||
+		strings.Contains(msg, "extra_forbidden") ||
+		strings.Contains(msg, "not permitted") ||
+		strings.Contains(msg, "unsupported parameter") ||
+		strings.Contains(msg, "aspect_ratio") ||
+		strings.Contains(msg, "output_format") ||
+		strings.Contains(msg, "input_fidelity") ||
+		strings.Contains(msg, "background") ||
+		strings.Contains(msg, "moderation")
+}
+
+func isStrictOpenAIImageModel(model string) bool {
+	lm := strings.ToLower(strings.TrimSpace(model))
+	return strings.HasPrefix(lm, "gpt-image-") || strings.Contains(lm, "dall-e-")
+}
+
+func postAIImageGeneration(ctx context.Context, client *http.Client, cfg AIImageSettings, model, prompt string, opts aiImageCallOptions, includeResponseFormat, includeExtended bool) ([]byte, error) {
 	payload := map[string]any{
 		"model":  model,
 		"prompt": prompt,
 		"n":      1,
 	}
-	if size != "" {
-		payload["size"] = size
+	if opts.Size != "" {
+		payload["size"] = opts.Size
 	}
-	if includeResponseFormat {
+	if includeExtended {
+		if opts.AspectRatio != "" && !isStrictOpenAIImageModel(model) {
+			payload["aspect_ratio"] = opts.AspectRatio
+		}
+		if opts.Quality != "" && opts.Quality != "auto" {
+			payload["quality"] = opts.Quality
+		}
+		if opts.Background != "" && opts.Background != "auto" {
+			payload["background"] = opts.Background
+		}
+		if opts.OutputFormat != "" && opts.OutputFormat != "png" {
+			payload["output_format"] = opts.OutputFormat
+		}
+		if opts.Moderation != "" && opts.Moderation != "auto" {
+			payload["moderation"] = opts.Moderation
+		}
+	}
+	if includeResponseFormat && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "gpt-image-") {
 		payload["response_format"] = "b64_json"
 	}
 	body, err := json.Marshal(payload)
@@ -925,14 +1391,31 @@ func postAIImageGeneration(ctx context.Context, client *http.Client, cfg AIImage
 	return respBody, nil
 }
 
-func postAIImageEditMulti(ctx context.Context, client *http.Client, cfg AIImageSettings, model, prompt, size string, images [][]byte) ([]byte, error) {
+func postAIImageEditMulti(ctx context.Context, client *http.Client, cfg AIImageSettings, model, prompt string, opts aiImageCallOptions, images [][]byte, includeExtended bool) ([]byte, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	_ = mw.WriteField("model", model)
 	_ = mw.WriteField("prompt", prompt)
 	_ = mw.WriteField("n", "1")
-	if size != "" {
-		_ = mw.WriteField("size", size)
+	if opts.Size != "" {
+		_ = mw.WriteField("size", opts.Size)
+	}
+	if includeExtended {
+		if opts.AspectRatio != "" && !isStrictOpenAIImageModel(model) {
+			_ = mw.WriteField("aspect_ratio", opts.AspectRatio)
+		}
+		if opts.Quality != "" && opts.Quality != "auto" {
+			_ = mw.WriteField("quality", opts.Quality)
+		}
+		if opts.Background != "" && opts.Background != "auto" {
+			_ = mw.WriteField("background", opts.Background)
+		}
+		if opts.OutputFormat != "" && opts.OutputFormat != "png" {
+			_ = mw.WriteField("output_format", opts.OutputFormat)
+		}
+		if opts.InputFidelity != "" && opts.InputFidelity != "auto" {
+			_ = mw.WriteField("input_fidelity", opts.InputFidelity)
+		}
 	}
 	fieldName := "image"
 	if len(images) > 1 {
@@ -976,6 +1459,108 @@ func postAIImageEditMulti(ctx context.Context, client *http.Client, cfg AIImageS
 		return nil, fmt.Errorf("AI image edit API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(extractAPIErrorMessage(respBody)))
 	}
 	return respBody, nil
+}
+
+func postGeminiImageGenerate(ctx context.Context, client *http.Client, cfg AIImageSettings, model, prompt string, opts aiImageCallOptions, refImages [][]byte) ([]byte, string, error) {
+	parts := make([]map[string]any, 0, len(refImages)+1)
+	parts = append(parts, map[string]any{"text": prompt})
+	for _, img := range refImages {
+		parts = append(parts, map[string]any{
+			"inlineData": map[string]any{
+				"mimeType": "image/png",
+				"data":     base64.StdEncoding.EncodeToString(img),
+			},
+		})
+	}
+	imageConfig := map[string]any{}
+	if opts.AspectRatio != "" {
+		imageConfig["aspectRatio"] = opts.AspectRatio
+	}
+	if opts.Resolution != "" {
+		imageConfig["imageSize"] = opts.Resolution
+	}
+	genConfig := map[string]any{
+		"responseModalities": []string{"TEXT", "IMAGE"},
+	}
+	if len(imageConfig) > 0 {
+		genConfig["imageConfig"] = imageConfig
+	}
+	payload := map[string]any{
+		"contents": []map[string]any{
+			{"parts": parts},
+		},
+		"generationConfig": genConfig,
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, "", err
+	}
+	cleanModel := strings.TrimPrefix(strings.TrimSpace(model), "models/")
+	endpoint := fmt.Sprintf("%s/models/%s:generateContent", cfg.BaseURL, cleanModel)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, "", err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("x-goog-api-key", cfg.APIKey)
+
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("Gemini image API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(extractAPIErrorMessage(respBody)))
+	}
+
+	var parsed struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					InlineData *struct {
+						MimeType string `json:"mimeType"`
+						Data     string `json:"data"`
+					} `json:"inlineData"`
+					InlineDataSnake *struct {
+						MimeType string `json:"mime_type"`
+						Data     string `json:"data"`
+					} `json:"inline_data"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(respBody, &parsed); err != nil {
+		return nil, "", fmt.Errorf("decode Gemini image response: %w", err)
+	}
+	if parsed.Error != nil && parsed.Error.Message != "" {
+		return nil, "", errors.New(parsed.Error.Message)
+	}
+	for _, cand := range parsed.Candidates {
+		for _, p := range cand.Content.Parts {
+			if p.InlineData != nil && p.InlineData.Data != "" {
+				raw, decErr := base64.StdEncoding.DecodeString(p.InlineData.Data)
+				if decErr != nil {
+					return nil, "", fmt.Errorf("decode Gemini image base64: %w", decErr)
+				}
+				return raw, p.InlineData.MimeType, nil
+			}
+			if p.InlineDataSnake != nil && p.InlineDataSnake.Data != "" {
+				raw, decErr := base64.StdEncoding.DecodeString(p.InlineDataSnake.Data)
+				if decErr != nil {
+					return nil, "", fmt.Errorf("decode Gemini image base64: %w", decErr)
+				}
+				return raw, p.InlineDataSnake.MimeType, nil
+			}
+		}
+	}
+	return nil, "", errors.New("Gemini image response missing image payload")
 }
 
 func extractAPIErrorMessage(body []byte) string {

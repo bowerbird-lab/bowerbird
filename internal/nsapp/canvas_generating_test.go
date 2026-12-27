@@ -233,3 +233,76 @@ func TestGeneratingNodeTitleAndTopDownRipple(t *testing.T) {
 		t.Fatalf("expected later ripple stronger near bottom (%v) than top (%v)", envBotLate, envTopLate)
 	}
 }
+
+func TestASCIIFieldCoverCrop_16x9To9x16(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 160, 90))
+	for y := 0; y < 90; y++ {
+		for x := 0; x < 160; x++ {
+			if x >= 55 && x < 105 {
+				img.Set(x, y, color.RGBA{R: 10, G: 10, B: 10, A: 255})
+			} else {
+				img.Set(x, y, color.RGBA{R: 250, G: 250, B: 250, A: 255})
+			}
+		}
+	}
+	field := buildASCIIFieldFromImage(img, 32, 32)
+	if field == nil {
+		t.Fatalf("expected non-nil field")
+	}
+	leftEdgeIn9x16 := field.sampleCover(0.05, 0.5, 9.0/16.0)
+	if leftEdgeIn9x16 < 0.7 {
+		t.Fatalf("expected 16:9->9:16 cover crop to sample center dark band at u=0.05, got %v", leftEdgeIn9x16)
+	}
+}
+
+func TestHostAISettingsRevUpdatesOnSave(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+
+	var revSeen int
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		host.BindScope(cx)
+		return nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+			revSeen = host.AISettingsRev()
+			return nsgocore.View{}
+		})
+	}, nsgotest.Size(200, 100))
+	app.Settle()
+
+	before := revSeen
+	if err := svc.SetAIImageSettings(core.AIImageSettings{
+		BaseURL: "https://example.com/v1",
+		APIKey:  "k",
+		Model:   "gpt-image-1.5",
+		Models:  []string{"gpt-image-1.5", "gemini-3-pro-image-preview"},
+	}); err != nil {
+		t.Fatalf("SetAIImageSettings: %v", err)
+	}
+	app.Settle()
+
+	if revSeen <= before {
+		t.Fatalf("expected AISettingsRev to increment reactively after SetAIImageSettings (before=%d, after=%d)", before, revSeen)
+	}
+}
+
+func TestInferClosestAspectRatio(t *testing.T) {
+	cases := []struct {
+		w, h float64
+		want string
+	}{
+		{1920, 1080, "16:9"},
+		{1080, 1920, "9:16"},
+		{1200, 900, "4:3"},
+		{900, 1200, "3:4"},
+		{1024, 1024, "1:1"},
+	}
+	for _, tc := range cases {
+		if got := inferClosestAspectRatio(tc.w, tc.h); got != tc.want {
+			t.Fatalf("inferClosestAspectRatio(%v, %v) = %q, want %q", tc.w, tc.h, got, tc.want)
+		}
+	}
+}

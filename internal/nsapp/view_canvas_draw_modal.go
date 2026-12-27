@@ -812,34 +812,35 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 
 		editPrompt := nsgocore.NewSignal(cx, "")
 		initialModel := hud.AIModel.GetUntracked()
-		initialSize := hud.AISize.GetUntracked()
+		initialAspect := hud.AIAspectRatio.GetUntracked()
 		var availModels []string
 		if ws != nil && ws.svc != nil {
-			cfg := ws.svc.GetAIImageSettings()
+			cfg := core.NormalizeAIImageSettings(ws.svc.GetAIImageSettings())
 			availModels = cfg.AvailableModels()
 			if initialModel == "" {
 				initialModel = cfg.Model
 			}
-			if initialSize == "" {
-				initialSize = cfg.DefaultSize
+			if initialAspect == "" {
+				initialAspect = cfg.DefaultAspectRatio
 			}
 		}
-		if initialSize == "" {
-			initialSize = "1024x1024"
+		if initialAspect == "" {
+			initialAspect = "auto"
 		}
 		editModel := nsgocore.NewSignal(cx, initialModel)
-		editSize := nsgocore.NewSignal(cx, initialSize)
+		editSize := nsgocore.NewSignal(cx, initialAspect)
 
 		modelOptions := make([]ui.Option[string], 0, len(availModels))
 		for _, m := range availModels {
 			modelOptions = append(modelOptions, ui.Option[string]{Value: m, Label: m})
 		}
-		sizeOptions := []ui.Option[string]{
-			{Value: "1024x1024", Label: "1:1"},
-			{Value: "1024x1536", Label: "2:3"},
-			{Value: "1536x1024", Label: "3:2"},
-			{Value: "1536x1536", Label: "1.5K"},
-			{Value: "2048x2048", Label: "2K"},
+		sizeOptions := make([]ui.Option[string], 0, len(canvasAIAspectRatios))
+		for _, ar := range canvasAIAspectRatios {
+			lbl := ar
+			if ar == "auto" {
+				lbl = tr.T("canvas.aiOptAuto")
+			}
+			sizeOptions = append(sizeOptions, ui.Option[string]{Value: ar, Label: lbl})
 		}
 
 		submitSmartEdit := func() {
@@ -850,10 +851,10 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 				return
 			}
 			m := editModel.GetUntracked()
-			sz := editSize.GetUntracked()
+			ar := editSize.GetUntracked()
 			hud.AIModel.Set(m)
-			hud.AISize.Set(sz)
-			parent.TriggerAIEditFromModal(tr, nodeID, prompt, m, sz)
+			hud.AIAspectRatio.Set(ar)
+			parent.TriggerAIEditFromModal(tr, nodeID, prompt, m, ar)
 		}
 
 		toolBtn := func(testID, label string, icon func() *icons.Icon, active func() bool, onPress func()) nsgocore.Node {

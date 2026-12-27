@@ -46,6 +46,8 @@ func generatingOperationLabel(tr *i18n.Bundle, op string) string {
 		return tr.T("canvas.opCutout")
 	case core.AIImageOpEdit:
 		return tr.T("canvas.opEdit")
+	case core.AIImageOpVideo:
+		return tr.T("canvas.opVideo")
 	default:
 		return tr.T("canvas.aiGenerate")
 	}
@@ -62,9 +64,10 @@ func formatGeneratingNodeTitle(tr *i18n.Bundle, n core.CanvasNode) string {
 }
 
 type asciiDensityField struct {
-	cols   int
-	rows   int
-	values []float32
+	cols      int
+	rows      int
+	srcAspect float64
+	values    []float32
 }
 
 func asciiClamp(v, lo, hi float64) float64 {
@@ -75,6 +78,20 @@ func asciiClamp(v, lo, hi float64) float64 {
 		return hi
 	}
 	return v
+}
+
+func (f *asciiDensityField) sampleCover(u, v, targetAspect float64) float32 {
+	if f == nil {
+		return 0
+	}
+	if f.srcAspect > 0 && targetAspect > 0 {
+		if f.srcAspect > targetAspect {
+			u = 0.5 + (u-0.5)*(targetAspect/f.srcAspect)
+		} else if f.srcAspect < targetAspect {
+			v = 0.5 + (v-0.5)*(f.srcAspect/targetAspect)
+		}
+	}
+	return f.sample(u, v)
 }
 
 func (f *asciiDensityField) sample(u, v float64) float32 {
@@ -203,9 +220,10 @@ func buildASCIIFieldFromImage(src image.Image, cols, rows int) *asciiDensityFiel
 	}
 
 	return &asciiDensityField{
-		cols:   cols,
-		rows:   rows,
-		values: raw,
+		cols:      cols,
+		rows:      rows,
+		srcAspect: float64(bw) / float64(bh),
+		values:    raw,
 	}
 }
 
@@ -410,6 +428,11 @@ func drawGeneratingASCIIMatrix(
 	offX := float32((w - gridW*float64(scaleX)) * 0.5)
 	offY := float32((h - gridH*float64(scaleY)) * 0.5)
 
+	targetAspect := w / h
+	if nodeW > 0 && nodeH > 0 {
+		targetAspect = nodeW / nodeH
+	}
+
 	densities := make([]float64, cols*rows)
 	rippleEnvs := make([]float64, cols*rows)
 	for r := 0; r < rows; r++ {
@@ -429,7 +452,7 @@ func drawGeneratingASCIIMatrix(
 			if field != nil {
 				sampleU := u + ripple*0.014*math.Sin(u*6.0+t*1.8)
 				sampleV := v - ripple*0.026
-				base = float64(field.sample(sampleU, sampleV))
+				base = float64(field.sampleCover(sampleU, sampleV, targetAspect))
 			} else {
 				base = evalProceduralASCIIDensity(seed, u, v-ripple*0.03, t)
 			}
