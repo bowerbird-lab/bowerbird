@@ -1263,10 +1263,6 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 
 	accR, accG, accB, accA := colorToRGBAf(r.colors.Accent())
 	dark := r.cx.Dark()
-	edR, edG, edB := defaultSolidCanvasEdgeRGB(dark)
-	hiAccR := min(accR*0.62+0.42, 1.0)
-	hiAccG := min(accG*0.62+0.42, 1.0)
-	hiAccB := min(accB*0.62+0.42, 1.0)
 	selSet := make(map[string]bool, len(selIDs))
 	for _, id := range selIDs {
 		selSet[id] = true
@@ -1290,9 +1286,9 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 			hasFlowingEdge = true
 			r.edgeVertBytes = appendFluidCanvasEdge(
 				r.edgeVertBytes, x0, y0, x1, y1,
-				1.95, 13.5, 12.0, canvasEdgeFlowSelected, phase,
-				accR, accG, accB, hiAccR, hiAccG, hiAccB,
-				true, true,
+				1.30, canvasEdgeFlowSelected, phase,
+				accR, accG, accB, accR, accG, accB,
+				true,
 			)
 			return
 		}
@@ -1300,17 +1296,17 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 			hasFlowingEdge = true
 			r.edgeVertBytes = appendFluidCanvasEdge(
 				r.edgeVertBytes, x0, y0, x1, y1,
-				1.55, 11.8, 7.5, canvasEdgeFlowItems, phase,
-				accR, accG, accB, hiAccR, hiAccG, hiAccB,
-				true, false,
+				1.03, canvasEdgeFlowItems, phase,
+				accR, accG, accB, accR, accG, accB,
+				false,
 			)
 			return
 		}
 		r.edgeVertBytes = appendFluidCanvasEdge(
 			r.edgeVertBytes, x0, y0, x1, y1,
-			1.30, 10.5, 2.0, canvasEdgeFlowDefault, phase,
-			edR, edG, edB, accR, accG, accB,
-			true, false,
+			0.87, canvasEdgeFlowDefault, phase,
+			accR, accG, accB, accR, accG, accB,
+			false,
 		)
 	}
 	for i, e := range allEdges {
@@ -1350,9 +1346,9 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 			hasFlowingEdge = true
 			r.edgeVertBytes = appendFluidCanvasEdge(
 				r.edgeVertBytes, sx0, sy0, sx1, sy1,
-				1.65, 12.0, 9.5, canvasEdgeFlowSelected, 0,
-				accR, accG, accB, hiAccR, hiAccG, hiAccB,
-				true, false,
+				1.10, canvasEdgeFlowSelected, 0,
+				accR, accG, accB, accR, accG, accB,
+				false,
 			)
 		}
 	} else if pendingLink != nil {
@@ -1370,11 +1366,11 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 			hasFlowingEdge = true
 			r.edgeVertBytes = appendFluidCanvasEdge(
 				r.edgeVertBytes, sx0, sy0, sx1, sy1,
-				1.65, 12.0, 9.5, canvasEdgeFlowSelected, 0,
-				accR, accG, accB, hiAccR, hiAccG, hiAccB,
-				true, false,
+				1.10, canvasEdgeFlowSelected, 0,
+				accR, accG, accB, accR, accG, accB,
+				false,
 			)
-			r.edgeVertBytes = appendCanvasEdgeDot(r.edgeVertBytes, tx, ty, 4.4, 6.0, canvasEdgeFlowSelected, 0.2, accR, accG, accB, hiAccR, hiAccG, hiAccB)
+			r.edgeVertBytes = appendCanvasEdgeDot(r.edgeVertBytes, tx, ty, 3.4, canvasEdgeFlowSelected, 0.2, accR, accG, accB, accR, accG, accB)
 		}
 	}
 
@@ -1389,9 +1385,9 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 			hasFlowingEdge = true
 			r.edgeVertBytes = appendFluidCanvasEdge(
 				r.edgeVertBytes, fx, fy, tx, ty,
-				1.80, 12.5, 10.5, canvasEdgeFlowSelected, 0,
-				accR, accG, accB, hiAccR, hiAccG, hiAccB,
-				true, true,
+				1.20, canvasEdgeFlowSelected, 0,
+				accR, accG, accB, accR, accG, accB,
+				true,
 			)
 			accRGBA := packColorRGBA8f(accR, accG, accB, 1.0)
 			tnx := float32((toN.X - cam.X) * zoom)

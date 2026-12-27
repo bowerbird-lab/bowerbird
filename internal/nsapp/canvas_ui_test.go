@@ -1683,9 +1683,9 @@ func TestCanvasFluidEdgeShaderFlowRuleAndGPUReadback(t *testing.T) {
 	)
 	verts = appendFluidCanvasEdge(
 		verts, 40, 100, 360, 100,
-		2.0, 13.0, 12.0, canvasEdgeFlowSelected, 0.1,
-		0.13, 0.77, 0.37, 0.55, 0.95, 0.70,
-		true, true,
+		1.30, canvasEdgeFlowSelected, 0.1,
+		0.13, 0.77, 0.37, 0.13, 0.77, 0.37,
+		true,
 	)
 
 	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
@@ -1768,15 +1768,24 @@ func TestCanvasFluidEdgeShaderFlowRuleAndGPUReadback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GPUReadPixels: %v", err)
 	}
-	foundSolid := false
-	for y := 85; y <= 115; y++ {
-		c := img.RGBAAt(200, y)
-		if c.A == 255 && c.G > 160 {
-			foundSolid = true
-			break
+	foundPrimaryBase := false
+	foundGradientPeak := false
+	for x := 60; x <= 340; x += 2 {
+		c := img.RGBAAt(x, 100)
+		if c.A != 255 {
+			continue
+		}
+		if c.G > 160 && c.R < 90 {
+			foundPrimaryBase = true
+		}
+		if c.G > 200 && c.R > 120 {
+			foundGradientPeak = true
 		}
 	}
-	if !foundSolid {
-		t.Fatal("expected solid opaque fluid edge pixels in GPU readback")
+	if !foundPrimaryBase {
+		t.Fatal("expected primary-colored base pixels in GPU readback")
+	}
+	if !foundGradientPeak {
+		t.Fatal("expected white gradient transition pixels in GPU readback")
 	}
 }

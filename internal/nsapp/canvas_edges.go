@@ -13,10 +13,10 @@ const (
 	gpuCanvasEdgeVertFloats = 16
 	gpuCanvasEdgeVertStride = gpuCanvasEdgeVertFloats * 4
 	canvasEdgeSegments      = 28
+	canvasEdgeAAPad         = 2.0
 
 	canvasEdgeKindRibbon = 0.0
-	canvasEdgeKindArrow  = 1.0
-	canvasEdgeKindDot    = 2.0
+	canvasEdgeKindDot    = 1.0
 
 	canvasEdgeFlowDefault  = 0.0
 	canvasEdgeFlowItems    = 1.0
@@ -85,63 +85,18 @@ fn fs_main(in: EdgeVertexOut) -> @location(0) vec4<f32> {
 	let isFlow = flowMode > 0.5;
 	let isSelected = flowMode > 1.5;
 
-	if (kind > 1.5) {
+	if (kind > 0.5) {
 		let dist = length(in.uv);
 		let outerR = halfW;
-		let innerR = max(outerR - 1.8, outerR * 0.55);
+		let innerR = max(outerR - 1.5, outerR * 0.55);
 		let outerMask = 1.0 - smoothstep(outerR - aa, outerR + aa, dist);
+		if (outerMask <= 0.002) {
+			discard;
+		}
 		let innerMask = 1.0 - smoothstep(innerR - aa, innerR + aa, dist);
 		let ringCol = select(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(0.09, 0.09, 0.11), u.accent_dark.w > 0.5);
 		let dotCol = mix(ringCol, in.baseColor.rgb, innerMask);
-		var haloA = 0.0;
-		if (isSelected) {
-			let outDist = max(dist - outerR, 0.0);
-			let pulse = 0.72 + 0.28 * sin(t * 5.2 + phase * 6.2831853);
-			haloA = exp(-outDist * 0.40) * 0.50 * pulse;
-		}
-		let outRGB = mix(in.hiColor.rgb, dotCol, outerMask);
-		let outA = max(outerMask, haloA);
-		if (outA <= 0.002) {
-			discard;
-		}
-		return vec4<f32>(outRGB, outA);
-	}
-
-	if (kind > 0.5) {
-		let along = in.uv.x;
-		let perp = abs(in.uv.y);
-		let arrowLen = max(halfW, 4.0);
-		let aaNorm = aa / arrowLen;
-		let wing = along * 0.46;
-		let backCurve = 1.0 - 0.22 * (1.0 - clamp(perp / 0.46, 0.0, 1.0));
-		let dSide = (perp - wing) * 0.908;
-		let dTip = -along;
-		let dBack = along - backCurve;
-		let d = max(dSide, max(dTip, dBack));
-		let coreMask = 1.0 - smoothstep(-aaNorm, aaNorm, d);
-		var col = in.baseColor.rgb;
-		var stream = 0.0;
-		if (isFlow) {
-			stream = computeEdgeFluidStream(0.98, t, phase, isSelected);
-			let shimmerCol = mix(in.hiColor.rgb, vec3<f32>(1.0, 1.0, 1.0), select(0.58, 0.86, isSelected));
-			col = mix(col, shimmerCol, stream * select(0.62, 0.84, isSelected));
-		}
-		var haloA = 0.0;
-		if (isFlow) {
-			let outPx = max(d * arrowLen, 0.0);
-			if (isSelected) {
-				haloA = exp(-outPx * 0.34) * (0.38 + 0.38 * stream);
-			} else {
-				haloA = exp(-outPx * 0.52) * stream * 0.32;
-			}
-		}
-		let haloCol = mix(in.baseColor.rgb, in.hiColor.rgb, 0.45 + 0.40 * stream);
-		let outRGB = mix(haloCol, col, coreMask);
-		let outA = max(coreMask, haloA);
-		if (outA <= 0.002) {
-			discard;
-		}
-		return vec4<f32>(outRGB, outA);
+		return vec4<f32>(dotCol, outerMask);
 	}
 
 	let uCoord = clamp(in.uv.x, 0.0, 1.0);
@@ -158,36 +113,18 @@ fn fs_main(in: EdgeVertexOut) -> @location(0) vec4<f32> {
 	}
 
 	let coreMask = 1.0 - smoothstep(hw - aa, hw + aa, absLat);
-	let normLat = absLat / max(hw * 0.52, 0.45);
-	let centerSheen = exp(-(normLat * normLat));
-
-	var col = in.baseColor.rgb;
-	let liquidLift = min(col * 1.16 + vec3<f32>(0.05, 0.05, 0.05), vec3<f32>(1.0, 1.0, 1.0));
-	col = mix(col, liquidLift, centerSheen * 0.20);
-
-	if (isFlow) {
-		let shimmerCol = mix(in.hiColor.rgb, vec3<f32>(1.0, 1.0, 1.0), select(0.62, 0.88, isSelected));
-		let coreBoost = select(0.62 + 0.38 * centerSheen, 0.76 + 0.24 * centerSheen, isSelected);
-		col = mix(col, shimmerCol, clamp(stream * coreBoost, 0.0, 1.0));
-	}
-
-	var haloA = 0.0;
-	if (isFlow) {
-		let outPx = max(absLat - hw, 0.0);
-		if (isSelected) {
-			haloA = exp(-outPx * 0.30) * (0.42 + 0.36 * stream);
-		} else {
-			haloA = exp(-outPx * 0.50) * stream * 0.34;
-		}
-	}
-
-	let haloCol = mix(in.baseColor.rgb, in.hiColor.rgb, 0.45 + 0.45 * stream);
-	let outRGB = mix(haloCol, col, coreMask);
-	let outA = max(coreMask, haloA);
-	if (outA <= 0.002) {
+	if (coreMask <= 0.002) {
 		discard;
 	}
-	return vec4<f32>(outRGB, outA);
+
+	var col = in.baseColor.rgb;
+	if (isFlow) {
+		let isDark = u.accent_dark.w > 0.5;
+		let gradCol = select(vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0), isDark);
+		let strength = select(select(0.45, 0.62, isSelected), select(0.58, 0.80, isSelected), isDark);
+		col = mix(col, gradCol, stream * strength);
+	}
+	return vec4<f32>(col, coreMask);
 }
 `
 
@@ -221,13 +158,6 @@ func shouldCanvasEdgeFlow(fromNodeID, toNodeID string, selSet map[string]bool) b
 		return selSet[fromNodeID] || selSet[toNodeID]
 	}
 	return selSet[fromNodeID] && selSet[toNodeID]
-}
-
-func defaultSolidCanvasEdgeRGB(dark bool) (float32, float32, float32) {
-	if dark {
-		return 108.0 / 255.0, 144.0 / 255.0, 206.0 / 255.0
-	}
-	return 82.0 / 255.0, 114.0 / 255.0, 174.0 / 255.0
 }
 
 func appendCanvasEdgeVert(
@@ -276,9 +206,9 @@ type sampledEdgePt struct {
 func appendFluidCanvasEdge(
 	dst []byte,
 	x0, y0, x1, y1 float64,
-	halfW, arrowLen, glowPad, flowMode, phase float32,
+	halfW, flowMode, phase float32,
 	br, bg, bb, hr, hg, hb float32,
-	withArrow, withEndpoints bool,
+	withEndpoints bool,
 ) []byte {
 	cx1, cy1, cx2, cy2 := edgeBezierControls(x0, y0, x1, y1)
 	var pts [canvasEdgeSegments + 1]sampledEdgePt
@@ -323,7 +253,7 @@ func appendFluidCanvasEdge(
 		}
 	}
 
-	ext := float64(halfW + glowPad)
+	ext := float64(halfW)*1.3 + canvasEdgeAAPad
 	negExt := float32(-ext)
 	posExt := float32(ext)
 	for i := 0; i < canvasEdgeSegments; i++ {
@@ -345,38 +275,9 @@ func appendFluidCanvasEdge(
 		dst = appendCanvasEdgeVert(dst, blx, bly, uB, negExt, halfW, canvasEdgeKindRibbon, flowMode, phase, br, bg, bb, hr, hg, hb)
 	}
 
-	if withArrow {
-		last := pts[canvasEdgeSegments]
-		tx := last.ny
-		ty := -last.nx
-		l := float64(max(arrowLen, 5.0))
-		padNorm := float64(glowPad) / l
-		minAlong := -padNorm
-		maxAlong := 1.0 + padNorm
-		maxPerp := 0.50 + padNorm
-		nx, ny := -ty, tx
-		pt := func(along, perp float64) (float32, float32) {
-			return float32(x1 - tx*(along*l) + nx*(perp*l)), float32(y1 - ty*(along*l) + ny*(perp*l))
-		}
-		ax0, ay0 := pt(minAlong, -maxPerp)
-		ax1, ay1 := pt(minAlong, maxPerp)
-		ax2, ay2 := pt(maxAlong, maxPerp)
-		ax3, ay3 := pt(maxAlong, -maxPerp)
-		aMin, aMax := float32(minAlong), float32(maxAlong)
-		pNeg, pPos := float32(-maxPerp), float32(maxPerp)
-
-		dst = appendCanvasEdgeVert(dst, ax0, ay0, aMin, pNeg, arrowLen, canvasEdgeKindArrow, flowMode, phase, br, bg, bb, hr, hg, hb)
-		dst = appendCanvasEdgeVert(dst, ax1, ay1, aMin, pPos, arrowLen, canvasEdgeKindArrow, flowMode, phase, br, bg, bb, hr, hg, hb)
-		dst = appendCanvasEdgeVert(dst, ax2, ay2, aMax, pPos, arrowLen, canvasEdgeKindArrow, flowMode, phase, br, bg, bb, hr, hg, hb)
-
-		dst = appendCanvasEdgeVert(dst, ax0, ay0, aMin, pNeg, arrowLen, canvasEdgeKindArrow, flowMode, phase, br, bg, bb, hr, hg, hb)
-		dst = appendCanvasEdgeVert(dst, ax2, ay2, aMax, pPos, arrowLen, canvasEdgeKindArrow, flowMode, phase, br, bg, bb, hr, hg, hb)
-		dst = appendCanvasEdgeVert(dst, ax3, ay3, aMax, pNeg, arrowLen, canvasEdgeKindArrow, flowMode, phase, br, bg, bb, hr, hg, hb)
-	}
-
 	if withEndpoints {
-		dst = appendCanvasEdgeDot(dst, x0, y0, 5.2, 8.0, flowMode, phase, br, bg, bb, hr, hg, hb)
-		dst = appendCanvasEdgeDot(dst, x1, y1, 5.2, 8.0, flowMode, phase+0.5, br, bg, bb, hr, hg, hb)
+		dst = appendCanvasEdgeDot(dst, x0, y0, 3.8, flowMode, phase, br, bg, bb, hr, hg, hb)
+		dst = appendCanvasEdgeDot(dst, x1, y1, 3.8, flowMode, phase+0.5, br, bg, bb, hr, hg, hb)
 	}
 	return dst
 }
@@ -384,10 +285,10 @@ func appendFluidCanvasEdge(
 func appendCanvasEdgeDot(
 	dst []byte,
 	sx, sy float64,
-	radius, glowPad, flowMode, phase float32,
+	radius, flowMode, phase float32,
 	br, bg, bb, hr, hg, hb float32,
 ) []byte {
-	ext := float64(radius + glowPad)
+	ext := float64(radius) + canvasEdgeAAPad
 	e32 := float32(ext)
 	x0, y0 := float32(sx-ext), float32(sy-ext)
 	x1, y1 := float32(sx+ext), float32(sy-ext)

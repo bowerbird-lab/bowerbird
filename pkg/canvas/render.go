@@ -184,12 +184,12 @@ type RenderResult struct {
 }
 
 type renderPalette struct {
+	dark    bool
 	bg      color.RGBA
 	surface color.RGBA
 	border  color.RGBA
 	dot     color.NRGBA
 	accent  color.RGBA
-	edgeDef color.RGBA
 	badgeBg color.NRGBA
 	badgeFg color.NRGBA
 	textFg  color.NRGBA
@@ -200,12 +200,12 @@ type renderPalette struct {
 func paletteForTheme(dark bool) renderPalette {
 	if dark {
 		return renderPalette{
+			dark:    true,
 			bg:      color.RGBA{R: 22, G: 22, B: 26, A: 255},
 			surface: color.RGBA{R: 36, G: 36, B: 43, A: 255},
 			border:  color.RGBA{R: 68, G: 68, B: 82, A: 255},
 			dot:     color.NRGBA{R: 255, G: 255, B: 255, A: 30},
 			accent:  color.RGBA{R: 59, G: 130, B: 246, A: 255},
-			edgeDef: color.RGBA{R: 108, G: 144, B: 206, A: 255},
 			badgeBg: color.NRGBA{R: 15, G: 23, B: 42, A: 224},
 			badgeFg: color.NRGBA{R: 255, G: 255, B: 255, A: 255},
 			textFg:  color.NRGBA{R: 236, G: 239, B: 246, A: 255},
@@ -219,7 +219,6 @@ func paletteForTheme(dark bool) renderPalette {
 		border:  color.RGBA{R: 200, G: 204, B: 214, A: 255},
 		dot:     color.NRGBA{R: 0, G: 0, B: 0, A: 30},
 		accent:  color.RGBA{R: 37, G: 99, B: 235, A: 255},
-		edgeDef: color.RGBA{R: 82, G: 114, B: 174, A: 255},
 		badgeBg: color.NRGBA{R: 15, G: 23, B: 42, A: 220},
 		badgeFg: color.NRGBA{R: 255, G: 255, B: 255, A: 255},
 		textFg:  color.NRGBA{R: 24, G: 28, B: 38, A: 255},
@@ -1025,54 +1024,48 @@ func drawEdges(dst *image.RGBA, nodes []RenderNode, edges []Edge, selectedEdgeID
 		isSel := selectedEdgeID != "" && e.ID == selectedEdgeID
 		isFlow := isSel || ShouldEdgeFlow(e.FromNodeID, e.ToNodeID, selectedSet)
 
-		col := pal.edgeDef
-		widthPx := max(2.2, 2.6*scale)
+		col := pal.accent
+		widthPx := max(1.5, 1.75*scale)
 		if isSel {
-			col = pal.accent
-			widthPx = max(3.4, 3.9*scale)
+			widthPx = max(2.25, 2.6*scale)
 		} else if isFlow {
-			col = pal.accent
-			widthPx = max(2.7, 3.1*scale)
+			widthPx = max(1.8, 2.05*scale)
+		}
+
+		gradTarget := 0.0
+		if pal.dark {
+			gradTarget = 255.0
 		}
 
 		const steps = 28
 		ax, ay := x0, y0
-		var prevX, prevY float64
 		for i := 1; i <= steps; i++ {
 			t := float64(i) / float64(steps)
 			bx, by := cubicBezierPoint(x0, y0, cx1, cy1, cx2, cy2, x1, y1, t)
 			segCol := col
 			if isFlow {
 				pulse := smoothstep(0.18, 0.45, t) * (1.0 - smoothstep(0.45, 0.78, t))
-				boost := 0.48
+				boost := 0.45
+				if pal.dark {
+					boost = 0.58
+				}
 				if isSel {
-					boost = 0.72
+					boost = 0.62
+					if pal.dark {
+						boost = 0.80
+					}
 				}
 				k := pulse * boost
 				segCol = color.RGBA{
-					R: uint8(math.Round(float64(col.R)*(1-k) + 255*k)),
-					G: uint8(math.Round(float64(col.G)*(1-k) + 255*k)),
-					B: uint8(math.Round(float64(col.B)*(1-k) + 255*k)),
+					R: uint8(math.Round(float64(col.R)*(1-k) + gradTarget*k)),
+					G: uint8(math.Round(float64(col.G)*(1-k) + gradTarget*k)),
+					B: uint8(math.Round(float64(col.B)*(1-k) + gradTarget*k)),
 					A: 255,
 				}
 			}
 			drawCapsule(dst, ax, ay, bx, by, widthPx*0.5, widthPx*0.5, segCol, 1.0, nil)
-			if i == steps {
-				prevX, prevY = ax, ay
-			}
 			ax, ay = bx, by
 		}
-		dx := x1 - prevX
-		dy := y1 - prevY
-		d := math.Hypot(dx, dy)
-		if d < 1e-4 {
-			dx, dy, d = 1, 0, 1
-		}
-		arrowLen := max(9.5, 11.5*scale)
-		if isSel {
-			arrowLen *= 1.18
-		}
-		drawSolidArrowhead(dst, x1, y1, dx/d, dy/d, arrowLen, col)
 	}
 }
 
