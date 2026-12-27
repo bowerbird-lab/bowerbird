@@ -3,11 +3,14 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"bowerbird/pkg/canvas"
 	"bowerbird/pkg/mcpserver"
 )
 
@@ -32,22 +35,37 @@ func toMCPCanvasState(mgr *LibraryManager, libID string, c *Canvas, selectedNode
 		selSet[id] = true
 	}
 	strokesByNode := make(map[string][]mcpserver.CanvasStroke)
+	worldStrokes := make([]mcpserver.CanvasStroke, 0)
 	for _, st := range c.Data.Strokes {
-		if st.TargetItemID == "" {
-			continue
-		}
 		pts := make([]mcpserver.CanvasStrokePoint, len(st.Points))
 		for i, p := range st.Points {
-			pts[i] = mcpserver.CanvasStrokePoint{X: p.X, Y: p.Y}
+			pts[i] = mcpserver.CanvasStrokePoint{X: p.X, Y: p.Y, P: p.P}
 		}
-		strokesByNode[st.TargetItemID] = append(strokesByNode[st.TargetItemID], mcpserver.CanvasStroke{
+		ms := mcpserver.CanvasStroke{
 			ID:           st.ID,
 			Tool:         st.Tool,
 			Color:        st.Color,
 			Width:        st.Width,
+			Opacity:      st.Opacity,
 			TargetItemID: st.TargetItemID,
+			Text:         st.Text,
+			Index:        st.Index,
 			Points:       pts,
 			CreatedAt:    st.CreatedAt,
+		}
+		if st.TargetItemID == "" {
+			worldStrokes = append(worldStrokes, ms)
+		} else {
+			strokesByNode[st.TargetItemID] = append(strokesByNode[st.TargetItemID], ms)
+		}
+	}
+	groups := make([]mcpserver.CanvasGroupInfo, 0, len(c.Data.Groups))
+	for _, g := range c.Data.Groups {
+		groups = append(groups, mcpserver.CanvasGroupInfo{
+			ID:        g.ID,
+			Label:     g.Label,
+			Color:     g.Color,
+			CreatedAt: g.CreatedAt,
 		})
 	}
 	incomingByNode := make(map[string][]string)
@@ -117,18 +135,34 @@ func toMCPCanvasState(mgr *LibraryManager, libID string, c *Canvas, selectedNode
 			cleanSel = append(cleanSel, id)
 		}
 	}
+	var worldBounds *mcpserver.CanvasBounds
+	if b := computeCanvasDataBounds(c.Data); !b.Empty() {
+		worldBounds = &mcpserver.CanvasBounds{
+			X:      b.X,
+			Y:      b.Y,
+			Width:  b.W,
+			Height: b.H,
+			MinX:   b.X,
+			MinY:   b.Y,
+			MaxX:   b.MaxX(),
+			MaxY:   b.MaxY(),
+		}
+	}
 	return &mcpserver.CanvasState{
 		LibraryID:       libID,
 		CanvasID:        c.ID,
 		CanvasName:      c.Name,
 		Camera:          mcpserver.CanvasCamera{X: c.Data.Camera.X, Y: c.Data.Camera.Y, Zoom: c.Data.Camera.Zoom},
+		WorldBounds:     worldBounds,
 		NodeCount:       len(c.Data.Nodes),
 		EdgeCount:       len(c.Data.Edges),
 		StrokeCount:     len(c.Data.Strokes),
 		SelectedNodeIDs: cleanSel,
 		SelectedNodes:   selNodes,
 		Nodes:           nodes,
+		Groups:          groups,
 		Edges:           edges,
+		WorldStrokes:    worldStrokes,
 		Chains:          ComputeCanvasChains(c.Data.Nodes, c.Data.Edges),
 	}
 }
@@ -571,5 +605,479 @@ func (b *mcpBackend) GetAnnotatedNodeImage(_ context.Context, library string, ca
 		Width:    item.Width,
 		Height:   item.Height,
 		Filename: item.Filename,
+	}, nil
+}
+
+func computeCanvasDataBounds(data CanvasData) canvas.Rect {
+	var b canvas.Rect
+	for _, n := range data.Nodes {
+		b = b.Union(canvas.Rect{X: n.X, Y: n.Y, W: n.W, H: n.H})
+	}
+	for _, st := range data.Strokes {
+		if st.TargetItemID != "" || len(st.Points) == 0 {
+			continue
+		}
+		pts := make([]canvas.StrokePoint, len(st.Points))
+		for i, p := range st.Points {
+			pts[i] = canvas.StrokePoint{X: p.X, Y: p.Y, P: p.P}
+		}
+		b = b.Union(canvas.StrokeWorldBounds(canvas.Stroke{Width: st.Width, Points: pts}))
+	}
+	return b
+}
+
+func resolveCanvasImagePath(libPath string, it Item, quality string) string {
+	origPath := it.FilePath
+	if origPath == "" && it.ItemPath != "" && it.Filename != "" {
+		origPath = filepath.Join(it.ItemPath, it.Filename)
+	}
+	thumbPath := ""
+	if libPath != "" && it.ID != "" {
+		for _, ext := range []string{".webp", ".jpg", ".png"} {
+			cand := filepath.Join(libPath, "thumbnails", it.ID+ext)
+			if _, err := os.Stat(cand); err == nil {
+				thumbPath = cand
+				break
+			}
+		}
+	}
+	if quality == "original" && origPath != "" {
+		if _, err := os.Stat(origPath); err == nil {
+			return origPath
+		}
+	}
+	if thumbPath != "" {
+		return thumbPath
+	}
+	if origPath != "" {
+		if _, err := os.Stat(origPath); err == nil {
+			return origPath
+		}
+	}
+	return ""
+}
+
+func (b *mcpBackend) RenderCanvas(_ context.Context, params mcpserver.RenderCanvasParams) (*mcpserver.RenderCanvasResult, error) {
+	mgr, release, err := b.resolveManager(params.Library)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	canvasID := strings.TrimSpace(params.CanvasID)
+	var liveState *mcpserver.CanvasState
+	if br := b.WorkspaceBridge(); br != nil {
+		if st, stErr := br.GetCanvasState(strings.TrimSpace(params.WindowKey)); stErr == nil && st != nil && st.CanvasID != "" {
+			if canvasID == "" || canvasID == st.CanvasID {
+				liveState = st
+				if canvasID == "" {
+					canvasID = st.CanvasID
+				}
+			}
+		}
+	}
+	if canvasID == "" {
+		return nil, errors.New("canvas_id is required (no canvas is currently open in the workspace)")
+	}
+	c, err := mgr.GetCanvas(canvasID)
+	if err != nil {
+		return nil, err
+	}
+	libID := ""
+	if lib := mgr.GetActiveLibrary(); lib != nil {
+		libID = lib.ID
+	}
+	activePath := mgr.GetActiveLibraryPath()
+
+	selSet := make(map[string]bool)
+	selectedEdgeID := ""
+	var viewport *mcpserver.CanvasViewport
+	winKey := ""
+	if liveState != nil {
+		winKey = liveState.WindowKey
+		selectedEdgeID = liveState.SelectedEdgeID
+		viewport = liveState.Viewport
+		for _, id := range liveState.SelectedNodeIDs {
+			if id != "" {
+				selSet[id] = true
+			}
+		}
+	}
+
+	nodeByID := make(map[string]CanvasNode, len(c.Data.Nodes))
+	nodeByItemID := make(map[string]CanvasNode, len(c.Data.Nodes))
+	for _, n := range c.Data.Nodes {
+		nodeByID[n.ID] = n
+		if n.ItemID != "" {
+			nodeByItemID[n.ItemID] = n
+		}
+	}
+	resolveNode := func(ref string) (CanvasNode, bool) {
+		raw := strings.TrimSpace(ref)
+		if raw == "" {
+			return CanvasNode{}, false
+		}
+		if n, ok := nodeByID[raw]; ok {
+			return n, true
+		}
+		_, itemID := mcpserver.ParseItemRef(raw)
+		if itemID != "" {
+			if n, ok := nodeByItemID[itemID]; ok {
+				return n, true
+			}
+		}
+		return CanvasNode{}, false
+	}
+
+	padValue := func(def float64) float64 {
+		if params.Padding != nil && *params.Padding >= 0 {
+			return *params.Padding
+		}
+		return def
+	}
+
+	var worldRect canvas.Rect
+	var drawNodes []CanvasNode
+	target := strings.ToLower(strings.TrimSpace(params.Target))
+	if target == "" {
+		target = "all"
+	}
+
+	switch target {
+	case "node":
+		n, ok := resolveNode(params.NodeID)
+		if !ok {
+			return nil, mcpserver.ErrItemNotFound
+		}
+		worldRect = canvas.Rect{X: n.X, Y: n.Y, W: n.W, H: n.H}.Expand(padValue(24))
+		if params.IncludeContext {
+			drawNodes = c.Data.Nodes
+		} else {
+			drawNodes = []CanvasNode{n}
+		}
+	case "selection":
+		var selNodes []CanvasNode
+		for _, n := range c.Data.Nodes {
+			if selSet[n.ID] {
+				selNodes = append(selNodes, n)
+				worldRect = worldRect.Union(canvas.Rect{X: n.X, Y: n.Y, W: n.W, H: n.H})
+			}
+		}
+		if len(selNodes) == 0 {
+			return nil, mcpserver.ErrCanvasSelectionEmpty
+		}
+		worldRect = worldRect.Expand(padValue(36))
+		if params.IncludeContext {
+			drawNodes = c.Data.Nodes
+		} else {
+			drawNodes = selNodes
+		}
+	case "nodes":
+		var matched []CanvasNode
+		seen := make(map[string]bool, len(params.NodeIDs))
+		for _, ref := range params.NodeIDs {
+			n, ok := resolveNode(ref)
+			if !ok || seen[n.ID] {
+				continue
+			}
+			seen[n.ID] = true
+			matched = append(matched, n)
+			worldRect = worldRect.Union(canvas.Rect{X: n.X, Y: n.Y, W: n.W, H: n.H})
+		}
+		if len(matched) == 0 {
+			return nil, mcpserver.ErrItemNotFound
+		}
+		worldRect = worldRect.Expand(padValue(36))
+		if params.IncludeContext {
+			drawNodes = c.Data.Nodes
+		} else {
+			drawNodes = matched
+		}
+	case "viewport":
+		if viewport == nil || viewport.Width <= 0 || viewport.Height <= 0 {
+			return nil, mcpserver.ErrCanvasViewportUnavailable
+		}
+		worldRect = canvas.Rect{
+			X: viewport.X,
+			Y: viewport.Y,
+			W: viewport.Width,
+			H: viewport.Height,
+		}
+		if params.Padding != nil && *params.Padding > 0 {
+			worldRect = worldRect.Expand(*params.Padding)
+		}
+		drawNodes = c.Data.Nodes
+	case "region":
+		if params.Region == nil || params.Region.Width <= 0 || params.Region.Height <= 0 {
+			return nil, fmt.Errorf("region with positive width and height is required")
+		}
+		worldRect = canvas.Rect{
+			X: params.Region.X,
+			Y: params.Region.Y,
+			W: params.Region.Width,
+			H: params.Region.Height,
+		}
+		if params.Padding != nil && *params.Padding > 0 {
+			worldRect = worldRect.Expand(*params.Padding)
+		}
+		drawNodes = c.Data.Nodes
+	default:
+		fullBounds := computeCanvasDataBounds(c.Data)
+		if fullBounds.Empty() {
+			return nil, mcpserver.ErrCanvasEmpty
+		}
+		worldRect = fullBounds.Expand(padValue(48))
+		drawNodes = c.Data.Nodes
+	}
+
+	itemByID := make(map[string]Item)
+	renderNodes := make([]canvas.RenderNode, 0, len(drawNodes))
+	drawSet := make(map[string]bool, len(drawNodes))
+	for _, n := range drawNodes {
+		r := canvas.Rect{X: n.X, Y: n.Y, W: n.W, H: n.H}
+		if !r.Intersects(worldRect) {
+			continue
+		}
+		drawSet[n.ID] = true
+		rn := canvas.RenderNode{
+			ID:       n.ID,
+			Kind:     n.Kind,
+			GroupID:  n.GroupID,
+			X:        n.X,
+			Y:        n.Y,
+			W:        n.W,
+			H:        n.H,
+			ZOrder:   n.ZOrder,
+			Label:    n.Label,
+			Text:     n.Text,
+			Prompt:   n.Prompt,
+			Status:   n.Status,
+			Selected: selSet[n.ID],
+		}
+		if n.ItemID != "" {
+			if it, getErr := mgr.GetItem(n.ItemID); getErr == nil && it != nil {
+				itemByID[n.ItemID] = *it
+				rn.ImagePath = resolveCanvasImagePath(activePath, *it, params.Quality)
+				rn.DominantColor = it.DominantColor
+				rn.Extension = it.Extension
+				if rn.Label == "" {
+					rn.Label = it.Name
+				}
+			}
+		}
+		renderNodes = append(renderNodes, rn)
+	}
+
+	renderGroups := make([]canvas.Group, 0, len(c.Data.Groups))
+	manifestGroups := make([]mcpserver.CanvasGroupInfo, 0, len(c.Data.Groups))
+	for _, g := range c.Data.Groups {
+		renderGroups = append(renderGroups, canvas.Group{ID: g.ID, Label: g.Label, Color: g.Color})
+		manifestGroups = append(manifestGroups, mcpserver.CanvasGroupInfo{ID: g.ID, Label: g.Label, Color: g.Color, CreatedAt: g.CreatedAt})
+	}
+
+	incomingByNode := make(map[string][]string)
+	outgoingByNode := make(map[string][]string)
+	renderEdges := make([]canvas.Edge, 0, len(c.Data.Edges))
+	manifestEdges := make([]mcpserver.CanvasEdgeInfo, 0, len(c.Data.Edges))
+	for _, e := range c.Data.Edges {
+		outgoingByNode[e.FromNodeID] = append(outgoingByNode[e.FromNodeID], e.ToNodeID)
+		incomingByNode[e.ToNodeID] = append(incomingByNode[e.ToNodeID], e.FromNodeID)
+		if !drawSet[e.FromNodeID] || !drawSet[e.ToNodeID] {
+			continue
+		}
+		renderEdges = append(renderEdges, canvas.Edge{
+			ID:         e.ID,
+			FromNodeID: e.FromNodeID,
+			ToNodeID:   e.ToNodeID,
+			Label:      e.Label,
+		})
+		manifestEdges = append(manifestEdges, mcpserver.CanvasEdgeInfo{
+			ID:         e.ID,
+			FromNodeID: e.FromNodeID,
+			ToNodeID:   e.ToNodeID,
+			Label:      e.Label,
+			CreatedAt:  e.CreatedAt,
+		})
+	}
+
+	renderStrokes := make([]canvas.Stroke, 0, len(c.Data.Strokes))
+	nodeStrokeCount := make(map[string]int)
+	nodeStrokesMCP := make(map[string][]mcpserver.CanvasStroke)
+	worldStrokesMCP := make([]mcpserver.CanvasStroke, 0)
+	worldStrokeCount := 0
+	for _, st := range c.Data.Strokes {
+		pts := make([]canvas.StrokePoint, len(st.Points))
+		mcpPts := make([]mcpserver.CanvasStrokePoint, len(st.Points))
+		for i, p := range st.Points {
+			pts[i] = canvas.StrokePoint{X: p.X, Y: p.Y, P: p.P}
+			mcpPts[i] = mcpserver.CanvasStrokePoint{X: p.X, Y: p.Y, P: p.P}
+		}
+		cs := canvas.Stroke{
+			ID:           st.ID,
+			Tool:         st.Tool,
+			Color:        st.Color,
+			Width:        st.Width,
+			Opacity:      st.Opacity,
+			TargetNodeID: st.TargetItemID,
+			Text:         st.Text,
+			Index:        st.Index,
+			Points:       pts,
+		}
+		if st.TargetItemID != "" {
+			if !drawSet[st.TargetItemID] {
+				continue
+			}
+			renderStrokes = append(renderStrokes, cs)
+			nodeStrokeCount[st.TargetItemID]++
+			if params.IncludeStrokes {
+				nodeStrokesMCP[st.TargetItemID] = append(nodeStrokesMCP[st.TargetItemID], mcpserver.CanvasStroke{
+					ID:           st.ID,
+					Tool:         st.Tool,
+					Color:        st.Color,
+					Width:        st.Width,
+					Opacity:      st.Opacity,
+					TargetItemID: st.TargetItemID,
+					Text:         st.Text,
+					Index:        st.Index,
+					Points:       mcpPts,
+					CreatedAt:    st.CreatedAt,
+				})
+			}
+		} else if canvas.StrokeWorldBounds(cs).Intersects(worldRect) {
+			renderStrokes = append(renderStrokes, cs)
+			worldStrokeCount++
+			if params.IncludeStrokes {
+				worldStrokesMCP = append(worldStrokesMCP, mcpserver.CanvasStroke{
+					ID:        st.ID,
+					Tool:      st.Tool,
+					Color:     st.Color,
+					Width:     st.Width,
+					Opacity:   st.Opacity,
+					Text:      st.Text,
+					Index:     st.Index,
+					Points:    mcpPts,
+					CreatedAt: st.CreatedAt,
+				})
+			}
+		}
+	}
+
+	dark := false
+	switch params.Theme {
+	case "dark":
+		dark = true
+	case "light":
+		dark = false
+	default:
+		if viewport != nil {
+			dark = viewport.Dark
+		}
+	}
+
+	maxScale := 2.5
+	if params.Quality == "original" {
+		maxScale = 6.0
+	} else if target == "node" {
+		maxScale = 3.0
+	}
+
+	rendered, err := canvas.RenderScene(canvas.Scene{
+		Nodes:          renderNodes,
+		Groups:         renderGroups,
+		Edges:          renderEdges,
+		Strokes:        renderStrokes,
+		SelectedEdgeID: selectedEdgeID,
+	}, canvas.RenderOptions{
+		WorldRect:     worldRect,
+		MaxWidth:      params.MaxWidth,
+		MaxHeight:     params.MaxHeight,
+		MaxScale:      maxScale,
+		Format:        params.Format,
+		MaxBytes:      mcpserver.MaxImageBytes,
+		Dark:          dark,
+		ShowGrid:      params.ShowGrid,
+		ShowSelection: params.ShowSelection,
+		ShowLabels:    params.ShowLabels,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	manifest := mcpserver.RenderCanvasManifest{
+		Target:            target,
+		LibraryID:         libID,
+		WindowKey:         winKey,
+		CanvasID:          c.ID,
+		CanvasName:        c.Name,
+		ImageWidth:        rendered.Width,
+		ImageHeight:       rendered.Height,
+		MimeType:          rendered.MimeType,
+		Bytes:             len(rendered.Data),
+		Scale:             rendered.Scale,
+		WorldRect:         mcpserver.CanvasRect{X: rendered.WorldRect.X, Y: rendered.WorldRect.Y, Width: rendered.WorldRect.W, Height: rendered.WorldRect.H},
+		Viewport:          viewport,
+		TotalNodes:        len(c.Data.Nodes),
+		RenderedNodeCount: len(rendered.Placements),
+		WorldStrokeCount:  worldStrokeCount,
+		SelectedEdgeID:    selectedEdgeID,
+		Edges:             manifestEdges,
+		Groups:            manifestGroups,
+	}
+	if params.IncludeStrokes && len(worldStrokesMCP) > 0 {
+		manifest.WorldStrokes = worldStrokesMCP
+	}
+	if params.IncludeNodes {
+		outNodes := make([]mcpserver.RenderedCanvasNode, 0, len(rendered.Placements))
+		for _, pl := range rendered.Placements {
+			n := nodeByID[pl.ID]
+			rn := mcpserver.RenderedCanvasNode{
+				LabelIndex:   pl.LabelIndex,
+				ID:           pl.ID,
+				Kind:         n.Kind,
+				MediaType:    n.MediaType,
+				Label:        n.Label,
+				Text:         n.Text,
+				Prompt:       n.Prompt,
+				Status:       n.Status,
+				ItemID:       n.ItemID,
+				X:            pl.WorldX,
+				Y:            pl.WorldY,
+				Width:        pl.WorldW,
+				Height:       pl.WorldH,
+				RenderX:      pl.RenderX,
+				RenderY:      pl.RenderY,
+				RenderWidth:  pl.RenderW,
+				RenderHeight: pl.RenderH,
+				ZOrder:       pl.ZOrder,
+				Selected:     pl.Selected,
+				ImageLoaded:  pl.ImageLoaded,
+				StrokeCount:  nodeStrokeCount[pl.ID],
+				Strokes:      nodeStrokesMCP[pl.ID],
+				IncomingIDs:  incomingByNode[pl.ID],
+				OutgoingIDs:  outgoingByNode[pl.ID],
+			}
+			if n.ItemID != "" && libID != "" {
+				rn.QualifiedID = mcpserver.FormatQualifiedID(libID, n.ItemID)
+			}
+			if it, ok := itemByID[n.ItemID]; ok {
+				sum := toMCPItemSummaryWithLib(it, libID)
+				rn.Item = &sum
+				rn.FilePath = it.FilePath
+				if rn.MediaType == "" {
+					rn.MediaType = DetectCanvasMediaType(&it)
+				}
+				if rn.Label == "" {
+					rn.Label = it.Name
+				}
+			}
+			outNodes = append(outNodes, rn)
+		}
+		manifest.Nodes = outNodes
+	}
+
+	return &mcpserver.RenderCanvasResult{
+		Data:     rendered.Data,
+		MimeType: rendered.MimeType,
+		Manifest: manifest,
 	}, nil
 }

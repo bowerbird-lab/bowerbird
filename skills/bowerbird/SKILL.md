@@ -23,7 +23,8 @@ Bowerbird is a local visual asset and media library. Its MCP server exposes **at
 - **Folder**: Hierarchical tree (`id`, `name`, `parentId`, `children[]`). An item can belong to **multiple folders** at once.
 - **Tag**: Flat tag name (`name`, `itemCount`). Favorites use the built-in tag `收藏` (also togglable via `favorite` in `update_item_metadata` or `import_item`).
 - **Collection / Page Group (集合 / 页面组 / Variant Stack)**: A cover/primary item (`parent`) with ordered member pages linked in `variants[]`. Use `set_variant_group`, `reorder_variants`, `link_variants`, `unlink_variant`, and `set_primary_variant`.
-- **Workspace Context**: The live state of Bowerbird's desktop window — active library, current sidebar view (`all`, `recent`, `untagged`, `uncategorized`, `tags`, `trash`, `folder`), active folder, search query, filters, preview state, and **currently selected items**.
+- **Workspace Context**: The live state of Bowerbird's desktop window — active library, current sidebar view (`all`, `recent`, `untagged`, `uncategorized`, `tags`, `trash`, `folder`, `canvases`), active folder, search query, filters, preview state, active canvas state, and **currently selected items**.
+- **Infinite Canvas (无限画布)**: Standalone boards stored in SQLite (`list_canvases`, `get_canvas_state`, `render_canvas`) containing positioned nodes (`item`, `ai_gen`, `board` sketchboards, `text` notes), `groups[]`, directed `edges[]`, node-bound `[0,1]` brush strokes, and world-space freehand brush strokes (`worldStrokes[]`), plus live desktop `camera` and `viewport` bounds.
 
 ## Atomic Tool Reference
 
@@ -63,7 +64,15 @@ Bowerbird is a local visual asset and media library. Its MCP server exposes **at
 - `link_variants` / `unlink_variant` / `set_primary_variant` — Add pages, remove a page, or promote a page as cover (封面).
 - `trash_items` / `restore_items` — Soft-delete items to Trash (requires special **Move to Trash** permission in Settings → MCP) or restore them. Permanent deletion / emptying Trash is never available.
 
-### 4. Desktop UI Control
+### 4. Infinite Canvas & Headless Rendering
+- `list_canvases` — List all infinite canvases in the active (or specified) library.
+- `get_canvas_state` — Read full structured state for the active desktop canvas (or specified `canvas_id`), including `camera`, live desktop `viewport`, `worldBounds`, `selectedNodeIds`, `selectedEdgeId`, `nodes[]` (with item metadata, prompts, text, node-bound strokes, incoming/outgoing edges), `groups[]`, `edges[]`, `worldStrokes[]`, and `chains[][]`.
+- `render_canvas` — **Headless canvas renderer** (no OS screen capture or visible window required). Renders nodes (assets, sketch boards, text notes), groups, solid directional edges, **both node-bound and world-space freehand brush drawings**, selection highlights, and `#1`, `#2`... index badges into a PNG/JPEG `ImageContent` plus a JSON manifest mapping each badge to exact pixel/world bounds and node content.
+  - `target`: `"node"` (single `node_id` / `item_id`), `"selection"` (live multi-selection), `"nodes"` (explicit `node_ids`), `"all"` (entire canvas including world brush strokes), `"viewport"` (exact current desktop display area), or `"region"` (arbitrary world rect `{x, y, width, height}`).
+  - Options: `include_context` (show neighbors inside the framed bounds), `padding`, `max_width` / `max_height` (128–4096), `quality` (`"thumbnail"` | `"original"`), `format` (`"png"` | `"jpeg"`), `theme` (`"auto"` | `"light"` | `"dark"`), `show_grid`, `show_selection`, `show_labels`, `include_nodes`, `include_strokes`.
+- `create_canvas` / `add_to_canvas` / `import_to_canvas` / `create_canvas_item_version` — Create canvases, place library items, import new images directly onto a canvas, or create linked version nodes (write-gated).
+
+### 5. Desktop UI Control
 - `set_workspace_view` — Navigate a Bowerbird desktop window (pass `window_key` from `list_windows` to target a specific window) to a `nav` view, `folder_id`, or `search_query` and/or highlight `select_item_ids` (accepts raw or `<libraryId>:<itemId>`) so the user can visually inspect results.
 
 ## Search Query Syntax

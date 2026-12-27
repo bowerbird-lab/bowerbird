@@ -374,3 +374,22 @@ func TestArchMCPServerDecoupled(t *testing.T) {
 		}
 	}
 }
+
+func TestArchCanvasDecoupled(t *testing.T) {
+	forbidden := []string{
+		"bowerbird/core",
+		"bowerbird/internal",
+		"github.com/nsgo-dev/nsgo",
+		"modernc.org/sqlite",
+	}
+	pkgs := listGoPackages(t, ".", "./pkg/canvas/...")
+	for _, pkg := range pkgs {
+		for _, imp := range pkg.Imports {
+			for _, bad := range forbidden {
+				if imp == bad || strings.HasPrefix(imp, bad+"/") {
+					t.Errorf("pkg/canvas package %s must stay decoupled and not import %s", pkg.ImportPath, imp)
+				}
+			}
+		}
+	}
+}

@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -357,29 +358,77 @@ func (w *Workspace) snapshotCanvasMCPState(winKey string) *mcpserver.CanvasState
 	for _, id := range selIDs {
 		selSet[id] = true
 	}
-	strokesByNode := make(map[string][]mcpserver.CanvasStroke)
-	for _, st := range c.Data.Strokes {
-		if st.TargetItemID == "" {
-			continue
+	cam := c.Data.Camera
+	nodesData := c.Data.Nodes
+	groupsData := c.Data.Groups
+	edgesData := c.Data.Edges
+	strokesData := c.Data.Strokes
+	selectedEdgeID := ""
+	var viewport *mcpserver.CanvasViewport
+	if eng := w.activeCanvasEngine; eng != nil {
+		cam = eng.Camera()
+		if engNodes := eng.Nodes(); len(engNodes) > 0 || len(nodesData) == 0 {
+			nodesData = engNodes
 		}
+		if engGroups := eng.Groups(); len(engGroups) > 0 {
+			groupsData = engGroups
+		}
+		if engEdges := eng.Edges(); len(engEdges) > 0 || len(edgesData) == 0 {
+			edgesData = engEdges
+		}
+		if engStrokes := eng.Strokes(); len(engStrokes) > 0 || len(strokesData) == 0 {
+			strokesData = engStrokes
+		}
+		_, selectedEdgeID = eng.SelectionState()
+		vw, vh := eng.ViewportSize()
+		if vw > 0 && vh > 0 {
+			z := cam.Zoom
+			if z <= 0 {
+				z = 1
+			}
+			dark := w.scope != nil && w.scope.Dark()
+			viewport = &mcpserver.CanvasViewport{
+				X:              cam.X,
+				Y:              cam.Y,
+				Width:          vw / z,
+				Height:         vh / z,
+				ViewportWidth:  int(math.Round(vw)),
+				ViewportHeight: int(math.Round(vh)),
+				Zoom:           z,
+				Dark:           dark,
+			}
+		}
+	}
+
+	strokesByNode := make(map[string][]mcpserver.CanvasStroke)
+	worldStrokes := make([]mcpserver.CanvasStroke, 0)
+	for _, st := range strokesData {
 		pts := make([]mcpserver.CanvasStrokePoint, len(st.Points))
 		for i, p := range st.Points {
-			pts[i] = mcpserver.CanvasStrokePoint{X: p.X, Y: p.Y}
+			pts[i] = mcpserver.CanvasStrokePoint{X: p.X, Y: p.Y, P: p.P}
 		}
-		strokesByNode[st.TargetItemID] = append(strokesByNode[st.TargetItemID], mcpserver.CanvasStroke{
+		ms := mcpserver.CanvasStroke{
 			ID:           st.ID,
 			Tool:         st.Tool,
 			Color:        st.Color,
 			Width:        st.Width,
+			Opacity:      st.Opacity,
 			TargetItemID: st.TargetItemID,
+			Text:         st.Text,
+			Index:        st.Index,
 			Points:       pts,
 			CreatedAt:    st.CreatedAt,
-		})
+		}
+		if st.TargetItemID == "" {
+			worldStrokes = append(worldStrokes, ms)
+		} else {
+			strokesByNode[st.TargetItemID] = append(strokesByNode[st.TargetItemID], ms)
+		}
 	}
 	incomingByNode := make(map[string][]string)
 	outgoingByNode := make(map[string][]string)
-	edges := make([]mcpserver.CanvasEdgeInfo, 0, len(c.Data.Edges))
-	for _, e := range c.Data.Edges {
+	edges := make([]mcpserver.CanvasEdgeInfo, 0, len(edgesData))
+	for _, e := range edgesData {
 		edges = append(edges, mcpserver.CanvasEdgeInfo{
 			ID:         e.ID,
 			FromNodeID: e.FromNodeID,
@@ -390,9 +439,18 @@ func (w *Workspace) snapshotCanvasMCPState(winKey string) *mcpserver.CanvasState
 		outgoingByNode[e.FromNodeID] = append(outgoingByNode[e.FromNodeID], e.ToNodeID)
 		incomingByNode[e.ToNodeID] = append(incomingByNode[e.ToNodeID], e.FromNodeID)
 	}
-	nodes := make([]mcpserver.CanvasNodeInfo, 0, len(c.Data.Nodes))
+	groups := make([]mcpserver.CanvasGroupInfo, 0, len(groupsData))
+	for _, g := range groupsData {
+		groups = append(groups, mcpserver.CanvasGroupInfo{
+			ID:        g.ID,
+			Label:     g.Label,
+			Color:     g.Color,
+			CreatedAt: g.CreatedAt,
+		})
+	}
+	nodes := make([]mcpserver.CanvasNodeInfo, 0, len(nodesData))
 	selNodes := make([]mcpserver.CanvasNodeInfo, 0)
-	for _, n := range c.Data.Nodes {
+	for _, n := range nodesData {
 		info := mcpserver.CanvasNodeInfo{
 			ID:              n.ID,
 			Kind:            n.Kind,
@@ -442,15 +500,19 @@ func (w *Workspace) snapshotCanvasMCPState(winKey string) *mcpserver.CanvasState
 		LibraryID:       libID,
 		CanvasID:        c.ID,
 		CanvasName:      c.Name,
-		Camera:          mcpserver.CanvasCamera{X: c.Data.Camera.X, Y: c.Data.Camera.Y, Zoom: c.Data.Camera.Zoom},
-		NodeCount:       len(c.Data.Nodes),
-		EdgeCount:       len(c.Data.Edges),
-		StrokeCount:     len(c.Data.Strokes),
+		Camera:          mcpserver.CanvasCamera{X: cam.X, Y: cam.Y, Zoom: cam.Zoom},
+		Viewport:        viewport,
+		NodeCount:       len(nodesData),
+		EdgeCount:       len(edgesData),
+		StrokeCount:     len(strokesData),
+		SelectedEdgeID:  selectedEdgeID,
 		SelectedNodeIDs: selIDs,
 		SelectedNodes:   selNodes,
 		Nodes:           nodes,
+		Groups:          groups,
 		Edges:           edges,
-		Chains:          core.ComputeCanvasChains(c.Data.Nodes, c.Data.Edges),
+		WorldStrokes:    worldStrokes,
+		Chains:          core.ComputeCanvasChains(nodesData, edgesData),
 	}
 }
 

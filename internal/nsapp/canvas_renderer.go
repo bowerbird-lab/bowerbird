@@ -446,12 +446,14 @@ type CanvasRenderer struct {
 	cardPipe    *gpu.Pipeline
 	capsulePipe *gpu.Pipeline
 	flatPipe    *gpu.Pipeline
+	edgePipe    *gpu.Pipeline
 	uniformRing *gpu.RingBuffer
 	unitQuadVB  *gpu.Buffer
 	gridBG      *gpu.BindGroup
 	cardDynBG   *gpu.BindGroup
 	capsuleBG   *gpu.BindGroup
 	flatBG      *gpu.BindGroup
+	edgeBG      *gpu.BindGroup
 	cardTexBGL  *gpu.BindGroupLayout
 	sampler     *gpu.Sampler
 	fallbackTex *gpu.Texture
@@ -484,6 +486,12 @@ type CanvasRenderer struct {
 	overlayFlatBuf   *gpu.Buffer
 	overlayFlatCap   uint64
 	overlayFlatBytes []byte
+
+	edgeVertBuf       *gpu.Buffer
+	edgeVertCap       uint64
+	edgeVertBytes     []byte
+	edgeFlowTime      float64
+	edgeFlowingActive bool
 
 	texCache      map[string]*gpuTextureEntry
 	itemPathCache map[string]string
@@ -525,6 +533,7 @@ func (r *CanvasRenderer) OnDeviceLost(_ gpu.DeviceLostEvent) {
 	r.cardPipe = nil
 	r.capsulePipe = nil
 	r.flatPipe = nil
+	r.edgePipe = nil
 	r.uniformRing = nil
 	r.unitQuadVB = nil
 	r.worldStrokeBuf = nil
@@ -540,6 +549,9 @@ func (r *CanvasRenderer) OnDeviceLost(_ gpu.DeviceLostEvent) {
 	r.overlayCapCap = 0
 	r.overlayFlatBuf = nil
 	r.overlayFlatCap = 0
+	r.edgeVertBuf = nil
+	r.edgeVertCap = 0
+	r.edgeFlowingActive = false
 	r.hasStrokeCache = false
 	clear(r.texCache)
 	r.dirty = true
@@ -561,10 +573,14 @@ func (r *CanvasRenderer) OnReady(dev *gpu.Device) {
 	r.overlayCapCap = 0
 	r.overlayFlatBuf = nil
 	r.overlayFlatCap = 0
+	r.edgeVertBuf = nil
+	r.edgeVertCap = 0
+	r.edgeFlowingActive = false
 	r.hasStrokeCache = false
 	r.dirty = true
 
 	gridMod, cardMod, capsuleMod, flatMod := canvasGPUShaderModules()
+	edgeMod := canvasFluidEdgeShaderModule()
 	fmtColor := dev.SurfaceFormat()
 
 	quadVB, err := dev.CreateBuffer(r.cx, gpu.BufferDesc{
@@ -624,6 +640,12 @@ func (r *CanvasRenderer) OnReady(dev *gpu.Device) {
 	}
 	r.flatBG, err = dev.CreateBindGroup(r.cx, dynUniformBGL, []gpu.BindGroupEntry{
 		{Binding: 0, Buffer: ring.Buffer(), Size: 16},
+	})
+	if err != nil {
+		return
+	}
+	r.edgeBG, err = dev.CreateBindGroup(r.cx, dynUniformBGL, []gpu.BindGroupEntry{
+		{Binding: 0, Buffer: ring.Buffer(), Size: 32},
 	})
 	if err != nil {
 		return
@@ -743,6 +765,34 @@ func (r *CanvasRenderer) OnReady(dev *gpu.Device) {
 				Attributes: []gpu.VertexAttribute{
 					{Location: 0, Offset: 0, Format: gpu.VertexFloat32x2},
 					{Location: 1, Offset: 8, Format: gpu.VertexFloat32x4},
+				},
+			},
+		},
+		Primitive: gpu.PrimitiveState{
+			Topology: gpu.TopologyTriangleList,
+		},
+		Targets: []gpu.ColorTargetState{{
+			Format: fmtColor,
+			Blend:  gpu.BlendAlpha(),
+		}},
+	})
+	if err != nil {
+		return
+	}
+	r.edgePipe, err = dev.CreatePipeline(r.cx, gpu.PipelineDesc{
+		Label:    "canvas-edge-pipe",
+		Vertex:   gpu.ShaderStage{Module: edgeMod, EntryPoint: "vs_main"},
+		Fragment: gpu.ShaderStage{Module: edgeMod, EntryPoint: "fs_main"},
+		Layouts:  []*gpu.BindGroupLayout{dynUniformBGL},
+		VertexBuffers: []gpu.VertexBufferLayout{
+			{
+				Stride:   gpuCanvasEdgeVertStride,
+				StepMode: gpu.StepVertex,
+				Attributes: []gpu.VertexAttribute{
+					{Location: 0, Offset: 0, Format: gpu.VertexFloat32x4},
+					{Location: 1, Offset: 16, Format: gpu.VertexFloat32x4},
+					{Location: 2, Offset: 32, Format: gpu.VertexFloat32x4},
+					{Location: 3, Offset: 48, Format: gpu.VertexFloat32x4},
 				},
 			},
 		},
@@ -1027,12 +1077,24 @@ func (r *CanvasRenderer) syncLiveStream(live *liveStrokeStream) (bakedCount, tai
 }
 
 func (r *CanvasRenderer) OnFrame(frame *gpu.Frame) {
-	if r.dev == nil || r.gridPipe == nil || r.cardPipe == nil || r.capsulePipe == nil || r.flatPipe == nil || r.uniformRing == nil || r.unitQuadVB == nil {
+	if r.dev == nil || r.gridPipe == nil || r.cardPipe == nil || r.capsulePipe == nil || r.flatPipe == nil || r.edgePipe == nil || r.uniformRing == nil || r.unitQuadVB == nil {
 		return
 	}
 	gen := r.src.RenderGen()
-	if !r.dirty && gen == r.lastGen {
+	motionAllowed := r.ws == nil || r.ws.prefs == nil || r.ws.prefs.Get().MotionMode != MotionReduced
+	animEdges := r.src.RenderMode() == CanvasRenderModeInfinite && r.edgeFlowingActive && motionAllowed
+	if !r.dirty && gen == r.lastGen && !animEdges {
 		return
+	}
+	if animEdges {
+		stepDt := frame.Delta().Seconds()
+		if stepDt <= 0 || stepDt > 0.05 {
+			stepDt = 1.0 / 60.0
+		}
+		r.edgeFlowTime += stepDt
+		if r.edgeFlowTime > 10000 {
+			r.edgeFlowTime -= 10000
+		}
 	}
 	r.dirty = false
 	r.lastGen = gen
@@ -1197,70 +1259,122 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 
 	r.overlayCapBytes = r.overlayCapBytes[:0]
 	r.overlayFlatBytes = r.overlayFlatBytes[:0]
+	r.edgeVertBytes = r.edgeVertBytes[:0]
 
 	accR, accG, accB, accA := colorToRGBAf(r.colors.Accent())
-	edgeDefCol := ui.Black(0.28)
-	if r.cx.Dark() {
-		edgeDefCol = ui.White(0.32)
+	dark := r.cx.Dark()
+	edR, edG, edB := defaultSolidCanvasEdgeRGB(dark)
+	hiAccR := min(accR*0.62+0.42, 1.0)
+	hiAccG := min(accG*0.62+0.42, 1.0)
+	hiAccB := min(accB*0.62+0.42, 1.0)
+	selSet := make(map[string]bool, len(selIDs))
+	for _, id := range selIDs {
+		selSet[id] = true
 	}
-	edR, edG, edB, edA := colorToRGBAf(edgeDefCol)
 
-	for _, e := range r.src.Edges() {
+	hasFlowingEdge := false
+	allEdges := r.src.Edges()
+	selectedEdgeIdx := -1
+	emitEdge := func(e core.CanvasEdge, isSel bool) {
 		fromN, ok0 := r.src.NodeByID(e.FromNodeID)
 		toN, ok1 := r.src.NodeByID(e.ToNodeID)
 		if !ok0 || !ok1 {
+			return
+		}
+		x0 := (fromN.X + fromN.W - cam.X) * zoom
+		y0 := (fromN.Y + fromN.H*0.5 - cam.Y) * zoom
+		x1 := (toN.X - cam.X) * zoom
+		y1 := (toN.Y + toN.H*0.5 - cam.Y) * zoom
+		phase := canvasEdgePhaseSeed(e.ID)
+		if isSel {
+			hasFlowingEdge = true
+			r.edgeVertBytes = appendFluidCanvasEdge(
+				r.edgeVertBytes, x0, y0, x1, y1,
+				1.95, 13.5, 12.0, canvasEdgeFlowSelected, phase,
+				accR, accG, accB, hiAccR, hiAccG, hiAccB,
+				true, true,
+			)
+			return
+		}
+		if shouldCanvasEdgeFlow(e.FromNodeID, e.ToNodeID, selSet) {
+			hasFlowingEdge = true
+			r.edgeVertBytes = appendFluidCanvasEdge(
+				r.edgeVertBytes, x0, y0, x1, y1,
+				1.55, 11.8, 7.5, canvasEdgeFlowItems, phase,
+				accR, accG, accB, hiAccR, hiAccG, hiAccB,
+				true, false,
+			)
+			return
+		}
+		r.edgeVertBytes = appendFluidCanvasEdge(
+			r.edgeVertBytes, x0, y0, x1, y1,
+			1.30, 10.5, 2.0, canvasEdgeFlowDefault, phase,
+			edR, edG, edB, accR, accG, accB,
+			true, false,
+		)
+	}
+	for i, e := range allEdges {
+		if e.ID == selEdgeID && selEdgeID != "" {
+			selectedEdgeIdx = i
 			continue
 		}
-		x0 := float32((fromN.X + fromN.W - cam.X) * zoom)
-		y0 := float32((fromN.Y + fromN.H*0.5 - cam.Y) * zoom)
-		x1 := float32((toN.X - cam.X) * zoom)
-		y1 := float32((toN.Y + toN.H*0.5 - cam.Y) * zoom)
-		if e.ID == selEdgeID {
-			appendEdgeBezierCapsules(&r.overlayCapBytes, &r.overlayFlatBytes, x0, y0, x1, y1, 2.8, accR, accG, accB, 0.95, true)
-		} else {
-			appendEdgeBezierCapsules(&r.overlayCapBytes, &r.overlayFlatBytes, x0, y0, x1, y1, 1.8, edR, edG, edB, edA, true)
-		}
+		emitEdge(e, false)
+	}
+	if selectedEdgeIdx >= 0 {
+		emitEdge(allEdges[selectedEdgeIdx], true)
 	}
 
 	if liveLink != nil {
 		if fromN, ok := r.src.NodeByID(liveLink.FromNodeID); ok {
-			sx0 := float32((fromN.X + fromN.W - cam.X) * zoom)
-			sy0 := float32((fromN.Y + fromN.H*0.5 - cam.Y) * zoom)
-			sx1 := float32(liveLink.CurX)
-			sy1 := float32(liveLink.CurY)
+			sx0 := (fromN.X + fromN.W - cam.X) * zoom
+			sy0 := (fromN.Y + fromN.H*0.5 - cam.Y) * zoom
+			sx1 := float64(liveLink.CurX)
+			sy1 := float64(liveLink.CurY)
 			if liveLink.FromSide == portSideLeft {
-				sx1 = float32((fromN.X - cam.X) * zoom)
-				sy1 = float32((fromN.Y + fromN.H*0.5 - cam.Y) * zoom)
-				sx0 = float32(liveLink.CurX)
-				sy0 = float32(liveLink.CurY)
+				sx1 = (fromN.X - cam.X) * zoom
+				sy1 = (fromN.Y + fromN.H*0.5 - cam.Y) * zoom
+				sx0 = float64(liveLink.CurX)
+				sy0 = float64(liveLink.CurY)
 			}
 			if liveLink.SnapNodeID != "" {
 				if snapN, okS := r.src.NodeByID(liveLink.SnapNodeID); okS {
 					if liveLink.FromSide == portSideLeft {
-						sx0 = float32((snapN.X + snapN.W - cam.X) * zoom)
-						sy0 = float32((snapN.Y + snapN.H*0.5 - cam.Y) * zoom)
+						sx0 = (snapN.X + snapN.W - cam.X) * zoom
+						sy0 = (snapN.Y + snapN.H*0.5 - cam.Y) * zoom
 					} else {
-						sx1 = float32((snapN.X - cam.X) * zoom)
-						sy1 = float32((snapN.Y + snapN.H*0.5 - cam.Y) * zoom)
+						sx1 = (snapN.X - cam.X) * zoom
+						sy1 = (snapN.Y + snapN.H*0.5 - cam.Y) * zoom
 					}
 				}
 			}
-			appendEdgeBezierCapsules(&r.overlayCapBytes, &r.overlayFlatBytes, sx0, sy0, sx1, sy1, 2.2, accR, accG, accB, 0.92, true)
+			hasFlowingEdge = true
+			r.edgeVertBytes = appendFluidCanvasEdge(
+				r.edgeVertBytes, sx0, sy0, sx1, sy1,
+				1.65, 12.0, 9.5, canvasEdgeFlowSelected, 0,
+				accR, accG, accB, hiAccR, hiAccG, hiAccB,
+				true, false,
+			)
 		}
 	} else if pendingLink != nil {
 		if fromN, ok := r.src.NodeByID(pendingLink.FromNodeID); ok {
-			tx := float32((pendingLink.WorldX - cam.X) * zoom)
-			ty := float32((pendingLink.WorldY - cam.Y) * zoom)
-			sx0 := float32((fromN.X + fromN.W - cam.X) * zoom)
-			sy0 := float32((fromN.Y + fromN.H*0.5 - cam.Y) * zoom)
+			tx := (pendingLink.WorldX - cam.X) * zoom
+			ty := (pendingLink.WorldY - cam.Y) * zoom
+			sx0 := (fromN.X + fromN.W - cam.X) * zoom
+			sy0 := (fromN.Y + fromN.H*0.5 - cam.Y) * zoom
 			sx1, sy1 := tx, ty
 			if pendingLink.FromSide == portSideLeft {
-				sx1 = float32((fromN.X - cam.X) * zoom)
-				sy1 = float32((fromN.Y + fromN.H*0.5 - cam.Y) * zoom)
+				sx1 = (fromN.X - cam.X) * zoom
+				sy1 = (fromN.Y + fromN.H*0.5 - cam.Y) * zoom
 				sx0, sy0 = tx, ty
 			}
-			appendEdgeBezierCapsules(&r.overlayCapBytes, &r.overlayFlatBytes, sx0, sy0, sx1, sy1, 2.2, accR, accG, accB, 0.92, true)
-			appendCapsuleDisc(&r.overlayCapBytes, tx, ty, 3.6, packColorRGBA8f(accR, accG, accB, 0.95))
+			hasFlowingEdge = true
+			r.edgeVertBytes = appendFluidCanvasEdge(
+				r.edgeVertBytes, sx0, sy0, sx1, sy1,
+				1.65, 12.0, 9.5, canvasEdgeFlowSelected, 0,
+				accR, accG, accB, hiAccR, hiAccG, hiAccB,
+				true, false,
+			)
+			r.edgeVertBytes = appendCanvasEdgeDot(r.edgeVertBytes, tx, ty, 4.4, 6.0, canvasEdgeFlowSelected, 0.2, accR, accG, accB, hiAccR, hiAccG, hiAccB)
 		}
 	}
 
@@ -1268,22 +1382,50 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 		fromN, ok0 := r.src.NodeByID(brushFromID)
 		toN, ok1 := r.src.NodeByID(brushToID)
 		if ok0 && ok1 {
-			fx := float32((fromN.X + fromN.W - cam.X) * zoom)
-			fy := float32((fromN.Y + fromN.H*0.5 - cam.Y) * zoom)
-			tx := float32((toN.X - cam.X) * zoom)
-			ty := float32((toN.Y + toN.H*0.5 - cam.Y) * zoom)
-			appendEdgeBezierCapsules(&r.overlayCapBytes, &r.overlayFlatBytes, fx, fy, tx, ty, 2.4, accR, accG, accB, 0.88, true)
-			accRGBA := packColorRGBA8f(accR, accG, accB, 0.95)
-			glowRGBA := packColorRGBA8f(accR, accG, accB, 0.28)
-			appendCapsuleDisc(&r.overlayCapBytes, fx, fy, 8.5, glowRGBA)
-			appendCapsuleDisc(&r.overlayCapBytes, fx, fy, 4.5, accRGBA)
-			appendCapsuleDisc(&r.overlayCapBytes, tx, ty, 8.5, glowRGBA)
-			appendCapsuleDisc(&r.overlayCapBytes, tx, ty, 4.5, accRGBA)
+			fx := (fromN.X + fromN.W - cam.X) * zoom
+			fy := (fromN.Y + fromN.H*0.5 - cam.Y) * zoom
+			tx := (toN.X - cam.X) * zoom
+			ty := (toN.Y + toN.H*0.5 - cam.Y) * zoom
+			hasFlowingEdge = true
+			r.edgeVertBytes = appendFluidCanvasEdge(
+				r.edgeVertBytes, fx, fy, tx, ty,
+				1.80, 12.5, 10.5, canvasEdgeFlowSelected, 0,
+				accR, accG, accB, hiAccR, hiAccG, hiAccB,
+				true, true,
+			)
+			accRGBA := packColorRGBA8f(accR, accG, accB, 1.0)
 			tnx := float32((toN.X - cam.X) * zoom)
 			tny := float32((toN.Y - cam.Y) * zoom)
 			tnw := float32(max(12.0, toN.W*zoom))
 			tnh := float32(max(12.0, toN.H*zoom))
 			appendCapsuleRectOutline(&r.overlayCapBytes, tnx, tny, tnw, tnh, 2.2, accRGBA)
+		}
+	}
+	if hasFlowingEdge && !r.edgeFlowingActive {
+		r.dirty = true
+	}
+	r.edgeFlowingActive = hasFlowingEdge
+
+	edgeVertCount := uint32(len(r.edgeVertBytes) / gpuCanvasEdgeVertStride)
+	hasEdgeVerts := edgeVertCount > 0
+	var edgeOff uint32
+	if hasEdgeVerts {
+		edgeU, off, allocErr := r.uniformRing.Alloc(32)
+		if allocErr != nil {
+			hasEdgeVerts = false
+		} else {
+			edgeOff = off
+			dpr := float32(max(1.0, scaleX))
+			darkFlag := float32(0)
+			if dark {
+				darkFlag = 1
+			}
+			packFloats(edgeU.Data, vw, vh, dpr, float32(r.edgeFlowTime), accR, accG, accB, darkFlag)
+			if ok, _ := r.ensureBuffer(&r.edgeVertBuf, &r.edgeVertCap, uint64(len(r.edgeVertBytes)), 64*1024, "canvas-fluid-edges"); ok {
+				r.dev.WriteBuffer(r.edgeVertBuf, 0, r.edgeVertBytes)
+			} else {
+				hasEdgeVerts = false
+			}
 		}
 	}
 
@@ -1629,6 +1771,18 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 				pass.DrawInstanced(6, liveTailCount, 0, 0)
 			}
 		}
+	}
+
+	if hasEdgeVerts {
+		if scissorActive {
+			pass.SetScissor(0, 0, fullW, fullH)
+			scissorActive = false
+		}
+		pass.SetPipeline(r.edgePipe)
+		pass.SetBindGroup(0, r.edgeBG, edgeOff)
+		pass.SetVertexBuffer(0, r.edgeVertBuf, 0)
+		pass.Draw(edgeVertCount, 0)
+		capsulePipeBound = false
 	}
 
 	if hasOverlayCap {

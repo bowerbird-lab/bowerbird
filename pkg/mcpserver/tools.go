@@ -1273,6 +1273,9 @@ func (s *Server) registerTools() {
 			if state != nil && state.CanvasID != "" {
 				if full, fErr := s.backend.GetCanvas(ctx, in.Library, state.CanvasID); fErr == nil && full != nil {
 					full.WindowKey = state.WindowKey
+					full.Camera = state.Camera
+					full.Viewport = state.Viewport
+					full.SelectedEdgeID = state.SelectedEdgeID
 					full.SelectedNodeIDs = state.SelectedNodeIDs
 					selSet := make(map[string]bool, len(state.SelectedNodeIDs))
 					for _, id := range state.SelectedNodeIDs {
@@ -1410,6 +1413,8 @@ func (s *Server) registerTools() {
 		}
 		return nil, res, nil
 	})
+
+	s.registerCanvasRenderTool()
 }
 
 func cleanNonEmpty(values []string) []string {

@@ -22,6 +22,7 @@ Use atomic tools in combination to inspect open windows and libraries, search as
 - Prefer batch operations (get_items, update_item_tags, update_item_folders, batch_update_items, import_items) and kind="thumbnail" for get_item_image.
 - Use import_item for a single asset or import_items for multiple assets (with shared defaults and optional group_as_collection=true) from file_path, url, or base64.
 - Collections / Page Groups (集合 / 页面组) map to variant group tools: get_variant_group, set_variant_group, link_variants, unlink_variant, set_primary_variant (cover / 封面), and reorder_variants.
+- Infinite Canvases: call list_canvases / get_canvas_state for structured nodes, groups, edges, camera/viewport, and world/node brush strokes, and call render_canvas(target=node|selection|nodes|all|viewport|region) to headlessly render the canvas (including sketch boards, text notes, edges, and freehand brush drawings) as an image plus a JSON manifest mapping #1/#2 badges to node contents.
 - trash_items requires special Move to Trash permission in Settings -> MCP; permanent deletion and emptying Trash are never exposed.
 - For full query syntax, composable workflows, and guardrails, read the MCP resource ` + skills.DefaultSkillURI + ` or call get_skill.`
 
@@ -199,6 +200,46 @@ func (s *Server) registerPrompts() {
 					Content: &mcp.TextContent{
 						Text: "Check get_library_stats, list_tags, and list_folders, then fetch a batch of untagged or uncategorized items with search_items. Inspect thumbnails where helpful, summarize a clear tagging/folder plan, and apply updates in batches.",
 					},
+				},
+			},
+		}, nil
+	})
+
+	s.mcpServer.AddPrompt(&mcp.Prompt{
+		Name:        "inspect-canvas",
+		Title:       "Inspect Infinite Canvas Visually",
+		Description: "Render the active or specified infinite canvas (viewport, selection, single node, or full board including brush drawings) and summarize node contents and relationships.",
+		Arguments: []*mcp.PromptArgument{
+			{
+				Name:        "target",
+				Description: "Render target: viewport, selection, all, or node",
+				Required:    false,
+			},
+			{
+				Name:        "goal",
+				Description: "Optional analysis or creative goal",
+				Required:    false,
+			},
+		},
+	}, func(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+		target := "viewport"
+		goal := ""
+		if req != nil && req.Params != nil {
+			if t := strings.TrimSpace(req.Params.Arguments["target"]); t != "" {
+				target = t
+			}
+			goal = strings.TrimSpace(req.Params.Arguments["goal"])
+		}
+		text := "Call get_canvas_state to inspect the active infinite canvas nodes, edges, strokes, and live viewport, then call render_canvas(target=\"" + target + "\", show_labels=true, include_nodes=true) to visually inspect the rendered canvas (including brush annotations, sketch boards, and connected nodes). Correlate #1, #2... badges in the image with manifest.nodes[] when answering."
+		if goal != "" {
+			text += "\n\nGoal: " + goal
+		}
+		return &mcp.GetPromptResult{
+			Description: "Inspect Bowerbird infinite canvas visually and structurally",
+			Messages: []*mcp.PromptMessage{
+				{
+					Role:    "user",
+					Content: &mcp.TextContent{Text: text},
 				},
 			},
 		}, nil

@@ -343,6 +343,24 @@ func (f *fakeBackend) GetAnnotatedNodeImage(_ context.Context, _ string, _ strin
 	return &ItemImage{MimeType: "image/png", Data: []byte("png"), Kind: "annotated"}, nil
 }
 
+func (f *fakeBackend) RenderCanvas(_ context.Context, params RenderCanvasParams) (*RenderCanvasResult, error) {
+	return &RenderCanvasResult{
+		Data:     []byte("fake-png"),
+		MimeType: "image/png",
+		Manifest: RenderCanvasManifest{
+			Target:            params.Target,
+			CanvasID:          params.CanvasID,
+			ImageWidth:        640,
+			ImageHeight:       480,
+			MimeType:          "image/png",
+			Bytes:             8,
+			Scale:             1.0,
+			TotalNodes:        2,
+			RenderedNodeCount: 1,
+		},
+	}, nil
+}
+
 func (f *fakeBackend) WorkspaceBridge() WorkspaceBridge { return f.bridge }
 
 func connectHTTPTestClient(t *testing.T, url string, token string) *mcp.ClientSession {
@@ -704,5 +722,49 @@ func TestQualifiedIDHelpers(t *testing.T) {
 	}
 	if _, _, err := ResolveItemRef("lib_other", "lib_123:abc456"); err == nil {
 		t.Fatalf("expected mismatch error when explicit library conflicts with qualified ID")
+	}
+}
+
+func TestRenderCanvasMCPToolAndPrompt(t *testing.T) {
+	if Version != "1.3.0" {
+		t.Fatalf("Version = %q, want 1.3.0", Version)
+	}
+	backend := &fakeBackend{settings: Settings{Enabled: true, AllowWrite: true}}
+	srv := New(backend)
+	ts := httptest.NewServer(srv.HTTPHandler())
+	defer ts.Close()
+
+	session := connectHTTPTestClient(t, ts.URL, "")
+	defer session.Close()
+
+	ctx := context.Background()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "render_canvas",
+		Arguments: map[string]any{
+			"canvas_id": "cv1",
+			"target":    "all",
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("render_canvas failed: err=%v res=%+v", err, res)
+	}
+	if len(res.Content) != 2 {
+		t.Fatalf("expected 2 content parts (manifest text + image), got %d", len(res.Content))
+	}
+	textPart, ok := res.Content[0].(*mcp.TextContent)
+	if !ok || !strings.Contains(textPart.Text, `"canvasId":"cv1"`) {
+		t.Fatalf("unexpected manifest part: %#v", res.Content[0])
+	}
+	imgPart, ok := res.Content[1].(*mcp.ImageContent)
+	if !ok || imgPart.MIMEType != "image/png" || len(imgPart.Data) == 0 {
+		t.Fatalf("unexpected image part: %#v", res.Content[1])
+	}
+
+	promptRes, err := session.GetPrompt(ctx, &mcp.GetPromptParams{
+		Name:      "inspect-canvas",
+		Arguments: map[string]string{"target": "selection"},
+	})
+	if err != nil || len(promptRes.Messages) == 0 {
+		t.Fatalf("GetPrompt inspect-canvas failed: err=%v res=%+v", err, promptRes)
 	}
 }

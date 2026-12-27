@@ -635,7 +635,13 @@ func renderCanvasWorldOverlayLayer(cx *nsgocore.Scope, engine *CanvasEngine, tr 
 func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	engine := NewCanvasEngine(cx, ws)
 	hud := engine.HUD()
-	cx.Cleanup(engine.Dispose)
+	ws.activeCanvasEngine = engine
+	cx.Cleanup(func() {
+		if ws.activeCanvasEngine == engine {
+			ws.activeCanvasEngine = nil
+		}
+		engine.Dispose()
+	})
 	picker := newCanvasPickerState(cx)
 
 	cx.OnKey("v", func() {

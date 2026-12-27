@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	Version             = "1.2.0"
+	Version             = "1.3.0"
 	DefaultMCPPort      = 41596
 	MaxImageBytes       = 8 * 1024 * 1024
 	MaxImportBytes      = 50 * 1024 * 1024
@@ -26,8 +26,11 @@ var (
 	ErrLibraryMismatch   = errors.New("item reference library does not match library parameter")
 	ErrItemNotFound      = errors.New("item not found")
 	ErrFolderNotFound    = errors.New("folder not found")
-	ErrWindowNotFound    = errors.New("requested window was not found")
-	ErrWorkspaceInactive = errors.New("no active desktop workspace window is available")
+	ErrWindowNotFound            = errors.New("requested window was not found")
+	ErrWorkspaceInactive         = errors.New("no active desktop workspace window is available")
+	ErrCanvasViewportUnavailable = errors.New("canvas viewport is unavailable; open the canvas in a desktop window or use target=all, node, nodes, or region")
+	ErrCanvasSelectionEmpty      = errors.New("no nodes are currently selected on the active canvas")
+	ErrCanvasEmpty               = errors.New("canvas has no nodes or strokes to render")
 )
 
 type Settings struct {
@@ -409,6 +412,7 @@ type CanvasSummary struct {
 type CanvasStrokePoint struct {
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
+	P float64 `json:"p,omitempty"`
 }
 
 type CanvasStroke struct {
@@ -416,7 +420,10 @@ type CanvasStroke struct {
 	Tool         string              `json:"tool"`
 	Color        string              `json:"color"`
 	Width        float64             `json:"width"`
+	Opacity      float64             `json:"opacity,omitempty"`
 	TargetItemID string              `json:"targetItemId,omitempty"`
+	Text         string              `json:"text,omitempty"`
+	Index        int                 `json:"index,omitempty"`
 	Points       []CanvasStrokePoint `json:"points"`
 	CreatedAt    int64               `json:"createdAt,omitempty"`
 }
@@ -425,6 +432,42 @@ type CanvasCamera struct {
 	X    float64 `json:"x"`
 	Y    float64 `json:"y"`
 	Zoom float64 `json:"zoom"`
+}
+
+type CanvasRect struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+type CanvasBounds struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+	MinX   float64 `json:"minX"`
+	MinY   float64 `json:"minY"`
+	MaxX   float64 `json:"maxX"`
+	MaxY   float64 `json:"maxY"`
+}
+
+type CanvasViewport struct {
+	X              float64 `json:"x"`
+	Y              float64 `json:"y"`
+	Width          float64 `json:"width"`
+	Height         float64 `json:"height"`
+	ViewportWidth  int     `json:"viewportWidth"`
+	ViewportHeight int     `json:"viewportHeight"`
+	Zoom           float64 `json:"zoom"`
+	Dark           bool    `json:"dark"`
+}
+
+type CanvasGroupInfo struct {
+	ID        string `json:"id"`
+	Label     string `json:"label,omitempty"`
+	Color     string `json:"color,omitempty"`
+	CreatedAt int64  `json:"createdAt,omitempty"`
 }
 
 type CanvasEdgeInfo struct {
@@ -463,19 +506,105 @@ type CanvasNodeInfo struct {
 }
 
 type CanvasState struct {
-	WindowKey       string           `json:"windowKey,omitempty"`
-	LibraryID       string           `json:"libraryId,omitempty"`
-	CanvasID        string           `json:"canvasId"`
-	CanvasName      string           `json:"canvasName"`
-	Camera          CanvasCamera     `json:"camera"`
-	NodeCount       int              `json:"nodeCount"`
-	EdgeCount       int              `json:"edgeCount"`
-	StrokeCount     int              `json:"strokeCount"`
-	SelectedNodeIDs []string         `json:"selectedNodeIds"`
-	SelectedNodes   []CanvasNodeInfo `json:"selectedNodes,omitempty"`
-	Nodes           []CanvasNodeInfo `json:"nodes,omitempty"`
-	Edges           []CanvasEdgeInfo `json:"edges,omitempty"`
-	Chains          [][]string       `json:"chains,omitempty"`
+	WindowKey       string            `json:"windowKey,omitempty"`
+	LibraryID       string            `json:"libraryId,omitempty"`
+	CanvasID        string            `json:"canvasId"`
+	CanvasName      string            `json:"canvasName"`
+	Camera          CanvasCamera      `json:"camera"`
+	Viewport        *CanvasViewport   `json:"viewport,omitempty"`
+	WorldBounds     *CanvasBounds     `json:"worldBounds,omitempty"`
+	NodeCount       int               `json:"nodeCount"`
+	EdgeCount       int               `json:"edgeCount"`
+	StrokeCount     int               `json:"strokeCount"`
+	SelectedEdgeID  string            `json:"selectedEdgeId,omitempty"`
+	SelectedNodeIDs []string          `json:"selectedNodeIds"`
+	SelectedNodes   []CanvasNodeInfo  `json:"selectedNodes,omitempty"`
+	Nodes           []CanvasNodeInfo  `json:"nodes,omitempty"`
+	Groups          []CanvasGroupInfo `json:"groups,omitempty"`
+	Edges           []CanvasEdgeInfo  `json:"edges,omitempty"`
+	WorldStrokes    []CanvasStroke    `json:"worldStrokes,omitempty"`
+	Chains          [][]string        `json:"chains,omitempty"`
+}
+
+type RenderCanvasParams struct {
+	Library        string
+	WindowKey      string
+	CanvasID       string
+	Target         string
+	NodeID         string
+	NodeIDs        []string
+	Region         *CanvasRect
+	IncludeContext bool
+	Padding        *float64
+	MaxWidth       int
+	MaxHeight      int
+	Quality        string
+	Format         string
+	Theme          string
+	ShowGrid       bool
+	ShowSelection  bool
+	ShowLabels     bool
+	IncludeNodes   bool
+	IncludeStrokes bool
+}
+
+type RenderedCanvasNode struct {
+	LabelIndex   int            `json:"labelIndex"`
+	ID           string         `json:"id"`
+	Kind         string         `json:"kind"`
+	MediaType    string         `json:"mediaType,omitempty"`
+	Label        string         `json:"label,omitempty"`
+	Text         string         `json:"text,omitempty"`
+	Prompt       string         `json:"prompt,omitempty"`
+	Status       string         `json:"status,omitempty"`
+	ItemID       string         `json:"itemId,omitempty"`
+	QualifiedID  string         `json:"qualifiedId,omitempty"`
+	X            float64        `json:"x"`
+	Y            float64        `json:"y"`
+	Width        float64        `json:"width"`
+	Height       float64        `json:"height"`
+	RenderX      int            `json:"renderX"`
+	RenderY      int            `json:"renderY"`
+	RenderWidth  int            `json:"renderWidth"`
+	RenderHeight int            `json:"renderHeight"`
+	ZOrder       int            `json:"zOrder"`
+	Selected     bool           `json:"selected,omitempty"`
+	ImageLoaded  bool           `json:"imageLoaded"`
+	StrokeCount  int            `json:"strokeCount,omitempty"`
+	Strokes      []CanvasStroke `json:"strokes,omitempty"`
+	IncomingIDs  []string       `json:"incomingNodeIds,omitempty"`
+	OutgoingIDs  []string       `json:"outgoingNodeIds,omitempty"`
+	Item         *ItemSummary   `json:"item,omitempty"`
+	FilePath     string         `json:"filePath,omitempty"`
+}
+
+type RenderCanvasManifest struct {
+	Target            string               `json:"target"`
+	LibraryID         string               `json:"libraryId,omitempty"`
+	WindowKey         string               `json:"windowKey,omitempty"`
+	CanvasID          string               `json:"canvasId"`
+	CanvasName        string               `json:"canvasName,omitempty"`
+	ImageWidth        int                  `json:"imageWidth"`
+	ImageHeight       int                  `json:"imageHeight"`
+	MimeType          string               `json:"mimeType"`
+	Bytes             int                  `json:"bytes"`
+	Scale             float64              `json:"scale"`
+	WorldRect         CanvasRect           `json:"worldRect"`
+	Viewport          *CanvasViewport      `json:"viewport,omitempty"`
+	TotalNodes        int                  `json:"totalNodes"`
+	RenderedNodeCount int                  `json:"renderedNodeCount"`
+	WorldStrokeCount  int                  `json:"worldStrokeCount"`
+	SelectedEdgeID    string               `json:"selectedEdgeId,omitempty"`
+	Nodes             []RenderedCanvasNode `json:"nodes,omitempty"`
+	Edges             []CanvasEdgeInfo     `json:"edges,omitempty"`
+	Groups            []CanvasGroupInfo    `json:"groups,omitempty"`
+	WorldStrokes      []CanvasStroke       `json:"worldStrokes,omitempty"`
+}
+
+type RenderCanvasResult struct {
+	Data     []byte
+	MimeType string
+	Manifest RenderCanvasManifest
 }
 
 type CanvasAddResult struct {
@@ -589,6 +718,7 @@ type Backend interface {
 	ImportItemToCanvas(ctx context.Context, params CanvasImportParams) (*CanvasAddResult, error)
 	CreateCanvasItemVersion(ctx context.Context, params CanvasVersionParams) (*CanvasVersionResult, error)
 	GetAnnotatedNodeImage(ctx context.Context, library string, canvasID string, nodeID string) (*ItemImage, error)
+	RenderCanvas(ctx context.Context, params RenderCanvasParams) (*RenderCanvasResult, error)
 
 	WorkspaceBridge() WorkspaceBridge
 }

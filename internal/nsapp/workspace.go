@@ -207,6 +207,7 @@ type Workspace struct {
 	canvasID              *nsgocore.Signal[string]
 	canvases              *nsgocore.Signal[[]core.CanvasSummary]
 	activeCanvas          *nsgocore.Signal[*core.Canvas]
+	activeCanvasEngine    *CanvasEngine
 	canvasRev             *nsgocore.Signal[int]
 	canvasSelectedNodeIDs *nsgocore.Signal[[]string]
 	canvasSearchQuery     *nsgocore.Signal[string]

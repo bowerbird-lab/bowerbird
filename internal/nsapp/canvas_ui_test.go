@@ -18,6 +18,7 @@ import (
 	"bowerbird/internal/i18n"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"github.com/nsgo-dev/nsgo/ui"
 )
@@ -1653,5 +1654,129 @@ func TestCanvasEngine_GroupStackLayoutSingleOpsAndSmartEdit(t *testing.T) {
 	eng.TriggerAIGenerate(tr, "")
 	if lastImgCount != 2 {
 		t.Fatalf("expected 2 direct library ref images sent to AI edit API, got %d", lastImgCount)
+	}
+}
+
+func TestCanvasFluidEdgeShaderFlowRuleAndGPUReadback(t *testing.T) {
+	if canvasFluidEdgeShaderModule() == nil {
+		t.Fatal("canvasFluidEdgeWGSL failed to compile")
+	}
+	if shouldCanvasEdgeFlow("a", "b", nil) {
+		t.Fatal("expected idle edge not to flow")
+	}
+	if !shouldCanvasEdgeFlow("a", "b", map[string]bool{"a": true}) {
+		t.Fatal("expected single selected node edge to flow")
+	}
+	if !shouldCanvasEdgeFlow("a", "b", map[string]bool{"a": true, "b": true}) {
+		t.Fatal("expected edge between selected nodes to flow")
+	}
+	if shouldCanvasEdgeFlow("b", "c", map[string]bool{"a": true, "b": true}) {
+		t.Fatal("expected edge outside multi-selection not to flow")
+	}
+
+	var (
+		edgeUB   *gpu.Buffer
+		edgeVB   *gpu.Buffer
+		edgeBG   *gpu.BindGroup
+		edgePipe *gpu.Pipeline
+		verts    []byte
+	)
+	verts = appendFluidCanvasEdge(
+		verts, 40, 100, 360, 100,
+		2.0, 13.0, 12.0, canvasEdgeFlowSelected, 0.1,
+		0.13, 0.77, 0.37, 0.55, 0.95, 0.70,
+		true, true,
+	)
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		return gpu.View(cx, gpu.ViewProps{
+			TestID: "canvas-fluid-edge-gpu",
+			Style:  nsgocore.Style{Width: nsgocore.Pt(400), Height: nsgocore.Pt(200)},
+			OnReady: func(dev *gpu.Device) {
+				var err error
+				edgeUB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+					Label: "test-fluid-edge-u",
+					Usage: gpu.UsageUniform | gpu.UsageCopyDst,
+					Data:  make([]byte, 32),
+				})
+				if err != nil {
+					t.Fatalf("CreateBuffer edgeUB: %v", err)
+				}
+				edgeVB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+					Label: "test-fluid-edge-vb",
+					Usage: gpu.UsageVertex | gpu.UsageCopyDst,
+					Data:  verts,
+				})
+				if err != nil {
+					t.Fatalf("CreateBuffer edgeVB: %v", err)
+				}
+				bgl, err := dev.CreateBindGroupLayout(cx, []gpu.BindGroupLayoutEntry{
+					{Binding: 0, Visibility: gpu.StageVertex | gpu.StageFragment, Type: gpu.BindingUniform},
+				})
+				if err != nil {
+					t.Fatalf("CreateBindGroupLayout: %v", err)
+				}
+				edgeBG, err = dev.CreateBindGroup(cx, bgl, []gpu.BindGroupEntry{{Binding: 0, Buffer: edgeUB}})
+				if err != nil {
+					t.Fatalf("CreateBindGroup: %v", err)
+				}
+				edgePipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+					Label:    "test-fluid-edge-pipe",
+					Vertex:   gpu.ShaderStage{Module: canvasFluidEdgeShaderModule(), EntryPoint: "vs_main"},
+					Fragment: gpu.ShaderStage{Module: canvasFluidEdgeShaderModule(), EntryPoint: "fs_main"},
+					Layouts:  []*gpu.BindGroupLayout{bgl},
+					VertexBuffers: []gpu.VertexBufferLayout{{
+						Stride:   gpuCanvasEdgeVertStride,
+						StepMode: gpu.StepVertex,
+						Attributes: []gpu.VertexAttribute{
+							{Location: 0, Offset: 0, Format: gpu.VertexFloat32x4},
+							{Location: 1, Offset: 16, Format: gpu.VertexFloat32x4},
+							{Location: 2, Offset: 32, Format: gpu.VertexFloat32x4},
+							{Location: 3, Offset: 48, Format: gpu.VertexFloat32x4},
+						},
+					}},
+					Targets: []gpu.ColorTargetState{{
+						Format: dev.SurfaceFormat(),
+						Blend:  gpu.BlendAlpha(),
+					}},
+				})
+				if err != nil {
+					t.Fatalf("CreatePipeline: %v", err)
+				}
+			},
+			OnFrame: func(frame *gpu.Frame) {
+				if edgePipe == nil {
+					return
+				}
+				var uBuf [32]byte
+				packFloats(uBuf[:], 400, 200, 1, 0.35, 0.13, 0.77, 0.37, 1)
+				frame.Device().WriteBuffer(edgeUB, 0, uBuf[:])
+				pass := frame.BeginRenderPass(gpu.RenderPassDesc{})
+				pass.ClearColor(nsgocore.RGB(0x16161A))
+				pass.SetPipeline(edgePipe)
+				pass.SetBindGroup(0, edgeBG)
+				pass.SetVertexBuffer(0, edgeVB, 0)
+				pass.Draw(uint32(len(verts)/gpuCanvasEdgeVertStride), 0)
+				pass.End()
+				frame.Submit()
+			},
+		})
+	}, nsgotest.Size(400, 200), nsgotest.ManualFrames())
+
+	app.Advance(16 * time.Millisecond)
+	img, err := app.GPUReadPixels("id:canvas-fluid-edge-gpu")
+	if err != nil {
+		t.Fatalf("GPUReadPixels: %v", err)
+	}
+	foundSolid := false
+	for y := 85; y <= 115; y++ {
+		c := img.RGBAAt(200, y)
+		if c.A == 255 && c.G > 160 {
+			foundSolid = true
+			break
+		}
+	}
+	if !foundSolid {
+		t.Fatal("expected solid opaque fluid edge pixels in GPU readback")
 	}
 }
