@@ -166,3 +166,103 @@ func (s *Server) registerCanvasRenderTool() {
 		}, nil, nil
 	})
 }
+
+type createCollageInput struct {
+	Library        string   `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path. Defaults to the active library."`
+	WindowKey      string   `json:"window_key,omitempty" jsonschema:"Optional desktop window key from list_windows when using use_selection or default active canvas."`
+	CanvasID       string   `json:"canvas_id,omitempty" jsonschema:"Optional canvas ID from list_canvases (used for node_ids, use_selection in canvas, or add_to_canvas). Defaults to the active canvas."`
+	ItemIDs        []string `json:"item_ids,omitempty" jsonschema:"Library item IDs (raw or qualified libraryId:itemId) to stitch into one image."`
+	NodeIDs        []string `json:"node_ids,omitempty" jsonschema:"Infinite canvas node IDs (or item IDs on the canvas) to stitch together, preserving strokes and optional board layout."`
+	UseSelection   bool     `json:"use_selection,omitempty" jsonschema:"When true and neither item_ids nor node_ids are given, stitch the currently selected canvas nodes or gallery items in the desktop window."`
+	Layout         string   `json:"layout,omitempty" jsonschema:"Collage layout: auto (default: horizontal for 2 images, grid for 3+), horizontal, vertical, grid, or board (preserve canvas spatial positions)."`
+	Columns        int      `json:"columns,omitempty" jsonschema:"Optional column count override when layout is grid."`
+	Gap            *int     `json:"gap,omitempty" jsonschema:"Spacing in pixels between images (default 16)."`
+	Padding        *int     `json:"padding,omitempty" jsonschema:"Outer margin in pixels around the collage board (default 24)."`
+	Background     string   `json:"background,omitempty" jsonschema:"Board background color: hex like #FFFFFF (default), white, black, or transparent."`
+	MaxWidth       int      `json:"max_width,omitempty" jsonschema:"Maximum output width in pixels (default 2048, range 128-4096)."`
+	MaxHeight      int      `json:"max_height,omitempty" jsonschema:"Maximum output height in pixels (default 2048, range 128-4096)."`
+	Format         string   `json:"format,omitempty" jsonschema:"Output encoding: png (default) or jpeg."`
+	ShowLabels     bool     `json:"show_labels,omitempty" jsonschema:"Overlay #1, #2... badges on each stitched image (default false)."`
+	IncludeStrokes *bool    `json:"include_strokes,omitempty" jsonschema:"Bake node-bound brush annotations onto canvas nodes when stitching node_ids (default true)."`
+	SaveToLibrary  *bool    `json:"save_to_library,omitempty" jsonschema:"Import the rendered collage into the library as a new item (default true). Set false for pure headless render output."`
+	AddToCanvas    bool     `json:"add_to_canvas,omitempty" jsonschema:"When save_to_library is true, also place the rendered collage onto the infinite canvas (default false)."`
+	Name           string   `json:"name,omitempty" jsonschema:"Optional item name when saving to library."`
+	FolderID       string   `json:"folder_id,omitempty" jsonschema:"Optional folder ID when saving to library."`
+	Tags           []string `json:"tags,omitempty" jsonschema:"Optional tags to attach when saving to library."`
+	ReturnImage    *bool    `json:"return_image,omitempty" jsonschema:"Include the rendered collage image payload in the tool response (default true)."`
+}
+
+func (s *Server) registerCollageTool() {
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "create_collage",
+		Description: "Headlessly stitch 2 or more library images or infinite-canvas nodes onto a clean board and render them into a single composite PNG/JPEG image (horizontal, vertical, grid, or freeform canvas board layout). Ideal for combining multiple reference images into one image for AI image generation. Supports saving to the library, placing onto an infinite canvas, and returning the rendered image directly without GUI.",
+		Annotations: writeAnnotations("Create Image Collage", false, false),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createCollageInput) (*mcp.CallToolResult, any, error) {
+		itemIDs := cleanNonEmpty(in.ItemIDs)
+		nodeIDs := cleanNonEmpty(in.NodeIDs)
+		if len(itemIDs) == 0 && len(nodeIDs) == 0 && !in.UseSelection {
+			return toolError(errors.New("item_ids, node_ids, or use_selection=true is required")), nil, nil
+		}
+
+		layout := strings.ToLower(strings.TrimSpace(in.Layout))
+		if layout == "" {
+			layout = "auto"
+		}
+		switch layout {
+		case "auto", "horizontal", "row", "h", "vertical", "column", "col", "v", "grid", "board", "canvas", "freeform":
+		default:
+			return toolError(errors.New("layout must be auto, horizontal, vertical, grid, or board")), nil, nil
+		}
+
+		format := strings.ToLower(strings.TrimSpace(in.Format))
+		if format == "" {
+			format = "png"
+		} else if format == "jpg" {
+			format = "jpeg"
+		}
+		if format != "png" && format != "jpeg" {
+			return toolError(errors.New("format must be png or jpeg")), nil, nil
+		}
+
+		res, err := s.backend.CreateCollage(ctx, CreateCollageParams{
+			Library:        strings.TrimSpace(in.Library),
+			WindowKey:      strings.TrimSpace(in.WindowKey),
+			CanvasID:       strings.TrimSpace(in.CanvasID),
+			ItemIDs:        itemIDs,
+			NodeIDs:        nodeIDs,
+			UseSelection:   in.UseSelection,
+			Layout:         layout,
+			Columns:        in.Columns,
+			Gap:            in.Gap,
+			Padding:        in.Padding,
+			Background:     strings.TrimSpace(in.Background),
+			MaxWidth:       in.MaxWidth,
+			MaxHeight:      in.MaxHeight,
+			Format:         format,
+			ShowLabels:     in.ShowLabels,
+			IncludeStrokes: defaultBool(in.IncludeStrokes, true),
+			SaveToLibrary:  defaultBool(in.SaveToLibrary, true),
+			AddToCanvas:    in.AddToCanvas,
+			Name:           strings.TrimSpace(in.Name),
+			FolderID:       strings.TrimSpace(in.FolderID),
+			Tags:           cleanNonEmpty(in.Tags),
+		})
+		if err != nil {
+			return toolError(err), nil, nil
+		}
+		manifestJSON, err := json.Marshal(res.Manifest)
+		if err != nil {
+			return toolError(err), nil, nil
+		}
+		content := []mcp.Content{
+			&mcp.TextContent{Text: string(manifestJSON)},
+		}
+		if defaultBool(in.ReturnImage, true) && len(res.Data) > 0 {
+			content = append(content, &mcp.ImageContent{
+				Data:     res.Data,
+				MIMEType: res.MimeType,
+			})
+		}
+		return &mcp.CallToolResult{Content: content}, nil, nil
+	})
+}

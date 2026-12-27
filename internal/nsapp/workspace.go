@@ -2604,6 +2604,49 @@ func (w *Workspace) GroupSelectedAsVariants(primaryID string) {
 	w.RefreshAll()
 }
 
+func (w *Workspace) CreateCollageFromSelected(layout string, successToast string) {
+	if w == nil || w.svc == nil {
+		return
+	}
+	sel := slices.Clone(w.selectedIDs.Get())
+	if len(sel) < 2 {
+		return
+	}
+	folderID := ""
+	if w.nav.Get() == NavFolder {
+		folderID = strings.TrimSpace(w.folderID.Get())
+	}
+	run := func() {
+		resp, err := w.svc.CreateCollage(core.CollageRequest{
+			ItemIDs:       sel,
+			Layout:        layout,
+			SaveToLibrary: true,
+			FolderID:      folderID,
+		})
+		w.postUI(func() {
+			if w.isDisposed() {
+				return
+			}
+			if err != nil {
+				w.Toast(ui.ToastError, err.Error())
+				return
+			}
+			w.RefreshAll()
+			if resp != nil && resp.Item != nil {
+				w.SelectItem(resp.Item.ID, false)
+			}
+			if successToast != "" {
+				w.Toast(ui.ToastSuccess, successToast)
+			}
+		})
+	}
+	if w.syncLoad {
+		run()
+		return
+	}
+	go run()
+}
+
 func (w *Workspace) RequestDeleteSelected() {
 	if w.svc == nil {
 		return

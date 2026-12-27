@@ -1110,6 +1110,57 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			}),
 		)
 	} else {
+		if len(sel) >= 2 && ws.nav.Get() != NavCanvases {
+			collageBtn := func(testID, label, layout string) nsgocore.Node {
+				return nsgocore.View{
+					TestID: testID,
+					Label:  label,
+					Role:   nsgocore.RoleButton,
+					Style: nsgocore.Style{
+						FlexGrow:       1,
+						Height:         nsgocore.Pt(28),
+						CornerRadius:   7,
+						BorderWidth:    1,
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifyCenter,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Background:  colors.Surface(),
+							BorderColor: colors.Border(),
+							Hover:       &nsgocore.Style{Background: colors.Hover()},
+						}
+					},
+					OnPress: func(nsgocore.PressEvent) {
+						ws.CreateCollageFromSelected(layout, tr.T("multiInspector.collageCreated"))
+					},
+					Children: []nsgocore.Node{
+						ui.Text(label, 11.5, ui.Medium, colors.Text),
+					},
+				}
+			}
+			children = append(children, nsgocore.View{
+				TestID: "inspector-multi-collage",
+				Style:  nsgocore.Style{Gap: 6},
+				Children: []nsgocore.Node{
+					nsgocore.View{
+						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 5},
+						Children: []nsgocore.Node{
+							icons.Node(icons.ImagePlus, 13, colors.Muted),
+							ui.Text(tr.T("multiInspector.collageTitle"), 11.5, ui.Medium, colors.Muted),
+						},
+					},
+					nsgocore.View{
+						Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
+						Children: []nsgocore.Node{
+							collageBtn("inspector-multi-collage-horizontal", tr.T("multiInspector.collageHorizontal"), "horizontal"),
+							collageBtn("inspector-multi-collage-vertical", tr.T("multiInspector.collageVertical"), "vertical"),
+							collageBtn("inspector-multi-collage-grid", tr.T("multiInspector.collageGrid"), "grid"),
+						},
+					},
+				},
+			})
+		}
 		children = append(children,
 			appui.FullWidthButton(ui.ButtonOutline, "inspector-group-variants", tr.T("variants.groupSelected"), icons.Layers, func() {
 				ws.GroupSelectedAsVariants(sel[0])

@@ -1415,6 +1415,7 @@ func (s *Server) registerTools() {
 	})
 
 	s.registerCanvasRenderTool()
+	s.registerCollageTool()
 }
 
 func cleanNonEmpty(values []string) []string {

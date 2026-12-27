@@ -93,6 +93,7 @@ type stubCanvasMCPHost struct {
 	state *mcpserver.CanvasState
 }
 
+func (s *stubCanvasMCPHost) Emit(string, any)                             {}
 func (s *stubCanvasMCPHost) ListWindows() ([]mcpserver.WindowInfo, error) { return nil, nil }
 func (s *stubCanvasMCPHost) GetWorkspaceContext(bool) (*mcpserver.WorkspaceContext, error) {
 	return nil, nil
@@ -275,5 +276,45 @@ func TestMCPCanvasHeadlessRenderAllTargets(t *testing.T) {
 	})
 	if err != nil || vpRes.Manifest.RenderedNodeCount != 2 || vpRes.Manifest.Viewport == nil {
 		t.Fatalf("RenderCanvas viewport failed: err=%v manifest=%+v", err, vpRes.Manifest)
+	}
+
+	secondPNG := base64.StdEncoding.EncodeToString(makeTestPNG(64, 64, color.NRGBA{R: 50, G: 100, B: 220, A: 255}))
+	secondItem, err := mgr.ImportFromBase64("side.png", secondPNG)
+	if err != nil {
+		t.Fatalf("ImportFromBase64: %v", err)
+	}
+
+	collageDry, err := b.CreateCollage(ctx, mcpserver.CreateCollageParams{
+		ItemIDs:       []string{c.Data.Nodes[0].ItemID, secondItem.ID},
+		Layout:        "horizontal",
+		Format:        "png",
+		SaveToLibrary: false,
+	})
+	if err != nil || collageDry.Manifest.Saved || collageDry.Manifest.Layout != "horizontal" || len(collageDry.Data) == 0 || len(collageDry.Manifest.Placements) != 2 {
+		t.Fatalf("CreateCollage headless dry-run failed: err=%v manifest=%+v bytes=%d", err, collageDry.Manifest, len(collageDry.Data))
+	}
+
+	collageCanvas, err := b.CreateCollage(ctx, mcpserver.CreateCollageParams{
+		CanvasID:       canvasID,
+		NodeIDs:        []string{c.Data.Nodes[0].ID, "board_1"},
+		Layout:         "board",
+		Format:         "png",
+		IncludeStrokes: true,
+		SaveToLibrary:  true,
+		AddToCanvas:    true,
+		Name:           "Board Stitch",
+	})
+	if err != nil {
+		t.Fatalf("CreateCollage board save+canvas failed: %v", err)
+	}
+	if !collageCanvas.Manifest.Saved || collageCanvas.Manifest.Item == nil || collageCanvas.Manifest.NodeID == "" || collageCanvas.Manifest.Layout != "board" {
+		t.Fatalf("unexpected board collage manifest: %+v", collageCanvas.Manifest)
+	}
+	updatedCanvas, err := mgr.GetCanvas(canvasID)
+	if err != nil {
+		t.Fatalf("GetCanvas after collage: %v", err)
+	}
+	if len(updatedCanvas.Data.Nodes) != len(c.Data.Nodes)+1 {
+		t.Fatalf("expected collage node appended to canvas, got %d nodes (was %d)", len(updatedCanvas.Data.Nodes), len(c.Data.Nodes))
 	}
 }

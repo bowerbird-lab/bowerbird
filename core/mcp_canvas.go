@@ -1081,3 +1081,143 @@ func (b *mcpBackend) RenderCanvas(_ context.Context, params mcpserver.RenderCanv
 		Manifest: manifest,
 	}, nil
 }
+
+func (b *mcpBackend) CreateCollage(_ context.Context, params mcpserver.CreateCollageParams) (*mcpserver.CreateCollageResult, error) {
+	libRef := strings.TrimSpace(params.Library)
+	canvasID := strings.TrimSpace(params.CanvasID)
+	nodeIDs := make([]string, 0, len(params.NodeIDs))
+	itemIDs := make([]string, 0, len(params.ItemIDs))
+
+	for _, raw := range params.ItemIDs {
+		parsedLib, id := mcpserver.ParseItemRef(raw)
+		if id == "" {
+			continue
+		}
+		if libRef == "" && parsedLib != "" {
+			libRef = parsedLib
+		}
+		itemIDs = append(itemIDs, id)
+	}
+	for _, raw := range params.NodeIDs {
+		parsedLib, id := mcpserver.ParseItemRef(raw)
+		if id == "" {
+			continue
+		}
+		if libRef == "" && parsedLib != "" {
+			libRef = parsedLib
+		}
+		nodeIDs = append(nodeIDs, id)
+	}
+
+	br := b.WorkspaceBridge()
+	if br != nil && (params.UseSelection || ((len(nodeIDs) > 0 || params.AddToCanvas) && canvasID == "")) {
+		if st, err := br.GetCanvasState(strings.TrimSpace(params.WindowKey)); err == nil && st != nil && st.CanvasID != "" {
+			if canvasID == "" {
+				canvasID = st.CanvasID
+			}
+			if libRef == "" && st.LibraryID != "" {
+				libRef = st.LibraryID
+			}
+			if params.UseSelection && len(nodeIDs) == 0 && len(itemIDs) == 0 && len(st.SelectedNodeIDs) > 0 {
+				nodeIDs = append(nodeIDs, st.SelectedNodeIDs...)
+			}
+		}
+		if params.UseSelection && len(nodeIDs) == 0 && len(itemIDs) == 0 {
+			var wc *mcpserver.WorkspaceContext
+			var err error
+			if wk := strings.TrimSpace(params.WindowKey); wk != "" {
+				wc, err = br.GetWindowContext(wk, false)
+			} else {
+				wc, err = br.GetWorkspaceContext(false)
+			}
+			if err == nil && wc != nil {
+				if libRef == "" && wc.Library != nil && wc.Library.ID != "" {
+					libRef = wc.Library.ID
+				}
+				for _, raw := range wc.SelectedIDs {
+					_, id := mcpserver.ParseItemRef(raw)
+					if id != "" {
+						itemIDs = append(itemIDs, id)
+					}
+				}
+			}
+		}
+	}
+
+	mgr, release, err := b.resolveManager(libRef)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	includeStrokes := params.IncludeStrokes
+	res, err := mgr.CreateCollage(CollageRequest{
+		ItemIDs:        itemIDs,
+		CanvasID:       canvasID,
+		NodeIDs:        nodeIDs,
+		Layout:         params.Layout,
+		Columns:        params.Columns,
+		Gap:            params.Gap,
+		Padding:        params.Padding,
+		Background:     params.Background,
+		MaxWidth:       params.MaxWidth,
+		MaxHeight:      params.MaxHeight,
+		Format:         params.Format,
+		MaxBytes:       mcpserver.MaxImageBytes,
+		ShowLabels:     params.ShowLabels,
+		IncludeStrokes: &includeStrokes,
+		SaveToLibrary:  params.SaveToLibrary,
+		AddToCanvas:    params.AddToCanvas,
+		Name:           params.Name,
+		FolderID:       params.FolderID,
+		Tags:           params.Tags,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	libID := ""
+	if lib := mgr.GetActiveLibrary(); lib != nil {
+		libID = lib.ID
+	}
+
+	if res.Item != nil && res.NodeID != "" && res.CanvasID != "" && br != nil {
+		br.RefreshActiveCanvas(res.CanvasID)
+	}
+
+	placements := make([]mcpserver.CollagePlacementInfo, len(res.Placements))
+	for i, p := range res.Placements {
+		placements[i] = mcpserver.CollagePlacementInfo{
+			Index:  p.Index,
+			ID:     p.ID,
+			Label:  p.Label,
+			X:      p.X,
+			Y:      p.Y,
+			Width:  p.Width,
+			Height: p.Height,
+		}
+	}
+
+	manifest := mcpserver.CreateCollageManifest{
+		LibraryID:   libID,
+		CanvasID:    res.CanvasID,
+		NodeID:      res.NodeID,
+		Layout:      res.Layout,
+		ImageWidth:  res.Width,
+		ImageHeight: res.Height,
+		MimeType:    res.MimeType,
+		Bytes:       len(res.Data),
+		Saved:       res.Item != nil,
+		Placements:  placements,
+	}
+	if res.Item != nil {
+		detail := toMCPItemDetailWithLib(*res.Item, libID)
+		manifest.Item = &detail
+	}
+
+	return &mcpserver.CreateCollageResult{
+		Data:     res.Data,
+		MimeType: res.MimeType,
+		Manifest: manifest,
+	}, nil
+}

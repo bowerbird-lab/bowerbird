@@ -3117,12 +3117,84 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 
 			if len(sel) >= 2 {
 				hasGroup := engine.SelectionHasGroup()
-				hasRefCapable := false
+				refCapableCount := 0
 				for _, id := range sel {
 					if nd, ok := engine.NodeByID(id); ok && engine.isAIRefCapableNode(nd) {
-						hasRefCapable = true
-						break
+						refCapableCount++
 					}
+				}
+				hasRefCapable := refCapableCount > 0
+				collagePopover := base.Popover{
+					TestID:       "canvas-sel-collage-popover",
+					Open:         hud.SelCollageOpen.Get,
+					Placement:    nsgocore.PlaceBottom,
+					Align:        nsgocore.AlignCenter,
+					Offset:       6,
+					Margin:       8,
+					OnOpenChange: func(v bool, _ base.Reason) { hud.SelCollageOpen.Set(v) },
+					Style:        nsgocore.Style{CornerRadius: 7},
+					PopupStyle: nsgocore.Style{
+						Width:           nsgocore.Pt(160),
+						Padding:         nsgocore.All(6),
+						CornerRadius:    10,
+						BorderWidth:     1,
+						Gap:             2,
+						TransformOrigin: selOrigin,
+						Transition:      selTr,
+					},
+					PopupStyleFunc: func() nsgocore.Style {
+						t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceBottom, nsgocore.AlignCenter)
+						ps := overlayPopupStyle(cx, host, ws, 10)
+						ps.TransformOrigin = o
+						ps.Transition = t
+						return ps
+					},
+					StartingStyle: selStart,
+					EndingStyle:   selEnd,
+					Trigger: nsgocore.View{
+						TestID: "canvas-sel-collage-btn",
+						Label:  tr.T("canvas.collage"),
+						Style: nsgocore.Style{
+							Height:       nsgocore.Pt(28),
+							Padding:      nsgocore.Symmetric(0, 9),
+							CornerRadius: 7,
+							Direction:    nsgocore.Row,
+							AlignItems:   nsgocore.AlignCenter,
+							Gap:          4,
+						},
+						StyleFunc: func() nsgocore.Style {
+							if hud.SelCollageOpen.Get() {
+								return nsgocore.Style{Background: colors.Pressed()}
+							}
+							return nsgocore.Style{
+								Background: nsgocore.Transparent,
+								Hover:      &nsgocore.Style{Background: colors.Hover()},
+							}
+						},
+						Children: []nsgocore.Node{
+							icons.Node(icons.ImagePlus, 13.5, colors.Text),
+							ui.Text(tr.T("canvas.collage"), 12, ui.Medium, colors.Text),
+							icons.Node(icons.ChevronDown, 12, colors.Muted),
+						},
+					},
+					Children: []nsgocore.Node{
+						popoverMenuRow("canvas-sel-collage-horizontal", tr.T("canvas.collageHorizontal"), func() {
+							hud.SelCollageOpen.Set(false)
+							engine.StitchSelectedNodes("horizontal", tr.T("canvas.collageCreated"))
+						}),
+						popoverMenuRow("canvas-sel-collage-vertical", tr.T("canvas.collageVertical"), func() {
+							hud.SelCollageOpen.Set(false)
+							engine.StitchSelectedNodes("vertical", tr.T("canvas.collageCreated"))
+						}),
+						popoverMenuRow("canvas-sel-collage-grid", tr.T("canvas.collageGrid"), func() {
+							hud.SelCollageOpen.Set(false)
+							engine.StitchSelectedNodes("grid", tr.T("canvas.collageCreated"))
+						}),
+						popoverMenuRow("canvas-sel-collage-board", tr.T("canvas.collageBoard"), func() {
+							hud.SelCollageOpen.Set(false)
+							engine.StitchSelectedNodes("board", tr.T("canvas.collageCreated"))
+						}),
+					},
 				}
 				layoutPopover := base.Popover{
 					TestID:       "canvas-sel-layout-popover",
@@ -3217,6 +3289,9 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 					children = append(children, floatActionBtn("canvas-sel-ai-ref", tr.T("canvas.img2img"), icons.Sparkles, true, func() {
 						engine.AddSelectedAsAIRefs()
 					}))
+				}
+				if refCapableCount >= 2 {
+					children = append(children, collagePopover)
 				}
 				children = append(children, floatActionBtn("canvas-sel-stack", tr.T("canvas.stackNodes"), icons.Layers, false, func() {
 					engine.StackSelected()

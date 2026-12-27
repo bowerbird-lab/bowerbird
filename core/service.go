@@ -436,6 +436,13 @@ func (s *Service) ReorderCanvases(orderedIDs []string) error {
 	return s.mgr.ReorderCanvases(orderedIDs)
 }
 
+func (s *Service) CreateCollage(req CollageRequest) (*CollageResponse, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.CreateCollage(req)
+}
+
 func (s *Service) GetAIImageSettings() AIImageSettings {
 	if s.mgr == nil || s.mgr.userData == nil {
 		return DefaultAIImageSettings()

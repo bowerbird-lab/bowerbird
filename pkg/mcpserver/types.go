@@ -607,6 +607,60 @@ type RenderCanvasResult struct {
 	Manifest RenderCanvasManifest
 }
 
+type CreateCollageParams struct {
+	Library        string
+	WindowKey      string
+	CanvasID       string
+	ItemIDs        []string
+	NodeIDs        []string
+	UseSelection   bool
+	Layout         string
+	Columns        int
+	Gap            *int
+	Padding        *int
+	Background     string
+	MaxWidth       int
+	MaxHeight      int
+	Format         string
+	ShowLabels     bool
+	IncludeStrokes bool
+	SaveToLibrary  bool
+	AddToCanvas    bool
+	Name           string
+	FolderID       string
+	Tags           []string
+}
+
+type CollagePlacementInfo struct {
+	Index  int    `json:"index"`
+	ID     string `json:"id,omitempty"`
+	Label  string `json:"label,omitempty"`
+	X      int    `json:"x"`
+	Y      int    `json:"y"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+type CreateCollageManifest struct {
+	LibraryID   string                 `json:"libraryId,omitempty"`
+	CanvasID    string                 `json:"canvasId,omitempty"`
+	NodeID      string                 `json:"nodeId,omitempty"`
+	Layout      string                 `json:"layout"`
+	ImageWidth  int                    `json:"imageWidth"`
+	ImageHeight int                    `json:"imageHeight"`
+	MimeType    string                 `json:"mimeType"`
+	Bytes       int                    `json:"bytes"`
+	Saved       bool                   `json:"saved"`
+	Item        *ItemDetail            `json:"item,omitempty"`
+	Placements  []CollagePlacementInfo `json:"placements,omitempty"`
+}
+
+type CreateCollageResult struct {
+	Data     []byte
+	MimeType string
+	Manifest CreateCollageManifest
+}
+
 type CanvasAddResult struct {
 	Canvas     *CanvasState `json:"canvas"`
 	AddedItems []ItemDetail `json:"addedItems,omitempty"`
@@ -719,6 +773,7 @@ type Backend interface {
 	CreateCanvasItemVersion(ctx context.Context, params CanvasVersionParams) (*CanvasVersionResult, error)
 	GetAnnotatedNodeImage(ctx context.Context, library string, canvasID string, nodeID string) (*ItemImage, error)
 	RenderCanvas(ctx context.Context, params RenderCanvasParams) (*RenderCanvasResult, error)
+	CreateCollage(ctx context.Context, params CreateCollageParams) (*CreateCollageResult, error)
 
 	WorkspaceBridge() WorkspaceBridge
 }

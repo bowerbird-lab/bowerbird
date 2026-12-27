@@ -298,6 +298,7 @@ type CanvasHUD struct {
 	AIRefs                 *nsgocore.Signal[[]canvasAIRef]
 	ArrangeOpen         *nsgocore.Signal[bool]
 	SelLayoutOpen       *nsgocore.Signal[bool]
+	SelCollageOpen      *nsgocore.Signal[bool]
 	SelGroupOpen        *nsgocore.Signal[bool]
 	OutpaintMenuOpen    *nsgocore.Signal[bool]
 	Empty               *nsgocore.Signal[bool]
@@ -422,6 +423,7 @@ func NewCanvasEngine(cx *nsgocore.Scope, ws *Workspace) *CanvasEngine {
 		AIRefs:                 nsgocore.NewSignalFunc[[]canvasAIRef](cx, nil, slices.Equal[[]canvasAIRef]),
 		ArrangeOpen:         nsgocore.NewSignal(cx, false),
 		SelLayoutOpen:       nsgocore.NewSignal(cx, false),
+		SelCollageOpen:      nsgocore.NewSignal(cx, false),
 		SelGroupOpen:        nsgocore.NewSignal(cx, false),
 		OutpaintMenuOpen:    nsgocore.NewSignal(cx, false),
 		Empty:               nsgocore.NewSignal(cx, true),
@@ -2190,6 +2192,108 @@ func (e *CanvasEngine) AddSelectedAsAIRefs() {
 	}
 	e.hud.AIRefs.Set(cur)
 	e.hud.AIBarOpen.Set(true)
+}
+
+func (e *CanvasEngine) StitchSelectedNodes(layout string, successToast string) {
+	if e == nil || e.ws == nil || e.ws.svc == nil || e.lastCanvasID == "" {
+		return
+	}
+	stitchIDs := make([]string, 0, len(e.selectedIDs))
+	minY := math.MaxFloat64
+	maxX := -math.MaxFloat64
+	maxZ := 0
+	for _, n := range e.nodes {
+		if n.ZOrder > maxZ {
+			maxZ = n.ZOrder
+		}
+	}
+	for _, id := range e.selectedIDs {
+		n, ok := e.NodeByID(id)
+		if !ok || !e.isAIRefCapableNode(n) {
+			continue
+		}
+		stitchIDs = append(stitchIDs, n.ID)
+		if n.X+n.W > maxX {
+			maxX = n.X + n.W
+		}
+		if n.Y < minY {
+			minY = n.Y
+		}
+	}
+	if len(stitchIDs) < 2 {
+		return
+	}
+
+	e.commitToWorkspace(true)
+	e.ws.FlushCanvasSave()
+
+	canvasID := e.lastCanvasID
+	includeStrokes := true
+	placeX := math.Round(maxX + 64)
+	placeY := math.Round(minY)
+	zOrder := maxZ + 1
+
+	run := func() {
+		resp, err := e.ws.svc.CreateCollage(core.CollageRequest{
+			CanvasID:       canvasID,
+			NodeIDs:        stitchIDs,
+			Layout:         layout,
+			IncludeStrokes: &includeStrokes,
+			SaveToLibrary:  true,
+		})
+		e.ws.postUI(func() {
+			if e.ws.isDisposed() || e.lastCanvasID != canvasID {
+				return
+			}
+			if err != nil {
+				e.ws.Toast(ui.ToastError, err.Error())
+				return
+			}
+			if resp == nil || resp.Item == nil {
+				return
+			}
+			item := *resp.Item
+			w, h := 360.0, 360.0
+			if resp.Width > 0 && resp.Height > 0 {
+				aspect := float64(resp.Width) / float64(resp.Height)
+				if aspect >= 1 {
+					w = 420
+					h = math.Max(140, math.Round(w/aspect))
+				} else {
+					h = 420
+					w = math.Max(140, math.Round(h*aspect))
+				}
+			}
+			newNode := core.CanvasNode{
+				ID:        fmt.Sprintf("node_%d", time.Now().UnixNano()),
+				Kind:      core.CanvasNodeKindItem,
+				ItemID:    item.ID,
+				MediaType: core.DetectCanvasMediaType(&item),
+				Label:     item.Name,
+				X:         placeX,
+				Y:         placeY,
+				W:         w,
+				H:         h,
+				ZOrder:    zOrder,
+				Status:    core.CanvasNodeStatusDone,
+				CreatedAt: time.Now().UnixMilli(),
+			}
+			e.pushUndo(e.snapshotHistory())
+			e.setNodes(append(slices.Clone(e.nodes), newNode))
+			e.setSelectedIDs([]string{newNode.ID})
+			e.setSelectedEdgeID("")
+			e.commitToWorkspace(true)
+			e.ws.RefreshAll()
+			if successToast != "" {
+				e.ws.Toast(ui.ToastSuccess, successToast)
+			}
+		})
+	}
+	if e.ws.syncLoad {
+		run()
+		return
+	}
+	go run()
 }
 
 func (e *CanvasEngine) AddItemIDsAsAIRefs(itemIDs []string) {

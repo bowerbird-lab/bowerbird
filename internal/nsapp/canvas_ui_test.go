@@ -2148,3 +2148,74 @@ func TestCanvasFloatingPanelsAndInspectorSelectionSync(t *testing.T) {
 		t.Fatalf("expected inspector activeItem cleared when canvas selection cleared, got %+v", active)
 	}
 }
+
+func TestCanvasAndGalleryCollageFlow(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CollageUITest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	pA := writeTestPNG(t, t.TempDir(), "left.png", 160, 120, color.RGBA{R: 220, G: 50, B: 50, A: 255})
+	pB := writeTestPNG(t, t.TempDir(), "right.png", 120, 160, color.RGBA{R: 50, G: 110, B: 230, A: 255})
+	imported, err := svc.ImportFiles([]string{pA, pB})
+	if err != nil || len(imported) != 2 {
+		t.Fatalf("ImportFiles: len=%d err=%v", len(imported), err)
+	}
+	itA, itB := imported[0], imported[1]
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 800))
+	ws.RefreshAll()
+
+	ws.setSelectedIDs([]string{itA.ID, itB.ID})
+	app.Advance(16 * time.Millisecond)
+	app.Find("id:inspector-multi-collage")
+	app.Press("id:inspector-multi-collage-horizontal")
+	app.Advance(16 * time.Millisecond)
+
+	galleryItems, err := svc.GetItems("", "newest")
+	if err != nil || len(galleryItems) != 3 {
+		t.Fatalf("expected 3 library items after gallery collage, got %d (err=%v)", len(galleryItems), err)
+	}
+	activeGallery := ws.activeItem.Get()
+	if activeGallery == nil || activeGallery.ID == itA.ID || activeGallery.ID == itB.ID {
+		t.Fatalf("expected newly created gallery collage item selected, got %+v", activeGallery)
+	}
+
+	app.Press("id:rail-nav-canvases")
+	app.Press("id:canvas-empty-create")
+	app.Type("id:create-canvas-name", "Collage Board")
+	app.Press("id:create-canvas-submit")
+	app.Find("id:canvas-stage")
+
+	cur := ws.activeCanvas.Get()
+	ws.AddItemsToCanvasAt(cur.ID, []string{itA.ID}, 120, 140)
+	ws.AddItemsToCanvasAt(cur.ID, []string{itB.ID}, 460, 140)
+	cur = ws.activeCanvas.Get()
+	nodeA, nodeB := cur.Data.Nodes[0].ID, cur.Data.Nodes[1].ID
+
+	eng := ws.activeCanvasEngine
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	eng.setSelectedIDs([]string{nodeA, nodeB})
+	app.Advance(16 * time.Millisecond)
+
+	app.Press("id:canvas-sel-collage-btn")
+	app.Press("id:canvas-sel-collage-board")
+	app.Advance(16 * time.Millisecond)
+
+	if len(eng.nodes) != 3 {
+		t.Fatalf("expected 3 canvas nodes after board collage, got %d", len(eng.nodes))
+	}
+	if len(eng.selectedIDs) != 1 || eng.selectedIDs[0] == nodeA || eng.selectedIDs[0] == nodeB {
+		t.Fatalf("expected newly created collage node selected, got %v", eng.selectedIDs)
+	}
+	afterItems, err := svc.GetItems("", "newest")
+	if err != nil || len(afterItems) != 4 {
+		t.Fatalf("expected 4 library items after canvas collage, got %d (err=%v)", len(afterItems), err)
+	}
+}

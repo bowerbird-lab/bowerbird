@@ -361,6 +361,26 @@ func (f *fakeBackend) RenderCanvas(_ context.Context, params RenderCanvasParams)
 	}, nil
 }
 
+func (f *fakeBackend) CreateCollage(_ context.Context, params CreateCollageParams) (*CreateCollageResult, error) {
+	layout := params.Layout
+	if layout == "" || layout == "auto" {
+		layout = "horizontal"
+	}
+	return &CreateCollageResult{
+		Data:     []byte("fake-collage-png"),
+		MimeType: "image/png",
+		Manifest: CreateCollageManifest{
+			CanvasID:    params.CanvasID,
+			Layout:      layout,
+			ImageWidth:  800,
+			ImageHeight: 400,
+			MimeType:    "image/png",
+			Bytes:       16,
+			Saved:       params.SaveToLibrary,
+		},
+	}, nil
+}
+
 func (f *fakeBackend) WorkspaceBridge() WorkspaceBridge { return f.bridge }
 
 func connectHTTPTestClient(t *testing.T, url string, token string) *mcp.ClientSession {
@@ -766,5 +786,28 @@ func TestRenderCanvasMCPToolAndPrompt(t *testing.T) {
 	})
 	if err != nil || len(promptRes.Messages) == 0 {
 		t.Fatalf("GetPrompt inspect-canvas failed: err=%v res=%+v", err, promptRes)
+	}
+
+	collageRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "create_collage",
+		Arguments: map[string]any{
+			"item_ids":        []string{"i1", "i2"},
+			"layout":          "horizontal",
+			"save_to_library": true,
+		},
+	})
+	if err != nil || collageRes.IsError {
+		t.Fatalf("create_collage failed: err=%v res=%+v", err, collageRes)
+	}
+	if len(collageRes.Content) != 2 {
+		t.Fatalf("expected 2 content parts for create_collage, got %d", len(collageRes.Content))
+	}
+	cText, ok := collageRes.Content[0].(*mcp.TextContent)
+	if !ok || !strings.Contains(cText.Text, `"layout":"horizontal"`) || !strings.Contains(cText.Text, `"saved":true`) {
+		t.Fatalf("unexpected collage manifest part: %#v", collageRes.Content[0])
+	}
+	cImg, ok := collageRes.Content[1].(*mcp.ImageContent)
+	if !ok || cImg.MIMEType != "image/png" || len(cImg.Data) == 0 {
+		t.Fatalf("unexpected collage image part: %#v", collageRes.Content[1])
 	}
 }
