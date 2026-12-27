@@ -114,6 +114,9 @@ type canvasNodeContentKey struct {
 	status       string
 	errMsg       string
 	prompt       string
+	refItemID    string
+	nodeW        float64
+	nodeH        float64
 }
 
 const textNodeSkeletonZoom = 0.45
@@ -705,28 +708,7 @@ func renderCanvasOverlayNodeInner(cx *nsgocore.Scope, engine *CanvasEngine, pick
 		}
 	}
 	if key.status == core.CanvasNodeStatusGenerating {
-		return nsgocore.View{
-			PointerEvents: nsgocore.PointerEventsNone,
-			Style: ui.FillRest.Merge(nsgocore.Style{
-				AlignItems:     nsgocore.AlignCenter,
-				JustifyContent: nsgocore.JustifyCenter,
-				Padding:        nsgocore.All(12),
-				Gap:            8,
-			}),
-			StyleFunc: func() nsgocore.Style {
-				return nsgocore.Style{Background: colors.Surface()}
-			},
-			Children: []nsgocore.Node{
-				icons.Node(icons.Sparkles, 24, colors.Accent),
-				ui.Text(tr.T("canvas.aiGenerating"), 12, ui.Semibold, colors.Text),
-				nsgocore.Text{
-					Content:   key.prompt,
-					MaxLines:  3,
-					Style:     nsgocore.Style{FontSize: 10.5, TextAlign: nsgocore.TextAlignCenter},
-					StyleFunc: ui.Colored(colors.Muted),
-				},
-			},
-		}
+		return renderCanvasGeneratingNode(cx, ws, colors, key)
 	}
 	if key.status == core.CanvasNodeStatusError {
 		nodeID := key.id
@@ -955,7 +937,8 @@ func renderCanvasWorldOverlayLayer(cx *nsgocore.Scope, engine *CanvasEngine, pic
 						Children: []nsgocore.Node{
 							nsgocore.Show{
 								When: func() bool {
-									if item().Kind == core.CanvasNodeKindSubject {
+									cur := item()
+									if cur.Kind == core.CanvasNodeKindSubject || cur.Status == core.CanvasNodeStatusGenerating {
 										return false
 									}
 									return hud.EditingLabelNodeID.Get() == nodeID
@@ -994,6 +977,9 @@ func renderCanvasWorldOverlayLayer(cx *nsgocore.Scope, engine *CanvasEngine, pic
 											if !ok {
 												n = item()
 											}
+											if n.Status == core.CanvasNodeStatusGenerating {
+												return
+											}
 											draft.Set(engine.NodeDisplayName(n))
 											hud.EditingLabelNodeID.Set(nodeID)
 										},
@@ -1009,25 +995,36 @@ func renderCanvasWorldOverlayLayer(cx *nsgocore.Scope, engine *CanvasEngine, pic
 											return nsgocore.Style{Hover: &nsgocore.Style{Background: colors.Hover()}}
 										},
 										Children: []nsgocore.Node{
-											func() nsgocore.Node {
-												ic := icons.Image
-												switch initial.Kind {
-												case core.CanvasNodeKindSubject:
-													ic = icons.Tag
-												case core.CanvasNodeKindBoard:
-													ic = icons.Brush
-												default:
-													if initial.MediaType == "video" {
-														ic = icons.Film
-													} else if initial.MediaType == "audio" {
-														ic = icons.Music
+											nsgocore.Show{
+												When: func() bool { return item().Status == core.CanvasNodeStatusGenerating },
+												Then: func(*nsgocore.Scope) nsgocore.Node {
+													return icons.Node(icons.Sparkles, 12, colors.Accent)
+												},
+												Else: func(*nsgocore.Scope) nsgocore.Node {
+													cur := item()
+													ic := icons.Image
+													switch cur.Kind {
+													case core.CanvasNodeKindSubject:
+														ic = icons.Tag
+													case core.CanvasNodeKindBoard:
+														ic = icons.Brush
+													default:
+														if cur.MediaType == "video" {
+															ic = icons.Film
+														} else if cur.MediaType == "audio" {
+															ic = icons.Music
+														}
 													}
-												}
-												return icons.Node(ic, 12, colors.Muted)
-											}(),
+													return icons.Node(ic, 12, colors.Muted)
+												},
+											},
 											nsgocore.Text{
 												ContentFunc: func() string {
-													return engine.NodeDisplayName(item())
+													cur := item()
+													if cur.Status == core.CanvasNodeStatusGenerating {
+														return formatGeneratingNodeTitle(tr, cur)
+													}
+													return engine.NodeDisplayName(cur)
 												},
 												MaxLines:  1,
 												Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
@@ -1065,6 +1062,9 @@ func renderCanvasWorldOverlayLayer(cx *nsgocore.Scope, engine *CanvasEngine, pic
 							status:       n.Status,
 							errMsg:       n.Error,
 							prompt:       n.Prompt,
+							refItemID:    resolveFirstGeneratingRefItemID(engine, n),
+							nodeW:        n.W,
+							nodeH:        n.H,
 						}
 					})
 

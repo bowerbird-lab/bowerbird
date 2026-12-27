@@ -188,8 +188,11 @@ func isOverlayCanvasNode(n core.CanvasNode) bool {
 }
 
 func isLabeledCanvasNode(n core.CanvasNode) bool {
-	if n.Status == core.CanvasNodeStatusGenerating || n.Status == core.CanvasNodeStatusError {
+	if n.Status == core.CanvasNodeStatusError {
 		return false
+	}
+	if n.Status == core.CanvasNodeStatusGenerating {
+		return true
 	}
 	return n.Kind == core.CanvasNodeKindItem ||
 		n.Kind == core.CanvasNodeKindBoard ||
