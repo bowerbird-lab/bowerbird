@@ -92,10 +92,13 @@ func (s AIImageSettings) Configured() bool {
 }
 
 type AIImageReference struct {
-	ItemID  string         `json:"itemId,omitempty"`
-	Strokes []CanvasStroke `json:"strokes,omitempty"`
-	Width   float64        `json:"width,omitempty"`
-	Height  float64        `json:"height,omitempty"`
+	Name        string         `json:"name,omitempty"`
+	Description string         `json:"description,omitempty"`
+	ItemID      string         `json:"itemId,omitempty"`
+	ItemIDs     []string       `json:"itemIds,omitempty"`
+	Strokes     []CanvasStroke `json:"strokes,omitempty"`
+	Width       float64        `json:"width,omitempty"`
+	Height      float64        `json:"height,omitempty"`
 }
 
 type AIImageGenerateRequest struct {
@@ -399,28 +402,47 @@ func CompositeWhiteboardImage(boardW, boardH float64, strokes []CanvasStroke) ([
 	return buf.Bytes(), nil
 }
 
-func CompositeAnnotatedImage(imagePath string, strokes []CanvasStroke) ([]byte, error) {
+func CompositeOriginalAndAnnotatedImages(imagePath string, strokes []CanvasStroke) ([]byte, []byte, error) {
 	f, err := os.Open(imagePath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	src, _, err := image.Decode(f)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	bounds := src.Bounds()
 	w := bounds.Dx()
 	h := bounds.Dy()
 	out := image.NewNRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(out, out.Bounds(), src, bounds.Min, draw.Src)
-	renderStrokesOnNRGBA(out, strokes)
 
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, out); err != nil {
+	var origBuf bytes.Buffer
+	if err := png.Encode(&origBuf, out); err != nil {
+		return nil, nil, err
+	}
+	if len(strokes) == 0 {
+		return origBuf.Bytes(), nil, nil
+	}
+
+	renderStrokesOnNRGBA(out, strokes)
+	var annBuf bytes.Buffer
+	if err := png.Encode(&annBuf, out); err != nil {
+		return nil, nil, err
+	}
+	return origBuf.Bytes(), annBuf.Bytes(), nil
+}
+
+func CompositeAnnotatedImage(imagePath string, strokes []CanvasStroke) ([]byte, error) {
+	origBytes, annBytes, err := CompositeOriginalAndAnnotatedImages(imagePath, strokes)
+	if err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	if len(annBytes) > 0 {
+		return annBytes, nil
+	}
+	return origBytes, nil
 }
 
 func CompositeOutpaintImage(imagePath string, scale float64, aspect string) ([]byte, error) {
@@ -675,41 +697,120 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 		})
 	}
 
+	var guideParts []string
+	hasAnnotatedImage := false
 	var refImages [][]byte
 	for _, ref := range refs {
+		refName := strings.TrimSpace(ref.Name)
+		refDesc := strings.TrimSpace(ref.Description)
+		if len(ref.ItemIDs) > 0 {
+			startIdx := len(refImages) + 1
+			addedCount := 0
+			for _, subItemID := range ref.ItemIDs {
+				subItemID = strings.TrimSpace(subItemID)
+				if subItemID == "" {
+					continue
+				}
+				imgPath, pathErr := m.resolveItemFilePath(subItemID)
+				if pathErr != nil {
+					return nil, pathErr
+				}
+				pngBytes, compErr := CompositeAnnotatedImage(imgPath, nil)
+				if compErr != nil {
+					return nil, fmt.Errorf("prepare subject reference image: %w", compErr)
+				}
+				refImages = append(refImages, pngBytes)
+				addedCount++
+			}
+			if addedCount > 0 && (refName != "" || refDesc != "") {
+				endIdx := startIdx + addedCount - 1
+				var imgRange string
+				if addedCount == 1 {
+					imgRange = fmt.Sprintf("Image %d", startIdx)
+				} else {
+					imgRange = fmt.Sprintf("Images %d-%d", startIdx, endIdx)
+				}
+				label := "the subject"
+				if refName != "" {
+					label = fmt.Sprintf("subject \"@%s\"", refName)
+				}
+				entry := fmt.Sprintf("%s represent %s", imgRange, label)
+				if addedCount == 1 {
+					entry = fmt.Sprintf("%s represents %s", imgRange, label)
+				}
+				if refDesc != "" {
+					entry += fmt.Sprintf(" (%s)", refDesc)
+				}
+				guideParts = append(guideParts, entry)
+			}
+			continue
+		}
 		if strings.TrimSpace(ref.ItemID) != "" {
 			imgPath, pathErr := m.resolveItemFilePath(ref.ItemID)
 			if pathErr != nil {
 				return nil, pathErr
 			}
-			var pngBytes []byte
-			var compErr error
 			if op == AIImageOpOutpaint && len(refs) == 1 {
-				pngBytes, compErr = CompositeOutpaintImage(imgPath, req.OutpaintScale, req.OutpaintAspect)
+				pngBytes, compErr := CompositeOutpaintImage(imgPath, req.OutpaintScale, req.OutpaintAspect)
+				if compErr != nil {
+					return nil, fmt.Errorf("prepare reference image: %w", compErr)
+				}
+				refImages = append(refImages, pngBytes)
+			} else if len(ref.Strokes) > 0 {
+				origBytes, annBytes, compErr := CompositeOriginalAndAnnotatedImages(imgPath, ref.Strokes)
+				if compErr != nil {
+					return nil, fmt.Errorf("prepare reference image: %w", compErr)
+				}
+				origIdx := len(refImages) + 1
+				annIdx := origIdx + 1
+				refImages = append(refImages, origBytes, annBytes)
+				hasAnnotatedImage = true
+				if refName != "" {
+					guideParts = append(guideParts, fmt.Sprintf("Image %d is the clean original image of \"@%s\" and Image %d is \"@%s\" with user-drawn edit annotations/sketches", origIdx, refName, annIdx, refName))
+				} else {
+					guideParts = append(guideParts, fmt.Sprintf("Image %d is the clean original image and Image %d is the same image with user-drawn edit annotations/sketches", origIdx, annIdx))
+				}
 			} else {
-				pngBytes, compErr = CompositeAnnotatedImage(imgPath, ref.Strokes)
+				pngBytes, compErr := CompositeAnnotatedImage(imgPath, nil)
+				if compErr != nil {
+					return nil, fmt.Errorf("prepare reference image: %w", compErr)
+				}
+				imgIdx := len(refImages) + 1
+				refImages = append(refImages, pngBytes)
+				if refName != "" {
+					guideParts = append(guideParts, fmt.Sprintf("Image %d is \"@%s\"", imgIdx, refName))
+				}
 			}
-			if compErr != nil {
-				return nil, fmt.Errorf("prepare reference image: %w", compErr)
-			}
-			refImages = append(refImages, pngBytes)
 		} else if len(ref.Strokes) > 0 {
 			pngBytes, compErr := CompositeWhiteboardImage(ref.Width, ref.Height, ref.Strokes)
 			if compErr != nil {
 				return nil, fmt.Errorf("prepare whiteboard sketch: %w", compErr)
 			}
+			imgIdx := len(refImages) + 1
 			refImages = append(refImages, pngBytes)
+			if refName != "" {
+				guideParts = append(guideParts, fmt.Sprintf("Image %d is sketch board \"@%s\"", imgIdx, refName))
+			}
 		}
+	}
+
+	apiPrompt := prompt
+	if len(guideParts) > 0 {
+		suffix := "."
+		if hasAnnotatedImage {
+			suffix = ". Preserve unannotated details from the original image and apply the requested changes guided by the drawn annotations."
+		}
+		apiPrompt = prompt + "\n\nReference guide: " + strings.Join(guideParts, "; ") + suffix
 	}
 
 	var rawBody []byte
 	var err error
 	if len(refImages) > 0 {
-		rawBody, err = postAIImageEditMulti(ctx, client, cfg, model, prompt, size, refImages)
+		rawBody, err = postAIImageEditMulti(ctx, client, cfg, model, apiPrompt, size, refImages)
 	} else {
-		rawBody, err = postAIImageGeneration(ctx, client, cfg, model, prompt, size, true)
+		rawBody, err = postAIImageGeneration(ctx, client, cfg, model, apiPrompt, size, true)
 		if err != nil && strings.Contains(strings.ToLower(err.Error()), "response_format") {
-			rawBody, err = postAIImageGeneration(ctx, client, cfg, model, prompt, size, false)
+			rawBody, err = postAIImageGeneration(ctx, client, cfg, model, apiPrompt, size, false)
 		}
 	}
 	if err != nil {

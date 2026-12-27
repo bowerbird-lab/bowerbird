@@ -11,10 +11,11 @@ import (
 )
 
 const (
-	CanvasNodeKindItem  = "item"
-	CanvasNodeKindAI    = "ai_gen"
-	CanvasNodeKindText  = "text"
-	CanvasNodeKindBoard = "board"
+	CanvasNodeKindItem    = "item"
+	CanvasNodeKindAI      = "ai_gen"
+	CanvasNodeKindText    = "text"
+	CanvasNodeKindBoard   = "board"
+	CanvasNodeKindSubject = "subject"
 
 	CanvasNodeStatusIdle       = "idle"
 	CanvasNodeStatusGenerating = "generating"
@@ -71,10 +72,11 @@ type CanvasNode struct {
 	Size       string   `json:"size,omitempty"`
 	Model      string   `json:"model,omitempty"`
 	Operation  string   `json:"operation,omitempty"`
-	RefNodeID  string   `json:"refNodeId,omitempty"`
-	RefNodeIDs []string `json:"refNodeIds,omitempty"`
-	RefItemIDs []string `json:"refItemIds,omitempty"`
-	Status     string   `json:"status,omitempty"`
+	RefNodeID      string   `json:"refNodeId,omitempty"`
+	RefNodeIDs     []string `json:"refNodeIds,omitempty"`
+	RefItemIDs     []string `json:"refItemIds,omitempty"`
+	SubjectItemIDs []string `json:"subjectItemIds,omitempty"`
+	Status         string   `json:"status,omitempty"`
 	Error      string   `json:"error,omitempty"`
 	CreatedAt  int64    `json:"createdAt,omitempty"`
 }

@@ -1044,7 +1044,7 @@ func TestCanvasTextNode_SkeletonOnZoomOut(t *testing.T) {
 			H:         220,
 			Status:    core.CanvasNodeStatusDone,
 		}})
-		return renderCanvasOverlayNodeInner(cx, eng, tr, colors, key, item)
+		return renderCanvasOverlayNodeInner(cx, eng, nil, ws, tr, colors, key, item)
 	}), nsgotest.Size(400, 400))
 
 	app.Find("id:canvas-text-preview-txt_skel")
@@ -1787,5 +1787,291 @@ func TestCanvasFluidEdgeShaderFlowRuleAndGPUReadback(t *testing.T) {
 	}
 	if !foundGradientPeak {
 		t.Fatal("expected white gradient transition pixels in GPU readback")
+	}
+}
+
+func TestCanvasPreviewDismissOnSingleEscapeAndBlocksCanvasShortcuts(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasPreviewEscTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	imgPath := writeTestPNG(t, t.TempDir(), "sample.png", 120, 90, color.RGBA{R: 50, G: 120, B: 220, A: 255})
+	imported, err := svc.ImportFiles([]string{imgPath})
+	if err != nil || len(imported) != 1 {
+		t.Fatalf("ImportFiles: len=%d err=%v", len(imported), err)
+	}
+	item := imported[0]
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 800))
+	ws.RefreshAll()
+	app.Press("id:rail-nav-canvases")
+	app.Press("id:canvas-empty-create")
+	app.Type("id:create-canvas-name", "Preview Escape Board")
+	app.Press("id:create-canvas-submit")
+	app.Find("id:canvas-stage")
+
+	cur := ws.activeCanvas.Get()
+	if cur == nil {
+		t.Fatal("expected active canvas")
+	}
+	ws.AddItemsToCanvasAt(cur.ID, []string{item.ID}, 300, 240)
+	cur = ws.activeCanvas.Get()
+	if cur == nil || len(cur.Data.Nodes) != 1 {
+		t.Fatalf("expected 1 added node, got %+v", cur)
+	}
+	nodeID := cur.Data.Nodes[0].ID
+
+	eng := ws.activeCanvasEngine
+	if eng == nil {
+		t.Fatal("expected activeCanvasEngine to be mounted")
+	}
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+
+	n, ok := eng.NodeByID(nodeID)
+	if !ok {
+		t.Fatalf("expected node %s to exist", nodeID)
+	}
+	sx, sy := eng.WorldToScreen(n.X+n.W*0.5, n.Y+n.H*0.5)
+	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
+		Button:   nsgocore.MouseButtonLeft,
+		Position: nsgocore.Point{X: nsgocore.Points(sx), Y: nsgocore.Points(sy)},
+		Clicks:   2,
+	})
+	app.Advance(16 * time.Millisecond)
+	app.Find("id:preview-overlay")
+
+	if !ws.previewOpen.GetUntracked() {
+		t.Fatal("expected double-clicking canvas item node to open preview")
+	}
+	if eng.HandleKeyDown(nsgocore.KeyEvent{Key: "escape"}) {
+		t.Fatal("expected CanvasEngine.HandleKeyDown to ignore Escape while preview is open")
+	}
+	if eng.HandleKeyDown(nsgocore.KeyEvent{Key: "space"}) {
+		t.Fatal("expected CanvasEngine.HandleKeyDown to ignore Space while preview is open")
+	}
+
+	app.Key("Backspace")
+	if _, stillExists := eng.NodeByID(nodeID); !stillExists {
+		t.Fatal("expected Backspace while preview is open not to delete selected canvas node")
+	}
+
+	app.Key("Escape")
+	if ws.previewOpen.GetUntracked() {
+		t.Fatal("expected a single Escape press to close preview opened from canvas")
+	}
+	if len(eng.selectedIDs) != 1 || eng.selectedIDs[0] != nodeID {
+		t.Fatalf("expected canvas node selection to remain intact after closing preview, got %v", eng.selectedIDs)
+	}
+}
+
+func TestCanvasImageNodeDrawAndDualReferenceBadge(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasImageDrawTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	imgPath := writeTestPNG(t, t.TempDir(), "base.png", 160, 120, color.RGBA{R: 40, G: 100, B: 210, A: 255})
+	imported, err := svc.ImportFiles([]string{imgPath})
+	if err != nil || len(imported) != 1 {
+		t.Fatalf("ImportFiles: len=%d err=%v", len(imported), err)
+	}
+	item := imported[0]
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 800))
+	ws.RefreshAll()
+	app.Press("id:rail-nav-canvases")
+	app.Press("id:canvas-empty-create")
+	app.Type("id:create-canvas-name", "Image Draw Board")
+	app.Press("id:create-canvas-submit")
+	app.Find("id:canvas-stage")
+
+	cur := ws.activeCanvas.Get()
+	ws.AddItemsToCanvasAt(cur.ID, []string{item.ID}, 320, 240)
+	cur = ws.activeCanvas.Get()
+	nodeID := cur.Data.Nodes[0].ID
+
+	eng := ws.activeCanvasEngine
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	eng.setSelectedIDs([]string{nodeID})
+	app.Advance(16 * time.Millisecond)
+
+	app.Press("id:canvas-edit-node-btn")
+	app.Find("id:canvas-draw-overlay")
+	if eng.HUD().EditingDrawNodeID.GetUntracked() != nodeID {
+		t.Fatalf("expected draw editor open for image node %s", nodeID)
+	}
+
+	eng.ReplaceNodeStrokes(nodeID, []core.CanvasStroke{
+		{
+			ID:           "st_img_1",
+			Tool:         core.CanvasStrokeToolBrush,
+			Color:        "#EF4444",
+			Width:        6,
+			Opacity:      1,
+			TargetItemID: nodeID,
+			Points:       []core.CanvasStrokePoint{{X: 0.2, Y: 0.2}, {X: 0.8, Y: 0.8}},
+		},
+	})
+	app.Press("id:canvas-draw-done")
+	if app.Exists("id:canvas-draw-overlay") {
+		t.Fatal("expected draw editor to close after clicking Done")
+	}
+
+	eng.AddSelectedAsAIRefs()
+	app.Advance(16 * time.Millisecond)
+	refs := eng.buildAIReferencesFromCanvasRefs(eng.EffectiveAIRefs())
+	if len(refs) != 1 || refs[0].ItemID != item.ID || len(refs[0].Strokes) != 1 {
+		t.Fatalf("expected AI reference with both ItemID and drawn strokes, got %+v", refs)
+	}
+	app.Find("id:canvas-ref-annotated-" + nodeID)
+}
+
+func TestCanvasRendererPrefersOriginalImageWithThumbnailFallback(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasOrigImgTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	imgPath := writeTestPNG(t, t.TempDir(), "highres.png", 640, 480, color.RGBA{R: 20, G: 180, B: 120, A: 255})
+	imported, err := svc.ImportFiles([]string{imgPath})
+	if err != nil || len(imported) != 1 {
+		t.Fatalf("ImportFiles: len=%d err=%v", len(imported), err)
+	}
+	item := imported[0]
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	var renderer *CanvasRenderer
+	_ = nsgotest.Start(t, nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		ws.Bind(cx)
+		eng := NewCanvasEngine(cx, ws)
+		cx.Cleanup(eng.Dispose)
+		renderer = NewCanvasRenderer(cx, ws, eng, ui.ColorsOf(cx))
+		return nsgocore.View{TestID: "canvas-orig-img-root"}
+	}), nsgotest.Size(800, 600))
+	ws.RefreshAll()
+
+	paths := renderer.resolveItemImagePaths(item.ID)
+	if paths.primary != item.FilePath {
+		t.Fatalf("expected primary canvas image path to be original file %q, got %q", item.FilePath, paths.primary)
+	}
+	thumbPath := ws.ItemImagePathCached(item)
+	if thumbPath != "" && thumbPath != item.FilePath && paths.fallback != thumbPath {
+		t.Fatalf("expected fallback canvas image path to be thumbnail %q, got %q", thumbPath, paths.fallback)
+	}
+}
+
+func TestCanvasNodeNamingSubjectAndMentionFlow(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasMentionSubjectTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	p1 := writeTestPNG(t, t.TempDir(), "hero-origin.png", 120, 120, color.RGBA{R: 220, G: 80, B: 40, A: 255})
+	p2 := writeTestPNG(t, t.TempDir(), "turn-front.png", 120, 120, color.RGBA{R: 40, G: 180, B: 80, A: 255})
+	p3 := writeTestPNG(t, t.TempDir(), "turn-side.png", 120, 120, color.RGBA{R: 40, G: 80, B: 220, A: 255})
+	imported, err := svc.ImportFiles([]string{p1, p2, p3})
+	if err != nil || len(imported) != 3 {
+		t.Fatalf("ImportFiles: len=%d err=%v", len(imported), err)
+	}
+	itHero, itFront, itSide := imported[0], imported[1], imported[2]
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 800))
+	ws.RefreshAll()
+	app.Press("id:rail-nav-canvases")
+	app.Press("id:canvas-empty-create")
+	app.Type("id:create-canvas-name", "Mention Board")
+	app.Press("id:create-canvas-submit")
+	app.Find("id:canvas-stage")
+
+	cur := ws.activeCanvas.Get()
+	ws.AddItemsToCanvasAt(cur.ID, []string{itHero.ID}, 260, 220)
+	cur = ws.activeCanvas.Get()
+	imgNodeID := cur.Data.Nodes[0].ID
+
+	eng := ws.activeCanvasEngine
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+	app.Advance(16 * time.Millisecond)
+
+	app.Find("id:canvas-node-label-" + imgNodeID)
+	eng.SetNodeLabel(imgNodeID, "人物")
+	if got := eng.NodeDisplayName(eng.Nodes()[0]); got != "人物" {
+		t.Fatalf("expected canvas-local node name '人物', got %q", got)
+	}
+	libItem, err := svc.GetItem(itHero.ID)
+	if err != nil || libItem.Name == "人物" {
+		t.Fatalf("expected library item name to remain unchanged, got %+v err=%v", libItem, err)
+	}
+
+	app.Press("id:canvas-dock-add-subject")
+	app.Advance(16 * time.Millisecond)
+	var subNode core.CanvasNode
+	for _, n := range eng.Nodes() {
+		if n.Kind == core.CanvasNodeKindSubject {
+			subNode = n
+			break
+		}
+	}
+	if subNode.ID == "" {
+		t.Fatal("expected Subject node to be created from dock")
+	}
+	app.Find("id:canvas-subject-card-" + subNode.ID)
+	eng.SetNodeLabel(subNode.ID, "机甲少女")
+	eng.UpdateNodeText(subNode.ID, "三视图设定")
+	eng.AddItemsToSubject(subNode.ID, []string{itFront.ID, itSide.ID})
+	app.Advance(16 * time.Millisecond)
+	app.Find("id:canvas-subject-item-" + subNode.ID + "-" + itFront.ID)
+	app.Find("id:canvas-subject-item-" + subNode.ID + "-" + itSide.ID)
+
+	app.Press("id:canvas-ai-toggle")
+	eng.HUD().AIPrompt.Set("画一个 @")
+	app.Advance(16 * time.Millisecond)
+	app.Find("id:canvas-mention-popup")
+	app.Find("id:canvas-mention-item-" + imgNodeID)
+	app.Find("id:canvas-mention-item-" + subNode.ID)
+
+	app.Press("id:canvas-mention-item-" + subNode.ID)
+	app.Advance(16 * time.Millisecond)
+	if got := eng.HUD().AIPrompt.GetUntracked(); got != "画一个 @机甲少女 " {
+		t.Fatalf("expected prompt updated with mention, got %q", got)
+	}
+
+	mentioned := eng.ResolvePromptMentionNodes("让 @机甲少女 和 @人物 合影")
+	if len(mentioned) != 2 || mentioned[0].ID != subNode.ID || mentioned[1].ID != imgNodeID {
+		t.Fatalf("unexpected resolved mention order: %+v", mentioned)
+	}
+
+	aiRefs := eng.buildAIReferences([]string{subNode.ID, imgNodeID})
+	if len(aiRefs) != 2 {
+		t.Fatalf("expected 2 AI refs, got %d", len(aiRefs))
+	}
+	if aiRefs[0].Name != "机甲少女" || aiRefs[0].Description != "三视图设定" || len(aiRefs[0].ItemIDs) != 2 {
+		t.Fatalf("unexpected subject AI ref: %+v", aiRefs[0])
+	}
+	if aiRefs[1].Name != "人物" || aiRefs[1].ItemID != itHero.ID {
+		t.Fatalf("unexpected named image AI ref: %+v", aiRefs[1])
 	}
 }

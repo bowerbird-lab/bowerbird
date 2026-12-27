@@ -19,29 +19,31 @@ import (
 const canvasPickerPageSize = 60
 
 type canvasPickerState struct {
-	open        *nsgocore.Signal[bool]
-	query       *nsgocore.Signal[string]
-	folderID    *nsgocore.Signal[string]
-	items       *nsgocore.Signal[[]core.Item]
-	total       *nsgocore.Signal[int]
-	loading     *nsgocore.Signal[bool]
-	scrollY     *nsgocore.Signal[float64]
-	viewportH   *nsgocore.Signal[float64]
-	loadedOnce  bool
-	loadSeq     int
-	searchTimer *time.Timer
+	open                *nsgocore.Signal[bool]
+	targetSubjectNodeID *nsgocore.Signal[string]
+	query               *nsgocore.Signal[string]
+	folderID            *nsgocore.Signal[string]
+	items               *nsgocore.Signal[[]core.Item]
+	total               *nsgocore.Signal[int]
+	loading             *nsgocore.Signal[bool]
+	scrollY             *nsgocore.Signal[float64]
+	viewportH           *nsgocore.Signal[float64]
+	loadedOnce          bool
+	loadSeq             int
+	searchTimer         *time.Timer
 }
 
 func newCanvasPickerState(cx *nsgocore.Scope) *canvasPickerState {
 	p := &canvasPickerState{
-		open:      nsgocore.NewSignal(cx, false),
-		query:     nsgocore.NewSignal(cx, ""),
-		folderID:  nsgocore.NewSignal(cx, ""),
-		items:     nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil),
-		total:     nsgocore.NewSignal(cx, 0),
-		loading:   nsgocore.NewSignal(cx, false),
-		scrollY:   nsgocore.NewSignal(cx, 0.0),
-		viewportH: nsgocore.NewSignal(cx, 300.0),
+		open:                nsgocore.NewSignal(cx, false),
+		targetSubjectNodeID: nsgocore.NewSignal(cx, ""),
+		query:               nsgocore.NewSignal(cx, ""),
+		folderID:            nsgocore.NewSignal(cx, ""),
+		items:               nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil),
+		total:               nsgocore.NewSignal(cx, 0),
+		loading:             nsgocore.NewSignal(cx, false),
+		scrollY:             nsgocore.NewSignal(cx, 0.0),
+		viewportH:           nsgocore.NewSignal(cx, 300.0),
 	}
 	cx.Cleanup(func() {
 		if p.searchTimer != nil {
@@ -54,6 +56,9 @@ func newCanvasPickerState(cx *nsgocore.Scope) *canvasPickerState {
 
 func (p *canvasPickerState) toggle(ws *Workspace) {
 	next := !p.open.Get()
+	if !next {
+		p.targetSubjectNodeID.Set("")
+	}
 	p.open.Set(next)
 	if next && !p.loadedOnce {
 		p.reload(ws, false)
@@ -61,6 +66,15 @@ func (p *canvasPickerState) toggle(ws *Workspace) {
 }
 
 func (p *canvasPickerState) show(ws *Workspace) {
+	p.targetSubjectNodeID.Set("")
+	p.open.Set(true)
+	if !p.loadedOnce {
+		p.reload(ws, false)
+	}
+}
+
+func (p *canvasPickerState) showForSubject(ws *Workspace, nodeID string) {
+	p.targetSubjectNodeID.Set(nodeID)
 	p.open.Set(true)
 	if !p.loadedOnce {
 		p.reload(ws, false)
@@ -172,6 +186,7 @@ func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *c
 					},
 				},
 				appui.GhostIconButton("canvas-picker-close", icons.X, tr.T("common.close"), 24, func() {
+					p.targetSubjectNodeID.Set("")
 					p.open.Set(false)
 				}),
 			},

@@ -9,6 +9,7 @@ import (
 	_ "image/png"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 
@@ -494,7 +495,7 @@ type CanvasRenderer struct {
 	edgeFlowingActive bool
 
 	texCache      map[string]*gpuTextureEntry
-	itemPathCache map[string]string
+	itemPathCache map[string]canvasImagePaths
 
 	physW   int
 	physH   int
@@ -509,7 +510,7 @@ func NewCanvasRenderer(cx *nsgocore.Scope, ws *Workspace, src CanvasRenderSource
 		src:              src,
 		colors:           colors,
 		texCache:         make(map[string]*gpuTextureEntry),
-		itemPathCache:    make(map[string]string),
+		itemPathCache:    make(map[string]canvasImagePaths),
 		nodeStrokeRanges: make(map[string]gpuInstanceRange),
 		dirty:            true,
 	}
@@ -844,24 +845,43 @@ func decodeFileToRGBA(path string, maxSide int) (*image.RGBA, float32, bool) {
 	return dst, aspect, true
 }
 
-func (r *CanvasRenderer) resolveItemImagePath(itemID string) string {
+type canvasImagePaths struct {
+	primary  string
+	fallback string
+}
+
+func (r *CanvasRenderer) resolveItemImagePaths(itemID string) canvasImagePaths {
 	if itemID == "" || r.ws == nil {
-		return ""
+		return canvasImagePaths{}
 	}
 	if p, ok := r.itemPathCache[itemID]; ok {
 		return p
 	}
 	if it, ok := r.ws.CanvasItemByID(itemID); ok {
-		p := r.ws.ItemImagePathCached(it)
-		if p != "" {
-			r.itemPathCache[itemID] = p
+		thumbPath := r.ws.ItemImagePathCached(it)
+		origPath := it.FilePath
+		if origPath == "" && it.ItemPath != "" && it.Filename != "" {
+			origPath = filepath.Join(it.ItemPath, it.Filename)
 		}
-		return p
+		var resolved canvasImagePaths
+		if MediaKind(it) == "image" && origPath != "" {
+			resolved.primary = origPath
+			if thumbPath != "" && thumbPath != origPath {
+				resolved.fallback = thumbPath
+			}
+		} else {
+			resolved.primary = thumbPath
+		}
+		if resolved.primary != "" {
+			r.itemPathCache[itemID] = resolved
+		}
+		return resolved
 	}
-	return ""
+	return canvasImagePaths{}
 }
 
-func (r *CanvasRenderer) textureForPath(path string) (*gpu.BindGroup, float32, bool) {
+func (r *CanvasRenderer) textureForPaths(paths canvasImagePaths) (*gpu.BindGroup, float32, bool) {
+	path := paths.primary
 	if path == "" || r.dev == nil || r.cardTexBGL == nil || r.sampler == nil {
 		return r.fallbackBG, 1, false
 	}
@@ -874,8 +894,12 @@ func (r *CanvasRenderer) textureForPath(path string) (*gpu.BindGroup, float32, b
 	ent := &gpuTextureEntry{loading: true}
 	r.texCache[path] = ent
 	dev := r.dev
+	fallback := paths.fallback
 	run := func() {
 		rgba, aspect, ok := decodeFileToRGBA(path, 2048)
+		if !ok && fallback != "" && fallback != path {
+			rgba, aspect, ok = decodeFileToRGBA(fallback, 2048)
+		}
 		var mips []*image.RGBA
 		if ok && rgba != nil {
 			mips = gpu.GenerateMipChainRGBA(rgba, 0)
@@ -1642,7 +1666,7 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 	}
 
 	for _, n := range nodes {
-		if n.Kind == core.CanvasNodeKindText || n.Status == core.CanvasNodeStatusGenerating || n.Status == core.CanvasNodeStatusError {
+		if n.Kind == core.CanvasNodeKindText || n.Kind == core.CanvasNodeKindSubject || n.Status == core.CanvasNodeStatusGenerating || n.Status == core.CanvasNodeStatusError {
 			continue
 		}
 		sx := float32((n.X - cam.X) * zoom)
@@ -1652,11 +1676,11 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 		if sx+sw+16 < 0 || sy+sh+16 < 0 || sx-16 > vw || sy-16 > vh {
 			continue
 		}
-		var imgPath string
+		var imgPaths canvasImagePaths
 		if n.Kind != core.CanvasNodeKindBoard && n.ItemID != "" {
-			imgPath = r.resolveItemImagePath(n.ItemID)
+			imgPaths = r.resolveItemImagePaths(n.ItemID)
 		}
-		texBG, aspect, hasTex := r.textureForPath(imgPath)
+		texBG, aspect, hasTex := r.textureForPaths(imgPaths)
 		uSlice, dynOff, allocErr := r.uniformRing.Alloc(80)
 		if allocErr != nil {
 			break
@@ -1833,11 +1857,11 @@ func (r *CanvasRenderer) renderFocusedDrawFrame(frame *gpu.Frame) {
 
 	r.syncCommittedStrokes()
 
-	var imgPath string
+	var imgPaths canvasImagePaths
 	if n.Kind != core.CanvasNodeKindBoard && n.ItemID != "" {
-		imgPath = r.resolveItemImagePath(n.ItemID)
+		imgPaths = r.resolveItemImagePaths(n.ItemID)
 	}
-	texBG, aspect, hasTex := r.textureForPath(imgPath)
+	texBG, aspect, hasTex := r.textureForPaths(imgPaths)
 	cardU, cardOff, err := r.uniformRing.Alloc(80)
 	if err != nil {
 		return

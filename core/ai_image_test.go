@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -174,21 +175,28 @@ func TestGenerateAIImageMultiReferenceAndOperations(t *testing.T) {
 
 	var lastImageCount int
 	var lastModel string
+	var lastPrompt string
+	var lastDecodedImages []image.Image
 	var lastDecodedW, lastDecodedH int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/images/edits" {
 			if err := r.ParseMultipartForm(16 << 20); err == nil {
 				lastModel = r.FormValue("model")
+				lastPrompt = r.FormValue("prompt")
 				files := r.MultipartForm.File["image[]"]
 				if len(files) == 0 {
 					files = r.MultipartForm.File["image"]
 				}
 				lastImageCount = len(files)
-				if len(files) > 0 {
-					if f, err := files[0].Open(); err == nil {
+				lastDecodedImages = nil
+				for i, fh := range files {
+					if f, err := fh.Open(); err == nil {
 						if img, _, err := image.Decode(f); err == nil {
-							lastDecodedW = img.Bounds().Dx()
-							lastDecodedH = img.Bounds().Dy()
+							lastDecodedImages = append(lastDecodedImages, img)
+							if i == 0 {
+								lastDecodedW = img.Bounds().Dx()
+								lastDecodedH = img.Bounds().Dy()
+							}
 						}
 						_ = f.Close()
 					}
@@ -244,8 +252,35 @@ func TestGenerateAIImageMultiReferenceAndOperations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateAIImage multi-ref: %v", err)
 	}
-	if res.Model != "model-b" || lastModel != "model-b" || lastImageCount != 2 {
-		t.Fatalf("expected model-b and 2 images, got res.Model=%s lastModel=%s count=%d", res.Model, lastModel, lastImageCount)
+	if res.Model != "model-b" || lastModel != "model-b" || lastImageCount != 3 {
+		t.Fatalf("expected model-b and 3 images (original + annotated + ref2), got res.Model=%s lastModel=%s count=%d", res.Model, lastModel, lastImageCount)
+	}
+	if res.Prompt != "combine both subjects" {
+		t.Fatalf("expected preserved user prompt, got %q", res.Prompt)
+	}
+	if !strings.Contains(lastPrompt, "Image 1 is the clean original image and Image 2 is the same image with user-drawn edit annotations/sketches") {
+		t.Fatalf("expected API prompt to include original+annotated reference guide, got %q", lastPrompt)
+	}
+	if len(lastDecodedImages) != 3 {
+		t.Fatalf("expected 3 decoded images, got %d", len(lastDecodedImages))
+	}
+	origR, origG, origB, _ := lastDecodedImages[0].At(20, 20).RGBA()
+	if origR>>8 < 250 || origG>>8 > 5 || origB>>8 > 5 {
+		t.Fatalf("expected Image 1 to be clean original red image, got rgb=(%d,%d,%d)", origR>>8, origG>>8, origB>>8)
+	}
+	annHasDiff := false
+	for y := 0; y < 40 && !annHasDiff; y++ {
+		for x := 0; x < 40; x++ {
+			r1, g1, b1, _ := lastDecodedImages[0].At(x, y).RGBA()
+			r2, g2, b2, _ := lastDecodedImages[1].At(x, y).RGBA()
+			if r1 != r2 || g1 != g2 || b1 != b2 {
+				annHasDiff = true
+				break
+			}
+		}
+	}
+	if !annHasDiff {
+		t.Fatal("expected Image 2 to contain drawn annotations differing from clean original Image 1")
 	}
 
 	outRes, err := mgr.GenerateAIImage(context.Background(), AIImageGenerateRequest{
@@ -272,5 +307,83 @@ func TestGenerateAIImageMultiReferenceAndOperations(t *testing.T) {
 		RefItemID: it1.ID,
 	}); err != nil {
 		t.Fatalf("GenerateAIImage cutout: %v", err)
+	}
+}
+
+func TestGenerateAIImageSubjectAndNamedReferences(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	generatedPNG := makeTestPNG(32, 32, color.NRGBA{R: 120, G: 200, B: 80, A: 255})
+	b64 := base64.StdEncoding.EncodeToString(generatedPNG)
+
+	var lastImageCount int
+	var lastPrompt string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/images/edits" {
+			if err := r.ParseMultipartForm(16 << 20); err == nil {
+				lastPrompt = r.FormValue("prompt")
+				files := r.MultipartForm.File["image[]"]
+				if len(files) == 0 {
+					files = r.MultipartForm.File["image"]
+				}
+				lastImageCount = len(files)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]string{{"b64_json": b64}},
+		})
+	}))
+	defer srv.Close()
+
+	mgr := NewLibraryManager()
+	t.Cleanup(func() { _ = mgr.CloseLibrary() })
+	if _, err := mgr.CreateLibrary(t.TempDir(), "AIImageSubjectRefTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	if err := mgr.userData.SetAIImageSettings(AIImageSettings{
+		BaseURL:     srv.URL + "/v1",
+		APIKey:      "k",
+		Model:       "model-a",
+		DefaultSize: "1024x1024",
+	}); err != nil {
+		t.Fatalf("SetAIImageSettings: %v", err)
+	}
+
+	bg, err := mgr.ImportFromBase64("bg.png", base64.StdEncoding.EncodeToString(makeTestPNG(32, 32, color.NRGBA{R: 10, G: 20, B: 30, A: 255})))
+	if err != nil {
+		t.Fatalf("Import bg: %v", err)
+	}
+	front, err := mgr.ImportFromBase64("front.png", base64.StdEncoding.EncodeToString(makeTestPNG(32, 32, color.NRGBA{R: 200, G: 10, B: 10, A: 255})))
+	if err != nil {
+		t.Fatalf("Import front: %v", err)
+	}
+	side, err := mgr.ImportFromBase64("side.png", base64.StdEncoding.EncodeToString(makeTestPNG(32, 32, color.NRGBA{R: 10, G: 200, B: 10, A: 255})))
+	if err != nil {
+		t.Fatalf("Import side: %v", err)
+	}
+
+	res, err := mgr.GenerateAIImage(context.Background(), AIImageGenerateRequest{
+		Prompt: "让 @主体 1 站在 @场景 中",
+		References: []AIImageReference{
+			{Name: "场景", ItemID: bg.ID},
+			{Name: "主体 1", Description: "银发机甲少女三视图", ItemIDs: []string{front.ID, side.ID}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("GenerateAIImage subject: %v", err)
+	}
+	if lastImageCount != 3 {
+		t.Fatalf("expected 3 uploaded images (1 scene + 2 subject views), got %d", lastImageCount)
+	}
+	if res.Prompt != "让 @主体 1 站在 @场景 中" {
+		t.Fatalf("expected user prompt preserved, got %q", res.Prompt)
+	}
+	if !strings.Contains(lastPrompt, `Image 1 is "@场景"`) {
+		t.Fatalf("expected named image mapping in prompt, got %q", lastPrompt)
+	}
+	if !strings.Contains(lastPrompt, `Images 2-3 represent subject "@主体 1" (银发机甲少女三视图)`) {
+		t.Fatalf("expected subject multi-image mapping in prompt, got %q", lastPrompt)
 	}
 }

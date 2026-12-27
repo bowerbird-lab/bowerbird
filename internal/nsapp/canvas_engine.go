@@ -180,10 +180,20 @@ func sortCanvasNodesByZ(nodes []core.CanvasNode) []core.CanvasNode {
 
 func isOverlayCanvasNode(n core.CanvasNode) bool {
 	return n.Kind == core.CanvasNodeKindText ||
+		n.Kind == core.CanvasNodeKindSubject ||
 		n.Status == core.CanvasNodeStatusGenerating ||
 		n.Status == core.CanvasNodeStatusError ||
 		n.MediaType == "video" ||
 		n.MediaType == "audio"
+}
+
+func isLabeledCanvasNode(n core.CanvasNode) bool {
+	if n.Status == core.CanvasNodeStatusGenerating || n.Status == core.CanvasNodeStatusError {
+		return false
+	}
+	return n.Kind == core.CanvasNodeKindItem ||
+		n.Kind == core.CanvasNodeKindBoard ||
+		n.Kind == core.CanvasNodeKindSubject
 }
 
 func distPointToSeg(px, py, ax, ay, bx, by float64) float64 {
@@ -246,7 +256,16 @@ func distSegToSeg(ax, ay, bx, by, cx, cy, dx, dy float64) float64 {
 }
 
 func canvasNodeResizable(n core.CanvasNode) bool {
-	return n.Kind == core.CanvasNodeKindText || n.Kind == core.CanvasNodeKindBoard
+	return n.Kind == core.CanvasNodeKindText || n.Kind == core.CanvasNodeKindBoard || n.Kind == core.CanvasNodeKindSubject
+}
+
+type canvasMentionCandidate struct {
+	NodeID      string
+	Kind        string
+	DisplayName string
+	ItemID      string
+	ImageCount  int
+	Description string
 }
 
 type canvasAIRef struct {
@@ -265,6 +284,8 @@ type CanvasHUD struct {
 	SelectedEdgeID         *nsgocore.Signal[string]
 	EditingTextNodeID      *nsgocore.Signal[string]
 	EditingDrawNodeID      *nsgocore.Signal[string]
+	EditingLabelNodeID     *nsgocore.Signal[string]
+	EditingSubjectDescID   *nsgocore.Signal[string]
 	PendingLinkMenu        *nsgocore.Signal[*canvasPendingLinkMenu]
 	AIBarOpen              *nsgocore.Signal[bool]
 	AIBarExpanded          *nsgocore.Signal[bool]
@@ -283,7 +304,9 @@ type CanvasHUD struct {
 	ZoomPercent         *nsgocore.Signal[int]
 	Cursor              *nsgocore.Signal[nsgocore.Cursor]
 	OverlayNodes        *nsgocore.Signal[[]core.CanvasNode]
+	LabelNodes          *nsgocore.Signal[[]core.CanvasNode]
 	OverlayTransformRev *nsgocore.Signal[uint64]
+	LabelTransformRev   *nsgocore.Signal[uint64]
 	StrokesRev          *nsgocore.Signal[uint64]
 	GroupsRev           *nsgocore.Signal[uint64]
 }
@@ -383,9 +406,11 @@ func NewCanvasEngine(cx *nsgocore.Scope, ws *Workspace) *CanvasEngine {
 		BrushWidth:          nsgocore.NewSignal(cx, defaultBrushWidth),
 		SelectedIDs:         nsgocore.NewSignalFunc[[]string](cx, nil, slices.Equal[[]string]),
 		SelectedEdgeID:      nsgocore.NewSignal(cx, ""),
-		EditingTextNodeID:   nsgocore.NewSignal(cx, ""),
-		EditingDrawNodeID:   nsgocore.NewSignal(cx, ""),
-		PendingLinkMenu:     nsgocore.NewSignal[*canvasPendingLinkMenu](cx, nil),
+		EditingTextNodeID:      nsgocore.NewSignal(cx, ""),
+		EditingDrawNodeID:      nsgocore.NewSignal(cx, ""),
+		EditingLabelNodeID:     nsgocore.NewSignal(cx, ""),
+		EditingSubjectDescID:   nsgocore.NewSignal(cx, ""),
+		PendingLinkMenu:        nsgocore.NewSignal[*canvasPendingLinkMenu](cx, nil),
 		AIBarOpen:              nsgocore.NewSignal(cx, false),
 		AIBarExpanded:          nsgocore.NewSignal(cx, false),
 		AIRefDeckHovered:       nsgocore.NewSignal(cx, false),
@@ -403,7 +428,9 @@ func NewCanvasEngine(cx *nsgocore.Scope, ws *Workspace) *CanvasEngine {
 		ZoomPercent:         nsgocore.NewSignal(cx, 100),
 		Cursor:              nsgocore.NewSignal(cx, nsgocore.CursorDefault),
 		OverlayNodes:        nsgocore.NewSignalFunc[[]core.CanvasNode](cx, nil, nil),
+		LabelNodes:          nsgocore.NewSignalFunc[[]core.CanvasNode](cx, nil, nil),
 		OverlayTransformRev: nsgocore.NewSignal(cx, uint64(0)),
+		LabelTransformRev:   nsgocore.NewSignal(cx, uint64(0)),
 		StrokesRev:          nsgocore.NewSignal(cx, uint64(0)),
 		GroupsRev:           nsgocore.NewSignal(cx, uint64(0)),
 	}
@@ -497,20 +524,30 @@ func (e *CanvasEngine) syncOverlayNodes() {
 		if len(e.hud.OverlayNodes.GetUntracked()) != 0 {
 			e.hud.OverlayNodes.Set(nil)
 		}
-		return
+	} else {
+		out := make([]core.CanvasNode, 0, e.overlayCount)
+		for _, n := range e.nodes {
+			if isOverlayCanvasNode(n) {
+				out = append(out, n)
+			}
+		}
+		e.hud.OverlayNodes.Set(out)
 	}
-	out := make([]core.CanvasNode, 0, e.overlayCount)
+	labels := make([]core.CanvasNode, 0, len(e.nodes))
 	for _, n := range e.nodes {
-		if isOverlayCanvasNode(n) {
-			out = append(out, n)
+		if isLabeledCanvasNode(n) {
+			labels = append(labels, n)
 		}
 	}
-	e.hud.OverlayNodes.Set(out)
+	e.hud.LabelNodes.Set(labels)
 }
 
 func (e *CanvasEngine) notifyOverlayTransformIfNeeded() {
 	if e.overlayCount > 0 || e.hasEditFloat || e.hud.PendingLinkMenu.GetUntracked() != nil {
 		e.hud.OverlayTransformRev.Set(e.hud.OverlayTransformRev.GetUntracked() + 1)
+	}
+	if len(e.nodes) > 0 {
+		e.hud.LabelTransformRev.Set(e.hud.LabelTransformRev.GetUntracked() + 1)
 	}
 }
 
@@ -1256,6 +1293,178 @@ func (e *CanvasEngine) UpdateNodeText(nodeID, text string) {
 	e.commitToWorkspace(true)
 }
 
+func (e *CanvasEngine) NodeDisplayName(n core.CanvasNode) string {
+	if lbl := strings.TrimSpace(n.Label); lbl != "" {
+		return lbl
+	}
+	if n.ItemID != "" && e.ws != nil {
+		if it, ok := e.ws.CanvasItemByID(n.ItemID); ok && strings.TrimSpace(it.Name) != "" {
+			return strings.TrimSpace(it.Name)
+		}
+	}
+	if n.Kind == core.CanvasNodeKindSubject {
+		return "Subject"
+	}
+	if n.Kind == core.CanvasNodeKindBoard {
+		return "Board"
+	}
+	return n.ID
+}
+
+func (e *CanvasEngine) SetNodeLabel(nodeID, label string) {
+	idx, ok := e.nodeIndex[nodeID]
+	if !ok || idx < 0 || idx >= len(e.nodes) {
+		return
+	}
+	trimmed := strings.TrimSpace(label)
+	if e.nodes[idx].Label == trimmed {
+		return
+	}
+	e.pushUndo(e.snapshotHistory())
+	updated := slices.Clone(e.nodes)
+	updated[idx].Label = trimmed
+	e.setNodes(updated)
+	e.commitToWorkspace(true)
+}
+
+func (e *CanvasEngine) AddSubjectNode(defaultLabelPrefix, connectFromNodeID string) core.CanvasNode {
+	return e.addSubjectNodeInternal(defaultLabelPrefix, connectFromNodeID, portSideRight, nil)
+}
+
+func (e *CanvasEngine) AddSubjectNodeAt(defaultLabelPrefix, connectNodeID string, connectSide canvasPortSide, wx, wy float64) core.CanvasNode {
+	pos := core.CanvasStrokePoint{X: wx, Y: wy}
+	return e.addSubjectNodeInternal(defaultLabelPrefix, connectNodeID, connectSide, &pos)
+}
+
+func (e *CanvasEngine) addSubjectNodeInternal(defaultLabelPrefix, connectNodeID string, connectSide canvasPortSide, dropPos *core.CanvasStrokePoint) core.CanvasNode {
+	e.finishInteraction()
+	e.ClearPendingLinkMenu()
+	subjectCount := 0
+	maxZ := 0
+	for _, n := range e.nodes {
+		if n.Kind == core.CanvasNodeKindSubject {
+			subjectCount++
+		}
+		if n.ZOrder > maxZ {
+			maxZ = n.ZOrder
+		}
+	}
+	w, h := 300.0, 340.0
+	zoom := clampZoom(e.camera.Zoom)
+	posX := e.camera.X + (e.viewportW*0.5)/zoom - w*0.5
+	posY := e.camera.Y + (e.viewportH*0.5)/zoom - h*0.5
+	if dropPos != nil {
+		if connectSide == portSideLeft {
+			posX = dropPos.X - w
+		} else {
+			posX = dropPos.X
+		}
+		posY = dropPos.Y - h*0.5
+	} else if connectNodeID != "" {
+		if src, ok := e.NodeByID(connectNodeID); ok {
+			posX = src.X + src.W + 84
+			posY = src.Y
+		}
+	}
+	prefix := strings.TrimSpace(defaultLabelPrefix)
+	if prefix == "" {
+		prefix = "Subject"
+	}
+	label := fmt.Sprintf("%s %d", prefix, subjectCount+1)
+	newNode := core.CanvasNode{
+		ID:        fmt.Sprintf("sub_%d", time.Now().UnixNano()),
+		Kind:      core.CanvasNodeKindSubject,
+		MediaType: "subject",
+		Label:     label,
+		X:         math.Round(posX),
+		Y:         math.Round(posY),
+		W:         w,
+		H:         h,
+		ZOrder:    maxZ + 1,
+		Status:    core.CanvasNodeStatusDone,
+		CreatedAt: time.Now().UnixMilli(),
+	}
+	e.pushUndo(e.snapshotHistory())
+	if connectNodeID != "" {
+		fromID, toID := connectNodeID, newNode.ID
+		if connectSide == portSideLeft {
+			fromID, toID = newNode.ID, connectNodeID
+		}
+		e.edges = append(slices.Clone(e.edges), core.CanvasEdge{
+			ID:         fmt.Sprintf("edge_%d", time.Now().UnixNano()),
+			FromNodeID: fromID,
+			ToNodeID:   toID,
+			CreatedAt:  time.Now().UnixMilli(),
+		})
+	}
+	e.setNodes(append(slices.Clone(e.nodes), newNode))
+	e.setSelectedIDs([]string{newNode.ID})
+	e.setSelectedEdgeID("")
+	e.commitToWorkspace(true)
+	return newNode
+}
+
+func (e *CanvasEngine) AddItemsToSubject(nodeID string, itemIDs []string) {
+	if nodeID == "" || len(itemIDs) == 0 {
+		return
+	}
+	idx, ok := e.nodeIndex[nodeID]
+	if !ok || idx < 0 || idx >= len(e.nodes) || e.nodes[idx].Kind != core.CanvasNodeKindSubject {
+		return
+	}
+	existing := make(map[string]bool, len(e.nodes[idx].SubjectItemIDs))
+	for _, id := range e.nodes[idx].SubjectItemIDs {
+		existing[id] = true
+	}
+	nextIDs := slices.Clone(e.nodes[idx].SubjectItemIDs)
+	added := false
+	for _, raw := range itemIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || existing[id] {
+			continue
+		}
+		existing[id] = true
+		nextIDs = append(nextIDs, id)
+		added = true
+	}
+	if !added {
+		return
+	}
+	e.pushUndo(e.snapshotHistory())
+	updated := slices.Clone(e.nodes)
+	updated[idx].SubjectItemIDs = nextIDs
+	e.setNodes(updated)
+	e.commitToWorkspace(true)
+}
+
+func (e *CanvasEngine) RemoveItemFromSubject(nodeID, itemID string) {
+	if nodeID == "" || itemID == "" {
+		return
+	}
+	idx, ok := e.nodeIndex[nodeID]
+	if !ok || idx < 0 || idx >= len(e.nodes) || e.nodes[idx].Kind != core.CanvasNodeKindSubject {
+		return
+	}
+	cur := e.nodes[idx].SubjectItemIDs
+	next := make([]string, 0, len(cur))
+	removed := false
+	for _, id := range cur {
+		if id == itemID {
+			removed = true
+			continue
+		}
+		next = append(next, id)
+	}
+	if !removed {
+		return
+	}
+	e.pushUndo(e.snapshotHistory())
+	updated := slices.Clone(e.nodes)
+	updated[idx].SubjectItemIDs = next
+	e.setNodes(updated)
+	e.commitToWorkspace(true)
+}
+
 func (e *CanvasEngine) hitTestResizeHandle(sx, sy float64) (core.CanvasNode, canvasResizeHandle) {
 	if e.tool != canvasToolSelect {
 		return core.CanvasNode{}, resizeHandleNone
@@ -1738,13 +1947,169 @@ func (e *CanvasEngine) SetAIRefs(refs []canvasAIRef) {
 
 func (e *CanvasEngine) canvasRefFromNode(n core.CanvasNode) canvasAIRef {
 	cat := canvasNodeRefCategory(n)
+	itemID := n.ItemID
+	if itemID == "" && n.Kind == core.CanvasNodeKindSubject && len(n.SubjectItemIDs) > 0 {
+		itemID = n.SubjectItemIDs[0]
+	}
 	return canvasAIRef{
 		Key:       "node:" + n.ID,
 		NodeID:    n.ID,
-		ItemID:    n.ItemID,
+		ItemID:    itemID,
 		MediaType: cat,
-		Label:     n.Label,
+		Label:     e.NodeDisplayName(n),
 	}
+}
+
+func (e *CanvasEngine) AddNodeAsAIRef(nodeID string) {
+	n, ok := e.NodeByID(nodeID)
+	if !ok || !e.isAIRefCapableNode(n) {
+		return
+	}
+	cur := slices.Clone(e.hud.AIRefs.GetUntracked())
+	ref := e.canvasRefFromNode(n)
+	for _, existing := range cur {
+		if existing.Key == ref.Key {
+			e.hud.AIBarOpen.Set(true)
+			return
+		}
+	}
+	cur = append(cur, ref)
+	e.hud.AIRefs.Set(cur)
+	e.hud.AIBarOpen.Set(true)
+}
+
+func (e *CanvasEngine) MentionCandidates(query string) []canvasMentionCandidate {
+	q := strings.ToLower(strings.TrimSpace(query))
+	var subjects []canvasMentionCandidate
+	var others []canvasMentionCandidate
+	for _, n := range e.nodes {
+		if n.Status == core.CanvasNodeStatusGenerating || n.Status == core.CanvasNodeStatusError {
+			continue
+		}
+		if n.Kind == core.CanvasNodeKindSubject {
+			name := e.NodeDisplayName(n)
+			if q != "" && !strings.Contains(strings.ToLower(name), q) {
+				continue
+			}
+			firstItem := ""
+			if len(n.SubjectItemIDs) > 0 {
+				firstItem = n.SubjectItemIDs[0]
+			}
+			subjects = append(subjects, canvasMentionCandidate{
+				NodeID:      n.ID,
+				Kind:        n.Kind,
+				DisplayName: name,
+				ItemID:      firstItem,
+				ImageCount:  len(n.SubjectItemIDs),
+				Description: strings.TrimSpace(n.Text),
+			})
+			continue
+		}
+		if n.Kind == core.CanvasNodeKindItem && n.ItemID != "" && (n.MediaType == "" || n.MediaType == "image") {
+			name := e.NodeDisplayName(n)
+			if q != "" && !strings.Contains(strings.ToLower(name), q) {
+				continue
+			}
+			others = append(others, canvasMentionCandidate{
+				NodeID:      n.ID,
+				Kind:        n.Kind,
+				DisplayName: name,
+				ItemID:      n.ItemID,
+				ImageCount:  1,
+			})
+			continue
+		}
+		if n.Kind == core.CanvasNodeKindBoard && e.StrokeCountForNode(n.ID) > 0 {
+			name := e.NodeDisplayName(n)
+			if q != "" && !strings.Contains(strings.ToLower(name), q) {
+				continue
+			}
+			others = append(others, canvasMentionCandidate{
+				NodeID:      n.ID,
+				Kind:        n.Kind,
+				DisplayName: name,
+				ImageCount:  1,
+			})
+		}
+	}
+	return append(subjects, others...)
+}
+
+func extractActiveMentionQuery(prompt string, candidates []canvasMentionCandidate) (string, int, bool) {
+	atIdx := strings.LastIndex(prompt, "@")
+	if atIdx < 0 {
+		return "", -1, false
+	}
+	tail := prompt[atIdx+1:]
+	if strings.ContainsAny(tail, "\n\r") {
+		return "", -1, false
+	}
+	if strings.HasSuffix(tail, " ") {
+		trimmed := strings.ToLower(strings.TrimSpace(tail))
+		for _, c := range candidates {
+			if strings.ToLower(strings.TrimSpace(c.DisplayName)) == trimmed {
+				return "", -1, false
+			}
+		}
+	}
+	return tail, atIdx, true
+}
+
+func (e *CanvasEngine) ResolvePromptMentionNodes(prompt string) []core.CanvasNode {
+	if !strings.Contains(prompt, "@") {
+		return nil
+	}
+	type namedNode struct {
+		node     core.CanvasNode
+		lowerTag string
+	}
+	var pool []namedNode
+	for _, n := range e.nodes {
+		if !e.isAIRefCapableNode(n) {
+			continue
+		}
+		if n.Kind == core.CanvasNodeKindText {
+			continue
+		}
+		name := strings.TrimSpace(e.NodeDisplayName(n))
+		if name == "" {
+			continue
+		}
+		pool = append(pool, namedNode{
+			node:     n,
+			lowerTag: "@" + strings.ToLower(name),
+		})
+	}
+	slices.SortFunc(pool, func(a, b namedNode) int {
+		if len(a.lowerTag) != len(b.lowerTag) {
+			return len(b.lowerTag) - len(a.lowerTag)
+		}
+		return strings.Compare(a.node.ID, b.node.ID)
+	})
+
+	lowerPrompt := strings.ToLower(prompt)
+	type matched struct {
+		pos  int
+		node core.CanvasNode
+	}
+	var hits []matched
+	seen := make(map[string]bool)
+	for _, entry := range pool {
+		pos := strings.Index(lowerPrompt, entry.lowerTag)
+		if pos < 0 || seen[entry.node.ID] {
+			continue
+		}
+		seen[entry.node.ID] = true
+		hits = append(hits, matched{pos: pos, node: entry.node})
+	}
+	slices.SortFunc(hits, func(a, b matched) int {
+		return a.pos - b.pos
+	})
+	out := make([]core.CanvasNode, 0, len(hits))
+	for _, h := range hits {
+		out = append(out, h.node)
+	}
+	return out
 }
 
 func (e *CanvasEngine) canvasRefFromItemID(itemID string) (canvasAIRef, bool) {
@@ -1828,6 +2193,9 @@ func (e *CanvasEngine) RemoveAIRefByKey(key string) {
 func (e *CanvasEngine) isAIRefCapableNode(n core.CanvasNode) bool {
 	if n.Status == core.CanvasNodeStatusGenerating || n.Status == core.CanvasNodeStatusError {
 		return false
+	}
+	if n.Kind == core.CanvasNodeKindSubject {
+		return len(n.SubjectItemIDs) > 0
 	}
 	if n.ItemID != "" {
 		return true
@@ -2231,6 +2599,9 @@ func (e *CanvasEngine) HandlePinch(ev nsgocore.GestureEvent) {
 }
 
 func (e *CanvasEngine) HandleKeyDown(ev nsgocore.KeyEvent) bool {
+	if e.ws != nil && e.ws.previewOpen != nil && e.ws.previewOpen.GetUntracked() {
+		return false
+	}
 	key := strings.ToLower(strings.TrimSpace(ev.Key))
 	switch key {
 	case "space":
@@ -2242,6 +2613,14 @@ func (e *CanvasEngine) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 	case "escape":
 		if e.hud.PendingLinkMenu.GetUntracked() != nil {
 			e.ClearPendingLinkMenu()
+			return true
+		}
+		if e.hud.EditingLabelNodeID.GetUntracked() != "" {
+			e.hud.EditingLabelNodeID.Set("")
+			return true
+		}
+		if e.hud.EditingSubjectDescID.GetUntracked() != "" {
+			e.hud.EditingSubjectDescID.Set("")
 			return true
 		}
 		if e.hud.EditingTextNodeID.GetUntracked() != "" {
@@ -3022,13 +3401,22 @@ func (e *CanvasEngine) buildAIReferencesFromCanvasRefs(canvasRefs []canvasAIRef)
 	for _, cr := range canvasRefs {
 		if cr.NodeID != "" {
 			if refNode, found := e.NodeByID(cr.NodeID); found {
-				if refNode.ItemID != "" && (refNode.MediaType == "" || refNode.MediaType == "image") {
+				name := e.NodeDisplayName(refNode)
+				if refNode.Kind == core.CanvasNodeKindSubject && len(refNode.SubjectItemIDs) > 0 {
 					refs = append(refs, core.AIImageReference{
+						Name:        name,
+						Description: strings.TrimSpace(refNode.Text),
+						ItemIDs:     slices.Clone(refNode.SubjectItemIDs),
+					})
+				} else if refNode.ItemID != "" && (refNode.MediaType == "" || refNode.MediaType == "image") {
+					refs = append(refs, core.AIImageReference{
+						Name:    name,
 						ItemID:  refNode.ItemID,
 						Strokes: e.strokesForNode(refNode.ID),
 					})
 				} else if refNode.Kind == core.CanvasNodeKindBoard {
 					refs = append(refs, core.AIImageReference{
+						Name:    name,
 						Strokes: e.strokesForNode(refNode.ID),
 						Width:   refNode.W,
 						Height:  refNode.H,
@@ -3039,6 +3427,7 @@ func (e *CanvasEngine) buildAIReferencesFromCanvasRefs(canvasRefs []canvasAIRef)
 		}
 		if cr.ItemID != "" && (cr.MediaType == "" || cr.MediaType == "image") {
 			refs = append(refs, core.AIImageReference{
+				Name:   strings.TrimSpace(cr.Label),
 				ItemID: cr.ItemID,
 			})
 		}
@@ -3146,6 +3535,19 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 	posY := e.camera.Y + (e.viewportH*0.5)/zoom - h*0.5
 
 	activeRefs := e.EffectiveAIRefs()
+	if mentioned := e.ResolvePromptMentionNodes(prompt); len(mentioned) > 0 {
+		seen := make(map[string]bool, len(activeRefs))
+		for _, r := range activeRefs {
+			seen[r.Key] = true
+		}
+		for _, mn := range mentioned {
+			ref := e.canvasRefFromNode(mn)
+			if !seen[ref.Key] {
+				seen[ref.Key] = true
+				activeRefs = append(activeRefs, ref)
+			}
+		}
+	}
 	refs := e.buildAIReferencesFromCanvasRefs(activeRefs)
 	var refNodeIDs []string
 	var refItemIDs []string

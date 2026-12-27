@@ -96,14 +96,14 @@ func NewDrawModalEngine(cx *nsgocore.Scope, ws *Workspace, parent *CanvasEngine,
 		parent:         parent,
 		nodeID:         nodeID,
 		ref:            &nsgocore.Ref{},
-		toolSig:        nsgocore.NewSignal(cx, canvasToolPin),
+		toolSig:        nsgocore.NewSignal(cx, canvasToolBrush),
 		brushColorSig:  nsgocore.NewSignal(cx, initialColor),
 		brushWidthSig:  nsgocore.NewSignal(cx, initialWidth),
 		cursorSig:      nsgocore.NewSignal(cx, nsgocore.CursorCrosshair),
 		overlayRevSig:  nsgocore.NewSignal(cx, uint64(1)),
 		pendingTextSig: nsgocore.NewSignal[*drawPendingText](cx, nil),
 		textDraftSig:   nsgocore.NewSignal(cx, ""),
-		tool:           canvasToolPin,
+		tool:           canvasToolBrush,
 		brushColor:     initialColor,
 		brushWidth:     initialWidth,
 		camera:         core.CanvasCamera{Zoom: 1.0},
@@ -111,10 +111,6 @@ func NewDrawModalEngine(cx *nsgocore.Scope, ws *Workspace, parent *CanvasEngine,
 		viewportH:      640,
 		strokes:        initialStrokes,
 		strokesRev:     1,
-	}
-	if nd, ok := parent.NodeByID(nodeID); ok && nd.Kind == core.CanvasNodeKindBoard {
-		s.tool = canvasToolBrush
-		s.toolSig.Set(canvasToolBrush)
 	}
 	s.renderGen.Add(1)
 	return s
@@ -809,13 +805,9 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 		cx.OnKey("mod+z", func() { st.Undo() })
 		cx.OnKey("mod+shift+z", func() { st.Redo() })
 
-		title := tr.T("canvas.smartEdit")
-		if nd, ok := st.FocusedNode(); ok {
-			if nd.Label != "" {
-				title = nd.Label
-			} else if nd.Kind == core.CanvasNodeKindBoard {
-				title = tr.T("canvas.editDraw")
-			}
+		title := tr.T("canvas.editDraw")
+		if nd, ok := st.FocusedNode(); ok && nd.Label != "" {
+			title = nd.Label
 		}
 
 		editPrompt := nsgocore.NewSignal(cx, "")
@@ -1205,7 +1197,7 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 								return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
 							},
 							Children: []nsgocore.Node{
-								icons.Node(icons.WandSparkles, 14, colors.Accent),
+								icons.Node(icons.Brush, 14, colors.Accent),
 								ui.Text(title, 13, ui.Semibold, colors.Text),
 								ui.Text(tr.T("canvas.drawModalHint"), 11.5, ui.Regular, colors.Muted),
 							},

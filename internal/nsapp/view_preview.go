@@ -26,12 +26,6 @@ import (
 func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	mountStart := time.Now()
 	colors := ui.ColorsOf(cx)
-	cx.RequestAnimationFrame(func(time.Time) {
-		if ws != nil && ws.monitor != nil {
-			ws.monitor.LogPreviewTiming(ws, "first_frame", ws.monitor.SincePreviewOpen(), fmt.Sprintf("mountMs=%.2f", float64(time.Since(mountStart).Microseconds())/1000.0))
-		}
-	})
-
 	ctrl := preview.NewController(cx, preview.Options{
 		MinZoom:        0.20,
 		MaxZoom:        8.0,
@@ -40,6 +34,12 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		AutoFocus:      true,
 		OnNavigate:     func(delta int) { ws.StepPreview(delta) },
 		OnPageNavigate: func(delta int) bool { return ws.StepPreviewPage(delta) },
+	})
+	cx.RequestAnimationFrame(func(time.Time) {
+		ctrl.Focus()
+		if ws != nil && ws.monitor != nil {
+			ws.monitor.LogPreviewTiming(ws, "first_frame", ws.monitor.SincePreviewOpen(), fmt.Sprintf("mountMs=%.2f", float64(time.Since(mountStart).Microseconds())/1000.0))
+		}
 	})
 	ws.setPreviewController(ctrl)
 	unsubZoom := ctrl.Subscribe(func(st preview.ViewportState) {
