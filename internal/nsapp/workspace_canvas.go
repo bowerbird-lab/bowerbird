@@ -60,12 +60,10 @@ func (w *Workspace) OpenCanvas(id string) {
 	}
 	w.FlushCanvasSave()
 	w.canvasID.Set(id)
+	w.ClearSelection()
 	if w.nav.Get() != NavCanvases {
 		w.nav.Set(NavCanvases)
 		w.folderID.Set("")
-		w.setSelectedIDs(nil)
-		w.selectedAnchor.Set(-1)
-		w.activeItem.Set(nil)
 		w.previewOpen.Set(false)
 		if !w.restoring {
 			w.recordHistory()
@@ -111,12 +109,10 @@ func (w *Workspace) CreateAndOpenCanvas(name string, itemIDs ...string) {
 	w.FlushCanvasSave()
 	w.canvasID.Set(c.ID)
 	w.activeCanvas.Set(c)
+	w.ClearSelection()
 	if w.nav.Get() != NavCanvases {
 		w.nav.Set(NavCanvases)
 		w.folderID.Set("")
-		w.setSelectedIDs(nil)
-		w.selectedAnchor.Set(-1)
-		w.activeItem.Set(nil)
 		w.previewOpen.Set(false)
 		if !w.restoring {
 			w.recordHistory()

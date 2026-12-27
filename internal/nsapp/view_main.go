@@ -135,7 +135,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				return host != nil && host.IsMobile() && ws.IsMobileSelectMode()
 			},
 			FloatingPanels: func() bool {
-				return ws.prefs.Get().LayoutMode == gallery.ModeFreeform && ws.nav.Get() != NavCanvases
+				return ws.nav.Get() == NavCanvases || ws.prefs.Get().LayoutMode == gallery.ModeFreeform
 			},
 			ToggleLabel: tr.T("common.toggleSidebar"),
 			RightLabel:  tr.T("inspector.title"),

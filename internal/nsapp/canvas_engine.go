@@ -583,8 +583,42 @@ func (e *CanvasEngine) setSelectedIDs(ids []string) {
 	if e.ws != nil && e.ws.canvasSelectedNodeIDs != nil {
 		e.ws.canvasSelectedNodeIDs.Set(slices.Clone(ids))
 	}
+	e.syncInspectorSelection()
 	e.refreshFloatingEditFlag()
 	e.MarkRenderDirty()
+}
+
+func (e *CanvasEngine) syncInspectorSelection() {
+	if e.ws == nil || e.ws.nav == nil || e.ws.nav.GetUntracked() != NavCanvases {
+		return
+	}
+	if len(e.selectedIDs) == 0 {
+		e.ws.ClearSelection()
+		return
+	}
+	itemIDs := make([]string, 0, len(e.selectedIDs))
+	seen := make(map[string]bool, len(e.selectedIDs))
+	for _, id := range e.selectedIDs {
+		n, ok := e.NodeByID(id)
+		if !ok || n.ItemID == "" || seen[n.ItemID] {
+			continue
+		}
+		seen[n.ItemID] = true
+		itemIDs = append(itemIDs, n.ItemID)
+	}
+	if len(itemIDs) == 0 {
+		e.ws.ClearSelection()
+		return
+	}
+	if len(itemIDs) == 1 && len(e.selectedIDs) == 1 {
+		e.ws.SelectItem(itemIDs[0], false)
+		return
+	}
+	e.ws.setSelectedIDs(itemIDs)
+	e.ws.activeItem.Set(nil)
+	e.ws.variantPrimary.Set(nil)
+	e.ws.variantItems.Set(nil)
+	e.ws.variantGroupID = ""
 }
 
 func (e *CanvasEngine) setSelectedEdgeID(id string) {

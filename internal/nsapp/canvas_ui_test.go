@@ -2075,3 +2075,76 @@ func TestCanvasNodeNamingSubjectAndMentionFlow(t *testing.T) {
 		t.Fatalf("unexpected named image AI ref: %+v", aiRefs[1])
 	}
 }
+
+func TestCanvasFloatingPanelsAndInspectorSelectionSync(t *testing.T) {
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", t.TempDir())
+	t.Setenv("BOWERBIRD_API_PORT", "0")
+
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasInspectorSyncTest"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	pA := writeTestPNG(t, t.TempDir(), "alpha.png", 120, 100, color.RGBA{R: 200, G: 60, B: 60, A: 255})
+	pB := writeTestPNG(t, t.TempDir(), "beta.png", 100, 120, color.RGBA{R: 60, G: 120, B: 220, A: 255})
+	imported, err := svc.ImportFiles([]string{pA, pB})
+	if err != nil || len(imported) != 2 {
+		t.Fatalf("ImportFiles: len=%d err=%v", len(imported), err)
+	}
+	itA, itB := imported[0], imported[1]
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 800))
+	ws.RefreshAll()
+
+	ws.SelectItem(itA.ID, false)
+	if active := ws.activeItem.Get(); active == nil || active.ID != itA.ID {
+		t.Fatalf("expected gallery activeItem to be %s, got %+v", itA.ID, active)
+	}
+
+	app.Press("id:rail-nav-canvases")
+	app.Advance(16 * time.Millisecond)
+	if active := ws.activeItem.Get(); active != nil {
+		t.Fatalf("expected activeItem cleared when switching to canvases, got %+v", active)
+	}
+
+	app.Press("id:canvas-empty-create")
+	app.Type("id:create-canvas-name", "Inspector Sync Board")
+	app.Press("id:create-canvas-submit")
+	app.Find("id:canvas-stage")
+
+	stageW := app.Find("id:workspace-stage").Bounds().Size.Width
+	contentW := app.Find("id:workspace-content").Bounds().Size.Width
+	if contentW < stageW-2 {
+		t.Fatalf("expected canvas workspace-content to span full stage under floating panels, content=%v stage=%v", contentW, stageW)
+	}
+
+	cur := ws.activeCanvas.Get()
+	ws.AddItemsToCanvasAt(cur.ID, []string{itA.ID}, 220, 200)
+	ws.AddItemsToCanvasAt(cur.ID, []string{itB.ID}, 520, 200)
+	cur = ws.activeCanvas.Get()
+	nodeA, nodeB := cur.Data.Nodes[0].ID, cur.Data.Nodes[1].ID
+
+	eng := ws.activeCanvasEngine
+	eng.SyncFromActiveCanvas(ws.activeCanvas.Get(), ws.canvasRev.Get())
+
+	eng.setSelectedIDs([]string{nodeA})
+	app.Advance(16 * time.Millisecond)
+	if active := ws.activeItem.Get(); active == nil || active.ID != itA.ID {
+		t.Fatalf("expected inspector activeItem to switch to %s, got %+v", itA.ID, active)
+	}
+
+	eng.setSelectedIDs([]string{nodeB})
+	app.Advance(16 * time.Millisecond)
+	if active := ws.activeItem.Get(); active == nil || active.ID != itB.ID {
+		t.Fatalf("expected inspector activeItem to switch to %s, got %+v", itB.ID, active)
+	}
+
+	eng.setSelectedIDs(nil)
+	app.Advance(16 * time.Millisecond)
+	if active := ws.activeItem.Get(); active != nil {
+		t.Fatalf("expected inspector activeItem cleared when canvas selection cleared, got %+v", active)
+	}
+}
