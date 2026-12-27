@@ -138,14 +138,18 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 	var canvasDisposed bool
 	var canvasWidthTimer *time.Timer
 	var pendingCanvasWidth float64
+	galleryCtrl := gallery.NewController()
+	ws.setGalleryController(galleryCtrl)
 	cx.Cleanup(func() {
 		canvasDisposed = true
+		ws.clearGalleryController(galleryCtrl)
 		if canvasWidthTimer != nil {
 			canvasWidthTimer.Stop()
 			canvasWidthTimer = nil
 		}
 	})
 	return gallery.Render(cx, gallery.Spec{
+		Controller: galleryCtrl,
 		LayoutMode: func() string { return ws.prefs.Get().LayoutMode },
 		VariantStyle: func() string { return ws.prefs.Get().VariantStyleMode },
 		RowHeight:  ws.RowHeight,

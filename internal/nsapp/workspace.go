@@ -180,6 +180,7 @@ type Workspace struct {
 	previewVariantID        *nsgocore.Signal[string]
 	previewCollectionScoped *nsgocore.Signal[bool]
 	previewCtrl             *preview.Controller
+	galleryCtrl             *gallery.Controller
 
 	createFolderOpen       *nsgocore.Signal[bool]
 	createFolderParent     *nsgocore.Signal[string]
@@ -554,6 +555,7 @@ func (w *Workspace) Dispose() {
 	}
 	w.dragPreviewCache = nil
 	w.previewCtrl = nil
+	w.galleryCtrl = nil
 	w.extensions = nil
 	w.overlays = nil
 	w.ingestMW = nil
@@ -2872,6 +2874,26 @@ func (w *Workspace) previewController() *preview.Controller {
 	return w.previewCtrl
 }
 
+func (w *Workspace) setGalleryController(ctrl *gallery.Controller) {
+	w.mu.Lock()
+	w.galleryCtrl = ctrl
+	w.mu.Unlock()
+}
+
+func (w *Workspace) clearGalleryController(ctrl *gallery.Controller) {
+	w.mu.Lock()
+	if w.galleryCtrl == ctrl {
+		w.galleryCtrl = nil
+	}
+	w.mu.Unlock()
+}
+
+func (w *Workspace) galleryController() *gallery.Controller {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.galleryCtrl
+}
+
 func (w *Workspace) PreviewZoomIn() {
 	if ctrl := w.previewController(); ctrl != nil {
 		ctrl.ZoomIn()
@@ -2893,6 +2915,24 @@ func (w *Workspace) PreviewResetZoom() {
 func (w *Workspace) PreviewSetZoom(zoom float64) {
 	if ctrl := w.previewController(); ctrl != nil {
 		ctrl.SetZoom(zoom)
+	}
+}
+
+func (w *Workspace) MoveSelectionDir(dir gallery.Direction) {
+	if w.nav != nil {
+		switch w.nav.Get() {
+		case NavTags, NavCanvases:
+			return
+		}
+	}
+	if ctrl := w.galleryController(); ctrl != nil && ctrl.MoveSelection(dir) {
+		return
+	}
+	switch dir {
+	case gallery.DirLeft, gallery.DirUp:
+		w.MoveSelection(-1)
+	case gallery.DirRight, gallery.DirDown:
+		w.MoveSelection(1)
 	}
 }
 

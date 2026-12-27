@@ -57,10 +57,10 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		settings = ws.svc.GetShortcutSettings()
 	}
 	if upKey := AcceleratorForNSGo(settings.Accelerator(core.ShortcutMoveUp)); upKey != "" {
-		cx.OnKey(upKey, func() { ws.StepPreviewPage(-1) })
+		cx.OnKeyWith(upKey, nsgocore.KeyOptions{Repeat: true}, func() { ws.StepPreviewPage(-1) })
 	}
 	if downKey := AcceleratorForNSGo(settings.Accelerator(core.ShortcutMoveDown)); downKey != "" {
-		cx.OnKey(downKey, func() { ws.StepPreviewPage(1) })
+		cx.OnKeyWith(downKey, nsgocore.KeyOptions{Repeat: true}, func() { ws.StepPreviewPage(1) })
 	}
 
 	var previewBack appui.PredictiveBack

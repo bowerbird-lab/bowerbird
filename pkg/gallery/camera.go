@@ -424,6 +424,81 @@ func (c *camera2D) FocusWorldRect(x, y, w, h float64, animate bool) {
 	c.targetY = destY
 }
 
+func (c *camera2D) EnsureVerticalVisible(topY, botY, margin float64, animate bool) bool {
+	if c.mode != cameraModeVertical || c.vpH <= 0 {
+		return false
+	}
+	maxY := c.MaxScrollY()
+	curY := c.targetY
+	nextY := curY
+	if topY < curY+margin {
+		nextY = topY - margin
+	} else if botY > curY+c.vpH-margin {
+		nextY = botY - c.vpH + margin
+	} else {
+		return false
+	}
+	if nextY < 0 {
+		nextY = 0
+	} else if nextY > maxY {
+		nextY = maxY
+	}
+	if math.Abs(nextY-curY) < 0.5 && math.Abs(nextY-c.y) < 0.5 {
+		return false
+	}
+	c.fitAnimating = false
+	c.vy = 0
+	c.overscroll = false
+	c.targetY = nextY
+	c.panSmoothRate = cameraWheelRate
+	if !animate || !c.smoothEnabled {
+		c.y = nextY
+	}
+	return true
+}
+
+func (c *camera2D) EnsureFreeformVisible(x, y, w, h, marginScreenPx float64, animate bool) bool {
+	if c.mode != cameraModeFreeform || c.vpW <= 0 || c.vpH <= 0 {
+		return false
+	}
+	z := c.safeZoom()
+	vpW := c.vpW / z
+	vpH := c.vpH / z
+	m := marginScreenPx / z
+	curX := c.targetX
+	curY := c.targetY
+	nextX := curX
+	nextY := curY
+	if w+m*2 >= vpW {
+		nextX = x + w*0.5 - vpW*0.5
+	} else if x < curX+m {
+		nextX = x - m
+	} else if x+w > curX+vpW-m {
+		nextX = x + w - vpW + m
+	}
+	if h+m*2 >= vpH {
+		nextY = y + h*0.5 - vpH*0.5
+	} else if y < curY+m {
+		nextY = y - m
+	} else if y+h > curY+vpH-m {
+		nextY = y + h - vpH + m
+	}
+	if math.Abs(nextX-curX)*z < 0.5 && math.Abs(nextY-curY)*z < 0.5 {
+		return false
+	}
+	c.fitAnimating = false
+	c.vx = 0
+	c.vy = 0
+	c.targetX = nextX
+	c.targetY = nextY
+	c.panSmoothRate = cameraWheelRate
+	if !animate || !c.smoothEnabled {
+		c.x = nextX
+		c.y = nextY
+	}
+	return true
+}
+
 func (c *camera2D) step(dt float64) bool {
 	if dt <= 0 {
 		return false

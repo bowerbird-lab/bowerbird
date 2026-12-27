@@ -1213,6 +1213,186 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		},
 	)
 
+	var navHasPreferredX bool
+	var navPreferredX float64
+	var navLastID string
+	var navLastIdx = -1
+
+	ensureSlotVisible := func(ps planState, idx int) {
+		if idx < 0 || idx >= ps.plan.SlotCount() {
+			return
+		}
+		slot := ps.plan.SlotAt(idx)
+		ch := canvasHeaderHSig.Get()
+		itemTop := ch + float64(ps.padY+slot.Y)
+		itemBot := itemTop + float64(slot.FullH)
+		const margin = 16.0
+		if useGPUMemo.Get() {
+			if gpuState.cam.EnsureVerticalVisible(itemTop, itemBot, margin, animationsEnabled(cx, &spec)) {
+				gpuState.visCacheValid = false
+				gpuState.markDirty()
+			}
+			return
+		}
+		vpH := currentViewportH()
+		nextTotalH := ch + float64(ps.padY*2+ps.plan.TotalHeight)
+		nextMax := max(0.0, nextTotalH-vpH)
+		nextY := scrollY
+		if itemTop < nextY+margin {
+			nextY = max(0.0, itemTop-margin)
+		} else if itemBot > nextY+vpH-margin {
+			nextY = min(nextMax, itemBot-vpH+margin)
+		}
+		if math.Abs(nextY-scrollY) >= 0.5 {
+			maxScrollY = nextMax
+			scrollY = nextY
+			syncBandNow(nextY)
+			scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+		}
+	}
+
+	moveSelection := func(dir Direction) bool {
+		if disposed || spec.SelectItem == nil || spec.Count == nil || spec.IDAt == nil {
+			return false
+		}
+		if coverID := activePagesID.Get(); coverID != "" {
+			switch dir {
+			case DirLeft, DirUp:
+				return stepPagesOverlaySelection(&spec, coverID, -1)
+			case DirRight, DirDown:
+				return stepPagesOverlaySelection(&spec, coverID, 1)
+			}
+			return false
+		}
+		count := spec.Count()
+		if count <= 0 {
+			return false
+		}
+		var curID string
+		if spec.SelectedIDs != nil {
+			if sel := spec.SelectedIDs(); len(sel) > 0 {
+				curID = sel[0]
+			}
+		}
+		mode := modeMemo.Get()
+		ps := planMemo.Get()
+		if curID == "" {
+			id0 := spec.IDAt(0)
+			if id0 == "" {
+				return false
+			}
+			navHasPreferredX = false
+			navLastID = id0
+			navLastIdx = 0
+			spec.SelectItem(id0, false, false)
+			if mode == ModeFreeform && useGPUMemo.Get() {
+				if n := gpuState.scene.byID[id0]; n != nil {
+					if gpuState.cam.EnsureFreeformVisible(n.x.target, n.y.target, n.w.target, max(n.h.target, n.fullH), 48, animationsEnabled(cx, &spec)) {
+						gpuState.visCacheValid = false
+						gpuState.markDirty()
+					}
+				}
+			} else {
+				ensureSlotVisible(ps, 0)
+			}
+			return true
+		}
+
+		if mode == ModeFreeform && useGPUMemo.Get() {
+			navHasPreferredX = false
+			nextNode := gpuState.scene.FindNextFreeform(curID, dir)
+			if nextNode == nil {
+				return true
+			}
+			navLastID = nextNode.id
+			navLastIdx = nextNode.index
+			if nextNode.id != curID {
+				spec.SelectItem(nextNode.id, false, false)
+			}
+			if gpuState.cam.EnsureFreeformVisible(nextNode.x.target, nextNode.y.target, nextNode.w.target, max(nextNode.h.target, nextNode.fullH), 48, animationsEnabled(cx, &spec)) {
+				gpuState.visCacheValid = false
+				gpuState.markDirty()
+			}
+			return true
+		}
+
+		curIdx := -1
+		if navLastIdx >= 0 && navLastIdx < count && spec.IDAt(navLastIdx) == curID {
+			curIdx = navLastIdx
+		} else {
+			for i := 0; i < count; i++ {
+				if spec.IDAt(i) == curID {
+					curIdx = i
+					break
+				}
+			}
+		}
+		if curIdx < 0 {
+			curIdx = 0
+		}
+
+		nextIdx := curIdx
+		if mode == ModeList || ps.plan.SlotCount() != count {
+			navHasPreferredX = false
+			switch dir {
+			case DirLeft, DirUp:
+				nextIdx = max(0, curIdx-1)
+			case DirRight, DirDown:
+				nextIdx = min(count-1, curIdx+1)
+			}
+		} else {
+			switch dir {
+			case DirLeft:
+				navHasPreferredX = false
+				nextIdx = max(0, curIdx-1)
+			case DirRight:
+				navHasPreferredX = false
+				nextIdx = min(count-1, curIdx+1)
+			case DirUp, DirDown:
+				curSlot := ps.plan.SlotAt(curIdx)
+				targetRow := curSlot.Row - 1
+				if dir == DirDown {
+					targetRow = curSlot.Row + 1
+				}
+				if targetRow >= 0 && targetRow < ps.plan.RowCount() {
+					if !navHasPreferredX || navLastID != curID {
+						navPreferredX = float64(curSlot.X) + float64(curSlot.W)*0.5
+						navHasPreferredX = true
+					}
+					row := ps.plan.RowAt(targetRow)
+					bestIdx := row.Start
+					bestDist := math.MaxFloat64
+					for i := row.Start; i < row.End; i++ {
+						s := ps.plan.SlotAt(i)
+						d := math.Abs((float64(s.X) + float64(s.W)*0.5) - navPreferredX)
+						if d < bestDist {
+							bestDist = d
+							bestIdx = i
+						}
+					}
+					nextIdx = bestIdx
+				}
+			}
+		}
+
+		nextID := spec.IDAt(nextIdx)
+		navLastIdx = nextIdx
+		navLastID = nextID
+		if nextID != "" && nextID != curID {
+			spec.SelectItem(nextID, false, false)
+		}
+		ensureSlotVisible(ps, nextIdx)
+		return true
+	}
+
+	if spec.Controller != nil {
+		ctrl := spec.Controller
+		ctrl.moveSelection = moveSelection
+		cx.Cleanup(func() {
+			ctrl.moveSelection = nil
+		})
+	}
+
 	return nsgocore.View{
 		TestID:    "gallery-container",
 		Ref:       containerRef,
@@ -1242,11 +1422,11 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			case "escape", "Escape":
 				closePagesOverlay()
 				return true
-			case "left", "Left", "ArrowLeft":
+			case "left", "Left", "ArrowLeft", "up", "Up", "ArrowUp":
 				if !ev.Modifiers.Platform && !ev.Modifiers.Control && !ev.Modifiers.Alt && !ev.Modifiers.Shift {
 					return stepPagesOverlaySelection(&spec, coverID, -1)
 				}
-			case "right", "Right", "ArrowRight":
+			case "right", "Right", "ArrowRight", "down", "Down", "ArrowDown":
 				if !ev.Modifiers.Platform && !ev.Modifiers.Control && !ev.Modifiers.Alt && !ev.Modifiers.Shift {
 					return stepPagesOverlaySelection(&spec, coverID, 1)
 				}

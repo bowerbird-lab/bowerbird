@@ -1230,3 +1230,144 @@ func TestGPUCanvasMouseUpSelectsWhenOnPressDropped(t *testing.T) {
 		t.Fatalf("expected double-click to activate once, got %d", activateCalls)
 	}
 }
+
+func TestControllerDirectionalNavigation(t *testing.T) {
+	items := make([]Item, 12)
+	for i := range items {
+		items[i] = Item{
+			ID:     fmt.Sprintf("item-%02d", i),
+			Name:   fmt.Sprintf("Item %d", i),
+			Width:  200,
+			Height: 200,
+		}
+	}
+
+	t.Run("grid", func(t *testing.T) {
+		ctrl := NewController()
+		var selected []string
+		app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+			return Render(cx, Spec{
+				Controller:   ctrl,
+				LayoutMode:   func() string { return ModeGrid },
+				RowHeight:    func() float64 { return 200 },
+				DefaultWidth: 840,
+				Count:        func() int { return len(items) },
+				IDAt:         func(i int) string { return items[i].ID },
+				DimsAt:       func(i int) (int, int) { return items[i].Width, items[i].Height },
+				ItemAt:       func(i int, _ string) Item { return items[i] },
+				SelectedIDs:  func() []string { return selected },
+				SelectItem: func(id string, _, _ bool) {
+					selected = []string{id}
+				},
+				SyncMode: true,
+			})
+		})
+		app.Settle()
+
+		cols := gridColsForZoom(200)
+		if !ctrl.MoveSelection(DirRight) || !slices.Equal(selected, []string{"item-00"}) {
+			t.Fatalf("first move from empty should select item-00, got %v", selected)
+		}
+		if !ctrl.MoveSelection(DirRight) || !slices.Equal(selected, []string{"item-01"}) {
+			t.Fatalf("DirRight should select item-01, got %v", selected)
+		}
+		wantDown := fmt.Sprintf("item-%02d", 1+cols)
+		if !ctrl.MoveSelection(DirDown) || !slices.Equal(selected, []string{wantDown}) {
+			t.Fatalf("DirDown should select %s, got %v", wantDown, selected)
+		}
+		if !ctrl.MoveSelection(DirUp) || !slices.Equal(selected, []string{"item-01"}) {
+			t.Fatalf("DirUp should return to item-01, got %v", selected)
+		}
+		if !ctrl.MoveSelection(DirLeft) || !slices.Equal(selected, []string{"item-00"}) {
+			t.Fatalf("DirLeft should select item-00, got %v", selected)
+		}
+	})
+
+	t.Run("list", func(t *testing.T) {
+		ctrl := NewController()
+		selected := []string{"item-00"}
+		app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+			return Render(cx, Spec{
+				Controller:   ctrl,
+				LayoutMode:   func() string { return ModeList },
+				RowHeight:    func() float64 { return 180 },
+				DefaultWidth: 800,
+				Count:        func() int { return len(items) },
+				IDAt:         func(i int) string { return items[i].ID },
+				DimsAt:       func(i int) (int, int) { return items[i].Width, items[i].Height },
+				ItemAt:       func(i int, _ string) Item { return items[i] },
+				SelectedIDs:  func() []string { return selected },
+				SelectItem: func(id string, _, _ bool) {
+					selected = []string{id}
+				},
+				SyncMode: true,
+			})
+		})
+		app.Settle()
+
+		ctrl.MoveSelection(DirDown)
+		if !slices.Equal(selected, []string{"item-01"}) {
+			t.Fatalf("list DirDown got %v, want item-01", selected)
+		}
+		ctrl.MoveSelection(DirDown)
+		if !slices.Equal(selected, []string{"item-02"}) {
+			t.Fatalf("list 2nd DirDown got %v, want item-02", selected)
+		}
+		ctrl.MoveSelection(DirUp)
+		if !slices.Equal(selected, []string{"item-01"}) {
+			t.Fatalf("list DirUp got %v, want item-01", selected)
+		}
+	})
+
+	t.Run("freeform", func(t *testing.T) {
+		scene := newSceneEngine()
+		saved := map[string]CanvasPoint{
+			"a": {X: 0, Y: 0},
+			"b": {X: 300, Y: 0},
+			"c": {X: 0, Y: 300},
+			"d": {X: 300, Y: 300},
+		}
+		ids := []string{"a", "b", "c", "d"}
+		scene.SyncLayout(sceneSyncParams{
+			mode:          ModeFreeform,
+			itemCount:     len(ids),
+			idAt:          func(i int) string { return ids[i] },
+			dimsAt:        func(int) (int, int) { return 200, 200 },
+			freeformScope: "test",
+			savedFreeform: saved,
+		})
+		if got := scene.FindNextFreeform("a", DirRight); got == nil || got.id != "b" {
+			t.Fatalf("freeform right from a = %v, want b", got)
+		}
+		if got := scene.FindNextFreeform("a", DirDown); got == nil || got.id != "c" {
+			t.Fatalf("freeform down from a = %v, want c", got)
+		}
+		if got := scene.FindNextFreeform("d", DirLeft); got == nil || got.id != "c" {
+			t.Fatalf("freeform left from d = %v, want c", got)
+		}
+		if got := scene.FindNextFreeform("d", DirUp); got == nil || got.id != "b" {
+			t.Fatalf("freeform up from d = %v, want b", got)
+		}
+	})
+
+	t.Run("camera_ensure_visible", func(t *testing.T) {
+		cam := newCamera2D()
+		cam.setViewport(800, 400)
+		cam.setContentHeight(2000)
+		if !cam.EnsureVerticalVisible(500, 650, 16, false) {
+			t.Fatal("expected EnsureVerticalVisible to scroll down")
+		}
+		if cam.y != 266 {
+			t.Fatalf("cam.y = %.1f, want 266", cam.y)
+		}
+		if cam.EnsureVerticalVisible(300, 450, 16, false) {
+			t.Fatal("expected already-visible item not to scroll")
+		}
+		if !cam.EnsureVerticalVisible(50, 150, 16, false) {
+			t.Fatal("expected EnsureVerticalVisible to scroll up")
+		}
+		if cam.y != 34 {
+			t.Fatalf("cam.y = %.1f, want 34", cam.y)
+		}
+	})
+}

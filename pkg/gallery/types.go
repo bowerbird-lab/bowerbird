@@ -113,7 +113,33 @@ func ClampRowHeight(v float64, bounds ZoomBounds) float64 {
 	return clampFloat(v, b.Min, b.Max, b.Default)
 }
 
+type Direction int
+
+const (
+	DirLeft Direction = iota
+	DirRight
+	DirUp
+	DirDown
+)
+
+type Controller struct {
+	moveSelection func(dir Direction) bool
+}
+
+func NewController() *Controller {
+	return &Controller{}
+}
+
+func (c *Controller) MoveSelection(dir Direction) bool {
+	if c == nil || c.moveSelection == nil {
+		return false
+	}
+	return c.moveSelection(dir)
+}
+
 type Spec struct {
+	Controller *Controller
+
 	LayoutMode        func() string
 	VariantStyle      func() string
 	RowHeight         func() float64

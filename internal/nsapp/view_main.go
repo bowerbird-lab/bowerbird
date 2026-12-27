@@ -373,6 +373,12 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 			cx.OnKey(k, fn)
 		}
 	}
+	onRepeat := func(accel string, fn func()) {
+		k := AcceleratorForNSGo(accel)
+		if k != "" {
+			cx.OnKeyWith(k, nsgocore.KeyOptions{Repeat: true}, fn)
+		}
+	}
 
 	on(settings.Accelerator(core.ShortcutSearch), func() {
 		if ws.prefs != nil && ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
@@ -422,18 +428,32 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 		}
 		ws.ClearSelection()
 	})
-	on(settings.Accelerator(core.ShortcutMoveLeft), func() {
+	onRepeat(settings.Accelerator(core.ShortcutMoveLeft), func() {
 		if ws.previewOpen.Get() {
 			ws.StepPreview(-1)
 		} else {
-			ws.MoveSelection(-1)
+			ws.MoveSelectionDir(gallery.DirLeft)
 		}
 	})
-	on(settings.Accelerator(core.ShortcutMoveRight), func() {
+	onRepeat(settings.Accelerator(core.ShortcutMoveRight), func() {
 		if ws.previewOpen.Get() {
 			ws.StepPreview(1)
 		} else {
-			ws.MoveSelection(1)
+			ws.MoveSelectionDir(gallery.DirRight)
+		}
+	})
+	onRepeat(settings.Accelerator(core.ShortcutMoveUp), func() {
+		if ws.previewOpen.Get() {
+			ws.StepPreviewPage(-1)
+		} else {
+			ws.MoveSelectionDir(gallery.DirUp)
+		}
+	})
+	onRepeat(settings.Accelerator(core.ShortcutMoveDown), func() {
+		if ws.previewOpen.Get() {
+			ws.StepPreviewPage(1)
+		} else {
+			ws.MoveSelectionDir(gallery.DirDown)
 		}
 	})
 	on(settings.Accelerator(core.ShortcutOpenSettings), func() {

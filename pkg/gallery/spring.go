@@ -1234,6 +1234,53 @@ func (e *sceneEngine) HitTestExcluding(sx, sy float64, cam *camera2D, skip map[s
 	return e.nodes[idx]
 }
 
+func (e *sceneEngine) FindNextFreeform(curID string, dir Direction) *cardSceneNode {
+	if len(e.nodes) == 0 {
+		return nil
+	}
+	cur := e.byID[curID]
+	if cur == nil {
+		return e.nodes[0]
+	}
+	var dx, dy float64
+	switch dir {
+	case DirLeft:
+		dx = -1
+	case DirRight:
+		dx = 1
+	case DirUp:
+		dy = -1
+	case DirDown:
+		dy = 1
+	default:
+		return nil
+	}
+	curCX := cur.x.target + cur.w.target*0.5
+	curCY := cur.y.target + max(cur.h.target, cur.fullH)*0.5
+	var best *cardSceneNode
+	bestScore := math.MaxFloat64
+	for _, n := range e.nodes {
+		if n == nil || n == cur {
+			continue
+		}
+		nCX := n.x.target + n.w.target*0.5
+		nCY := n.y.target + max(n.h.target, n.fullH)*0.5
+		vx := nCX - curCX
+		vy := nCY - curCY
+		proj := vx*dx + vy*dy
+		if proj <= 1.0 {
+			continue
+		}
+		perp := math.Abs(vx*(-dy) + vy*dx)
+		score := proj + 2.0*perp
+		if score < bestScore {
+			bestScore = score
+			best = n
+		}
+	}
+	return best
+}
+
 func (e *sceneEngine) WorldBounds() (minX, minY, maxX, maxY float64, ok bool) {
 	if len(e.nodes) == 0 {
 		return 0, 0, 0, 0, false
