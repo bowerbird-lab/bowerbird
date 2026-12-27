@@ -249,20 +249,32 @@ func canvasNodeResizable(n core.CanvasNode) bool {
 	return n.Kind == core.CanvasNodeKindText || n.Kind == core.CanvasNodeKindBoard
 }
 
+type canvasAIRef struct {
+	Key       string
+	NodeID    string
+	ItemID    string
+	MediaType string
+	Label     string
+}
+
 type CanvasHUD struct {
-	Tool                *nsgocore.Signal[string]
-	BrushColor          *nsgocore.Signal[string]
-	BrushWidth          *nsgocore.Signal[float64]
-	SelectedIDs         *nsgocore.Signal[[]string]
-	SelectedEdgeID      *nsgocore.Signal[string]
-	EditingTextNodeID   *nsgocore.Signal[string]
-	EditingDrawNodeID   *nsgocore.Signal[string]
-	PendingLinkMenu     *nsgocore.Signal[*canvasPendingLinkMenu]
-	AIBarOpen           *nsgocore.Signal[bool]
-	AIPrompt            *nsgocore.Signal[string]
-	AISize              *nsgocore.Signal[string]
-	AIModel             *nsgocore.Signal[string]
-	AIRefNodeIDs        *nsgocore.Signal[[]string]
+	Tool                   *nsgocore.Signal[string]
+	BrushColor             *nsgocore.Signal[string]
+	BrushWidth             *nsgocore.Signal[float64]
+	SelectedIDs            *nsgocore.Signal[[]string]
+	SelectedEdgeID         *nsgocore.Signal[string]
+	EditingTextNodeID      *nsgocore.Signal[string]
+	EditingDrawNodeID      *nsgocore.Signal[string]
+	PendingLinkMenu        *nsgocore.Signal[*canvasPendingLinkMenu]
+	AIBarOpen              *nsgocore.Signal[bool]
+	AIBarExpanded          *nsgocore.Signal[bool]
+	AIRefDeckHovered       *nsgocore.Signal[bool]
+	AIRefFilter            *nsgocore.Signal[string]
+	AICreationSettingsOpen *nsgocore.Signal[bool]
+	AIPrompt               *nsgocore.Signal[string]
+	AISize                 *nsgocore.Signal[string]
+	AIModel                *nsgocore.Signal[string]
+	AIRefs                 *nsgocore.Signal[[]canvasAIRef]
 	ArrangeOpen         *nsgocore.Signal[bool]
 	SelLayoutOpen       *nsgocore.Signal[bool]
 	SelGroupOpen        *nsgocore.Signal[bool]
@@ -374,11 +386,15 @@ func NewCanvasEngine(cx *nsgocore.Scope, ws *Workspace) *CanvasEngine {
 		EditingTextNodeID:   nsgocore.NewSignal(cx, ""),
 		EditingDrawNodeID:   nsgocore.NewSignal(cx, ""),
 		PendingLinkMenu:     nsgocore.NewSignal[*canvasPendingLinkMenu](cx, nil),
-		AIBarOpen:           nsgocore.NewSignal(cx, false),
-		AIPrompt:            nsgocore.NewSignal(cx, ""),
-		AISize:              nsgocore.NewSignal(cx, defaultSize),
-		AIModel:             nsgocore.NewSignal(cx, defaultModel),
-		AIRefNodeIDs:        nsgocore.NewSignalFunc[[]string](cx, nil, slices.Equal[[]string]),
+		AIBarOpen:              nsgocore.NewSignal(cx, false),
+		AIBarExpanded:          nsgocore.NewSignal(cx, false),
+		AIRefDeckHovered:       nsgocore.NewSignal(cx, false),
+		AIRefFilter:            nsgocore.NewSignal(cx, "all"),
+		AICreationSettingsOpen: nsgocore.NewSignal(cx, false),
+		AIPrompt:               nsgocore.NewSignal(cx, ""),
+		AISize:                 nsgocore.NewSignal(cx, defaultSize),
+		AIModel:                nsgocore.NewSignal(cx, defaultModel),
+		AIRefs:                 nsgocore.NewSignalFunc[[]canvasAIRef](cx, nil, slices.Equal[[]canvasAIRef]),
 		ArrangeOpen:         nsgocore.NewSignal(cx, false),
 		SelLayoutOpen:       nsgocore.NewSignal(cx, false),
 		SelGroupOpen:        nsgocore.NewSignal(cx, false),
@@ -588,7 +604,7 @@ func (e *CanvasEngine) SyncFromActiveCanvas(cur *core.Canvas, rev int) {
 		e.setSelectedEdgeID("")
 		e.hud.EditingTextNodeID.Set("")
 		e.hud.EditingDrawNodeID.Set("")
-		e.hud.AIRefNodeIDs.Set(nil)
+		e.hud.AIRefs.Set(nil)
 		e.applyToolState(cur.Data.ToolState)
 	} else if e.lastSyncedRev == rev {
 		return
@@ -1707,93 +1723,179 @@ func (e *CanvasEngine) StackSelected() {
 	e.commitToWorkspace(true)
 }
 
-func (e *CanvasEngine) SetAIRefNodes(ids []string) {
-	kept := make([]string, 0, len(ids))
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if seen[id] {
+func (e *CanvasEngine) SetAIRefs(refs []canvasAIRef) {
+	kept := make([]canvasAIRef, 0, len(refs))
+	seen := make(map[string]bool, len(refs))
+	for _, r := range refs {
+		if r.Key == "" || seen[r.Key] {
 			continue
 		}
-		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
-			seen[id] = true
-			kept = append(kept, id)
-		}
+		seen[r.Key] = true
+		kept = append(kept, r)
 	}
-	e.hud.AIRefNodeIDs.Set(kept)
+	e.hud.AIRefs.Set(kept)
+}
+
+func (e *CanvasEngine) canvasRefFromNode(n core.CanvasNode) canvasAIRef {
+	cat := canvasNodeRefCategory(n)
+	return canvasAIRef{
+		Key:       "node:" + n.ID,
+		NodeID:    n.ID,
+		ItemID:    n.ItemID,
+		MediaType: cat,
+		Label:     n.Label,
+	}
+}
+
+func (e *CanvasEngine) canvasRefFromItemID(itemID string) (canvasAIRef, bool) {
+	itemID = strings.TrimSpace(itemID)
+	if itemID == "" || e.ws == nil {
+		return canvasAIRef{}, false
+	}
+	mediaType := "image"
+	label := ""
+	if it, ok := e.ws.CanvasItemByID(itemID); ok {
+		mt := core.DetectCanvasMediaType(&it)
+		switch mt {
+		case "video", "audio":
+			mediaType = mt
+		case "file":
+			mediaType = "doc"
+		default:
+			mediaType = "image"
+		}
+		label = it.Name
+	}
+	return canvasAIRef{
+		Key:       "item:" + itemID,
+		ItemID:    itemID,
+		MediaType: mediaType,
+		Label:     label,
+	}, true
 }
 
 func (e *CanvasEngine) AddSelectedAsAIRefs() {
-	cur := slices.Clone(e.hud.AIRefNodeIDs.GetUntracked())
+	cur := slices.Clone(e.hud.AIRefs.GetUntracked())
+	seen := make(map[string]bool, len(cur))
+	for _, r := range cur {
+		seen[r.Key] = true
+	}
 	for _, id := range e.selectedIDs {
 		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
-			if !slices.Contains(cur, id) {
-				cur = append(cur, id)
+			ref := e.canvasRefFromNode(n)
+			if !seen[ref.Key] {
+				seen[ref.Key] = true
+				cur = append(cur, ref)
 			}
 		}
 	}
-	e.hud.AIRefNodeIDs.Set(cur)
+	e.hud.AIRefs.Set(cur)
 	e.hud.AIBarOpen.Set(true)
 }
 
-func (e *CanvasEngine) RemoveAIRefNode(id string) {
-	cur := e.hud.AIRefNodeIDs.GetUntracked()
-	next := make([]string, 0, len(cur))
-	for _, existing := range cur {
-		if existing != id {
-			next = append(next, existing)
+func (e *CanvasEngine) AddItemIDsAsAIRefs(itemIDs []string) {
+	if len(itemIDs) == 0 || e.ws == nil {
+		return
+	}
+	cur := slices.Clone(e.hud.AIRefs.GetUntracked())
+	seen := make(map[string]bool, len(cur))
+	for _, r := range cur {
+		seen[r.Key] = true
+	}
+	for _, rawID := range itemIDs {
+		ref, ok := e.canvasRefFromItemID(rawID)
+		if !ok || seen[ref.Key] {
+			continue
+		}
+		seen[ref.Key] = true
+		cur = append(cur, ref)
+	}
+	e.hud.AIRefs.Set(cur)
+	e.hud.AIBarOpen.Set(true)
+}
+
+func (e *CanvasEngine) RemoveAIRefByKey(key string) {
+	cur := e.hud.AIRefs.GetUntracked()
+	next := make([]canvasAIRef, 0, len(cur))
+	for _, r := range cur {
+		if r.Key != key {
+			next = append(next, r)
 		}
 	}
-	e.hud.AIRefNodeIDs.Set(next)
+	e.hud.AIRefs.Set(next)
 }
 
 func (e *CanvasEngine) isAIRefCapableNode(n core.CanvasNode) bool {
 	if n.Status == core.CanvasNodeStatusGenerating || n.Status == core.CanvasNodeStatusError {
 		return false
 	}
-	if n.ItemID != "" && (n.MediaType == "" || n.MediaType == "image") {
+	if n.ItemID != "" {
 		return true
 	}
 	if n.Kind == core.CanvasNodeKindBoard && e.StrokeCountForNode(n.ID) > 0 {
 		return true
 	}
+	if n.Kind == core.CanvasNodeKindText && strings.TrimSpace(n.Text) != "" {
+		return true
+	}
 	return false
 }
 
-func (e *CanvasEngine) EffectiveAIRefNodeIDs() []string {
-	explicit := e.hud.AIRefNodeIDs.GetUntracked()
-	var out []string
-	for _, id := range explicit {
-		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
-			out = append(out, id)
+func canvasNodeRefCategory(n core.CanvasNode) string {
+	if n.Kind == core.CanvasNodeKindText {
+		return "doc"
+	}
+	switch n.MediaType {
+	case "video":
+		return "video"
+	case "audio":
+		return "audio"
+	case "file":
+		return "doc"
+	default:
+		return "image"
+	}
+}
+
+func (e *CanvasEngine) filterValidAIRefs(list []canvasAIRef) []canvasAIRef {
+	out := make([]canvasAIRef, 0, len(list))
+	for _, r := range list {
+		if r.NodeID != "" {
+			if n, ok := e.NodeByID(r.NodeID); ok && e.isAIRefCapableNode(n) {
+				out = append(out, e.canvasRefFromNode(n))
+			}
+			continue
 		}
-	}
-	if len(out) > 0 {
-		return out
-	}
-	for _, id := range e.selectedIDs {
-		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
-			out = append(out, id)
+		if r.ItemID != "" {
+			out = append(out, r)
 		}
 	}
 	return out
 }
 
-func (e *CanvasEngine) EffectiveAIRefNodeIDsTracked() []string {
-	explicit := e.hud.AIRefNodeIDs.Get()
-	_ = e.hud.StrokesRev.Get()
-	var out []string
-	for _, id := range explicit {
+func (e *CanvasEngine) EffectiveAIRefs() []canvasAIRef {
+	if explicit := e.filterValidAIRefs(e.hud.AIRefs.GetUntracked()); len(explicit) > 0 {
+		return explicit
+	}
+	var out []canvasAIRef
+	for _, id := range e.selectedIDs {
 		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
-			out = append(out, id)
+			out = append(out, e.canvasRefFromNode(n))
 		}
 	}
-	if len(out) > 0 {
-		return out
+	return out
+}
+
+func (e *CanvasEngine) EffectiveAIRefsTracked() []canvasAIRef {
+	_ = e.hud.StrokesRev.Get()
+	if explicit := e.filterValidAIRefs(e.hud.AIRefs.Get()); len(explicit) > 0 {
+		return explicit
 	}
 	sel := e.hud.SelectedIDs.Get()
+	var out []canvasAIRef
 	for _, id := range sel {
 		if n, ok := e.NodeByID(id); ok && e.isAIRefCapableNode(n) {
-			out = append(out, id)
+			out = append(out, e.canvasRefFromNode(n))
 		}
 	}
 	return out
@@ -2915,27 +3017,43 @@ func (e *CanvasEngine) cancelInteraction() {
 	e.updateCursor(nsgocore.Point{}, false)
 }
 
-func (e *CanvasEngine) buildAIReferences(refNodeIDs []string) []core.AIImageReference {
+func (e *CanvasEngine) buildAIReferencesFromCanvasRefs(canvasRefs []canvasAIRef) []core.AIImageReference {
 	var refs []core.AIImageReference
-	for _, rid := range refNodeIDs {
-		refNode, found := e.NodeByID(rid)
-		if !found {
+	for _, cr := range canvasRefs {
+		if cr.NodeID != "" {
+			if refNode, found := e.NodeByID(cr.NodeID); found {
+				if refNode.ItemID != "" && (refNode.MediaType == "" || refNode.MediaType == "image") {
+					refs = append(refs, core.AIImageReference{
+						ItemID:  refNode.ItemID,
+						Strokes: e.strokesForNode(refNode.ID),
+					})
+				} else if refNode.Kind == core.CanvasNodeKindBoard {
+					refs = append(refs, core.AIImageReference{
+						Strokes: e.strokesForNode(refNode.ID),
+						Width:   refNode.W,
+						Height:  refNode.H,
+					})
+				}
+			}
 			continue
 		}
-		if refNode.ItemID != "" {
+		if cr.ItemID != "" && (cr.MediaType == "" || cr.MediaType == "image") {
 			refs = append(refs, core.AIImageReference{
-				ItemID:  refNode.ItemID,
-				Strokes: e.strokesForNode(refNode.ID),
-			})
-		} else if refNode.Kind == core.CanvasNodeKindBoard {
-			refs = append(refs, core.AIImageReference{
-				Strokes: e.strokesForNode(refNode.ID),
-				Width:   refNode.W,
-				Height:  refNode.H,
+				ItemID: cr.ItemID,
 			})
 		}
 	}
 	return refs
+}
+
+func (e *CanvasEngine) buildAIReferences(refNodeIDs []string) []core.AIImageReference {
+	canvasRefs := make([]canvasAIRef, 0, len(refNodeIDs))
+	for _, rid := range refNodeIDs {
+		if nd, ok := e.NodeByID(rid); ok {
+			canvasRefs = append(canvasRefs, e.canvasRefFromNode(nd))
+		}
+	}
+	return e.buildAIReferencesFromCanvasRefs(canvasRefs)
 }
 
 func (e *CanvasEngine) resolveActiveAIModel(cfg core.AIImageSettings, preferred string) string {
@@ -2978,6 +3096,11 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 			refIDs = []string{n.RefNodeID}
 		}
 		refs := e.buildAIReferences(refIDs)
+		for _, itemID := range n.RefItemIDs {
+			if strings.TrimSpace(itemID) != "" {
+				refs = append(refs, core.AIImageReference{ItemID: itemID})
+			}
+		}
 		model := e.resolveActiveAIModel(cfg, n.Model)
 		updated := slices.Clone(e.nodes)
 		for i := range updated {
@@ -3022,8 +3145,17 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 	posX := e.camera.X + (e.viewportW*0.5)/zoom - w*0.5
 	posY := e.camera.Y + (e.viewportH*0.5)/zoom - h*0.5
 
-	refNodeIDs := e.EffectiveAIRefNodeIDs()
-	refs := e.buildAIReferences(refNodeIDs)
+	activeRefs := e.EffectiveAIRefs()
+	refs := e.buildAIReferencesFromCanvasRefs(activeRefs)
+	var refNodeIDs []string
+	var refItemIDs []string
+	for _, r := range activeRefs {
+		if r.NodeID != "" {
+			refNodeIDs = append(refNodeIDs, r.NodeID)
+		} else if r.ItemID != "" {
+			refItemIDs = append(refItemIDs, r.ItemID)
+		}
+	}
 	var firstRefID string
 	if len(refNodeIDs) > 0 {
 		firstRefID = refNodeIDs[0]
@@ -3068,6 +3200,7 @@ func (e *CanvasEngine) TriggerAIGenerate(tr *i18n.Bundle, retryNodeID string) {
 		Operation:  core.AIImageOpGenerate,
 		RefNodeID:  firstRefID,
 		RefNodeIDs: refNodeIDs,
+		RefItemIDs: refItemIDs,
 		Status:     core.CanvasNodeStatusGenerating,
 		CreatedAt:  time.Now().UnixMilli(),
 	}

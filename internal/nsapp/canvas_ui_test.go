@@ -1535,7 +1535,16 @@ func TestCanvasEngine_GroupStackLayoutSingleOpsAndSmartEdit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ImportFromBase64 1: %v", err)
 	}
-	it2, err := svc.ImportFromBase64("b.png", b64)
+	img2 := image.NewNRGBA(image.Rect(0, 0, 24, 24))
+	for y := 0; y < 24; y++ {
+		for x := 0; x < 24; x++ {
+			img2.SetNRGBA(x, y, color.NRGBA{R: 60, G: 140, B: 230, A: 255})
+		}
+	}
+	var buf2 bytes.Buffer
+	_ = png.Encode(&buf2, img2)
+	b64_2 := base64.StdEncoding.EncodeToString(buf2.Bytes())
+	it2, err := svc.ImportFromBase64("b.png", b64_2)
 	if err != nil {
 		t.Fatalf("ImportFromBase64 2: %v", err)
 	}
@@ -1628,5 +1637,21 @@ func TestCanvasEngine_GroupStackLayoutSingleOpsAndSmartEdit(t *testing.T) {
 	}
 	if lastReqModel != "seedream-5.5" || lastImgCount != 1 {
 		t.Fatalf("expected modal edit with seedream-5.5 and 1 image, got model=%s count=%d", lastReqModel, lastImgCount)
+	}
+
+	eng.SetAIRefs(nil)
+	eng.setSelectedIDs(nil)
+	nodeCountBefore := len(eng.nodes)
+	eng.AddItemIDsAsAIRefs([]string{it1.ID, it2.ID})
+	if len(eng.nodes) != nodeCountBefore {
+		t.Fatalf("expected direct library refs not to add canvas nodes, before=%d after=%d", nodeCountBefore, len(eng.nodes))
+	}
+	if len(eng.EffectiveAIRefs()) != 2 {
+		t.Fatalf("expected 2 direct library refs, got %+v", eng.EffectiveAIRefs())
+	}
+	eng.hud.AIPrompt.Set("direct library ref synthesis")
+	eng.TriggerAIGenerate(tr, "")
+	if lastImgCount != 2 {
+		t.Fatalf("expected 2 direct library ref images sent to AI edit API, got %d", lastImgCount)
 	}
 }

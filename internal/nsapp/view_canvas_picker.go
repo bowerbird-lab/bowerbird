@@ -138,7 +138,7 @@ func (p *canvasPickerState) reload(ws *Workspace, appendPage bool) {
 	go run()
 }
 
-func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *canvasPickerState, tr *i18n.Bundle) nsgocore.Node {
+func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *canvasPickerState, tr *i18n.Bundle, onQuickAttach func(string)) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		if !p.open.Get() {
@@ -411,8 +411,12 @@ func renderCanvasAssetPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, p *c
 									}
 								},
 								OnMouseUp: func(nsgocore.MouseButtonEvent) {
+									clicked := downActive && !dragging
 									downActive = false
 									dragging = false
+									if clicked && onQuickAttach != nil {
+										onQuickAttach(it.ID)
+									}
 								},
 								Children: []nsgocore.Node{thumbNode},
 							})

@@ -73,6 +73,7 @@ type CanvasNode struct {
 	Operation  string   `json:"operation,omitempty"`
 	RefNodeID  string   `json:"refNodeId,omitempty"`
 	RefNodeIDs []string `json:"refNodeIds,omitempty"`
+	RefItemIDs []string `json:"refItemIds,omitempty"`
 	Status     string   `json:"status,omitempty"`
 	Error      string   `json:"error,omitempty"`
 	CreatedAt  int64    `json:"createdAt,omitempty"`

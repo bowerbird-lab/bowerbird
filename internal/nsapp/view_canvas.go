@@ -1197,20 +1197,25 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 				modelOptions = append(modelOptions, ui.Option[string]{Value: m, Label: m})
 			}
 
+			sizeLabel := func(sz string) string {
+				switch sz {
+				case "1024x1536":
+					return "2:3"
+				case "1536x1024":
+					return "3:2"
+				case "1536x1536":
+					return "1.5K"
+				case "2048x2048":
+					return "2K"
+				default:
+					return "1:1"
+				}
+			}
+
 			sizeBtns := make([]nsgocore.Node, 0, len(canvasAISizes))
 			for _, sz := range canvasAISizes {
 				sizeVal := sz
-				label := "1:1"
-				switch sz {
-				case "1024x1536":
-					label = "2:3"
-				case "1536x1024":
-					label = "3:2"
-				case "1536x1536":
-					label = "1.5K"
-				case "2048x2048":
-					label = "2K"
-				}
+				label := sizeLabel(sz)
 				sizeBtns = append(sizeBtns, nsgocore.View{
 					TestID: "canvas-ai-size-" + sizeVal,
 					Role:   nsgocore.RoleButton,
@@ -1219,7 +1224,7 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 					},
 					Style: nsgocore.Style{
 						Height:         nsgocore.Pt(26),
-						Padding:        nsgocore.Symmetric(0, 7),
+						Padding:        nsgocore.Symmetric(0, 8),
 						CornerRadius:   6,
 						JustifyContent: nsgocore.JustifyCenter,
 					},
@@ -1235,7 +1240,7 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 					Children: []nsgocore.Node{
 						nsgocore.Text{
 							Content: label,
-							Style:   nsgocore.Style{FontSize: 11, FontWeight: ui.Medium},
+							Style:   nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium},
 							StyleFunc: func() nsgocore.Style {
 								if hud.AISize.Get() == sizeVal {
 									return nsgocore.Style{Color: colors.Accent()}
@@ -1247,189 +1252,881 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 				})
 			}
 
-			return nsgocore.View{
-				TestID: "canvas-ai-bar",
-				Style: nsgocore.Style{
-					Width:        nsgocore.Pt(620),
-					MaxWidth:     nsgocore.Pct(94),
-					Padding:      nsgocore.All(10),
-					CornerRadius: 12,
-					BorderWidth:  1,
-					Gap:          8,
+			renderRefThumb := func(ref canvasAIRef, w, h nsgocore.Points) nsgocore.Node {
+				itemID := ref.ItemID
+				if itemID == "" && ref.NodeID != "" {
+					if nd, ok := engine.NodeByID(ref.NodeID); ok {
+						itemID = nd.ItemID
+					}
+				}
+				if itemID != "" {
+					if it, found := ws.CanvasItemByID(itemID); found {
+						if imgPath := ws.ItemImagePathCached(it); imgPath != "" {
+							return nsgocore.Image{
+								Source:     nsgocore.Src(imgPath),
+								ResizeMode: nsgocore.Cover,
+								Style:      nsgocore.Style{Width: nsgocore.Pt(w), Height: nsgocore.Pt(h)},
+							}
+						}
+					}
+				}
+				ic := icons.Image
+				switch ref.MediaType {
+				case "video":
+					ic = icons.Film
+				case "audio":
+					ic = icons.Music
+				case "doc":
+					ic = icons.FileText
+				default:
+					if ref.NodeID != "" {
+						if nd, ok := engine.NodeByID(ref.NodeID); ok && nd.Kind == core.CanvasNodeKindBoard {
+							ic = icons.Brush
+						}
+					}
+				}
+				return nsgocore.View{
+					Style: nsgocore.Style{
+						Width:          nsgocore.Pt(w),
+						Height:         nsgocore.Pt(h),
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifyCenter,
+					},
+					StyleFunc: ui.Filled(colors.Inset),
+					Children:  []nsgocore.Node{icons.Node(ic, 18, colors.Muted)},
+				}
+			}
+
+			removeRefByKey := func(ref canvasAIRef) {
+				explicit := hud.AIRefs.GetUntracked()
+				if len(explicit) > 0 {
+					engine.RemoveAIRefByKey(ref.Key)
+					return
+				}
+				eff := engine.EffectiveAIRefs()
+				next := make([]canvasAIRef, 0, len(eff))
+				for _, r := range eff {
+					if r.Key != ref.Key {
+						next = append(next, r)
+					}
+				}
+				engine.SetAIRefs(next)
+				if len(next) == 0 && ref.NodeID != "" && slices.Contains(engine.selectedIDs, ref.NodeID) {
+					keptSel := make([]string, 0, len(engine.selectedIDs))
+					for _, sid := range engine.selectedIDs {
+						if sid != ref.NodeID {
+							keptSel = append(keptSel, sid)
+						}
+					}
+					engine.setSelectedIDs(keptSel)
+				}
+			}
+
+			clearAllRefs := func() {
+				engine.SetAIRefs(nil)
+				engine.setSelectedIDs(nil)
+				hud.AIBarExpanded.Set(false)
+				hud.AIRefDeckHovered.Set(false)
+			}
+
+			addMoreRefs := func() {
+				explicit := hud.AIRefs.GetUntracked()
+				seen := make(map[string]bool, len(explicit))
+				for _, r := range explicit {
+					seen[r.Key] = true
+				}
+				added := false
+				for _, sid := range engine.selectedIDs {
+					if nd, ok := engine.NodeByID(sid); ok && engine.isAIRefCapableNode(nd) && !seen["node:"+sid] {
+						added = true
+						break
+					}
+				}
+				if added {
+					engine.AddSelectedAsAIRefs()
+					return
+				}
+				picker.show(ws)
+			}
+
+			creationSettingsPopover := base.Popover{
+				TestID:       "canvas-ai-settings-popover",
+				Open:         hud.AICreationSettingsOpen.Get,
+				Placement:    nsgocore.PlaceTop,
+				Align:        nsgocore.AlignStart,
+				Offset:       8,
+				Margin:       8,
+				OnOpenChange: func(v bool, _ base.Reason) { hud.AICreationSettingsOpen.Set(v) },
+				Style:        nsgocore.Style{CornerRadius: 7},
+				PopupStyle: nsgocore.Style{
+					Padding:         nsgocore.All(10),
+					CornerRadius:    12,
+					BorderWidth:     1,
+					Gap:             8,
+					TransformOrigin: arrangeOrigin,
+					Transition:      arrangeTr,
 				},
-				StyleFunc: func() nsgocore.Style {
-					return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
+				PopupStyleFunc: func() nsgocore.Style {
+					t, o, _, _ := overlayPopupMotion(cx, host, ws, nsgocore.PlaceTop, nsgocore.AlignStart)
+					ps := overlayPopupStyle(cx, host, ws, 12)
+					ps.TransformOrigin = o
+					ps.Transition = t
+					return ps
+				},
+				StartingStyle: arrangeStart,
+				EndingStyle:   arrangeEnd,
+				Trigger: nsgocore.View{
+					TestID: "canvas-ai-settings-btn",
+					Label:  tr.T("canvas.aiCreationSettings"),
+					Style: nsgocore.Style{
+						Height:       nsgocore.Pt(28),
+						Padding:      nsgocore.Symmetric(0, 9),
+						CornerRadius: 8,
+						Direction:    nsgocore.Row,
+						AlignItems:   nsgocore.AlignCenter,
+						Gap:          5,
+					},
+					StyleFunc: func() nsgocore.Style {
+						if hud.AICreationSettingsOpen.Get() {
+							return nsgocore.Style{Background: colors.Pressed()}
+						}
+						return nsgocore.Style{
+							Background: nsgocore.Transparent,
+							Hover:      &nsgocore.Style{Background: colors.Hover()},
+						}
+					},
+					Children: []nsgocore.Node{
+						icons.Node(icons.SlidersHorizontal, 13.5, colors.Text),
+						ui.Text(tr.T("canvas.aiCreationSettings"), 12, ui.Medium, colors.Text),
+						nsgocore.Text{
+							ContentFunc: func() string { return sizeLabel(hud.AISize.Get()) },
+							Style:       nsgocore.Style{FontSize: 11, FontWeight: ui.Medium},
+							StyleFunc:   ui.Colored(colors.Muted),
+						},
+					},
+				},
+				Children: []nsgocore.Node{
+					ui.Text(tr.T("canvas.aiDefaultSize"), 11, ui.Medium, colors.Muted),
+					nsgocore.View{
+						Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+						Children: sizeBtns,
+					},
+				},
+			}
+
+			bottomControls := nsgocore.View{
+				Style: nsgocore.Style{
+					Direction:      nsgocore.Row,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifySpaceBetween,
+					Gap:            8,
 				},
 				Children: []nsgocore.Node{
 					nsgocore.View{
-						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifySpaceBetween, Gap: 8},
+						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
 						Children: []nsgocore.Node{
 							nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
-								refIDs := engine.EffectiveAIRefNodeIDsTracked()
+								refs := engine.EffectiveAIRefsTracked()
 								modeText := tr.T("canvas.aiModeText")
-								if len(refIDs) > 1 {
-									modeText = tr.Tf("canvas.aiModeMultiRef", map[string]any{"count": len(refIDs)})
-								} else if len(refIDs) == 1 {
-									if refNode, ok := engine.NodeByID(refIDs[0]); ok {
-										if engine.StrokeCountForNode(refNode.ID) > 0 {
-											modeText = tr.T("canvas.aiModeRefAnnotated")
-										} else {
-											modeText = tr.T("canvas.aiModeRef")
-										}
+								if len(refs) > 1 {
+									modeText = tr.Tf("canvas.aiModeMultiRef", map[string]any{"count": len(refs)})
+								} else if len(refs) == 1 {
+									if refs[0].NodeID != "" && engine.StrokeCountForNode(refs[0].NodeID) > 0 {
+										modeText = tr.T("canvas.aiModeRefAnnotated")
+									} else {
+										modeText = tr.T("canvas.aiModeRef")
 									}
 								}
 								return nsgocore.View{
-									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 5},
+									Style: nsgocore.Style{
+										Direction:    nsgocore.Row,
+										AlignItems:   nsgocore.AlignCenter,
+										Gap:          5,
+										Height:       nsgocore.Pt(28),
+										Padding:      nsgocore.Symmetric(0, 9),
+										CornerRadius: 8,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{Background: colors.Accent().Faded(0.14)}
+									},
 									Children: []nsgocore.Node{
 										icons.Node(icons.WandSparkles, 13, colors.Accent),
-										ui.Text(modeText, 11.5, ui.Semibold, colors.Accent),
+										ui.Text(modeText, 12, ui.Semibold, colors.Accent),
 									},
 								}
 							}),
-							nsgocore.View{
-								Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
-								Children: func() []nsgocore.Node {
-									right := make([]nsgocore.Node, 0, len(sizeBtns)+3)
-									if len(modelOptions) > 0 {
-										right = append(right, nsgocore.View{
-											Style: nsgocore.Style{Width: nsgocore.Pt(148)},
-											Children: []nsgocore.Node{
-												appui.StyledSelect(cx, appui.SelectSpec[string]{
-													TestID:   "canvas-ai-model-select",
-													Value:    hud.AIModel.Get,
-													Options:  modelOptions,
-													OnChange: hud.AIModel.Set,
-												}),
-											},
-										})
-									}
-									right = append(right, sizeBtns...)
-									right = append(right,
-										nsgocore.View{
-											Style:     nsgocore.Style{Width: nsgocore.Pt(1), Height: nsgocore.Pt(14), Margin: nsgocore.Symmetric(0, 3)},
-											StyleFunc: ui.Filled(colors.Border),
-										},
-										appui.GhostIconButton("canvas-ai-bar-close", icons.X, tr.T("common.close"), 24, func() {
-											hud.AIBarOpen.Set(false)
-										}),
-									)
-									return right
-								}(),
-							},
+							creationSettingsPopover,
 						},
 					},
-					nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
-						refIDs := engine.EffectiveAIRefNodeIDsTracked()
-						explicit := hud.AIRefNodeIDs.Get()
-						if len(refIDs) == 0 {
-							return nil
+					nsgocore.View{
+						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+						Children: func() []nsgocore.Node {
+							right := make([]nsgocore.Node, 0, 4)
+							if len(modelOptions) > 0 {
+								right = append(right, nsgocore.View{
+									Style: nsgocore.Style{Width: nsgocore.Pt(156)},
+									Children: []nsgocore.Node{
+										appui.StyledSelect(cx, appui.SelectSpec[string]{
+											TestID:   "canvas-ai-model-select",
+											Value:    hud.AIModel.Get,
+											Options:  modelOptions,
+											OnChange: hud.AIModel.Set,
+										}),
+									},
+								})
+							}
+							right = append(right,
+								appui.GhostIconButton("canvas-ai-bar-close", icons.X, tr.T("common.close"), 26, func() {
+									hud.AIBarOpen.Set(false)
+									hud.AIBarExpanded.Set(false)
+									hud.AIRefDeckHovered.Set(false)
+								}),
+								nsgocore.View{
+									TestID: "canvas-ai-generate-btn",
+									Label:  tr.T("canvas.aiGenerateBtn"),
+									Role:   nsgocore.RoleButton,
+									OnPress: func(nsgocore.PressEvent) {
+										engine.TriggerAIGenerate(tr, "")
+									},
+									Style: nsgocore.Style{
+										Width:          nsgocore.Pt(32),
+										Height:         nsgocore.Pt(32),
+										CornerRadius:   16,
+										AlignItems:     nsgocore.AlignCenter,
+										JustifyContent: nsgocore.JustifyCenter,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{
+											Background: colors.Accent(),
+											Hover:      &nsgocore.Style{Background: colors.Accent().Faded(0.88)},
+										}
+									},
+									Children: []nsgocore.Node{
+										icons.Static(icons.Send(), 14, nsgocore.Color(0xFFFFFFFF)),
+									},
+								},
+							)
+							return right
+						}(),
+					},
+				},
+			}
+
+			promptInput := nsgocore.Input{
+				TestID:      "canvas-ai-prompt",
+				Multiline:   true,
+				Placeholder: tr.T("canvas.aiPromptPlaceholder"),
+				Value:       hud.AIPrompt.Get,
+				OnChange:    hud.AIPrompt.Set,
+				OnSubmit: func(string) {
+					engine.TriggerAIGenerate(tr, "")
+				},
+				Style: nsgocore.Style{
+					Width:      nsgocore.Pct(100),
+					MinHeight:  nsgocore.Pt(48),
+					MaxHeight:  nsgocore.Pt(108),
+					Background: nsgocore.Transparent,
+					Padding:    nsgocore.Symmetric(4, 2),
+				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{
+						FontSize:         13,
+						Color:            colors.Text(),
+						PlaceholderColor: colors.Faint(),
+					}
+				},
+			}
+
+			aiDropOver := nsgocore.NewSignal(cx, false)
+			handleAIItemDrop := func(ev nsgocore.ValueDropEvent) {
+				aiDropOver.Set(false)
+				canvasDropOver.Set(false)
+				ids := appui.DecodeItemDragEvent(ev)
+				if len(ids) == 0 {
+					return
+				}
+				engine.finishInteraction()
+				engine.AddItemIDsAsAIRefs(ids)
+			}
+			handleAIFileDrop := func(uris []string) {
+				aiDropOver.Set(false)
+				canvasDropOver.Set(false)
+				if len(uris) == 0 {
+					return
+				}
+				engine.finishInteraction()
+				ws.HandleDrop(uris, nil, ws.CurrentDropDestination(), func(res core.CommitIngestResult) {
+					ids := make([]string, 0, len(res.ImportedItems))
+					for _, it := range res.ImportedItems {
+						if it.ID != "" {
+							ids = append(ids, it.ID)
 						}
-						chips := make([]nsgocore.Node, 0, len(refIDs)+1)
-						for i, rid := range refIDs {
-							id := rid
-							label := tr.Tf("canvas.aiRefChipLabel", map[string]any{"index": i + 1})
-							if nd, ok := engine.NodeByID(id); ok && strings.TrimSpace(nd.Label) != "" {
-								r := []rune(strings.TrimSpace(nd.Label))
-								if len(r) > 14 {
-									label = string(r[:14]) + "…"
-								} else {
-									label = string(r)
+					}
+					if len(ids) > 0 {
+						engine.AddItemIDsAsAIRefs(ids)
+					}
+				})
+			}
+			aiDropDesktop := nsgocore.DesktopViewProps{
+				DropValueTypes:   []string{appui.DragTypeItems},
+				DropValueActions: nsgocore.DragActionMove | nsgocore.DragActionCopy | nsgocore.DragActionLink,
+				OnValueDragEnter: func(ev nsgocore.ValueDropEvent) {
+					if len(appui.DecodeItemDragEvent(ev)) > 0 {
+						aiDropOver.Set(true)
+					}
+				},
+				OnValueDragMove: func(ev nsgocore.ValueDropEvent) {
+					if len(appui.DecodeItemDragEvent(ev)) > 0 {
+						aiDropOver.Set(true)
+					}
+				},
+				OnValueDragLeave: func(nsgocore.ValueDropEvent) { aiDropOver.Set(false) },
+				OnValueDrop:      handleAIItemDrop,
+			}
+
+			return nsgocore.View{
+				TestID:          "canvas-ai-bar",
+				OnFileDragEnter: func() { aiDropOver.Set(true) },
+				OnFileDragLeave: func() { aiDropOver.Set(false) },
+				OnFileDrop:      handleAIFileDrop,
+				Desktop:         aiDropDesktop,
+				Style: nsgocore.Style{
+					Width:        nsgocore.Pt(680),
+					MaxWidth:     nsgocore.Pct(94),
+					Padding:      nsgocore.Symmetric(12, 14),
+					CornerRadius: 16,
+					BorderWidth:  1,
+					Gap:          10,
+					Shadows: []nsgocore.BoxShadow{
+						{Offset: nsgocore.Point{Y: 8}, Blur: 26, Color: ui.Black(0.28)},
+					},
+				},
+				StyleFunc: func() nsgocore.Style {
+					if aiDropOver.Get() {
+						return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Accent()}
+					}
+					return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
+				},
+				Children: []nsgocore.Node{
+					nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+						refs := engine.EffectiveAIRefsTracked()
+						expanded := hud.AIBarExpanded.Get()
+						hovered := hud.AIRefDeckHovered.Get()
+
+						if expanded {
+							filter := hud.AIRefFilter.Get()
+							counts := map[string]int{"all": len(refs), "image": 0, "video": 0, "audio": 0, "doc": 0}
+							filtered := make([]canvasAIRef, 0, len(refs))
+							for _, r := range refs {
+								cat := r.MediaType
+								if cat == "" {
+									cat = "image"
+								}
+								counts[cat]++
+								if filter == "all" || filter == cat {
+									filtered = append(filtered, r)
 								}
 							}
-							chips = append(chips, nsgocore.View{
-								TestID: "canvas-ai-ref-chip-" + id,
+							filterSpec := []struct {
+								id    string
+								label string
+							}{
+								{"all", tr.T("canvas.aiRefFilterAll")},
+								{"image", tr.T("canvas.aiRefFilterImage")},
+								{"video", tr.T("canvas.aiRefFilterVideo")},
+								{"audio", tr.T("canvas.aiRefFilterAudio")},
+								{"doc", tr.T("canvas.aiRefFilterDoc")},
+							}
+							tabs := make([]nsgocore.Node, 0, len(filterSpec))
+							for _, f := range filterSpec {
+								fid := f.id
+								cnt := counts[fid]
+								tabLabel := f.label
+								if cnt > 0 || fid == "all" {
+									tabLabel = fmt.Sprintf("%s (%d)", f.label, cnt)
+								}
+								active := filter == fid
+								tabs = append(tabs, nsgocore.View{
+									TestID: "canvas-ai-filter-" + fid,
+									Role:   nsgocore.RoleButton,
+									OnPress: func(nsgocore.PressEvent) {
+										hud.AIRefFilter.Set(fid)
+									},
+									Style: nsgocore.Style{
+										Height:         nsgocore.Pt(28),
+										Padding:        nsgocore.Symmetric(0, 11),
+										CornerRadius:   999,
+										JustifyContent: nsgocore.JustifyCenter,
+									},
+									StyleFunc: func() nsgocore.Style {
+										if active {
+											return nsgocore.Style{Background: colors.Pressed()}
+										}
+										return nsgocore.Style{
+											Background: nsgocore.Transparent,
+											Hover:      &nsgocore.Style{Background: colors.Hover()},
+										}
+									},
+									Children: []nsgocore.Node{
+										nsgocore.Text{
+											Content: tabLabel,
+											Style:   nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
+											StyleFunc: func() nsgocore.Style {
+												if active {
+													return nsgocore.Style{Color: colors.Text()}
+												}
+												return nsgocore.Style{Color: colors.Muted()}
+											},
+										},
+									},
+								})
+							}
+
+							cards := make([]nsgocore.Node, 0, len(filtered)+1)
+							for _, rf := range filtered {
+								ref := rf
+								cards = append(cards, nsgocore.View{
+									TestID: "canvas-ai-ref-chip-" + ref.Key,
+									Style: nsgocore.Style{
+										Width:        nsgocore.Pt(60),
+										Height:       nsgocore.Pt(60),
+										CornerRadius: 8,
+										BorderWidth:  1,
+										Overflow:     nsgocore.Hidden,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{BorderColor: colors.Border()}
+									},
+									Children: []nsgocore.Node{
+										renderRefThumb(ref, 60, 60),
+										nsgocore.View{
+											TestID: "canvas-ai-ref-remove-" + ref.Key,
+											Role:   nsgocore.RoleButton,
+											OnPress: func(nsgocore.PressEvent) {
+												removeRefByKey(ref)
+											},
+											Style: nsgocore.Style{
+												Position:       nsgocore.Absolute,
+												Top:            nsgocore.Pt(3),
+												Right:          nsgocore.Pt(3),
+												Width:          nsgocore.Pt(18),
+												Height:         nsgocore.Pt(18),
+												CornerRadius:   9,
+												Background:     ui.Black(0.72),
+												AlignItems:     nsgocore.AlignCenter,
+												JustifyContent: nsgocore.JustifyCenter,
+											},
+											Children: []nsgocore.Node{
+												icons.Static(icons.X(), 11, nsgocore.Color(0xFFFFFFFF)),
+											},
+										},
+									},
+								})
+							}
+							cards = append(cards, nsgocore.View{
+								TestID: "canvas-ai-ref-add",
+								Label:  tr.T("canvas.aiAddRef"),
+								Role:   nsgocore.RoleButton,
+								OnPress: func(nsgocore.PressEvent) {
+									addMoreRefs()
+								},
 								Style: nsgocore.Style{
-									Direction:    nsgocore.Row,
-									AlignItems:   nsgocore.AlignCenter,
-									Gap:          4,
-									Padding:      nsgocore.Symmetric(3, 7),
-									CornerRadius: 999,
-									BorderWidth:  1,
+									Width:          nsgocore.Pt(60),
+									Height:         nsgocore.Pt(60),
+									CornerRadius:   8,
+									BorderWidth:    1,
+									AlignItems:     nsgocore.AlignCenter,
+									JustifyContent: nsgocore.JustifyCenter,
 								},
 								StyleFunc: func() nsgocore.Style {
 									return nsgocore.Style{
-										Background:  colors.Accent().Faded(0.12),
-										BorderColor: colors.Accent().Faded(0.35),
+										Background:  colors.Inset(),
+										BorderColor: colors.Border(),
+										Hover:       &nsgocore.Style{Background: colors.Hover()},
 									}
 								},
 								Children: []nsgocore.Node{
-									icons.Node(icons.Image, 11, colors.Accent),
-									ui.Text(label, 11, ui.Medium, colors.Text),
-									nsgocore.Show{
-										When: func() bool { return slices.Contains(explicit, id) },
-										Then: func(*nsgocore.Scope) nsgocore.Node {
-											return nsgocore.View{
-												TestID: "canvas-ai-ref-remove-" + id,
-												Role:   nsgocore.RoleButton,
-												OnPress: func(nsgocore.PressEvent) {
-													engine.RemoveAIRefNode(id)
-												},
-												Style: nsgocore.Style{
-													Width:          nsgocore.Pt(14),
-													Height:         nsgocore.Pt(14),
-													CornerRadius:   7,
-													AlignItems:     nsgocore.AlignCenter,
-													JustifyContent: nsgocore.JustifyCenter,
-												},
+									icons.Node(icons.Plus, 18, colors.Muted),
+								},
+							})
+
+							return nsgocore.View{
+								TestID: "canvas-ai-ref-expanded-panel",
+								Style:  nsgocore.Style{Direction: nsgocore.Column, Gap: 10},
+								Children: []nsgocore.Node{
+									nsgocore.View{
+										Style: nsgocore.Style{
+											Direction:      nsgocore.Row,
+											AlignItems:     nsgocore.AlignCenter,
+											JustifyContent: nsgocore.JustifySpaceBetween,
+											Gap:            8,
+										},
+										Children: []nsgocore.Node{
+											nsgocore.View{
+												Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+												Children: tabs,
+											},
+											nsgocore.View{
+												Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
 												Children: []nsgocore.Node{
-													icons.Node(icons.X, 10, colors.Muted),
+													nsgocore.Show{
+														When: func() bool { return len(refs) > 0 },
+														Then: func(*nsgocore.Scope) nsgocore.Node {
+															return nsgocore.View{
+																TestID: "canvas-ai-ref-clear",
+																Role:   nsgocore.RoleButton,
+																OnPress: func(nsgocore.PressEvent) {
+																	clearAllRefs()
+																},
+																Style: nsgocore.Style{
+																	Padding:      nsgocore.Symmetric(4, 8),
+																	CornerRadius: 6,
+																},
+																StyleFunc: func() nsgocore.Style {
+																	return nsgocore.Style{Hover: &nsgocore.Style{Background: colors.Hover()}}
+																},
+																Children: []nsgocore.Node{
+																	ui.Text(tr.T("canvas.aiClearRefs"), 12, ui.Regular, colors.Muted),
+																},
+															}
+														},
+													},
+													appui.GhostIconButton("canvas-ai-collapse-refs", icons.ChevronDown, tr.T("canvas.aiCollapseRefs"), 26, func() {
+														hud.AIBarExpanded.Set(false)
+														hud.AIRefDeckHovered.Set(false)
+													}),
 												},
-											}
+											},
+										},
+									},
+									nsgocore.View{
+										TestID: "canvas-ai-ref-expanded-grid",
+										Style:  nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 8},
+										Children: cards,
+									},
+									promptInput,
+								},
+							}
+						}
+
+						var deckNode nsgocore.Node
+						if len(refs) == 0 {
+							deckNode = nsgocore.View{
+								TestID: "canvas-ai-ref-add",
+								Label:  tr.T("canvas.aiAddRef"),
+								Role:   nsgocore.RoleButton,
+								OnPress: func(nsgocore.PressEvent) {
+									addMoreRefs()
+								},
+								Style: nsgocore.Style{
+									Width:          nsgocore.Pt(46),
+									Height:         nsgocore.Pt(54),
+									CornerRadius:   9,
+									BorderWidth:    1,
+									AlignItems:     nsgocore.AlignCenter,
+									JustifyContent: nsgocore.JustifyCenter,
+								},
+								StyleFunc: func() nsgocore.Style {
+									return nsgocore.Style{
+										Background:  colors.Inset(),
+										BorderColor: colors.Border(),
+										Hover:       &nsgocore.Style{Background: colors.Hover()},
+									}
+								},
+								Children: []nsgocore.Node{
+									icons.Node(icons.Plus, 17, colors.Muted),
+								},
+							}
+						} else if !hovered {
+							firstRef := refs[0]
+							stackChildren := []nsgocore.Node{}
+							if len(refs) >= 2 {
+								stackChildren = append(stackChildren, nsgocore.View{
+									PointerEvents: nsgocore.PointerEventsNone,
+									Style: nsgocore.Style{
+										Position:     nsgocore.Absolute,
+										Left:         nsgocore.Pt(4),
+										Top:          nsgocore.Pt(0),
+										Width:        nsgocore.Pt(44),
+										Height:       nsgocore.Pt(50),
+										CornerRadius: 8,
+										BorderWidth:  1,
+										Opacity:      nsgocore.Alpha(0.7),
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{Background: colors.Inset(), BorderColor: colors.Border()}
+									},
+								})
+							}
+							stackChildren = append(stackChildren,
+								nsgocore.View{
+									TestID: "canvas-ai-ref-chip-" + firstRef.Key,
+									Role:   nsgocore.RoleButton,
+									OnPress: func(nsgocore.PressEvent) {
+										hud.AIBarExpanded.Set(true)
+									},
+									Style: nsgocore.Style{
+										Position:     nsgocore.Absolute,
+										Left:         nsgocore.Pt(0),
+										Top:          nsgocore.Pt(3),
+										Width:        nsgocore.Pt(46),
+										Height:       nsgocore.Pt(52),
+										CornerRadius: 8,
+										BorderWidth:  1.5,
+										Overflow:     nsgocore.Hidden,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{BorderColor: colors.Border()}
+									},
+									Children: []nsgocore.Node{
+										renderRefThumb(firstRef, 46, 52),
+									},
+								},
+								nsgocore.View{
+									TestID: "canvas-ai-ref-add",
+									Role:   nsgocore.RoleButton,
+									OnPress: func(nsgocore.PressEvent) {
+										addMoreRefs()
+									},
+									Style: nsgocore.Style{
+										Position:       nsgocore.Absolute,
+										Right:          nsgocore.Pt(0),
+										Bottom:         nsgocore.Pt(0),
+										Width:          nsgocore.Pt(22),
+										Height:         nsgocore.Pt(22),
+										CornerRadius:   11,
+										BorderWidth:    1,
+										AlignItems:     nsgocore.AlignCenter,
+										JustifyContent: nsgocore.JustifyCenter,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{
+											Background:  colors.Surface(),
+											BorderColor: colors.Border(),
+											Hover:       &nsgocore.Style{Background: colors.Hover()},
+										}
+									},
+									Children: []nsgocore.Node{
+										icons.Node(icons.Plus, 12, colors.Text),
+									},
+								},
+							)
+							deckNode = nsgocore.View{
+								TestID:       "canvas-ai-ref-deck",
+								OnMouseEnter: func(nsgocore.MouseEvent) { hud.AIRefDeckHovered.Set(true) },
+								OnMouseLeave: func(nsgocore.MouseEvent) { hud.AIRefDeckHovered.Set(false) },
+								Style: nsgocore.Style{
+									Width:  nsgocore.Pt(56),
+									Height: nsgocore.Pt(58),
+								},
+								Children: stackChildren,
+							}
+						} else {
+							firstRef := refs[0]
+							expandThumbRef := firstRef
+							if len(refs) >= 2 {
+								expandThumbRef = refs[1]
+							}
+							fanCards := []nsgocore.Node{
+								nsgocore.View{
+									TestID: "canvas-ai-ref-chip-" + firstRef.Key,
+									Style: nsgocore.Style{
+										Width:        nsgocore.Pt(50),
+										Height:       nsgocore.Pt(58),
+										CornerRadius: 8,
+										BorderWidth:  1.5,
+										Overflow:     nsgocore.Hidden,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{BorderColor: colors.Border()}
+									},
+									Children: []nsgocore.Node{
+										renderRefThumb(firstRef, 50, 58),
+										nsgocore.View{
+											TestID: "canvas-ai-ref-remove-" + firstRef.Key,
+											Role:   nsgocore.RoleButton,
+											OnPress: func(nsgocore.PressEvent) {
+												removeRefByKey(firstRef)
+											},
+											Style: nsgocore.Style{
+												Position:       nsgocore.Absolute,
+												Top:            nsgocore.Pt(2),
+												Right:          nsgocore.Pt(2),
+												Width:          nsgocore.Pt(18),
+												Height:         nsgocore.Pt(18),
+												CornerRadius:   9,
+												Background:     ui.Black(0.75),
+												AlignItems:     nsgocore.AlignCenter,
+												JustifyContent: nsgocore.JustifyCenter,
+											},
+											Children: []nsgocore.Node{
+												icons.Static(icons.X(), 11, nsgocore.Color(0xFFFFFFFF)),
+											},
 										},
 									},
 								},
-							})
-						}
-						if len(explicit) > 0 {
-							chips = append(chips, nsgocore.View{
-								TestID: "canvas-ai-ref-clear",
-								Role:   nsgocore.RoleButton,
-								OnPress: func(nsgocore.PressEvent) {
-									engine.SetAIRefNodes(nil)
+								nsgocore.View{
+									TestID: "canvas-ai-view-all-card",
+									Label:  tr.T("canvas.aiViewAllRefs"),
+									Role:   nsgocore.RoleButton,
+									OnPress: func(nsgocore.PressEvent) {
+										hud.AIBarExpanded.Set(true)
+										hud.AIRefDeckHovered.Set(false)
+									},
+									Style: nsgocore.Style{
+										Width:        nsgocore.Pt(50),
+										Height:       nsgocore.Pt(58),
+										CornerRadius: 8,
+										BorderWidth:  1.5,
+										Overflow:     nsgocore.Hidden,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{BorderColor: colors.Border()}
+									},
+									Children: []nsgocore.Node{
+										renderRefThumb(expandThumbRef, 50, 58),
+										nsgocore.View{
+											PointerEvents: nsgocore.PointerEventsNone,
+											Style: nsgocore.Style{
+												Position:       nsgocore.Absolute,
+												Left:           nsgocore.Pt(0),
+												Top:            nsgocore.Pt(0),
+												Right:          nsgocore.Pt(0),
+												Bottom:         nsgocore.Pt(0),
+												Background:     ui.Black(0.54),
+												AlignItems:     nsgocore.AlignCenter,
+												JustifyContent: nsgocore.JustifyCenter,
+											},
+											Children: []nsgocore.Node{
+												icons.Static(icons.Maximize(), 16, nsgocore.Color(0xFFFFFFFF)),
+											},
+										},
+									},
 								},
+								nsgocore.View{
+									TestID: "canvas-ai-ref-add",
+									Label:  tr.T("canvas.aiAddRef"),
+									Role:   nsgocore.RoleButton,
+									OnPress: func(nsgocore.PressEvent) {
+										addMoreRefs()
+									},
+									Style: nsgocore.Style{
+										Width:          nsgocore.Pt(50),
+										Height:         nsgocore.Pt(58),
+										CornerRadius:   8,
+										BorderWidth:    1,
+										AlignItems:     nsgocore.AlignCenter,
+										JustifyContent: nsgocore.JustifyCenter,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{
+											Background:  colors.Inset(),
+											BorderColor: colors.Border(),
+											Hover:       &nsgocore.Style{Background: colors.Hover()},
+										}
+									},
+									Children: []nsgocore.Node{
+										icons.Node(icons.Plus, 17, colors.Muted),
+									},
+								},
+							}
+
+							deckNode = nsgocore.View{
+								TestID:       "canvas-ai-ref-deck",
+								OnMouseEnter: func(nsgocore.MouseEvent) { hud.AIRefDeckHovered.Set(true) },
+								OnMouseLeave: func(nsgocore.MouseEvent) { hud.AIRefDeckHovered.Set(false) },
 								Style: nsgocore.Style{
-									Padding:      nsgocore.Symmetric(3, 7),
-									CornerRadius: 999,
-								},
-								StyleFunc: func() nsgocore.Style {
-									return nsgocore.Style{Hover: &nsgocore.Style{Background: colors.Hover()}}
+									Direction: nsgocore.Column,
+									Gap:       5,
 								},
 								Children: []nsgocore.Node{
-									ui.Text(tr.T("canvas.aiClearRefs"), 11, ui.Regular, colors.Muted),
+									nsgocore.View{
+										TestID: "canvas-ai-view-all",
+										Role:   nsgocore.RoleButton,
+										OnPress: func(nsgocore.PressEvent) {
+											hud.AIBarExpanded.Set(true)
+											hud.AIRefDeckHovered.Set(false)
+										},
+										Style: nsgocore.Style{
+											AlignSelf:    nsgocore.AlignStart,
+											Padding:      nsgocore.Symmetric(4, 10),
+											CornerRadius: 8,
+											BorderWidth:  1,
+											Direction:    nsgocore.Row,
+											AlignItems:   nsgocore.AlignCenter,
+											Gap:          4,
+										},
+										StyleFunc: func() nsgocore.Style {
+											return nsgocore.Style{
+												Background:  colors.Inset(),
+												BorderColor: colors.Border(),
+												Hover:       &nsgocore.Style{Background: colors.Hover()},
+											}
+										},
+										Children: []nsgocore.Node{
+											ui.Text(fmt.Sprintf("%s (%d)", tr.T("canvas.aiViewAllRefs"), len(refs)), 11.5, ui.Medium, colors.Text),
+										},
+									},
+									nsgocore.View{
+										Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+										Children: fanCards,
+									},
 								},
-							})
+							}
 						}
+
 						return nsgocore.View{
-							TestID: "canvas-ai-ref-row",
-							Style: nsgocore.Style{
-								Direction:  nsgocore.Row,
-								AlignItems: nsgocore.AlignCenter,
-								Wrap:       nsgocore.Wrap,
-								Gap:        5,
+							Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignStart, Gap: 12},
+							Children: []nsgocore.Node{
+								deckNode,
+								nsgocore.View{
+									Style:    nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+									Children: []nsgocore.Node{promptInput},
+								},
 							},
-							Children: chips,
 						}
 					}),
-					nsgocore.View{
-						Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
-						Children: []nsgocore.Node{
-							nsgocore.View{
-								Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
-								Children: []nsgocore.Node{
-									appui.Input(appui.InputSpec{
-										TestID:      "canvas-ai-prompt",
-										Placeholder: tr.T("canvas.aiPromptPlaceholder"),
-										Value:       hud.AIPrompt.Get,
-										OnChange:    hud.AIPrompt.Set,
-										OnSubmit: func(string) {
-											engine.TriggerAIGenerate(tr, "")
-										},
-									}),
+					bottomControls,
+					nsgocore.Show{
+						When: func() bool { return aiDropOver.Get() || canvasDropOver.Get() },
+						Then: func(*nsgocore.Scope) nsgocore.Node {
+							return nsgocore.View{
+								TestID:          "canvas-ai-drop-zone",
+								OnFileDragEnter: func() { aiDropOver.Set(true) },
+								OnFileDragLeave: func() { aiDropOver.Set(false) },
+								OnFileDrop:      handleAIFileDrop,
+								Desktop:         aiDropDesktop,
+								Style: nsgocore.Style{
+									Position:       nsgocore.Absolute,
+									Left:           nsgocore.Pt(0),
+									Top:            nsgocore.Pt(0),
+									Right:          nsgocore.Pt(0),
+									Bottom:         nsgocore.Pt(0),
+									ZIndex:         30,
+									CornerRadius:   16,
+									BorderWidth:    2,
+									AlignItems:     nsgocore.AlignCenter,
+									JustifyContent: nsgocore.JustifyCenter,
+									Direction:      nsgocore.Row,
+									Gap:            8,
 								},
-							},
-							appui.PrimaryButton("canvas-ai-generate-btn", tr.T("canvas.aiGenerateBtn"), icons.Send, func() {
-								engine.TriggerAIGenerate(tr, "")
-							}),
+								StyleFunc: func() nsgocore.Style {
+									if aiDropOver.Get() {
+										return nsgocore.Style{
+											Background:  colors.Surface().Faded(0.92),
+											BorderColor: colors.Accent(),
+										}
+									}
+									return nsgocore.Style{
+										Background:  colors.Surface().Faded(0.75),
+										BorderColor: colors.Accent().Faded(0.5),
+									}
+								},
+								Children: []nsgocore.Node{
+									icons.Node(icons.ImagePlus, 18, colors.Accent),
+									ui.Text(tr.T("canvas.aiDropRefHint"), 13, ui.Semibold, colors.Accent),
+								},
+							}
 						},
 					},
 				},
@@ -2243,7 +2940,11 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 						leftCreationDock,
 						floatingNodeEditBtn,
 						linkAddMenu,
-						renderCanvasAssetPicker(cx, host, ws, picker, tr),
+						renderCanvasAssetPicker(cx, host, ws, picker, tr, func(itemID string) {
+							if hud.AIBarOpen.GetUntracked() {
+								engine.AddItemIDsAsAIRefs([]string{itemID})
+							}
+						}),
 						hudContainer,
 						dropHighlightOverlay,
 					},
