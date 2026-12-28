@@ -90,6 +90,10 @@ type Workspace struct {
 	loadCancel      context.CancelFunc
 	loadSeq         int64
 	restoring       bool
+	shareMu         sync.Mutex
+	shareInFlight   bool
+	shareSeq        uint64
+	shareCancel     context.CancelFunc
 	refreshMu       sync.Mutex
 	refreshDisposed bool
 	refreshTimer    *time.Timer
@@ -588,6 +592,7 @@ func (w *Workspace) Dispose() {
 		w.loadCancel()
 		w.loadCancel = nil
 	}
+	w.cancelInFlightShare()
 	w.loadSeq++
 	if w.thumbQueue != nil {
 		w.thumbQueue.Reset()
@@ -1559,6 +1564,7 @@ func (w *Workspace) RefreshWorkspace() {
 }
 
 func (w *Workspace) clearLibraryState() {
+	w.cancelInFlightShare()
 	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
 	w.activeItem.Set(nil)

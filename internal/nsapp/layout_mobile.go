@@ -366,13 +366,14 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 			return nsgocore.Show{
 				When: ws.IsMobileSelectMode,
 				Then: func(*nsgocore.Scope) nsgocore.Node {
-					batchBtn := func(testID, label string, iconFn func() *icons.Icon, danger bool, onPress func()) nsgocore.Node {
+					batchBtn := func(testID, label string, iconFn func() *icons.Icon, danger bool, ref *nsgocore.Ref, onPress func()) nsgocore.Node {
 						fg := p.fg2
 						if danger {
 							fg = p.danger
 						}
 						return nsgocore.View{
 							TestID: testID,
+							Ref:    ref,
 							Label:  label,
 							Role:   nsgocore.RoleButton,
 							Style: nsgocore.Style{
@@ -400,6 +401,7 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 						}
 					}
 
+					shareRef := &nsgocore.Ref{}
 					return nsgocore.View{
 						TestID: "mobile-batch-bar",
 						Style: nsgocore.Style{
@@ -421,17 +423,17 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 							}
 						},
 						Children: []nsgocore.Node{
-							batchBtn("mobile-batch-tag", tr.T("mobile.batchTag"), icons.Tag, false, func() {
+							batchBtn("mobile-batch-tag", tr.T("mobile.batchTag"), icons.Tag, false, nil, func() {
 								if len(ws.selectedIDs.Get()) > 0 {
 									ws.SetMobileBatchSheet("tag")
 								}
 							}),
-							batchBtn("mobile-batch-folder", tr.T("mobile.batchFolder"), icons.Folder, false, func() {
+							batchBtn("mobile-batch-folder", tr.T("mobile.batchFolder"), icons.Folder, false, nil, func() {
 								if len(ws.selectedIDs.Get()) > 0 {
 									ws.SetMobileBatchSheet("folder")
 								}
 							}),
-							batchBtn("mobile-batch-favorite", tr.T("mobile.batchFavorite"), icons.Heart, false, func() {
+							batchBtn("mobile-batch-favorite", tr.T("mobile.batchFavorite"), icons.Heart, false, nil, func() {
 								sel := ws.selectedIDs.Get()
 								if len(sel) == 0 || ws.svc == nil {
 									return
@@ -442,14 +444,14 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 								ws.RefreshAll()
 								ws.Toast(ui.ToastSuccess, tr.T("mobile.favorited"))
 							}),
-							batchBtn("mobile-batch-share", tr.T("mobile.batchShare"), icons.Share2, false, func() {
+							batchBtn("mobile-batch-share", tr.T("mobile.batchShare"), icons.Share2, false, shareRef, func() {
 								sel := ws.selectedIDs.Get()
 								if len(sel) == 0 {
 									return
 								}
-								ws.CopyItemIDs(sel, tr)
+								ws.ShareItems(sel, tr, shareRef)
 							}),
-							batchBtn("mobile-batch-delete", tr.T("mobile.batchDelete"), icons.Trash, true, func() {
+							batchBtn("mobile-batch-delete", tr.T("mobile.batchDelete"), icons.Trash, true, nil, func() {
 								if len(ws.selectedIDs.Get()) > 0 {
 									ws.RequestDeleteSelected()
 									ws.ExitMobileSelectMode()

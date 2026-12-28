@@ -603,6 +603,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 			}
 		}
 
+		shareRef := &nsgocore.Ref{}
 		return nsgocore.View{
 			TestID: "mobile-inspector-footer",
 			Style: nsgocore.Style{
@@ -618,6 +619,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 			Children: []nsgocore.Node{
 				nsgocore.View{
 					TestID: "inspector-share",
+					Ref:    shareRef,
 					Role:   nsgocore.RoleButton,
 					Style: nsgocore.Style{
 						FlexGrow:       1,
@@ -631,7 +633,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 						Gap:            6,
 						Pressed:        &nsgocore.Style{Opacity: nsgocore.Alpha(0.75)},
 					},
-					OnPress: func(nsgocore.PressEvent) { ws.CopyItemIDs([]string{curItem.ID}, tr) },
+					OnPress: func(nsgocore.PressEvent) { ws.ShareItems([]string{curItem.ID}, tr, shareRef) },
 					Children: []nsgocore.Node{
 						icons.Static(icons.Share2(), 15, p.btnSecondaryFg),
 						nsgocore.Text{Content: tr.T("mobile.previewShare"), Style: nsgocore.Style{FontSize: 14, FontWeight: ui.Medium, Color: p.btnSecondaryFg}},

@@ -292,9 +292,10 @@ func renderMobilePreview(
 				bottomOverlay := nsgocore.Show{
 					When: ws.IsMobilePreviewChromeVisible,
 					Then: func(cx *nsgocore.Scope) nsgocore.Node {
-						actionBtn := func(testID, label string, iconFn func() *icons.Icon, tint nsgocore.Color, onPress func()) nsgocore.Node {
+						actionBtn := func(testID, label string, iconFn func() *icons.Icon, tint nsgocore.Color, ref *nsgocore.Ref, onPress func()) nsgocore.Node {
 							return nsgocore.View{
 								TestID: testID,
+								Ref:    ref,
 								Label:  label,
 								Role:   nsgocore.RoleButton,
 								Style: nsgocore.Style{
@@ -376,6 +377,7 @@ func renderMobilePreview(
 								favLabel = tr.T("mobile.previewFavorited")
 								favColor = favRed
 							}
+							shareRef := &nsgocore.Ref{}
 							return nsgocore.View{
 								TestID: "mobile-preview-action-bar",
 								Style: nsgocore.Style{
@@ -391,7 +393,7 @@ func renderMobilePreview(
 									PointerEvents:  nsgocore.PointerEventsAuto,
 								},
 								Children: []nsgocore.Node{
-									actionBtn("mobile-preview-favorite", favLabel, icons.Heart, favColor, func() {
+									actionBtn("mobile-preview-favorite", favLabel, icons.Heart, favColor, nil, func() {
 										if cur.ID == "" {
 											return
 										}
@@ -419,14 +421,14 @@ func renderMobilePreview(
 										}
 										ws.RefreshAll()
 									}),
-									actionBtn("mobile-preview-tag", tr.T("mobile.previewTag"), icons.Tag, fgSecondary, func() {
+									actionBtn("mobile-preview-tag", tr.T("mobile.previewTag"), icons.Tag, fgSecondary, nil, func() {
 										ws.SelectItem(cur.ID, false)
 										ws.SetMobileBatchSheet("tag")
 									}),
-									actionBtn("mobile-preview-share", tr.T("mobile.previewShare"), icons.Share2, fgSecondary, func() {
-										ws.CopyItemIDs([]string{cur.ID}, tr)
+									actionBtn("mobile-preview-share", tr.T("mobile.previewShare"), icons.Share2, fgSecondary, shareRef, func() {
+										ws.ShareItems([]string{cur.ID}, tr, shareRef)
 									}),
-									actionBtn("mobile-preview-delete", tr.T("mobile.previewDelete"), icons.Trash, fgSecondary, func() {
+									actionBtn("mobile-preview-delete", tr.T("mobile.previewDelete"), icons.Trash, fgSecondary, nil, func() {
 										ws.SelectItem(cur.ID, false)
 										ws.RequestDeleteSelected()
 									}),
