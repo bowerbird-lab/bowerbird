@@ -259,4 +259,34 @@ func TestShortcutConflictLookup(t *testing.T) {
 	if got := ShortcutConflict(settings, ShortcutOpenSettings, ""); got != "" {
 		t.Errorf("an unset combination must not conflict, got %q", got)
 	}
+	if got := ShortcutConflict(settings, ShortcutTogglePreview, "Space"); got != "" {
+		t.Errorf("disjoint context Space bindings must not conflict, got %q", got)
+	}
+	if got := ShortcutConflict(settings, ShortcutCanvasToolBrush, "B"); got != "" {
+		t.Errorf("canvas vs canvas-draw B bindings must not conflict, got %q", got)
+	}
+	if got := ShortcutConflict(settings, ShortcutLogs, "CmdOrCtrl+Z"); got != ShortcutCanvasUndo {
+		t.Errorf("app shortcut colliding with canvas undo = %q, want %q", got, ShortcutCanvasUndo)
+	}
+}
+
+func TestShortcutContextConflicts(t *testing.T) {
+	if err := ValidateShortcutSettings(DefaultShortcutSettings()); err != nil {
+		t.Fatalf("default shortcuts must be valid across contexts: %v", err)
+	}
+	if ShortcutContextsConflict(ShortcutContextGallery, ShortcutContextPreview) {
+		t.Fatal("gallery and preview contexts must not conflict")
+	}
+	if ShortcutContextsConflict(ShortcutContextCanvas, ShortcutContextCanvasDraw) {
+		t.Fatal("canvas and canvas-draw contexts must not conflict")
+	}
+	if ShortcutContextsConflict(ShortcutContextGallery, ShortcutContextGalleryPages) {
+		t.Fatal("gallery and gallery-pages contexts must not conflict")
+	}
+	if !ShortcutContextsConflict(ShortcutContextApp, ShortcutContextCanvas) {
+		t.Fatal("app context must conflict with page contexts")
+	}
+	if !ShortcutContextsConflict(ShortcutContextGlobal, ShortcutContextGallery) {
+		t.Fatal("global context must conflict with page contexts")
+	}
 }

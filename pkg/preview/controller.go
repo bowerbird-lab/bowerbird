@@ -770,6 +770,16 @@ func (c *Controller) HandlePan(ev nsgocore.PanEvent) {
 	c.publish(next, subs)
 }
 
+func (c *Controller) HasOnTap() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	has := c.opts.OnTap != nil
+	c.mu.RUnlock()
+	return has
+}
+
 func (c *Controller) HandlePress(ev nsgocore.PressEvent) {
 	if c == nil {
 		return
@@ -883,7 +893,7 @@ func (c *Controller) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 		return true
 	}
 
-	if zoomable && !ev.Modifiers.Alt {
+	if zoomable && !ev.Modifiers.Alt && !ev.Modifiers.Platform && !ev.Modifiers.Control {
 		switch key {
 		case "=", "+":
 			c.ZoomIn()

@@ -176,7 +176,8 @@ func renderGestureLayer(
 		freeformDragIDs  []string
 		freeformDragSkip map[string]bool
 		middlePanActive  bool
-		viewOriginX     float64
+		spacePanActive   bool
+		viewOriginX      float64
 		viewOriginY     float64
 		hasViewOrigin   bool
 		pressDownX         float64
@@ -362,9 +363,23 @@ func renderGestureLayer(
 			updateFreeformDrag(st.freeformDragX, st.freeformDragY)
 		}
 	}
+	st.finishSpacePan = func() {
+		if spacePanActive {
+			spacePanActive = false
+			pendingMouseClick = false
+			if panKind == panCanvas {
+				panKind = panNone
+			}
+			st.cam.SetDragging(false)
+			suppressNextPress = true
+			suppressPressUntil = time.Now().Add(80 * time.Millisecond)
+		}
+		st.updateFreeformCursor(false)
+	}
 	cx.Cleanup(func() {
 		st.onMarqueeScroll = nil
 		st.onFreeformDragScroll = nil
+		st.finishSpacePan = nil
 		st.freeformDragActive = false
 		freeformDragSkip = nil
 	})
@@ -415,6 +430,12 @@ func renderGestureLayer(
 			Background: nsgocore.Transparent,
 			ZIndex:     1,
 		},
+		StyleFunc: func() nsgocore.Style {
+			if st.cursor == nil || modeMemo.Get() != ModeFreeform {
+				return nsgocore.Style{}
+			}
+			return nsgocore.Style{Cursor: st.cursor.Get()}
+		},
 		OnPress: func(ev nsgocore.PressEvent) {
 			recordViewOrigin(ev.Position, ev.PagePosition)
 			pressDownValid = false
@@ -427,7 +448,7 @@ func renderGestureLayer(
 				}
 				suppressPressUntil = time.Time{}
 			}
-			if marqueeActive || pointerDragItem || freeformDrag || middlePanActive || panKind != panNone {
+			if marqueeActive || pointerDragItem || freeformDrag || middlePanActive || spacePanActive || panKind != panNone {
 				return
 			}
 			handlePress(float64(ev.Position.X), float64(ev.Position.Y), ev.Clicks, ev.Modifiers)
@@ -486,7 +507,7 @@ func renderGestureLayer(
 			}
 		},
 		OnPan: func(ev nsgocore.PanEvent) {
-			if middlePanActive || (activePagesID != nil && activePagesID.Get() != "") {
+			if middlePanActive || spacePanActive || (activePagesID != nil && activePagesID.Get() != "") {
 				return
 			}
 			if ev.Pointer == nsgocore.PointerTouch && !touchEnabled() {
@@ -666,13 +687,19 @@ func renderGestureLayer(
 				st.hasLocalSel = false
 				st.lastLocalSel = nil
 			}
-			if ev.Button == nsgocore.MouseButtonMiddle && modeMemo.Get() == ModeFreeform {
+			if modeMemo.Get() == ModeFreeform && (ev.Button == nsgocore.MouseButtonMiddle || (ev.Button == nsgocore.MouseButtonLeft && st.spaceHeld)) {
 				if focusGallery != nil {
 					focusGallery()
 				}
-				middlePanActive = true
+				if ev.Button == nsgocore.MouseButtonLeft {
+					spacePanActive = true
+					st.spacePanned = true
+				} else {
+					middlePanActive = true
+				}
 				panKind = panCanvas
 				st.cam.SetDragging(true)
+				st.updateFreeformCursor(true)
 				return
 			}
 			if ev.Button != nsgocore.MouseButtonLeft {
@@ -737,11 +764,17 @@ func renderGestureLayer(
 				}
 				return
 			}
-			if middlePanActive {
-				if ev.PressedButton != 0 && ev.PressedButton != nsgocore.MouseButtonMiddle {
+			if middlePanActive || spacePanActive {
+				expectedBtn := nsgocore.MouseButtonMiddle
+				if spacePanActive {
+					expectedBtn = nsgocore.MouseButtonLeft
+				}
+				if ev.PressedButton != 0 && ev.PressedButton != expectedBtn {
 					middlePanActive = false
+					spacePanActive = false
 					panKind = panNone
 					st.cam.SetDragging(false)
+					st.updateFreeformCursor(false)
 					return
 				}
 				st.cam.PanByScreenDelta(dx, dy, true)
@@ -782,6 +815,16 @@ func renderGestureLayer(
 				panKind = panNone
 				suppressNextPress = true
 				st.cam.SetDragging(false)
+				st.updateFreeformCursor(false)
+				return
+			}
+			if spacePanActive && (ev.Button == nsgocore.MouseButtonLeft || ev.Button == 0) {
+				spacePanActive = false
+				pendingMouseClick = false
+				panKind = panNone
+				suppressNextPress = true
+				st.cam.SetDragging(false)
+				st.updateFreeformCursor(false)
 				return
 			}
 			marqueePending = false

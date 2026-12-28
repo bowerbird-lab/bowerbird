@@ -402,6 +402,20 @@ func (s *DrawModalEngine) HandlePinch(ev nsgocore.GestureEvent) {
 	}
 }
 
+func (s *DrawModalEngine) HandleEscape() bool {
+	if s.pendingTextSig.GetUntracked() != nil {
+		s.pendingTextSig.Set(nil)
+		s.textDraftSig.Set("")
+		return true
+	}
+	if s.mode != canvasModeIdle {
+		s.finishInteraction()
+		return true
+	}
+	s.parent.CloseDrawEditor()
+	return true
+}
+
 func (s *DrawModalEngine) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 	key := strings.ToLower(strings.TrimSpace(ev.Key))
 	switch key {
@@ -412,17 +426,7 @@ func (s *DrawModalEngine) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 		}
 		return true
 	case "escape":
-		if s.pendingTextSig.GetUntracked() != nil {
-			s.pendingTextSig.Set(nil)
-			s.textDraftSig.Set("")
-			return true
-		}
-		if s.mode != canvasModeIdle {
-			s.finishInteraction()
-			return true
-		}
-		s.parent.CloseDrawEditor()
-		return true
+		return s.HandleEscape()
 	}
 	return false
 }
@@ -800,14 +804,17 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 			renderer.MarkDirty()
 		})
 
-		cx.OnKey("m", func() { st.SetTool(canvasToolPin) })
-		cx.OnKey("b", func() { st.SetTool(canvasToolBrush) })
-		cx.OnKey("a", func() { st.SetTool(canvasToolArrow) })
-		cx.OnKey("t", func() { st.SetTool(canvasToolText) })
-		cx.OnKey("e", func() { st.SetTool(canvasToolEraser) })
-		cx.OnKey("h", func() { st.SetTool(canvasToolPan) })
-		cx.OnKey("mod+z", func() { st.Undo() })
-		cx.OnKey("mod+shift+z", func() { st.Redo() })
+		ws.BindShortcutContext(cx, core.ShortcutContextCanvasDraw, map[string]func(){
+			core.ShortcutCanvasDrawToolPin:    func() { st.SetTool(canvasToolPin) },
+			core.ShortcutCanvasDrawToolBrush:  func() { st.SetTool(canvasToolBrush) },
+			core.ShortcutCanvasDrawToolArrow:  func() { st.SetTool(canvasToolArrow) },
+			core.ShortcutCanvasDrawToolText:   func() { st.SetTool(canvasToolText) },
+			core.ShortcutCanvasDrawToolEraser: func() { st.SetTool(canvasToolEraser) },
+			core.ShortcutCanvasDrawToolPan:    func() { st.SetTool(canvasToolPan) },
+			core.ShortcutCanvasDrawUndo:       st.Undo,
+			core.ShortcutCanvasDrawRedo:       st.Redo,
+			core.ShortcutCanvasDrawDismiss:    func() { st.HandleEscape() },
+		})
 
 		title := tr.T("canvas.editDraw")
 		if nd, ok := st.FocusedNode(); ok && nd.Label != "" {

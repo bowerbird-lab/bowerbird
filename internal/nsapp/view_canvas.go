@@ -1156,59 +1156,13 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 	cx.Cleanup(func() {
 		if ws.activeCanvasEngine == engine {
 			ws.activeCanvasEngine = nil
+			ws.setCanvasDrawNodeID("")
 		}
 		engine.Dispose()
 	})
 	picker := newCanvasPickerState(cx)
 
-	canvasShortcutsActive := func() bool {
-		return hud.EditingDrawNodeID.GetUntracked() == "" && (ws.previewOpen == nil || !ws.previewOpen.GetUntracked())
-	}
-
-	cx.OnKey("v", func() {
-		if canvasShortcutsActive() {
-			engine.SetTool(canvasToolSelect)
-		}
-	})
-	cx.OnKey("h", func() {
-		if canvasShortcutsActive() {
-			engine.SetTool(canvasToolPan)
-		}
-	})
-	cx.OnKey("b", func() {
-		if canvasShortcutsActive() {
-			engine.SetTool(canvasToolBrush)
-		}
-	})
-	cx.OnKey("e", func() {
-		if canvasShortcutsActive() {
-			engine.SetTool(canvasToolEraser)
-		}
-	})
-	cx.OnKey("mod+z", func() {
-		if canvasShortcutsActive() {
-			engine.Undo()
-		}
-	})
-	cx.OnKey("mod+shift+z", func() {
-		if canvasShortcutsActive() {
-			engine.Redo()
-		}
-	})
-	cx.OnKey("mod+g", func() {
-		if canvasShortcutsActive() && len(engine.selectedIDs) >= 2 {
-			engine.GroupSelected("")
-		}
-	})
-	cx.OnKey("mod+shift+g", func() {
-		if canvasShortcutsActive() && engine.SelectionHasGroup() {
-			engine.UngroupSelected()
-		}
-	})
 	deleteSelected := func() {
-		if !canvasShortcutsActive() {
-			return
-		}
 		if len(engine.selectedIDs) > 0 {
 			engine.RemoveNodes(engine.selectedIDs)
 			return
@@ -1217,8 +1171,37 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 			engine.RemoveEdge(engine.selectedEdge)
 		}
 	}
-	cx.OnKey("delete", deleteSelected)
-	cx.OnKey("backspace", deleteSelected)
+	ws.BindShortcutContext(cx, core.ShortcutContextCanvas, map[string]func(){
+		core.ShortcutCanvasToolSelect: func() { engine.SetTool(canvasToolSelect) },
+		core.ShortcutCanvasToolPan:    func() { engine.SetTool(canvasToolPan) },
+		core.ShortcutCanvasToolBrush:  func() { engine.SetTool(canvasToolBrush) },
+		core.ShortcutCanvasToolEraser: func() { engine.SetTool(canvasToolEraser) },
+		core.ShortcutCanvasUndo:       engine.Undo,
+		core.ShortcutCanvasRedo:       engine.Redo,
+		core.ShortcutCanvasGroup: func() {
+			if len(engine.selectedIDs) >= 2 {
+				engine.GroupSelected("")
+			}
+		},
+		core.ShortcutCanvasUngroup: func() {
+			if engine.SelectionHasGroup() {
+				engine.UngroupSelected()
+			}
+		},
+		core.ShortcutCanvasDelete:          deleteSelected,
+		core.ShortcutCanvasDeleteBackspace: deleteSelected,
+		core.ShortcutCanvasDismiss:         func() { engine.HandleEscape() },
+		core.ShortcutZoomIn: func() {
+			engine.ZoomAround(engine.viewportW*0.5, engine.viewportH*0.5, 1.18, true)
+		},
+		core.ShortcutZoomOut: func() {
+			engine.ZoomAround(engine.viewportW*0.5, engine.viewportH*0.5, 0.85, true)
+		},
+		core.ShortcutZoomReset: func() {
+			curZoom := clampZoom(engine.Camera().Zoom)
+			engine.ZoomAround(engine.viewportW*0.5, engine.viewportH*0.5, 1.0/curZoom, true)
+		},
+	})
 
 	return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 		colors := ui.ColorsOf(cx)

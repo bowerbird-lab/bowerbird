@@ -386,6 +386,7 @@ type CanvasEngine struct {
 	mode            canvasInteractionMode
 	activeButton    nsgocore.MouseButton
 	spaceHeld       bool
+	spacePanned     bool
 	pinchActive     bool
 	pinchBaseZoom   float64
 	dragStartScreen nsgocore.Point
@@ -2510,11 +2511,17 @@ func (e *CanvasEngine) OpenDrawEditor(nodeID string) {
 	e.finishInteraction()
 	e.hud.EditingTextNodeID.Set("")
 	e.hud.EditingDrawNodeID.Set(nodeID)
+	if e.ws != nil {
+		e.ws.setCanvasDrawNodeID(nodeID)
+	}
 }
 
 func (e *CanvasEngine) CloseDrawEditor() {
 	if e.hud.EditingDrawNodeID.GetUntracked() != "" {
 		e.hud.EditingDrawNodeID.Set("")
+		if e.ws != nil {
+			e.ws.setCanvasDrawNodeID("")
+		}
 		e.MarkRenderDirty()
 	}
 }
@@ -2766,6 +2773,34 @@ func (e *CanvasEngine) HandlePinch(ev nsgocore.GestureEvent) {
 	}
 }
 
+func (e *CanvasEngine) HandleEscape() bool {
+	if e.hud.PendingLinkMenu.GetUntracked() != nil {
+		e.ClearPendingLinkMenu()
+		return true
+	}
+	if e.hud.EditingLabelNodeID.GetUntracked() != "" {
+		e.hud.EditingLabelNodeID.Set("")
+		return true
+	}
+	if e.hud.EditingSubjectDescID.GetUntracked() != "" {
+		e.hud.EditingSubjectDescID.Set("")
+		return true
+	}
+	if e.hud.EditingTextNodeID.GetUntracked() != "" {
+		e.hud.EditingTextNodeID.Set("")
+		return true
+	}
+	if e.mode != canvasModeIdle {
+		e.cancelInteraction()
+		return true
+	}
+	if len(e.selectedIDs) > 0 {
+		e.setSelectedIDs(nil)
+		return true
+	}
+	return false
+}
+
 func (e *CanvasEngine) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 	if e.ws != nil && e.ws.previewOpen != nil && e.ws.previewOpen.GetUntracked() {
 		return false
@@ -2775,34 +2810,12 @@ func (e *CanvasEngine) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 	case "space":
 		if !e.spaceHeld {
 			e.spaceHeld = true
+			e.spacePanned = false
 			e.updateCursor(nsgocore.Point{}, false)
 		}
 		return true
 	case "escape":
-		if e.hud.PendingLinkMenu.GetUntracked() != nil {
-			e.ClearPendingLinkMenu()
-			return true
-		}
-		if e.hud.EditingLabelNodeID.GetUntracked() != "" {
-			e.hud.EditingLabelNodeID.Set("")
-			return true
-		}
-		if e.hud.EditingSubjectDescID.GetUntracked() != "" {
-			e.hud.EditingSubjectDescID.Set("")
-			return true
-		}
-		if e.hud.EditingTextNodeID.GetUntracked() != "" {
-			e.hud.EditingTextNodeID.Set("")
-			return true
-		}
-		if e.mode != canvasModeIdle {
-			e.cancelInteraction()
-			return true
-		}
-		if len(e.selectedIDs) > 0 {
-			e.setSelectedIDs(nil)
-			return true
-		}
+		return e.HandleEscape()
 	}
 	return false
 }
@@ -2810,16 +2823,30 @@ func (e *CanvasEngine) HandleKeyDown(ev nsgocore.KeyEvent) bool {
 func (e *CanvasEngine) HandleKeyUp(ev nsgocore.KeyEvent) {
 	key := strings.ToLower(strings.TrimSpace(ev.Key))
 	if key == "space" && e.spaceHeld {
+		didPan := e.spacePanned
 		e.spaceHeld = false
+		e.spacePanned = false
 		if e.mode == canvasModePan && e.activeButton == nsgocore.MouseButtonLeft && e.tool != canvasToolPan {
 			e.finishInteraction()
 		}
 		e.updateCursor(nsgocore.Point{}, false)
+		if didPan || ev.Modifiers.Platform || ev.Modifiers.Control || ev.Modifiers.Alt {
+			return
+		}
+		if e.ws != nil && (e.ws.previewOpen == nil || !e.ws.previewOpen.GetUntracked()) && e.hud.EditingDrawNodeID.GetUntracked() == "" && len(e.selectedIDs) > 0 {
+			if n, ok := e.NodeByID(e.selectedIDs[0]); ok && n.ItemID != "" {
+				if it, found := e.ws.CanvasItemByID(n.ItemID); found {
+					e.ws.activeItem.Set(&it)
+					e.ws.OpenPreview(n.ItemID)
+				}
+			}
+		}
 	}
 }
 
 func (e *CanvasEngine) HandleBlur() {
 	e.spaceHeld = false
+	e.spacePanned = false
 	e.finishInteraction()
 	if e.hasCursor {
 		e.hasCursor = false
@@ -2844,6 +2871,9 @@ func (e *CanvasEngine) HandleMouseDown(ev nsgocore.MouseButtonEvent) {
 	sy := float64(ev.Position.Y)
 
 	if ev.Button == nsgocore.MouseButtonMiddle || (ev.Button == nsgocore.MouseButtonLeft && (e.tool == canvasToolPan || e.spaceHeld)) {
+		if ev.Button == nsgocore.MouseButtonLeft && e.spaceHeld {
+			e.spacePanned = true
+		}
 		e.mode = canvasModePan
 		e.activeButton = ev.Button
 		e.dragStartScreen = ev.Position

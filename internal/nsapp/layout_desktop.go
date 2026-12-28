@@ -27,6 +27,7 @@ func (desktopLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspac
 	return nsgocore.View{
 		Style: ui.FillRest,
 		Children: []nsgocore.Node{
+			renderShortcutHost(cx, host, ws),
 			nsgocore.Show{
 				When: func() bool { return ws.library.Get() == nil },
 				Then: func(cx *nsgocore.Scope) nsgocore.Node {

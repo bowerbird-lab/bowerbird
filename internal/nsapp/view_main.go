@@ -363,171 +363,25 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 }
 
 func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
-	settings := core.DefaultShortcutSettings()
-	if ws.svc != nil {
-		settings = ws.svc.GetShortcutSettings()
-	}
-	on := func(accel string, fn func()) {
-		k := AcceleratorForNSGo(accel)
-		if k != "" {
-			cx.OnKey(k, fn)
-		}
-	}
-	onRepeat := func(accel string, fn func()) {
-		k := AcceleratorForNSGo(accel)
-		if k != "" {
-			cx.OnKeyWith(k, nsgocore.KeyOptions{Repeat: true}, fn)
-		}
-	}
-
-	on(settings.Accelerator(core.ShortcutSearch), func() {
-		if ws.prefs != nil && ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
-			ws.TriggerFreeformSearch()
-			return
-		}
-		if ws.searchRef != nil {
-			ws.searchRef.Focus()
-		}
-	})
-	on(settings.Accelerator(core.ShortcutSelectAll), ws.SelectAll)
-	cx.OnKey("mod+[", func() { ws.GoHistory(-1) })
-	cx.OnKey("mod+]", func() { ws.GoHistory(1) })
-	on(settings.Accelerator(core.ShortcutToggleSidebar), func() {
-		ws.ToggleSidebar()
-	})
-	on(settings.Accelerator(core.ShortcutToggleInspector), func() {
-		ws.ToggleInspector()
-	})
-	on(settings.Accelerator(core.ShortcutTogglePreview), func() {
-		if ws.previewOpen.Get() {
-			ws.ClosePreview()
-			return
-		}
-		if ws.pagesOverlayCoverID != "" {
-			if sel := ws.selectedIDs.Get(); len(sel) > 0 {
-				if pages := ws.variantPagesForCover(ws.pagesOverlayCoverID); len(pages) > 0 {
-					for _, p := range pages {
-						if p.ID == sel[0] {
-							ws.OpenPreview(sel[0])
-							return
-						}
-					}
-				}
-			}
-			ws.OpenPreview(ws.pagesOverlayCoverID)
-			return
-		}
-		if sel := ws.selectedIDs.Get(); len(sel) > 0 {
-			ws.OpenPreview(sel[0])
-		}
-	})
-	on(settings.Accelerator(core.ShortcutDismiss), func() {
-		if ws.previewOpen.Get() {
-			ws.ClosePreview()
-			return
-		}
-		ws.ClearSelection()
-	})
-	onRepeat(settings.Accelerator(core.ShortcutMoveLeft), func() {
-		if ws.previewOpen.Get() {
-			ws.StepPreview(-1)
-		} else {
-			ws.MoveSelectionDir(gallery.DirLeft)
-		}
-	})
-	onRepeat(settings.Accelerator(core.ShortcutMoveRight), func() {
-		if ws.previewOpen.Get() {
-			ws.StepPreview(1)
-		} else {
-			ws.MoveSelectionDir(gallery.DirRight)
-		}
-	})
-	onRepeat(settings.Accelerator(core.ShortcutMoveUp), func() {
-		if ws.previewOpen.Get() {
-			ws.StepPreviewPage(-1)
-		} else {
-			ws.MoveSelectionDir(gallery.DirUp)
-		}
-	})
-	onRepeat(settings.Accelerator(core.ShortcutMoveDown), func() {
-		if ws.previewOpen.Get() {
-			ws.StepPreviewPage(1)
-		} else {
-			ws.MoveSelectionDir(gallery.DirDown)
-		}
-	})
-	on(settings.Accelerator(core.ShortcutOpenSettings), func() {
-		_ = ws.svc.OpenSettingsWindow()
-	})
-	on(settings.Accelerator(core.ShortcutLogs), func() {
-		_ = ws.svc.OpenLogsWindow()
-	})
-	on(settings.Accelerator(core.ShortcutZoomIn), func() {
-		if ws.previewOpen.Get() {
-			if ctrl := ws.previewController(); ctrl != nil && ctrl.StateUntracked().Zoomable {
-				ctrl.ZoomIn()
-			}
-			return
-		}
-		if ws.activeCanvas != nil && ws.activeCanvas.GetUntracked() != nil && ws.activeCanvasEngine != nil {
-			eng := ws.activeCanvasEngine
-			eng.ZoomAround(eng.viewportW*0.5, eng.viewportH*0.5, 1.18, true)
-			return
-		}
-		if ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
-			if ctrl := ws.galleryController(); ctrl != nil && ctrl.ZoomFreeform(1.25) {
-				return
-			}
-		}
-		ws.SetRowHeight(min(maxGalleryRowHeight, ws.RowHeight()+20), true)
-	})
-	on(settings.Accelerator(core.ShortcutZoomOut), func() {
-		if ws.previewOpen.Get() {
-			if ctrl := ws.previewController(); ctrl != nil && ctrl.StateUntracked().Zoomable {
-				ctrl.ZoomOut()
-			}
-			return
-		}
-		if ws.activeCanvas != nil && ws.activeCanvas.GetUntracked() != nil && ws.activeCanvasEngine != nil {
-			eng := ws.activeCanvasEngine
-			eng.ZoomAround(eng.viewportW*0.5, eng.viewportH*0.5, 0.85, true)
-			return
-		}
-		if ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
-			if ctrl := ws.galleryController(); ctrl != nil && ctrl.ZoomFreeform(0.8) {
-				return
-			}
-		}
-		ws.SetRowHeight(max(minGalleryRowHeight, ws.RowHeight()-20), true)
-	})
-	on(settings.Accelerator(core.ShortcutZoomReset), func() {
-		if ws.previewOpen.Get() {
-			if ctrl := ws.previewController(); ctrl != nil && ctrl.StateUntracked().Zoomable {
-				ctrl.Reset()
-			}
-			return
-		}
-		if ws.activeCanvas != nil && ws.activeCanvas.GetUntracked() != nil && ws.activeCanvasEngine != nil {
-			eng := ws.activeCanvasEngine
-			curZoom := clampZoom(eng.Camera().Zoom)
-			eng.ZoomAround(eng.viewportW*0.5, eng.viewportH*0.5, 1.0/curZoom, true)
-			return
-		}
-		if ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
-			if ctrl := ws.galleryController(); ctrl != nil && ctrl.ResetFreeformView() {
-				return
-			}
-		}
-		ws.SetRowHeight(defaultRowHeight, true)
-	})
-	deleteHandler := func() { ws.RequestDeleteSelected() }
-	on(settings.Accelerator(core.ShortcutDelete), deleteHandler)
-	on(settings.Accelerator(core.ShortcutDeleteBackspace), deleteHandler)
-	on(settings.Accelerator(core.ShortcutCopy), func() {
-		if len(ws.selectedIDs.Get()) > 0 || ws.activeItem.Get() != nil {
-			ws.CopySelected()
-		}
-	})
-	on(settings.Accelerator(core.ShortcutPaste), ws.PasteFromClipboard)
 	_ = host
+	ws.BindShortcutContext(cx, core.ShortcutContextApp, map[string]func(){
+		core.ShortcutOpenSettings: func() {
+			_ = ws.svc.OpenSettingsWindow()
+		},
+		core.ShortcutLogs: func() {
+			_ = ws.svc.OpenLogsWindow()
+		},
+		core.ShortcutToggleSidebar: func() {
+			ws.ToggleSidebar()
+		},
+		core.ShortcutToggleInspector: func() {
+			ws.ToggleInspector()
+		},
+		core.ShortcutHistoryBack: func() {
+			ws.GoHistory(-1)
+		},
+		core.ShortcutHistoryForward: func() {
+			ws.GoHistory(1)
+		},
+	})
 }

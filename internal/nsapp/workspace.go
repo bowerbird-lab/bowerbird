@@ -185,7 +185,11 @@ type Workspace struct {
 	variantItems        *nsgocore.Signal[[]core.Item]
 	variantGroupID      string
 	variantGroupSort    map[string]variantGroupSortState
-	pagesOverlayCoverID string
+	pagesOverlayCoverID    string
+	pagesOverlayCoverIDSig *nsgocore.Signal[string]
+	canvasDrawNodeID       *nsgocore.Signal[string]
+	shortcutSettings       *nsgocore.Signal[core.ShortcutSettings]
+	shortcuts              *ShortcutRegistry
 
 	previewOpen             *nsgocore.Signal[bool]
 	previewIndex            *nsgocore.Signal[int]
@@ -254,6 +258,7 @@ func NewWorkspace(host *Host, svc *core.Service) *Workspace {
 		history:   applogic.NewHistoryStack(),
 		folderIdx: applogic.NewFolderIndex(nil),
 		monitor:   newRuntimeMonitor(),
+		shortcuts: newShortcutRegistry(),
 	}
 }
 
@@ -421,6 +426,13 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.activeItem = nsgocore.NewSignal[*core.Item](cx, nil)
 	w.variantPrimary = nsgocore.NewSignal[*core.Item](cx, nil)
 	w.variantItems = nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil)
+	w.pagesOverlayCoverIDSig = nsgocore.NewSignal(cx, w.pagesOverlayCoverID)
+	w.canvasDrawNodeID = nsgocore.NewSignal(cx, "")
+	initialShortcuts := core.DefaultShortcutSettings()
+	if w.svc != nil {
+		initialShortcuts = w.svc.GetShortcutSettings()
+	}
+	w.shortcutSettings = nsgocore.NewSignalFunc(cx, initialShortcuts, nil)
 
 	w.previewOpen = nsgocore.NewSignal(cx, false)
 	w.previewIndex = nsgocore.NewSignal(cx, 0)
@@ -492,6 +504,15 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 				}
 			case core.LibraryClosedEvent:
 				w.RefreshAll()
+			case core.ShortcutsChangedEvent:
+				if w.svc != nil && w.shortcutSettings != nil && !w.isDisposed() {
+					next := w.svc.GetShortcutSettings()
+					w.postUI(func() {
+						if !w.isDisposed() && w.shortcutSettings != nil {
+							w.shortcutSettings.Set(next)
+						}
+					})
+				}
 			case "library-updated", "items-updated", "folders-updated", "tags-updated":
 				w.ScheduleRefreshAll()
 			case "import-started", "import-progress", "import-completed", "import-error":
@@ -607,7 +628,7 @@ func (w *Workspace) Dispose() {
 	w.selectedLookup = nil
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
-	w.pagesOverlayCoverID = ""
+	w.setPagesOverlayCoverID("")
 
 	w.thumbPathMu.Lock()
 	w.thumbPathCache = nil
@@ -771,7 +792,7 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	w.variantItems.Set(nil)
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
-	w.pagesOverlayCoverID = ""
+	w.setPagesOverlayCoverID("")
 	w.resetRemotePagination()
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
@@ -1575,7 +1596,7 @@ func (w *Workspace) clearLibraryState() {
 	w.variantItems.Set(nil)
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
-	w.pagesOverlayCoverID = ""
+	w.setPagesOverlayCoverID("")
 	w.resetRemotePagination()
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {

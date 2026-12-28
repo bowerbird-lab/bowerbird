@@ -126,6 +126,7 @@ type Controller struct {
 	moveSelection     func(dir Direction) bool
 	zoomFreeform      func(factor float64) bool
 	resetFreeformView func() bool
+	closePagesOverlay func() bool
 }
 
 func NewController() *Controller {
@@ -151,6 +152,13 @@ func (c *Controller) ResetFreeformView() bool {
 		return false
 	}
 	return c.resetFreeformView()
+}
+
+func (c *Controller) ClosePagesOverlay() bool {
+	if c == nil || c.closePagesOverlay == nil {
+		return false
+	}
+	return c.closePagesOverlay()
 }
 
 type Spec struct {

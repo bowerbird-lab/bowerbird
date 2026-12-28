@@ -40,6 +40,11 @@ func (r Renderless) Render(cx *nsgocore.Scope) nsgocore.Node {
 		Overflow:  nsgocore.Hidden,
 	}.Merge(r.Style)
 
+	var onPress func(nsgocore.PressEvent)
+	if ctrl.HasOnTap() {
+		onPress = ctrl.HandlePress
+	}
+
 	return nsgocore.View{
 		TestID:        r.TestID,
 		Ref:           ctrl.Ref(),
@@ -54,7 +59,7 @@ func (r Renderless) Render(cx *nsgocore.Scope) nsgocore.Node {
 		OnMouseDown:   ctrl.HandleMouseDown,
 		OnMouseMove:   ctrl.HandleMouseMove,
 		OnMouseUp:     ctrl.HandleMouseUp,
-		OnPress:       ctrl.HandlePress,
+		OnPress:       onPress,
 		OnWheel:       ctrl.HandleWheel,
 		OnPinch:       ctrl.HandlePinch,
 		OnPan:         ctrl.HandlePan,

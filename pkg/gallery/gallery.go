@@ -3,6 +3,7 @@ package gallery
 import (
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	appui "bowerbird/pkg/ui"
@@ -611,6 +612,14 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			oldCamY := gpuState.cam.y
 			var camDeltaY float64
 			if mode != ModeFreeform {
+				if gpuState.spaceHeld || gpuState.spacePanned {
+					gpuState.spaceHeld = false
+					gpuState.spacePanned = false
+					if gpuState.finishSpacePan != nil {
+						gpuState.finishSpacePan()
+					}
+					gpuState.updateFreeformCursor(false)
+				}
 				extraBottom := 0.0
 				if spec.ContentPaddingBottom != nil {
 					extraBottom = float64(spec.ContentPaddingBottom())
@@ -1599,10 +1608,18 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		ctrl.moveSelection = moveSelection
 		ctrl.zoomFreeform = zoomFreeform
 		ctrl.resetFreeformView = resetFreeformView
+		ctrl.closePagesOverlay = func() bool {
+			if activePagesID.GetUntracked() == "" {
+				return false
+			}
+			closePagesOverlay()
+			return true
+		}
 		cx.Cleanup(func() {
 			ctrl.moveSelection = nil
 			ctrl.zoomFreeform = nil
 			ctrl.resetFreeformView = nil
+			ctrl.closePagesOverlay = nil
 		})
 	}
 
@@ -1611,13 +1628,38 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		Ref:       containerRef,
 		Focusable: func() bool { return true },
 		Style:     ui.FillRest,
+		OnBlur: func() {
+			if gpuState.spaceHeld || gpuState.spacePanned {
+				gpuState.spaceHeld = false
+				gpuState.spacePanned = false
+				if gpuState.finishSpacePan != nil {
+					gpuState.finishSpacePan()
+				}
+				gpuState.updateFreeformCursor(false)
+			}
+		},
 		OnKeyDown: func(ev nsgocore.KeyEvent) bool {
+			if spec.CanDismissOverlay != nil && !spec.CanDismissOverlay() {
+				return false
+			}
 			coverID := activePagesID.Get()
 			if coverID == "" {
-				if useGPUMemo.Get() && modeMemo.Get() == ModeFreeform {
-					switch ev.Key {
+				if modeMemo.Get() == ModeFreeform {
+					key := strings.ToLower(strings.TrimSpace(ev.Key))
+					switch key {
+					case "space":
+						if !ev.Modifiers.Platform && !ev.Modifiers.Control && !ev.Modifiers.Alt {
+							if !gpuState.spaceHeld {
+								gpuState.spaceHeld = true
+								gpuState.spacePanned = false
+								if useGPUMemo.Get() {
+									gpuState.updateFreeformCursor(false)
+								}
+							}
+							return true
+						}
 					case "0":
-						if ev.Modifiers.Platform || ev.Modifiers.Control {
+						if useGPUMemo.Get() && (ev.Modifiers.Platform || ev.Modifiers.Control) {
 							if minX, minY, maxX, maxY, ok := gpuState.scene.WorldBounds(); ok {
 								gpuState.cam.FitWorldBounds(minX, minY, maxX, maxY, 80, animationsEnabled(cx, &spec))
 								gpuState.markDirty()
@@ -1645,6 +1687,26 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				}
 			}
 			return false
+		},
+		OnKeyUp: func(ev nsgocore.KeyEvent) {
+			if strings.ToLower(strings.TrimSpace(ev.Key)) != "space" || !gpuState.spaceHeld {
+				return
+			}
+			didPan := gpuState.spacePanned
+			gpuState.spaceHeld = false
+			gpuState.spacePanned = false
+			if gpuState.finishSpacePan != nil {
+				gpuState.finishSpacePan()
+			}
+			gpuState.updateFreeformCursor(false)
+			if didPan || activePagesID.Get() != "" || (spec.CanDismissOverlay != nil && !spec.CanDismissOverlay()) || ev.Modifiers.Platform || ev.Modifiers.Control || ev.Modifiers.Alt {
+				return
+			}
+			if modeMemo.Get() == ModeFreeform && spec.SelectedIDs != nil && spec.OnActivate != nil {
+				if sel := spec.SelectedIDs(); len(sel) > 0 && sel[0] != "" {
+					spec.OnActivate(sel[0])
+				}
+			}
 		},
 		OnLayout: func(b nsgocore.Bounds) {
 			containerH = float64(b.Size.Height)

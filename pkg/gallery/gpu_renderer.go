@@ -570,10 +570,14 @@ type gpuCanvasState struct {
 	lastLocalSel      []string
 	hudCam            *nsgocore.Signal[canvasHUDCamera]
 	hudItems          *nsgocore.Signal[[]hudOverlayItem]
+	cursor            *nsgocore.Signal[nsgocore.Cursor]
 	lastHUDCam        canvasHUDCamera
 	lastHUDItems      []hudOverlayItem
 	gpuReady          bool
 	scrollbarDragging bool
+	spaceHeld         bool
+	spacePanned       bool
+	finishSpacePan    func()
 	lastMouseX        float64
 	lastMouseY        float64
 	lastRendered      int
@@ -611,6 +615,24 @@ func newGPUCanvasState(cx *nsgocore.Scope) *gpuCanvasState {
 		lastPrefetchTailCount: -1,
 		hudCam:           nsgocore.NewSignal(cx, canvasHUDCamera{zoom: 1}),
 		hudItems:         nsgocore.NewSignalFunc[[]hudOverlayItem](cx, nil, nil),
+		cursor:           nsgocore.NewSignal(cx, nsgocore.CursorDefault),
+	}
+}
+
+func (s *gpuCanvasState) updateFreeformCursor(panning bool) {
+	if s == nil || s.cursor == nil {
+		return
+	}
+	cur := nsgocore.CursorDefault
+	if s.scene != nil && s.scene.mode == ModeFreeform {
+		if panning {
+			cur = nsgocore.CursorGrabbing
+		} else if s.spaceHeld {
+			cur = nsgocore.CursorGrab
+		}
+	}
+	if s.cursor.GetUntracked() != cur {
+		s.cursor.Set(cur)
 	}
 }
 

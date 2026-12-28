@@ -62,16 +62,60 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		ws.clearPreviewController(ctrl)
 	})
 
-	settings := core.DefaultShortcutSettings()
-	if ws.svc != nil {
-		settings = ws.svc.GetShortcutSettings()
+	deletePreviewItem := func() {
+		if ws.nav.Get() != NavCanvases {
+			ws.RequestDeleteSelected()
+		}
 	}
-	if upKey := AcceleratorForNSGo(settings.Accelerator(core.ShortcutMoveUp)); upKey != "" {
-		cx.OnKeyWith(upKey, nsgocore.KeyOptions{Repeat: true}, func() { ws.StepPreviewPage(-1) })
-	}
-	if downKey := AcceleratorForNSGo(settings.Accelerator(core.ShortcutMoveDown)); downKey != "" {
-		cx.OnKeyWith(downKey, nsgocore.KeyOptions{Repeat: true}, func() { ws.StepPreviewPage(1) })
-	}
+	ws.BindShortcutContext(cx, core.ShortcutContextPreview, map[string]func(){
+		core.ShortcutPreviewClose:       ws.ClosePreview,
+		core.ShortcutPreviewToggleClose: ws.ClosePreview,
+		core.ShortcutPreviewZoomIn: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomIn()
+			}
+		},
+		core.ShortcutPreviewZoomOut: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomOut()
+			}
+		},
+		core.ShortcutPreviewZoomFit: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.Reset()
+			}
+		},
+		core.ShortcutPreviewZoomActual: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomToActual()
+			}
+		},
+		core.ShortcutZoomIn: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomIn()
+			}
+		},
+		core.ShortcutZoomOut: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomOut()
+			}
+		},
+		core.ShortcutZoomReset: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.Reset()
+			}
+		},
+		core.ShortcutPreviewPrev:            func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "left"}) },
+		core.ShortcutPreviewNext:            func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "right"}) },
+		core.ShortcutPreviewPrevPage:        func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "up"}) },
+		core.ShortcutPreviewNextPage:        func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "down"}) },
+		"shift-left":                        func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "left", Modifiers: nsgocore.Modifiers{Shift: true}}) },
+		"shift-right":                       func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "right", Modifiers: nsgocore.Modifiers{Shift: true}}) },
+		"shift-up":                          func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "up", Modifiers: nsgocore.Modifiers{Shift: true}}) },
+		"shift-down":                        func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "down", Modifiers: nsgocore.Modifiers{Shift: true}}) },
+		core.ShortcutPreviewDelete:          deletePreviewItem,
+		core.ShortcutPreviewDeleteBackspace: deletePreviewItem,
+	})
 
 	var previewBack appui.PredictiveBack
 	if host != nil && host.IsMobile() {

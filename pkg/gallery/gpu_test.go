@@ -1867,3 +1867,69 @@ func TestEdgeAutoScrollMarqueeAndDrag(t *testing.T) {
 	}
 	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 795, Y: 350}})
 }
+
+func TestFreeformSpaceHoldDragsAndTapPreviewsSelected(t *testing.T) {
+	items := []Item{
+		{ID: "f-0", Name: "Zero", Width: 320, Height: 240},
+		{ID: "f-1", Name: "One", Width: 320, Height: 240},
+	}
+	spec := Spec{
+		LayoutMode:  func() string { return ModeFreeform },
+		Count:       func() int { return len(items) },
+		IDAt:        func(i int) string { return items[i].ID },
+		DimsAt:      func(i int) (int, int) { return items[i].Width, items[i].Height },
+		ItemAt:      func(i int, _ string) Item { return items[i] },
+		SelectedIDs: func() []string { return []string{"f-0"} },
+	}
+	var st *gpuCanvasState
+	var inputNode nsgocore.View
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		modeMemo := nsgocore.NewMemo(cx, func() string { return ModeFreeform })
+		inputNode = renderGestureLayer(cx, &spec, st, nil, nil, nil, modeMemo).(nsgocore.View)
+		return inputNode
+	}, nsgotest.Size(800, 600))
+	defer st.atlas.Close()
+
+	app.Post(func() {
+		st.cam.setMode(cameraModeFreeform)
+		st.cam.setViewport(800, 600)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeFreeform,
+			itemCount: 2,
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+	})
+	app.Settle()
+
+	st.spaceHeld = true
+	st.spacePanned = false
+	st.updateFreeformCursor(false)
+	if got := st.cursor.GetUntracked(); got != nsgocore.CursorGrab {
+		t.Fatalf("expected CursorGrab when spaceHeld=true, got %v", got)
+	}
+	startX, startY := st.cam.x, st.cam.y
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 200, Y: 200}})
+	if got := st.cursor.GetUntracked(); got != nsgocore.CursorGrabbing {
+		t.Fatalf("expected CursorGrabbing during space drag, got %v", got)
+	}
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 320, Y: 260}})
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 320, Y: 260}})
+	if !st.spacePanned {
+		t.Fatal("expected spacePanned=true after space+drag")
+	}
+	if st.cam.x == startX && st.cam.y == startY {
+		t.Fatalf("expected freeform camera to pan on space+drag: before=(%v,%v) after=(%v,%v)", startX, startY, st.cam.x, st.cam.y)
+	}
+	if st.finishSpacePan != nil {
+		st.finishSpacePan()
+	}
+	st.spaceHeld = false
+	st.updateFreeformCursor(false)
+	if got := st.cursor.GetUntracked(); got != nsgocore.CursorDefault {
+		t.Fatalf("expected CursorDefault after releasing space, got %v", got)
+	}
+}
+
