@@ -164,6 +164,14 @@ func TestInstallableCanvasAndAISearchPluginsLoadAndRouteMCP(t *testing.T) {
 
 	h := NewHost(t.TempDir())
 	h.SetLibraryBridge(&testMemLibraryBridge{canvases: map[string]*core.Canvas{}})
+	h.SetAIBridge(&stubAIBridge{
+		models: core.AIModelsListResponse{
+			Models: []core.AIModelSummary{
+				{Ref: "openai/gpt-image-1", ProviderID: "openai", ProviderName: "OpenAI", Protocol: "openai", ModelID: "gpt-image-1", Name: "GPT Image 1", Capabilities: []string{"image"}, IsDefault: true},
+			},
+			Defaults: core.AIDefaultModels{Image: "openai/gpt-image-1"},
+		},
+	})
 	h.SetLocalDirs(pluginsRoot)
 
 	regs := h.BuildMCPRegistrations()

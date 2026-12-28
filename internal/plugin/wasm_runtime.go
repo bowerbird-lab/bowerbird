@@ -618,6 +618,35 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 		id, _ := args["id"].(string)
 		return b.GetItem(id)
 
+	case "library.importItem":
+		if !hasAssetPermission(p.Manifest, "write") {
+			return nil, errors.New("asset write permission denied")
+		}
+		b := h.currentLibraryBridge()
+		if b == nil {
+			return nil, errors.New("library bridge unavailable")
+		}
+		req := LibraryImportRequest{}
+		req.Base64, _ = args["base64"].(string)
+		req.Filename, _ = args["filename"].(string)
+		req.Name, _ = args["name"].(string)
+		req.Prompt, _ = args["prompt"].(string)
+		req.Note, _ = args["note"].(string)
+		if rawTags, ok := args["tags"].([]any); ok {
+			for _, t := range rawTags {
+				if s, ok := t.(string); ok && strings.TrimSpace(s) != "" {
+					req.Tags = append(req.Tags, strings.TrimSpace(s))
+				}
+			}
+		}
+		return b.ImportItem(req)
+
+	case "ai.listProviders", "ai.listModels", "ai.chat", "ai.generateImage", "ai.generateVideo", "ai.request":
+		return h.handleAIHostCall(ctx, p, method, args)
+
+	case "render.render2D", "render.render3D":
+		return h.handleRenderHostCall(ctx, p, method, args)
+
 	case "plugins.list":
 		if !p.Manifest.Permissions.Plugins {
 			return nil, errors.New("plugins permission not granted")

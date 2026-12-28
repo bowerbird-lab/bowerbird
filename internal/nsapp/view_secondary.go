@@ -193,6 +193,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		conflictID := nsgocore.NewSignal(cx, "")
 		captureRef := &nsgocore.Ref{}
 		themeState := newThemeSettingsState(cx, host)
+		aiProvidersState := newAIProvidersSettingsState(cx, svc)
 		mcpState := newMCPSettingsState(cx, svc)
 		settingsToaster := ui.NewToaster(cx)
 		pluginUI := newPluginUIState(cx)
@@ -203,6 +204,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			if cat != "themes" && themeState.editingPage.Get() {
 				themeState.activePicker.Set("")
 				themeState.editingPage.Set(false)
+			}
+			if cat != "ai-providers" && aiProvidersState.selectedProviderID.Get() != "" {
+				aiProvidersState.selectedProviderID.Set("")
 			}
 			if cat != "mcp" && mcpState.selectedAgent.Get() != "" {
 				mcpState.selectedAgent.Set("")
@@ -229,6 +233,10 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						themeState.activePicker.Set("")
 						themeState.editingPage.Set(false)
 					}, true
+				}
+			case "ai-providers":
+				if aiProvidersState.selectedProviderID.Get() != "" {
+					return func() { aiProvidersState.selectedProviderID.Set("") }, true
 				}
 			case "mcp":
 				if mcpState.selectedAgent.Get() != "" {
@@ -870,6 +878,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					},
 				},
 				renderMobileSettingsCategory(cx, host, ws, tr),
+				renderAIProvidersSettingsCategory(cx, host, ws, tr, aiProvidersState),
 				renderMCPSettingsCategory(cx, host, ws, tr, mcpState),
 				{
 					ID:    "data",
@@ -931,6 +940,16 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					OnBack: func() {
 						themeState.activePicker.Set("")
 						themeState.editingPage.Set(false)
+					},
+				}
+			} else if categorySig.Get() == "ai-providers" && aiProvidersState.selectedProviderID.Get() != "" {
+				subpage = &settingsSubpage{
+					ParentTitle: tr.T("settings.nav.aiProviders"),
+					Title:       aiProvidersState.activeProviderTitle(tr),
+					BackTestID:  "settings-ai-provider-back",
+					BackLabel:   tr.T("common.back"),
+					OnBack: func() {
+						aiProvidersState.selectedProviderID.Set("")
 					},
 				}
 			} else if categorySig.Get() == "mcp" && mcpState.selectedAgent.Get() != "" {

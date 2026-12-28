@@ -481,6 +481,91 @@ func Log(level, message, detail string) {
 	})
 }
 
+func AIListProviders() (any, error) {
+	return CallHost("ai.listProviders", nil)
+}
+
+func AIListModels(capability, providerID string) (any, error) {
+	args := map[string]any{}
+	if capability != "" {
+		args["capability"] = capability
+	}
+	if providerID != "" {
+		args["providerId"] = providerID
+	}
+	return CallHost("ai.listModels", args)
+}
+
+func AIChat(req map[string]any) (any, error) {
+	return CallHost("ai.chat", req)
+}
+
+func AIChatAsync(req map[string]any) (string, error) {
+	res, err := CallHost("ai.chatAsync", req)
+	if err != nil {
+		return "", err
+	}
+	if m, ok := res.(map[string]any); ok {
+		if id, ok := m["jobId"].(string); ok {
+			return id, nil
+		}
+	}
+	return "", nil
+}
+
+func AIGenerateImage(req map[string]any) (any, error) {
+	return CallHost("ai.generateImage", req)
+}
+
+func AIGenerateImageAsync(req map[string]any) (string, error) {
+	res, err := CallHost("ai.generateImageAsync", req)
+	if err != nil {
+		return "", err
+	}
+	if m, ok := res.(map[string]any); ok {
+		if id, ok := m["jobId"].(string); ok {
+			return id, nil
+		}
+	}
+	return "", nil
+}
+
+func AIGenerateVideo(req map[string]any) (any, error) {
+	return CallHost("ai.generateVideo", req)
+}
+
+func AIGenerateVideoAsync(req map[string]any) (string, error) {
+	res, err := CallHost("ai.generateVideoAsync", req)
+	if err != nil {
+		return "", err
+	}
+	if m, ok := res.(map[string]any); ok {
+		if id, ok := m["jobId"].(string); ok {
+			return id, nil
+		}
+	}
+	return "", nil
+}
+
+func AIRequest(req map[string]any) (any, error) {
+	return CallHost("ai.request", req)
+}
+
+func Render2D(spec map[string]any) (map[string]any, error) {
+	res, err := CallHost("render.render2D", spec)
+	if err != nil {
+		return nil, err
+	}
+	if m, ok := res.(map[string]any); ok {
+		return m, nil
+	}
+	return nil, errors.New("render.render2D returned unexpected response")
+}
+
+func LibraryImportItem(req map[string]any) (any, error) {
+	return CallHost("library.importItem", req)
+}
+
 //go:wasmexport bb_call
 func bbCall(hookPtr, hookLen, reqPtr, reqLen uint32) uint64 {
 	hook := string(bytesFromPtr(hookPtr, hookLen))

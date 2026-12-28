@@ -99,7 +99,7 @@ func (h *Host) callContext(ctx context.Context, p *Plugin, hook string, args any
 	}
 	defer api.Close()
 
-	if err := h.installGlobalsContext(ctx, rt, p, hook); err != nil {
+	if err := h.installGlobalsContext(ctx, rt, loop, p, hook); err != nil {
 		h.logPlugin("error", p, "hook "+hook, "globals: "+err.Error(), time.Since(started).Milliseconds())
 		return err
 	}
@@ -226,10 +226,10 @@ func (h *Host) compilePluginFile(p *Plugin, relPath string) (*moejs.Module, erro
 }
 
 func (h *Host) installGlobals(rt *moejs.Runtime, p *Plugin, hook string) error {
-	return h.installGlobalsContext(context.Background(), rt, p, hook)
+	return h.installGlobalsContext(context.Background(), rt, nil, p, hook)
 }
 
-func (h *Host) installGlobalsContext(callCtx context.Context, rt *moejs.Runtime, p *Plugin, hook string) error {
+func (h *Host) installGlobalsContext(callCtx context.Context, rt *moejs.Runtime, loop *eventloop.Loop, p *Plugin, hook string) error {
 	if callCtx == nil {
 		callCtx = context.Background()
 	}
@@ -361,6 +361,12 @@ func (h *Host) installGlobalsContext(callCtx context.Context, rt *moejs.Runtime,
 	}
 	if mlAPI := h.buildMLBinding(rt, p); mlAPI != nil {
 		host["ml"] = mlAPI
+	}
+	if aiAPI := h.buildAIBinding(callCtx, rt, loop, p); aiAPI != nil {
+		host["ai"] = aiAPI
+	}
+	if renderAPI := h.buildRenderBinding(callCtx, rt, p); renderAPI != nil {
+		host["render"] = renderAPI
 	}
 	if pluginsAPI := h.buildPluginsBinding(callCtx, rt, p); pluginsAPI != nil {
 		host["plugins"] = pluginsAPI

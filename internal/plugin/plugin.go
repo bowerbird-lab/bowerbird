@@ -72,6 +72,7 @@ type Host struct {
 	bridgeMu      sync.RWMutex
 	libraryBridge LibraryBridge
 	mlBridge      MLBridge
+	aiBridge      AIBridge
 	sqlitePool    *sqlitePool
 	wasmPool      *wasmPool
 }

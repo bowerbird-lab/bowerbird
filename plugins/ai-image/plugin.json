@@ -1,7 +1,7 @@
 {
   "id": "official.ai-image",
   "name": "AI Image & Video Generation",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minAppVersion": "1.0.0",
   "kind": "action",
   "main": "index.js",
@@ -10,7 +10,7 @@
     "mcpTool",
     "settingOptions"
   ],
-  "description": "Installable AI image and video generation plugin supporting OpenAI-compatible and Gemini endpoints. Provides plugin service interop for Infinite Canvas and dynamic MCP tools.",
+  "description": "Installable AI image and video generation studio backed by Bowerbird's centralized AI Providers. Exposes plugin service interop and dynamic MCP tools without storing API keys.",
   "author": "Bowerbird Team",
   "license": "MIT",
   "priority": 70,
@@ -26,18 +26,8 @@
       "read",
       "write"
     ],
-    "fs": [
-      "read"
-    ],
+    "ai": true,
     "plugins": true,
-    "network": [
-      "api.openai.com",
-      "*.openai.com",
-      "generativelanguage.googleapis.com",
-      "*.googleapis.com",
-      "openrouter.ai",
-      "*.openrouter.ai"
-    ],
     "mcp": true
   },
   "ui": {
@@ -61,43 +51,9 @@
   },
   "settings": [
     {
-      "key": "apiFormat",
-      "label": "API Format",
-      "section": "Image Generation",
-      "type": "select",
-      "default": "auto",
-      "options": [
-        { "value": "auto", "label": "Auto Detect" },
-        { "value": "openai", "label": "OpenAI Compatible" },
-        { "value": "gemini", "label": "Google Gemini" }
-      ]
-    },
-    {
-      "key": "baseUrl",
-      "label": "API Base URL",
-      "section": "Image Generation",
-      "type": "text",
-      "placeholder": "https://api.openai.com/v1"
-    },
-    {
-      "key": "apiKey",
-      "label": "API Key",
-      "section": "Image Generation",
-      "type": "text",
-      "secret": true,
-      "placeholder": "sk-..."
-    },
-    {
-      "key": "model",
-      "label": "Image Model",
-      "section": "Image Generation",
-      "type": "text",
-      "placeholder": "gpt-image-1 / gemini-2.5-flash-image-preview"
-    },
-    {
       "key": "defaultAspectRatio",
       "label": "Default Aspect Ratio",
-      "section": "Image Generation",
+      "section": "Generation Defaults",
       "type": "select",
       "default": "1:1",
       "options": [
@@ -114,7 +70,7 @@
     {
       "key": "defaultResolution",
       "label": "Default Resolution",
-      "section": "Image Generation",
+      "section": "Generation Defaults",
       "type": "select",
       "default": "1K",
       "options": [
@@ -126,7 +82,7 @@
     {
       "key": "quality",
       "label": "Quality",
-      "section": "Image Generation",
+      "section": "Generation Defaults",
       "type": "select",
       "default": "auto",
       "options": [
@@ -139,7 +95,7 @@
     {
       "key": "background",
       "label": "Background",
-      "section": "Image Generation",
+      "section": "Generation Defaults",
       "type": "select",
       "default": "auto",
       "options": [
@@ -151,7 +107,7 @@
     {
       "key": "outputFormat",
       "label": "Output Format",
-      "section": "Image Generation",
+      "section": "Generation Defaults",
       "type": "select",
       "default": "png",
       "options": [
@@ -159,64 +115,6 @@
         { "value": "jpeg", "label": "JPEG" },
         { "value": "webp", "label": "WebP" }
       ]
-    },
-    {
-      "key": "useProxy",
-      "label": "Use System Proxy",
-      "section": "Image Generation",
-      "type": "toggle",
-      "default": "false"
-    },
-    {
-      "key": "videoBaseUrl",
-      "label": "Video API Base URL",
-      "section": "Video Generation",
-      "type": "text",
-      "placeholder": "Optional separate endpoint"
-    },
-    {
-      "key": "videoApiKey",
-      "label": "Video API Key",
-      "section": "Video Generation",
-      "type": "text",
-      "secret": true,
-      "placeholder": "Optional separate API key"
-    },
-    {
-      "key": "videoModel",
-      "label": "Video Model",
-      "section": "Video Generation",
-      "type": "text",
-      "placeholder": "veo-3.0-generate-preview"
-    },
-    {
-      "key": "videoAspectRatio",
-      "label": "Video Aspect Ratio",
-      "section": "Video Generation",
-      "type": "select",
-      "default": "16:9",
-      "options": [
-        { "value": "16:9", "label": "16:9" },
-        { "value": "9:16", "label": "9:16" }
-      ]
-    },
-    {
-      "key": "videoResolution",
-      "label": "Video Resolution",
-      "section": "Video Generation",
-      "type": "select",
-      "default": "720p",
-      "options": [
-        { "value": "720p", "label": "720p" },
-        { "value": "1080p", "label": "1080p" }
-      ]
-    },
-    {
-      "key": "videoGenerateAudio",
-      "label": "Generate Audio",
-      "section": "Video Generation",
-      "type": "toggle",
-      "default": "true"
     }
   ],
   "mcp": {
@@ -224,13 +122,14 @@
       {
         "name": "ai_generate_image",
         "title": "Generate AI Image",
-        "description": "Generate an image with the AI Image plugin's configured provider and save it directly into the active Bowerbird library.",
+        "description": "Generate an image using Bowerbird's configured AI Providers and save it directly into the active library.",
         "requiresWrite": true,
         "inputSchema": {
           "type": "object",
           "properties": {
             "prompt": { "type": "string", "description": "Image generation prompt" },
-            "model": { "type": "string", "description": "Optional model override" },
+            "provider_id": { "type": "string", "description": "Optional AI provider ID override" },
+            "model": { "type": "string", "description": "Optional model ID or providerId/modelId override" },
             "aspect_ratio": { "type": "string", "description": "Aspect ratio (e.g. 1:1, 16:9, 9:16)" },
             "resolution": { "type": "string", "description": "Resolution tier (1K, 2K, 4K)" },
             "quality": { "type": "string", "description": "auto, low, medium, or high" },
@@ -241,8 +140,8 @@
       },
       {
         "name": "ai_image_config",
-        "title": "Get AI Image Config Status",
-        "description": "Inspect the active AI Image plugin configuration (provider format, model, defaults) without exposing secrets.",
+        "title": "List Configured AI Image & Video Models",
+        "description": "Inspect available image and video models configured in Bowerbird Settings -> AI Providers without exposing secrets.",
         "readOnly": true,
         "idempotent": true,
         "inputSchema": {
@@ -253,6 +152,7 @@
     ]
   },
   "platforms": [
-    "desktop"
+    "desktop",
+    "mobile"
   ]
 }

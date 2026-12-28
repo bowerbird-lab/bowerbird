@@ -227,3 +227,49 @@ func (b *nsappMLBridge) EmbedComposed(imagePath, text string) ([]float32, error)
 	}
 	return b.svc.EmbedAIComposed(imagePath, text)
 }
+
+type nsappAIBridge struct {
+	svc *core.Service
+}
+
+func (b *nsappAIBridge) ListProviders() []core.AIProviderSummary {
+	if b.svc == nil {
+		return []core.AIProviderSummary{}
+	}
+	return b.svc.ListAIProviders()
+}
+
+func (b *nsappAIBridge) ListModels(capability, providerID string) core.AIModelsListResponse {
+	if b.svc == nil {
+		return core.AIModelsListResponse{Models: []core.AIModelSummary{}}
+	}
+	return b.svc.ListAIModels(capability, providerID)
+}
+
+func (b *nsappAIBridge) Chat(ctx context.Context, req core.AIChatRequest) (*core.AIChatResponse, error) {
+	if b.svc == nil {
+		return nil, errors.New("service unavailable")
+	}
+	return b.svc.AIChat(ctx, req)
+}
+
+func (b *nsappAIBridge) GenerateImage(ctx context.Context, req core.AIProviderImageRequest) (*core.AIProviderImageResponse, error) {
+	if b.svc == nil {
+		return nil, errors.New("service unavailable")
+	}
+	return b.svc.AIGenerateImageViaProvider(ctx, req)
+}
+
+func (b *nsappAIBridge) GenerateVideo(ctx context.Context, req core.AIProviderVideoRequest) (*core.AIProviderVideoResponse, error) {
+	if b.svc == nil {
+		return nil, errors.New("service unavailable")
+	}
+	return b.svc.AIGenerateVideoViaProvider(ctx, req)
+}
+
+func (b *nsappAIBridge) ProxyRequest(ctx context.Context, req core.AIProxyRequest) (*core.AIProxyResponse, error) {
+	if b.svc == nil {
+		return nil, errors.New("service unavailable")
+	}
+	return b.svc.AIProxyRequest(ctx, req)
+}

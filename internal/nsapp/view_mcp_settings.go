@@ -789,6 +789,70 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 					},
 				},
 			},
+			{
+				ID:    "mcp-plugin-tools",
+				Title: tr.T("settings.mcp.pluginToolsGroup"),
+				Items: []ui.SettingsItem{
+					{
+						ID:          "mcp-plugin-tools-list",
+						Title:       tr.T("settings.mcp.pluginToolsTitle"),
+						Description: tr.T("settings.mcp.pluginToolsDesc"),
+						Keywords:    []string{"mcp", "plugin", "tools", "dynamic", "插件", "工具"},
+						Stacked:     true,
+						Content: nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+							_ = state.revSig.Get()
+							if host != nil {
+								_ = host.PluginVersion()
+							}
+							colors := ui.ColorsOf(cx)
+							if svc == nil || svc.MCPServer() == nil {
+								return nil
+							}
+							tools := svc.MCPServer().ListDynamicTools()
+							if len(tools) == 0 {
+								return ui.Text(tr.T("settings.mcp.pluginToolsEmpty"), 12, ui.Regular, colors.Muted)
+							}
+							rows := make([]nsgocore.Node, 0, len(tools))
+							for _, dt := range tools {
+								badge := tr.T("settings.mcp.toolWrite")
+								if dt.ReadOnly {
+									badge = tr.T("settings.mcp.toolReadOnly")
+								}
+								rows = append(rows, nsgocore.View{
+									Style: nsgocore.Style{
+										Direction:      nsgocore.Row,
+										AlignItems:     nsgocore.AlignCenter,
+										JustifyContent: nsgocore.JustifySpaceBetween,
+										Padding:        nsgocore.Symmetric(8, 12),
+										Gap:            10,
+									},
+									Children: []nsgocore.Node{
+										nsgocore.View{
+											Style: nsgocore.Style{Direction: nsgocore.Column, Gap: 2, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+											Children: []nsgocore.Node{
+												nsgocore.View{
+													Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+													Children: []nsgocore.Node{
+														nsgocore.Text{
+															Content:   dt.Name,
+															Style:     nsgocore.Style{FontSize: 12.5, FontFamily: ui.Mono, FontWeight: ui.Medium},
+															StyleFunc: ui.Colored(colors.Text),
+														},
+														appui.Badge(dt.PluginID, ui.BadgeNeutral),
+													},
+												},
+												ui.Text(dt.Description, 11.5, ui.Regular, colors.Muted),
+											},
+										},
+										appui.Badge(badge, ui.BadgeAccent),
+									},
+								})
+							}
+							return settingsCardRows(cx, rows)
+						}),
+					},
+				},
+			},
 		},
 	}
 }

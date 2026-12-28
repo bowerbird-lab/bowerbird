@@ -126,6 +126,7 @@ func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, a
 	ph.SetRender3DThumbnailFunc(RenderGLTFThumbnail)
 	ph.SetLibraryBridge(&nsappLibraryBridge{host: h, svc: svc})
 	ph.SetMLBridge(&nsappMLBridge{svc: svc})
+	ph.SetAIBridge(&nsappAIBridge{svc: svc})
 	if cwd, err := os.Getwd(); err == nil {
 		localPlugins := filepath.Join(cwd, "plugins")
 		if info, statErr := os.Stat(localPlugins); statErr == nil && info.IsDir() {
@@ -185,6 +186,7 @@ func NewTestHost(svc *core.Service, userDataDir string) *Host {
 	ph.SetRender3DThumbnailFunc(RenderGLTFThumbnail)
 	ph.SetLibraryBridge(&nsappLibraryBridge{host: h, svc: svc})
 	ph.SetMLBridge(&nsappMLBridge{svc: svc})
+	ph.SetAIBridge(&nsappAIBridge{svc: svc})
 	ph.RegisterBuiltin(plugin.OfficialManifests()...)
 	h.pluginHost = ph
 	h.SyncPlugins()
@@ -449,7 +451,7 @@ func newHostBase(mgr *core.LibraryManager, svc *core.Service, userDataDir string
 			if snap, ok := payload.(mcpserver.ActivitySnapshot); ok && h.mcpActivity != nil {
 				h.mcpActivity.Set(snap)
 			}
-		case core.AIImageSettingsChangedEvent:
+		case core.AIImageSettingsChangedEvent, core.AIProvidersChangedEvent:
 			h.Post(func() {
 				if h.aiSettingsVer != nil {
 					h.aiSettingsVer.Set(h.aiSettingsVer.GetUntracked() + 1)

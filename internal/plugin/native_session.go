@@ -303,6 +303,12 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 	if mlAPI := s.host.buildMLBinding(s.rt, opts.Plugin); mlAPI != nil {
 		ctxObj["ml"] = mlAPI
 	}
+	if aiAPI := s.host.buildAIBinding(context.Background(), s.rt, s.loop, opts.Plugin); aiAPI != nil {
+		ctxObj["ai"] = aiAPI
+	}
+	if renderAPI := s.host.buildRenderBinding(context.Background(), s.rt, opts.Plugin); renderAPI != nil {
+		ctxObj["render"] = renderAPI
+	}
 	if pluginsAPI := s.host.buildPluginsBinding(context.Background(), s.rt, opts.Plugin); pluginsAPI != nil {
 		ctxObj["plugins"] = pluginsAPI
 	}

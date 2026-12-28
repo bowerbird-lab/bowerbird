@@ -200,6 +200,24 @@ func TestArchIngestDecoupled(t *testing.T) {
 	}
 }
 
+func TestArchHeadless2DDecoupled(t *testing.T) {
+	forbidden := []string{
+		"bowerbird/core",
+		"bowerbird/internal",
+		"modernc.org/sqlite",
+	}
+	pkgs := listGoPackages(t, ".", "./pkg/headless2d/...")
+	for _, pkg := range pkgs {
+		for _, imp := range pkg.Imports {
+			for _, bad := range forbidden {
+				if imp == bad || strings.HasPrefix(imp, bad+"/") {
+					t.Errorf("pkg/headless2d package %s must stay decoupled and not import %s", pkg.ImportPath, imp)
+				}
+			}
+		}
+	}
+}
+
 func TestArchNSAppNoLegacyMyGo(t *testing.T) {
 	forbidden := []string{
 		"bowerbird/internal/app",

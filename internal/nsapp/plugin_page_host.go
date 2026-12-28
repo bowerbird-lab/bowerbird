@@ -1,6 +1,7 @@
 package nsapp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,8 +10,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"bowerbird/core"
 	"bowerbird/internal/plugin"
@@ -298,13 +301,16 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 		return out
 	}
 
+	sessionCtx, cancelSession := context.WithCancel(context.Background())
+	cx.Cleanup(cancelSession)
+
 	if host != nil && host.pluginHost != nil && pl != nil {
 		if plugin.IsWasmEntry(pl, entry.NativeEntry) {
 			wsess, err := host.pluginHost.StartWasmNativeSession(plugin.WasmNativeSessionOptions{
 				Plugin:        pl,
 				Entry:         entry.NativeEntry,
 				Item:          item,
-				ExtraHostCall: makeWasmExtraHostCall(host, ws, uiHost, bridge, shortcutToken, dispatchAny, getCachedAppState),
+				ExtraHostCall: makeWasmExtraHostCall(sessionCtx, host, ws, pl, uiHost, bridge, shortcutToken, dispatchAny, getCachedAppState),
 				OnCapsules: func(raw []byte) error {
 					if bridge != nil {
 						bridge.setRawCapsules(raw)
@@ -980,6 +986,14 @@ func buildPluginAppState(cx *nsgocore.Scope, host *Host, ws *Workspace, tracked 
 			pickerWinOpen = ws.resourcePicker.windowOpen.GetUntracked()
 		}
 	}
+	aiProvidersRev := 0
+	if host != nil && host.aiSettingsVer != nil {
+		if tracked {
+			aiProvidersRev = host.aiSettingsVer.Get()
+		} else {
+			aiProvidersRev = host.aiSettingsVer.GetUntracked()
+		}
+	}
 	return map[string]any{
 		"theme":                    themeMode,
 		"dark":                     isDark,
@@ -1001,10 +1015,12 @@ func buildPluginAppState(cx *nsgocore.Scope, host *Host, ws *Workspace, tracked 
 		"isMobile":                 host != nil && host.IsMobile(),
 		"resourcePickerOpen":       pickerOpen,
 		"resourcePickerWindowOpen": pickerWinOpen,
+		"aiProvidersRev":           aiProvidersRev,
 	}
 }
 
-func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, bridge *pluginGPUBridge, shortcutToken uint64, dispatch func(map[string]any), getAppState func() map[string]any) func(method string, args map[string]any) (any, error) {
+func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace, pl *plugin.Plugin, uiHost *pluginUIHost, bridge *pluginGPUBridge, shortcutToken uint64, dispatch func(map[string]any), getAppState func() map[string]any) func(method string, args map[string]any) (any, error) {
+	var aiJobSeq atomic.Uint64
 	runUI := func(fn func()) {
 		if fn == nil {
 			return
@@ -1481,6 +1497,77 @@ func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, brid
 			scene := parsePluginCanvas2DScene(args)
 			bridge.setCanvas2DScene(scene)
 			return map[string]any{"ok": true}, nil
+
+		case "ai.chatAsync", "ai.generateImageAsync", "ai.generateVideoAsync":
+			if pl == nil || !pl.Manifest.Permissions.AI {
+				return nil, errors.New("ai permission not granted")
+			}
+			if host == nil || host.svc == nil {
+				return nil, errors.New("AI service unavailable")
+			}
+			rawArgs, err := json.Marshal(args)
+			if err != nil {
+				return nil, err
+			}
+			jobID := fmt.Sprintf("ai_%d", aiJobSeq.Add(1))
+			kind := "chat"
+			if method == "ai.generateImageAsync" {
+				kind = "image"
+			} else if method == "ai.generateVideoAsync" {
+				kind = "video"
+			}
+			canWriteAssets := slices.Contains(pl.Manifest.Permissions.Assets, "write")
+			go func() {
+				var res any
+				var callErr error
+				switch kind {
+				case "chat":
+					var req core.AIChatRequest
+					if err := json.Unmarshal(rawArgs, &req); err != nil {
+						callErr = err
+					} else {
+						res, callErr = host.svc.AIChat(sessionCtx, req)
+					}
+				case "image":
+					var req core.AIProviderImageRequest
+					if err := json.Unmarshal(rawArgs, &req); err != nil {
+						callErr = err
+					} else if req.SaveToLibrary && !canWriteAssets {
+						callErr = errors.New("asset write permission denied for saveToLibrary")
+					} else {
+						res, callErr = host.svc.AIGenerateImageViaProvider(sessionCtx, req)
+					}
+				case "video":
+					var req core.AIProviderVideoRequest
+					if err := json.Unmarshal(rawArgs, &req); err != nil {
+						callErr = err
+					} else if req.SaveToLibrary && !canWriteAssets {
+						callErr = errors.New("asset write permission denied for saveToLibrary")
+					} else {
+						res, callErr = host.svc.AIGenerateVideoViaProvider(sessionCtx, req)
+					}
+				}
+				if sessionCtx.Err() != nil || dispatch == nil {
+					return
+				}
+				ev := map[string]any{
+					"type":  "aiJobCompleted",
+					"jobId": jobID,
+					"kind":  kind,
+					"ok":    callErr == nil,
+				}
+				if callErr != nil {
+					ev["error"] = callErr.Error()
+				} else {
+					var resMap any
+					if b, err := json.Marshal(res); err == nil {
+						_ = json.Unmarshal(b, &resMap)
+					}
+					ev["result"] = resMap
+				}
+				dispatch(ev)
+			}()
+			return map[string]any{"jobId": jobID, "kind": kind}, nil
 		}
 		return nil, fmt.Errorf("unknown native wasm host_call method %q", method)
 	}

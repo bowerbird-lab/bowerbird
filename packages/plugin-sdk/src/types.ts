@@ -20,6 +20,7 @@ export interface PluginPermissions {
   fs?: ("read" | "write")[];
   sqlite?: boolean;
   ml?: boolean;
+  ai?: boolean;
   mcp?: boolean;
   plugins?: boolean;
   network?: string[];
@@ -440,6 +441,194 @@ export interface HostMLAPI {
   embedComposed(imagePath: string, text: string): number[];
 }
 
+export type AIProviderProtocol = "openai" | "gemini" | "anthropic";
+export type AIModelCapability = "chat" | "vision" | "image" | "video" | "embedding";
+
+export interface AIModelConfig {
+  id: string;
+  name?: string;
+  capabilities?: AIModelCapability[];
+  enabled: boolean;
+}
+
+export interface AIProviderSummary {
+  id: string;
+  name: string;
+  protocol: AIProviderProtocol;
+  baseUrl: string;
+  configured: boolean;
+  enabled: boolean;
+  useProxy?: boolean;
+  timeoutSeconds?: number;
+  models: AIModelConfig[];
+}
+
+export interface AIModelSummary {
+  ref: string;
+  providerId: string;
+  providerName: string;
+  protocol: AIProviderProtocol;
+  modelId: string;
+  name: string;
+  capabilities: AIModelCapability[];
+  isDefault?: boolean;
+}
+
+export interface AIDefaultModels {
+  chat?: string;
+  image?: string;
+  video?: string;
+  embedding?: string;
+}
+
+export interface AIInlineImage {
+  base64: string;
+  mimeType?: string;
+}
+
+export interface AIChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+  itemIds?: string[];
+  images?: AIInlineImage[];
+}
+
+export interface AIChatRequest {
+  providerId?: string;
+  model?: string;
+  system?: string;
+  messages: AIChatMessage[];
+  temperature?: number;
+  maxTokens?: number;
+}
+
+export interface AIChatResponse {
+  text: string;
+  providerId: string;
+  model: string;
+  usage?: Record<string, unknown>;
+}
+
+export interface AIGenerateImageRequest {
+  providerId?: string;
+  model?: string;
+  prompt: string;
+  aspectRatio?: string;
+  resolution?: string;
+  size?: string;
+  quality?: string;
+  background?: string;
+  outputFormat?: string;
+  inputFidelity?: string;
+  referenceItemIds?: string[];
+  referenceImages?: AIInlineImage[];
+  saveToLibrary?: boolean;
+  name?: string;
+  note?: string;
+  tags?: string[];
+}
+
+export interface AIGenerateImageResponse {
+  providerId: string;
+  model: string;
+  size?: string;
+  mimeType: string;
+  base64?: string;
+  itemId?: string;
+  item?: PluginItem;
+}
+
+export interface AIGenerateVideoRequest {
+  providerId?: string;
+  model?: string;
+  prompt: string;
+  aspectRatio?: string;
+  resolution?: string;
+  duration?: number;
+  generateAudio?: boolean;
+  referenceItemIds?: string[];
+  referenceImages?: AIInlineImage[];
+  saveToLibrary?: boolean;
+  name?: string;
+  note?: string;
+  tags?: string[];
+}
+
+export interface AIGenerateVideoResponse {
+  providerId: string;
+  model: string;
+  size?: string;
+  mimeType: string;
+  base64?: string;
+  itemId?: string;
+  item?: PluginItem;
+}
+
+export interface AIProxyRequest {
+  providerId: string;
+  path: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+}
+
+export interface AIProxyResponse {
+  status: number;
+  headers?: Record<string, string>;
+  body: string;
+  json?: unknown;
+}
+
+export interface HostAIAPI {
+  listProviders(): AIProviderSummary[];
+  listModels(opts?: AIModelCapability | { capability?: AIModelCapability; providerId?: string }): {
+    models: AIModelSummary[];
+    defaults: AIDefaultModels;
+  };
+  chat(req: AIChatRequest): Promise<AIChatResponse>;
+  generateImage(req: AIGenerateImageRequest): Promise<AIGenerateImageResponse>;
+  generateVideo(req: AIGenerateVideoRequest): Promise<AIGenerateVideoResponse>;
+  request(req: AIProxyRequest): Promise<AIProxyResponse>;
+}
+
+export interface Headless2DCommand {
+  type: "dotGrid" | "lineGrid" | "rect" | "roundRect" | "image" | "circle" | "line" | "bezier" | "stroke" | "polyline" | "text" | "badge";
+  [key: string]: unknown;
+}
+
+export interface Headless2DSceneSpec {
+  width?: number;
+  height?: number;
+  worldRect?: { x: number; y: number; w: number; h: number };
+  maxWidth?: number;
+  maxHeight?: number;
+  maxScale?: number;
+  background?: string;
+  format?: "png" | "jpeg";
+  jpegQuality?: number;
+  maxBytes?: number;
+  commands: Headless2DCommand[];
+}
+
+export interface Headless2DRenderResult {
+  base64: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+  worldRect?: { x: number; y: number; w: number; h: number };
+}
+
+export interface HostRenderAPI {
+  render2D(spec: Headless2DSceneSpec): Headless2DRenderResult;
+  render3D(
+    filePathOrOptions: string | (HostScene3DThumbnailOptions & { filePath?: string; itemId?: string }),
+    options?: HostScene3DThumbnailOptions
+  ): { base64: string; mimeType: string; width: number; height: number };
+}
+
 export interface PluginMCPContentBlock {
   type: "text" | "image";
   text?: string;
@@ -463,6 +652,8 @@ export interface PluginHost {
   fs?: HostFSAPI;
   library?: HostLibraryAPI;
   ml?: HostMLAPI;
+  ai?: HostAIAPI;
+  render?: HostRenderAPI;
   plugins?: HostPluginsAPI;
   log(message: string, detail?: string): void;
   log(level: PluginLogLevel, message: string, detail?: string): void;
@@ -1091,6 +1282,8 @@ export interface NativePluginContext {
   fs?: HostFSAPI;
   library?: HostLibraryAPI;
   ml?: HostMLAPI;
+  ai?: HostAIAPI;
+  render?: HostRenderAPI;
   plugins?: HostPluginsAPI;
   settings: HostSettings;
   log(level: PluginLogLevel, message: string, detail?: string): void;

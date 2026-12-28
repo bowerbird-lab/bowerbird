@@ -113,6 +113,7 @@ type PluginPermissions struct {
 	FS           []string `json:"fs,omitempty"`
 	SQLite       bool     `json:"sqlite,omitempty"`
 	ML           bool     `json:"ml,omitempty"`
+	AI           bool     `json:"ai,omitempty"`
 	MCP          bool     `json:"mcp,omitempty"`
 	Plugins      bool     `json:"plugins,omitempty"`
 	Process      []string `json:"process,omitempty"`

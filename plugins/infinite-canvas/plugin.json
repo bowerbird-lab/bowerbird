@@ -9,7 +9,7 @@
   "hooks": [
     "mcpTool"
   ],
-  "description": "Pure Go WebAssembly GPU-accelerated Infinite Canvas plugin with O(1) SDF brush streaming, declarative Native UI, dedicated left sidebar, native right inspector sync, AI Image interop, and dynamic MCP tools.",
+  "description": "Pure Go WebAssembly GPU-accelerated Infinite Canvas plugin with O(1) SDF brush streaming, declarative Native UI, plugin-owned AI Chat/Image/Video studio backed by App AI Providers, plugin-owned headless rendering, and dynamic MCP tools.",
   "author": "Bowerbird Team",
   "license": "MIT",
   "priority": 75,
@@ -19,12 +19,6 @@
     "gpu",
     "wasm",
     "mcp"
-  ],
-  "dependencies": [
-    {
-      "capability": "ai-generate",
-      "optional": true
-    }
   ],
   "permissions": {
     "assets": [
@@ -36,6 +30,7 @@
       "write"
     ],
     "sqlite": true,
+    "ai": true,
     "plugins": true,
     "mcp": true
   },
@@ -159,13 +154,14 @@
       {
         "name": "canvas_generate_node",
         "title": "Generate AI Image Node on Canvas",
-        "description": "Invoke an installed AI Image plugin (capability 'ai-generate') to generate an image into the library and place it on the specified canvas.",
+        "description": "Generate an image using Bowerbird's configured AI Providers, save it to the active library, and place it onto the specified canvas.",
         "requiresWrite": true,
         "inputSchema": {
           "type": "object",
           "properties": {
             "canvas_id": { "type": "string" },
             "prompt": { "type": "string" },
+            "model": { "type": "string" },
             "aspect_ratio": { "type": "string" }
           },
           "required": ["canvas_id", "prompt"]

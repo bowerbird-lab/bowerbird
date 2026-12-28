@@ -260,6 +260,9 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
     if (permissions.ml !== undefined && typeof permissions.ml !== "boolean") {
       errors.push("'permissions.ml' must be a boolean");
     }
+    if (permissions.ai !== undefined && typeof permissions.ai !== "boolean") {
+      errors.push("'permissions.ai' must be a boolean");
+    }
     if (permissions.mcp !== undefined && typeof permissions.mcp !== "boolean") {
       errors.push("'permissions.mcp' must be a boolean");
     }
@@ -421,6 +424,7 @@ export function normalizePluginManifest(manifest: PluginManifest): PluginManifes
       fs: manifest.permissions?.fs ?? [],
       sqlite: manifest.permissions?.sqlite ?? false,
       ml: manifest.permissions?.ml ?? false,
+      ai: manifest.permissions?.ai ?? false,
       mcp: manifest.permissions?.mcp ?? false,
       plugins: manifest.permissions?.plugins ?? false,
       network: normalizeList(manifest.permissions?.network),

@@ -1393,3 +1393,31 @@ func TestInfiniteCanvasWasmPlugin_MountsHeaderSidebarAndHUD(t *testing.T) {
 			slot.Host.HasContent(), slot.Host.HasSidebar(), slot.Host.HasHeaderContent())
 	}
 }
+
+func TestSettingsSplit_AIProvidersAndMCP(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(1100, 760))
+	app.Settle()
+
+	app.Press("id:settings-nav-ai-providers")
+	app.Settle()
+	app.Find("id:settings-ai-add-openai")
+
+	app.Press("id:settings-ai-add-openai")
+	app.Settle()
+	app.Find("id:settings-ai-provider-base-url")
+	app.Find("id:settings-ai-provider-api-key")
+
+	reg := svc.GetAIProviderRegistry()
+	if len(reg.Providers) != 1 || reg.Providers[0].Protocol != core.AIProtocolOpenAI {
+		t.Fatalf("expected openai provider registered via Settings UI, got %+v", reg.Providers)
+	}
+
+	app.Press("id:settings-nav-mcp")
+	app.Settle()
+	app.Find("id:settings-mcp-snippet-mode")
+}
