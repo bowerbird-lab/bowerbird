@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bowerbird/core"
@@ -31,6 +32,11 @@ type wasmHostCallState struct {
 	onAppendBaked   func(raw []byte) error
 	onLiveReset     func() error
 	onLiveAppend    func(raw []byte) error
+	onSetCamera     func(x, y, zoom float64) error
+	onAnimateCamera func(x, y, zoom, durationMs float64) error
+	onSetMarquee    func(active bool, x0, y0, x1, y1 float32) error
+	onSetCardRects  func(raw []byte) error
+	onSetCoalesce   func(enabled bool)
 }
 
 type cachedWasmModule struct {
@@ -94,6 +100,21 @@ func (wp *wasmPool) ensureRuntime(ctx context.Context) (wazero.Runtime, error) {
 		NewFunctionBuilder().
 		WithFunc(wasmGPULiveAppendTrampoline).
 		Export("gpu_live_append").
+		NewFunctionBuilder().
+		WithFunc(wasmGPUSetCameraTrampoline).
+		Export("gpu_set_camera").
+		NewFunctionBuilder().
+		WithFunc(wasmGPUAnimateCameraTrampoline).
+		Export("gpu_animate_camera").
+		NewFunctionBuilder().
+		WithFunc(wasmGPUSetMarqueeTrampoline).
+		Export("gpu_set_marquee").
+		NewFunctionBuilder().
+		WithFunc(wasmGPUSetCardRectsTrampoline).
+		Export("gpu_set_card_rects").
+		NewFunctionBuilder().
+		WithFunc(wasmInputSetCoalesceTrampoline).
+		Export("input_set_coalesce").
 		Instantiate(ctx)
 	if err != nil {
 		_ = r.Close(ctx)
@@ -243,6 +264,7 @@ func wasmHostCallTrampoline(ctx context.Context, mod api.Module, methodPtr, meth
 
 	res, err := dispatchWasmHostCall(ctx, state, method, args)
 	if err != nil {
+		state.host.logPlugin("error", state.plugin, "wasm host_call "+method, err.Error(), 0)
 		return writeResp(false, nil, err.Error())
 	}
 	return writeResp(true, res, "")
@@ -312,6 +334,76 @@ func wasmGPULiveAppendTrampoline(ctx context.Context, mod api.Module, ptr, byteL
 	}
 	if err := state.onLiveAppend(raw); err != nil {
 		return -1
+	}
+	return 0
+}
+
+func wasmGPUSetCameraTrampoline(ctx context.Context, _ api.Module, xBits, yBits, zoomBits uint64) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onSetCamera == nil {
+		return -1
+	}
+	if err := state.onSetCamera(math.Float64frombits(xBits), math.Float64frombits(yBits), math.Float64frombits(zoomBits)); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmGPUAnimateCameraTrampoline(ctx context.Context, _ api.Module, xBits, yBits, zoomBits, durationMsBits uint64) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onAnimateCamera == nil {
+		return -1
+	}
+	if err := state.onAnimateCamera(
+		math.Float64frombits(xBits),
+		math.Float64frombits(yBits),
+		math.Float64frombits(zoomBits),
+		math.Float64frombits(durationMsBits),
+	); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmGPUSetMarqueeTrampoline(ctx context.Context, _ api.Module, active, x0Bits, y0Bits, x1Bits, y1Bits uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onSetMarquee == nil {
+		return -1
+	}
+	if err := state.onSetMarquee(
+		active != 0,
+		math.Float32frombits(x0Bits),
+		math.Float32frombits(y0Bits),
+		math.Float32frombits(x1Bits),
+		math.Float32frombits(y1Bits),
+	); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmGPUSetCardRectsTrampoline(ctx context.Context, mod api.Module, ptr, byteLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onSetCardRects == nil {
+		return -1
+	}
+	if byteLen == 0 {
+		return 0
+	}
+	raw, ok := mod.Memory().Read(ptr, byteLen)
+	if !ok {
+		return -1
+	}
+	if err := state.onSetCardRects(raw); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmInputSetCoalesceTrampoline(ctx context.Context, _ api.Module, enabled uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state != nil && state.onSetCoalesce != nil {
+		state.onSetCoalesce(enabled != 0)
 	}
 	return 0
 }
@@ -682,34 +774,54 @@ func (h *Host) callWasmContext(ctx context.Context, p *Plugin, hook string, args
 }
 
 type WasmNativeSessionOptions struct {
-	Plugin        *Plugin
-	Entry         string
-	Item          core.Item
-	ExtraHostCall func(method string, args map[string]any) (any, error)
-	OnCapsules    func(raw []byte) error
-	OnAppendBaked func(raw []byte) error
-	OnLiveReset   func() error
-	OnLiveAppend  func(raw []byte) error
-	OnError       func(error)
-	OnClose       func()
+	Plugin          *Plugin
+	Entry           string
+	Item            core.Item
+	ExtraHostCall   func(method string, args map[string]any) (any, error)
+	OnCapsules      func(raw []byte) error
+	OnAppendBaked   func(raw []byte) error
+	OnLiveReset     func() error
+	OnLiveAppend    func(raw []byte) error
+	OnSetCamera     func(x, y, zoom float64) error
+	OnAnimateCamera func(x, y, zoom, durationMs float64) error
+	OnSetMarquee    func(active bool, x0, y0, x1, y1 float32) error
+	OnSetCardRects  func(raw []byte) error
+	OnError         func(error)
+	OnClose         func()
+}
+
+type pendingWasmMove struct {
+	valid    bool
+	button   uint32
+	flags    uint32
+	x        float32
+	y        float32
+	pressure float32
 }
 
 type WasmNativeSession struct {
-	host        *Host
-	plugin      *Plugin
-	mu          sync.RWMutex
-	mod         api.Module
-	ctx         context.Context
-	cancel      context.CancelFunc
-	onEventFn   api.Function
-	onPointerFn api.Function
-	onFrameFn   api.Function
-	unmountFn   api.Function
-	onError     func(error)
-	onClose     func()
-	events      chan func()
-	done        chan struct{}
-	closeOnce   sync.Once
+	host         *Host
+	plugin       *Plugin
+	mu           sync.RWMutex
+	mod          api.Module
+	ctx          context.Context
+	cancel       context.CancelFunc
+	onEventFn    api.Function
+	onPointerFn  api.Function
+	onFrameFn    api.Function
+	unmountFn    api.Function
+	onError      func(error)
+	onClose      func()
+	events       chan func()
+	moveNotify   chan struct{}
+	wheelNotify  chan struct{}
+	coalesceMove atomic.Bool
+	moveMu       sync.Mutex
+	pendingMove  pendingWasmMove
+	wheelMu      sync.Mutex
+	pendingWheel map[string]any
+	done         chan struct{}
+	closeOnce    sync.Once
 }
 
 func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativeSession, error) {
@@ -721,31 +833,115 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		return nil, errors.New("wasm native entry is empty")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	ctx = context.WithValue(ctx, wasmStateKey{}, &wasmHostCallState{
-		host:          h,
-		plugin:        opts.Plugin,
-		hook:          "native",
-		extraCall:     opts.ExtraHostCall,
-		onCapsules:    opts.OnCapsules,
-		onAppendBaked: opts.OnAppendBaked,
-		onLiveReset:   opts.OnLiveReset,
-		onLiveAppend:  opts.OnLiveAppend,
-	})
 	s := &WasmNativeSession{
-		host:    h,
-		plugin:  opts.Plugin,
-		ctx:     ctx,
-		cancel:  cancel,
-		onError: opts.OnError,
-		onClose: opts.OnClose,
-		events:  make(chan func(), 512),
-		done:    make(chan struct{}),
+		host:        h,
+		plugin:      opts.Plugin,
+		ctx:         ctx,
+		cancel:      cancel,
+		onError:     opts.OnError,
+		onClose:     opts.OnClose,
+		events:      make(chan func(), 512),
+		moveNotify:  make(chan struct{}, 1),
+		wheelNotify: make(chan struct{}, 1),
+		done:        make(chan struct{}),
+	}
+	s.coalesceMove.Store(true)
+	ctx = context.WithValue(ctx, wasmStateKey{}, &wasmHostCallState{
+		host:            h,
+		plugin:          opts.Plugin,
+		hook:            "native",
+		extraCall:       opts.ExtraHostCall,
+		onCapsules:      opts.OnCapsules,
+		onAppendBaked:   opts.OnAppendBaked,
+		onLiveReset:     opts.OnLiveReset,
+		onLiveAppend:    opts.OnLiveAppend,
+		onSetCamera:     opts.OnSetCamera,
+		onAnimateCamera: opts.OnAnimateCamera,
+		onSetMarquee:    opts.OnSetMarquee,
+		onSetCardRects:  opts.OnSetCardRects,
+		onSetCoalesce: func(enabled bool) {
+			s.coalesceMove.Store(enabled)
+		},
+	})
+	s.ctx = ctx
+
+	flushPendingMove := func() {
+		s.moveMu.Lock()
+		mv := s.pendingMove
+		s.pendingMove.valid = false
+		s.moveMu.Unlock()
+		if !mv.valid {
+			return
+		}
+		s.mu.RLock()
+		fn := s.onPointerFn
+		s.mu.RUnlock()
+		if fn == nil {
+			return
+		}
+		if _, err := fn.Call(
+			s.ctx,
+			1,
+			uint64(mv.button),
+			uint64(mv.flags),
+			uint64(math.Float32bits(mv.x)),
+			uint64(math.Float32bits(mv.y)),
+			uint64(math.Float32bits(mv.pressure)),
+		); err != nil && s.onError != nil {
+			s.onError(err)
+		}
+	}
+
+	flushPendingWheel := func() {
+		s.wheelMu.Lock()
+		ev := s.pendingWheel
+		s.pendingWheel = nil
+		s.wheelMu.Unlock()
+		if ev == nil {
+			return
+		}
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			return
+		}
+		s.mu.RLock()
+		mod := s.mod
+		fn := s.onEventFn
+		s.mu.RUnlock()
+		if mod == nil || fn == nil {
+			return
+		}
+		ptr, length, err := writeToWasmGuest(s.ctx, mod, raw)
+		if err != nil {
+			if s.onError != nil {
+				s.onError(err)
+			}
+			return
+		}
+		if _, err := fn.Call(s.ctx, uint64(ptr), uint64(length)); err != nil && s.onError != nil {
+			s.onError(err)
+		}
 	}
 
 	go func() {
 		defer close(s.done)
+		defer func() {
+			if r := recover(); r != nil {
+				err := fmt.Errorf("wasm native panic: %v", r)
+				h.logPlugin("error", opts.Plugin, "wasm native panic", err.Error(), 0)
+				if s.onError != nil && s.ctx.Err() == nil {
+					s.onError(err)
+				}
+				if s.onClose != nil {
+					s.onClose()
+				}
+			}
+		}()
+		started := time.Now()
+		h.logPlugin("info", opts.Plugin, "wasm native start", "entry="+entry, 0)
 		mod, err := h.instantiateWasm(s.ctx, opts.Plugin, entry)
 		if err != nil {
+			h.logPlugin("error", opts.Plugin, "wasm native instantiate failed", err.Error(), time.Since(started).Milliseconds())
 			if s.onError != nil && s.ctx.Err() == nil {
 				s.onError(err)
 			}
@@ -754,6 +950,7 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 			}
 			return
 		}
+		h.logPlugin("info", opts.Plugin, "wasm native instantiated", "entry="+entry, time.Since(started).Milliseconds())
 		s.mu.Lock()
 		s.mod = mod
 		s.onEventFn = mod.ExportedFunction("bb_on_event")
@@ -763,18 +960,23 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		s.mu.Unlock()
 
 		if mountFn := mod.ExportedFunction("bb_mount"); mountFn != nil && s.ctx.Err() == nil {
+			mountStart := time.Now()
 			initPayload, _ := json.Marshal(map[string]any{
 				"item": opts.Item,
 			})
 			ptr, length, err := writeToWasmGuest(s.ctx, mod, initPayload)
 			if err != nil {
+				h.logPlugin("error", opts.Plugin, "wasm native mount alloc failed", err.Error(), time.Since(mountStart).Milliseconds())
 				if s.onError != nil {
 					s.onError(err)
 				}
 			} else if _, err := mountFn.Call(s.ctx, uint64(ptr), uint64(length)); err != nil {
+				h.logPlugin("error", opts.Plugin, "wasm native mount failed", err.Error(), time.Since(mountStart).Milliseconds())
 				if s.onError != nil {
 					s.onError(err)
 				}
+			} else {
+				h.logPlugin("info", opts.Plugin, "wasm native mounted", "entry="+entry, time.Since(mountStart).Milliseconds())
 			}
 		}
 		for {
@@ -784,14 +986,20 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 					_, _ = s.unmountFn.Call(context.Background())
 				}
 				_ = mod.Close(context.Background())
+				h.logPlugin("info", opts.Plugin, "wasm native closed", "entry="+entry, 0)
 				if s.onClose != nil {
 					s.onClose()
 				}
 				return
 			case fn := <-s.events:
+				flushPendingMove()
 				if fn != nil {
 					fn()
 				}
+			case <-s.moveNotify:
+				flushPendingMove()
+			case <-s.wheelNotify:
+				flushPendingWheel()
 			}
 		}
 	}()
@@ -801,6 +1009,34 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 
 func (s *WasmNativeSession) DispatchEvent(ev map[string]any) {
 	if s == nil {
+		return
+	}
+	if t, _ := ev["type"].(string); t == "wheel" {
+		s.wheelMu.Lock()
+		if s.pendingWheel != nil {
+			dxPrev, _ := s.pendingWheel["deltaX"].(float64)
+			dyPrev, _ := s.pendingWheel["deltaY"].(float64)
+			dxNew, _ := ev["deltaX"].(float64)
+			dyNew, _ := ev["deltaY"].(float64)
+			merged := make(map[string]any, len(ev))
+			for k, v := range ev {
+				merged[k] = v
+			}
+			merged["deltaX"] = dxPrev + dxNew
+			merged["deltaY"] = dyPrev + dyNew
+			s.pendingWheel = merged
+		} else {
+			copied := make(map[string]any, len(ev))
+			for k, v := range ev {
+				copied[k] = v
+			}
+			s.pendingWheel = copied
+		}
+		s.wheelMu.Unlock()
+		select {
+		case s.wheelNotify <- struct{}{}:
+		default:
+		}
 		return
 	}
 	raw, err := json.Marshal(ev)
@@ -850,6 +1086,23 @@ func (s *WasmNativeSession) DispatchPointer(kind, button, flags uint32, x, y, pr
 	s.mu.RUnlock()
 	if fn == nil {
 		return false
+	}
+	if kind == 1 && s.coalesceMove.Load() {
+		s.moveMu.Lock()
+		s.pendingMove = pendingWasmMove{
+			valid:    true,
+			button:   button,
+			flags:    flags,
+			x:        x,
+			y:        y,
+			pressure: pressure,
+		}
+		s.moveMu.Unlock()
+		select {
+		case s.moveNotify <- struct{}{}:
+		default:
+		}
+		return true
 	}
 	xBits := uint64(math.Float32bits(x))
 	yBits := uint64(math.Float32bits(y))

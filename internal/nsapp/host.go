@@ -105,6 +105,16 @@ type Host struct {
 
 	systemAccentReader func() nsgocore.Color
 	lastSystemAccent   atomic.Uint32
+	appliedThemeMu     sync.Mutex
+	appliedTheme       map[*nsgocore.Scope]appliedThemeState
+}
+
+type appliedThemeState struct {
+	themeVer   int
+	lightTheme string
+	darkTheme  string
+	accent     nsgocore.Color
+	appearance nsgocore.Appearance
 }
 
 func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, assets HostAssets) *Host {
@@ -759,16 +769,42 @@ func (h *Host) ApplyThemeToScope(cx *nsgocore.Scope) {
 		return
 	}
 	h.BindScope(cx)
-	_ = h.themeVer.Get()
+	ver := h.themeVer.Get()
 	p := h.prefs.Get()
+	app := h.appearance.Get()
 	var accent nsgocore.Color
 	if p.SystemAccent {
 		accent = h.SystemAccentColor(cx)
 	}
 	h.lastSystemAccent.Store(uint32(accent))
+	next := appliedThemeState{
+		themeVer:   ver,
+		lightTheme: p.LightTheme,
+		darkTheme:  p.DarkTheme,
+		accent:     accent,
+		appearance: app,
+	}
+	h.appliedThemeMu.Lock()
+	if h.appliedTheme == nil {
+		h.appliedTheme = make(map[*nsgocore.Scope]appliedThemeState)
+	}
+	prev, had := h.appliedTheme[cx]
+	if had && prev == next {
+		h.appliedThemeMu.Unlock()
+		return
+	}
+	h.appliedTheme[cx] = next
+	h.appliedThemeMu.Unlock()
+	if !had {
+		cx.Cleanup(func() {
+			h.appliedThemeMu.Lock()
+			delete(h.appliedTheme, cx)
+			h.appliedThemeMu.Unlock()
+		})
+	}
 	coreTheme := h.themes.Resolve(p.LightTheme, p.DarkTheme, accent)
 	cx.SetTheme(coreTheme)
-	cx.SetAppearance(h.appearance.Get())
+	cx.SetAppearance(app)
 }
 
 func (h *Host) ThemesDir() string {
@@ -939,6 +975,12 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 				opts.Title = "About Bowerbird"
 			}
 			content = h.wrapWindow(spec.Name, AboutView(h))
+		case "resource-picker":
+			if opts.Title == "" {
+				opts.Title = "Resources"
+			}
+			ws := h.ensureMainWorkspace()
+			content = h.wrapWindow(spec.Name, ResourcePickerWindowView(h, ws))
 		default:
 			ws := h.ensureMainWorkspace()
 			content = h.wrapWindow(spec.Name, MainView(h, ws))

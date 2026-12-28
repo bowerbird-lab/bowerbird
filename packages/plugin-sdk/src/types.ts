@@ -750,7 +750,50 @@ export interface NativeUINode {
   weight?: "regular" | "medium" | "semibold" | "bold";
   tone?: "default" | "muted" | "faint" | "accent";
   variant?: "ghost" | "secondary" | "primary";
+  bind?: string;
+  worldX?: number;
+  worldY?: number;
+  worldW?: number;
+  worldH?: number;
+  offsetX?: number;
+  offsetY?: number;
+  minZoom?: number;
+  anchor?: "top-left" | "top-center" | "bottom-center";
+  clampViewport?: boolean;
   children?: NativeUINode[];
+}
+
+export interface NativeResourcePickerOptions {
+  mode?: "floating" | "window";
+  title?: string;
+  context?: string;
+}
+
+export interface NativeAppState {
+  theme: "light" | "dark";
+  dark: boolean;
+  lightTheme: string;
+  darkTheme: string;
+  accentColor: string;
+  motionMode: "default" | "enabled" | "reduced";
+  enableTransitions: boolean;
+  reducedMotion: boolean;
+  uiStyleMode: "default" | "native";
+  shellLayout: "plain" | "inset" | "framed";
+  sidebarOpen: boolean;
+  sidebarWidth: number;
+  inspectorOpen: boolean;
+  inspectorWidth: number;
+  language: string;
+  libraryName: string;
+  libraryPath: string;
+  isMobile: boolean;
+  resourcePickerOpen: boolean;
+  resourcePickerWindowOpen: boolean;
+}
+
+export interface NativeAppAPI {
+  getState(): NativeAppState;
 }
 
 export interface NativeUIAPI {
@@ -767,6 +810,9 @@ export interface NativeUIAPI {
   clearHeader?(): void;
   setImage?(id: string, data: ArrayBuffer | ArrayBufferView | string | null): void;
   clearImage?(id: string): void;
+  openResourcePicker?(opts?: NativeResourcePickerOptions): void;
+  toggleResourcePicker?(opts?: NativeResourcePickerOptions): void;
+  closeResourcePicker?(): void;
 }
 
 export interface NativeAssetSaveRequest {
@@ -832,7 +878,12 @@ export interface NativeViewportEvent {
     | "rotation"
     | "doubleClick"
     | "action"
-    | "shortcut";
+    | "shortcut"
+    | "appStateChanged"
+    | "resourcePicked"
+    | "dropItems"
+    | "dropFiles"
+    | "contextMenu";
   width?: number;
   height?: number;
   x?: number;
@@ -1032,6 +1083,7 @@ export interface NativePluginContext {
   canvas?: NativeCanvasAPI;
   shortcuts?: NativeShortcutsAPI;
   preview?: NativePreviewAPI;
+  app?: NativeAppAPI;
   ui: NativeUIAPI;
   assets: NativeAssetsAPI;
   storage?: NativeStorageAPI;

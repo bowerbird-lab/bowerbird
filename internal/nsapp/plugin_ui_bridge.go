@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"image"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"bowerbird/internal/plugin"
 	appui "bowerbird/pkg/ui"
@@ -24,6 +27,14 @@ type pluginUIOption struct {
 	Label string
 }
 
+type pluginCameraState struct {
+	X         float64
+	Y         float64
+	Zoom      float64
+	ViewportW float64
+	ViewportH float64
+}
+
 type pluginUINode struct {
 	Type            string
 	Title           string
@@ -34,6 +45,8 @@ type pluginUINode struct {
 	Count           string
 	ActionID        string
 	ContextActionID string
+	Bind            string
+	NodeID          string
 	Placeholder     string
 	TextValue       string
 	HasTextVal      bool
@@ -50,8 +63,18 @@ type pluginUINode struct {
 	Selectable      bool
 	Align           string
 	Position        string
+	Anchor          string
 	X               float64
 	Y               float64
+	WorldX          float64
+	WorldY          float64
+	WorldW          float64
+	WorldH          float64
+	OffsetX         float64
+	OffsetY         float64
+	MinZoom         float64
+	HasWorldPos     bool
+	ClampViewport   bool
 	ZIndex          int
 	Size            float64
 	Width           float64
@@ -83,6 +106,16 @@ type pluginUIHost struct {
 	inspectorSig     *nsgocore.Signal[*pluginUINode]
 	headerContentSig *nsgocore.Signal[*pluginUINode]
 	headerActionsSig *nsgocore.Signal[*pluginUINode]
+	cameraSig        *nsgocore.Signal[pluginCameraState]
+	camMu            sync.Mutex
+	camLatest        pluginCameraState
+	camHasLatest     bool
+	camPending       atomic.Bool
+	nodeRectsMu      sync.RWMutex
+	nodeRects        map[string][4]float64
+	nodeRectsRev     *nsgocore.Signal[uint64]
+	nodeRectsSeq     atomic.Uint64
+	nodeRectsPending atomic.Bool
 	imageVer         *nsgocore.Signal[uint64]
 	postUI           func(func())
 	onAct            func(actionID string, value any)
@@ -104,6 +137,92 @@ func (u *pluginUIHost) setWorkspace(host *Host, ws *Workspace) {
 	u.ws = ws
 }
 
+func (u *pluginUIHost) updateCamera(x, y, zoom, vw, vh float64) {
+	if u == nil || u.cameraSig == nil {
+		return
+	}
+	if zoom <= 0 {
+		zoom = 1
+	}
+	next := pluginCameraState{X: x, Y: y, Zoom: zoom, ViewportW: vw, ViewportH: vh}
+	u.camMu.Lock()
+	if u.camHasLatest && u.camLatest == next {
+		u.camMu.Unlock()
+		return
+	}
+	u.camLatest = next
+	u.camHasLatest = true
+	u.camMu.Unlock()
+	if u.camPending.CompareAndSwap(false, true) {
+		u.postUI(func() {
+			u.camPending.Store(false)
+			u.camMu.Lock()
+			cur := u.camLatest
+			u.camMu.Unlock()
+			u.cameraSig.Set(cur)
+		})
+	}
+}
+
+func (u *pluginUIHost) replaceNodeRects(rects map[string][4]float64) {
+	if u == nil || u.nodeRectsRev == nil {
+		return
+	}
+	u.nodeRectsMu.Lock()
+	u.nodeRects = rects
+	u.nodeRectsMu.Unlock()
+	u.bumpNodeRectsCoalesced()
+}
+
+func (u *pluginUIHost) updateNodeRects(delta map[string][4]float64) {
+	if u == nil || u.nodeRectsRev == nil || len(delta) == 0 {
+		return
+	}
+	u.nodeRectsMu.Lock()
+	if u.nodeRects == nil {
+		u.nodeRects = make(map[string][4]float64, len(delta))
+	}
+	for id, r := range delta {
+		u.nodeRects[id] = r
+	}
+	u.nodeRectsMu.Unlock()
+	u.bumpNodeRectsCoalesced()
+}
+
+func (u *pluginUIHost) bumpNodeRectsCoalesced() {
+	if u.nodeRectsPending.CompareAndSwap(false, true) {
+		u.postUI(func() {
+			u.nodeRectsPending.Store(false)
+			u.nodeRectsRev.Set(u.nodeRectsSeq.Add(1))
+		})
+	}
+}
+
+func (u *pluginUIHost) getNodeRect(id string) ([4]float64, bool) {
+	if u == nil || id == "" {
+		return [4]float64{}, false
+	}
+	u.nodeRectsMu.RLock()
+	r, ok := u.nodeRects[id]
+	u.nodeRectsMu.RUnlock()
+	return r, ok
+}
+
+func (u *pluginUIHost) panelTransition() nsgocore.Transition {
+	if u != nil && u.ws != nil {
+		if u.ws.MotionMode() == appui.MotionReduced {
+			return nsgocore.Transition{}
+		}
+		if u.ws.prefs != nil && !u.ws.prefs.GetUntracked().EnableTransitions {
+			return nsgocore.Transition{}
+		}
+	}
+	return nsgocore.Transition{
+		Duration: 180 * time.Millisecond,
+		Easing:   nsgocore.EaseOut,
+	}
+}
+
 func newPluginUIHost(cx *nsgocore.Scope, postUI func(func()), onAct func(actionID string, value any)) *pluginUIHost {
 	if postUI == nil {
 		postUI = func(fn func()) {
@@ -119,6 +238,9 @@ func newPluginUIHost(cx *nsgocore.Scope, postUI func(func()), onAct func(actionI
 		inspectorSig:     nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
 		headerContentSig: nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
 		headerActionsSig: nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
+		cameraSig:        nsgocore.NewSignal(cx, pluginCameraState{Zoom: 1, ViewportW: 1100, ViewportH: 720}),
+		nodeRects:        make(map[string][4]float64),
+		nodeRectsRev:     nsgocore.NewSignal(cx, uint64(0)),
 		imageVer:         nsgocore.NewSignal(cx, uint64(0)),
 		postUI:           postUI,
 		onAct:            onAct,
@@ -315,17 +437,71 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 		return moejs.Undefined(), nil
 	})
 
+	openPickerFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if u.ws == nil || u.ws.resourcePicker == nil {
+			return moejs.Undefined(), nil
+		}
+		var mode, title, pickCtx string
+		if len(args) > 0 && !args[0].IsNull() && !args[0].IsUndefined() {
+			if raw, err := rt.ToGo(args[0]); err == nil {
+				if m, ok := raw.(map[string]any); ok {
+					mode = strings.ToLower(strings.TrimSpace(strVal(m["mode"])))
+					title = strVal(m["title"])
+					pickCtx = strVal(m["context"])
+				}
+			}
+		}
+		u.postUI(func() {
+			if mode == "window" {
+				u.ws.resourcePicker.OpenWindow(u.host, title, pickCtx)
+			} else {
+				u.ws.resourcePicker.OpenFloating(title, pickCtx)
+			}
+		})
+		return moejs.Undefined(), nil
+	})
+
+	togglePickerFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if u.ws == nil || u.ws.resourcePicker == nil {
+			return moejs.Undefined(), nil
+		}
+		var mode, title, pickCtx string
+		if len(args) > 0 && !args[0].IsNull() && !args[0].IsUndefined() {
+			if raw, err := rt.ToGo(args[0]); err == nil {
+				if m, ok := raw.(map[string]any); ok {
+					mode = strVal(m["mode"])
+					title = strVal(m["title"])
+					pickCtx = strVal(m["context"])
+				}
+			}
+		}
+		u.postUI(func() {
+			u.ws.resourcePicker.Toggle(u.host, mode, title, pickCtx)
+		})
+		return moejs.Undefined(), nil
+	})
+
+	closePickerFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		if u.ws != nil && u.ws.resourcePicker != nil {
+			u.postUI(func() { u.ws.resourcePicker.Close(u.host) })
+		}
+		return moejs.Undefined(), nil
+	})
+
 	return map[string]any{
-		"render":          renderFn,
-		"clear":           clearFn,
-		"renderSidebar":   renderSidebarFn,
-		"clearSidebar":    clearSidebarFn,
-		"renderInspector": renderInspectorFn,
-		"clearInspector":  clearInspectorFn,
-		"renderHeader":    renderHeaderFn,
-		"clearHeader":     clearHeaderFn,
-		"setImage":        setImageFn,
-		"clearImage":      clearImageFn,
+		"render":               renderFn,
+		"clear":                clearFn,
+		"renderSidebar":        renderSidebarFn,
+		"clearSidebar":         clearSidebarFn,
+		"renderInspector":      renderInspectorFn,
+		"clearInspector":       clearInspectorFn,
+		"renderHeader":         renderHeaderFn,
+		"clearHeader":          clearHeaderFn,
+		"setImage":             setImageFn,
+		"clearImage":           clearImageFn,
+		"openResourcePicker":   openPickerFn,
+		"toggleResourcePicker": togglePickerFn,
+		"closeResourcePicker":  closePickerFn,
 	}
 }
 
@@ -623,14 +799,15 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 					ws := u.ws
 					anchorStyleFunc = func() nsgocore.Style {
 						p := ws.prefs.Get()
+						tr := u.panelTransition()
 						if p.SidebarOpen {
 							w := p.SidebarWidth
 							if w <= 0 {
 								w = 240
 							}
-							return nsgocore.Style{Left: nsgocore.Pt(nsgocore.Points(w + 24))}
+							return nsgocore.Style{Left: nsgocore.Pt(nsgocore.Points(w + 24)), Transition: tr}
 						}
-						return nsgocore.Style{Left: nsgocore.Pt(16)}
+						return nsgocore.Style{Left: nsgocore.Pt(16), Transition: tr}
 					}
 				}
 			} else {
@@ -937,6 +1114,86 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			st.BorderColor = parseCanvasColor(n.BorderColor, 1)
 		}
 		applyBoxSizing(&st, n)
+		if n.HasWorldPos && u.cameraSig != nil {
+			nodeCopy := n
+			return nsgocore.View{
+				Style: st,
+				StyleFunc: func() nsgocore.Style {
+					cam := u.cameraSig.Get()
+					wx, wy, ww, wh := nodeCopy.WorldX, nodeCopy.WorldY, nodeCopy.WorldW, nodeCopy.WorldH
+					if nodeCopy.NodeID != "" && u.nodeRectsRev != nil {
+						_ = u.nodeRectsRev.Get()
+						if live, ok := u.getNodeRect(nodeCopy.NodeID); ok {
+							wx, wy, ww, wh = live[0], live[1], live[2], live[3]
+						}
+					}
+					z := cam.Zoom
+					if z <= 0 {
+						z = 1
+					}
+					if nodeCopy.MinZoom > 0 && z < nodeCopy.MinZoom {
+						return nsgocore.Style{Visibility: nsgocore.VisibilityHidden, PointerEvents: nsgocore.PointerEventsNone}
+					}
+					sx := (wx-cam.X)*z + nodeCopy.OffsetX
+					sy := (wy-cam.Y)*z + nodeCopy.OffsetY
+					sw := ww * z
+					sh := wh * z
+					vw, vh := cam.ViewportW, cam.ViewportH
+					if vw <= 0 {
+						vw = 1200
+					}
+					if vh <= 0 {
+						vh = 800
+					}
+					if nodeCopy.Anchor == "top-center" {
+						w := nodeCopy.Width
+						if w <= 0 {
+							w = 280
+						}
+						sx = (wx+ww*0.5-cam.X)*z - w*0.5 + nodeCopy.OffsetX
+						sy = (wy-cam.Y)*z + nodeCopy.OffsetY
+						if nodeCopy.ClampViewport {
+							sx = math.Max(72, math.Min(vw-w-16, sx))
+							sy = math.Max(58, math.Min(vh-120, sy))
+						}
+						return nsgocore.Style{
+							Left:       nsgocore.Pt(nsgocore.Points(sx)),
+							Top:        nsgocore.Pt(nsgocore.Points(sy)),
+							Visibility: nsgocore.VisibilityVisible,
+						}
+					}
+					checkW := sw
+					if checkW <= 0 {
+						checkW = math.Max(60, nodeCopy.Width)
+					}
+					checkH := sh
+					if checkH <= 0 {
+						checkH = math.Max(24, nodeCopy.Height)
+					}
+					if sx+checkW < -60 || sy+checkH < -60 || sx > vw+60 || sy > vh+60 {
+						return nsgocore.Style{Visibility: nsgocore.VisibilityHidden, PointerEvents: nsgocore.PointerEventsNone}
+					}
+					dyn := nsgocore.Style{
+						Left:       nsgocore.Pt(nsgocore.Points(sx)),
+						Top:        nsgocore.Pt(nsgocore.Points(sy)),
+						Visibility: nsgocore.VisibilityVisible,
+					}
+					if ww > 0 && (nodeCopy.WorldW > 0 || nodeCopy.NodeID != "") {
+						w := math.Max(40, sw-nodeCopy.OffsetX*2)
+						if nodeCopy.MinWidth > 0 && w < nodeCopy.MinWidth {
+							w = nodeCopy.MinWidth
+						}
+						dyn.Width = nsgocore.Pt(nsgocore.Points(w))
+					}
+					if wh > 0 && nodeCopy.WorldH > 0 {
+						h := math.Max(20, sh-nodeCopy.OffsetY*2)
+						dyn.Height = nsgocore.Pt(nsgocore.Points(h))
+					}
+					return dyn
+				},
+				Children: u.renderChildren(cx, n.Children, false),
+			}
+		}
 		return nsgocore.View{
 			Style:    st,
 			Children: u.renderChildren(cx, n.Children, false),
@@ -1091,6 +1348,19 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		case "accent":
 			col = colors.Accent
 		}
+		if strings.EqualFold(strings.TrimSpace(n.Bind), "camera.zoomPercent") && u.cameraSig != nil {
+			return nsgocore.Text{
+				ContentFunc: func() string {
+					z := u.cameraSig.Get().Zoom
+					if z <= 0 {
+						z = 1
+					}
+					return fmt.Sprintf("%d%%", int(math.Round(z*100)))
+				},
+				Style:     nsgocore.Style{FontSize: nsgocore.Points(sz), FontWeight: weight},
+				StyleFunc: ui.Colored(col),
+			}
+		}
 		if n.Selectable {
 			return nsgocore.Text{
 				Content:    n.Text,
@@ -1127,6 +1397,44 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		disabled := n.Disabled
 		style := nsgocore.Style{}
 		applyBoxSizing(&style, n)
+		if strings.EqualFold(strings.TrimSpace(n.Bind), "camera.zoomPercent") && u.cameraSig != nil {
+			return nsgocore.View{
+				Role:  nsgocore.RoleButton,
+				Label: n.Title,
+				Style: nsgocore.Style{
+					Height:         nsgocore.Pt(28),
+					Padding:        nsgocore.Symmetric(0, 8),
+					CornerRadius:   7,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifyCenter,
+					FlexShrink:     nsgocore.NoShrink,
+				},
+				StyleFunc: func() nsgocore.Style {
+					return nsgocore.Style{
+						Background: nsgocore.Transparent,
+						Hover:      &nsgocore.Style{Background: colors.Hover()},
+					}
+				},
+				OnPress: func(nsgocore.PressEvent) {
+					if !disabled && u.onAct != nil && actionID != "" {
+						u.onAct(actionID, nil)
+					}
+				},
+				Children: []nsgocore.Node{
+					nsgocore.Text{
+						ContentFunc: func() string {
+							z := u.cameraSig.Get().Zoom
+							if z <= 0 {
+								z = 1
+							}
+							return fmt.Sprintf("%d%%", int(math.Round(z*100)))
+						},
+						Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
+						StyleFunc: ui.Colored(colors.Text),
+					},
+				},
+			}
+		}
 		return ui.Button{
 			Text:     n.Text,
 			Variant:  variant,
@@ -1633,6 +1941,8 @@ func parsePluginUINode(raw any) (pluginUINode, bool) {
 		Count:           strVal(m["count"]),
 		ActionID:        strVal(m["actionId"]),
 		ContextActionID: strVal(m["contextActionId"]),
+		Bind:            strVal(m["bind"]),
+		NodeID:          strVal(m["nodeId"]),
 		Placeholder:     strVal(m["placeholder"]),
 		Src:             strVal(m["src"]),
 		Fit:             strVal(m["fit"]),
@@ -1642,8 +1952,16 @@ func parsePluginUINode(raw any) (pluginUINode, bool) {
 		PointerEvents:   strVal(m["pointerEvents"]),
 		Align:           strVal(m["align"]),
 		Position:        strVal(m["position"]),
+		Anchor:          strVal(m["anchor"]),
 		X:               numVal(m["x"]),
 		Y:               numVal(m["y"]),
+		WorldX:          numVal(m["worldX"]),
+		WorldY:          numVal(m["worldY"]),
+		WorldW:          numVal(m["worldW"]),
+		WorldH:          numVal(m["worldH"]),
+		OffsetX:         numVal(m["offsetX"]),
+		OffsetY:         numVal(m["offsetY"]),
+		MinZoom:         numVal(m["minZoom"]),
 		ZIndex:          int(numVal(m["zIndex"])),
 		Size:            numVal(m["size"]),
 		Width:           numVal(m["width"]),
@@ -1672,6 +1990,10 @@ func parsePluginUINode(raw any) (pluginUINode, bool) {
 	n.Active, _ = m["active"].(bool)
 	n.Wrap, _ = m["wrap"].(bool)
 	n.Selectable, _ = m["selectable"].(bool)
+	n.ClampViewport, _ = m["clampViewport"].(bool)
+	_, hasWX := m["worldX"]
+	_, hasWY := m["worldY"]
+	n.HasWorldPos = hasWX || hasWY
 	if rawOpts, ok := m["options"].([]any); ok {
 		n.Options = make([]pluginUIOption, 0, len(rawOpts))
 		for _, item := range rawOpts {

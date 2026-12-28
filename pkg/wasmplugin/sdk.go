@@ -3,6 +3,7 @@
 package wasmplugin
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"math"
@@ -23,6 +24,21 @@ func rawGPULiveReset() int32
 
 //go:wasmimport bowerbird gpu_live_append
 func rawGPULiveAppend(ptr, byteLen uint32) int32
+
+//go:wasmimport bowerbird gpu_set_camera
+func rawGPUSetCamera(xBits, yBits, zoomBits uint64) int32
+
+//go:wasmimport bowerbird gpu_animate_camera
+func rawGPUAnimateCamera(xBits, yBits, zoomBits, durationMsBits uint64) int32
+
+//go:wasmimport bowerbird gpu_set_marquee
+func rawGPUSetMarquee(active, x0Bits, y0Bits, x1Bits, y1Bits uint32) int32
+
+//go:wasmimport bowerbird gpu_set_card_rects
+func rawGPUSetCardRects(ptr, byteLen uint32) int32
+
+//go:wasmimport bowerbird input_set_coalesce
+func rawInputSetCoalesce(enabled uint32) int32
 
 const (
 	PointerDown  uint32 = 0
@@ -191,6 +207,127 @@ func LiveAppendCapsules(raw []byte) error {
 		return errors.New("gpu_live_append failed")
 	}
 	return nil
+}
+
+type CardRectUpdate struct {
+	Index uint32
+	X     float32
+	Y     float32
+	W     float32
+	H     float32
+}
+
+type TextureInfo struct {
+	Handle uint32
+	Width  int
+	Height int
+}
+
+func InputSetCoalesce(enabled bool) {
+	var v uint32
+	if enabled {
+		v = 1
+	}
+	rawInputSetCoalesce(v)
+}
+
+func GPUSetCamera(x, y, zoom float64) error {
+	if rawGPUSetCamera(math.Float64bits(x), math.Float64bits(y), math.Float64bits(zoom)) != 0 {
+		return errors.New("gpu_set_camera failed")
+	}
+	return nil
+}
+
+func GPUAnimateCamera(x, y, zoom, durationMs float64) error {
+	if rawGPUAnimateCamera(math.Float64bits(x), math.Float64bits(y), math.Float64bits(zoom), math.Float64bits(durationMs)) != 0 {
+		return errors.New("gpu_animate_camera failed")
+	}
+	return nil
+}
+
+func GPUSetMarquee(active bool, x0, y0, x1, y1 float32) error {
+	var act uint32
+	if active {
+		act = 1
+	}
+	if rawGPUSetMarquee(act, math.Float32bits(x0), math.Float32bits(y0), math.Float32bits(x1), math.Float32bits(y1)) != 0 {
+		return errors.New("gpu_set_marquee failed")
+	}
+	return nil
+}
+
+func GPUSetCardRects(rects []CardRectUpdate) error {
+	if len(rects) == 0 {
+		return nil
+	}
+	buf := make([]byte, len(rects)*20)
+	for i, r := range rects {
+		off := i * 20
+		binary.LittleEndian.PutUint32(buf[off:], r.Index)
+		binary.LittleEndian.PutUint32(buf[off+4:], math.Float32bits(r.X))
+		binary.LittleEndian.PutUint32(buf[off+8:], math.Float32bits(r.Y))
+		binary.LittleEndian.PutUint32(buf[off+12:], math.Float32bits(r.W))
+		binary.LittleEndian.PutUint32(buf[off+16:], math.Float32bits(r.H))
+	}
+	ptr := uint32(uintptr(unsafe.Pointer(&buf[0])))
+	if rawGPUSetCardRects(ptr, uint32(len(buf))) != 0 {
+		return errors.New("gpu_set_card_rects failed")
+	}
+	return nil
+}
+
+func GPUPreloadItemTextures(itemIDs []string, kind string) map[string]TextureInfo {
+	out := make(map[string]TextureInfo, len(itemIDs))
+	if len(itemIDs) == 0 {
+		return out
+	}
+	res, err := CallHost("gpu.preloadItemTextures", map[string]any{
+		"itemIds": itemIDs,
+		"kind":    kind,
+	})
+	if err != nil {
+		return out
+	}
+	m, _ := res.(map[string]any)
+	for id, raw := range m {
+		im, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		tex, _ := im["texture"].(float64)
+		w, _ := im["width"].(float64)
+		h, _ := im["height"].(float64)
+		if tex > 0 {
+			out[id] = TextureInfo{Handle: uint32(tex), Width: int(w), Height: int(h)}
+		}
+	}
+	return out
+}
+
+func AppGetState() map[string]any {
+	res, err := CallHost("app.getState", nil)
+	if err != nil {
+		return map[string]any{}
+	}
+	if m, ok := res.(map[string]any); ok {
+		return m
+	}
+	return map[string]any{}
+}
+
+func UIOpenResourcePicker(opts map[string]any) error {
+	_, err := CallHost("ui.openResourcePicker", opts)
+	return err
+}
+
+func UICloseResourcePicker() error {
+	_, err := CallHost("ui.closeResourcePicker", nil)
+	return err
+}
+
+func UIToggleResourcePicker(opts map[string]any) error {
+	_, err := CallHost("ui.toggleResourcePicker", opts)
+	return err
 }
 
 func UIRender(node map[string]any) error {

@@ -1255,3 +1255,141 @@ func TestPluginRailActionShowsInSideRailAndSupportsUnpinAndDisable(t *testing.T)
 		t.Fatal("expected disabled plugin rail icon to be removed")
 	}
 }
+
+func TestPluginWorkspacePage_DoesNotRemountOnSidebarOrInspectorToggle(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "PluginPageLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	pDir := filepath.Join(dataDir, "plugins", "test.canvas-stable")
+	if err := os.MkdirAll(pDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifest := `{
+		"id": "test.canvas-stable",
+		"name": "Canvas Stable",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"pages": [
+				{"id": "board", "title": "Board", "mode": "native", "nativeEntry": "native.js", "gpu": true, "floating": true, "sidebar": "left"}
+			]
+		}
+	}`
+	nativeJS := `
+		module.exports = function mount(ctx) {
+			ctx.ui.renderSidebar({ type: "column", children: [{ type: "text", text: "Sidebar" }] });
+			ctx.ui.render({ type: "hud", children: [{ type: "panel", position: "bottom-center", children: [{ type: "text", text: "HUD" }] }] });
+			return {};
+		};
+	`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(pDir, "native.js"), []byte(nativeJS), 0o644); err != nil {
+		t.Fatalf("write native.js: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	host.pluginHost.Scan()
+	host.pluginHost.SetEnabled("test.canvas-stable", true)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	ws.RefreshAll()
+	app.Post(func() {
+		ws.Navigate(pluginPageNav("test.canvas-stable", "board"), "")
+	})
+	app.Settle()
+
+	initialSurfaceID := app.FindMounted("id:plugin-page-test.canvas-stable-board").ID
+	initialGPUWrapID := app.FindMounted("id:plugin-page-test.canvas-stable-board-gpu-wrap").ID
+
+	app.Post(func() { ws.ToggleSidebar() })
+	app.Settle()
+	if got := app.FindMounted("id:plugin-page-test.canvas-stable-board").ID; got != initialSurfaceID {
+		t.Fatalf("plugin surface remounted on ToggleSidebar(close): got %d, want %d", got, initialSurfaceID)
+	}
+	if got := app.FindMounted("id:plugin-page-test.canvas-stable-board-gpu-wrap").ID; got != initialGPUWrapID {
+		t.Fatalf("plugin GPU wrap remounted on ToggleSidebar(close): got %d, want %d", got, initialGPUWrapID)
+	}
+
+	app.Post(func() { ws.ToggleSidebar() })
+	app.Settle()
+	if got := app.FindMounted("id:plugin-page-test.canvas-stable-board").ID; got != initialSurfaceID {
+		t.Fatalf("plugin surface remounted on ToggleSidebar(open): got %d, want %d", got, initialSurfaceID)
+	}
+
+	app.Post(func() { ws.ToggleInspector() })
+	app.Settle()
+	if got := app.FindMounted("id:plugin-page-test.canvas-stable-board").ID; got != initialSurfaceID {
+		t.Fatalf("plugin surface remounted on ToggleInspector: got %d, want %d", got, initialSurfaceID)
+	}
+
+	app.Press("id:header-resource-picker-btn")
+	app.Settle()
+	app.Find("id:floating-resource-picker")
+	if got := app.FindMounted("id:plugin-page-test.canvas-stable-board").ID; got != initialSurfaceID {
+		t.Fatalf("plugin surface remounted on floating resource picker open: got %d, want %d", got, initialSurfaceID)
+	}
+
+	var picked []string
+	var pickedCtx string
+	ws.resourcePicker.SetPickHandler(func(ids []string, ctx string) {
+		picked = ids
+		pickedCtx = ctx
+	})
+	ws.resourcePicker.context.Set("subject:s1")
+	ws.resourcePicker.emitPick([]string{"item-1"})
+	if len(picked) != 1 || picked[0] != "item-1" || pickedCtx != "subject:s1" {
+		t.Fatalf("unexpected resource picker emit: ids=%v ctx=%q", picked, pickedCtx)
+	}
+}
+
+func TestInfiniteCanvasWasmPlugin_MountsHeaderSidebarAndHUD(t *testing.T) {
+	wasmSrc := filepath.Join("..", "..", "plugins", "infinite-canvas", "plugin.wasm")
+	if _, err := os.Stat(wasmSrc); err != nil {
+		t.Skipf("compiled infinite-canvas plugin.wasm not present: %v", err)
+	}
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasWasmMountLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	if _, err := svc.CreateCanvas("Board One", ""); err != nil {
+		t.Fatalf("CreateCanvas: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	host.pluginHost.SetLocalDirs(filepath.Join("..", "..", "plugins"))
+	host.pluginHost.Scan()
+	host.pluginHost.SetEnabled("official.infinite-canvas", true)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	ws.RefreshAll()
+	app.Post(func() {
+		ws.Navigate(pluginPageNav("official.infinite-canvas", "canvas"), "")
+	})
+	app.Settle()
+
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		slot := ws.PluginPageUI()
+		if slot != nil && slot.Host != nil && slot.Host.HasContent() && slot.Host.HasSidebar() && slot.Host.HasHeaderContent() {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+		app.Settle()
+	}
+	slot := ws.PluginPageUI()
+	if slot == nil || slot.Host == nil {
+		t.Fatal("expected PluginPageUI slot to be mounted")
+	}
+	if !slot.Host.HasContent() || !slot.Host.HasSidebar() || !slot.Host.HasHeaderContent() {
+		t.Fatalf("expected infinite-canvas Wasm plugin to render HUD/sidebar/header: content=%v sidebar=%v header=%v",
+			slot.Host.HasContent(), slot.Host.HasSidebar(), slot.Host.HasHeaderContent())
+	}
+}

@@ -115,6 +115,7 @@ type Workspace struct {
 	inspectorTab               *nsgocore.Signal[string]
 	previewPluginUI            *nsgocore.Signal[*previewPluginInspectorSlot]
 	pluginPageUI               *nsgocore.Signal[*previewPluginInspectorSlot]
+	resourcePicker             *resourcePickerState
 	rowHeight                  *nsgocore.Signal[float64]
 	rowHeightSaveTimer         *time.Timer
 	zoomAnimate                bool
@@ -366,6 +367,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.inspectorTab = nsgocore.NewSignal(cx, "details")
 	w.previewPluginUI = nsgocore.NewSignalFunc[*previewPluginInspectorSlot](cx, nil, nil)
 	w.pluginPageUI = nsgocore.NewSignalFunc[*previewPluginInspectorSlot](cx, nil, nil)
+	w.resourcePicker = newResourcePickerState(cx, w)
 	w.rowHeight = nsgocore.NewSignal(cx, p.RowHeight)
 	w.nav = nsgocore.NewSignal(cx, NavAll)
 	w.folderID = nsgocore.NewSignal(cx, "")

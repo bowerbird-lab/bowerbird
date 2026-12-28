@@ -1,6 +1,7 @@
 package nsapp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -91,9 +92,11 @@ func renderPluginPageSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgo
 		return nsgocore.View{
 			TestID: "plugin-page-sidebar",
 			Style: ui.FillRest.Merge(nsgocore.Style{
-				Direction:  nsgocore.Column,
-				Background: appui.SidebarChrome(cx),
+				Direction: nsgocore.Column,
 			}),
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{Background: appui.SidebarChrome(cx)}
+			},
 			Children: []nsgocore.Node{
 				slot.Host.RenderSidebar(cx),
 			},
@@ -110,9 +113,11 @@ func renderPluginPageInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) ns
 		return nsgocore.View{
 			TestID: "plugin-page-inspector",
 			Style: ui.FillRest.Merge(nsgocore.Style{
-				Direction:  nsgocore.Column,
-				Background: appui.SidebarChrome(cx),
+				Direction: nsgocore.Column,
 			}),
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{Background: appui.SidebarChrome(cx)}
+			},
 			Children: []nsgocore.Node{
 				slot.Host.RenderInspector(cx),
 			},
@@ -120,9 +125,8 @@ func renderPluginPageInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) ns
 	})
 }
 
-func renderPluginWorkspacePage(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
+func renderPluginWorkspacePage(cx *nsgocore.Scope, host *Host, ws *Workspace, nav string) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	nav := ws.nav.Get()
 	pluginID, pageID, ok := parsePluginPageNav(nav)
 	if !ok || host == nil || host.pluginHost == nil {
 		return nsgocore.View{Style: ui.FillRest}
@@ -211,12 +215,37 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 	if entry.GPU {
 		ensureStylusMonitor()
 		bridge = newPluginGPUBridge(cx, nil, postUI, item)
+		bridge.reducedMotionFn = func() bool {
+			if ws != nil {
+				if ws.MotionMode() == appui.MotionReduced {
+					return true
+				}
+				if ws.prefs != nil && !ws.prefs.GetUntracked().EnableTransitions {
+					return true
+				}
+			}
+			return false
+		}
 		uiHost = bridge.uiHost
 		uiHost.onAct = onUIAction
 	} else {
 		uiHost = newPluginUIHost(cx, postUI, onUIAction)
 	}
 	uiHost.setWorkspace(host, ws)
+
+	if ws != nil && ws.resourcePicker != nil {
+		rp := ws.resourcePicker
+		rp.SetPickHandler(func(itemIDs []string, pickCtx string) {
+			dispatchAny(map[string]any{
+				"type":    "resourcePicked",
+				"itemIds": itemIDs,
+				"context": pickCtx,
+			})
+		})
+		cx.Cleanup(func() {
+			rp.ClearPickHandler()
+		})
+	}
 
 	if ws != nil {
 		title := strings.TrimSpace(entry.Title)
@@ -256,13 +285,26 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 	}
 	storage := newPluginNativeStorage(storagePath)
 
+	var appStateMu sync.RWMutex
+	cachedAppState := buildPluginAppState(cx, host, ws, false)
+	getCachedAppState := func() map[string]any {
+		appStateMu.RLock()
+		src := cachedAppState
+		appStateMu.RUnlock()
+		out := make(map[string]any, len(src))
+		for k, v := range src {
+			out[k] = v
+		}
+		return out
+	}
+
 	if host != nil && host.pluginHost != nil && pl != nil {
 		if plugin.IsWasmEntry(pl, entry.NativeEntry) {
 			wsess, err := host.pluginHost.StartWasmNativeSession(plugin.WasmNativeSessionOptions{
 				Plugin:        pl,
 				Entry:         entry.NativeEntry,
 				Item:          item,
-				ExtraHostCall: makeWasmExtraHostCall(host, ws, uiHost, bridge, shortcutToken, dispatchAny),
+				ExtraHostCall: makeWasmExtraHostCall(host, ws, uiHost, bridge, shortcutToken, dispatchAny, getCachedAppState),
 				OnCapsules: func(raw []byte) error {
 					if bridge != nil {
 						bridge.setRawCapsules(raw)
@@ -284,6 +326,30 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				OnLiveAppend: func(raw []byte) error {
 					if bridge != nil {
 						bridge.appendLiveCapsules(raw)
+					}
+					return nil
+				},
+				OnSetCamera: func(x, y, zoom float64) error {
+					if bridge != nil {
+						bridge.setCameraFast(x, y, zoom)
+					}
+					return nil
+				},
+				OnAnimateCamera: func(x, y, zoom, durationMs float64) error {
+					if bridge != nil {
+						bridge.animateCameraFast(x, y, zoom, durationMs)
+					}
+					return nil
+				},
+				OnSetMarquee: func(active bool, x0, y0, x1, y1 float32) error {
+					if bridge != nil {
+						bridge.setMarqueeFast(active, x0, y0, x1, y1)
+					}
+					return nil
+				},
+				OnSetCardRects: func(raw []byte) error {
+					if bridge != nil {
+						bridge.setCardRectsFast(raw)
 					}
 					return nil
 				},
@@ -323,6 +389,11 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 						"canvas":    makePluginCanvasBinding(rt, loop, host, ws),
 						"shortcuts": makePluginShortcutsBinding(rt, loop, ws, shortcutToken),
 						"preview":   makePluginPreviewBinding(rt, loop, host, ws),
+						"app": map[string]any{
+							"getState": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+								return rt.FromGo(getCachedAppState())
+							}),
+						},
 						"assets": map[string]any{
 							"save": nativeAssetSaveFunc(rt, loop, host, pl, item),
 						},
@@ -614,11 +685,8 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 	}
 
 	children = append(children, nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
-		if uiHost.HasContent() || bridge != nil {
-			return nil
-		}
 		msg := strings.TrimSpace(statusText.Get())
-		if msg == "" {
+		if msg == "" || uiHost.HasContent() {
 			return nil
 		}
 		return nsgocore.View{
@@ -630,6 +698,8 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				Bottom:         nsgocore.Pt(0),
 				AlignItems:     nsgocore.AlignCenter,
 				JustifyContent: nsgocore.JustifyCenter,
+				Padding:        nsgocore.All(24),
+				PointerEvents:  nsgocore.PointerEventsNone,
 			},
 			Children: []nsgocore.Node{
 				ui.Text(msg, 13, ui.Medium, colors.Muted),
@@ -637,12 +707,46 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 		}
 	}))
 
+	if bridge != nil {
+		cx.Effect(func() {
+			_ = colors.Background()
+			_ = colors.Text()
+			bridge.markDirty()
+		})
+	}
+
+	var lastAppStateJSON string
+	cx.Effect(func() {
+		st := buildPluginAppState(cx, host, ws, true)
+		appStateMu.Lock()
+		cachedAppState = st
+		appStateMu.Unlock()
+		raw, err := json.Marshal(st)
+		if err != nil {
+			return
+		}
+		s := string(raw)
+		if s == lastAppStateJSON {
+			return
+		}
+		first := lastAppStateJSON == ""
+		lastAppStateJSON = s
+		if !first {
+			dispatchAny(map[string]any{
+				"type":  "appStateChanged",
+				"state": st,
+			})
+		}
+	})
+
 	return nsgocore.View{
 		TestID: testID,
 		Style: ui.FillRest.Merge(nsgocore.Style{
-			Position:   nsgocore.Relative,
-			Background: colors.Background(),
+			Position: nsgocore.Relative,
 		}),
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{Background: colors.Background()}
+		},
 		Children: children,
 	}
 }
@@ -814,7 +918,93 @@ func makeLoadItemTextureFunc(rt *moejs.Runtime, loop *eventloop.Loop, host *Host
 	})
 }
 
-func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, bridge *pluginGPUBridge, shortcutToken uint64, dispatch func(map[string]any)) func(method string, args map[string]any) (any, error) {
+func buildPluginAppState(cx *nsgocore.Scope, host *Host, ws *Workspace, tracked bool) map[string]any {
+	var p Prefs
+	if ws != nil && ws.prefs != nil {
+		if tracked {
+			p = ws.prefs.Get()
+		} else {
+			p = ws.prefs.GetUntracked()
+		}
+	} else if host != nil {
+		p = host.PrefsSnapshot()
+	} else {
+		p = DefaultPrefs()
+	}
+	isDark := false
+	accentHex := "#3b82f6"
+	if cx != nil {
+		isDark = cx.Dark()
+		colors := ui.ColorsOf(cx)
+		var ac nsgocore.Color
+		if tracked {
+			ac = colors.Accent()
+		} else {
+			cx.Untrack(func() { ac = colors.Accent() })
+		}
+		u := uint32(ac)
+		accentHex = fmt.Sprintf("#%02x%02x%02x", (u>>24)&0xFF, (u>>16)&0xFF, (u>>8)&0xFF)
+	}
+	themeMode := "light"
+	if isDark {
+		themeMode = "dark"
+	}
+	reducedMotion := p.MotionMode == MotionReduced || !p.EnableTransitions
+	lang := "en"
+	if host != nil && host.Translator() != nil {
+		if l := strings.TrimSpace(host.Translator().Language()); l != "" {
+			lang = l
+		}
+	}
+	libName, libPath := "", ""
+	if ws != nil && ws.library != nil {
+		var lib *core.LibraryInfo
+		if tracked {
+			lib = ws.library.Get()
+		} else {
+			lib = ws.library.GetUntracked()
+		}
+		if lib != nil {
+			libName = lib.Name
+			libPath = lib.Path
+		}
+	}
+	pickerOpen := false
+	pickerWinOpen := false
+	if ws != nil && ws.resourcePicker != nil {
+		if tracked {
+			pickerOpen = ws.resourcePicker.open.Get()
+			pickerWinOpen = ws.resourcePicker.windowOpen.Get()
+		} else {
+			pickerOpen = ws.resourcePicker.open.GetUntracked()
+			pickerWinOpen = ws.resourcePicker.windowOpen.GetUntracked()
+		}
+	}
+	return map[string]any{
+		"theme":                    themeMode,
+		"dark":                     isDark,
+		"lightTheme":               p.LightTheme,
+		"darkTheme":                p.DarkTheme,
+		"accentColor":              accentHex,
+		"motionMode":               p.MotionMode,
+		"enableTransitions":        p.EnableTransitions,
+		"reducedMotion":            reducedMotion,
+		"uiStyleMode":              p.UIStyleMode,
+		"shellLayout":              p.ShellLayout,
+		"sidebarOpen":              p.SidebarOpen,
+		"sidebarWidth":             p.SidebarWidth,
+		"inspectorOpen":            p.InspectorOpen,
+		"inspectorWidth":           p.InspectorWidth,
+		"language":                 lang,
+		"libraryName":              libName,
+		"libraryPath":              libPath,
+		"isMobile":                 host != nil && host.IsMobile(),
+		"resourcePickerOpen":       pickerOpen,
+		"resourcePickerWindowOpen": pickerWinOpen,
+	}
+}
+
+func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, bridge *pluginGPUBridge, shortcutToken uint64, dispatch func(map[string]any), getAppState func() map[string]any) func(method string, args map[string]any) (any, error) {
 	runUI := func(fn func()) {
 		if fn == nil {
 			return
@@ -1029,49 +1219,83 @@ func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, brid
 			pinchMu.Unlock()
 			return map[string]any{"x": camX, "y": camY, "zoom": camZoom}, nil
 
+		case "app.getState":
+			if getAppState != nil {
+				return getAppState(), nil
+			}
+			return map[string]any{}, nil
+
+		case "ui.openResourcePicker":
+			if ws == nil || ws.resourcePicker == nil {
+				return map[string]any{"ok": false}, nil
+			}
+			mode := strings.ToLower(strings.TrimSpace(pluginStringArg(args["mode"])))
+			title := pluginStringArg(args["title"])
+			pickCtx := pluginStringArg(args["context"])
+			runUI(func() {
+				if mode == "window" {
+					ws.resourcePicker.OpenWindow(host, title, pickCtx)
+				} else {
+					ws.resourcePicker.OpenFloating(title, pickCtx)
+				}
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "ui.closeResourcePicker":
+			if ws != nil && ws.resourcePicker != nil {
+				runUI(func() { ws.resourcePicker.Close(host) })
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "ui.toggleResourcePicker":
+			if ws == nil || ws.resourcePicker == nil {
+				return map[string]any{"ok": false}, nil
+			}
+			mode := pluginStringArg(args["mode"])
+			title := pluginStringArg(args["title"])
+			pickCtx := pluginStringArg(args["context"])
+			runUI(func() { ws.resourcePicker.Toggle(host, mode, title, pickCtx) })
+			return map[string]any{"ok": true}, nil
+
 		case "gpu.loadItemTexture":
-			if host == nil || host.svc == nil || bridge == nil {
+			if bridge == nil {
 				return nil, errors.New("texture loader unavailable")
 			}
 			itemID := strings.TrimSpace(pluginStringArg(args["itemId"]))
-			if itemID == "" {
-				return nil, errors.New("itemId is required")
-			}
 			kind := strings.TrimSpace(pluginStringArg(args["kind"]))
-			it, err := host.svc.GetItem(itemID)
-			if err != nil || it == nil {
-				if err == nil {
-					err = errors.New("item not found")
-				}
-				return nil, err
-			}
-			imgPath := ItemImagePath(*it)
-			if kind != "original" && it.HasThumbnail && it.ItemPath != "" {
-				if tp := core.ResolveThumbnailPath(it.ItemPath); tp != "" {
-					imgPath = tp
-				}
-			}
-			if imgPath == "" {
-				return nil, errors.New("item image path empty")
-			}
-			f, err := os.Open(imgPath)
+			handle, w, h, err := bridge.loadItemTextureAsync(host, itemID, kind)
 			if err != nil {
 				return nil, err
 			}
-			defer f.Close()
-			src, _, err := image.Decode(f)
-			if err != nil {
-				return nil, err
-			}
-			bounds := src.Bounds()
-			rgba := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
-			draw.Draw(rgba, rgba.Bounds(), src, bounds.Min, draw.Src)
-			handle := bridge.queueTextureFromRGBA(rgba, true)
 			return map[string]any{
 				"texture": handle,
-				"width":   bounds.Dx(),
-				"height":  bounds.Dy(),
+				"width":   w,
+				"height":  h,
 			}, nil
+
+		case "gpu.preloadItemTextures":
+			if bridge == nil {
+				return map[string]any{}, nil
+			}
+			kind := strings.TrimSpace(pluginStringArg(args["kind"]))
+			out := map[string]any{}
+			if rawIDs, ok := args["itemIds"].([]any); ok {
+				for _, raw := range rawIDs {
+					id, _ := raw.(string)
+					id = strings.TrimSpace(id)
+					if id == "" {
+						continue
+					}
+					if handle, w, h, err := bridge.loadItemTextureAsync(host, id, kind); err == nil && handle != 0 {
+						out[id] = map[string]any{
+							"texture": handle,
+							"width":   w,
+							"height":  h,
+						}
+					}
+				}
+			}
+			return out, nil
 
 		case "ui.renderHeader":
 			if uiHost == nil {
@@ -1255,12 +1479,7 @@ func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, brid
 				return nil, errors.New("gpu bridge unavailable")
 			}
 			scene := parsePluginCanvas2DScene(args)
-			bridge.mu.Lock()
-			bridge.canvas2D = scene
-			bridge.stage = nil
-			bridge.commands = nil
-			bridge.dirty = true
-			bridge.mu.Unlock()
+			bridge.setCanvas2DScene(scene)
 			return map[string]any{"ok": true}, nil
 		}
 		return nil, fmt.Errorf("unknown native wasm host_call method %q", method)

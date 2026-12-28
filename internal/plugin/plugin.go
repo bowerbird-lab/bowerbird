@@ -372,7 +372,7 @@ func loadPlugin(dir string) (*Plugin, error) {
 	if err := validateManifest(&m); err != nil {
 		return nil, err
 	}
-	if m.Main == "" && m.Native == "" && m.Preview.Entry == "" && m.Preview.NativeEntry == "" && len(m.UI.Panels) == 0 && len(m.UI.Windows) == 0 {
+	if m.Main == "" && m.Native == "" && m.Preview.Entry == "" && m.Preview.NativeEntry == "" && len(m.UI.Panels) == 0 && len(m.UI.Windows) == 0 && len(m.UI.Pages) == 0 && m.UI.Settings == nil {
 		m.Main = "index.js"
 	}
 	if m.Main != "" {

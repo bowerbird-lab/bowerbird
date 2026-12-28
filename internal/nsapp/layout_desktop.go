@@ -38,6 +38,7 @@ func (desktopLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspac
 				},
 			},
 			renderWorkspaceModals(cx, host, ws),
+			renderFloatingResourcePickerOverlay(cx, host, ws),
 			appui.ContextMenuHost(cx, ws.contextMenu, appui.ContextMenuHostOptions{
 				Glass:      func() bool { return liquidGlassEnabled(cx, host, ws) },
 				MotionMode: ws.MotionMode,

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"io"
 	"math"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/internal/plugin"
@@ -211,6 +213,24 @@ type pluginGPUBindEntrySpec struct {
 	Sampler uint32
 }
 
+type pluginCameraAnim struct {
+	active     bool
+	startX     float64
+	startY     float64
+	startZoom  float64
+	targetX    float64
+	targetY    float64
+	targetZoom float64
+	startTime  time.Time
+	duration   time.Duration
+}
+
+type pluginCachedTex struct {
+	handle uint32
+	width  int
+	height int
+}
+
 type pluginGPUBridge struct {
 	cx            *nsgocore.Scope
 	ctrl          *preview.Controller
@@ -223,19 +243,26 @@ type pluginGPUBridge struct {
 
 	nextHandle atomic.Uint32
 
-	mu           sync.Mutex
-	closed       bool
-	dirty        bool
-	pendingOps   []pluginGPUPendingOp
-	shaders      map[uint32]*gpu.ShaderModule
-	buffers      map[uint32]*gpu.Buffer
-	textures     map[uint32]*gpu.Texture
-	texBindCache map[uint32]*gpu.BindGroup
-	samplers     map[uint32]*gpu.Sampler
-	pipelines    map[uint32]*gpu.Pipeline
-	pipeLayouts  map[uint32][]*gpu.BindGroupLayout
-	bindGroups   map[uint32]*gpu.BindGroup
-	docs         map[uint32]*core.PSDDocument
+	mu              sync.Mutex
+	closed          bool
+	dirty           bool
+	pendingOps      []pluginGPUPendingOp
+	shaders         map[uint32]*gpu.ShaderModule
+	buffers         map[uint32]*gpu.Buffer
+	textures        map[uint32]*gpu.Texture
+	texBindCache    map[uint32]*gpu.BindGroup
+	samplers        map[uint32]*gpu.Sampler
+	pipelines       map[uint32]*gpu.Pipeline
+	pipeLayouts     map[uint32][]*gpu.BindGroupLayout
+	bindGroups      map[uint32]*gpu.BindGroup
+	docs            map[uint32]*core.PSDDocument
+	camAnim         pluginCameraAnim
+	reducedMotionFn func() bool
+	nextEdgesGen    uint64
+
+	itemTexMu    sync.Mutex
+	itemTexCache map[string]pluginCachedTex
+	texSem       chan struct{}
 
 	stage       *pluginGPUStage
 	commands    []pluginGPUCommand
@@ -292,6 +319,8 @@ func newPluginGPUBridge(cx *nsgocore.Scope, ctrl *preview.Controller, postUI fun
 		pipeLayouts:  map[uint32][]*gpu.BindGroupLayout{},
 		bindGroups:   map[uint32]*gpu.BindGroup{},
 		docs:         map[uint32]*core.PSDDocument{},
+		itemTexCache: map[string]pluginCachedTex{},
+		texSem:       make(chan struct{}, 6),
 	}
 	b.uiHost = newPluginUIHost(cx, postUI, func(actionID string, value any) {
 		dispatchPluginUIAction(b.getSession(), actionID, value)
@@ -342,7 +371,11 @@ func (b *pluginGPUBridge) closeResources() {
 	b.rawCapsGen++
 	b.liveCapsules = nil
 	b.liveCapsGen++
+	b.camAnim.active = false
 	b.mu.Unlock()
+	b.itemTexMu.Lock()
+	clear(b.itemTexCache)
+	b.itemTexMu.Unlock()
 	if b.scene3d != nil {
 		b.scene3d.Close()
 	}
@@ -1179,6 +1212,14 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 
 func (b *pluginGPUBridge) queueTextureFromRGBA(rgba *image.RGBA, mipmaps bool) uint32 {
 	id := b.allocHandle()
+	b.queueTextureFromRGBAWithHandle(id, rgba, mipmaps)
+	return id
+}
+
+func (b *pluginGPUBridge) queueTextureFromRGBAWithHandle(id uint32, rgba *image.RGBA, mipmaps bool) {
+	if id == 0 || rgba == nil {
+		return
+	}
 	b.mu.Lock()
 	if !b.closed {
 		b.pendingOps = append(b.pendingOps, pluginGPUPendingOp{
@@ -1192,7 +1233,82 @@ func (b *pluginGPUBridge) queueTextureFromRGBA(rgba *image.RGBA, mipmaps bool) u
 		b.dirty = true
 	}
 	b.mu.Unlock()
-	return id
+}
+
+func (b *pluginGPUBridge) loadItemTextureAsync(host *Host, itemID, kind string) (uint32, int, int, error) {
+	if b == nil || host == nil || host.svc == nil {
+		return 0, 0, 0, errors.New("texture loader unavailable")
+	}
+	itemID = strings.TrimSpace(itemID)
+	if itemID == "" {
+		return 0, 0, 0, errors.New("itemId is required")
+	}
+	if kind == "" {
+		kind = "thumbnail"
+	}
+	cacheKey := itemID + ":" + kind
+	b.itemTexMu.Lock()
+	if cached, ok := b.itemTexCache[cacheKey]; ok {
+		b.itemTexMu.Unlock()
+		return cached.handle, cached.width, cached.height, nil
+	}
+	b.itemTexMu.Unlock()
+
+	it, err := host.svc.GetItem(itemID)
+	if err != nil || it == nil {
+		if err == nil {
+			err = errors.New("item not found")
+		}
+		return 0, 0, 0, err
+	}
+	imgPath := ItemImagePath(*it)
+	if kind != "original" && it.HasThumbnail && it.ItemPath != "" {
+		if tp := core.ResolveThumbnailPath(it.ItemPath); tp != "" {
+			imgPath = tp
+		}
+	}
+	if imgPath == "" {
+		return 0, 0, 0, errors.New("item image path empty")
+	}
+	handle := b.allocHandle()
+	w, h := it.Width, it.Height
+	b.itemTexMu.Lock()
+	if cached, ok := b.itemTexCache[cacheKey]; ok {
+		b.itemTexMu.Unlock()
+		return cached.handle, cached.width, cached.height, nil
+	}
+	b.itemTexCache[cacheKey] = pluginCachedTex{handle: handle, width: w, height: h}
+	b.itemTexMu.Unlock()
+
+	go func() {
+		b.texSem <- struct{}{}
+		defer func() { <-b.texSem }()
+		b.mu.Lock()
+		closed := b.closed
+		b.mu.Unlock()
+		if closed {
+			return
+		}
+		f, err := os.Open(imgPath)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		src, _, err := image.Decode(f)
+		if err != nil {
+			return
+		}
+		bounds := src.Bounds()
+		rgba := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+		draw.Draw(rgba, rgba.Bounds(), src, bounds.Min, draw.Src)
+		if w == 0 || h == 0 {
+			b.itemTexMu.Lock()
+			b.itemTexCache[cacheKey] = pluginCachedTex{handle: handle, width: bounds.Dx(), height: bounds.Dy()}
+			b.itemTexMu.Unlock()
+		}
+		b.queueTextureFromRGBAWithHandle(handle, rgba, true)
+	}()
+	return handle, w, h, nil
 }
 
 func (b *pluginGPUBridge) ResetViewport() {
@@ -1349,11 +1465,39 @@ func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
 		b.mu.Unlock()
 		return
 	}
+	animUpdated := false
+	var camX, camY, camZoom, logW, logH float64
+	if b.camAnim.active && b.canvas2D != nil {
+		elapsed := time.Since(b.camAnim.startTime)
+		t := 1.0
+		if b.camAnim.duration > 0 {
+			t = float64(elapsed) / float64(b.camAnim.duration)
+		}
+		if t >= 1.0 {
+			b.canvas2D.CamX = b.camAnim.targetX
+			b.canvas2D.CamY = b.camAnim.targetY
+			b.canvas2D.CamZoom = b.camAnim.targetZoom
+			b.camAnim.active = false
+		} else {
+			ease := 1.0 - math.Pow(1.0-t, 3)
+			b.canvas2D.CamX = b.camAnim.startX + (b.camAnim.targetX-b.camAnim.startX)*ease
+			b.canvas2D.CamY = b.camAnim.startY + (b.camAnim.targetY-b.camAnim.startY)*ease
+			b.canvas2D.CamZoom = b.camAnim.startZoom + (b.camAnim.targetZoom-b.camAnim.startZoom)*ease
+		}
+		camX, camY, camZoom = b.canvas2D.CamX, b.canvas2D.CamY, b.canvas2D.CamZoom
+		logW, logH = b.logicalW, b.logicalH
+		b.dirty = true
+		animUpdated = true
+	}
 	ops := b.pendingOps
 	b.pendingOps = nil
 	dirty := b.dirty || len(ops) > 0
-	b.dirty = false
+	b.dirty = b.camAnim.active
 	b.mu.Unlock()
+
+	if animUpdated && b.uiHost != nil {
+		b.uiHost.updateCamera(camX, camY, camZoom, logW, logH)
+	}
 
 	if len(ops) > 0 {
 		b.applyPendingOps(dev, ops)
@@ -1365,7 +1509,7 @@ func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
 	b.mu.Lock()
 	stage := b.stage
 	cmds := b.commands
-	canvas2D := b.canvas2D
+	canvas2D := b.snapshotCanvas2DLocked()
 	canvas2DRes := b.canvas2DRes
 	rawCapsules := b.rawCapsules
 	rawCapsGen := b.rawCapsGen

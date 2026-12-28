@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/MoeForge/moejs"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -144,6 +145,8 @@ func pluginCanvas2DShaders() (*gpu.ShaderModule, *gpu.ShaderModule, *gpu.ShaderM
 }
 
 type pluginCanvas2DCard struct {
+	ID          string
+	GroupIndex  int
 	X           float64
 	Y           float64
 	W           float64
@@ -157,6 +160,9 @@ type pluginCanvas2DCard struct {
 }
 
 type pluginCanvas2DHandle struct {
+	CardIndex int
+	AnchorX   float64
+	AnchorY   float64
 	X         float64
 	Y         float64
 	Radius    float64
@@ -166,12 +172,14 @@ type pluginCanvas2DHandle struct {
 }
 
 type pluginCanvas2DEdge struct {
-	X0    float64
-	Y0    float64
-	X1    float64
-	Y1    float64
-	Color [4]float32
-	Width float64
+	FromCard int
+	ToCard   int
+	X0       float64
+	Y0       float64
+	X1       float64
+	Y1       float64
+	Color    [4]float32
+	Width    float64
 }
 
 type pluginCanvas2DStrokePoint struct {
@@ -209,35 +217,42 @@ type pluginCanvas2DScene struct {
 	Groups      []pluginCanvas2DCard
 	Cards       []pluginCanvas2DCard
 	Edges       []pluginCanvas2DEdge
+	EdgesGen    uint64
 	Handles     []pluginCanvas2DHandle
 	Strokes     []pluginCanvas2DStroke
 	Marquee     pluginCanvas2DMarquee
 }
 
 type pluginCanvas2DResources struct {
-	gridPipe        *gpu.Pipeline
-	cardPipe        *gpu.Pipeline
-	vecPipe         *gpu.Pipeline
-	capsulePipe     *gpu.Pipeline
-	cardUniformBG   *gpu.BindGroup
-	vecUniformBG    *gpu.BindGroup
-	capsuleBG       *gpu.BindGroup
-	unitQuadVB      *gpu.Buffer
-	capsuleBuf      *gpu.Buffer
-	capsuleBufCap   int
-	uploadedCapsGen uint64
-	uploadedCapsLen int
-	liveCapBuf      *gpu.Buffer
-	liveCapBufCap   int
-	uploadedLiveGen uint64
-	uploadedLiveLen int
-	edgeCapBuf      *gpu.Buffer
-	edgeCapBufCap   int
-	handleCapBuf    *gpu.Buffer
-	handleCapBufCap int
-	whiteTexBG      *gpu.BindGroup
-	vecBuf          *gpu.Buffer
-	vecBufCap       int
+	gridPipe         *gpu.Pipeline
+	cardPipe         *gpu.Pipeline
+	vecPipe          *gpu.Pipeline
+	capsulePipe      *gpu.Pipeline
+	cardUniformBG    *gpu.BindGroup
+	vecUniformBG     *gpu.BindGroup
+	capsuleBG        *gpu.BindGroup
+	unitQuadVB       *gpu.Buffer
+	capsuleBuf       *gpu.Buffer
+	capsuleBufCap    int
+	uploadedCapsGen  uint64
+	uploadedCapsLen  int
+	liveCapBuf       *gpu.Buffer
+	liveCapBufCap    int
+	uploadedLiveGen  uint64
+	uploadedLiveLen  int
+	edgeCapBuf       *gpu.Buffer
+	edgeCapBufCap    int
+	uploadedEdgesGen uint64
+	edgeCapsCount    uint32
+	handleCapBuf        *gpu.Buffer
+	handleCapBufCap     int
+	whiteTexBG          *gpu.BindGroup
+	vecBuf              *gpu.Buffer
+	vecBufCap           int
+	edgeCapsScratch     []byte
+	handleCapsScratch   []byte
+	overlayVertsScratch []float32
+	vecRawScratch       []byte
 }
 
 func (b *pluginGPUBridge) initCanvas2DResources(dev *gpu.Device, ring *gpu.RingBuffer, uniformBGL, texBGL *gpu.BindGroupLayout, samp *gpu.Sampler) {
@@ -417,10 +432,234 @@ func (b *pluginGPUBridge) setLogicalSize(w, h float64) {
 	changed := b.logicalW != w || b.logicalH != h
 	b.logicalW = w
 	b.logicalH = h
+	var camX, camY, camZoom float64
+	if b.canvas2D != nil {
+		camX, camY, camZoom = b.canvas2D.CamX, b.canvas2D.CamY, b.canvas2D.CamZoom
+	}
 	if changed {
 		b.dirty = true
 	}
 	b.mu.Unlock()
+	if changed && b.uiHost != nil && camZoom > 0 {
+		b.uiHost.updateCamera(camX, camY, camZoom, w, h)
+	}
+}
+
+func (b *pluginGPUBridge) setCanvas2DScene(scene *pluginCanvas2DScene) {
+	if b == nil || scene == nil {
+		return
+	}
+	b.mu.Lock()
+	b.nextEdgesGen++
+	scene.EdgesGen = b.nextEdgesGen
+	b.camAnim.active = false
+	b.canvas2D = scene
+	b.stage = nil
+	b.commands = nil
+	b.dirty = true
+	logW, logH := b.logicalW, b.logicalH
+	b.mu.Unlock()
+	if b.uiHost != nil {
+		rects := make(map[string][4]float64, len(scene.Cards)+len(scene.Groups))
+		for _, c := range scene.Cards {
+			if c.ID != "" {
+				rects[c.ID] = [4]float64{c.X, c.Y, c.W, c.H}
+			}
+		}
+		for _, g := range scene.Groups {
+			if g.ID != "" {
+				rects[g.ID] = [4]float64{g.X, g.Y, g.W, g.H}
+			}
+		}
+		b.uiHost.replaceNodeRects(rects)
+		b.uiHost.updateCamera(scene.CamX, scene.CamY, scene.CamZoom, logW, logH)
+	}
+}
+
+func (b *pluginGPUBridge) setCameraFast(x, y, zoom float64) {
+	if b == nil {
+		return
+	}
+	zoom = clampZoom(zoom)
+	b.mu.Lock()
+	b.ensureDefaultCanvas2DLocked()
+	b.camAnim.active = false
+	b.canvas2D.CamX = x
+	b.canvas2D.CamY = y
+	b.canvas2D.CamZoom = zoom
+	b.dirty = true
+	logW, logH := b.logicalW, b.logicalH
+	b.mu.Unlock()
+	if b.uiHost != nil {
+		b.uiHost.updateCamera(x, y, zoom, logW, logH)
+	}
+}
+
+func (b *pluginGPUBridge) animateCameraFast(x, y, zoom, durationMs float64) {
+	if b == nil {
+		return
+	}
+	zoom = clampZoom(zoom)
+	reduced := b.reducedMotionFn != nil && b.reducedMotionFn()
+	if reduced || durationMs <= 0 {
+		b.setCameraFast(x, y, zoom)
+		return
+	}
+	b.mu.Lock()
+	b.ensureDefaultCanvas2DLocked()
+	b.camAnim = pluginCameraAnim{
+		active:     true,
+		startX:     b.canvas2D.CamX,
+		startY:     b.canvas2D.CamY,
+		startZoom:  clampZoom(b.canvas2D.CamZoom),
+		targetX:    x,
+		targetY:    y,
+		targetZoom: zoom,
+		startTime:  time.Now(),
+		duration:   time.Duration(durationMs * float64(time.Millisecond)),
+	}
+	b.dirty = true
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) setMarqueeFast(active bool, x0, y0, x1, y1 float32) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.ensureDefaultCanvas2DLocked()
+	b.canvas2D.Marquee = pluginCanvas2DMarquee{
+		Active:      active,
+		X0:          float64(x0),
+		Y0:          float64(y0),
+		X1:          float64(x1),
+		Y1:          float64(y1),
+		Fill:        [4]float32{0.98, 0.45, 0.09, 0.14},
+		BorderColor: [4]float32{0.98, 0.45, 0.09, 0.90},
+	}
+	b.dirty = true
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) setCardRectsFast(raw []byte) {
+	if b == nil || len(raw) < 20 {
+		return
+	}
+	b.mu.Lock()
+	scene := b.canvas2D
+	if scene == nil {
+		b.mu.Unlock()
+		return
+	}
+	cards := scene.Cards
+	count := len(raw) / 20
+	movedIdx := make(map[int]bool, count)
+	movedGroups := make(map[int]bool)
+	var movedRects map[string][4]float64
+	if b.uiHost != nil {
+		movedRects = make(map[string][4]float64, count+2)
+	}
+	for i := 0; i < count; i++ {
+		off := i * 20
+		idx := int(binary.LittleEndian.Uint32(raw[off:]))
+		if idx < 0 || idx >= len(cards) {
+			continue
+		}
+		cards[idx].X = float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[off+4:])))
+		cards[idx].Y = float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[off+8:])))
+		cards[idx].W = float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[off+12:])))
+		cards[idx].H = float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[off+16:])))
+		movedIdx[idx] = true
+		if cards[idx].GroupIndex >= 0 && cards[idx].GroupIndex < len(scene.Groups) {
+			movedGroups[cards[idx].GroupIndex] = true
+		}
+		if movedRects != nil && cards[idx].ID != "" {
+			movedRects[cards[idx].ID] = [4]float64{cards[idx].X, cards[idx].Y, cards[idx].W, cards[idx].H}
+		}
+	}
+	if len(movedIdx) > 0 {
+		edgesChanged := false
+		for i := range scene.Edges {
+			e := &scene.Edges[i]
+			if e.FromCard >= 0 && e.FromCard < len(cards) && movedIdx[e.FromCard] {
+				c := cards[e.FromCard]
+				e.X0 = c.X + c.W
+				e.Y0 = c.Y + c.H*0.5
+				edgesChanged = true
+			}
+			if e.ToCard >= 0 && e.ToCard < len(cards) && movedIdx[e.ToCard] {
+				c := cards[e.ToCard]
+				e.X1 = c.X
+				e.Y1 = c.Y + c.H*0.5
+				edgesChanged = true
+			}
+		}
+		if edgesChanged {
+			b.nextEdgesGen++
+			scene.EdgesGen = b.nextEdgesGen
+		}
+		for i := range scene.Handles {
+			h := &scene.Handles[i]
+			if h.CardIndex >= 0 && h.CardIndex < len(cards) && movedIdx[h.CardIndex] {
+				c := cards[h.CardIndex]
+				h.X = c.X + c.W*h.AnchorX
+				h.Y = c.Y + c.H*h.AnchorY
+			}
+		}
+		if len(movedGroups) > 0 {
+			const pad = 22.0
+			for gIdx := range movedGroups {
+				minX, minY := math.MaxFloat64, math.MaxFloat64
+				maxX, maxY := -math.MaxFloat64, -math.MaxFloat64
+				found := false
+				for _, c := range cards {
+					if c.GroupIndex == gIdx {
+						minX = math.Min(minX, c.X)
+						minY = math.Min(minY, c.Y)
+						maxX = math.Max(maxX, c.X+c.W)
+						maxY = math.Max(maxY, c.Y+c.H)
+						found = true
+					}
+				}
+				if found {
+					g := &scene.Groups[gIdx]
+					g.X = minX - pad
+					g.Y = minY - pad - 22
+					g.W = (maxX - minX) + pad*2
+					g.H = (maxY - minY) + pad*2 + 22
+					if movedRects != nil && g.ID != "" {
+						movedRects[g.ID] = [4]float64{g.X, g.Y, g.W, g.H}
+					}
+				}
+			}
+		}
+	}
+	b.dirty = true
+	b.mu.Unlock()
+	if b.uiHost != nil && len(movedRects) > 0 {
+		b.uiHost.updateNodeRects(movedRects)
+	}
+}
+
+func (b *pluginGPUBridge) snapshotCanvas2DLocked() *pluginCanvas2DScene {
+	src := b.canvas2D
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	if len(src.Groups) > 0 {
+		cp.Groups = append([]pluginCanvas2DCard(nil), src.Groups...)
+	}
+	if len(src.Cards) > 0 {
+		cp.Cards = append([]pluginCanvas2DCard(nil), src.Cards...)
+	}
+	if len(src.Edges) > 0 {
+		cp.Edges = append([]pluginCanvas2DEdge(nil), src.Edges...)
+	}
+	if len(src.Handles) > 0 {
+		cp.Handles = append([]pluginCanvas2DHandle(nil), src.Handles...)
+	}
+	return &cp
 }
 
 func (b *pluginGPUBridge) ensureDefaultCanvas2DLocked() {
@@ -645,37 +884,79 @@ func (b *pluginGPUBridge) renderCanvas2D(frame *gpu.Frame, dev *gpu.Device, ring
 
 	drawCardList(scene.Groups)
 
-	if len(scene.Edges) > 0 {
-		var edgeCaps []byte
-		for _, e := range scene.Edges {
-			x0, y0 := toPx(e.X0, e.Y0)
-			x1, y1 := toPx(e.X1, e.Y1)
-			r := float32(math.Max(1.0, e.Width*0.5*scale))
-			dx := float32(math.Max(48*zoom*scale, math.Abs(float64(x1-x0))*0.45))
-			c0x, c0y := x0+dx, y0
-			c1x, c1y := x1-dx, y1
-			rgba := packColorRGBA8f(e.Color[0], e.Color[1], e.Color[2], e.Color[3])
-			const steps = 28
-			var pts [steps + 1][2]float32
-			for i := 0; i <= steps; i++ {
-				t := float32(i) / float32(steps)
-				mt := 1 - t
-				pts[i][0] = mt*mt*mt*x0 + 3*mt*mt*t*c0x + 3*mt*t*t*c1x + t*t*t*x1
-				pts[i][1] = mt*mt*mt*y0 + 3*mt*mt*t*c0y + 3*mt*t*t*c1y + t*t*t*y1
+	if len(scene.Edges) > 0 && res.capsulePipe != nil && res.unitQuadVB != nil {
+		if res.uploadedEdgesGen != scene.EdgesGen || res.edgeCapBuf == nil {
+			edgeCaps := res.edgeCapsScratch[:0]
+			for _, e := range scene.Edges {
+				x0, y0 := float32(e.X0), float32(e.Y0)
+				x1, y1 := float32(e.X1), float32(e.Y1)
+				r := float32(math.Max(1.0, e.Width*0.5))
+				dx := float32(math.Max(48, math.Abs(float64(x1-x0))*0.45))
+				c0x, c0y := x0+dx, y0
+				c1x, c1y := x1-dx, y1
+				rgba := packColorRGBA8f(e.Color[0], e.Color[1], e.Color[2], e.Color[3])
+				const steps = 28
+				var pts [steps + 1][2]float32
+				for i := 0; i <= steps; i++ {
+					t := float32(i) / float32(steps)
+					mt := 1 - t
+					pts[i][0] = mt*mt*mt*x0 + 3*mt*mt*t*c0x + 3*mt*t*t*c1x + t*t*t*x1
+					pts[i][1] = mt*mt*mt*y0 + 3*mt*mt*t*c0y + 3*mt*t*t*c1y + t*t*t*y1
+				}
+				for i := 0; i < steps; i++ {
+					appendCapsuleInstance(&edgeCaps, pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1], r, r, rgba)
+				}
+				dotR := float32(math.Max(3.2, float64(r*2.2)))
+				appendCapsuleDisc(&edgeCaps, x0, y0, dotR, rgba)
+				appendCapsuleDisc(&edgeCaps, x1, y1, dotR, rgba)
 			}
-			for i := 0; i < steps; i++ {
-				appendCapsuleInstance(&edgeCaps, pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1], r, r, rgba)
+			res.edgeCapsScratch = edgeCaps
+			count := uint32(len(edgeCaps) / gpuCapsuleInstanceStride)
+			validBytes := int(count) * gpuCapsuleInstanceStride
+			if validBytes > 0 {
+				if res.edgeCapBuf == nil || res.edgeCapBufCap < validBytes {
+					newCap := max(validBytes, max(res.edgeCapBufCap*2, gpuCapsuleInstanceStride*256))
+					if nb, err := dev.CreateBuffer(b.cx, gpu.BufferDesc{
+						Label:    "plugin-canvas2d-edges",
+						Size:     uint64(newCap),
+						Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+						Retained: true,
+					}); err == nil {
+						res.edgeCapBuf = nb
+						res.edgeCapBufCap = newCap
+					}
+				}
+				if res.edgeCapBuf != nil {
+					dev.WriteBuffer(res.edgeCapBuf, 0, edgeCaps[:validBytes])
+					res.edgeCapsCount = count
+					res.uploadedEdgesGen = scene.EdgesGen
+				}
+			} else {
+				res.edgeCapsCount = 0
+				res.uploadedEdgesGen = scene.EdgesGen
 			}
-			dotR := float32(math.Max(3.0*scale, float64(r*2.2)))
-			appendCapsuleDisc(&edgeCaps, x0, y0, dotR, rgba)
-			appendCapsuleDisc(&edgeCaps, x1, y1, dotR, rgba)
 		}
-		drawScreenCapsules(edgeCaps, &res.edgeCapBuf, &res.edgeCapBufCap, "plugin-canvas2d-edges")
+		if res.edgeCapBuf != nil && res.edgeCapsCount > 0 {
+			zs := float32(zoom * scale)
+			rScale := float32(math.Max(0.75*scale, zoom*scale))
+			var capUniform [32]byte
+			putFloat32s(capUniform[:],
+				vw, vh, float32(-scene.CamX)*zs, float32(-scene.CamY)*zs,
+				zs, zs, rScale, 0,
+			)
+			if _, off, err := ring.Write(capUniform[:]); err == nil {
+				pass.SetPipeline(res.capsulePipe)
+				pass.SetBindGroup(0, res.capsuleBG, off)
+				pass.SetVertexBuffer(0, res.unitQuadVB, 0)
+				pass.SetVertexBuffer(1, res.edgeCapBuf, 0)
+				pass.DrawInstanced(6, res.edgeCapsCount, 0, 0)
+			}
+		}
 	}
 
 	drawCardList(scene.Cards)
 
-	var overlayVerts []float32
+	overlayVerts := res.overlayVertsScratch[:0]
 	for _, s := range scene.Strokes {
 		if len(s.Points) == 0 {
 			continue
@@ -730,6 +1011,7 @@ func (b *pluginGPUBridge) renderCanvas2D(frame *gpu.Frame, dev *gpu.Device, ring
 		appendThickSegment(&overlayVerts, x0, y1, x0, y0, bw*0.5, bw*0.5, scene.Marquee.BorderColor)
 	}
 
+	res.overlayVertsScratch = overlayVerts
 	b.drawCanvas2DVectors(dev, pass, ring, res, vw, vh, overlayVerts)
 	drawCapsuleStream := func(data []byte, gen uint64, buf **gpu.Buffer, bufCap *int, uploadedGen *uint64, uploadedLen *int, label string) {
 		if len(data) < gpuCapsuleInstanceStride || res.capsulePipe == nil || res.unitQuadVB == nil {
@@ -778,9 +1060,12 @@ func (b *pluginGPUBridge) renderCanvas2D(frame *gpu.Frame, dev *gpu.Device, ring
 	drawCapsuleStream(rawCapsules, rawCapsGen, &res.capsuleBuf, &res.capsuleBufCap, &res.uploadedCapsGen, &res.uploadedCapsLen, "plugin-canvas2d-capsules")
 	drawCapsuleStream(liveCapsules, liveCapsGen, &res.liveCapBuf, &res.liveCapBufCap, &res.uploadedLiveGen, &res.uploadedLiveLen, "plugin-canvas2d-live-capsules")
 	if len(scene.Handles) > 0 {
-		var hCaps []byte
+		hCaps := res.handleCapsScratch[:0]
 		for _, h := range scene.Handles {
 			hx, hy := toPx(h.X, h.Y)
+			if hx < -24 || hy < -24 || hx > vw+24 || hy > vh+24 {
+				continue
+			}
 			rad := float32(math.Max(3.0, h.Radius*scale))
 			if h.Fill[3] > 0.01 {
 				appendCapsuleDisc(&hCaps, hx, hy, rad, packColorRGBA8f(h.Fill[0], h.Fill[1], h.Fill[2], h.Fill[3]))
@@ -790,6 +1075,7 @@ func (b *pluginGPUBridge) renderCanvas2D(frame *gpu.Frame, dev *gpu.Device, ring
 				appendCapsuleRing(&hCaps, hx, hy, rad, thick, packColorRGBA8f(h.Border[0], h.Border[1], h.Border[2], h.Border[3]))
 			}
 		}
+		res.handleCapsScratch = hCaps
 		drawScreenCapsules(hCaps, &res.handleCapBuf, &res.handleCapBufCap, "plugin-canvas2d-handles")
 	}
 	pass.End()
@@ -817,7 +1103,10 @@ func (b *pluginGPUBridge) drawCanvas2DVectors(dev *gpu.Device, pass *gpu.RenderP
 		res.vecBuf = buf
 		res.vecBufCap = capBytes
 	}
-	raw := make([]byte, byteLen)
+	if cap(res.vecRawScratch) < byteLen {
+		res.vecRawScratch = make([]byte, byteLen)
+	}
+	raw := res.vecRawScratch[:byteLen]
 	for i, f := range verts {
 		binary.LittleEndian.PutUint32(raw[i*4:], math.Float32bits(f))
 	}
@@ -1004,7 +1293,14 @@ func parsePluginCanvas2DScene(raw any) *pluginCanvas2DScene {
 			if !ok {
 				continue
 			}
+			grpIdx := -1
+			if rawGrp, has := cm["groupIndex"]; has {
+				grpIdx = int(c2dInt(rawGrp))
+			}
+			cardID, _ := cm["id"].(string)
 			card := pluginCanvas2DCard{
+				ID:          cardID,
+				GroupIndex:  grpIdx,
 				X:           c2dFloat(cm["x"]),
 				Y:           c2dFloat(cm["y"]),
 				W:           c2dFloat(cm["w"]),
@@ -1040,7 +1336,14 @@ func parsePluginCanvas2DScene(raw any) *pluginCanvas2DScene {
 			if thick <= 0 {
 				thick = 1.8
 			}
+			cardIdx := -1
+			if rawCI, has := hm["cardIndex"]; has {
+				cardIdx = int(c2dInt(rawCI))
+			}
 			scene.Handles = append(scene.Handles, pluginCanvas2DHandle{
+				CardIndex: cardIdx,
+				AnchorX:   c2dFloat(hm["anchorX"]),
+				AnchorY:   c2dFloat(hm["anchorY"]),
 				X:         c2dFloat(hm["x"]),
 				Y:         c2dFloat(hm["y"]),
 				Radius:    rad,
@@ -1056,13 +1359,22 @@ func parsePluginCanvas2DScene(raw any) *pluginCanvas2DScene {
 			if !ok {
 				continue
 			}
+			fromCard, toCard := -1, -1
+			if rawFC, has := em["fromCard"]; has {
+				fromCard = int(c2dInt(rawFC))
+			}
+			if rawTC, has := em["toCard"]; has {
+				toCard = int(c2dInt(rawTC))
+			}
 			edge := pluginCanvas2DEdge{
-				X0:    c2dFloat(em["x0"]),
-				Y0:    c2dFloat(em["y0"]),
-				X1:    c2dFloat(em["x1"]),
-				Y1:    c2dFloat(em["y1"]),
-				Color: parseCanvas2DColor(em["color"], [4]float32{0.45, 0.65, 1, 0.85}),
-				Width: c2dFloat(em["width"]),
+				FromCard: fromCard,
+				ToCard:   toCard,
+				X0:       c2dFloat(em["x0"]),
+				Y0:       c2dFloat(em["y0"]),
+				X1:       c2dFloat(em["x1"]),
+				Y1:       c2dFloat(em["y1"]),
+				Color:    parseCanvas2DColor(em["color"], [4]float32{0.45, 0.65, 1, 0.85}),
+				Width:    c2dFloat(em["width"]),
 			}
 			if edge.Width <= 0 {
 				edge.Width = 2.5

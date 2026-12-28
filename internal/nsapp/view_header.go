@@ -86,6 +86,7 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 			}),
 		},
 		Actions: []nsgocore.Node{
+			renderResourcePickerTrigger(cx, host, ws),
 			renderMCPActivityIndicator(cx, host, ws),
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				if ws.previewOpen != nil && ws.previewOpen.Get() {

@@ -31,6 +31,13 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 		p := ws.prefs.Get()
 		return appui.ResolveShellLayout(appui.ShellLayout(p.ShellLayout), p.ExperimentalInsetUI)
 	})
+	pluginPageNavMemo := nsgocore.NewMemo(cx, func() string {
+		nav := ws.nav.Get()
+		if isPluginPageNav(nav) {
+			return nav
+		}
+		return ""
+	})
 
 	return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 		var historyBack appui.PredictiveBack
@@ -90,11 +97,15 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 									},
 									Else: func(cx *nsgocore.Scope) nsgocore.Node {
 										return nsgocore.Show{
-											When: func() bool { return isPluginPageNav(ws.nav.Get()) },
+											When: func() bool { return pluginPageNavMemo.Get() != "" },
 											Then: func(cx *nsgocore.Scope) nsgocore.Node {
 												return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-													_ = ws.nav.Get()
-													return renderPluginWorkspacePage(cx, host, ws)
+													nav := pluginPageNavMemo.Get()
+													var node nsgocore.Node
+													cx.Untrack(func() {
+														node = renderPluginWorkspacePage(cx, host, ws, nav)
+													})
+													return node
 												})
 											},
 											Else: func(cx *nsgocore.Scope) nsgocore.Node {
