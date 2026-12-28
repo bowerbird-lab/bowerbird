@@ -2620,3 +2620,56 @@ func TestInspectorHeaderHiddenWhenNoSelection(t *testing.T) {
 	app.Find("id:inspector-tab-details")
 	app.Find("id:inspector-more-btn")
 }
+
+func TestSelectedTotalSizeAndInspectorMultiGating(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "MultiInspectorLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	ws.items.Set([]core.Item{
+		{ID: "i1", Name: "one", Size: 1024},
+		{ID: "i2", Name: "two", Size: 2048},
+		{ID: "i3", Name: "three", Size: 4096},
+	})
+	if got := ws.SelectedTotalSize([]string{"i1", "i3", "missing"}); got != 5120 {
+		t.Fatalf("SelectedTotalSize = %d, want 5120", got)
+	}
+
+	ws.items.Set([]core.Item{
+		{ID: "i3", Name: "three", Size: 500},
+		{ID: "i2", Name: "two", Size: 200},
+		{ID: "i1", Name: "one", Size: 100},
+	})
+	if got := ws.SelectedTotalSize([]string{"i1", "i3"}); got != 600 {
+		t.Fatalf("SelectedTotalSize after reorder = %d, want 600", got)
+	}
+
+	ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = false })
+	ws.SetSelection([]string{"i1", "i2"})
+	app.Settle()
+	if app.Exists("id:inspector-multi") {
+		t.Fatal("expected inspector-multi not to mount while inspector is closed")
+	}
+
+	ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = true })
+	app.Settle()
+	app.Find("id:inspector-multi")
+	ws.SetSelection([]string{"i1", "i2", "i3"})
+	app.Settle()
+	app.Find("id:inspector-multi")
+	if texts := strings.Join(app.Texts(), "\n"); !strings.Contains(texts, "800") {
+		t.Fatalf("expected updated total size in inspector-multi, got %q", texts)
+	}
+}

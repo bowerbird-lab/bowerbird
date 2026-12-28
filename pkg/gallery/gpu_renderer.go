@@ -545,6 +545,8 @@ type gpuCanvasState struct {
 	hudLastFlingSync time.Time
 
 	marquee           marqueeOverlayState
+	hasLocalSel       bool
+	lastLocalSel      []string
 	hudCam            *nsgocore.Signal[canvasHUDCamera]
 	hudItems          *nsgocore.Signal[[]hudOverlayItem]
 	lastHUDCam        canvasHUDCamera
@@ -573,6 +575,8 @@ type gpuCanvasState struct {
 	decodeAllowGen      uint32
 	packScratch         []byte
 	hudScratch          []hudOverlayItem
+	marqueeHitsScratch  []int
+	marqueeNextScratch  []string
 }
 
 func newGPUCanvasState(cx *nsgocore.Scope) *gpuCanvasState {
@@ -709,14 +713,19 @@ func roundHUDAlpha(v float64) float32 {
 }
 
 func equalHUDCamera(a, b canvasHUDCamera) bool {
-	return a.mode == b.mode &&
-		math.Abs(a.camX-b.camX) <= 0.25 &&
-		math.Abs(a.camY-b.camY) <= 0.25 &&
-		math.Abs(a.maxScroll-b.maxScroll) <= 0.25 &&
-		math.Abs(a.vpW-b.vpW) <= 0.25 &&
-		math.Abs(a.vpH-b.vpH) <= 0.25 &&
-		math.Abs(a.zoom-b.zoom) <= 0.001 &&
-		a.selectedCount == b.selectedCount
+	if a.mode != b.mode ||
+		math.Abs(a.camX-b.camX) > 0.25 ||
+		math.Abs(a.camY-b.camY) > 0.25 ||
+		math.Abs(a.maxScroll-b.maxScroll) > 0.25 ||
+		math.Abs(a.vpW-b.vpW) > 0.25 ||
+		math.Abs(a.vpH-b.vpH) > 0.25 ||
+		math.Abs(a.zoom-b.zoom) > 0.001 {
+		return false
+	}
+	if a.mode == ModeFreeform || b.mode == ModeFreeform {
+		return a.selectedCount == b.selectedCount
+	}
+	return true
 }
 
 func needsFileIconPlaceholder(imgPath, mediaKind string, hasThumb bool) bool {
@@ -755,7 +764,7 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 		s.hudBandShowNames != showNames ||
 		s.hudBandEpoch != s.scene.layoutEpoch ||
 		s.hudBandDataRev != s.dataRev ||
-		s.hudBandSelRev != s.scene.selectionRev ||
+		(showNames && s.hudBandSelRev != s.scene.selectionRev) ||
 		math.Abs(s.hudBandZoom-z) > 0.001
 
 	marginW := hudHysteresisMargin / z

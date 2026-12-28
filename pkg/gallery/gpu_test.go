@@ -1405,3 +1405,101 @@ func TestGPUCanvasPrefetchTailRetriggersWhenCountGrows(t *testing.T) {
 		}
 	})
 }
+
+func TestGPUMarqueeAvoidsRedundantClearAndDedupesAdditive(t *testing.T) {
+	items := []Item{
+		{ID: "m-1", Name: "One", Width: 160, Height: 160},
+		{ID: "m-2", Name: "Two", Width: 160, Height: 160},
+	}
+	var selected []string
+	var clearCalls int
+	var setCalls int
+	spec := Spec{
+		LayoutMode:  func() string { return ModeJustified },
+		Count:       func() int { return len(items) },
+		IDAt:        func(i int) string { return items[i].ID },
+		DimsAt:      func(i int) (int, int) { return items[i].Width, items[i].Height },
+		ItemAt:      func(i int, _ string) Item { return items[i] },
+		SelectedIDs: func() []string { return selected },
+		SetSelection: func(ids []string) {
+			setCalls++
+			selected = slices.Clone(ids)
+		},
+		ClearSelect: func() {
+			clearCalls++
+			selected = nil
+		},
+	}
+
+	var st *gpuCanvasState
+	var inputNode nsgocore.View
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		st.cam.setViewport(800, 600)
+		st.cam.setMode(cameraModeVertical)
+		st.cam.setContentHeight(2000)
+		plan := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160}, []float32{1, 1}, 800, 2, items[0].ID)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeJustified,
+			plan:      plan,
+			itemCount: 2,
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+		modeMemo := nsgocore.NewMemo(cx, func() string { return ModeJustified })
+		activePagesID := nsgocore.NewSignal(cx, "")
+		inputNode = renderGestureLayer(cx, &spec, st, activePagesID, func() {}, func() {}, modeMemo).(nsgocore.View)
+		return inputNode
+	})
+	defer st.atlas.Close()
+	app.Settle()
+
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 500, Y: 400}})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 10, Y: 10}})
+	if clearCalls != 0 || setCalls != 1 || !slices.Equal(selected, []string{"m-1", "m-2"}) {
+		t.Fatalf("after drag onto items: clear=%d set=%d selected=%v", clearCalls, setCalls, selected)
+	}
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 10, Y: 10}})
+
+	clearCalls = 0
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 600, Y: 500}})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 650, Y: 550}})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 700, Y: 560}})
+	if clearCalls != 1 || len(selected) != 0 {
+		t.Fatalf("after empty-space drag: clear=%d selected=%v, want clear=1 selected=[]", clearCalls, selected)
+	}
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 700, Y: 560}})
+
+	selected = []string{"m-1", "m-1"}
+	st.scene.SyncSelection([]string{"m-1"})
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{
+		Button:    nsgocore.MouseButtonLeft,
+		Position:  nsgocore.Point{X: 500, Y: 400},
+		Modifiers: nsgocore.Modifiers{Shift: true},
+	})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 10, Y: 10}})
+	if !slices.Equal(selected, []string{"m-1", "m-2"}) {
+		t.Fatalf("after additive drag: selected=%v, want [m-1 m-2]", selected)
+	}
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 10, Y: 10}})
+
+	camA := canvasHUDCamera{mode: ModeJustified, zoom: 1, selectedCount: 1}
+	camB := canvasHUDCamera{mode: ModeJustified, zoom: 1, selectedCount: 99}
+	if !equalHUDCamera(camA, camB) {
+		t.Fatal("expected equalHUDCamera to ignore selectedCount in vertical mode")
+	}
+	camA.mode, camB.mode = ModeFreeform, ModeFreeform
+	if equalHUDCamera(camA, camB) {
+		t.Fatal("expected equalHUDCamera to compare selectedCount in freeform mode")
+	}
+
+	st.scene.SyncSelection([]string{"m-1"})
+	st.syncHUD(&spec)
+	prevRev := st.hudBandSelRev
+	st.scene.SyncSelection([]string{"m-1", "m-2"})
+	st.syncHUD(&spec)
+	if st.hudBandSelRev != prevRev {
+		t.Fatalf("expected syncHUD to skip selection-only rebuild when ShowNames is false (prev=%d got=%d)", prevRev, st.hudBandSelRev)
+	}
+}

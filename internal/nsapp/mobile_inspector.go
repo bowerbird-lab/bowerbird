@@ -203,7 +203,8 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 					return renderInspectorEmpty(cx, host, ws, tr)
 				}
 				if len(sel) > 1 {
-					return renderInspectorMulti(cx, host, ws, tr, sel)
+					selCountMemo := nsgocore.NewMemo(cx, func() int { return len(ws.selectedIDs.Get()) })
+					return renderInspectorMulti(cx, host, ws, tr, selCountMemo)
 				}
 				item := ws.activeItem.Get()
 				if item == nil {

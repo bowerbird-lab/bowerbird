@@ -736,6 +736,14 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		}
 		ids := spec.SelectedIDs()
 		cx.Untrack(func() {
+			if gpuState.hasLocalSel {
+				local := gpuState.lastLocalSel
+				gpuState.hasLocalSel = false
+				gpuState.lastLocalSel = nil
+				if len(local) == len(ids) && (len(local) == 0 || &local[0] == &ids[0]) {
+					return
+				}
+			}
 			if gpuState.scene.SyncSelection(ids) {
 				gpuState.visibleScratch = gpuState.scene.QueryVisibleSorted(gpuState.cam, 120, gpuState.visibleScratch)
 				gpuState.syncHUD(&spec)

@@ -415,7 +415,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	}
 	w.historyVer = nsgocore.NewSignal(cx, 0)
 
-	w.selectedIDs = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
+	w.selectedIDs = nsgocore.NewSignalFunc[[]string](cx, nil, slices.Equal[[]string])
 	w.selectedFolderID = nsgocore.NewSignal(cx, "")
 	w.selectedAnchor = nsgocore.NewSignal(cx, -1)
 	w.activeItem = nsgocore.NewSignal[*core.Item](cx, nil)
@@ -2084,6 +2084,65 @@ func fetchFolderPreviews(svc *core.Service, idx *applogic.FolderIndex, nav, fold
 	return out
 }
 
+func (w *Workspace) clearVariantState() {
+	if w.variantPrimary != nil && w.variantPrimary.GetUntracked() != nil {
+		w.variantPrimary.Set(nil)
+	}
+	if w.variantItems != nil && len(w.variantItems.GetUntracked()) > 0 {
+		w.variantItems.Set(nil)
+	}
+	w.variantGroupID = ""
+}
+
+func (w *Workspace) ensureItemIndex(items []core.Item) map[string]int {
+	w.itemIndexMu.RLock()
+	idxMap := w.itemIndexByID
+	w.itemIndexMu.RUnlock()
+	if idxMap != nil && len(idxMap) == len(items) {
+		return idxMap
+	}
+	return w.rebuildItemIndex(items)
+}
+
+func (w *Workspace) rebuildItemIndex(items []core.Item) map[string]int {
+	idxMap := make(map[string]int, len(items))
+	for i := range items {
+		idxMap[items[i].ID] = i
+	}
+	w.itemIndexMu.Lock()
+	w.itemIndexByID = idxMap
+	w.itemIndexMu.Unlock()
+	return idxMap
+}
+
+func (w *Workspace) SelectedTotalSize(ids []string) int64 {
+	if len(ids) == 0 {
+		return 0
+	}
+	items := w.items.Get()
+	if len(items) == 0 {
+		return 0
+	}
+	idxMap := w.ensureItemIndex(items)
+	rebuilt := false
+	var total int64
+	for _, id := range ids {
+		idx, ok := idxMap[id]
+		if ok && (idx < 0 || idx >= len(items) || items[idx].ID != id) {
+			if !rebuilt {
+				idxMap = w.rebuildItemIndex(items)
+				rebuilt = true
+				idx, ok = idxMap[id]
+			}
+		}
+		if !ok || idx < 0 || idx >= len(items) || items[idx].ID != id {
+			continue
+		}
+		total += items[idx].Size
+	}
+	return total
+}
+
 func (w *Workspace) setSelectedIDs(ids []string) {
 	if len(ids) == 0 {
 		w.selectedLookup = nil
@@ -2092,8 +2151,11 @@ func (w *Workspace) setSelectedIDs(ids []string) {
 		}
 		return
 	}
-	if w.selectedFolderID != nil {
+	if w.selectedFolderID != nil && w.selectedFolderID.GetUntracked() != "" {
 		w.selectedFolderID.Set("")
+	}
+	if w.selectedIDs != nil && slices.Equal(w.selectedIDs.GetUntracked(), ids) && len(w.selectedLookup) == len(ids) {
+		return
 	}
 	lookup := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -2184,9 +2246,7 @@ func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 		}
 	} else {
 		w.activeItem.Set(nil)
-		w.variantPrimary.Set(nil)
-		w.variantItems.Set(nil)
-		w.variantGroupID = ""
+		w.clearVariantState()
 	}
 }
 
@@ -2223,9 +2283,7 @@ func (w *Workspace) ClearSelection() {
 	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
 	w.activeItem.Set(nil)
-	w.variantPrimary.Set(nil)
-	w.variantItems.Set(nil)
-	w.variantGroupID = ""
+	w.clearVariantState()
 }
 
 func (w *Workspace) IsSelected(id string) bool {
@@ -2259,9 +2317,7 @@ func (w *Workspace) SetSelection(ids []string) {
 		}
 	} else {
 		w.activeItem.Set(nil)
-		w.variantPrimary.Set(nil)
-		w.variantItems.Set(nil)
-		w.variantGroupID = ""
+		w.clearVariantState()
 	}
 }
 

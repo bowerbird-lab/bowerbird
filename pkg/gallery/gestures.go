@@ -143,14 +143,16 @@ func renderGestureLayer(
 		lastPanTY       float64
 		lastMouseX      float64
 		lastMouseY      float64
-		marqueeActive   bool
-		marqueePending  bool
-		marqueeStartWX  float64
-		marqueeStartWY  float64
-		marqueeStartSX  float64
-		marqueeStartSY  float64
-		marqueeAdditive bool
-		marqueeBase     []string
+		marqueeActive       bool
+		marqueePending      bool
+		marqueeClearedEmpty bool
+		marqueeStartWX      float64
+		marqueeStartWY      float64
+		marqueeStartSX      float64
+		marqueeStartSY      float64
+		marqueeAdditive     bool
+		marqueeBase         []string
+		marqueeBaseSet      map[string]bool
 		freeformDrag    bool
 		dragStartWX     float64
 		dragStartWY     float64
@@ -217,14 +219,17 @@ func renderGestureLayer(
 		by := math.Min(sy0, curSY)
 		bw := math.Abs(curSX - sx0)
 		bh := math.Abs(curSY - sy0)
-		st.marquee = marqueeOverlayState{
+		nextMarquee := marqueeOverlayState{
 			active: true,
 			x:      bx,
 			y:      by,
 			w:      bw,
 			h:      bh,
 		}
-		st.markDirty()
+		if st.marquee != nextMarquee {
+			st.marquee = nextMarquee
+			st.markDirty()
+		}
 
 		if spec.SetSelection == nil {
 			return
@@ -234,29 +239,51 @@ func renderGestureLayer(
 		minWY := float32(math.Min(marqueeStartWY, curWY))
 		maxWX := float32(math.Max(marqueeStartWX, curWX))
 		maxWY := float32(math.Max(marqueeStartWY, curWY))
-		hits := st.scene.QueryWorldRect(minWX, minWY, maxWX, maxWY, nil)
-		next := make([]string, 0, len(marqueeBase)+len(hits))
-		seen := make(map[string]bool, len(marqueeBase)+len(hits))
+		hits := st.scene.QueryWorldRect(minWX, minWY, maxWX, maxWY, st.marqueeHitsScratch[:0])
+		st.marqueeHitsScratch = hits
+		next := st.marqueeNextScratch[:0]
 		if marqueeAdditive {
-			for _, id := range marqueeBase {
-				if id != "" && !seen[id] {
-					seen[id] = true
-					next = append(next, id)
+			next = append(next, marqueeBase...)
+			for _, idx := range hits {
+				if idx >= 0 && idx < len(st.scene.nodes) {
+					id := st.scene.nodes[idx].id
+					if id != "" && !marqueeBaseSet[id] {
+						next = append(next, id)
+					}
+				}
+			}
+		} else {
+			for _, idx := range hits {
+				if idx >= 0 && idx < len(st.scene.nodes) {
+					id := st.scene.nodes[idx].id
+					if id != "" {
+						next = append(next, id)
+					}
 				}
 			}
 		}
-		for _, idx := range hits {
-			if idx >= 0 && idx < len(st.scene.nodes) {
-				id := st.scene.nodes[idx].id
-				if id != "" && !seen[id] {
-					seen[id] = true
-					next = append(next, id)
-				}
+		st.marqueeNextScratch = next
+		changed := st.scene.SyncSelection(next)
+		if len(next) == 0 && !marqueeAdditive && spec.ClearSelect != nil {
+			if changed || !marqueeClearedEmpty {
+				marqueeClearedEmpty = true
+				spec.ClearSelect()
 			}
+			return
 		}
-		if st.scene.SyncSelection(next) {
-			spec.SetSelection(next)
+		if !changed {
+			return
 		}
+		marqueeClearedEmpty = false
+		pushed := slices.Clone(next)
+		if len(pushed) > 0 {
+			st.hasLocalSel = true
+			st.lastLocalSel = pushed
+		} else {
+			st.hasLocalSel = false
+			st.lastLocalSel = nil
+		}
+		spec.SetSelection(pushed)
 	}
 
 	canDropTarget := func(targetID string, draggedIDs []string) bool {
@@ -559,10 +586,14 @@ func renderGestureLayer(
 			lastMouseX, lastMouseY = px, py
 			st.lastMouseX, st.lastMouseY = px, py
 			marqueePending = false
+			marqueeClearedEmpty = false
 			if marqueeActive {
 				marqueeActive = false
 				st.marquee.active = false
 				marqueeBase = nil
+				marqueeBaseSet = nil
+				st.hasLocalSel = false
+				st.lastLocalSel = nil
 			}
 			if ev.Button == nsgocore.MouseButtonMiddle && modeMemo.Get() == ModeFreeform {
 				if focusGallery != nil {
@@ -594,14 +625,24 @@ func renderGestureLayer(
 			}
 			marqueePending = true
 			marqueeActive = false
+			marqueeClearedEmpty = false
 			marqueeStartSX, marqueeStartSY = px, py
 			marqueeStartWX, marqueeStartWY = st.cam.ScreenToWorld(px, py)
 			additive := ev.Modifiers.Platform || ev.Modifiers.Control || ev.Modifiers.Shift
 			marqueeAdditive = additive
 			if additive && spec.SelectedIDs != nil {
-				marqueeBase = slices.Clone(spec.SelectedIDs())
+				rawBase := spec.SelectedIDs()
+				marqueeBaseSet = make(map[string]bool, len(rawBase))
+				marqueeBase = make([]string, 0, len(rawBase))
+				for _, id := range rawBase {
+					if id != "" && !marqueeBaseSet[id] {
+						marqueeBaseSet[id] = true
+						marqueeBase = append(marqueeBase, id)
+					}
+				}
 			} else {
 				marqueeBase = nil
+				marqueeBaseSet = nil
 			}
 		},
 		OnMouseMove: func(ev nsgocore.MouseEvent) {
@@ -612,10 +653,14 @@ func renderGestureLayer(
 			st.lastMouseX, st.lastMouseY = px, py
 			if st.scrollbarDragging {
 				marqueePending = false
+				marqueeClearedEmpty = false
 				if marqueeActive {
 					marqueeActive = false
 					st.marquee.active = false
 					marqueeBase = nil
+					marqueeBaseSet = nil
+					st.hasLocalSel = false
+					st.lastLocalSel = nil
 					suppressNextPress = true
 					st.markDirty()
 				}
@@ -639,10 +684,6 @@ func renderGestureLayer(
 					if !marqueeAdditive {
 						if closePagesOverlay != nil {
 							closePagesOverlay()
-						}
-						if spec.ClearSelect != nil {
-							spec.ClearSelect()
-							st.scene.SyncSelection(nil)
 						}
 					}
 					updateMarqueeSelection(px, py)
@@ -673,11 +714,15 @@ func renderGestureLayer(
 				return
 			}
 			marqueePending = false
+			marqueeClearedEmpty = false
 			if marqueeActive {
 				marqueeActive = false
 				pendingMouseClick = false
 				st.marquee.active = false
 				marqueeBase = nil
+				marqueeBaseSet = nil
+				st.hasLocalSel = false
+				st.lastLocalSel = nil
 				suppressNextPress = true
 				st.markDirty()
 				return

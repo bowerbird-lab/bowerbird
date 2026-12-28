@@ -37,11 +37,37 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 	}
 	colors := ui.ColorsOf(cx)
 	moreOpen := nsgocore.NewSignal(cx, false)
+	selCountMemo := nsgocore.NewMemo(cx, func() int {
+		if !ws.IsInspectorOpen() {
+			return -1
+		}
+		return len(ws.selectedIDs.Get())
+	})
+	selKindMemo := nsgocore.NewMemo(cx, func() int {
+		n := selCountMemo.Get()
+		if n < 0 {
+			return -1
+		}
+		if n == 0 {
+			return 0
+		}
+		if n == 1 {
+			return 1
+		}
+		return 2
+	})
 
 	headerRow := langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-		sel := ws.selectedIDs.Get()
-		item := ws.activeItem.Get()
-		single := len(sel) == 1 && item != nil
+		kind := selKindMemo.Get()
+		if kind <= 0 {
+			return nil
+		}
+		var item *core.Item
+		single := false
+		if kind == 1 {
+			item = ws.activeItem.Get()
+			single = item != nil
+		}
 
 		var left nsgocore.Node
 		var right nsgocore.Node
@@ -206,8 +232,15 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 				},
 				Children: moreItems,
 			}
-		} else if len(sel) > 1 {
-			left = ui.Text(tr.Tf("inspector.selectedCount", map[string]any{"count": len(sel)}), 13, ui.Semibold, colors.Text)
+		} else if kind == 2 {
+			left = nsgocore.Text{
+				ContentFunc: func() string {
+					return tr.Tf("inspector.selectedCount", map[string]any{"count": selCountMemo.Get()})
+				},
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold},
+				StyleFunc: ui.Colored(colors.Text),
+			}
 		} else {
 			return nil
 		}
@@ -248,8 +281,11 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 			ContentStyle: nsgocore.Style{Padding: nsgocore.All(12), Gap: 12},
 			Children: []nsgocore.Node{
 				langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-					sel := ws.selectedIDs.Get()
-					if len(sel) == 0 {
+					kind := selKindMemo.Get()
+					if kind < 0 {
+						return nil
+					}
+					if kind == 0 {
 						if fid := ws.selectedFolderID.Get(); fid != "" {
 							_ = ws.folders.Get()
 							if folder, ok := ws.FolderIndex().ByID[fid]; ok {
@@ -258,8 +294,8 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 						}
 						return renderInspectorEmpty(cx, host, ws, tr)
 					}
-					if len(sel) > 1 {
-						return renderInspectorMulti(cx, host, ws, tr, sel)
+					if kind == 2 {
+						return renderInspectorMulti(cx, host, ws, tr, selCountMemo)
 					}
 					item := ws.activeItem.Get()
 					if item == nil {
@@ -1026,26 +1062,10 @@ func saveLibraryIconFromPath(ws *Workspace, tr *i18n.Bundle, path string) {
 	}()
 }
 
-func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, sel []string) nsgocore.Node {
+func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, selCountMemo *nsgocore.Memo[int]) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	folderPopOpen := nsgocore.NewSignal(cx, false)
 	batchTagDraft := nsgocore.NewSignal(cx, "")
-
-	var totalBytes int64
-	byID := make(map[string]core.Item)
-	for _, it := range ws.items.Get() {
-		byID[it.ID] = it
-	}
-	for _, id := range sel {
-		if it, ok := byID[id]; ok {
-			totalBytes += it.Size
-		}
-	}
-
-	countTitle := tr.Tf("multiInspector.selectedCount_other", map[string]any{"count": len(sel)})
-	if len(sel) == 1 {
-		countTitle = tr.Tf("multiInspector.selectedCount_one", map[string]any{"count": 1})
-	}
 
 	opts := ws.FolderIndex().Options
 	pickerOpts := make([]appui.FolderPickerOption, 0, len(opts))
@@ -1054,8 +1074,27 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 	}
 
 	children := []nsgocore.Node{
-		ui.Text(countTitle, 15, ui.Semibold, colors.Text),
-		ui.Text(fmt.Sprintf("%s: %s", tr.T("multiInspector.totalSize"), appui.FormatBytes(totalBytes)), 12, ui.Regular, colors.Muted),
+		nsgocore.Text{
+			ContentFunc: func() string {
+				n := max(selCountMemo.Get(), 0)
+				if n == 1 {
+					return tr.Tf("multiInspector.selectedCount_one", map[string]any{"count": 1})
+				}
+				return tr.Tf("multiInspector.selectedCount_other", map[string]any{"count": n})
+			},
+			MaxLines:  1,
+			Style:     nsgocore.Style{FontSize: 15, FontWeight: ui.Semibold},
+			StyleFunc: ui.Colored(colors.Text),
+		},
+		nsgocore.Text{
+			ContentFunc: func() string {
+				totalBytes := ws.SelectedTotalSize(ws.selectedIDs.Get())
+				return fmt.Sprintf("%s: %s", tr.T("multiInspector.totalSize"), appui.FormatBytes(totalBytes))
+			},
+			MaxLines:  1,
+			Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Regular},
+			StyleFunc: ui.Colored(colors.Muted),
+		},
 	}
 
 	if picker := folderPickerPopover(cx, host, ws, appui.FolderPickerSpec{
@@ -1065,7 +1104,7 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 		Open:          folderPopOpen,
 		Options:       pickerOpts,
 		OnSelect: func(folderID string) {
-			for _, id := range sel {
+			for _, id := range ws.selectedIDs.GetUntracked() {
 				_ = ws.svc.AddItemToFolder(id, folderID)
 			}
 			ws.RefreshAll()
@@ -1084,7 +1123,7 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			if trimmed == "" {
 				return
 			}
-			for _, id := range sel {
+			for _, id := range ws.selectedIDs.GetUntracked() {
 				_ = ws.svc.AddTagToItem(id, trimmed)
 			}
 			batchTagDraft.Set("")
@@ -1092,16 +1131,17 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 		},
 	}))
 
-	children = append(children,
-		appui.FullWidthButton(ui.ButtonOutline, "inspector-multi-copy-ids", tr.Tf("contextMenu.copyIds", map[string]any{"count": len(sel)}), icons.Copy, func() {
-			ws.CopyItemIDs(sel, tr)
-		}),
-	)
+	children = append(children, nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+		n := max(selCountMemo.Get(), 0)
+		return appui.FullWidthButton(ui.ButtonOutline, "inspector-multi-copy-ids", tr.Tf("contextMenu.copyIds", map[string]any{"count": n}), icons.Copy, func() {
+			ws.CopyItemIDs(ws.selectedIDs.GetUntracked(), tr)
+		})
+	}))
 
 	if ws.nav.Get() == NavTrash {
 		children = append(children,
 			appui.FullWidthButton(ui.ButtonSecondary, "inspector-batch-restore", tr.T("multiInspector.restore"), nil, func() {
-				_ = ws.svc.BatchRestoreFromTrash(sel)
+				_ = ws.svc.BatchRestoreFromTrash(ws.selectedIDs.GetUntracked())
 				ws.ClearSelection()
 				ws.RefreshAll()
 			}),
@@ -1110,7 +1150,7 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			}),
 		)
 	} else {
-		if len(sel) >= 2 && ws.nav.Get() != NavCanvases {
+		if ws.nav.Get() != NavCanvases {
 			collageBtn := func(testID, label, layout string) nsgocore.Node {
 				return nsgocore.View{
 					TestID: testID,
@@ -1163,7 +1203,9 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 		}
 		children = append(children,
 			appui.FullWidthButton(ui.ButtonOutline, "inspector-group-variants", tr.T("variants.groupSelected"), icons.Layers, func() {
-				ws.GroupSelectedAsVariants(sel[0])
+				if sel := ws.selectedIDs.GetUntracked(); len(sel) > 0 {
+					ws.GroupSelectedAsVariants(sel[0])
+				}
 			}),
 			appui.FullWidthButton(ui.ButtonDanger, "inspector-batch-trash", tr.T("multiInspector.moveToTrash"), icons.Trash, func() {
 				ws.RequestDeleteSelected()
