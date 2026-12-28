@@ -201,7 +201,7 @@ func (h *Host) Scan() {
 		if hasInstalledIndex {
 			if enabled, ok := installedEnabled[id]; ok {
 				p.Enabled = enabled
-			} else if !p.Manifest.Builtin {
+			} else if !p.Manifest.Builtin && !h.isLocalDirPluginLocked(p) {
 				p.Enabled = false
 			}
 		}
@@ -210,6 +210,18 @@ func (h *Host) Scan() {
 	}
 	h.rebuildURLIndexLocked()
 	h.saveIndexLocked()
+}
+
+func (h *Host) isLocalDirPluginLocked(p *Plugin) bool {
+	if p == nil || strings.TrimSpace(p.Dir) == "" {
+		return false
+	}
+	for _, root := range h.localDirs {
+		if strings.TrimSpace(root) != "" && isPathWithinRoot(p.Dir, root) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Host) SyncEnabledStates(states map[string]bool) {
@@ -221,7 +233,7 @@ func (h *Host) SyncEnabledStates(states map[string]bool) {
 	for id, p := range h.plugins {
 		if enabled, ok := states[id]; ok {
 			p.Enabled = enabled
-		} else if !p.Manifest.Builtin {
+		} else if !p.Manifest.Builtin && !h.isLocalDirPluginLocked(p) {
 			p.Enabled = false
 		}
 	}

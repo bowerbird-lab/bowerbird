@@ -23,11 +23,14 @@ import (
 type wasmStateKey struct{}
 
 type wasmHostCallState struct {
-	host       *Host
-	plugin     *Plugin
-	hook       string
-	extraCall  func(method string, args map[string]any) (any, error)
-	onCapsules func(raw []byte) error
+	host            *Host
+	plugin          *Plugin
+	hook            string
+	extraCall       func(method string, args map[string]any) (any, error)
+	onCapsules      func(raw []byte) error
+	onAppendBaked   func(raw []byte) error
+	onLiveReset     func() error
+	onLiveAppend    func(raw []byte) error
 }
 
 type cachedWasmModule struct {
@@ -73,6 +76,15 @@ func (wp *wasmPool) ensureRuntime(ctx context.Context) (wazero.Runtime, error) {
 		NewFunctionBuilder().
 		WithFunc(wasmGPUSubmitCapsulesTrampoline).
 		Export("gpu_submit_capsules").
+		NewFunctionBuilder().
+		WithFunc(wasmGPUAppendBakedCapsulesTrampoline).
+		Export("gpu_append_baked_capsules").
+		NewFunctionBuilder().
+		WithFunc(wasmGPULiveResetTrampoline).
+		Export("gpu_live_reset").
+		NewFunctionBuilder().
+		WithFunc(wasmGPULiveAppendTrampoline).
+		Export("gpu_live_append").
 		Instantiate(ctx)
 	if err != nil {
 		_ = r.Close(ctx)
@@ -243,6 +255,53 @@ func wasmGPUSubmitCapsulesTrampoline(ctx context.Context, mod api.Module, ptr, b
 		return -1
 	}
 	if err := state.onCapsules(raw); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmGPUAppendBakedCapsulesTrampoline(ctx context.Context, mod api.Module, ptr, byteLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onAppendBaked == nil {
+		return -1
+	}
+	if byteLen == 0 {
+		return 0
+	}
+	raw, ok := mod.Memory().Read(ptr, byteLen)
+	if !ok {
+		return -1
+	}
+	if err := state.onAppendBaked(raw); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmGPULiveResetTrampoline(ctx context.Context, _ api.Module) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onLiveReset == nil {
+		return -1
+	}
+	if err := state.onLiveReset(); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmGPULiveAppendTrampoline(ctx context.Context, mod api.Module, ptr, byteLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onLiveAppend == nil {
+		return -1
+	}
+	if byteLen == 0 {
+		return 0
+	}
+	raw, ok := mod.Memory().Read(ptr, byteLen)
+	if !ok {
+		return -1
+	}
+	if err := state.onLiveAppend(raw); err != nil {
 		return -1
 	}
 	return 0
@@ -601,24 +660,28 @@ type WasmNativeSessionOptions struct {
 	Item          core.Item
 	ExtraHostCall func(method string, args map[string]any) (any, error)
 	OnCapsules    func(raw []byte) error
+	OnAppendBaked func(raw []byte) error
+	OnLiveReset   func() error
+	OnLiveAppend  func(raw []byte) error
 	OnError       func(error)
 	OnClose       func()
 }
 
 type WasmNativeSession struct {
-	host      *Host
-	plugin    *Plugin
-	mod       api.Module
-	ctx       context.Context
-	cancel    context.CancelFunc
-	onEventFn api.Function
-	onFrameFn api.Function
-	unmountFn api.Function
-	onError   func(error)
-	onClose   func()
-	events    chan func()
-	done      chan struct{}
-	closeOnce sync.Once
+	host        *Host
+	plugin      *Plugin
+	mod         api.Module
+	ctx         context.Context
+	cancel      context.CancelFunc
+	onEventFn   api.Function
+	onPointerFn api.Function
+	onFrameFn   api.Function
+	unmountFn   api.Function
+	onError     func(error)
+	onClose     func()
+	events      chan func()
+	done        chan struct{}
+	closeOnce   sync.Once
 }
 
 func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativeSession, error) {
@@ -631,11 +694,14 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = context.WithValue(ctx, wasmStateKey{}, &wasmHostCallState{
-		host:       h,
-		plugin:     opts.Plugin,
-		hook:       "native",
-		extraCall:  opts.ExtraHostCall,
-		onCapsules: opts.OnCapsules,
+		host:          h,
+		plugin:        opts.Plugin,
+		hook:          "native",
+		extraCall:     opts.ExtraHostCall,
+		onCapsules:    opts.OnCapsules,
+		onAppendBaked: opts.OnAppendBaked,
+		onLiveReset:   opts.OnLiveReset,
+		onLiveAppend:  opts.OnLiveAppend,
 	})
 	mod, err := h.instantiateWasm(ctx, opts.Plugin, entry)
 	if err != nil {
@@ -643,18 +709,19 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		return nil, err
 	}
 	s := &WasmNativeSession{
-		host:      h,
-		plugin:    opts.Plugin,
-		mod:       mod,
-		ctx:       ctx,
-		cancel:    cancel,
-		onEventFn: mod.ExportedFunction("bb_on_event"),
-		onFrameFn: mod.ExportedFunction("bb_on_frame"),
-		unmountFn: mod.ExportedFunction("bb_on_unmount"),
-		onError:   opts.OnError,
-		onClose:   opts.OnClose,
-		events:    make(chan func(), 128),
-		done:      make(chan struct{}),
+		host:        h,
+		plugin:      opts.Plugin,
+		mod:         mod,
+		ctx:         ctx,
+		cancel:      cancel,
+		onEventFn:   mod.ExportedFunction("bb_on_event"),
+		onPointerFn: mod.ExportedFunction("bb_on_pointer"),
+		onFrameFn:   mod.ExportedFunction("bb_on_frame"),
+		unmountFn:   mod.ExportedFunction("bb_on_unmount"),
+		onError:     opts.OnError,
+		onClose:     opts.OnClose,
+		events:      make(chan func(), 512),
+		done:        make(chan struct{}),
 	}
 
 	go func() {
@@ -719,6 +786,28 @@ func (s *WasmNativeSession) DispatchEvent(ev map[string]any) {
 	}:
 	default:
 	}
+}
+
+func (s *WasmNativeSession) HasPointerFastPath() bool {
+	return s != nil && s.onPointerFn != nil
+}
+
+func (s *WasmNativeSession) DispatchPointer(kind, button, flags uint32, x, y, pressure float32) bool {
+	if s == nil || s.onPointerFn == nil {
+		return false
+	}
+	xBits := uint64(math.Float32bits(x))
+	yBits := uint64(math.Float32bits(y))
+	pBits := uint64(math.Float32bits(pressure))
+	select {
+	case s.events <- func() {
+		if _, err := s.onPointerFn.Call(s.ctx, uint64(kind), uint64(button), uint64(flags), xBits, yBits, pBits); err != nil && s.onError != nil {
+			s.onError(err)
+		}
+	}:
+	default:
+	}
+	return true
 }
 
 func (s *WasmNativeSession) DispatchFrame(dt float32, width, height uint32) {

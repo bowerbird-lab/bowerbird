@@ -11,6 +11,7 @@ import (
 	"github.com/MoeForge/moejs"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
+	"github.com/nsgo-dev/nsgo/ui"
 )
 
 const pluginCanvas2DVectorWGSL = `
@@ -129,15 +130,17 @@ var (
 	pluginCanvas2DGridMod    *gpu.ShaderModule
 	pluginCanvas2DCardMod    *gpu.ShaderModule
 	pluginCanvas2DVecMod     *gpu.ShaderModule
+	pluginCanvas2DCapsuleMod *gpu.ShaderModule
 )
 
-func pluginCanvas2DShaders() (*gpu.ShaderModule, *gpu.ShaderModule, *gpu.ShaderModule) {
+func pluginCanvas2DShaders() (*gpu.ShaderModule, *gpu.ShaderModule, *gpu.ShaderModule, *gpu.ShaderModule) {
 	pluginCanvas2DShaderOnce.Do(func() {
 		pluginCanvas2DGridMod = gpu.MustCompileWGSL(canvasGridWGSL)
 		pluginCanvas2DCardMod = gpu.MustCompileWGSL(pluginCanvas2DCardWGSL)
 		pluginCanvas2DVecMod = gpu.MustCompileWGSL(pluginCanvas2DVectorWGSL)
+		pluginCanvas2DCapsuleMod = gpu.MustCompileWGSL(canvasCapsuleWGSL)
 	})
-	return pluginCanvas2DGridMod, pluginCanvas2DCardMod, pluginCanvas2DVecMod
+	return pluginCanvas2DGridMod, pluginCanvas2DCardMod, pluginCanvas2DVecMod, pluginCanvas2DCapsuleMod
 }
 
 type pluginCanvas2DCard struct {
@@ -189,6 +192,8 @@ type pluginCanvas2DScene struct {
 	CamZoom     float64
 	ShowGrid    bool
 	GridSpacing float64
+	UseThemeBG  bool
+	UseThemeDot bool
 	BGColor     [4]float32
 	DotColor    [4]float32
 	Cards       []pluginCanvas2DCard
@@ -198,18 +203,29 @@ type pluginCanvas2DScene struct {
 }
 
 type pluginCanvas2DResources struct {
-	gridPipe      *gpu.Pipeline
-	cardPipe      *gpu.Pipeline
-	vecPipe       *gpu.Pipeline
-	cardUniformBG *gpu.BindGroup
-	vecUniformBG  *gpu.BindGroup
-	whiteTexBG    *gpu.BindGroup
-	vecBuf        *gpu.Buffer
-	vecBufCap     int
+	gridPipe        *gpu.Pipeline
+	cardPipe        *gpu.Pipeline
+	vecPipe         *gpu.Pipeline
+	capsulePipe     *gpu.Pipeline
+	cardUniformBG   *gpu.BindGroup
+	vecUniformBG    *gpu.BindGroup
+	capsuleBG       *gpu.BindGroup
+	unitQuadVB      *gpu.Buffer
+	capsuleBuf      *gpu.Buffer
+	capsuleBufCap   int
+	uploadedCapsGen uint64
+	uploadedCapsLen int
+	liveCapBuf      *gpu.Buffer
+	liveCapBufCap   int
+	uploadedLiveGen uint64
+	uploadedLiveLen int
+	whiteTexBG      *gpu.BindGroup
+	vecBuf          *gpu.Buffer
+	vecBufCap       int
 }
 
 func (b *pluginGPUBridge) initCanvas2DResources(dev *gpu.Device, ring *gpu.RingBuffer, uniformBGL, texBGL *gpu.BindGroupLayout, samp *gpu.Sampler) {
-	gridMod, cardMod, vecMod := pluginCanvas2DShaders()
+	gridMod, cardMod, vecMod, capsuleMod := pluginCanvas2DShaders()
 	fmtColor := dev.SurfaceFormat()
 
 	gridPipe, err := dev.CreatePipeline(b.cx, gpu.PipelineDesc{
@@ -267,6 +283,55 @@ func (b *pluginGPUBridge) initCanvas2DResources(dev *gpu.Device, ring *gpu.RingB
 	if err != nil {
 		return
 	}
+	capsulePipe, err := dev.CreatePipeline(b.cx, gpu.PipelineDesc{
+		Label:    "plugin-canvas2d-capsule",
+		Vertex:   gpu.ShaderStage{Module: capsuleMod, EntryPoint: "vs_main"},
+		Fragment: gpu.ShaderStage{Module: capsuleMod, EntryPoint: "fs_main"},
+		Layouts:  []*gpu.BindGroupLayout{uniformBGL},
+		VertexBuffers: []gpu.VertexBufferLayout{
+			{
+				Stride:   2 * 4,
+				StepMode: gpu.StepVertex,
+				Attributes: []gpu.VertexAttribute{
+					{Location: 0, Offset: 0, Format: gpu.VertexFloat32x2},
+				},
+			},
+			{
+				Stride:   gpuCapsuleInstanceStride,
+				StepMode: gpu.StepInstance,
+				Attributes: []gpu.VertexAttribute{
+					{Location: 1, Offset: 0, Format: gpu.VertexFloat32x2},
+					{Location: 2, Offset: 8, Format: gpu.VertexFloat32x2},
+					{Location: 3, Offset: 16, Format: gpu.VertexFloat32x2},
+					{Location: 4, Offset: 24, Format: gpu.VertexUnorm8x4},
+				},
+			},
+		},
+		Primitive: gpu.PrimitiveState{Topology: gpu.TopologyTriangleList},
+		Targets:   []gpu.ColorTargetState{{Format: fmtColor, Blend: gpu.BlendAlpha(), WriteMask: gpu.ColorWriteAll}},
+		Retained:  true,
+	})
+	if err != nil {
+		return
+	}
+	capsuleBG, err := dev.CreateBindGroup(b.cx, uniformBGL, []gpu.BindGroupEntry{
+		{Binding: 0, Buffer: ring.Buffer(), Size: 32},
+	})
+	if err != nil {
+		return
+	}
+	var quadBytes [12 * 4]byte
+	putFloat32s(quadBytes[:], -1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1)
+	unitQuadVB, err := dev.CreateBuffer(b.cx, gpu.BufferDesc{
+		Label:    "plugin-canvas2d-unit-quad",
+		Size:     uint64(len(quadBytes)),
+		Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+		Retained: true,
+	})
+	if err != nil {
+		return
+	}
+	dev.WriteBuffer(unitQuadVB, 0, quadBytes[:])
 	whiteTex, err := dev.CreateTexture(b.cx, gpu.TextureDesc{
 		Label:    "plugin-canvas2d-white",
 		Width:    1,
@@ -294,8 +359,11 @@ func (b *pluginGPUBridge) initCanvas2DResources(dev *gpu.Device, ring *gpu.RingB
 		gridPipe:      gridPipe,
 		cardPipe:      cardPipe,
 		vecPipe:       vecPipe,
+		capsulePipe:   capsulePipe,
 		cardUniformBG: cardUniformBG,
 		vecUniformBG:  vecUniformBG,
+		capsuleBG:     capsuleBG,
+		unitQuadVB:    unitQuadVB,
 		whiteTexBG:    whiteTexBG,
 	}
 	b.mu.Unlock()
@@ -325,9 +393,115 @@ func (b *pluginGPUBridge) makeSetCanvas2DFunc(rt *moejs.Runtime) moejs.NativeFun
 	})
 }
 
-func (b *pluginGPUBridge) renderCanvas2D(frame *gpu.Frame, dev *gpu.Device, ring *gpu.RingBuffer, checkerBG *gpu.BindGroup, res *pluginCanvas2DResources, scene *pluginCanvas2DScene) {
+func (b *pluginGPUBridge) setLogicalSize(w, h float64) {
+	if b == nil || w <= 0 || h <= 0 {
+		return
+	}
+	b.mu.Lock()
+	changed := b.logicalW != w || b.logicalH != h
+	b.logicalW = w
+	b.logicalH = h
+	if changed {
+		b.dirty = true
+	}
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) ensureDefaultCanvas2DLocked() {
+	if b.canvas2D == nil {
+		b.canvas2D = &pluginCanvas2DScene{
+			CamZoom:     1,
+			ShowGrid:    true,
+			GridSpacing: 28,
+			UseThemeBG:  true,
+			UseThemeDot: true,
+			BGColor:     [4]float32{0.09, 0.095, 0.11, 1},
+			DotColor:    [4]float32{0.45, 0.48, 0.56, 0.28},
+		}
+	}
+	b.stage = nil
+	b.commands = nil
+	b.dirty = true
+}
+
+func (b *pluginGPUBridge) setRawCapsules(raw []byte) {
+	if b == nil {
+		return
+	}
+	copied := make([]byte, len(raw))
+	copy(copied, raw)
+	b.mu.Lock()
+	b.rawCapsules = copied
+	b.rawCapsGen++
+	b.ensureDefaultCanvas2DLocked()
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) appendBakedCapsules(raw []byte) {
+	if b == nil || len(raw) == 0 {
+		return
+	}
+	b.mu.Lock()
+	if cap(b.rawCapsules)-len(b.rawCapsules) < len(raw) {
+		grown := make([]byte, len(b.rawCapsules), max(cap(b.rawCapsules)*2, len(b.rawCapsules)+len(raw)+gpuCapsuleInstanceStride*256))
+		copy(grown, b.rawCapsules)
+		b.rawCapsules = grown
+	}
+	b.rawCapsules = append(b.rawCapsules, raw...)
+	b.ensureDefaultCanvas2DLocked()
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) resetLiveCapsules() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.liveCapsules = b.liveCapsules[:0]
+	b.liveCapsGen++
+	b.dirty = true
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) appendLiveCapsules(raw []byte) {
+	if b == nil || len(raw) == 0 {
+		return
+	}
+	b.mu.Lock()
+	if cap(b.liveCapsules)-len(b.liveCapsules) < len(raw) {
+		grown := make([]byte, len(b.liveCapsules), max(cap(b.liveCapsules)*2, len(b.liveCapsules)+len(raw)+gpuCapsuleInstanceStride*128))
+		copy(grown, b.liveCapsules)
+		b.liveCapsules = grown
+	}
+	b.liveCapsules = append(b.liveCapsules, raw...)
+	b.ensureDefaultCanvas2DLocked()
+	b.mu.Unlock()
+}
+
+func nsgoColorToVec4(c nsgocore.Color) [4]float32 {
+	u := uint32(c)
+	return [4]float32{
+		float32((u>>24)&0xFF) / 255.0,
+		float32((u>>16)&0xFF) / 255.0,
+		float32((u>>8)&0xFF) / 255.0,
+		float32(u&0xFF) / 255.0,
+	}
+}
+
+func (b *pluginGPUBridge) renderCanvas2D(frame *gpu.Frame, dev *gpu.Device, ring *gpu.RingBuffer, checkerBG *gpu.BindGroup, res *pluginCanvas2DResources, scene *pluginCanvas2DScene, rawCapsules []byte, rawCapsGen uint64, liveCapsules []byte, liveCapsGen uint64) {
 	if res == nil || scene == nil || ring == nil {
 		return
+	}
+	bgColor := scene.BGColor
+	dotColor := scene.DotColor
+	if (scene.UseThemeBG || scene.UseThemeDot) && b.cx != nil {
+		colors := ui.ColorsOf(b.cx)
+		if scene.UseThemeBG {
+			bgColor = nsgoColorToVec4(colors.Background())
+		}
+		if scene.UseThemeDot {
+			dotColor = nsgoColorToVec4(colors.Text().Faded(0.18))
+		}
 	}
 	surfW, surfH := frame.Size()
 	if surfW <= 0 || surfH <= 0 {
@@ -355,9 +529,9 @@ func (b *pluginGPUBridge) renderCanvas2D(frame *gpu.Frame, dev *gpu.Device, ring
 			LoadOp:  gpu.LoadClear,
 			StoreOp: gpu.StoreStore,
 			ClearColor: nsgocore.RGBA(
-				(uint32(math.Round(float64(scene.BGColor[0])*255))<<16)|
-					(uint32(math.Round(float64(scene.BGColor[1])*255))<<8)|
-					uint32(math.Round(float64(scene.BGColor[2])*255)),
+				(uint32(math.Round(float64(bgColor[0])*255))<<16)|
+					(uint32(math.Round(float64(bgColor[1])*255))<<8)|
+					uint32(math.Round(float64(bgColor[2])*255)),
 				1,
 			),
 		}},
@@ -375,8 +549,8 @@ func (b *pluginGPUBridge) renderCanvas2D(frame *gpu.Frame, dev *gpu.Device, ring
 	putFloat32s(gridBuf[:],
 		vw, vh, float32(scene.CamX), float32(scene.CamY),
 		float32(zoom*scale), spacing, float32(1.35*scale), showDots,
-		scene.BGColor[0], scene.BGColor[1], scene.BGColor[2], scene.BGColor[3],
-		scene.DotColor[0], scene.DotColor[1], scene.DotColor[2], scene.DotColor[3],
+		bgColor[0], bgColor[1], bgColor[2], bgColor[3],
+		dotColor[0], dotColor[1], dotColor[2], dotColor[3],
 	)
 	if _, off, err := ring.Write(gridBuf[:]); err == nil {
 		pass.SetPipeline(res.gridPipe)
@@ -497,6 +671,52 @@ func (b *pluginGPUBridge) renderCanvas2D(frame *gpu.Frame, dev *gpu.Device, ring
 	}
 
 	b.drawCanvas2DVectors(dev, pass, ring, res, vw, vh, overlayVerts)
+	drawCapsuleStream := func(data []byte, gen uint64, buf **gpu.Buffer, bufCap *int, uploadedGen *uint64, uploadedLen *int, label string) {
+		if len(data) < gpuCapsuleInstanceStride || res.capsulePipe == nil || res.unitQuadVB == nil {
+			return
+		}
+		count := uint32(len(data) / gpuCapsuleInstanceStride)
+		validBytes := int(count) * gpuCapsuleInstanceStride
+		if *buf == nil || *bufCap < validBytes {
+			newCap := max(validBytes, max(*bufCap*2, gpuCapsuleInstanceStride*512))
+			nb, err := dev.CreateBuffer(b.cx, gpu.BufferDesc{
+				Label:    label,
+				Size:     uint64(newCap),
+				Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+				Retained: true,
+			})
+			if err != nil {
+				return
+			}
+			*buf = nb
+			*bufCap = newCap
+			*uploadedGen = 0
+			*uploadedLen = 0
+		}
+		if *uploadedGen != gen || *uploadedLen > validBytes {
+			dev.WriteBuffer(*buf, 0, data[:validBytes])
+			*uploadedGen = gen
+			*uploadedLen = validBytes
+		} else if validBytes > *uploadedLen {
+			dev.WriteBuffer(*buf, uint64(*uploadedLen), data[*uploadedLen:validBytes])
+			*uploadedLen = validBytes
+		}
+		zs := float32(zoom * scale)
+		var capUniform [32]byte
+		putFloat32s(capUniform[:],
+			vw, vh, float32(-scene.CamX)*zs, float32(-scene.CamY)*zs,
+			zs, zs, zs, 0,
+		)
+		if _, off, err := ring.Write(capUniform[:]); err == nil {
+			pass.SetPipeline(res.capsulePipe)
+			pass.SetBindGroup(0, res.capsuleBG, off)
+			pass.SetVertexBuffer(0, res.unitQuadVB, 0)
+			pass.SetVertexBuffer(1, *buf, 0)
+			pass.DrawInstanced(6, count, 0, 0)
+		}
+	}
+	drawCapsuleStream(rawCapsules, rawCapsGen, &res.capsuleBuf, &res.capsuleBufCap, &res.uploadedCapsGen, &res.uploadedCapsLen, "plugin-canvas2d-capsules")
+	drawCapsuleStream(liveCapsules, liveCapsGen, &res.liveCapBuf, &res.liveCapBufCap, &res.uploadedLiveGen, &res.uploadedLiveLen, "plugin-canvas2d-live-capsules")
 	pass.End()
 }
 
@@ -683,6 +903,18 @@ func parsePluginCanvas2DScene(raw any) *pluginCanvas2DScene {
 	if v := c2dFloat(m["gridSpacing"]); v > 0 {
 		scene.GridSpacing = v
 	}
+	isAutoColor := func(raw any) bool {
+		if raw == nil {
+			return true
+		}
+		if s, ok := raw.(string); ok {
+			t := strings.ToLower(strings.TrimSpace(s))
+			return t == "" || t == "auto" || t == "theme"
+		}
+		return false
+	}
+	scene.UseThemeBG = isAutoColor(m["bgColor"])
+	scene.UseThemeDot = isAutoColor(m["dotColor"])
 	scene.BGColor = parseCanvas2DColor(m["bgColor"], scene.BGColor)
 	scene.DotColor = parseCanvas2DColor(m["dotColor"], scene.DotColor)
 

@@ -237,10 +237,34 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 	if host != nil && host.pluginHost != nil && pl != nil {
 		if plugin.IsWasmEntry(pl, entry.NativeEntry) {
 			wsess, err := host.pluginHost.StartWasmNativeSession(plugin.WasmNativeSessionOptions{
-				Plugin: pl,
-				Entry:  entry.NativeEntry,
-				Item:   item,
+				Plugin:        pl,
+				Entry:         entry.NativeEntry,
+				Item:          item,
 				ExtraHostCall: makeWasmExtraHostCall(host, ws, uiHost, bridge, shortcutToken),
+				OnCapsules: func(raw []byte) error {
+					if bridge != nil {
+						bridge.setRawCapsules(raw)
+					}
+					return nil
+				},
+				OnAppendBaked: func(raw []byte) error {
+					if bridge != nil {
+						bridge.appendBakedCapsules(raw)
+					}
+					return nil
+				},
+				OnLiveReset: func() error {
+					if bridge != nil {
+						bridge.resetLiveCapsules()
+					}
+					return nil
+				},
+				OnLiveAppend: func(raw []byte) error {
+					if bridge != nil {
+						bridge.appendLiveCapsules(raw)
+					}
+					return nil
+				},
 				OnError: func(err error) {
 					if err != nil {
 						msg := err.Error()
@@ -335,8 +359,50 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 	children := make([]nsgocore.Node, 0, 3)
 	if bridge != nil {
 		dispatchInput := dispatchAny
+		dispatchPointerFast := func(kind uint32, btn nsgocore.MouseButton, x, y float32, st stylusSnapshot, mods nsgocore.Modifiers) bool {
+			sessMu.RLock()
+			wsess := wasmSessRef
+			sessMu.RUnlock()
+			if wsess == nil || !wsess.HasPointerFastPath() {
+				return false
+			}
+			var b uint32
+			switch btn {
+			case nsgocore.MouseButtonLeft:
+				b = 0
+			case nsgocore.MouseButtonRight:
+				b = 1
+			case nsgocore.MouseButtonMiddle:
+				b = 2
+			default:
+				b = 3
+			}
+			var flags uint32
+			if st.HasTablet {
+				flags |= 1 << 0
+			}
+			if st.IsEraser {
+				flags |= 1 << 1
+			}
+			if mods.Shift {
+				flags |= 1 << 2
+			}
+			if mods.Control {
+				flags |= 1 << 3
+			}
+			if mods.Alt {
+				flags |= 1 << 4
+			}
+			if mods.Platform {
+				flags |= 1 << 5
+			}
+			return wsess.DispatchPointer(kind, b, flags, x, y, float32(st.Pressure))
+		}
 		children = append(children, nsgocore.View{
 			TestID: testID + "-gpu-wrap",
+			OnLayout: func(bounds nsgocore.Bounds) {
+				bridge.setLogicalSize(float64(bounds.Size.Width), float64(bounds.Size.Height))
+			},
 			Style: nsgocore.Style{
 				Position: nsgocore.Absolute,
 				Left:     nsgocore.Pt(0),
@@ -346,6 +412,9 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 			},
 			OnMouseDown: func(e nsgocore.MouseButtonEvent) {
 				st := currentStylusSnapshot()
+				if dispatchPointerFast(0, e.Button, float32(e.Position.X), float32(e.Position.Y), st, e.Modifiers) {
+					return
+				}
 				if e.Clicks >= 2 {
 					dispatchInput(map[string]any{
 						"type":   "doubleClick",
@@ -371,6 +440,9 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 			},
 			OnMouseMove: func(e nsgocore.MouseEvent) {
 				st := currentStylusSnapshot()
+				if dispatchPointerFast(1, e.PressedButton, float32(e.Position.X), float32(e.Position.Y), st, e.Modifiers) {
+					return
+				}
 				dispatchInput(map[string]any{
 					"type":      "pointerMove",
 					"x":         float64(e.Position.X),
@@ -387,6 +459,9 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 			},
 			OnMouseUp: func(e nsgocore.MouseButtonEvent) {
 				st := currentStylusSnapshot()
+				if dispatchPointerFast(2, e.Button, float32(e.Position.X), float32(e.Position.Y), st, e.Modifiers) {
+					return
+				}
 				dispatchInput(map[string]any{
 					"type":      "pointerUp",
 					"x":         float64(e.Position.X),
@@ -402,6 +477,9 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				})
 			},
 			OnMouseLeave: func(e nsgocore.MouseEvent) {
+				if dispatchPointerFast(3, 0, float32(e.Position.X), float32(e.Position.Y), stylusSnapshot{}, nsgocore.Modifiers{}) {
+					return
+				}
 				dispatchInput(map[string]any{
 					"type": "pointerLeave",
 					"x":    float64(e.Position.X),

@@ -239,8 +239,12 @@ type pluginGPUBridge struct {
 
 	stage       *pluginGPUStage
 	commands    []pluginGPUCommand
-	canvas2D    *pluginCanvas2DScene
-	canvas2DRes *pluginCanvas2DResources
+	canvas2D     *pluginCanvas2DScene
+	canvas2DRes  *pluginCanvas2DResources
+	rawCapsules  []byte
+	rawCapsGen   uint64
+	liveCapsules []byte
+	liveCapsGen  uint64
 	logicalW    float64
 	logicalH    float64
 
@@ -334,6 +338,10 @@ func (b *pluginGPUBridge) closeResources() {
 	b.stage = nil
 	b.commands = nil
 	b.canvas2D = nil
+	b.rawCapsules = nil
+	b.rawCapsGen++
+	b.liveCapsules = nil
+	b.liveCapsGen++
 	b.mu.Unlock()
 	if b.scene3d != nil {
 		b.scene3d.Close()
@@ -1359,6 +1367,10 @@ func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
 	cmds := b.commands
 	canvas2D := b.canvas2D
 	canvas2DRes := b.canvas2DRes
+	rawCapsules := b.rawCapsules
+	rawCapsGen := b.rawCapsGen
+	liveCapsules := b.liveCapsules
+	liveCapsGen := b.liveCapsGen
 	ring := b.uniformRing
 	checkerPipe := b.checkerPipe
 	layerPipeAlpha := b.layerPipeAlpha
@@ -1369,7 +1381,7 @@ func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
 	b.mu.Unlock()
 
 	if canvas2D != nil && canvas2DRes != nil {
-		b.renderCanvas2D(frame, dev, ring, checkerBG, canvas2DRes, canvas2D)
+		b.renderCanvas2D(frame, dev, ring, checkerBG, canvas2DRes, canvas2D, rawCapsules, rawCapsGen, liveCapsules, liveCapsGen)
 		return
 	}
 	if len(cmds) > 0 {
