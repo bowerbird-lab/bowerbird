@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"sort"
 	"strconv"
 	"strings"
@@ -67,6 +68,7 @@ type Host struct {
 	quitting      atomic.Bool
 	openLibsSaved atomic.Bool
 	nextExtraSeq  atomic.Int64
+	lastMemLimit  atomic.Int64
 
 	mu               sync.RWMutex
 	mainWin          *desktop.Window
@@ -1601,15 +1603,80 @@ func (h *Host) EnterLightweightMode() {
 
 const windowCloseReclaimDelay = 200 * time.Millisecond
 
+func effectiveMemoryLimitBytes(requestedMB int, liveHeap, nonHeap uint64) int64 {
+	if requestedMB <= 0 {
+		return math.MaxInt64
+	}
+	const maxMB = math.MaxInt64 >> 20
+	if int64(requestedMB) >= maxMB {
+		return math.MaxInt64
+	}
+	requested := uint64(requestedMB) << 20
+	if liveHeap > math.MaxUint64/2 {
+		return math.MaxInt64
+	}
+	heapFloor := liveHeap * 2
+	var floor uint64
+	if math.MaxUint64-heapFloor < nonHeap {
+		floor = math.MaxUint64
+	} else {
+		floor = heapFloor + nonHeap
+	}
+	target := max(requested, floor)
+	if target >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(target)
+}
+
+func currentGoMemoryFootprint() (liveHeap, nonHeap uint64) {
+	samples := []metrics.Sample{
+		{Name: "/gc/heap/live:bytes"},
+		{Name: "/memory/classes/heap/stacks:bytes"},
+		{Name: "/memory/classes/os-stacks:bytes"},
+		{Name: "/memory/classes/metadata/mspan/inuse:bytes"},
+		{Name: "/memory/classes/metadata/mcache/inuse:bytes"},
+		{Name: "/memory/classes/metadata/other:bytes"},
+		{Name: "/memory/classes/other:bytes"},
+	}
+	metrics.Read(samples)
+	for i, s := range samples {
+		if s.Value.Kind() != metrics.KindUint64 {
+			continue
+		}
+		v := s.Value.Uint64()
+		if i == 0 {
+			liveHeap = v
+			continue
+		}
+		if math.MaxUint64-nonHeap < v {
+			nonHeap = math.MaxUint64
+			break
+		}
+		nonHeap += v
+	}
+	return liveHeap, nonHeap
+}
+
+func (h *Host) refreshMemoryLimit() {
+	if h == nil || h.app == nil || h.syncLoad {
+		return
+	}
+	h.syncMemoryLimit(h.PrefsSnapshot())
+}
+
 func (h *Host) syncMemoryLimit(p Prefs) {
 	if h == nil || h.app == nil || h.syncLoad {
 		return
 	}
+	limit := int64(math.MaxInt64)
 	if p.PerfMemoryReclaim && p.PerfMemoryLimitMB > 0 {
-		debug.SetMemoryLimit(int64(p.PerfMemoryLimitMB) << 20)
-		return
+		liveHeap, nonHeap := currentGoMemoryFootprint()
+		limit = effectiveMemoryLimitBytes(p.PerfMemoryLimitMB, liveHeap, nonHeap)
 	}
-	debug.SetMemoryLimit(math.MaxInt64)
+	if h.lastMemLimit.Swap(limit) != limit {
+		debug.SetMemoryLimit(limit)
+	}
 }
 
 func (h *Host) cancelPendingMemoryReclaim() {

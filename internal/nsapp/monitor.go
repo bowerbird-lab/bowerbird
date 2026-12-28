@@ -70,6 +70,9 @@ func (m *RuntimeMonitor) LogPeriodicSnapshot(ws *Workspace) {
 	if m == nil {
 		return
 	}
+	if ws != nil && ws.host != nil {
+		ws.host.refreshMemoryLimit()
+	}
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	peak := m.recordPeakHeap(ms.HeapAlloc)

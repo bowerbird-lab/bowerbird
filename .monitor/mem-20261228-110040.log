@@ -1,0 +1,1705 @@
+START 2026-12-28 11:00:40
+=== 11:00:40 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       528Mi       1.7Gi       4.8Gi       2.6Gi
+MemAvailable:    2745088 kB
+Cached:          4612812 kB
+SwapCached:       765808 kB
+SwapFree:       14869044 kB
+some avg10=0.00 avg60=0.02 avg300=0.01 total=559655000
+full avg10=0.00 avg60=0.02 avg300=0.00 total=490821282
+VmPeak:	 4088572 kB
+VmSize:	 3963820 kB
+VmHWM:	  647504 kB
+VmRSS:	  595224 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              595160 kB
+Pss:              531781 kB
+Shared_Clean:      80100 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38488 kB
+Private_Dirty:    476500 kB
+Anonymous:        476464 kB
+Swap:               5964 kB
+ 505000  384  3.7 595184 3963820 00:47:06 Sl Bowerbird
+=== 11:00:43 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       520Mi       1.7Gi       4.8Gi       2.6Gi
+MemAvailable:    2737076 kB
+Cached:          4619356 kB
+SwapCached:       765836 kB
+SwapFree:       14869084 kB
+some avg10=0.00 avg60=0.02 avg300=0.01 total=559655022
+full avg10=0.00 avg60=0.02 avg300=0.00 total=490821304
+VmPeak:	 4088572 kB
+VmSize:	 3962796 kB
+VmHWM:	  647504 kB
+VmRSS:	  595276 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              596376 kB
+Pss:              532997 kB
+Shared_Clean:      80100 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38576 kB
+Private_Dirty:    477628 kB
+Anonymous:        477592 kB
+Swap:               5964 kB
+ 505000  386  3.7 595336 3962796 00:47:26 Rl Bowerbird
+=== 11:00:45 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       498Mi       1.7Gi       4.8Gi       2.6Gi
+MemAvailable:    2735300 kB
+Cached:          4640704 kB
+SwapCached:       765844 kB
+SwapFree:       14869176 kB
+some avg10=0.00 avg60=0.02 avg300=0.01 total=559655797
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490821610
+VmPeak:	 4088572 kB
+VmSize:	 3963788 kB
+VmHWM:	  647504 kB
+VmRSS:	  595592 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              595592 kB
+Pss:              532211 kB
+Shared_Clean:      80100 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38564 kB
+Private_Dirty:    476856 kB
+Anonymous:        476840 kB
+Swap:               5964 kB
+ 505000  388  3.7 595560 3963788 00:47:47 Sl Bowerbird
+=== 11:00:47 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       497Mi       1.7Gi       4.8Gi       2.6Gi
+MemAvailable:    2740040 kB
+Cached:          4636400 kB
+SwapCached:       765856 kB
+SwapFree:       14869540 kB
+some avg10=0.00 avg60=0.02 avg300=0.01 total=559656198
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490821841
+VmPeak:	 4088572 kB
+VmSize:	 3963788 kB
+VmHWM:	  647504 kB
+VmRSS:	  595688 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              595704 kB
+Pss:              532323 kB
+Shared_Clean:      80100 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38564 kB
+Private_Dirty:    476968 kB
+Anonymous:        476952 kB
+Swap:               5964 kB
+ 505000  389  3.7 595720 3963788 00:48:08 Rl Bowerbird
+=== 11:00:49 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       489Mi       1.7Gi       4.8Gi       2.6Gi
+MemAvailable:    2732848 kB
+Cached:          4638860 kB
+SwapCached:       765872 kB
+SwapFree:       14869648 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559656235
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490821841
+VmPeak:	 4088572 kB
+VmSize:	 3963788 kB
+VmHWM:	  647504 kB
+VmRSS:	  595328 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              595208 kB
+Pss:              531829 kB
+Shared_Clean:      80100 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38564 kB
+Private_Dirty:    476472 kB
+Anonymous:        476456 kB
+Swap:               5964 kB
+ 505000  391  3.7 595184 3963788 00:48:28 Sl Bowerbird
+=== 11:00:51 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       488Mi       1.7Gi       4.8Gi       2.6Gi
+MemAvailable:    2732388 kB
+Cached:          4637336 kB
+SwapCached:       765892 kB
+SwapFree:       14869676 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559656291
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490821898
+VmPeak:	 4088572 kB
+VmSize:	 3964812 kB
+VmHWM:	  647504 kB
+VmRSS:	  595264 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              595264 kB
+Pss:              531885 kB
+Shared_Clean:      80100 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38564 kB
+Private_Dirty:    476528 kB
+Anonymous:        476512 kB
+Swap:               5964 kB
+ 505000  393  3.7 595468 3964812 00:48:49 Sl Bowerbird
+=== 11:00:53 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       462Mi       1.7Gi       4.8Gi       2.6Gi
+MemAvailable:    2729932 kB
+Cached:          4659904 kB
+SwapCached:       766316 kB
+SwapFree:       14870068 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559659103
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490823425
+VmPeak:	 4088572 kB
+VmSize:	 3963788 kB
+VmHWM:	  647504 kB
+VmRSS:	  595160 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              595192 kB
+Pss:              531813 kB
+Shared_Clean:      80100 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38564 kB
+Private_Dirty:    476456 kB
+Anonymous:        476440 kB
+Swap:               5964 kB
+ 505000  394  3.7 595240 3963788 00:49:10 Sl Bowerbird
+=== 11:00:55 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       439Mi       1.7Gi       4.8Gi       2.6Gi
+MemAvailable:    2708084 kB
+Cached:          4668776 kB
+SwapCached:       766332 kB
+SwapFree:       14870408 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559659522
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490823613
+VmPeak:	 4088572 kB
+VmSize:	 3963788 kB
+VmHWM:	  647504 kB
+VmRSS:	  595436 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              595308 kB
+Pss:              531929 kB
+Shared_Clean:      80100 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38564 kB
+Private_Dirty:    476572 kB
+Anonymous:        476556 kB
+Swap:               5964 kB
+ 505000  396  3.7 596404 3963788 00:49:30 Sl Bowerbird
+=== 11:00:57 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       416Mi       1.7Gi       4.8Gi       2.6Gi
+MemAvailable:    2699788 kB
+Cached:          4685088 kB
+SwapCached:       766356 kB
+SwapFree:       14870780 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559659522
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490823614
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  595328 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              595328 kB
+Pss:              531909 kB
+Shared_Clean:      80164 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38500 kB
+Private_Dirty:    476592 kB
+Anonymous:        476576 kB
+Swap:               5964 kB
+ 505000  398  3.7 595192 3962764 00:49:51 Rl Bowerbird
+=== 11:00:59 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       408Mi       1.7Gi       4.8Gi       2.6Gi
+MemAvailable:    2692988 kB
+Cached:          4685616 kB
+SwapCached:       766360 kB
+SwapFree:       14870808 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559659615
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490823660
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  596384 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              596348 kB
+Pss:              532930 kB
+Shared_Clean:      80164 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38500 kB
+Private_Dirty:    477612 kB
+Anonymous:        477596 kB
+Swap:               5964 kB
+ 505000  399  3.7 595192 3962764 00:50:12 Rl Bowerbird
+=== 11:01:01 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       427Mi       1.7Gi       4.8Gi       2.6Gi
+MemAvailable:    2708748 kB
+Cached:          4682392 kB
+SwapCached:       766364 kB
+SwapFree:       14870828 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559660317
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490824155
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  595216 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              595344 kB
+Pss:              531925 kB
+Shared_Clean:      80164 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38500 kB
+Private_Dirty:    476608 kB
+Anonymous:        476592 kB
+Swap:               5964 kB
+ 505000  401  3.7 595388 3962764 00:50:33 Sl Bowerbird
+=== 11:01:03 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       433Mi       1.7Gi       4.9Gi       2.6Gi
+MemAvailable:    2753376 kB
+Cached:          4707404 kB
+SwapCached:       766548 kB
+SwapFree:       14874220 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559661697
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490824732
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  595232 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              595296 kB
+Pss:              531877 kB
+Shared_Clean:      80164 kB
+Shared_Dirty:         72 kB
+Private_Clean:     38500 kB
+Private_Dirty:    476560 kB
+Anonymous:        476544 kB
+Swap:               5964 kB
+ 505000  403  3.7 595184 3962764 00:50:54 Rl Bowerbird
+=== 11:01:05 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       936Mi       1.7Gi       4.5Gi       2.7Gi
+MemAvailable:    2838472 kB
+Cached:          4303836 kB
+SwapCached:       766056 kB
+SwapFree:       14834056 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559681320
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490843502
+VmPeak:	 4088572 kB
+VmSize:	 3964812 kB
+VmHWM:	  647504 kB
+VmRSS:	  579932 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579868 kB
+Pss:              522001 kB
+Shared_Clean:      73124 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    476488 kB
+Anonymous:        476472 kB
+Swap:               5964 kB
+ 505000  404  3.6 579820 3964812 00:51:14 Sl Bowerbird
+=== 11:01:08 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       1.0Gi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2956740 kB
+Cached:          4315024 kB
+SwapCached:       766056 kB
+SwapFree:       14838496 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559681566
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490843620
+VmPeak:	 4088572 kB
+VmSize:	 3963788 kB
+VmHWM:	  647504 kB
+VmRSS:	  579828 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579836 kB
+Pss:              521969 kB
+Shared_Clean:      73124 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    476456 kB
+Anonymous:        476440 kB
+Swap:               5964 kB
+ 505000  406  3.6 579940 3963788 00:51:35 Sl Bowerbird
+=== 11:01:10 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       1.0Gi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2961332 kB
+Cached:          4331956 kB
+SwapCached:       766056 kB
+SwapFree:       14838804 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559682390
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490844049
+VmPeak:	 4088572 kB
+VmSize:	 3963788 kB
+VmHWM:	  647504 kB
+VmRSS:	  579844 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579844 kB
+Pss:              521983 kB
+Shared_Clean:      73124 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    476464 kB
+Anonymous:        476448 kB
+Swap:               5964 kB
+ 505000  408  3.6 579900 3963788 00:51:56 Sl Bowerbird
+=== 11:01:12 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       1.0Gi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2972348 kB
+Cached:          4320060 kB
+SwapCached:       766056 kB
+SwapFree:       14838888 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559682391
+full avg10=0.00 avg60=0.01 avg300=0.00 total=490844050
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  580016 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579944 kB
+Pss:              522083 kB
+Shared_Clean:      73124 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    476564 kB
+Anonymous:        476548 kB
+Swap:               5964 kB
+ 505000  409  3.6 581028 3962764 00:52:17 Rl Bowerbird
+=== 11:01:14 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       1.0Gi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2978288 kB
+Cached:          4338180 kB
+SwapCached:       766056 kB
+SwapFree:       14839456 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559682755
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844298
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  580248 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              580404 kB
+Pss:              522513 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    476980 kB
+Anonymous:        476964 kB
+Swap:               5964 kB
+ 505000  411  3.6 581120 3962764 00:52:39 Sl Bowerbird
+=== 11:01:16 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       985Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2968588 kB
+Cached:          4345388 kB
+SwapCached:       766060 kB
+SwapFree:       14839556 kB
+some avg10=0.00 avg60=0.01 avg300=0.01 total=559682781
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844314
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  580096 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579972 kB
+Pss:              522081 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    476548 kB
+Anonymous:        476532 kB
+Swap:               5964 kB
+ 505000  413  3.6 579896 3962764 00:53:00 Sl Bowerbird
+=== 11:01:18 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       976Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2963944 kB
+Cached:          4345716 kB
+SwapCached:       766064 kB
+SwapFree:       14839616 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559683058
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844377
+VmPeak:	 4088572 kB
+VmSize:	 3965836 kB
+VmHWM:	  647504 kB
+VmRSS:	  579872 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579872 kB
+Pss:              521981 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    476448 kB
+Anonymous:        476432 kB
+Swap:               5964 kB
+ 505000  414  3.6 579904 3965836 00:53:21 Rl Bowerbird
+=== 11:01:20 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       964Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2962832 kB
+Cached:          4356112 kB
+SwapCached:       766072 kB
+SwapFree:       14839660 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559683346
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844551
+VmPeak:	 4088572 kB
+VmSize:	 3964812 kB
+VmHWM:	  647504 kB
+VmRSS:	  579924 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              581024 kB
+Pss:              523133 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    477600 kB
+Anonymous:        477584 kB
+Swap:               5964 kB
+ 505000  416  3.6 580080 3964812 00:53:42 Rl Bowerbird
+=== 11:01:22 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       959Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2961440 kB
+Cached:          4359784 kB
+SwapCached:       766072 kB
+SwapFree:       14839676 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559683355
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844561
+VmPeak:	 4088572 kB
+VmSize:	 3963788 kB
+VmHWM:	  647504 kB
+VmRSS:	  580028 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              580028 kB
+Pss:              522137 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    476604 kB
+Anonymous:        476588 kB
+Swap:               5964 kB
+ 505000  417  3.6 581048 3963788 00:54:04 Rl Bowerbird
+=== 11:01:24 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       961Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2963372 kB
+Cached:          4359816 kB
+SwapCached:       766072 kB
+SwapFree:       14839708 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559683386
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844591
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  579904 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579904 kB
+Pss:              522013 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    476480 kB
+Anonymous:        476464 kB
+Swap:               5964 kB
+ 505000  419  3.6 580028 3962764 00:54:25 Rl Bowerbird
+=== 11:01:26 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       953Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2959116 kB
+Cached:          4364360 kB
+SwapCached:       766116 kB
+SwapFree:       14839924 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559683467
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844661
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  580176 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              580016 kB
+Pss:              522125 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    476592 kB
+Anonymous:        476576 kB
+Swap:               5964 kB
+ 505000  421  3.6 581056 3962764 00:54:46 Rl Bowerbird
+=== 11:01:28 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       950Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2956868 kB
+Cached:          4363308 kB
+SwapCached:       766116 kB
+SwapFree:       14839960 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559683494
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844664
+VmPeak:	 4088572 kB
+VmSize:	 3961740 kB
+VmHWM:	  647504 kB
+VmRSS:	  579888 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579976 kB
+Pss:              522085 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30184 kB
+Private_Dirty:    476552 kB
+Anonymous:        476536 kB
+Swap:               5964 kB
+ 505000  422  3.6 581032 3961740 00:55:08 Sl Bowerbird
+=== 11:01:30 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       950Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2961872 kB
+Cached:          4367492 kB
+SwapCached:       766128 kB
+SwapFree:       14839980 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559683556
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844695
+VmPeak:	 4088572 kB
+VmSize:	 3964812 kB
+VmHWM:	  647504 kB
+VmRSS:	  580504 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              580496 kB
+Pss:              522605 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30200 kB
+Private_Dirty:    477056 kB
+Anonymous:        477040 kB
+Swap:               5964 kB
+ 505000  424  3.6 580176 3964812 00:55:29 Rl Bowerbird
+=== 11:01:33 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       935Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2952040 kB
+Cached:          4380224 kB
+SwapCached:       766164 kB
+SwapFree:       14840168 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559684011
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844862
+VmPeak:	 4088572 kB
+VmSize:	 3963788 kB
+VmHWM:	  647504 kB
+VmRSS:	  579876 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579876 kB
+Pss:              521985 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30200 kB
+Private_Dirty:    476436 kB
+Anonymous:        476420 kB
+Swap:               5964 kB
+ 505000  425  3.6 580104 3963788 00:55:50 Sl Bowerbird
+=== 11:01:35 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       930Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2949592 kB
+Cached:          4388504 kB
+SwapCached:       766168 kB
+SwapFree:       14840168 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559684137
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844925
+VmPeak:	 4088572 kB
+VmSize:	 3963788 kB
+VmHWM:	  647504 kB
+VmRSS:	  580344 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              580344 kB
+Pss:              522452 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30204 kB
+Private_Dirty:    476900 kB
+Anonymous:        476884 kB
+Swap:               5964 kB
+ 505000  427  3.6 580200 3963788 00:56:12 Rl Bowerbird
+=== 11:01:37 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       938Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2958584 kB
+Cached:          4379076 kB
+SwapCached:       766172 kB
+SwapFree:       14840256 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559684284
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490844981
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  579900 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579932 kB
+Pss:              522039 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30208 kB
+Private_Dirty:    476484 kB
+Anonymous:        476468 kB
+Swap:               5964 kB
+ 505000  429  3.6 579900 3962764 00:56:33 Sl Bowerbird
+=== 11:01:39 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       937Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2962512 kB
+Cached:          4383900 kB
+SwapCached:       766172 kB
+SwapFree:       14840284 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559684545
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490845155
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  579912 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579912 kB
+Pss:              522021 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30208 kB
+Private_Dirty:    476464 kB
+Anonymous:        476448 kB
+Swap:               5964 kB
+ 505000  430  3.6 579904 3962764 00:56:55 Rl Bowerbird
+=== 11:01:41 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       926Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2952432 kB
+Cached:          4384400 kB
+SwapCached:       766176 kB
+SwapFree:       14840288 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559685007
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490845254
+VmPeak:	 4088572 kB
+VmSize:	 3962764 kB
+VmHWM:	  647504 kB
+VmRSS:	  579896 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              579960 kB
+Pss:              522069 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30208 kB
+Private_Dirty:    476512 kB
+Anonymous:        476496 kB
+Swap:               5964 kB
+ 505000  432  3.6 580076 3962764 00:57:17 Sl Bowerbird
+=== 11:01:43 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       903Mi       1.7Gi       4.5Gi       2.8Gi
+MemAvailable:    2952440 kB
+Cached:          4384140 kB
+SwapCached:       766184 kB
+SwapFree:       14840428 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559685355
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490845395
+VmPeak:	 4088572 kB
+VmSize:	 3962796 kB
+VmHWM:	  647504 kB
+VmRSS:	  579052 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              580808 kB
+Pss:              522917 kB
+Shared_Clean:      73168 kB
+Shared_Dirty:         72 kB
+Private_Clean:     30768 kB
+Private_Dirty:    476800 kB
+Anonymous:        476752 kB
+Swap:               5964 kB
+ 505000  433  3.6 581676 3962796 00:57:39 Rl Bowerbird
+=== 11:01:45 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       1.0Gi       1.7Gi       4.5Gi       2.9Gi
+MemAvailable:    3077620 kB
+Cached:          4380852 kB
+SwapCached:       766196 kB
+SwapFree:       14858960 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559717319
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490870803
+VmPeak:	 4088572 kB
+VmSize:	 3989952 kB
+VmHWM:	  710160 kB
+VmRSS:	  603792 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              604208 kB
+Pss:              548987 kB
+Shared_Clean:      70224 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31748 kB
+Private_Dirty:    502164 kB
+Anonymous:        502144 kB
+Swap:               5964 kB
+ 505000  434  3.7 604200 3989952 00:57:55 Sl Bowerbird
+=== 11:01:47 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       950Mi       1.7Gi       4.6Gi       2.9Gi
+MemAvailable:    3019012 kB
+Cached:          4414228 kB
+SwapCached:       766200 kB
+SwapFree:       14860116 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=559718577
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490871423
+VmPeak:	 4088572 kB
+VmSize:	 3989952 kB
+VmHWM:	  710160 kB
+VmRSS:	  601600 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601600 kB
+Pss:              546379 kB
+Shared_Clean:      70224 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31852 kB
+Private_Dirty:    499452 kB
+Anonymous:        499432 kB
+Swap:               5964 kB
+ 505000  436  3.7 601632 3989952 00:58:15 Sl Bowerbird
+=== 11:01:49 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       872Mi       1.7Gi       4.6Gi       2.8Gi
+MemAvailable:    2953212 kB
+Cached:          4465200 kB
+SwapCached:       766284 kB
+SwapFree:       14857652 kB
+some avg10=0.18 avg60=0.03 avg300=0.00 total=559740524
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490885333
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601228 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601324 kB
+Pss:              546239 kB
+Shared_Clean:      70000 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499576 kB
+Anonymous:        499560 kB
+Swap:               5964 kB
+ 505000  437  3.7 601228 3988512 00:58:30 Rl Bowerbird
+=== 11:01:51 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       863Mi       1.7Gi       4.6Gi       2.8Gi
+MemAvailable:    2948904 kB
+Cached:          4464076 kB
+SwapCached:       766288 kB
+SwapFree:       14858824 kB
+some avg10=0.14 avg60=0.03 avg300=0.00 total=559741501
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490885837
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601104 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601104 kB
+Pss:              546019 kB
+Shared_Clean:      70000 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499356 kB
+Anonymous:        499340 kB
+Swap:               5964 kB
+ 505000  437  3.7 601072 3988512 00:58:45 Sl Bowerbird
+=== 11:01:53 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       771Mi       1.7Gi       4.7Gi       2.8Gi
+MemAvailable:    2915276 kB
+Cached:          4525996 kB
+SwapCached:       766328 kB
+SwapFree:       14859392 kB
+some avg10=0.12 avg60=0.03 avg300=0.00 total=559747119
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490889239
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601104 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601104 kB
+Pss:              546017 kB
+Shared_Clean:      70000 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499356 kB
+Anonymous:        499340 kB
+Swap:               5964 kB
+ 505000  438  3.7 601072 3988512 00:59:00 Sl Bowerbird
+=== 11:01:55 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       814Mi       1.7Gi       4.7Gi       2.8Gi
+MemAvailable:    2966700 kB
+Cached:          4527596 kB
+SwapCached:       766492 kB
+SwapFree:       14856748 kB
+some avg10=0.09 avg60=0.03 avg300=0.00 total=559755521
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490895197
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601192 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              600992 kB
+Pss:              545938 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499284 kB
+Anonymous:        499268 kB
+Swap:               5964 kB
+ 505000  439  3.7 601128 3988512 00:59:16 Sl Bowerbird
+=== 11:01:57 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       806Mi       1.7Gi       4.7Gi       2.8Gi
+MemAvailable:    2959904 kB
+Cached:          4528540 kB
+SwapCached:       766500 kB
+SwapFree:       14856808 kB
+some avg10=0.08 avg60=0.02 avg300=0.00 total=559755766
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490895293
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601076 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601076 kB
+Pss:              546022 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499368 kB
+Anonymous:        499352 kB
+Swap:               5964 kB
+ 505000  440  3.7 601204 3988512 00:59:31 Sl Bowerbird
+=== 11:01:59 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       800Mi       1.7Gi       4.7Gi       2.8Gi
+MemAvailable:    2959156 kB
+Cached:          4534864 kB
+SwapCached:       766508 kB
+SwapFree:       14856840 kB
+some avg10=0.06 avg60=0.02 avg300=0.00 total=559755967
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490895423
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601044 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601044 kB
+Pss:              545990 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499336 kB
+Anonymous:        499320 kB
+Swap:               5964 kB
+ 505000  440  3.7 601172 3988512 00:59:47 Sl Bowerbird
+=== 11:02:02 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       801Mi       1.7Gi       4.7Gi       2.8Gi
+MemAvailable:    2963656 kB
+Cached:          4529620 kB
+SwapCached:       766508 kB
+SwapFree:       14856876 kB
+some avg10=0.05 avg60=0.02 avg300=0.00 total=559756334
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490895743
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601044 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601044 kB
+Pss:              545990 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499336 kB
+Anonymous:        499320 kB
+Swap:               5964 kB
+ 505000  441  3.7 601108 3988512 01:00:03 Sl Bowerbird
+=== 11:02:04 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       790Mi       1.7Gi       4.7Gi       2.8Gi
+MemAvailable:    2962808 kB
+Cached:          4536028 kB
+SwapCached:       766512 kB
+SwapFree:       14856936 kB
+some avg10=0.04 avg60=0.02 avg300=0.00 total=559757221
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490896243
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601108 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601108 kB
+Pss:              546054 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499400 kB
+Anonymous:        499384 kB
+Swap:               5964 kB
+ 505000  442  3.7 601172 3988512 01:00:19 Sl Bowerbird
+=== 11:02:06 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       779Mi       1.7Gi       4.7Gi       2.8Gi
+MemAvailable:    2956720 kB
+Cached:          4540724 kB
+SwapCached:       766520 kB
+SwapFree:       14856988 kB
+some avg10=0.03 avg60=0.02 avg300=0.00 total=559757607
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490896522
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601108 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601108 kB
+Pss:              546054 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499400 kB
+Anonymous:        499384 kB
+Swap:               5964 kB
+ 505000  443  3.7 601108 3988512 01:00:35 Sl Bowerbird
+=== 11:02:08 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       754Mi       1.7Gi       4.7Gi       2.8Gi
+MemAvailable:    2962400 kB
+Cached:          4572332 kB
+SwapCached:       766520 kB
+SwapFree:       14857164 kB
+some avg10=0.02 avg60=0.02 avg300=0.00 total=559758642
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490897129
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601204 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601204 kB
+Pss:              546150 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499496 kB
+Anonymous:        499480 kB
+Swap:               5964 kB
+ 505000  444  3.7 601012 3988512 01:00:51 Sl Bowerbird
+=== 11:02:10 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       751Mi       1.7Gi       4.7Gi       2.8Gi
+MemAvailable:    2960224 kB
+Cached:          4572872 kB
+SwapCached:       766520 kB
+SwapFree:       14858184 kB
+some avg10=0.02 avg60=0.02 avg300=0.00 total=559758740
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490897174
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601140 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601300 kB
+Pss:              546246 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499592 kB
+Anonymous:        499576 kB
+Swap:               5964 kB
+ 505000  445  3.7 601172 3988512 01:01:07 Rl Bowerbird
+=== 11:02:12 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       741Mi       1.7Gi       4.7Gi       2.8Gi
+MemAvailable:    2950208 kB
+Cached:          4572924 kB
+SwapCached:       766524 kB
+SwapFree:       14858508 kB
+some avg10=0.01 avg60=0.02 avg300=0.00 total=559758740
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490897174
+VmPeak:	 4088572 kB
+VmSize:	 3988512 kB
+VmHWM:	  710160 kB
+VmRSS:	  601172 kB
+VmSwap:	    5956 kB
+Threads:	60
+Rss:              601172 kB
+Pss:              546118 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499464 kB
+Anonymous:        499448 kB
+Swap:               5964 kB
+ 505000  445  3.7 601140 3988512 01:01:23 Sl Bowerbird
+=== 11:02:14 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       726Mi       1.7Gi       4.8Gi       2.9Gi
+MemAvailable:    3040956 kB
+Cached:          4679396 kB
+SwapCached:       766528 kB
+SwapFree:       14859476 kB
+some avg10=0.01 avg60=0.02 avg300=0.00 total=559762826
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490899560
+VmPeak:	 4088572 kB
+VmSize:	 3986460 kB
+VmHWM:	  710160 kB
+VmRSS:	  601088 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              601088 kB
+Pss:              546036 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499380 kB
+Anonymous:        499364 kB
+Swap:               5964 kB
+ 505000  446  3.7 600992 3986460 01:01:39 Sl Bowerbird
+=== 11:02:16 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       721Mi       1.7Gi       4.8Gi       2.9Gi
+MemAvailable:    3046148 kB
+Cached:          4689724 kB
+SwapCached:       766532 kB
+SwapFree:       14859692 kB
+some avg10=0.01 avg60=0.02 avg300=0.00 total=559763650
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490899897
+VmPeak:	 4088572 kB
+VmSize:	 3986460 kB
+VmHWM:	  710160 kB
+VmRSS:	  601024 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              601024 kB
+Pss:              545972 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31676 kB
+Private_Dirty:    499316 kB
+Anonymous:        499300 kB
+Swap:               5964 kB
+ 505000  447  3.7 600928 3986460 01:01:55 Sl Bowerbird
+=== 11:02:18 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       727Mi       1.7Gi       4.9Gi       2.9Gi
+MemAvailable:    3074148 kB
+Cached:          4712760 kB
+SwapCached:       766536 kB
+SwapFree:       14859744 kB
+some avg10=0.00 avg60=0.01 avg300=0.00 total=559763890
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490900106
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572820 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572724 kB
+Pss:              517672 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471048 kB
+Anonymous:        471032 kB
+Swap:               5964 kB
+ 505000  448  3.5 572692 3986428 01:02:11 Rl Bowerbird
+=== 11:02:20 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       724Mi       1.7Gi       4.9Gi       2.9Gi
+MemAvailable:    3081456 kB
+Cached:          4723684 kB
+SwapCached:       766536 kB
+SwapFree:       14859756 kB
+some avg10=0.00 avg60=0.01 avg300=0.00 total=559764221
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490900361
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572756 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572756 kB
+Pss:              517704 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471080 kB
+Anonymous:        471064 kB
+Swap:               5964 kB
+ 505000  449  3.5 572916 3986428 01:02:27 Rl Bowerbird
+=== 11:02:22 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       717Mi       1.7Gi       4.9Gi       2.9Gi
+MemAvailable:    3077584 kB
+Cached:          4725812 kB
+SwapCached:       766536 kB
+SwapFree:       14859784 kB
+some avg10=0.00 avg60=0.01 avg300=0.00 total=559764482
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490900609
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572724 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572724 kB
+Pss:              517672 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471048 kB
+Anonymous:        471032 kB
+Swap:               5964 kB
+ 505000  449  3.5 572724 3986428 01:02:42 Rl Bowerbird
+=== 11:02:24 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       718Mi       1.7Gi       4.9Gi       2.9Gi
+MemAvailable:    3088040 kB
+Cached:          4735132 kB
+SwapCached:       766540 kB
+SwapFree:       14860104 kB
+some avg10=0.00 avg60=0.01 avg300=0.00 total=559767404
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490902474
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572724 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572596 kB
+Pss:              517544 kB
+Shared_Clean:      69960 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    470920 kB
+Anonymous:        470904 kB
+Swap:               5964 kB
+ 505000  450  3.5 572692 3986428 01:02:58 Sl Bowerbird
+=== 11:02:26 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       798Mi       1.7Gi       4.8Gi       3.0Gi
+MemAvailable:    3138560 kB
+Cached:          4682640 kB
+SwapCached:       766548 kB
+SwapFree:       14857692 kB
+some avg10=0.18 avg60=0.04 avg300=0.00 total=559785685
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490915581
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572756 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572756 kB
+Pss:              517799 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471176 kB
+Anonymous:        471160 kB
+Swap:               5964 kB
+ 505000  451  3.5 572724 3986428 01:03:13 Rl Bowerbird
+=== 11:02:28 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       792Mi       1.7Gi       4.8Gi       3.0Gi
+MemAvailable:    3133416 kB
+Cached:          4683908 kB
+SwapCached:       766476 kB
+SwapFree:       14857712 kB
+some avg10=0.15 avg60=0.04 avg300=0.00 total=559785715
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490915612
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572628 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572628 kB
+Pss:              517671 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471048 kB
+Anonymous:        471032 kB
+Swap:               5964 kB
+ 505000  452  3.5 572660 3986428 01:03:29 Sl Bowerbird
+=== 11:02:30 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       806Mi       1.6Gi       4.8Gi       3.0Gi
+MemAvailable:    3151392 kB
+Cached:          4670700 kB
+SwapCached:       766484 kB
+SwapFree:       14857848 kB
+some avg10=0.12 avg60=0.04 avg300=0.00 total=559786034
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490915904
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572564 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572564 kB
+Pss:              517607 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    470984 kB
+Anonymous:        470968 kB
+Swap:               5964 kB
+ 505000  453  3.5 572564 3986428 01:03:45 Sl Bowerbird
+=== 11:02:32 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       770Mi       1.7Gi       4.8Gi       3.0Gi
+MemAvailable:    3114648 kB
+Cached:          4698840 kB
+SwapCached:       766488 kB
+SwapFree:       14858004 kB
+some avg10=0.10 avg60=0.04 avg300=0.00 total=559786035
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490915904
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572628 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572564 kB
+Pss:              517607 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    470984 kB
+Anonymous:        470968 kB
+Swap:               5964 kB
+ 505000  453  3.5 572628 3986428 01:04:01 Sl Bowerbird
+=== 11:02:34 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       774Mi       1.7Gi       4.8Gi       3.0Gi
+MemAvailable:    3120284 kB
+Cached:          4690660 kB
+SwapCached:       766488 kB
+SwapFree:       14858012 kB
+some avg10=0.08 avg60=0.04 avg300=0.00 total=559786252
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490916074
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572660 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572660 kB
+Pss:              517703 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471080 kB
+Anonymous:        471064 kB
+Swap:               5964 kB
+ 505000  454  3.5 572516 3986428 01:04:17 Sl Bowerbird
+=== 11:02:37 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       777Mi       1.7Gi       4.8Gi       3.0Gi
+MemAvailable:    3123764 kB
+Cached:          4684412 kB
+SwapCached:       766492 kB
+SwapFree:       14858032 kB
+some avg10=0.06 avg60=0.03 avg300=0.00 total=559786372
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490916112
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572564 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572564 kB
+Pss:              517607 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    470984 kB
+Anonymous:        470968 kB
+Swap:               5964 kB
+ 505000  455  3.5 572564 3986428 01:04:33 Sl Bowerbird
+=== 11:02:39 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       789Mi       1.6Gi       4.8Gi       3.0Gi
+MemAvailable:    3140608 kB
+Cached:          4672500 kB
+SwapCached:       766500 kB
+SwapFree:       14858164 kB
+some avg10=0.05 avg60=0.03 avg300=0.00 total=559787209
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490916729
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572660 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572660 kB
+Pss:              517703 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471080 kB
+Anonymous:        471064 kB
+Swap:               5964 kB
+ 505000  456  3.5 572660 3986428 01:04:48 Sl Bowerbird
+=== 11:02:41 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       778Mi       1.6Gi       4.8Gi       3.0Gi
+MemAvailable:    3139152 kB
+Cached:          4681848 kB
+SwapCached:       766532 kB
+SwapFree:       14858404 kB
+some avg10=0.04 avg60=0.03 avg300=0.00 total=559787324
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490916840
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572596 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572596 kB
+Pss:              517639 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471016 kB
+Anonymous:        471000 kB
+Swap:               5964 kB
+ 505000  456  3.5 572564 3986428 01:05:04 Sl Bowerbird
+=== 11:02:43 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       766Mi       1.6Gi       4.8Gi       3.0Gi
+MemAvailable:    3133076 kB
+Cached:          4688072 kB
+SwapCached:       766532 kB
+SwapFree:       14858408 kB
+some avg10=0.03 avg60=0.03 avg300=0.00 total=559787360
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490916875
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572596 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572596 kB
+Pss:              517639 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471016 kB
+Anonymous:        471000 kB
+Swap:               5964 kB
+ 505000  457  3.5 572596 3986428 01:05:20 Sl Bowerbird
+=== 11:02:45 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       770Mi       1.6Gi       4.8Gi       3.0Gi
+MemAvailable:    3138700 kB
+Cached:          4684356 kB
+SwapCached:       766532 kB
+SwapFree:       14858440 kB
+some avg10=0.02 avg60=0.03 avg300=0.00 total=559788210
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490917511
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572628 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572628 kB
+Pss:              517671 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471048 kB
+Anonymous:        471032 kB
+Swap:               5964 kB
+ 505000  458  3.5 572628 3986428 01:05:36 Sl Bowerbird
+=== 11:02:47 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       800Mi       1.6Gi       4.8Gi       3.0Gi
+MemAvailable:    3169288 kB
+Cached:          4682044 kB
+SwapCached:       766532 kB
+SwapFree:       14858468 kB
+some avg10=0.02 avg60=0.03 avg300=0.00 total=559788687
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490917700
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572564 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572564 kB
+Pss:              517608 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    470984 kB
+Anonymous:        470968 kB
+Swap:               5964 kB
+ 505000  459  3.5 572468 3986428 01:05:52 Sl Bowerbird
+=== 11:02:49 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       804Mi       1.6Gi       4.8Gi       3.0Gi
+MemAvailable:    3186732 kB
+Cached:          4694448 kB
+SwapCached:       766552 kB
+SwapFree:       14859060 kB
+some avg10=0.01 avg60=0.03 avg300=0.00 total=559788830
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490917792
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572652 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572652 kB
+Pss:              517696 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471072 kB
+Anonymous:        471056 kB
+Swap:               5964 kB
+ 505000  459  3.5 572596 3986428 01:06:08 Sl Bowerbird
+=== 11:02:51 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       795Mi       1.6Gi       4.8Gi       3.0Gi
+MemAvailable:    3181832 kB
+Cached:          4698624 kB
+SwapCached:       766592 kB
+SwapFree:       14859308 kB
+some avg10=0.01 avg60=0.02 avg300=0.00 total=559788914
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490917841
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572620 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572620 kB
+Pss:              517664 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471040 kB
+Anonymous:        471024 kB
+Swap:               5964 kB
+ 505000  460  3.5 572620 3986428 01:06:24 Sl Bowerbird
+=== 11:02:53 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       805Mi       1.6Gi       4.8Gi       3.0Gi
+MemAvailable:    3196036 kB
+Cached:          4703132 kB
+SwapCached:       766628 kB
+SwapFree:       14859496 kB
+some avg10=0.01 avg60=0.02 avg300=0.00 total=559789485
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490918194
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572532 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572532 kB
+Pss:              517576 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    470952 kB
+Anonymous:        470936 kB
+Swap:               5964 kB
+ 505000  461  3.5 572532 3986428 01:06:40 Sl Bowerbird
+=== 11:02:55 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       796Mi       1.6Gi       4.9Gi       3.0Gi
+MemAvailable:    3184436 kB
+Cached:          4713844 kB
+SwapCached:       766628 kB
+SwapFree:       14859512 kB
+some avg10=0.01 avg60=0.02 avg300=0.00 total=559789485
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490918195
+VmPeak:	 4088572 kB
+VmSize:	 3986428 kB
+VmHWM:	  710160 kB
+VmRSS:	  572692 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572692 kB
+Pss:              517736 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471112 kB
+Anonymous:        471096 kB
+Swap:               5964 kB
+ 505000  462  3.5 572532 3986428 01:06:56 Rl Bowerbird
+=== 11:02:57 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       760Mi       1.7Gi       4.9Gi       3.0Gi
+MemAvailable:    3153380 kB
+Cached:          4732636 kB
+SwapCached:       766628 kB
+SwapFree:       14859656 kB
+some avg10=0.00 avg60=0.02 avg300=0.00 total=559789737
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490918278
+VmPeak:	 4088572 kB
+VmSize:	 3985380 kB
+VmHWM:	  710160 kB
+VmRSS:	  572756 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572660 kB
+Pss:              517704 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471080 kB
+Anonymous:        471064 kB
+Swap:               5964 kB
+ 505000  462  3.5 572628 3985380 01:07:12 Rl Bowerbird
+=== 11:02:59 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       910Mi       1.6Gi       4.8Gi       3.1Gi
+MemAvailable:    3254660 kB
+Cached:          4651492 kB
+SwapCached:       766684 kB
+SwapFree:       14856864 kB
+some avg10=0.00 avg60=0.02 avg300=0.00 total=559791547
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490919910
+VmPeak:	 4088572 kB
+VmSize:	 3985380 kB
+VmHWM:	  710160 kB
+VmRSS:	  572564 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572564 kB
+Pss:              517608 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    470984 kB
+Anonymous:        470968 kB
+Swap:               5964 kB
+ 505000  463  3.5 572820 3985380 01:07:27 Sl Bowerbird
+=== 11:03:01 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       926Mi       1.6Gi       4.8Gi       3.1Gi
+MemAvailable:    3281440 kB
+Cached:          4649776 kB
+SwapCached:       766712 kB
+SwapFree:       14857424 kB
+some avg10=0.00 avg60=0.02 avg300=0.00 total=559791832
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490920181
+VmPeak:	 4088572 kB
+VmSize:	 3985380 kB
+VmHWM:	  710160 kB
+VmRSS:	  572476 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572604 kB
+Pss:              517648 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471024 kB
+Anonymous:        471008 kB
+Swap:               5964 kB
+ 505000  464  3.5 572572 3985380 01:07:42 Rl Bowerbird
+=== 11:03:03 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       901Mi       1.6Gi       4.8Gi       3.1Gi
+MemAvailable:    3257744 kB
+Cached:          4648792 kB
+SwapCached:       766736 kB
+SwapFree:       14857688 kB
+some avg10=0.00 avg60=0.02 avg300=0.00 total=559792064
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490920332
+VmPeak:	 4088572 kB
+VmSize:	 3985380 kB
+VmHWM:	  710160 kB
+VmRSS:	  572604 kB
+VmSwap:	    5956 kB
+Threads:	59
+Rss:              572604 kB
+Pss:              517648 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     31644 kB
+Private_Dirty:    471024 kB
+Anonymous:        471008 kB
+Swap:               5964 kB
+ 505000  464  3.5 572604 3985380 01:07:56 Sl Bowerbird
+=== 11:03:05 PID=505000 ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi        12Gi       785Mi       1.6Gi       4.8Gi       3.0Gi
+MemAvailable:    3153672 kB
+Cached:          4695764 kB
+SwapCached:       766736 kB
+SwapFree:       14857876 kB
+some avg10=0.00 avg60=0.02 avg300=0.00 total=559792483
+full avg10=0.00 avg60=0.00 avg300=0.00 total=490920560
+VmPeak:	 4088572 kB
+VmSize:	 4005904 kB
+VmHWM:	  710160 kB
+VmRSS:	  597680 kB
+VmSwap:	    5956 kB
+Threads:	62
+Rss:              597520 kB
+Pss:              542562 kB
+Shared_Clean:      69864 kB
+Shared_Dirty:         72 kB
+Private_Clean:     32116 kB
+Private_Dirty:    495468 kB
+Anonymous:        495420 kB
+Swap:               5964 kB
+ 505000  465  3.7 597616 4005904 01:08:15 Sl Bowerbird

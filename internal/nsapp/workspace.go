@@ -1425,6 +1425,9 @@ func (w *Workspace) RefreshAll() {
 				w.LoadVariantGroup(active.ID)
 				w.syncPreviewIndexForItem(active, items)
 			}
+			if lib != nil && w.host != nil {
+				w.host.refreshMemoryLimit()
+			}
 			if fetchErr != nil {
 				w.Toast(ui.ToastError, fetchErr.Error())
 			}

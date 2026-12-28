@@ -792,11 +792,11 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 										TestID: "settings-perf-memory-limit-mb",
 										Value:  func() int { return host.prefs.Get().PerfMemoryLimitMB },
 										Options: []ui.Option[int]{
-											{Value: 96, Label: "96 MB"},
-											{Value: 160, Label: "160 MB"},
 											{Value: 256, Label: "256 MB"},
 											{Value: 384, Label: "384 MB"},
 											{Value: 512, Label: "512 MB"},
+											{Value: 1024, Label: "1 GB"},
+											{Value: 2048, Label: "2 GB"},
 										},
 										OnChange: func(v int) {
 											updateSettingsPrefs(host, ws, func(p *Prefs) {

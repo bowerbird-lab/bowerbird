@@ -1084,8 +1084,6 @@ func (m *LibraryManager) initSchema(db *sql.DB) error {
 			added_at INTEGER NOT NULL,
 			PRIMARY KEY (item_id, folder_id)
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_item_folders_folder ON item_folders(folder_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_item_folders_item ON item_folders(item_id)`,
 	}
 
 	for _, stmt := range statements {
@@ -1114,8 +1112,8 @@ func (m *LibraryManager) initSchema(db *sql.DB) error {
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_active_order ON items(COALESCE(in_trash, 0), imported_at DESC, id DESC, dominant_color)")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_trash_order ON items(in_trash, trashed_at DESC, imported_at DESC, id DESC) WHERE in_trash = 1")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_rating ON items(COALESCE(in_trash, 0), COALESCE(rating, 0))")
+	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_active_tags ON items(COALESCE(in_trash, 0), tags) WHERE tags != ''")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_item_folders_folder_item ON item_folders(folder_id, item_id)")
-	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_item_folders_item_folder ON item_folders(item_id, folder_id)")
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS tags (
 		name TEXT PRIMARY KEY,
 		created_at INTEGER NOT NULL,
@@ -2040,7 +2038,7 @@ func (m *LibraryManager) findDuplicateByHex(db *sql.DB, contentHex string) (*Ite
 	return nil, nil
 }
 
-const sqliteDSNOptions = "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-16000)&_pragma=temp_store(MEMORY)"
+const sqliteDSNOptions = "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-32000)&_pragma=temp_store(MEMORY)"
 
 const (
 	libraryManifestName  = "library.json"
@@ -2088,8 +2086,8 @@ func openLibraryDB(dbPath string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(2)
-	db.SetConnMaxIdleTime(30 * time.Second)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxIdleTime(5 * time.Minute)
 	return db, nil
 }
 
@@ -3560,11 +3558,9 @@ func (m *LibraryManager) GetFolders() ([]Folder, error) {
 
 	if !cacheReady {
 		cRows, err := db.Query(`
-			SELECT item_folders.folder_id, COUNT(DISTINCT item_folders.item_id)
+			SELECT folder_id, COUNT(*)
 			FROM item_folders
-			JOIN items ON item_folders.item_id = items.id
-			WHERE (items.in_trash = 0 OR items.in_trash IS NULL)
-			GROUP BY item_folders.folder_id
+			GROUP BY folder_id
 		`)
 		if err == nil {
 			for cRows.Next() {
@@ -3575,6 +3571,27 @@ func (m *LibraryManager) GetFolders() ([]Folder, error) {
 				}
 			}
 			cRows.Close()
+		}
+		tRows, tErr := db.Query(`
+			SELECT f.folder_id, COUNT(*)
+			FROM items i
+			JOIN item_folders f ON f.item_id = i.id
+			WHERE i.in_trash = 1
+			GROUP BY f.folder_id
+		`)
+		if tErr == nil {
+			for tRows.Next() {
+				var fID string
+				var count int
+				if scanErr := tRows.Scan(&fID, &count); scanErr == nil {
+					if next := counts[fID] - count; next > 0 {
+						counts[fID] = next
+					} else {
+						delete(counts, fID)
+					}
+				}
+			}
+			tRows.Close()
 		}
 	}
 
@@ -4844,7 +4861,7 @@ func (m *LibraryManager) GetTags() ([]Tag, error) {
 	m.cacheMu.RUnlock()
 
 	if !cacheReady {
-		iRows, err := db.Query("SELECT tags FROM items WHERE (in_trash = 0 OR in_trash IS NULL) AND tags != ''")
+		iRows, err := db.Query("SELECT tags FROM items WHERE COALESCE(in_trash, 0) = 0 AND tags != ''")
 		if err == nil {
 			for iRows.Next() {
 				var tagsStr string

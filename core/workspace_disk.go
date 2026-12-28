@@ -659,12 +659,26 @@ func (m *LibraryManager) diskWorkspaceStats(sortOrder string) (WorkspaceStats, e
 		return stats, nil
 	}
 	err := m.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0),
-		COALESCE(SUM(CASE WHEN COALESCE(tags,'')='' THEN 1 ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM item_folders f WHERE f.item_id=i.id) THEN 1 ELSE 0 END),0)
-		FROM items i WHERE COALESCE(i.in_trash,0)=0`).Scan(&stats.Total, &stats.TotalSize, &stats.UntaggedCount, &stats.UncategorizedCount)
+		COALESCE(SUM(CASE WHEN COALESCE(tags,'')='' THEN 1 ELSE 0 END),0)
+		FROM items i WHERE COALESCE(i.in_trash,0)=0`).Scan(&stats.Total, &stats.TotalSize, &stats.UntaggedCount)
 	if err != nil {
 		return stats, err
 	}
+	var categorized, trashedCategorized int
+	if err := m.db.QueryRow(`SELECT COUNT(DISTINCT item_id) FROM item_folders`).Scan(&categorized); err != nil {
+		return stats, err
+	}
+	if err := m.db.QueryRow(`SELECT COUNT(DISTINCT f.item_id) FROM items i JOIN item_folders f ON f.item_id = i.id WHERE i.in_trash = 1`).Scan(&trashedCategorized); err != nil {
+		return stats, err
+	}
+	activeCategorized := categorized - trashedCategorized
+	if activeCategorized < 0 {
+		activeCategorized = 0
+	}
+	if activeCategorized > stats.Total {
+		activeCategorized = stats.Total
+	}
+	stats.UncategorizedCount = stats.Total - activeCategorized
 
 	rows, err := m.db.Query(`SELECT UPPER(dominant_color) FROM
 		(SELECT i.dominant_color, ROW_NUMBER() OVER (ORDER BY ` + diskItemOrder(sortOrder, false) + `) AS sample_order

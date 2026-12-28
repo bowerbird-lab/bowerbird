@@ -378,6 +378,49 @@ func evalTopDownWaterRipple(u, v, t float64) (float64, float64) {
 	return ripple, env
 }
 
+type asciiDrawScratch struct {
+	densities  []float64
+	rippleEnvs []float64
+	mainBuf    []byte
+	redBuf     []byte
+	greenBuf   []byte
+	blueBuf    []byte
+}
+
+func (s *asciiDrawScratch) reset(cols, rows int) {
+	total := cols * rows
+	if cap(s.densities) < total {
+		s.densities = make([]float64, total)
+	} else {
+		s.densities = s.densities[:total]
+	}
+	if cap(s.rippleEnvs) < total {
+		s.rippleEnvs = make([]float64, total)
+	} else {
+		s.rippleEnvs = s.rippleEnvs[:total]
+	}
+	if cap(s.mainBuf) < cols {
+		s.mainBuf = make([]byte, cols)
+	} else {
+		s.mainBuf = s.mainBuf[:cols]
+	}
+	if cap(s.redBuf) < cols {
+		s.redBuf = make([]byte, cols)
+	} else {
+		s.redBuf = s.redBuf[:cols]
+	}
+	if cap(s.greenBuf) < cols {
+		s.greenBuf = make([]byte, cols)
+	} else {
+		s.greenBuf = s.greenBuf[:cols]
+	}
+	if cap(s.blueBuf) < cols {
+		s.blueBuf = make([]byte, cols)
+	} else {
+		s.blueBuf = s.blueBuf[:cols]
+	}
+}
+
 func drawGeneratingASCIIMatrix(
 	d *nsgocore.Drawing,
 	sz nsgocore.Size,
@@ -388,6 +431,7 @@ func drawGeneratingASCIIMatrix(
 	surface nsgocore.Color,
 	ink nsgocore.Color,
 	dark bool,
+	scratch *asciiDrawScratch,
 ) {
 	w := float64(sz.Width)
 	h := float64(sz.Height)
@@ -433,8 +477,12 @@ func drawGeneratingASCIIMatrix(
 		targetAspect = nodeW / nodeH
 	}
 
-	densities := make([]float64, cols*rows)
-	rippleEnvs := make([]float64, cols*rows)
+	if scratch == nil {
+		scratch = &asciiDrawScratch{}
+	}
+	scratch.reset(cols, rows)
+	densities := scratch.densities
+	rippleEnvs := scratch.rippleEnvs
 	for r := 0; r < rows; r++ {
 		v := 0.5
 		if rows > 1 {
@@ -484,10 +532,10 @@ func drawGeneratingASCIIMatrix(
 	scrambleLen := len(aiASCIIScrambleChars)
 	stepBase := uint64(math.Floor(t * 10.0))
 
-	mainBuf := make([]byte, cols)
-	redBuf := make([]byte, cols)
-	greenBuf := make([]byte, cols)
-	blueBuf := make([]byte, cols)
+	mainBuf := scratch.mainBuf
+	redBuf := scratch.redBuf
+	greenBuf := scratch.greenBuf
+	blueBuf := scratch.blueBuf
 
 	d.Save()
 	d.Translate(offX, offY)
@@ -685,6 +733,7 @@ func renderCanvasGeneratingNode(
 		stopAnim = cx.RequestAnimationFrame(tick)
 	})
 
+	var scratch asciiDrawScratch
 	return nsgocore.View{
 		TestID:        "canvas-generating-" + key.id,
 		PointerEvents: nsgocore.PointerEventsNone,
@@ -701,7 +750,7 @@ func renderCanvasGeneratingNode(
 				Draw: func(d *nsgocore.Drawing, sz nsgocore.Size) {
 					t := phase.Get()
 					f := refField.Get()
-					drawGeneratingASCIIMatrix(d, sz, key.nodeW, key.nodeH, f, seed, t, colors.Surface(), colors.Text(), cx.Dark())
+					drawGeneratingASCIIMatrix(d, sz, key.nodeW, key.nodeH, f, seed, t, colors.Surface(), colors.Text(), cx.Dark(), &scratch)
 				},
 			},
 		},

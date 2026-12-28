@@ -1,0 +1,83 @@
+Bowerbird PID 505000 thread sampling
+Window: 10s (/proc/<pid>/task/*/stat utime+stime delta)
+Total CPU in window: 77.2s / 10s = 7.7 cores
+Threads tracked: 60, hot (>5%): 20, uniformly hot: 18
+
+tid        cpu%  cpu10s  voluntary_ctx  nonvol_ctx
+509093     44%   4.41s   8172           3065
+505160     43%   4.31s   7574           2640
+505005     43%   4.31s   7464           2410
+509096     43%   4.28s   7939           2895
+509091     43%   4.28s   7684           2642
+509090     43%   4.28s   7577           3103
+505008     43%   4.27s   7655           2730
+505012     42%   4.25s   7715           2724
+509095     42%   4.24s   7479           2686
+509089     42%   4.24s   7552           2781
+505004     42%   4.24s   7456           2646
+505018     42%   4.23s   7424           2826
+509094     42%   4.20s   7572           2794
+509092     41%   4.08s   6940           2971
+505386     41%   4.08s   7302           2840
+505067     41%   4.07s   7026           2425
+505000     40%   4.01s   7220           2764
+505009     37%   3.73s   6417           2631
+505011      9%   0.88s   4572            834
+505019      6%   0.61s   1162            459
+
+IO delta over same 10s: read_bytes=0 write_bytes=0 syscr=1123 syscw=1115
+=> pure userspace compute, no disk/network IO.
+
+User stacks: BLOCKED. eu-stack/gdb attach fail with Operation not permitted.
+kernel.yama.ptrace_scope=1 (only descendants may ptrace), perf binary absent.
+No /debug/pprof endpoint on its listening ports 41595/41596 (404).
+
+Code suspects (generation animation):
+- internal/nsapp/view_canvas_generating.go:28 aiASCIIFrameInterval = 40ms
+- view_canvas_generating.go:664-685 RAF tick -> phase.Set(elapsed) every >=40ms, re-register RAF
+- view_canvas_generating.go:691-703 Draw -> drawGeneratingASCIIMatrix(... phase.Get() ...)
+- drawGeneratingASCIIMatrix grid capped 68x56 cells: ASCII math itself is trivial;
+  phase.Set likely invalidates/redraws the whole canvas scene each tick (25/s),
+  allocation churn + parallel render/GC across cores matches uniform 18-thread burn.
+- nsgo v0.7.0 linux RAF uses GdkFrameClock tick callback (vsync), not a busy spin:
+  internal/platform/linux/animate.go startClock/tickCallback.
+
+Verify: enable reduced motion or switch away from the generating canvas,
+resample threads for 10s; CPU should collapse if animation-driven.
+
+--- RESAMPLE 11:13:29-11:13:39 ---
+Total CPU: 82.1s/10s = 8.21 cores (baseline was 7.7)
+Hot threads (>5%): 19 of 60, top ~46% each (509089/509093/509090...)
+RSS: 563MB -> 565MB
+IO delta: read_bytes=225280 write_bytes=184320 (trivial)
+Load avg: 10.25, 10.61, 8.48
+Pattern unchanged from baseline.
+
+--- RESAMPLE 11:14:28-11:14:38 (reduced motion ON per user) ---
+Total CPU: 92.0s/10s = 9.20 cores (HIGHER than baseline 7.7-8.2)
+Hot threads: 21 of 60, top 53% each (505018/505015/505067...)
+RSS: 603MB
+IO delta: read_bytes=85762048 (85.8MB) rchar=183MB syscr=46013
+         write_bytes=94208 wchar=2.4MB
+Load avg: 11.18, 10.74, 8.66
+=> Reduced motion did NOT collapse CPU. Animation hypothesis weakened.
+   Note heavy reads this window (85MB) unlike prior windows (~0):
+   something was reading files at scale during this sample.
+
+--- HASH HYPOTHESIS CHECK (user: 10万图库, canvas时对比哈希?) ---
+Library DB: ~/Documents/素材囤积.library/index.db (117.8MB)
+  total items = 118291
+  hex_empty (NULL/'') = 0
+  no_color = 1, no_thumb = 1
+  library_meta hex_index_initialized = 1
+ensureHexIndexInitialized (core/library.go:1802, called once at library open
+line 489) early-returns when flag=1. Even when it runs, it only computes
+SHA256 for items missing hex in both DB and meta.json; DB hex+size match
+avoids file reads entirely. SHA256 sites: import dedup (single file),
+manual RescanLibrary (sidebar button only), that init backfill.
+fd sampling 20x0.5s: zero image files open.
+IO windows while burning 8 cores: rchar ~9KB/10s, syscr ~1100 (baseline);
+latest 5s: rchar=2962, read_bytes=0. The 85.8MB read window was transient
+and stopped; far too small/fast for hashing 118k files.
+Conclusion: NOT hashing/comparing the library. Burn is in-memory CPU
+over 118k items (query/index churn + GC across cores is the next suspect).

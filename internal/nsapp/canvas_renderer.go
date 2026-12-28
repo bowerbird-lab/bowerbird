@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"bowerbird/core"
+	appui "bowerbird/pkg/ui"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
@@ -1105,7 +1106,11 @@ func (r *CanvasRenderer) OnFrame(frame *gpu.Frame) {
 		return
 	}
 	gen := r.src.RenderGen()
-	motionAllowed := r.ws == nil || r.ws.prefs == nil || r.ws.prefs.Get().MotionMode != MotionReduced
+	var motionMode func() appui.MotionMode
+	if r.ws != nil {
+		motionMode = r.ws.MotionMode
+	}
+	motionAllowed := !appui.ResolveReducedMotion(r.cx, motionMode, nil)
 	animEdges := r.src.RenderMode() == CanvasRenderModeInfinite && r.edgeFlowingActive && motionAllowed
 	if !r.dirty && gen == r.lastGen && !animEdges {
 		return

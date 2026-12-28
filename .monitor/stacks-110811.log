@@ -1,0 +1,605 @@
+===== SAMPLE 1 11:08:11 =====
+PID 505000 - process
+TID 505000:
+eu-stack: dwfl_thread_getframes tid 505000: Operation not permitted
+TID 505002:
+eu-stack: dwfl_thread_getframes tid 505002: Operation not permitted
+TID 505003:
+eu-stack: dwfl_thread_getframes tid 505003: Operation not permitted
+TID 505004:
+eu-stack: dwfl_thread_getframes tid 505004: Operation not permitted
+TID 505005:
+eu-stack: dwfl_thread_getframes tid 505005: Operation not permitted
+TID 505006:
+eu-stack: dwfl_thread_getframes tid 505006: Operation not permitted
+TID 505008:
+eu-stack: dwfl_thread_getframes tid 505008: Operation not permitted
+TID 505009:
+eu-stack: dwfl_thread_getframes tid 505009: Operation not permitted
+TID 505010:
+eu-stack: dwfl_thread_getframes tid 505010: Operation not permitted
+TID 505011:
+eu-stack: dwfl_thread_getframes tid 505011: Operation not permitted
+TID 505012:
+eu-stack: dwfl_thread_getframes tid 505012: Operation not permitted
+TID 505013:
+eu-stack: dwfl_thread_getframes tid 505013: Operation not permitted
+TID 505014:
+eu-stack: dwfl_thread_getframes tid 505014: Operation not permitted
+TID 505015:
+eu-stack: dwfl_thread_getframes tid 505015: Operation not permitted
+TID 505016:
+eu-stack: dwfl_thread_getframes tid 505016: Operation not permitted
+TID 505017:
+eu-stack: dwfl_thread_getframes tid 505017: Operation not permitted
+TID 505018:
+eu-stack: dwfl_thread_getframes tid 505018: Operation not permitted
+TID 505019:
+eu-stack: dwfl_thread_getframes tid 505019: Operation not permitted
+TID 505025:
+eu-stack: dwfl_thread_getframes tid 505025: Operation not permitted
+TID 505026:
+eu-stack: dwfl_thread_getframes tid 505026: Operation not permitted
+TID 505027:
+eu-stack: dwfl_thread_getframes tid 505027: Operation not permitted
+TID 505030:
+eu-stack: dwfl_thread_getframes tid 505030: Operation not permitted
+TID 505057:
+eu-stack: dwfl_thread_getframes tid 505057: Operation not permitted
+TID 505064:
+eu-stack: dwfl_thread_getframes tid 505064: Operation not permitted
+TID 505067:
+eu-stack: dwfl_thread_getframes tid 505067: Operation not permitted
+TID 505105:
+eu-stack: dwfl_thread_getframes tid 505105: Operation not permitted
+TID 505111:
+eu-stack: dwfl_thread_getframes tid 505111: Operation not permitted
+TID 505112:
+eu-stack: dwfl_thread_getframes tid 505112: Operation not permitted
+TID 505113:
+eu-stack: dwfl_thread_getframes tid 505113: Operation not permitted
+TID 505114:
+eu-stack: dwfl_thread_getframes tid 505114: Operation not permitted
+TID 505123:
+eu-stack: dwfl_thread_getframes tid 505123: Operation not permitted
+TID 505124:
+eu-stack: dwfl_thread_getframes tid 505124: Operation not permitted
+TID 505148:
+eu-stack: dwfl_thread_getframes tid 505148: Operation not permitted
+TID 505149:
+eu-stack: dwfl_thread_getframes tid 505149: Operation not permitted
+TID 505150:
+eu-stack: dwfl_thread_getframes tid 505150: Operation not permitted
+TID 505151:
+eu-stack: dwfl_thread_getframes tid 505151: Operation not permitted
+TID 505154:
+eu-stack: dwfl_thread_getframes tid 505154: Operation not permitted
+TID 505155:
+eu-stack: dwfl_thread_getframes tid 505155: Operation not permitted
+TID 505160:
+eu-stack: dwfl_thread_getframes tid 505160: Operation not permitted
+TID 505386:
+eu-stack: dwfl_thread_getframes tid 505386: Operation not permitted
+TID 505399:
+eu-stack: dwfl_thread_getframes tid 505399: Operation not permitted
+TID 505400:
+eu-stack: dwfl_thread_getframes tid 505400: Operation not permitted
+TID 509083:
+eu-stack: dwfl_thread_getframes tid 509083: Operation not permitted
+TID 509084:
+eu-stack: dwfl_thread_getframes tid 509084: Operation not permitted
+TID 509085:
+eu-stack: dwfl_thread_getframes tid 509085: Operation not permitted
+TID 509087:
+eu-stack: dwfl_thread_getframes tid 509087: Operation not permitted
+TID 509088:
+eu-stack: dwfl_thread_getframes tid 509088: Operation not permitted
+TID 509089:
+eu-stack: dwfl_thread_getframes tid 509089: Operation not permitted
+TID 509090:
+eu-stack: dwfl_thread_getframes tid 509090: Operation not permitted
+TID 509091:
+eu-stack: dwfl_thread_getframes tid 509091: Operation not permitted
+TID 509092:
+eu-stack: dwfl_thread_getframes tid 509092: Operation not permitted
+TID 509093:
+eu-stack: dwfl_thread_getframes tid 509093: Operation not permitted
+TID 509094:
+eu-stack: dwfl_thread_getframes tid 509094: Operation not permitted
+TID 509096:
+eu-stack: dwfl_thread_getframes tid 509096: Operation not permitted
+TID 509095:
+eu-stack: dwfl_thread_getframes tid 509095: Operation not permitted
+TID 509097:
+eu-stack: dwfl_thread_getframes tid 509097: Operation not permitted
+TID 509098:
+eu-stack: dwfl_thread_getframes tid 509098: Operation not permitted
+TID 509101:
+eu-stack: dwfl_thread_getframes tid 509101: Operation not permitted
+TID 516652:
+eu-stack: dwfl_thread_getframes tid 516652: Operation not permitted
+eu-stack: Couldn't show any frames.
+===== SAMPLE 2 11:08:12 =====
+PID 505000 - process
+TID 505000:
+eu-stack: dwfl_thread_getframes tid 505000: Operation not permitted
+TID 505002:
+eu-stack: dwfl_thread_getframes tid 505002: Operation not permitted
+TID 505003:
+eu-stack: dwfl_thread_getframes tid 505003: Operation not permitted
+TID 505004:
+eu-stack: dwfl_thread_getframes tid 505004: Operation not permitted
+TID 505005:
+eu-stack: dwfl_thread_getframes tid 505005: Operation not permitted
+TID 505006:
+eu-stack: dwfl_thread_getframes tid 505006: Operation not permitted
+TID 505008:
+eu-stack: dwfl_thread_getframes tid 505008: Operation not permitted
+TID 505009:
+eu-stack: dwfl_thread_getframes tid 505009: Operation not permitted
+TID 505010:
+eu-stack: dwfl_thread_getframes tid 505010: Operation not permitted
+TID 505011:
+eu-stack: dwfl_thread_getframes tid 505011: Operation not permitted
+TID 505012:
+eu-stack: dwfl_thread_getframes tid 505012: Operation not permitted
+TID 505013:
+eu-stack: dwfl_thread_getframes tid 505013: Operation not permitted
+TID 505014:
+eu-stack: dwfl_thread_getframes tid 505014: Operation not permitted
+TID 505015:
+eu-stack: dwfl_thread_getframes tid 505015: Operation not permitted
+TID 505016:
+eu-stack: dwfl_thread_getframes tid 505016: Operation not permitted
+TID 505017:
+eu-stack: dwfl_thread_getframes tid 505017: Operation not permitted
+TID 505018:
+eu-stack: dwfl_thread_getframes tid 505018: Operation not permitted
+TID 505019:
+eu-stack: dwfl_thread_getframes tid 505019: Operation not permitted
+TID 505025:
+eu-stack: dwfl_thread_getframes tid 505025: Operation not permitted
+TID 505026:
+eu-stack: dwfl_thread_getframes tid 505026: Operation not permitted
+TID 505027:
+eu-stack: dwfl_thread_getframes tid 505027: Operation not permitted
+TID 505030:
+eu-stack: dwfl_thread_getframes tid 505030: Operation not permitted
+TID 505057:
+eu-stack: dwfl_thread_getframes tid 505057: Operation not permitted
+TID 505064:
+eu-stack: dwfl_thread_getframes tid 505064: Operation not permitted
+TID 505067:
+eu-stack: dwfl_thread_getframes tid 505067: Operation not permitted
+TID 505105:
+eu-stack: dwfl_thread_getframes tid 505105: Operation not permitted
+TID 505111:
+eu-stack: dwfl_thread_getframes tid 505111: Operation not permitted
+TID 505112:
+eu-stack: dwfl_thread_getframes tid 505112: Operation not permitted
+TID 505113:
+eu-stack: dwfl_thread_getframes tid 505113: Operation not permitted
+TID 505114:
+eu-stack: dwfl_thread_getframes tid 505114: Operation not permitted
+TID 505123:
+eu-stack: dwfl_thread_getframes tid 505123: Operation not permitted
+TID 505124:
+eu-stack: dwfl_thread_getframes tid 505124: Operation not permitted
+TID 505148:
+eu-stack: dwfl_thread_getframes tid 505148: Operation not permitted
+TID 505149:
+eu-stack: dwfl_thread_getframes tid 505149: Operation not permitted
+TID 505150:
+eu-stack: dwfl_thread_getframes tid 505150: Operation not permitted
+TID 505151:
+eu-stack: dwfl_thread_getframes tid 505151: Operation not permitted
+TID 505154:
+eu-stack: dwfl_thread_getframes tid 505154: Operation not permitted
+TID 505155:
+eu-stack: dwfl_thread_getframes tid 505155: Operation not permitted
+TID 505160:
+eu-stack: dwfl_thread_getframes tid 505160: Operation not permitted
+TID 505386:
+eu-stack: dwfl_thread_getframes tid 505386: Operation not permitted
+TID 505399:
+eu-stack: dwfl_thread_getframes tid 505399: Operation not permitted
+TID 505400:
+eu-stack: dwfl_thread_getframes tid 505400: Operation not permitted
+TID 509083:
+eu-stack: dwfl_thread_getframes tid 509083: Operation not permitted
+TID 509084:
+eu-stack: dwfl_thread_getframes tid 509084: Operation not permitted
+TID 509085:
+eu-stack: dwfl_thread_getframes tid 509085: Operation not permitted
+TID 509087:
+eu-stack: dwfl_thread_getframes tid 509087: Operation not permitted
+TID 509088:
+eu-stack: dwfl_thread_getframes tid 509088: Operation not permitted
+TID 509089:
+eu-stack: dwfl_thread_getframes tid 509089: Operation not permitted
+TID 509090:
+eu-stack: dwfl_thread_getframes tid 509090: Operation not permitted
+TID 509091:
+eu-stack: dwfl_thread_getframes tid 509091: Operation not permitted
+TID 509092:
+eu-stack: dwfl_thread_getframes tid 509092: Operation not permitted
+TID 509093:
+eu-stack: dwfl_thread_getframes tid 509093: Operation not permitted
+TID 509094:
+eu-stack: dwfl_thread_getframes tid 509094: Operation not permitted
+TID 509096:
+eu-stack: dwfl_thread_getframes tid 509096: Operation not permitted
+TID 509095:
+eu-stack: dwfl_thread_getframes tid 509095: Operation not permitted
+TID 509097:
+eu-stack: dwfl_thread_getframes tid 509097: Operation not permitted
+TID 509098:
+eu-stack: dwfl_thread_getframes tid 509098: Operation not permitted
+TID 509101:
+eu-stack: dwfl_thread_getframes tid 509101: Operation not permitted
+TID 516652:
+eu-stack: dwfl_thread_getframes tid 516652: Operation not permitted
+eu-stack: Couldn't show any frames.
+===== SAMPLE 3 11:08:13 =====
+PID 505000 - process
+TID 505000:
+eu-stack: dwfl_thread_getframes tid 505000: Operation not permitted
+TID 505002:
+eu-stack: dwfl_thread_getframes tid 505002: Operation not permitted
+TID 505003:
+eu-stack: dwfl_thread_getframes tid 505003: Operation not permitted
+TID 505004:
+eu-stack: dwfl_thread_getframes tid 505004: Operation not permitted
+TID 505005:
+eu-stack: dwfl_thread_getframes tid 505005: Operation not permitted
+TID 505006:
+eu-stack: dwfl_thread_getframes tid 505006: Operation not permitted
+TID 505008:
+eu-stack: dwfl_thread_getframes tid 505008: Operation not permitted
+TID 505009:
+eu-stack: dwfl_thread_getframes tid 505009: Operation not permitted
+TID 505010:
+eu-stack: dwfl_thread_getframes tid 505010: Operation not permitted
+TID 505011:
+eu-stack: dwfl_thread_getframes tid 505011: Operation not permitted
+TID 505012:
+eu-stack: dwfl_thread_getframes tid 505012: Operation not permitted
+TID 505013:
+eu-stack: dwfl_thread_getframes tid 505013: Operation not permitted
+TID 505014:
+eu-stack: dwfl_thread_getframes tid 505014: Operation not permitted
+TID 505015:
+eu-stack: dwfl_thread_getframes tid 505015: Operation not permitted
+TID 505016:
+eu-stack: dwfl_thread_getframes tid 505016: Operation not permitted
+TID 505017:
+eu-stack: dwfl_thread_getframes tid 505017: Operation not permitted
+TID 505018:
+eu-stack: dwfl_thread_getframes tid 505018: Operation not permitted
+TID 505019:
+eu-stack: dwfl_thread_getframes tid 505019: Operation not permitted
+TID 505025:
+eu-stack: dwfl_thread_getframes tid 505025: Operation not permitted
+TID 505026:
+eu-stack: dwfl_thread_getframes tid 505026: Operation not permitted
+TID 505027:
+eu-stack: dwfl_thread_getframes tid 505027: Operation not permitted
+TID 505030:
+eu-stack: dwfl_thread_getframes tid 505030: Operation not permitted
+TID 505057:
+eu-stack: dwfl_thread_getframes tid 505057: Operation not permitted
+TID 505064:
+eu-stack: dwfl_thread_getframes tid 505064: Operation not permitted
+TID 505067:
+eu-stack: dwfl_thread_getframes tid 505067: Operation not permitted
+TID 505105:
+eu-stack: dwfl_thread_getframes tid 505105: Operation not permitted
+TID 505111:
+eu-stack: dwfl_thread_getframes tid 505111: Operation not permitted
+TID 505112:
+eu-stack: dwfl_thread_getframes tid 505112: Operation not permitted
+TID 505113:
+eu-stack: dwfl_thread_getframes tid 505113: Operation not permitted
+TID 505114:
+eu-stack: dwfl_thread_getframes tid 505114: Operation not permitted
+TID 505123:
+eu-stack: dwfl_thread_getframes tid 505123: Operation not permitted
+TID 505124:
+eu-stack: dwfl_thread_getframes tid 505124: Operation not permitted
+TID 505148:
+eu-stack: dwfl_thread_getframes tid 505148: Operation not permitted
+TID 505149:
+eu-stack: dwfl_thread_getframes tid 505149: Operation not permitted
+TID 505150:
+eu-stack: dwfl_thread_getframes tid 505150: Operation not permitted
+TID 505151:
+eu-stack: dwfl_thread_getframes tid 505151: Operation not permitted
+TID 505154:
+eu-stack: dwfl_thread_getframes tid 505154: Operation not permitted
+TID 505155:
+eu-stack: dwfl_thread_getframes tid 505155: Operation not permitted
+TID 505160:
+eu-stack: dwfl_thread_getframes tid 505160: Operation not permitted
+TID 505386:
+eu-stack: dwfl_thread_getframes tid 505386: Operation not permitted
+TID 505399:
+eu-stack: dwfl_thread_getframes tid 505399: Operation not permitted
+TID 505400:
+eu-stack: dwfl_thread_getframes tid 505400: Operation not permitted
+TID 509083:
+eu-stack: dwfl_thread_getframes tid 509083: Operation not permitted
+TID 509084:
+eu-stack: dwfl_thread_getframes tid 509084: Operation not permitted
+TID 509085:
+eu-stack: dwfl_thread_getframes tid 509085: Operation not permitted
+TID 509087:
+eu-stack: dwfl_thread_getframes tid 509087: Operation not permitted
+TID 509088:
+eu-stack: dwfl_thread_getframes tid 509088: Operation not permitted
+TID 509089:
+eu-stack: dwfl_thread_getframes tid 509089: Operation not permitted
+TID 509090:
+eu-stack: dwfl_thread_getframes tid 509090: Operation not permitted
+TID 509091:
+eu-stack: dwfl_thread_getframes tid 509091: Operation not permitted
+TID 509092:
+eu-stack: dwfl_thread_getframes tid 509092: Operation not permitted
+TID 509093:
+eu-stack: dwfl_thread_getframes tid 509093: Operation not permitted
+TID 509094:
+eu-stack: dwfl_thread_getframes tid 509094: Operation not permitted
+TID 509096:
+eu-stack: dwfl_thread_getframes tid 509096: Operation not permitted
+TID 509095:
+eu-stack: dwfl_thread_getframes tid 509095: Operation not permitted
+TID 509097:
+eu-stack: dwfl_thread_getframes tid 509097: Operation not permitted
+TID 509098:
+eu-stack: dwfl_thread_getframes tid 509098: Operation not permitted
+TID 509101:
+eu-stack: dwfl_thread_getframes tid 509101: Operation not permitted
+TID 516652:
+eu-stack: dwfl_thread_getframes tid 516652: Operation not permitted
+eu-stack: Couldn't show any frames.
+===== SAMPLE 4 11:08:14 =====
+PID 505000 - process
+TID 505000:
+eu-stack: dwfl_thread_getframes tid 505000: Operation not permitted
+TID 505002:
+eu-stack: dwfl_thread_getframes tid 505002: Operation not permitted
+TID 505003:
+eu-stack: dwfl_thread_getframes tid 505003: Operation not permitted
+TID 505004:
+eu-stack: dwfl_thread_getframes tid 505004: Operation not permitted
+TID 505005:
+eu-stack: dwfl_thread_getframes tid 505005: Operation not permitted
+TID 505006:
+eu-stack: dwfl_thread_getframes tid 505006: Operation not permitted
+TID 505008:
+eu-stack: dwfl_thread_getframes tid 505008: Operation not permitted
+TID 505009:
+eu-stack: dwfl_thread_getframes tid 505009: Operation not permitted
+TID 505010:
+eu-stack: dwfl_thread_getframes tid 505010: Operation not permitted
+TID 505011:
+eu-stack: dwfl_thread_getframes tid 505011: Operation not permitted
+TID 505012:
+eu-stack: dwfl_thread_getframes tid 505012: Operation not permitted
+TID 505013:
+eu-stack: dwfl_thread_getframes tid 505013: Operation not permitted
+TID 505014:
+eu-stack: dwfl_thread_getframes tid 505014: Operation not permitted
+TID 505015:
+eu-stack: dwfl_thread_getframes tid 505015: Operation not permitted
+TID 505016:
+eu-stack: dwfl_thread_getframes tid 505016: Operation not permitted
+TID 505017:
+eu-stack: dwfl_thread_getframes tid 505017: Operation not permitted
+TID 505018:
+eu-stack: dwfl_thread_getframes tid 505018: Operation not permitted
+TID 505019:
+eu-stack: dwfl_thread_getframes tid 505019: Operation not permitted
+TID 505025:
+eu-stack: dwfl_thread_getframes tid 505025: Operation not permitted
+TID 505026:
+eu-stack: dwfl_thread_getframes tid 505026: Operation not permitted
+TID 505027:
+eu-stack: dwfl_thread_getframes tid 505027: Operation not permitted
+TID 505030:
+eu-stack: dwfl_thread_getframes tid 505030: Operation not permitted
+TID 505057:
+eu-stack: dwfl_thread_getframes tid 505057: Operation not permitted
+TID 505064:
+eu-stack: dwfl_thread_getframes tid 505064: Operation not permitted
+TID 505067:
+eu-stack: dwfl_thread_getframes tid 505067: Operation not permitted
+TID 505105:
+eu-stack: dwfl_thread_getframes tid 505105: Operation not permitted
+TID 505111:
+eu-stack: dwfl_thread_getframes tid 505111: Operation not permitted
+TID 505112:
+eu-stack: dwfl_thread_getframes tid 505112: Operation not permitted
+TID 505113:
+eu-stack: dwfl_thread_getframes tid 505113: Operation not permitted
+TID 505114:
+eu-stack: dwfl_thread_getframes tid 505114: Operation not permitted
+TID 505123:
+eu-stack: dwfl_thread_getframes tid 505123: Operation not permitted
+TID 505124:
+eu-stack: dwfl_thread_getframes tid 505124: Operation not permitted
+TID 505148:
+eu-stack: dwfl_thread_getframes tid 505148: Operation not permitted
+TID 505149:
+eu-stack: dwfl_thread_getframes tid 505149: Operation not permitted
+TID 505150:
+eu-stack: dwfl_thread_getframes tid 505150: Operation not permitted
+TID 505151:
+eu-stack: dwfl_thread_getframes tid 505151: Operation not permitted
+TID 505154:
+eu-stack: dwfl_thread_getframes tid 505154: Operation not permitted
+TID 505155:
+eu-stack: dwfl_thread_getframes tid 505155: Operation not permitted
+TID 505160:
+eu-stack: dwfl_thread_getframes tid 505160: Operation not permitted
+TID 505386:
+eu-stack: dwfl_thread_getframes tid 505386: Operation not permitted
+TID 505399:
+eu-stack: dwfl_thread_getframes tid 505399: Operation not permitted
+TID 505400:
+eu-stack: dwfl_thread_getframes tid 505400: Operation not permitted
+TID 509083:
+eu-stack: dwfl_thread_getframes tid 509083: Operation not permitted
+TID 509084:
+eu-stack: dwfl_thread_getframes tid 509084: Operation not permitted
+TID 509085:
+eu-stack: dwfl_thread_getframes tid 509085: Operation not permitted
+TID 509087:
+eu-stack: dwfl_thread_getframes tid 509087: Operation not permitted
+TID 509088:
+eu-stack: dwfl_thread_getframes tid 509088: Operation not permitted
+TID 509089:
+eu-stack: dwfl_thread_getframes tid 509089: Operation not permitted
+TID 509090:
+eu-stack: dwfl_thread_getframes tid 509090: Operation not permitted
+TID 509091:
+eu-stack: dwfl_thread_getframes tid 509091: Operation not permitted
+TID 509092:
+eu-stack: dwfl_thread_getframes tid 509092: Operation not permitted
+TID 509093:
+eu-stack: dwfl_thread_getframes tid 509093: Operation not permitted
+TID 509094:
+eu-stack: dwfl_thread_getframes tid 509094: Operation not permitted
+TID 509096:
+eu-stack: dwfl_thread_getframes tid 509096: Operation not permitted
+TID 509095:
+eu-stack: dwfl_thread_getframes tid 509095: Operation not permitted
+TID 509097:
+eu-stack: dwfl_thread_getframes tid 509097: Operation not permitted
+TID 509098:
+eu-stack: dwfl_thread_getframes tid 509098: Operation not permitted
+TID 509101:
+eu-stack: dwfl_thread_getframes tid 509101: Operation not permitted
+TID 516652:
+eu-stack: dwfl_thread_getframes tid 516652: Operation not permitted
+eu-stack: Couldn't show any frames.
+===== SAMPLE 5 11:08:15 =====
+PID 505000 - process
+TID 505000:
+eu-stack: dwfl_thread_getframes tid 505000: Operation not permitted
+TID 505002:
+eu-stack: dwfl_thread_getframes tid 505002: Operation not permitted
+TID 505003:
+eu-stack: dwfl_thread_getframes tid 505003: Operation not permitted
+TID 505004:
+eu-stack: dwfl_thread_getframes tid 505004: Operation not permitted
+TID 505005:
+eu-stack: dwfl_thread_getframes tid 505005: Operation not permitted
+TID 505006:
+eu-stack: dwfl_thread_getframes tid 505006: Operation not permitted
+TID 505008:
+eu-stack: dwfl_thread_getframes tid 505008: Operation not permitted
+TID 505009:
+eu-stack: dwfl_thread_getframes tid 505009: Operation not permitted
+TID 505010:
+eu-stack: dwfl_thread_getframes tid 505010: Operation not permitted
+TID 505011:
+eu-stack: dwfl_thread_getframes tid 505011: Operation not permitted
+TID 505012:
+eu-stack: dwfl_thread_getframes tid 505012: Operation not permitted
+TID 505013:
+eu-stack: dwfl_thread_getframes tid 505013: Operation not permitted
+TID 505014:
+eu-stack: dwfl_thread_getframes tid 505014: Operation not permitted
+TID 505015:
+eu-stack: dwfl_thread_getframes tid 505015: Operation not permitted
+TID 505016:
+eu-stack: dwfl_thread_getframes tid 505016: Operation not permitted
+TID 505017:
+eu-stack: dwfl_thread_getframes tid 505017: Operation not permitted
+TID 505018:
+eu-stack: dwfl_thread_getframes tid 505018: Operation not permitted
+TID 505019:
+eu-stack: dwfl_thread_getframes tid 505019: Operation not permitted
+TID 505025:
+eu-stack: dwfl_thread_getframes tid 505025: Operation not permitted
+TID 505026:
+eu-stack: dwfl_thread_getframes tid 505026: Operation not permitted
+TID 505027:
+eu-stack: dwfl_thread_getframes tid 505027: Operation not permitted
+TID 505030:
+eu-stack: dwfl_thread_getframes tid 505030: Operation not permitted
+TID 505057:
+eu-stack: dwfl_thread_getframes tid 505057: Operation not permitted
+TID 505064:
+eu-stack: dwfl_thread_getframes tid 505064: Operation not permitted
+TID 505067:
+eu-stack: dwfl_thread_getframes tid 505067: Operation not permitted
+TID 505105:
+eu-stack: dwfl_thread_getframes tid 505105: Operation not permitted
+TID 505111:
+eu-stack: dwfl_thread_getframes tid 505111: Operation not permitted
+TID 505112:
+eu-stack: dwfl_thread_getframes tid 505112: Operation not permitted
+TID 505113:
+eu-stack: dwfl_thread_getframes tid 505113: Operation not permitted
+TID 505114:
+eu-stack: dwfl_thread_getframes tid 505114: Operation not permitted
+TID 505123:
+eu-stack: dwfl_thread_getframes tid 505123: Operation not permitted
+TID 505124:
+eu-stack: dwfl_thread_getframes tid 505124: Operation not permitted
+TID 505148:
+eu-stack: dwfl_thread_getframes tid 505148: Operation not permitted
+TID 505149:
+eu-stack: dwfl_thread_getframes tid 505149: Operation not permitted
+TID 505150:
+eu-stack: dwfl_thread_getframes tid 505150: Operation not permitted
+TID 505151:
+eu-stack: dwfl_thread_getframes tid 505151: Operation not permitted
+TID 505154:
+eu-stack: dwfl_thread_getframes tid 505154: Operation not permitted
+TID 505155:
+eu-stack: dwfl_thread_getframes tid 505155: Operation not permitted
+TID 505160:
+eu-stack: dwfl_thread_getframes tid 505160: Operation not permitted
+TID 505386:
+eu-stack: dwfl_thread_getframes tid 505386: Operation not permitted
+TID 505399:
+eu-stack: dwfl_thread_getframes tid 505399: Operation not permitted
+TID 505400:
+eu-stack: dwfl_thread_getframes tid 505400: Operation not permitted
+TID 509083:
+eu-stack: dwfl_thread_getframes tid 509083: Operation not permitted
+TID 509084:
+eu-stack: dwfl_thread_getframes tid 509084: Operation not permitted
+TID 509085:
+eu-stack: dwfl_thread_getframes tid 509085: Operation not permitted
+TID 509087:
+eu-stack: dwfl_thread_getframes tid 509087: Operation not permitted
+TID 509088:
+eu-stack: dwfl_thread_getframes tid 509088: Operation not permitted
+TID 509089:
+eu-stack: dwfl_thread_getframes tid 509089: Operation not permitted
+TID 509090:
+eu-stack: dwfl_thread_getframes tid 509090: Operation not permitted
+TID 509091:
+eu-stack: dwfl_thread_getframes tid 509091: Operation not permitted
+TID 509092:
+eu-stack: dwfl_thread_getframes tid 509092: Operation not permitted
+TID 509093:
+eu-stack: dwfl_thread_getframes tid 509093: Operation not permitted
+TID 509094:
+eu-stack: dwfl_thread_getframes tid 509094: Operation not permitted
+TID 509096:
+eu-stack: dwfl_thread_getframes tid 509096: Operation not permitted
+TID 509095:
+eu-stack: dwfl_thread_getframes tid 509095: Operation not permitted
+TID 509097:
+eu-stack: dwfl_thread_getframes tid 509097: Operation not permitted
+TID 509098:
+eu-stack: dwfl_thread_getframes tid 509098: Operation not permitted
+TID 509101:
+eu-stack: dwfl_thread_getframes tid 509101: Operation not permitted
+TID 516652:
+eu-stack: dwfl_thread_getframes tid 516652: Operation not permitted
+eu-stack: Couldn't show any frames.

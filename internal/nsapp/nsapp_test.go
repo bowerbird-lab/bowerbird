@@ -1140,6 +1140,44 @@ func TestPerfPresetsAndTransitions(t *testing.T) {
 	}
 }
 
+func TestEffectiveMemoryLimitBytesAndNormalizePrefs(t *testing.T) {
+	def := DefaultPrefs()
+	if def.PerfMemoryReclaim {
+		t.Fatalf("DefaultPrefs PerfMemoryReclaim = true, want false")
+	}
+	if def.PerfMemoryLimitMB != 512 {
+		t.Fatalf("DefaultPrefs PerfMemoryLimitMB = %d, want 512", def.PerfMemoryLimitMB)
+	}
+
+	low := NormalizePrefs(Prefs{PerfMemoryLimitMB: 96})
+	if low.PerfMemoryLimitMB != minPerfMemoryLimitMB {
+		t.Fatalf("NormalizePrefs(96) = %d, want %d", low.PerfMemoryLimitMB, minPerfMemoryLimitMB)
+	}
+	oldBalanced := NormalizePrefs(Prefs{PerfMemoryLimitMB: 160})
+	if oldBalanced.PerfMemoryLimitMB != minPerfMemoryLimitMB {
+		t.Fatalf("NormalizePrefs(160) = %d, want %d", oldBalanced.PerfMemoryLimitMB, minPerfMemoryLimitMB)
+	}
+	if got := NormalizePrefs(Prefs{PerfMemoryLimitMB: 0}).PerfMemoryLimitMB; got != 0 {
+		t.Fatalf("NormalizePrefs(0) = %d, want 0", got)
+	}
+	if got := NormalizePrefs(Prefs{PerfMemoryLimitMB: 1024}).PerfMemoryLimitMB; got != 1024 {
+		t.Fatalf("NormalizePrefs(1024) = %d, want 1024", got)
+	}
+
+	if got := effectiveMemoryLimitBytes(0, 100<<20, 20<<20); got != math.MaxInt64 {
+		t.Fatalf("effectiveMemoryLimitBytes(0) = %d, want MaxInt64", got)
+	}
+	if got := effectiveMemoryLimitBytes(512, 50<<20, 20<<20); got != 512<<20 {
+		t.Fatalf("effectiveMemoryLimitBytes(512, 50M, 20M) = %d, want %d", got, 512<<20)
+	}
+	if got := effectiveMemoryLimitBytes(160, 170<<20, 40<<20); got != 380<<20 {
+		t.Fatalf("effectiveMemoryLimitBytes(160, 170M, 40M) = %d, want %d", got, 380<<20)
+	}
+	if got := effectiveMemoryLimitBytes(256, math.MaxUint64, 0); got != math.MaxInt64 {
+		t.Fatalf("effectiveMemoryLimitBytes overflow = %d, want MaxInt64", got)
+	}
+}
+
 func TestWorkspace_DragItemIDsFollowSelection(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)

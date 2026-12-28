@@ -232,8 +232,8 @@ func DefaultPrefs() Prefs {
 		PerfIdleCacheTrim:    true,
 		PerfIdleThumbKeep:    64,
 		PerfThumbCacheMB:     128,
-		PerfMemoryReclaim:    true,
-		PerfMemoryLimitMB:    160,
+		PerfMemoryReclaim:    false,
+		PerfMemoryLimitMB:    512,
 		EnableTransitions:    true,
 	}
 }
@@ -284,6 +284,9 @@ func NormalizePrefs(p Prefs) Prefs {
 	if p.PerfProfile == "" {
 		p.PerfProfile = "balanced"
 	}
+	if p.PerfMemoryLimitMB > 0 && p.PerfMemoryLimitMB < minPerfMemoryLimitMB {
+		p.PerfMemoryLimitMB = minPerfMemoryLimitMB
+	}
 	if p.PinnedFilters == nil {
 		p.PinnedFilters = slices.Clone(applogic.DefaultPinnedFilterCriteria)
 	}
@@ -291,6 +294,8 @@ func NormalizePrefs(p Prefs) Prefs {
 	p.RailPinned = normalizeRailPinned(p.RailPinned)
 	return p
 }
+
+const minPerfMemoryLimitMB = 256
 
 func applyPerfPreset(p *Prefs, preset string) {
 	if p == nil {
@@ -304,7 +309,7 @@ func applyPerfPreset(p *Prefs, preset string) {
 		p.PerfIdleThumbKeep = 32
 		p.PerfThumbCacheMB = 64
 		p.PerfMemoryReclaim = true
-		p.PerfMemoryLimitMB = 96
+		p.PerfMemoryLimitMB = 256
 		p.EnableTransitions = false
 	case "high-performance":
 		p.PerfProfile = "high-performance"
@@ -313,7 +318,7 @@ func applyPerfPreset(p *Prefs, preset string) {
 		p.PerfIdleThumbKeep = 128
 		p.PerfThumbCacheMB = 256
 		p.PerfMemoryReclaim = false
-		p.PerfMemoryLimitMB = 384
+		p.PerfMemoryLimitMB = 1024
 		p.EnableTransitions = true
 	default:
 		p.PerfProfile = "balanced"
@@ -321,17 +326,17 @@ func applyPerfPreset(p *Prefs, preset string) {
 		p.PerfIdleCacheTrim = true
 		p.PerfIdleThumbKeep = 64
 		p.PerfThumbCacheMB = 128
-		p.PerfMemoryReclaim = true
-		p.PerfMemoryLimitMB = 160
+		p.PerfMemoryReclaim = false
+		p.PerfMemoryLimitMB = 512
 		p.EnableTransitions = true
 	}
 }
 
 func detectPerfProfile(p Prefs) string {
 	switch {
-	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 32 && p.PerfThumbCacheMB == 64 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 96 && !p.EnableTransitions:
+	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 32 && p.PerfThumbCacheMB == 64 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 256 && !p.EnableTransitions:
 		return "low-memory"
-	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 64 && p.PerfThumbCacheMB == 128 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 160 && p.EnableTransitions:
+	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 64 && p.PerfThumbCacheMB == 128 && !p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 512 && p.EnableTransitions:
 		return "balanced"
 	case !p.PerfReleasePixels && !p.PerfIdleCacheTrim && p.PerfThumbCacheMB == 256 && !p.PerfMemoryReclaim && p.EnableTransitions:
 		return "high-performance"
