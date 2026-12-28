@@ -73,6 +73,7 @@ type Workspace struct {
 
 	mu         sync.Mutex
 	bound      bool
+	secondary  bool
 	syncLoad   bool
 	extensions []PreviewExtension
 	overlays   []PreviewOverlay
@@ -161,6 +162,7 @@ type Workspace struct {
 	importSeq             atomic.Uint64
 	activeImportID        atomic.Uint64
 	localImports          atomic.Int32
+	switchingLib          atomic.Bool
 	pageTick              *nsgocore.Signal[int]
 	layoutRev             *nsgocore.Signal[int]
 	canvasPosMu           sync.RWMutex
@@ -321,20 +323,22 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 
 	if w.host != nil {
 		w.host.BindScope(cx)
-		w.host.mu.Lock()
-		if w.host.mainWS == nil {
-			w.host.mainWS = w
+		if !w.secondary {
+			w.host.mu.Lock()
+			if w.host.mainWS == nil {
+				w.host.mainWS = w
+			}
+			if w.host.workspaces == nil {
+				w.host.workspaces = make(map[string]*Workspace)
+			}
+			if _, exists := w.host.workspaces["main"]; !exists {
+				w.host.workspaces["main"] = w.host.mainWS
+			}
+			if w.host.activeWSKey == "" {
+				w.host.activeWSKey = "main"
+			}
+			w.host.mu.Unlock()
 		}
-		if w.host.workspaces == nil {
-			w.host.workspaces = make(map[string]*Workspace)
-		}
-		if _, exists := w.host.workspaces["main"]; !exists {
-			w.host.workspaces["main"] = w.host.mainWS
-		}
-		if w.host.activeWSKey == "" {
-			w.host.activeWSKey = "main"
-		}
-		w.host.mu.Unlock()
 	}
 	p := DefaultPrefs()
 	if w.host != nil {
@@ -546,7 +550,7 @@ func (w *Workspace) isDisposed() bool {
 }
 
 func (w *Workspace) shouldRefreshForLibraryOpened() bool {
-	if w == nil || w.svc == nil || w.isDisposed() {
+	if w == nil || w.svc == nil || w.isDisposed() || w.switchingLib.Load() {
 		return false
 	}
 	cur := w.library.Get()
@@ -633,6 +637,22 @@ func (w *Workspace) Dispose() {
 	w.thumbPathMu.Lock()
 	w.thumbPathCache = nil
 	w.thumbPathMu.Unlock()
+	w.canvasPosMu.Lock()
+	w.canvasPosScope = ""
+	w.canvasPos = nil
+	w.canvasPosMu.Unlock()
+	w.itemsCount.Store(0)
+	w.InvalidateCanvasItemCache()
+	w.canvasSaveMu.Lock()
+	if w.canvasSaveTimer != nil {
+		w.canvasSaveTimer.Stop()
+		w.canvasSaveTimer = nil
+	}
+	w.canvasPendingSaveID = ""
+	w.canvasPendingSaveData = nil
+	w.canvasSaveMu.Unlock()
+	w.activeCanvasEngine = nil
+	w.shortcuts = nil
 	w.itemIndexMu.Lock()
 	w.itemIndexByID = nil
 	w.itemIndexMu.Unlock()
@@ -670,6 +690,18 @@ func (w *Workspace) Dispose() {
 		}
 		if w.aiScores != nil {
 			w.aiScores.Set(nil)
+		}
+		if w.canvases != nil {
+			w.canvases.Set(nil)
+		}
+		if w.activeCanvas != nil {
+			w.activeCanvas.Set(nil)
+		}
+		if w.canvasID != nil {
+			w.canvasID.Set("")
+		}
+		if w.canvasSelectedNodeIDs != nil {
+			w.canvasSelectedNodeIDs.Set(nil)
 		}
 		if w.library != nil {
 			w.library.Set(nil)
@@ -1407,7 +1439,9 @@ func (w *Workspace) RefreshAll() {
 				finishCancelled()
 				return
 			}
-			canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
+			if curNav != NavCanvases && curNav != NavTags {
+				canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
+			}
 		}
 
 		apply := func() {
@@ -1446,7 +1480,9 @@ func (w *Workspace) RefreshAll() {
 				w.LoadVariantGroup(active.ID)
 				w.syncPreviewIndexForItem(active, items)
 			}
-			if lib != nil && w.host != nil {
+			if libChanged && w.host != nil {
+				w.host.ScheduleMemoryReclaim(true)
+			} else if lib != nil && w.host != nil {
 				w.host.refreshMemoryLimit()
 			}
 			if fetchErr != nil {
@@ -1523,7 +1559,10 @@ func (w *Workspace) RefreshWorkspace() {
 				w.folderPreviews.Set(nil)
 			})
 		}
-		canvasPos, _ := w.svc.GetCanvasPositions(scopeKey)
+		var canvasPos map[string]core.CanvasItemPosition
+		if curNav != NavCanvases && curNav != NavTags {
+			canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
+		}
 		if runAI {
 			aiRes, aiErr := w.svc.AISearchWorkspace(aiReq)
 			st := w.svc.GetAISearchStatus()
@@ -1651,6 +1690,27 @@ func (w *Workspace) clearLibraryState() {
 	w.itemIndexMu.Lock()
 	w.itemIndexByID = nil
 	w.itemIndexMu.Unlock()
+	w.folderIdx = applogic.NewFolderIndex(nil)
+	if w.host == nil || w.host.onEngineGoroutine() {
+		if w.items != nil {
+			w.items.Set(nil)
+		}
+		if w.folders != nil {
+			w.folders.Set(nil)
+		}
+		if w.folderPreviews != nil {
+			w.folderPreviews.Set(nil)
+		}
+		if w.tags != nil {
+			w.tags.Set(nil)
+		}
+		if w.totalCount != nil {
+			w.totalCount.Set(0)
+		}
+		if w.totalSize != nil {
+			w.totalSize.Set(0)
+		}
+	}
 }
 
 func canvasScopeKeyFor(nav, folderID string) string {
@@ -1708,16 +1768,29 @@ func (w *Workspace) CanvasPositions() map[string]core.CanvasItemPosition {
 	return out
 }
 
+func (w *Workspace) CopyFreeformPositions() map[string]gallery.CanvasPoint {
+	if w == nil {
+		return nil
+	}
+	w.canvasPosMu.RLock()
+	defer w.canvasPosMu.RUnlock()
+	if len(w.canvasPos) == 0 {
+		return nil
+	}
+	out := make(map[string]gallery.CanvasPoint, len(w.canvasPos))
+	for id, pos := range w.canvasPos {
+		out[id] = gallery.CanvasPoint{X: pos.X, Y: pos.Y, ZOrder: pos.ZOrder}
+	}
+	return out
+}
+
 func (w *Workspace) setCanvasPositions(scopeKey string, pos map[string]core.CanvasItemPosition) {
 	if w == nil {
 		return
 	}
 	var cp map[string]core.CanvasItemPosition
 	if len(pos) > 0 {
-		cp = make(map[string]core.CanvasItemPosition, len(pos))
-		for k, v := range pos {
-			cp[k] = v
-		}
+		cp = pos
 	}
 	w.canvasPosMu.Lock()
 	w.canvasPosScope = scopeKey
@@ -3285,7 +3358,10 @@ func (w *Workspace) SwitchLibrary(path string) {
 	if w.host != nil && w.host.PeerStore() != nil {
 		_ = w.host.PeerStore().SetActive("")
 	}
-	if _, err := w.svc.OpenLibrary(path); err != nil {
+	w.switchingLib.Store(true)
+	_, err := w.svc.OpenLibrary(path)
+	w.switchingLib.Store(false)
+	if err != nil {
 		w.Toast(ui.ToastError, err.Error())
 		return
 	}
@@ -3293,9 +3369,6 @@ func (w *Workspace) SwitchLibrary(path string) {
 	w.CloseMobileSidebar()
 	w.RefreshAll()
 	w.bumpPeerRev()
-	if w.host != nil {
-		w.host.ScheduleMemoryReclaim(true)
-	}
 }
 
 func (w *Workspace) IsSidebarOpen() bool {
@@ -3475,7 +3548,7 @@ func (w *Workspace) ItemImagePathCached(item core.Item) string {
 				if w.thumbPathCache == nil {
 					w.thumbPathCache = make(map[string]string, 256)
 				}
-				if len(w.thumbPathCache) > 131072 {
+				if len(w.thumbPathCache) > 8192 {
 					clear(w.thumbPathCache)
 				}
 				w.thumbPathCache[itemDir] = resolved

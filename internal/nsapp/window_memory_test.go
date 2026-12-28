@@ -322,3 +322,128 @@ func TestEnterLightweightModeReleasesSecondaryWindowLibrariesAndReopensCleanly(t
 		t.Fatalf("expected freshly bound mainWS after reopening from lightweight mode, got %+v", reopenedWS)
 	}
 }
+
+func TestMainWindowCloseReleasesLibraryAndSecondaryDoesNotHijackMain(t *testing.T) {
+	mgr, svc, host, app, libA, libB := setupMultiWindowTestHost(t)
+	seedTestLibraryItems(t, libB.Path, 2000)
+
+	var mainWS *Workspace
+	app.Post(func() {
+		host.mu.RLock()
+		mainWS = host.mainWS
+		host.mu.RUnlock()
+		if _, err := svc.OpenLibrary(libB.Path); err != nil {
+			t.Errorf("main svc OpenLibrary libB: %v", err)
+		}
+	})
+	app.Settle()
+	if got := mgr.Pool().RefCount(libB.Path); got != 1 {
+		t.Fatalf("RefCount(libB) with main open = %d, want 1", got)
+	}
+	if got := len(mainWS.items.Get()); got != 2000 {
+		t.Fatalf("mainWS items = %d, want 2000", got)
+	}
+
+	var win1Key string
+	var ws1 *Workspace
+	var win1 *desktop.Window
+	app.Post(func() {
+		host.OpenNewMainWindow(libA.Path)
+		host.mu.RLock()
+		win1Key = host.activeWSKey
+		ws1 = host.workspaces[win1Key]
+		win1 = host.keyedWins[win1Key]
+		host.mu.RUnlock()
+	})
+	app.Settle()
+
+	app.Post(func() {
+		host.CloseWindow("main")
+	})
+	app.Settle()
+
+	host.mu.RLock()
+	hasMainWin := host.mainWin != nil
+	hasMainWS := host.mainWS != nil
+	_, hasMainKey := host.workspaces["main"]
+	_, hasMainKeyed := host.keyedWins["main"]
+	_, hasMainScope := host.winScopes["main"]
+	activeKey := host.activeWSKey
+	host.mu.RUnlock()
+
+	if hasMainWin || hasMainWS || hasMainKey || hasMainKeyed || hasMainScope {
+		t.Fatalf("main window state retained after close (win=%v ws=%v wsKey=%v keyed=%v scope=%v)", hasMainWin, hasMainWS, hasMainKey, hasMainKeyed, hasMainScope)
+	}
+	if activeKey != win1Key {
+		t.Fatalf("activeWSKey after closing main = %q, want %q", activeKey, win1Key)
+	}
+	if got := mgr.Pool().RefCount(libB.Path); got != 0 {
+		t.Fatalf("RefCount(libB) after closing main = %d, want 0", got)
+	}
+	if !mainWS.isDisposed() || mainWS.itemsCount.Load() != 0 || len(mainWS.items.Get()) != 0 || len(mainWS.canvasPos) != 0 {
+		t.Fatalf("closed mainWS not fully cleared (disposed=%v itemsCount=%d items=%d canvasPos=%d)",
+			mainWS.isDisposed(), mainWS.itemsCount.Load(), len(mainWS.items.Get()), len(mainWS.canvasPos))
+	}
+
+	wpWS1 := weak.Make(ws1)
+	wpWin1 := weak.Make(win1)
+	app.Post(func() {
+		if _, err := ws1.svc.OpenLibrary(libB.Path); err != nil {
+			t.Errorf("ws1 OpenLibrary libB: %v", err)
+		}
+	})
+	app.Settle()
+
+	var win2Key string
+	app.Post(func() {
+		host.OpenNewMainWindow(libA.Path)
+		host.mu.RLock()
+		win2Key = host.activeWSKey
+		host.mu.RUnlock()
+	})
+	app.Settle()
+
+	host.mu.RLock()
+	hijackedMain := host.mainWS != nil
+	_, hijackedKey := host.workspaces["main"]
+	host.mu.RUnlock()
+	if hijackedMain || hijackedKey {
+		t.Fatalf("secondary window hijacked main slot (mainWS=%v hasMainKey=%v)", hijackedMain, hijackedKey)
+	}
+
+	app.Post(func() {
+		host.CloseWindow(win1Key)
+	})
+	app.Settle()
+	ws1 = nil
+	win1 = nil
+	runtime.GC()
+	runtime.GC()
+
+	if wpWS1.Value() != nil {
+		t.Fatalf("closed secondary Workspace ws1 is still reachable after GC")
+	}
+	if wpWin1.Value() != nil {
+		t.Fatalf("closed secondary desktop.Window win1 is still reachable after GC")
+	}
+	if got := mgr.Pool().RefCount(libB.Path); got != 0 {
+		t.Fatalf("RefCount(libB) after closing ws1 = %d, want 0", got)
+	}
+	host.mu.RLock()
+	activeKey = host.activeWSKey
+	host.mu.RUnlock()
+	if activeKey != win2Key {
+		t.Fatalf("activeWSKey after closing ws1 = %q, want %q", activeKey, win2Key)
+	}
+
+	app.Post(func() {
+		host.OpenMainWindow()
+	})
+	app.Settle()
+	host.mu.RLock()
+	reopened := host.mainWS
+	host.mu.RUnlock()
+	if reopened == nil || !reopened.bound || reopened.isDisposed() {
+		t.Fatalf("expected reopened mainWS to be bound and live, got %+v", reopened)
+	}
+}

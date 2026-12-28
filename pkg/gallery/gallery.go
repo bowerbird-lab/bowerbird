@@ -182,12 +182,38 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	})
 
 	gpuState := newGPUCanvasState(cx)
-	cx.Cleanup(func() {
-		gpuState.atlas.Close()
-	})
-
 	var justifiedPlanRing [3]uikit.GalleryPlan
 	justifiedRingIdx := 0
+	var prevGPUPlan planState
+	var hasPrevGPUPlan bool
+	cx.Cleanup(func() {
+		gpuState.atlas.Close()
+		gpuState.atlas.ReleaseMemory()
+		gpuState.scene.Reset()
+		gpuState.visibleScratch = nil
+		gpuState.hudQueryScratch = nil
+		gpuState.lookAheadScratch = nil
+		gpuState.tileScratch = nil
+		gpuState.preloadPathsScratch = nil
+		gpuState.visMarks = nil
+		gpuState.decodeAllowMarks = nil
+		gpuState.packScratch = nil
+		gpuState.hudScratch = nil
+		gpuState.marqueeHitsScratch = nil
+		gpuState.marqueeNextScratch = nil
+		gpuState.lastHUDItems = nil
+		gpuState.valueDragIDs = nil
+		gpuState.valueDragSkip = nil
+		gpuState.lastLocalSel = nil
+		gpuState.finishSpacePan = nil
+		gpuState.onMarqueeScroll = nil
+		gpuState.onFreeformDragScroll = nil
+		gpuState.onValueDragScroll = nil
+		gpuState.pagesOverlayActive = nil
+		clear(justifiedPlanRing[:])
+		prevGPUPlan = planState{}
+		hasPrevGPUPlan = false
+	})
 	planMemo := nsgocore.NewMemoFunc(cx, func() planState {
 		lp := layoutPrefsMemo.Get()
 		var cw float32
@@ -579,8 +605,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	}
 
 	var gpuHadFreeformInit bool
-	var prevGPUPlan planState
-	var hasPrevGPUPlan bool
 	var prevGPULayoutRev int
 	cx.Effect(func() {
 		if !useGPUMemo.Get() {

@@ -25,7 +25,7 @@ const (
 	aiASCIIScrambleChars     = ".:;-=+*x#%/\\^~"
 	aiASCIISampleCols        = 56
 	aiASCIISampleRows        = 56
-	aiASCIIFrameInterval     = 40 * time.Millisecond
+	aiASCIIFrameInterval     = 66 * time.Millisecond
 	aiASCIIFieldCacheMaxSize = 32
 )
 
@@ -385,6 +385,23 @@ type asciiDrawScratch struct {
 	redBuf     []byte
 	greenBuf   []byte
 	blueBuf    []byte
+	chW        float32
+	hasChW     bool
+}
+
+func fillTrimmedASCIIRow(d *nsgocore.Drawing, buf []byte, baseX, y, chW float32, font nsgocore.Font) {
+	start := 0
+	for start < len(buf) && buf[start] == ' ' {
+		start++
+	}
+	if start >= len(buf) {
+		return
+	}
+	end := len(buf)
+	for end > start && buf[end-1] == ' ' {
+		end--
+	}
+	d.FillText(string(buf[start:end]), baseX+float32(start)*chW, y, font)
 }
 
 func (s *asciiDrawScratch) reset(cols, rows int) {
@@ -453,10 +470,19 @@ func drawGeneratingASCIIMatrix(
 	d.SetTextAlign(nsgocore.TextAlignLeft)
 	d.SetTextBaseline(nsgocore.BaselineTop)
 
-	measured := d.MeasureText("MMMMMMMM", font)
-	chW := refFontSize * 0.60
-	if measured > 0 {
-		chW = measured / 8.0
+	if scratch == nil {
+		scratch = &asciiDrawScratch{}
+	}
+	chW := float32(refFontSize * 0.60)
+	if scratch.hasChW {
+		chW = scratch.chW
+	} else {
+		measured := d.MeasureText("MMMMMMMM", font)
+		if measured > 0 {
+			chW = measured / 8.0
+			scratch.chW = chW
+			scratch.hasChW = true
+		}
 	}
 	chH := refFontSize * 0.96
 
@@ -477,9 +503,6 @@ func drawGeneratingASCIIMatrix(
 		targetAspect = nodeW / nodeH
 	}
 
-	if scratch == nil {
-		scratch = &asciiDrawScratch{}
-	}
 	scratch.reset(cols, rows)
 	densities := scratch.densities
 	rippleEnvs := scratch.rippleEnvs
@@ -631,19 +654,19 @@ func drawGeneratingASCIIMatrix(
 
 		if hasRed {
 			d.SetFillColor(redCol)
-			d.FillText(string(redBuf), rowX-dx, rowY-dy, font)
+			fillTrimmedASCIIRow(d, redBuf, rowX-dx, rowY-dy, chW, font)
 		}
 		if hasGreen {
 			d.SetFillColor(greenCol)
-			d.FillText(string(greenBuf), rowX+dx*0.35, rowY+dy*1.15, font)
+			fillTrimmedASCIIRow(d, greenBuf, rowX+dx*0.35, rowY+dy*1.15, chW, font)
 		}
 		if hasBlue {
 			d.SetFillColor(blueCol)
-			d.FillText(string(blueBuf), rowX+dx, rowY+dy*0.45, font)
+			fillTrimmedASCIIRow(d, blueBuf, rowX+dx, rowY+dy*0.45, chW, font)
 		}
 		if hasMain {
 			d.SetFillColor(mainCol)
-			d.FillText(string(mainBuf), rowX, rowY, font)
+			fillTrimmedASCIIRow(d, mainBuf, rowX, rowY, chW, font)
 		}
 	}
 

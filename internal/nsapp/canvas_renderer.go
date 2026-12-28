@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"bowerbird/core"
 	appui "bowerbird/pkg/ui"
@@ -373,12 +374,26 @@ func packFloats(dst []byte, vals ...float32) {
 	}
 }
 
+const (
+	canvasTexDecodeMaxConcurrency = 3
+	canvasTexCacheMaxBytes        = 128 << 20
+	canvasTexCacheMaxEntries      = 256
+	canvasTexThumbScreenThreshold = 420.0
+	canvasTexThumbMaxSide         = 512
+	canvasTexFullMaxSide          = 2048
+)
+
+var canvasTexDecodeSem = make(chan struct{}, canvasTexDecodeMaxConcurrency)
+
 type gpuTextureEntry struct {
-	tex     *gpu.Texture
-	bg      *gpu.BindGroup
-	aspect  float32
-	loading bool
-	failed  bool
+	tex       *gpu.Texture
+	bg        *gpu.BindGroup
+	aspect    float32
+	sizeBytes int64
+	lastUsed  uint64
+	loading   bool
+	failed    bool
+	evicted   atomic.Bool
 }
 
 type gpuInstanceRange struct {
@@ -496,7 +511,11 @@ type CanvasRenderer struct {
 	edgeFlowingActive bool
 
 	texCache      map[string]*gpuTextureEntry
+	texCacheBytes int64
 	itemPathCache map[string]canvasImagePaths
+	frameSeq      uint64
+	texGen        atomic.Uint64
+	disposed      atomic.Bool
 
 	physW   int
 	physH   int
@@ -529,6 +548,77 @@ func (r *CanvasRenderer) OnResize(w, h int) {
 	}
 }
 
+func (r *CanvasRenderer) closeTextureEntry(ent *gpuTextureEntry) {
+	if ent == nil {
+		return
+	}
+	ent.evicted.Store(true)
+	if ent.sizeBytes > 0 {
+		r.texCacheBytes -= ent.sizeBytes
+		if r.texCacheBytes < 0 {
+			r.texCacheBytes = 0
+		}
+		ent.sizeBytes = 0
+	}
+	if ent.bg != nil {
+		_ = ent.bg.Close()
+		ent.bg = nil
+	}
+	if ent.tex != nil {
+		_ = ent.tex.Close()
+		ent.tex = nil
+	}
+}
+
+func (r *CanvasRenderer) resetTextures() {
+	r.texGen.Add(1)
+	for k, ent := range r.texCache {
+		r.closeTextureEntry(ent)
+		delete(r.texCache, k)
+	}
+	r.texCacheBytes = 0
+}
+
+func (r *CanvasRenderer) evictTexturesIfNeeded() {
+	for r.texCacheBytes > canvasTexCacheMaxBytes || len(r.texCache) > canvasTexCacheMaxEntries {
+		var victimKey string
+		var victimEnt *gpuTextureEntry
+		oldest := ^uint64(0)
+		for k, ent := range r.texCache {
+			if ent == nil || ent.loading || ent.lastUsed >= r.frameSeq {
+				continue
+			}
+			if ent.lastUsed < oldest {
+				oldest = ent.lastUsed
+				victimKey = k
+				victimEnt = ent
+			}
+		}
+		if victimEnt == nil {
+			break
+		}
+		r.closeTextureEntry(victimEnt)
+		delete(r.texCache, victimKey)
+	}
+}
+
+func (r *CanvasRenderer) Dispose() {
+	if r == nil {
+		return
+	}
+	r.disposed.Store(true)
+	r.resetTextures()
+	r.texCache = nil
+	r.itemPathCache = nil
+	r.worldStrokeBytes = nil
+	r.nodeStrokeBytes = nil
+	r.nodeStrokeRanges = nil
+	r.overlayCapBytes = nil
+	r.overlayFlatBytes = nil
+	r.edgeVertBytes = nil
+	r.dev = nil
+}
+
 func (r *CanvasRenderer) OnDeviceLost(_ gpu.DeviceLostEvent) {
 	r.dev = nil
 	r.gridPipe = nil
@@ -555,13 +645,13 @@ func (r *CanvasRenderer) OnDeviceLost(_ gpu.DeviceLostEvent) {
 	r.edgeVertCap = 0
 	r.edgeFlowingActive = false
 	r.hasStrokeCache = false
-	clear(r.texCache)
+	r.resetTextures()
 	r.dirty = true
 }
 
 func (r *CanvasRenderer) OnReady(dev *gpu.Device) {
 	r.dev = dev
-	clear(r.texCache)
+	r.resetTextures()
 	r.worldStrokeBuf = nil
 	r.worldStrokeCap = 0
 	r.nodeStrokeBuf = nil
@@ -660,7 +750,6 @@ func (r *CanvasRenderer) OnReady(dev *gpu.Device) {
 		MipmapFilter: gpu.FilterLinear,
 		AddressU:     gpu.AddressClampToEdge,
 		AddressV:     gpu.AddressClampToEdge,
-		Retained:     true,
 	})
 	if err != nil {
 		return
@@ -669,12 +758,11 @@ func (r *CanvasRenderer) OnReady(dev *gpu.Device) {
 	fallbackImg := image.NewRGBA(image.Rect(0, 0, 1, 1))
 	fallbackImg.Pix[0], fallbackImg.Pix[1], fallbackImg.Pix[2], fallbackImg.Pix[3] = 255, 255, 255, 255
 	r.fallbackTex, err = dev.CreateTexture(r.cx, gpu.TextureDesc{
-		Label:    "canvas-fallback-1x1",
-		Width:    1,
-		Height:   1,
-		Format:   gpu.FormatRGBA8Unorm,
-		Usage:    gpu.TextureSampled | gpu.TextureCopyDst,
-		Retained: true,
+		Label:  "canvas-fallback-1x1",
+		Width:  1,
+		Height: 1,
+		Format: gpu.FormatRGBA8Unorm,
+		Usage:  gpu.TextureSampled | gpu.TextureCopyDst,
 	})
 	if err != nil {
 		return
@@ -881,32 +969,67 @@ func (r *CanvasRenderer) resolveItemImagePaths(itemID string) canvasImagePaths {
 	return canvasImagePaths{}
 }
 
-func (r *CanvasRenderer) textureForPaths(paths canvasImagePaths) (*gpu.BindGroup, float32, bool) {
-	path := paths.primary
-	if path == "" || r.dev == nil || r.cardTexBGL == nil || r.sampler == nil {
+func (r *CanvasRenderer) textureForPaths(paths canvasImagePaths, wantFull bool) (*gpu.BindGroup, float32, bool) {
+	if r.disposed.Load() || r.texCache == nil || paths.primary == "" || r.dev == nil || r.cardTexBGL == nil || r.sampler == nil {
 		return r.fallbackBG, 1, false
 	}
-	if ent, ok := r.texCache[path]; ok {
+	if ent, ok := r.texCache[paths.primary]; ok && ent.bg != nil {
+		ent.lastUsed = r.frameSeq
+		return ent.bg, ent.aspect, true
+	}
+	targetPath := paths.primary
+	maxSide := canvasTexFullMaxSide
+	fallbackPath := paths.fallback
+	isFull := true
+	if !wantFull && paths.fallback != "" {
+		targetPath = paths.fallback
+		maxSide = canvasTexThumbMaxSide
+		fallbackPath = paths.primary
+		isFull = false
+	}
+	if ent, ok := r.texCache[targetPath]; ok {
+		ent.lastUsed = r.frameSeq
 		if ent.bg != nil {
 			return ent.bg, ent.aspect, true
 		}
+		if isFull && paths.fallback != "" {
+			if fb, fbOK := r.texCache[paths.fallback]; fbOK && fb.bg != nil {
+				fb.lastUsed = r.frameSeq
+				return fb.bg, fb.aspect, true
+			}
+		}
 		return r.fallbackBG, 1, false
 	}
-	ent := &gpuTextureEntry{loading: true}
-	r.texCache[path] = ent
+	ent := &gpuTextureEntry{loading: true, lastUsed: r.frameSeq}
+	r.texCache[targetPath] = ent
 	dev := r.dev
-	fallback := paths.fallback
+	gen := r.texGen.Load()
+	syncMode := r.ws != nil && r.ws.syncLoad
 	run := func() {
-		rgba, aspect, ok := decodeFileToRGBA(path, 2048)
-		if !ok && fallback != "" && fallback != path {
-			rgba, aspect, ok = decodeFileToRGBA(fallback, 2048)
+		if !syncMode {
+			canvasTexDecodeSem <- struct{}{}
+			defer func() { <-canvasTexDecodeSem }()
+		}
+		if r.disposed.Load() || r.texGen.Load() != gen || ent.evicted.Load() || r.cx.Disposed() {
+			return
+		}
+		rgba, aspect, ok := decodeFileToRGBA(targetPath, maxSide)
+		if !ok && fallbackPath != "" && fallbackPath != targetPath {
+			fbMax := canvasTexThumbMaxSide
+			if fallbackPath == paths.primary {
+				fbMax = canvasTexFullMaxSide
+			}
+			rgba, aspect, ok = decodeFileToRGBA(fallbackPath, fbMax)
+		}
+		if r.disposed.Load() || r.texGen.Load() != gen || ent.evicted.Load() || r.cx.Disposed() {
+			return
 		}
 		var mips []*image.RGBA
 		if ok && rgba != nil {
 			mips = gpu.GenerateMipChainRGBA(rgba, 0)
 		}
 		upload := func() {
-			if r.cx.Disposed() || r.dev != dev {
+			if r.disposed.Load() || r.cx.Disposed() || r.dev != dev || r.texGen.Load() != gen || ent.evicted.Load() || r.texCache == nil {
 				return
 			}
 			ent.loading = false
@@ -921,26 +1044,38 @@ func (r *CanvasRenderer) textureForPaths(paths canvasImagePaths) (*gpu.BindGroup
 				MipLevels: uint32(len(mips)),
 				Format:    gpu.FormatRGBA8Unorm,
 				Usage:     gpu.TextureSampled | gpu.TextureCopyDst,
-				Retained:  true,
 			})
 			if err != nil {
 				ent.failed = true
 				return
 			}
+			var sizeBytes int64
 			for lvl, m := range mips {
 				dev.WriteTextureRGBA(tex, uint32(lvl), 0, m)
+				b := m.Bounds()
+				sizeBytes += int64(b.Dx()) * int64(b.Dy()) * 4
 			}
 			bg, err := dev.CreateBindGroup(r.cx, r.cardTexBGL, []gpu.BindGroupEntry{
 				{Binding: 0, Texture: tex},
 				{Binding: 1, Sampler: r.sampler},
 			})
 			if err != nil {
+				_ = tex.Close()
 				ent.failed = true
 				return
 			}
 			ent.tex = tex
 			ent.bg = bg
 			ent.aspect = aspect
+			ent.sizeBytes = sizeBytes
+			ent.lastUsed = r.frameSeq
+			r.texCacheBytes += sizeBytes
+			if isFull && paths.fallback != "" && paths.fallback != targetPath {
+				if fb, fbOK := r.texCache[paths.fallback]; fbOK && !fb.loading {
+					r.closeTextureEntry(fb)
+					delete(r.texCache, paths.fallback)
+				}
+			}
 			r.dirty = true
 		}
 		if r.ws != nil && !r.ws.syncLoad {
@@ -949,13 +1084,19 @@ func (r *CanvasRenderer) textureForPaths(paths canvasImagePaths) (*gpu.BindGroup
 			upload()
 		}
 	}
-	if r.ws != nil && r.ws.syncLoad {
+	if syncMode {
 		run()
 	} else {
 		go run()
 	}
 	if ent.bg != nil {
 		return ent.bg, ent.aspect, true
+	}
+	if isFull && paths.fallback != "" {
+		if fb, fbOK := r.texCache[paths.fallback]; fbOK && fb.bg != nil {
+			fb.lastUsed = r.frameSeq
+			return fb.bg, fb.aspect, true
+		}
 	}
 	return r.fallbackBG, 1, false
 }
@@ -1136,6 +1277,7 @@ func (r *CanvasRenderer) OnFrame(frame *gpu.Frame) {
 }
 
 func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
+	r.frameSeq++
 	vw64, vh64 := r.src.ViewportSize()
 	vw := float32(max(1.0, vw64))
 	vh := float32(max(1.0, vh64))
@@ -1685,7 +1827,8 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 		if n.Kind != core.CanvasNodeKindBoard && n.ItemID != "" {
 			imgPaths = r.resolveItemImagePaths(n.ItemID)
 		}
-		texBG, aspect, hasTex := r.textureForPaths(imgPaths)
+		wantFull := float64(max(sw, sh))*max(1.0, scaleX) > canvasTexThumbScreenThreshold || imgPaths.fallback == ""
+		texBG, aspect, hasTex := r.textureForPaths(imgPaths, wantFull)
 		uSlice, dynOff, allocErr := r.uniformRing.Alloc(80)
 		if allocErr != nil {
 			break
@@ -1833,9 +1976,11 @@ func (r *CanvasRenderer) renderInfiniteCanvasFrame(frame *gpu.Frame) {
 
 	pass.End()
 	frame.Submit()
+	r.evictTexturesIfNeeded()
 }
 
 func (r *CanvasRenderer) renderFocusedDrawFrame(frame *gpu.Frame) {
+	r.frameSeq++
 	n, ok := r.src.FocusedNode()
 	if !ok {
 		return
@@ -1866,7 +2011,7 @@ func (r *CanvasRenderer) renderFocusedDrawFrame(frame *gpu.Frame) {
 	if n.Kind != core.CanvasNodeKindBoard && n.ItemID != "" {
 		imgPaths = r.resolveItemImagePaths(n.ItemID)
 	}
-	texBG, aspect, hasTex := r.textureForPaths(imgPaths)
+	texBG, aspect, hasTex := r.textureForPaths(imgPaths, true)
 	cardU, cardOff, err := r.uniformRing.Alloc(80)
 	if err != nil {
 		return
@@ -1989,4 +2134,5 @@ func (r *CanvasRenderer) renderFocusedDrawFrame(frame *gpu.Frame) {
 
 	pass.End()
 	frame.Submit()
+	r.evictTexturesIfNeeded()
 }

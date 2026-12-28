@@ -799,6 +799,7 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 		colors := ui.ColorsOf(cx)
 		st := NewDrawModalEngine(cx, ws, parent, nodeID)
 		renderer := NewCanvasRenderer(cx, ws, st, colors)
+		cx.Cleanup(renderer.Dispose)
 		cx.Effect(func() {
 			_ = cx.Dark()
 			renderer.MarkDirty()
@@ -1168,9 +1169,8 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 					OnKeyUp:      st.HandleKeyUp,
 					Children: []nsgocore.Node{
 						gpu.View(cx, gpu.ViewProps{
-							TestID:          "canvas-draw-gpu",
-							RetainResources: true,
-							FramesInFlight:  2,
+							TestID:         "canvas-draw-gpu",
+							FramesInFlight: 2,
 							Style: nsgocore.Style{
 								Position:      nsgocore.Absolute,
 								Left:          nsgocore.Pt(0),

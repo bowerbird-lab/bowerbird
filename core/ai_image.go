@@ -1245,6 +1245,7 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 		if err := json.Unmarshal(rawBody, &parsed); err != nil {
 			return nil, fmt.Errorf("decode AI image response: %w", err)
 		}
+		rawBody = nil
 		if parsed.Error != nil && parsed.Error.Message != "" {
 			return nil, errors.New(parsed.Error.Message)
 		}
@@ -1255,6 +1256,8 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 		first := parsed.Data[0]
 		if first.B64JSON != "" {
 			decoded, decErr := base64.StdEncoding.DecodeString(first.B64JSON)
+			first.B64JSON = ""
+			parsed.Data[0].B64JSON = ""
 			if decErr != nil {
 				return nil, fmt.Errorf("decode image base64: %w", decErr)
 			}
@@ -1284,12 +1287,12 @@ func (m *LibraryManager) GenerateAIImage(ctx context.Context, req AIImageGenerat
 
 	ext := detectGeneratedImageExt(imgBytes, contentType)
 	filename := fmt.Sprintf("ai_%d%s", time.Now().UnixMilli(), ext)
-	b64 := base64.StdEncoding.EncodeToString(imgBytes)
-	item, err := m.ImportFromBase64WithOptions(filename, b64, ImportItemOptions{
+	item, err := m.ImportFromBytesWithOptions(filename, imgBytes, ImportItemOptions{
 		Name:   aiImageShortName(prompt),
 		Prompt: prompt,
 		Note:   fmt.Sprintf("Model: %s · Ratio: %s · Size: %s", model, aspectRatio, size),
 	})
+	imgBytes = nil
 	if err != nil {
 		return nil, fmt.Errorf("save generated image to library: %w", err)
 	}

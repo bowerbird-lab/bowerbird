@@ -1,7 +1,6 @@
 package core
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -262,7 +261,8 @@ func (m *LibraryManager) CreateCollage(req CollageRequest) (*CollageResponse, er
 		if fid := strings.TrimSpace(req.FolderID); fid != "" {
 			importOpts.FolderIDs = []string{fid}
 		}
-		item, err := m.ImportFromBase64WithOptions(filename, base64.StdEncoding.EncodeToString(rendered.Data), importOpts)
+		item, err := m.ImportFromBytesWithOptions(filename, rendered.Data, importOpts)
+		rendered.Data = nil
 		if err != nil {
 			return nil, fmt.Errorf("save collage to library: %w", err)
 		}

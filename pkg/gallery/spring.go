@@ -178,6 +178,30 @@ func newSceneEngine() *sceneEngine {
 	}
 }
 
+func (e *sceneEngine) Reset() {
+	if e == nil {
+		return
+	}
+	e.freeformScope = ""
+	e.nodes = nil
+	e.byID = nil
+	e.animating = nil
+	e.exiting = nil
+	e.spatial = spatialGrid{}
+	e.freeformPos = nil
+	e.verticalPlan = planState{}
+	e.dimsAt = nil
+	e.hoveredID = ""
+	e.selectedSet = nil
+	e.dropID = ""
+	e.dragStarts = nil
+	e.dragging = false
+	e.rectsScratch = nil
+	e.scoredScratch = nil
+	e.closestScratch = nil
+	e.unhydratedScratch = nil
+}
+
 func freeformCardWidth(ratio float32) float64 {
 	w := math.Round(freeformBaseHeight * float64(ratio))
 	if w < 64 {
@@ -523,7 +547,9 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 	nextNodes := make([]*cardSceneNode, 0, p.itemCount)
 	nextByID := make(map[string]*cardSceneNode, p.itemCount)
 	e.animating = e.animating[:0]
-	if cap(e.rectsScratch) < p.itemCount {
+	if p.itemCount == 0 {
+		e.rectsScratch = nil
+	} else if cap(e.rectsScratch) < p.itemCount || cap(e.rectsScratch) > max(4096, p.itemCount*4) {
 		e.rectsScratch = make([]worldRect, p.itemCount)
 	}
 	rects := e.rectsScratch[:0]

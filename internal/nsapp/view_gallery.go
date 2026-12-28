@@ -302,17 +302,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		},
 		OnPrefetchRange: ws.PrefetchPage,
 		FreeformScope:   ws.LoadedCanvasScopeKey,
-		FreeformPositions: func() map[string]gallery.CanvasPoint {
-			saved := ws.CanvasPositions()
-			if len(saved) == 0 {
-				return nil
-			}
-			out := make(map[string]gallery.CanvasPoint, len(saved))
-			for id, pos := range saved {
-				out[id] = gallery.CanvasPoint{X: pos.X, Y: pos.Y, ZOrder: pos.ZOrder}
-			}
-			return out
-		},
+		FreeformPositions: ws.CopyFreeformPositions,
 		OnFreeformMove: func(moves map[string]gallery.CanvasPoint) {
 			if len(moves) == 0 {
 				return

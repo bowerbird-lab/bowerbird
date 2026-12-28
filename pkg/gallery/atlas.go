@@ -314,6 +314,30 @@ func (a *canvasAtlas) Close() {
 	a.wg.Wait()
 }
 
+func (a *canvasAtlas) ReleaseMemory() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := a.uploadHead; i < len(a.uploads); i++ {
+		if a.uploads[i].rgba != nil {
+			putTileRGBA(a.uploads[i].rgba)
+			a.uploads[i].rgba = nil
+		}
+	}
+	a.hiSlots = nil
+	a.loSlots = nil
+	a.hiByP = nil
+	a.loByP = nil
+	a.metaByP = nil
+	a.inFlight = nil
+	a.failed = nil
+	a.uploads = nil
+	a.uploadHead = 0
+	a.flushBatch = nil
+	a.flushDone = nil
+	a.pending = nil
+	a.pendingIdx = nil
+}
+
 func (a *canvasAtlas) resolvePathLocked(path string, frameSeq uint64, wantHi, allowDecode bool, hintLo, hintHi *int32, hintGen *uint64) (tileHandle, bool) {
 	if frameSeq > a.curFrame {
 		a.curFrame = frameSeq

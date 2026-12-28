@@ -461,8 +461,8 @@ func BuildJustifiedPlanInto(dst *GalleryPlan, ratios []float32, containerWidth, 
 
 	n := len(ratios)
 	if n == 0 {
-		dst.Slots = dst.Slots[:0]
-		dst.Rows = dst.Rows[:0]
+		dst.Slots = nil
+		dst.Rows = nil
 		dst.TotalHeight = 0
 		return
 	}

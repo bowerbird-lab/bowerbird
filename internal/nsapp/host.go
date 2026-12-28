@@ -505,6 +505,7 @@ func (h *Host) Start() {
 	h.app.OnMemoryPressure(func(_ nsgocore.MemoryPressure) {
 		h.shrinkAllDBMemory()
 		h.clearWorkspaceEphemeralCaches()
+		h.ScheduleMemoryReclaim(true)
 	})
 	if isMobileRuntime() {
 		h.Subscribe(func(name string, _ any) {
@@ -991,6 +992,17 @@ func (h *Host) OpenMainWindow() {
 			h.markWindowFocused("main")
 			return
 		}
+		if h.svc != nil && h.mgr != nil {
+			if active, _ := h.svc.GetActiveLibrary(); active == nil {
+				if store := h.mgr.GetUserDataStore(); store != nil {
+					if lastPath := strings.TrimSpace(store.GetActiveLibraryPath()); lastPath != "" {
+						if _, err := os.Stat(filepath.Join(lastPath, "library.json")); err == nil {
+							_, _ = h.svc.OpenLibraryWithoutPersist(lastPath)
+						}
+					}
+				}
+			}
+		}
 		ws := h.ensureMainWorkspace()
 		mat := h.windowMaterialFor("main")
 		win := desktop.OpenWindow(h.app, desktop.WindowOptions{
@@ -1043,11 +1055,20 @@ func (h *Host) OpenMainWindow() {
 								delete(h.workspaces, "main")
 							}
 						}
+						if h.activeWSKey == "main" {
+							h.activeWSKey = h.pickFallbackWSKeyLocked()
+						}
 						if h.lastFocusedWSKey == "main" {
-							h.lastFocusedWSKey = ""
+							h.lastFocusedWSKey = h.activeWSKey
 						}
 						h.mu.Unlock()
 						ws.Dispose()
+						if h.svc != nil {
+							h.svc.ReleaseActiveLibrary()
+						}
+						if h.app != nil && !h.quitting.Load() {
+							h.buildAppMenu(h.app)
+						}
 						h.ScheduleMemoryReclaim(true)
 					})
 				})
@@ -1136,6 +1157,7 @@ func (h *Host) openNewMainWindow(libraryPath string, persist bool) {
 		targetSvc = h.svc
 	}
 	ws := NewWorkspace(h, targetSvc)
+	ws.secondary = true
 	h.mu.Lock()
 	h.workspaces[winKey] = ws
 	h.activeWSKey = winKey
@@ -1168,7 +1190,7 @@ func (h *Host) openNewMainWindow(libraryPath string, persist bool) {
 					delete(h.workspaces, winKey)
 				}
 				if h.activeWSKey == winKey {
-					h.activeWSKey = "main"
+					h.activeWSKey = h.pickFallbackWSKeyLocked()
 				}
 				if h.lastFocusedWSKey == winKey {
 					h.lastFocusedWSKey = ""
@@ -1177,6 +1199,12 @@ func (h *Host) openNewMainWindow(libraryPath string, persist bool) {
 				ws.Dispose()
 				if targetSvc != nil && targetSvc != h.svc {
 					targetSvc.ReleaseWindow()
+				}
+				h.mu.RLock()
+				noMain := h.mainWin == nil
+				h.mu.RUnlock()
+				if noMain && h.app != nil && !h.quitting.Load() {
+					h.buildAppMenu(h.app)
 				}
 				h.ScheduleMemoryReclaim(true)
 			})
@@ -1960,7 +1988,7 @@ func (h *Host) buildAppMenu(cx *nsgocore.Scope) {
 			Items: []desktop.MenuItem{
 				{Label: tr.T("tray.newWindow"), Shortcut: newWinKey, OnSelect: func() { h.OpenNewMainWindow("") }},
 				{Label: tr.T("contextMenu.importLocalFiles"), OnSelect: func() {
-					if ws := h.ensureMainWorkspace(); ws != nil {
+					if _, ws := h.activeWorkspace(); ws != nil {
 						ws.PickAndImportFiles()
 					}
 				}},
@@ -1993,7 +2021,7 @@ func (h *Host) buildAppMenu(cx *nsgocore.Scope) {
 			Items: []desktop.MenuItem{
 				{Label: tr.T("appMenu.fullscreen"), Shortcut: fullKey, Role: desktop.MenuToggleFullScreen},
 				{Label: tr.T("appMenu.reload"), Shortcut: AcceleratorForNSGo(settings.Accelerator(core.ShortcutReload)), OnSelect: func() {
-					if ws := h.ensureMainWorkspace(); ws != nil {
+					if _, ws := h.activeWorkspace(); ws != nil {
 						ws.Refresh()
 					}
 				}},
@@ -2054,9 +2082,33 @@ func (h *Host) setupTray() {
 }
 
 func (h *Host) refreshMenuAndTray() {
+	if h == nil {
+		return
+	}
 	if sc := h.pickScope(); sc != nil {
 		h.buildAppMenu(sc)
+		return
 	}
+	if h.app != nil {
+		h.buildAppMenu(h.app)
+	}
+}
+
+func (h *Host) pickFallbackWSKeyLocked() string {
+	if h.mainWS != nil {
+		return "main"
+	}
+	keys := make([]string, 0, len(h.workspaces))
+	for k, ws := range h.workspaces {
+		if ws != nil && ws.bound {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sortMainWindowKeys(keys)
+	return keys[0]
 }
 
 func (h *Host) syncGlobalHotKeys() {

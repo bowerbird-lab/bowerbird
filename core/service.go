@@ -72,6 +72,25 @@ func (s *Service) ReleaseWindow() {
 	s.acquired = false
 }
 
+func (s *Service) ReleaseActiveLibrary() {
+	if s == nil {
+		return
+	}
+	root := s.root()
+	if root == nil || root.pool == nil || s.mgr == nil {
+		return
+	}
+	oldMgr := s.mgr
+	if released, _ := root.pool.release(oldMgr); released {
+		s.acquired = false
+		if s.windowScoped {
+			s.mgr = nil
+		} else {
+			s.mgr = root
+		}
+	}
+}
+
 func (s *Service) SetManager(mgr *LibraryManager) {
 	s.mgr = mgr
 	if s.rootMgr == nil {

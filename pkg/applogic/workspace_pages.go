@@ -137,21 +137,49 @@ func ApplyVariantGrouping(items []core.Item, expanded map[string]bool, variantMo
 	}
 
 	var totalSize int64
-	hasVariants := false
+	hasVariantChild := false
+	hasExpandedVariant := false
 	for i := range items {
 		it := &items[i]
 		totalSize += it.Size
-		if it.VariantOf != "" || len(it.Variants) > 0 {
-			hasVariants = true
+		if it.VariantOf != "" {
+			hasVariantChild = true
+		}
+		if expanded[it.ID] && len(it.Variants) > 0 {
+			hasExpandedVariant = true
 		}
 	}
-	if !hasVariants {
+	if !hasVariantChild && !hasExpandedVariant {
 		return items, totalSize
 	}
 
 	present := make(map[string]int, len(items))
 	for i := range items {
 		present[items[i].ID] = i
+	}
+	needsRebuild := false
+	for i := range items {
+		it := &items[i]
+		if it.VariantOf != "" {
+			if _, hasParent := present[it.VariantOf]; hasParent {
+				needsRebuild = true
+				break
+			}
+		}
+		if expanded[it.ID] && len(it.Variants) > 0 {
+			for _, vid := range it.Variants {
+				if _, ok := present[vid]; ok {
+					needsRebuild = true
+					break
+				}
+			}
+			if needsRebuild {
+				break
+			}
+		}
+	}
+	if !needsRebuild {
+		return items, totalSize
 	}
 	out := make([]core.Item, 0, len(items))
 	totalSize = 0

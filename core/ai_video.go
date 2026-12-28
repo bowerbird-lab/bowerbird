@@ -181,12 +181,12 @@ func (m *LibraryManager) GenerateAIVideo(ctx context.Context, req AIImageGenerat
 	}
 
 	filename := fmt.Sprintf("ai_video_%d.mp4", time.Now().UnixMilli())
-	b64 := base64.StdEncoding.EncodeToString(videoBytes)
-	item, err := m.ImportFromBase64WithOptions(filename, b64, ImportItemOptions{
+	item, err := m.ImportFromBytesWithOptions(filename, videoBytes, ImportItemOptions{
 		Name:   aiImageShortName(prompt),
 		Prompt: prompt,
 		Note:   fmt.Sprintf("Model: %s · Ratio: %s · %s · %ds", model, ar, res, duration),
 	})
+	videoBytes = nil
 	if err != nil {
 		return nil, fmt.Errorf("save generated video to library: %w", err)
 	}

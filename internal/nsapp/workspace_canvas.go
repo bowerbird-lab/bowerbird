@@ -481,7 +481,7 @@ func (w *Workspace) applyCanvasAIResult(canvasID, nodeID string, res *core.AIIma
 		w.Toast(ui.ToastError, genErr.Error())
 		return
 	}
-	w.RefreshAll()
+	w.ScheduleRefreshAll()
 	if w.host != nil {
 		w.Toast(ui.ToastSuccess, w.host.Translator().T("canvas.aiGeneratedToast"))
 	}

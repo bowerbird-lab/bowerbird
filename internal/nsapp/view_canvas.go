@@ -824,9 +824,8 @@ func renderCanvasOverlayNodeInner(cx *nsgocore.Scope, engine *CanvasEngine, pick
 func renderCanvasRenderLayer(cx *nsgocore.Scope, ws *Workspace, engine *CanvasEngine, renderer *CanvasRenderer, tr *i18n.Bundle, nodeContextMenu func(core.CanvasNode) []desktop.MenuItem) nsgocore.Node {
 	hud := engine.HUD()
 	gpuLayer := gpu.View(cx, gpu.ViewProps{
-		TestID:          "canvas-gpu-surface",
-		RetainResources: true,
-		FramesInFlight:  2,
+		TestID:         "canvas-gpu-surface",
+		FramesInFlight: 2,
 		Style: nsgocore.Style{
 			Position:      nsgocore.Absolute,
 			Left:          nsgocore.Pt(0),
@@ -1379,6 +1378,7 @@ func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.No
 		}
 
 		renderer := NewCanvasRenderer(cx, ws, engine, colors)
+		cx.Cleanup(renderer.Dispose)
 		cx.Effect(func() {
 			_ = cx.Dark()
 			renderer.MarkDirty()

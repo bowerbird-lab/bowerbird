@@ -72,16 +72,24 @@ func (g *spatialGrid) Rebuild(rects []worldRect) {
 			g.cells[k] = s[:0]
 		}
 	}
+	if len(rects) == 0 {
+		clear(g.cells)
+		g.rects = nil
+		g.queryMarks = nil
+		g.queryGen = 0
+		g.hasBounds = false
+		return
+	}
 	if len(g.cells) > max(256, len(rects)*2) {
 		clear(g.cells)
 	}
-	if cap(g.rects) < len(rects) {
+	if cap(g.rects) < len(rects) || cap(g.rects) > max(4096, len(rects)*4) {
 		g.rects = make([]worldRect, len(rects))
 	} else {
 		g.rects = g.rects[:len(rects)]
 	}
 	copy(g.rects, rects)
-	if cap(g.queryMarks) < len(rects) {
+	if cap(g.queryMarks) < len(rects) || cap(g.queryMarks) > max(4096, len(rects)*4) {
 		g.queryMarks = make([]uint32, len(rects))
 		g.queryGen = 0
 	} else {

@@ -23,12 +23,14 @@ func (m *LibraryManager) GetCanvasPositions(scopeKey string) (map[string]CanvasI
 	if db == nil {
 		return map[string]CanvasItemPosition{}, nil
 	}
+	var count int
+	_ = db.QueryRow("SELECT COUNT(*) FROM canvas_positions WHERE scope_key = ?", scopeKey).Scan(&count)
 	rows, err := db.Query("SELECT item_id, x, y, z_order FROM canvas_positions WHERE scope_key = ?", scopeKey)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := make(map[string]CanvasItemPosition)
+	out := make(map[string]CanvasItemPosition, count)
 	for rows.Next() {
 		var itemID string
 		var pos CanvasItemPosition
