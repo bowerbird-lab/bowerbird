@@ -103,6 +103,8 @@ func renderVirtualSlot(
 	togglePagesOverlay func(string),
 	closePagesOverlay func(),
 	focusGallery func(),
+	onDragHover func(slotY, localY float64),
+	onDragLeave func(),
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	itemID := slotFn().id
@@ -787,6 +789,9 @@ func renderVirtualSlot(
 				if spec.OnDragStart != nil {
 					dragStarted = spec.OnDragStart(itemID, func() {
 						dragStarted = false
+						if onDragLeave != nil {
+							onDragLeave()
+						}
 					})
 				}
 			} else if ev.Phase == nsgocore.GestureEnded || ev.Phase == nsgocore.GestureCancelled {
@@ -823,17 +828,29 @@ func renderVirtualSlot(
 			DropValueTypes:   []string{appui.DragTypeItems},
 			DropValueActions: nsgocore.DragActionMove | nsgocore.DragActionCopy | nsgocore.DragActionLink,
 			OnValueDragEnter: func(ev nsgocore.ValueDropEvent) {
+				if onDragHover != nil {
+					onDragHover(float64(slotFn().y), float64(ev.Position.Y))
+				}
 				ids := appui.DecodeItemDragEvent(ev)
 				dropOver.Set(len(ids) > 0 && canDrop(ids))
 			},
 			OnValueDragMove: func(ev nsgocore.ValueDropEvent) {
+				if onDragHover != nil {
+					onDragHover(float64(slotFn().y), float64(ev.Position.Y))
+				}
 				ids := appui.DecodeItemDragEvent(ev)
 				dropOver.Set(len(ids) > 0 && canDrop(ids))
 			},
 			OnValueDragLeave: func(nsgocore.ValueDropEvent) {
+				if onDragLeave != nil {
+					onDragLeave()
+				}
 				dropOver.Set(false)
 			},
 			OnValueDrop: func(ev nsgocore.ValueDropEvent) {
+				if onDragLeave != nil {
+					onDragLeave()
+				}
 				dropOver.Set(false)
 				ids := appui.DecodeItemDragEvent(ev)
 				if len(ids) == 0 || !canDrop(ids) {
@@ -918,6 +935,8 @@ func renderPooledListRow(
 	togglePagesOverlay func(string),
 	closePagesOverlay func(),
 	focusGallery func(),
+	onDragHover func(slotY, localY float64),
+	onDragLeave func(),
 ) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	idMemo := nsgocore.NewMemo(cx, func() listRowIdentity {
@@ -1210,6 +1229,9 @@ func renderPooledListRow(
 					if id := idMemo.Get().id; id != "" {
 						dragStarted = spec.OnDragStart(id, func() {
 							dragStarted = false
+							if onDragLeave != nil {
+								onDragLeave()
+							}
 						})
 					}
 				}
@@ -1245,6 +1267,9 @@ func renderPooledListRow(
 			DropValueTypes:   []string{appui.DragTypeItems},
 			DropValueActions: nsgocore.DragActionMove | nsgocore.DragActionCopy | nsgocore.DragActionLink,
 			OnValueDragEnter: func(ev nsgocore.ValueDropEvent) {
+				if onDragHover != nil && slotFn().active {
+					onDragHover(float64(slotFn().item.y), float64(ev.Position.Y))
+				}
 				id := idMemo.Get().id
 				ids := appui.DecodeItemDragEvent(ev)
 				if len(ids) > 0 && canDrop(id, ids) {
@@ -1254,6 +1279,9 @@ func renderPooledListRow(
 				}
 			},
 			OnValueDragMove: func(ev nsgocore.ValueDropEvent) {
+				if onDragHover != nil && slotFn().active {
+					onDragHover(float64(slotFn().item.y), float64(ev.Position.Y))
+				}
 				id := idMemo.Get().id
 				ids := appui.DecodeItemDragEvent(ev)
 				if len(ids) > 0 && canDrop(id, ids) {
@@ -1263,9 +1291,15 @@ func renderPooledListRow(
 				}
 			},
 			OnValueDragLeave: func(nsgocore.ValueDropEvent) {
+				if onDragLeave != nil {
+					onDragLeave()
+				}
 				dropOverID.Set("")
 			},
 			OnValueDrop: func(ev nsgocore.ValueDropEvent) {
+				if onDragLeave != nil {
+					onDragLeave()
+				}
 				id := idMemo.Get().id
 				dropOverID.Set("")
 				ids := appui.DecodeItemDragEvent(ev)

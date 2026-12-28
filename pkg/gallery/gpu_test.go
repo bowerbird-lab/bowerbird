@@ -1503,3 +1503,205 @@ func TestGPUMarqueeAvoidsRedundantClearAndDedupesAdditive(t *testing.T) {
 		t.Fatalf("expected syncHUD to skip selection-only rebuild when ShowNames is false (prev=%d got=%d)", prevRev, st.hudBandSelRev)
 	}
 }
+
+func TestEdgeAutoScrollMarqueeAndDrag(t *testing.T) {
+	if v := edgeScrollVelocity(300, 600); v != 0 {
+		t.Fatalf("center velocity = %v, want 0", v)
+	}
+	if v := edgeScrollVelocity(10, 40); v != 0 {
+		t.Fatalf("tiny viewport velocity = %v, want 0", v)
+	}
+	topSlow := edgeScrollVelocity(40, 600)
+	topFast := edgeScrollVelocity(2, 600)
+	topBoost := edgeScrollVelocity(-80, 600)
+	if !(topSlow < 0 && topFast < topSlow && topBoost < topFast && topBoost >= -edgeScrollMaxSpeed) {
+		t.Fatalf("unexpected top velocities: slow=%v fast=%v boost=%v", topSlow, topFast, topBoost)
+	}
+	botFast := edgeScrollVelocity(598, 600)
+	if math.Abs(botFast+topFast) > 0.001 {
+		t.Fatalf("expected symmetric velocities: top=%v bot=%v", topFast, botFast)
+	}
+
+	cam := newCamera2D()
+	cam.setViewport(800, 600)
+	cam.setMode(cameraModeVertical)
+	cam.setContentHeight(1000)
+	cam.vy = 200
+	if cam.PanByAutoScroll(0, -50) {
+		t.Fatal("expected vertical auto-scroll up at y=0 to return false")
+	}
+	if !cam.PanByAutoScroll(0, 600) || cam.y != 400 || cam.targetY != 400 || cam.vy != 0 {
+		t.Fatalf("unexpected clamped auto-scroll state: y=%v targetY=%v vy=%v", cam.y, cam.targetY, cam.vy)
+	}
+	if cam.PanByAutoScroll(0, 50) {
+		t.Fatal("expected vertical auto-scroll down at maxY to return false")
+	}
+
+	cam.setMode(cameraModeFreeform)
+	cam.JumpTo(0, 0)
+	cam.zoom = 2
+	cam.targetZoom = 2
+	if !cam.PanByAutoScroll(40, 20) || cam.x != 20 || cam.y != 10 {
+		t.Fatalf("expected zoom-scaled freeform auto-scroll (20,10), got (%v,%v)", cam.x, cam.y)
+	}
+
+	items := make([]Item, 40)
+	ratios := make([]float32, len(items))
+	for i := range items {
+		items[i] = Item{ID: fmt.Sprintf("a-%d", i), Name: fmt.Sprintf("Item %d", i), Width: 200, Height: 200}
+		ratios[i] = 1
+	}
+	var selected []string
+	spec := Spec{
+		LayoutMode:  func() string { return ModeJustified },
+		Count:       func() int { return len(items) },
+		IDAt:        func(i int) string { return items[i].ID },
+		DimsAt:      func(i int) (int, int) { return items[i].Width, items[i].Height },
+		ItemAt:      func(i int, _ string) Item { return items[i] },
+		SelectedIDs: func() []string { return selected },
+		SetSelection: func(ids []string) {
+			selected = slices.Clone(ids)
+		},
+		ClearSelect: func() {
+			selected = nil
+		},
+		OnDropItems: func(string, []string) {},
+	}
+
+	var st *gpuCanvasState
+	var inputNode nsgocore.View
+	var modeSig *nsgocore.Signal[string]
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		modeSig = nsgocore.NewSignal(cx, ModeJustified)
+		st = newGPUCanvasState(cx)
+		st.cam.setViewport(800, 600)
+		st.cam.setMode(cameraModeVertical)
+		plan := computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160}, ratios, 800, len(items), items[0].ID)
+		st.cam.setContentHeight(float64(plan.padY*2 + plan.plan.TotalHeight))
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:      ModeJustified,
+			plan:      plan,
+			itemCount: len(items),
+			idAt:      spec.IDAt,
+			dimsAt:    spec.DimsAt,
+			animate:   false,
+		})
+		modeMemo := nsgocore.NewMemo(cx, modeSig.Get)
+		activePagesID := nsgocore.NewSignal(cx, "")
+		inputNode = renderGestureLayer(cx, &spec, st, activePagesID, func() {}, func() {}, modeMemo).(nsgocore.View)
+		return inputNode
+	})
+	defer st.atlas.Close()
+	app.Settle()
+
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 760, Y: 10}})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 10, Y: 590}})
+	initialSelCount := len(selected)
+	if !st.marquee.active || initialSelCount == 0 {
+		t.Fatalf("expected active marquee with initial selection, active=%v count=%d", st.marquee.active, initialSelCount)
+	}
+	for range 12 {
+		if st.stepAutoScroll(0.05) {
+			st.syncInteractionAfterCameraStep()
+		}
+	}
+	if st.cam.y <= 0 {
+		t.Fatalf("expected marquee edge auto-scroll to advance cam.y, got %v", st.cam.y)
+	}
+	if st.marquee.y != -4 {
+		t.Fatalf("expected scrolled marquee start clamped at -4, got %v", st.marquee.y)
+	}
+	if len(selected) <= initialSelCount {
+		t.Fatalf("expected marquee auto-scroll to select more items: initial=%d after=%d", initialSelCount, len(selected))
+	}
+	st.pagesOverlayActive = func() bool { return true }
+	if st.stepAutoScroll(0.05) {
+		t.Fatal("expected auto-scroll to pause while pages overlay is active")
+	}
+	st.pagesOverlayActive = nil
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 10, Y: 590}})
+	if st.stepAutoScroll(0.05) {
+		t.Fatal("expected auto-scroll to stop after marquee release")
+	}
+
+	st.cam.JumpTo(0, 0)
+	st.onValueDragScroll = func() {
+		if !st.valueDragActive {
+			return
+		}
+		if hit := st.scene.HitTestExcluding(st.valueDragX, st.valueDragY, st.cam, st.valueDragSkip); hit != nil {
+			st.scene.SetDropTarget(hit.id, false)
+		}
+	}
+	st.setValueDrag(120, 590, []string{"a-0"})
+	st.onValueDragScroll()
+	initialDropID := st.scene.dropID
+	for range 10 {
+		if st.stepAutoScroll(0.05) {
+			st.syncInteractionAfterCameraStep()
+		}
+	}
+	if st.cam.y <= 0 || st.scene.dropID == "" || st.scene.dropID == initialDropID {
+		t.Fatalf("expected value drag auto-scroll to move camera and update drop target: camY=%v initialDrop=%q drop=%q", st.cam.y, initialDropID, st.scene.dropID)
+	}
+	st.clearValueDrag()
+	if st.stepAutoScroll(0.05) {
+		t.Fatal("expected value drag auto-scroll to stop after clearValueDrag")
+	}
+
+	app.Post(func() {
+		selected = []string{"a-0"}
+		st.scene.SyncSelection([]string{"a-0"})
+		modeSig.Set(ModeFreeform)
+		st.cam.setMode(cameraModeFreeform)
+		st.cam.JumpTo(0, 0)
+		saved := map[string]CanvasPoint{
+			"a-0": {X: 100, Y: 100},
+			"a-1": {X: 1200, Y: 100},
+		}
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:          ModeFreeform,
+			itemCount:     2,
+			idAt:          spec.IDAt,
+			dimsAt:        spec.DimsAt,
+			savedFreeform: saved,
+			animate:       false,
+		})
+	})
+	app.Settle()
+
+	n0 := st.scene.byID["a-0"]
+	dragStartPt := nsgocore.Point{X: 160, Y: 160}
+	dragEdgePt := nsgocore.Point{X: 795, Y: 160}
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: dragStartPt})
+	inputNode.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureBegan, Position: dragStartPt, Translation: nsgocore.Point{}})
+	inputNode.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureChanged, Position: dragEdgePt, Translation: nsgocore.Point{X: dragEdgePt.X - dragStartPt.X, Y: 0}})
+	beforeX := n0.x.pos
+	for range 8 {
+		if st.stepAutoScroll(0.05) {
+			st.syncInteractionAfterCameraStep()
+		}
+	}
+	if st.cam.x <= 0 || n0.x.pos <= beforeX {
+		t.Fatalf("expected freeform drag auto-scroll to pan camera and move item: camX=%v beforeX=%v afterX=%v", st.cam.x, beforeX, n0.x.pos)
+	}
+	inputNode.OnPan(nsgocore.PanEvent{Phase: nsgocore.GestureEnded, Position: dragEdgePt, Translation: nsgocore.Point{X: dragEdgePt.X - dragStartPt.X, Y: 0}})
+	if st.stepAutoScroll(0.05) {
+		t.Fatal("expected freeform drag auto-scroll to stop after GestureEnded")
+	}
+
+	selected = nil
+	st.scene.SyncSelection(nil)
+	st.cam.JumpTo(0, 0)
+	inputNode.OnMouseDown(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 20, Y: 20}})
+	inputNode.OnMouseMove(nsgocore.MouseEvent{PressedButton: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 795, Y: 350}})
+	for range 20 {
+		if st.stepAutoScroll(0.05) {
+			st.syncInteractionAfterCameraStep()
+		}
+	}
+	if st.cam.x <= 0 || !slices.Contains(selected, "a-1") {
+		t.Fatalf("expected freeform marquee auto-scroll to pan and select a-1: camX=%v selected=%v", st.cam.x, selected)
+	}
+	inputNode.OnMouseUp(nsgocore.MouseButtonEvent{Button: nsgocore.MouseButtonLeft, Position: nsgocore.Point{X: 795, Y: 350}})
+}

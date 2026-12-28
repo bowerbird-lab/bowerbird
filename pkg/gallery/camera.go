@@ -12,11 +12,43 @@ const (
 	cameraScrollOmega = 16.0
 	cameraFlingDecay  = 4.2
 	cameraVelEpsilon  = 4.0
-	cameraDragRate    = 22.0
-	cameraWheelRate   = 13.5
-	cameraFitRate     = 12.0
-	cameraPanLeadFrac = 0.20
+	cameraDragRate       = 22.0
+	cameraWheelRate      = 13.5
+	cameraFitRate        = 12.0
+	cameraPanLeadFrac    = 0.20
+	edgeScrollZone       = 56.0
+	edgeScrollMinSpeed   = 48.0
+	edgeScrollEdgeSpeed  = 520.0
+	edgeScrollMaxSpeed   = 1400.0
+	edgeScrollBoostRange = 120.0
 )
+
+func edgeScrollVelocity(pos, span float64) float64 {
+	if span <= 0 {
+		return 0
+	}
+	zone := min(edgeScrollZone, span*0.25)
+	if zone < 16 {
+		return 0
+	}
+	var dist, sign float64
+	if pos < zone {
+		dist = zone - pos
+		sign = -1
+	} else if pos > span-zone {
+		dist = pos - (span - zone)
+		sign = 1
+	} else {
+		return 0
+	}
+	u := min(dist/zone, 1.0)
+	speed := edgeScrollMinSpeed + (edgeScrollEdgeSpeed-edgeScrollMinSpeed)*u*u
+	if dist > zone {
+		extra := min((dist-zone)/edgeScrollBoostRange, 1.0)
+		speed += (edgeScrollMaxSpeed - edgeScrollEdgeSpeed) * extra
+	}
+	return sign * speed
+}
 
 type camera2D struct {
 	mode int
@@ -263,6 +295,37 @@ func (c *camera2D) PanByScreenDelta(dx, dy float64, dragging bool) {
 	} else {
 		c.panSmoothRate = cameraWheelRate
 	}
+}
+
+func (c *camera2D) PanByAutoScroll(screenDX, screenDY float64) bool {
+	if c.mode == cameraModeVertical {
+		maxY := c.MaxScrollY()
+		nextY := clampFloat(c.y+screenDY, 0, maxY, 0)
+		if math.Abs(nextY-c.y) < 0.01 {
+			return false
+		}
+		c.fitAnimating = false
+		c.vx = 0
+		c.vy = 0
+		c.overscroll = false
+		c.x = 0
+		c.targetX = 0
+		c.y = nextY
+		c.targetY = nextY
+		return true
+	}
+	if math.Abs(screenDX) < 0.01 && math.Abs(screenDY) < 0.01 {
+		return false
+	}
+	z := c.safeZoom()
+	c.fitAnimating = false
+	c.vx = 0
+	c.vy = 0
+	c.x += screenDX / z
+	c.y += screenDY / z
+	c.targetX = c.x
+	c.targetY = c.y
+	return true
 }
 
 func (c *camera2D) Snap() {

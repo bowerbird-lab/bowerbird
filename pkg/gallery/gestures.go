@@ -28,6 +28,9 @@ func handleCanvasWheel(spec *Spec, st *gpuCanvasState, activePagesID *nsgocore.S
 		if ev.Phase == nsgocore.GestureEnded && (math.Abs(float64(ev.Velocity.X)) > 10 || math.Abs(float64(ev.Velocity.Y)) > 10) {
 			st.cam.StartFling(float64(ev.Velocity.X), float64(ev.Velocity.Y))
 		}
+		if st.marquee.active && st.onMarqueeScroll != nil {
+			st.onMarqueeScroll()
+		}
 		st.markDirty()
 		return
 	}
@@ -60,6 +63,9 @@ func handleCanvasWheel(spec *Spec, st *gpuCanvasState, activePagesID *nsgocore.S
 	st.cam.PanByScreenDelta(0, float64(ev.Delta.Y), false)
 	if ev.Phase == nsgocore.GestureEnded && math.Abs(float64(ev.Velocity.Y)) > 20 {
 		st.cam.StartFling(0, float64(ev.Velocity.Y))
+	}
+	if st.marquee.active && st.onMarqueeScroll != nil {
+		st.onMarqueeScroll()
 	}
 	st.markDirty()
 }
@@ -156,9 +162,10 @@ func renderGestureLayer(
 		freeformDrag    bool
 		dragStartWX     float64
 		dragStartWY     float64
-		pointerDragItem bool
-		freeformDragIDs []string
-		middlePanActive bool
+		pointerDragItem  bool
+		freeformDragIDs  []string
+		freeformDragSkip map[string]bool
+		middlePanActive  bool
 		viewOriginX     float64
 		viewOriginY     float64
 		hasViewOrigin   bool
@@ -214,11 +221,24 @@ func renderGestureLayer(
 	}
 
 	updateMarqueeSelection := func(curSX, curSY float64) {
-		sx0, sy0 := marqueeStartSX, marqueeStartSY
-		bx := math.Min(sx0, curSX)
-		by := math.Min(sy0, curSY)
-		bw := math.Abs(curSX - sx0)
-		bh := math.Abs(curSY - sy0)
+		st.marqueePointerX = curSX
+		st.marqueePointerY = curSY
+		sx0, sy0 := st.cam.WorldToScreen(marqueeStartWX, marqueeStartWY)
+		visX0, visY0 := sx0, sy0
+		visX1, visY1 := curSX, curSY
+		querySX, querySY := curSX, curSY
+		if st.cam.vpW > 0 && st.cam.vpH > 0 {
+			visX0 = clampFloat(visX0, -4, st.cam.vpW+4, visX0)
+			visY0 = clampFloat(visY0, -4, st.cam.vpH+4, visY0)
+			visX1 = clampFloat(visX1, -4, st.cam.vpW+4, visX1)
+			visY1 = clampFloat(visY1, -4, st.cam.vpH+4, visY1)
+			querySX = clampFloat(querySX, 0, st.cam.vpW, querySX)
+			querySY = clampFloat(querySY, 0, st.cam.vpH, querySY)
+		}
+		bx := math.Min(visX0, visX1)
+		by := math.Min(visY0, visY1)
+		bw := math.Abs(visX1 - visX0)
+		bh := math.Abs(visY1 - visY0)
 		nextMarquee := marqueeOverlayState{
 			active: true,
 			x:      bx,
@@ -234,7 +254,7 @@ func renderGestureLayer(
 		if spec.SetSelection == nil {
 			return
 		}
-		curWX, curWY := st.cam.ScreenToWorld(curSX, curSY)
+		curWX, curWY := st.cam.ScreenToWorld(querySX, querySY)
 		minWX := float32(math.Min(marqueeStartWX, curWX))
 		minWY := float32(math.Min(marqueeStartWY, curWY))
 		maxWX := float32(math.Max(marqueeStartWX, curWX))
@@ -298,6 +318,46 @@ func renderGestureLayer(
 		}
 		return true
 	}
+
+	buildFreeformDragSkip := func(ids []string) map[string]bool {
+		skip := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			skip[id] = true
+		}
+		return skip
+	}
+
+	updateFreeformDrag := func(curX, curY float64) {
+		st.freeformDragX = curX
+		st.freeformDragY = curY
+		wx, wy := st.cam.ScreenToWorld(curX, curY)
+		st.scene.MoveFreeformDrag(wx-dragStartWX, wy-dragStartWY)
+		if spec.OnDropItems != nil {
+			targetID := ""
+			if hit := st.scene.HitTestExcluding(curX, curY, st.cam, freeformDragSkip); hit != nil && canDropTarget(hit.id, freeformDragIDs) {
+				targetID = hit.id
+			}
+			st.scene.SetDropTarget(targetID, motionOn())
+		}
+		st.markDirty()
+	}
+
+	st.onMarqueeScroll = func() {
+		if marqueeActive {
+			updateMarqueeSelection(st.marqueePointerX, st.marqueePointerY)
+		}
+	}
+	st.onFreeformDragScroll = func() {
+		if freeformDrag {
+			updateFreeformDrag(st.freeformDragX, st.freeformDragY)
+		}
+	}
+	cx.Cleanup(func() {
+		st.onMarqueeScroll = nil
+		st.onFreeformDragScroll = nil
+		st.freeformDragActive = false
+		freeformDragSkip = nil
+	})
 
 	handlePress := func(px, py float64, clicks int, mods nsgocore.Modifiers) {
 		if focusGallery != nil {
@@ -445,9 +505,13 @@ func renderGestureLayer(
 							}
 							dragStartWX, dragStartWY = st.cam.ScreenToWorld(curX, curY)
 							freeformDragIDs = ids
+							freeformDragSkip = buildFreeformDragSkip(ids)
 							st.scene.BeginFreeformDrag(ids)
 							panKind = panFreeform
 							freeformDrag = true
+							st.freeformDragActive = true
+							st.freeformDragX = curX
+							st.freeformDragY = curY
 							st.markDirty()
 							return
 						}
@@ -481,14 +545,19 @@ func renderGestureLayer(
 						}
 						dragStartWX, dragStartWY = st.cam.ScreenToWorld(curX, curY)
 						freeformDragIDs = ids
+						freeformDragSkip = buildFreeformDragSkip(ids)
 						st.scene.BeginFreeformDrag(ids)
 						panKind = panFreeform
 						freeformDrag = true
+						st.freeformDragActive = true
+						st.freeformDragX = curX
+						st.freeformDragY = curY
 						st.markDirty()
 					} else if spec.OnDragStart != nil {
 						if spec.OnDragStart(hit.id, func() {
 							panKind = panNone
 							pointerDragItem = false
+							st.clearValueDrag()
 						}) {
 							panKind = panExternal
 							pointerDragItem = true
@@ -509,20 +578,7 @@ func renderGestureLayer(
 					st.markDirty()
 				} else if panKind == panFreeform && freeformDrag {
 					curX, curY := panLocalPos(ev)
-					wx, wy := st.cam.ScreenToWorld(curX, curY)
-					st.scene.MoveFreeformDrag(wx-dragStartWX, wy-dragStartWY)
-					if spec.OnDropItems != nil {
-						skip := make(map[string]bool, len(freeformDragIDs))
-						for _, id := range freeformDragIDs {
-							skip[id] = true
-						}
-						targetID := ""
-						if hit := st.scene.HitTestExcluding(curX, curY, st.cam, skip); hit != nil && canDropTarget(hit.id, freeformDragIDs) {
-							targetID = hit.id
-						}
-						st.scene.SetDropTarget(targetID, motionOn())
-					}
-					st.markDirty()
+					updateFreeformDrag(curX, curY)
 				}
 			case nsgocore.GestureEnded, nsgocore.GestureCancelled:
 				if marqueeActive || panKind != panNone || freeformDrag || pointerDragItem {
@@ -543,6 +599,8 @@ func renderGestureLayer(
 					dragIDs := slices.Clone(freeformDragIDs)
 					freeformDrag = false
 					freeformDragIDs = nil
+					freeformDragSkip = nil
+					st.freeformDragActive = false
 					st.scene.SetDropTarget("", motionOn())
 					if ev.Phase == nsgocore.GestureEnded && linkTarget != "" && canDropTarget(linkTarget, dragIDs) && spec.OnDropItems != nil {
 						st.scene.CancelFreeformDrag(false)
@@ -571,9 +629,12 @@ func renderGestureLayer(
 				st.scene.CancelFreeformDrag(false)
 				freeformDrag = false
 				freeformDragIDs = nil
+				freeformDragSkip = nil
+				st.freeformDragActive = false
 				st.scene.SetDropTarget("", motionOn())
 				st.markDirty()
 			}
+			st.clearValueDrag()
 			if panKind == panCanvas {
 				st.cam.SetDragging(false)
 			}

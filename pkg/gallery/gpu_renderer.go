@@ -544,8 +544,22 @@ type gpuCanvasState struct {
 	hudBandShowNames bool
 	hudLastFlingSync time.Time
 
-	marquee           marqueeOverlayState
-	hasLocalSel       bool
+	marquee              marqueeOverlayState
+	marqueePointerX      float64
+	marqueePointerY      float64
+	onMarqueeScroll      func()
+	freeformDragActive   bool
+	freeformDragX        float64
+	freeformDragY        float64
+	onFreeformDragScroll func()
+	valueDragActive      bool
+	valueDragX           float64
+	valueDragY           float64
+	valueDragIDs         []string
+	valueDragSkip        map[string]bool
+	onValueDragScroll    func()
+	pagesOverlayActive   func() bool
+	hasLocalSel          bool
 	lastLocalSel      []string
 	hudCam            *nsgocore.Signal[canvasHUDCamera]
 	hudItems          *nsgocore.Signal[[]hudOverlayItem]
@@ -596,6 +610,74 @@ func newGPUCanvasState(cx *nsgocore.Scope) *gpuCanvasState {
 func (s *gpuCanvasState) markDirty() {
 	if s.dirtyFrames < 2 {
 		s.dirtyFrames = 2
+	}
+}
+
+func (s *gpuCanvasState) setValueDrag(x, y float64, ids []string) {
+	if len(ids) == 0 {
+		s.clearValueDrag()
+		return
+	}
+	s.valueDragActive = true
+	s.valueDragX = x
+	s.valueDragY = y
+	if !slices.Equal(s.valueDragIDs, ids) {
+		s.valueDragIDs = slices.Clone(ids)
+		s.valueDragSkip = make(map[string]bool, len(ids))
+		for _, id := range ids {
+			s.valueDragSkip[id] = true
+		}
+	}
+}
+
+func (s *gpuCanvasState) clearValueDrag() {
+	s.valueDragActive = false
+	s.valueDragIDs = nil
+	s.valueDragSkip = nil
+}
+
+func (s *gpuCanvasState) stepAutoScroll(dt float64) bool {
+	if s.cam == nil || dt <= 0 {
+		return false
+	}
+	if s.pagesOverlayActive != nil && s.pagesOverlayActive() {
+		return false
+	}
+	stepDt := dt
+	if stepDt > 0.05 {
+		stepDt = 0.05
+	}
+	var moved bool
+	switch {
+	case s.marquee.active:
+		var vx float64
+		if s.scene.mode == ModeFreeform {
+			vx = edgeScrollVelocity(s.marqueePointerX, s.cam.vpW)
+		}
+		vy := edgeScrollVelocity(s.marqueePointerY, s.cam.vpH)
+		moved = s.cam.PanByAutoScroll(vx*stepDt, vy*stepDt)
+	case s.freeformDragActive:
+		vx := edgeScrollVelocity(s.freeformDragX, s.cam.vpW)
+		vy := edgeScrollVelocity(s.freeformDragY, s.cam.vpH)
+		moved = s.cam.PanByAutoScroll(vx*stepDt, vy*stepDt)
+	case s.valueDragActive && s.scene.mode != ModeFreeform:
+		vy := edgeScrollVelocity(s.valueDragY, s.cam.vpH)
+		moved = s.cam.PanByAutoScroll(0, vy*stepDt)
+	}
+	if moved {
+		s.markDirty()
+	}
+	return moved
+}
+
+func (s *gpuCanvasState) syncInteractionAfterCameraStep() {
+	switch {
+	case s.marquee.active && s.onMarqueeScroll != nil:
+		s.onMarqueeScroll()
+	case s.freeformDragActive && s.onFreeformDragScroll != nil:
+		s.onFreeformDragScroll()
+	case s.valueDragActive && s.onValueDragScroll != nil:
+		s.onValueDragScroll()
 	}
 }
 
@@ -868,6 +950,9 @@ func renderGPUCanvas(
 	colors := ui.ColorsOf(cx)
 	cx.Cleanup(func() {
 		st.gpuReady = false
+		st.clearValueDrag()
+		st.onValueDragScroll = nil
+		st.pagesOverlayActive = nil
 		st.atlas.ResetGPUState()
 		st.emitMonitor(spec, "gpu_unmount")
 	})
@@ -1337,10 +1422,14 @@ func renderGPUCanvas(
 			animOn := animationsEnabled(cx, spec)
 			privacyOn := spec.PrivacyMode != nil && spec.PrivacyMode()
 			st.cam.smoothEnabled = animOn
+			autoScrolled := st.stepAutoScroll(dt)
 			camMoving := st.cam.step(dt)
+			if autoScrolled || camMoving {
+				st.syncInteractionAfterCameraStep()
+			}
 			sceneMoving := st.scene.Step(dt)
 			scrollAnimating := st.stepScrollEnergy(dt, animOn)
-			if !camMoving && !sceneMoving && !scrollAnimating && uploaded == 0 && st.dirtyFrames <= 0 {
+			if !autoScrolled && !camMoving && !sceneMoving && !scrollAnimating && uploaded == 0 && st.dirtyFrames <= 0 {
 				return
 			}
 			if st.dirtyFrames > 0 {
@@ -1601,37 +1690,60 @@ func renderGPUCanvas(
 		}
 		return true
 	}
-	resolveValueDropTarget := func(ev nsgocore.ValueDropEvent, draggedIDs []string, fallbackDropID bool) string {
+	st.pagesOverlayActive = func() bool {
+		return activePagesID != nil && activePagesID.Get() != ""
+	}
+	resolveValueDropTarget := func(px, py float64, draggedIDs []string, skip map[string]bool, fallbackDropID bool) string {
 		if len(draggedIDs) == 0 || (activePagesID != nil && activePagesID.Get() != "") {
 			return ""
 		}
-		skip := make(map[string]bool, len(draggedIDs))
-		for _, id := range draggedIDs {
-			skip[id] = true
+		if skip == nil {
+			skip = make(map[string]bool, len(draggedIDs))
+			for _, id := range draggedIDs {
+				skip[id] = true
+			}
 		}
-		if hit := st.scene.HitTestExcluding(float64(ev.Position.X), float64(ev.Position.Y), st.cam, skip); hit != nil && canDropTarget(hit.id, draggedIDs) {
+		if hit := st.scene.HitTestExcluding(px, py, st.cam, skip); hit != nil && canDropTarget(hit.id, draggedIDs) {
 			return hit.id
 		}
-		if fallbackDropID && ev.Position.X == 0 && ev.Position.Y == 0 && st.scene.dropID != "" && canDropTarget(st.scene.dropID, draggedIDs) {
+		if fallbackDropID && px == 0 && py == 0 && st.scene.dropID != "" && canDropTarget(st.scene.dropID, draggedIDs) {
 			return st.scene.dropID
 		}
 		return ""
 	}
+	st.onValueDragScroll = func() {
+		if !st.valueDragActive || len(st.valueDragIDs) == 0 {
+			return
+		}
+		targetID := resolveValueDropTarget(st.valueDragX, st.valueDragY, st.valueDragIDs, st.valueDragSkip, false)
+		if st.scene.SetDropTarget(targetID, motionOn()) {
+			st.markDirty()
+		}
+	}
 	handleValueHover := func(ev nsgocore.ValueDropEvent) {
 		ids := appui.DecodeItemDragEvent(ev)
-		targetID := resolveValueDropTarget(ev, ids, false)
+		px, py := float64(ev.Position.X), float64(ev.Position.Y)
+		st.setValueDrag(px, py, ids)
+		targetID := resolveValueDropTarget(px, py, ids, st.valueDragSkip, false)
 		if st.scene.SetDropTarget(targetID, motionOn()) {
 			st.markDirty()
 		}
 	}
 	handleValueLeave := func(nsgocore.ValueDropEvent) {
+		st.clearValueDrag()
 		if st.scene.SetDropTarget("", motionOn()) {
 			st.markDirty()
 		}
 	}
 	handleValueDrop := func(ev nsgocore.ValueDropEvent) {
 		ids := appui.DecodeItemDragEvent(ev)
-		targetID := resolveValueDropTarget(ev, ids, true)
+		px, py := float64(ev.Position.X), float64(ev.Position.Y)
+		var skip map[string]bool
+		if slices.Equal(st.valueDragIDs, ids) {
+			skip = st.valueDragSkip
+		}
+		targetID := resolveValueDropTarget(px, py, ids, skip, true)
+		st.clearValueDrag()
 		st.scene.SetDropTarget("", motionOn())
 		st.markDirty()
 		if targetID != "" && spec.OnDropItems != nil {

@@ -33,6 +33,11 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	var widthTimer *time.Timer
 	var scrollCoalesceTimer *time.Timer
 	var listScrollEndTimer *time.Timer
+	var stopListAutoScroll func()
+	var listAutoScrollActive bool
+	var listAutoScrollLast time.Time
+	var listDragActive bool
+	var listDragViewportY float64
 	var pendingWidth nsgocore.Points
 	var crossZoomStartTimer *time.Timer
 	var crossZoomEndTimer *time.Timer
@@ -67,6 +72,12 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	var marqueeBase []string
 	cx.Cleanup(func() {
 		disposed = true
+		if stopListAutoScroll != nil {
+			stopListAutoScroll()
+			stopListAutoScroll = nil
+		}
+		listAutoScrollActive = false
+		listDragActive = false
 		cancelCrossZoom()
 		cancelPagesTimers()
 		if widthTimer != nil {
@@ -855,6 +866,93 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		spec.SetSelection(next)
 	}
 
+	haltListAutoScroll := func() {
+		if stopListAutoScroll != nil {
+			stopListAutoScroll()
+			stopListAutoScroll = nil
+		}
+		listAutoScrollActive = false
+		listAutoScrollLast = time.Time{}
+	}
+
+	activeListAutoScrollVP := func() (float64, bool) {
+		if disposed || useGPUMemo.Get() || activePagesID.Get() != "" || (spec.Paused != nil && spec.Paused()) {
+			return 0, false
+		}
+		if marqueeActive.Get() {
+			return marqueeCurY - headerH, true
+		}
+		if listDragActive {
+			return listDragViewportY, true
+		}
+		return 0, false
+	}
+
+	var tickListAutoScroll func(at time.Time)
+	tickListAutoScroll = func(at time.Time) {
+		vpY, ok := activeListAutoScrollVP()
+		if !ok {
+			haltListAutoScroll()
+			return
+		}
+		vy := edgeScrollVelocity(vpY, currentViewportH())
+		if math.Abs(vy) < 0.01 {
+			haltListAutoScroll()
+			return
+		}
+		dt := 1.0 / 60.0
+		if !listAutoScrollLast.IsZero() && at.After(listAutoScrollLast) {
+			dt = at.Sub(listAutoScrollLast).Seconds()
+			if dt > 0.05 {
+				dt = 0.05
+			}
+		}
+		listAutoScrollLast = at
+		nextY := clampFloat(scrollY+vy*dt, 0, maxScrollY, 0)
+		if math.Abs(nextY-scrollY) < 0.01 {
+			haltListAutoScroll()
+			return
+		}
+		scrollY = nextY
+		syncBandNow(nextY)
+		scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+		if marqueeActive.Get() {
+			updateMarquee()
+		}
+		stopListAutoScroll = cx.RequestAnimationFrame(tickListAutoScroll)
+	}
+
+	syncListAutoScroll := func() {
+		if spec.SyncMode {
+			haltListAutoScroll()
+			return
+		}
+		vpY, ok := activeListAutoScrollVP()
+		if !ok || math.Abs(edgeScrollVelocity(vpY, currentViewportH())) < 0.01 {
+			haltListAutoScroll()
+			return
+		}
+		if listAutoScrollActive {
+			return
+		}
+		listAutoScrollActive = true
+		listAutoScrollLast = time.Time{}
+		stopListAutoScroll = cx.RequestAnimationFrame(tickListAutoScroll)
+	}
+
+	onListDragHover := func(slotY, localY float64) {
+		listDragActive = true
+		listDragViewportY = canvasHeaderHSig.Get() + slotY + localY - scrollY
+		syncListAutoScroll()
+	}
+
+	onListDragLeave := func() {
+		listDragActive = false
+		if !marqueeActive.Get() {
+			haltListAutoScroll()
+		}
+	}
+
 	onScroll := func(ev nsgocore.ScrollEvent) {
 		if ev.Stale {
 			return
@@ -1023,7 +1121,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 										func(s visibleSlotItem) string { return s.id },
 										96,
 										func(cx *nsgocore.Scope, slotFn func() pooledSlot[visibleSlotItem]) nsgocore.Node {
-											return renderPooledListRow(cx, &spec, slotFn, listScrollAnimSig.Get, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery)
+											return renderPooledListRow(cx, &spec, slotFn, listScrollAnimSig.Get, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery, onListDragHover, onListDragLeave)
 										},
 									)
 								},
@@ -1033,7 +1131,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 										visibleSlotsMemo.Get,
 										func(s visibleSlotItem) string { return s.id },
 										func(cx *nsgocore.Scope, slotFn func() visibleSlotItem) nsgocore.Node {
-											return renderVirtualSlot(cx, &spec, slotFn, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery)
+											return renderVirtualSlot(cx, &spec, slotFn, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery, onListDragHover, onListDragLeave)
 										},
 									)
 								},
@@ -1612,20 +1710,24 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			}
 			marqueeCurX = float64(ev.Position.X)
 			marqueeCurY = float64(ev.Position.Y)
-			if containerH > 120 && marqueeCurY > containerH-40 && maxScrollY > 0 {
-				nextY := math.Min(maxScrollY, scrollY+(marqueeCurY-(containerH-40))*0.25)
-				if nextY != scrollY {
-					scrollY = nextY
-					syncBandNow(nextY)
-					scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+			if spec.SyncMode {
+				if containerH > 120 && marqueeCurY > containerH-40 && maxScrollY > 0 {
+					nextY := math.Min(maxScrollY, scrollY+(marqueeCurY-(containerH-40))*0.25)
+					if nextY != scrollY {
+						scrollY = nextY
+						syncBandNow(nextY)
+						scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+					}
+				} else if marqueeCurY < headerH+40 && scrollY > 0 {
+					nextY := math.Max(0, scrollY-((headerH+40)-marqueeCurY)*0.25)
+					if nextY != scrollY {
+						scrollY = nextY
+						syncBandNow(nextY)
+						scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
+					}
 				}
-			} else if marqueeCurY < headerH+40 && scrollY > 0 {
-				nextY := math.Max(0, scrollY-((headerH+40)-marqueeCurY)*0.25)
-				if nextY != scrollY {
-					scrollY = nextY
-					syncBandNow(nextY)
-					scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
-				}
+			} else {
+				syncListAutoScroll()
 			}
 			updateMarquee()
 		},
@@ -1650,6 +1752,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			}
 			marqueeActive.Set(false)
 			marqueeBase = nil
+			if !listDragActive {
+				haltListAutoScroll()
+			}
 		},
 		Children: children,
 	}
