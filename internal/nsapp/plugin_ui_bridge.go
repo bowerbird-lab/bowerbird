@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"bowerbird/core"
 	"bowerbird/internal/plugin"
 	appui "bowerbird/pkg/ui"
 
@@ -47,6 +50,11 @@ type pluginUINode struct {
 	ContextActionID string
 	Bind            string
 	NodeID          string
+	Seed            string
+	RefItemID       string
+	NodeW           float64
+	NodeH           float64
+	Clip            bool
 	Placeholder     string
 	TextValue       string
 	HasTextVal      bool
@@ -127,6 +135,9 @@ type pluginUIHost struct {
 	inputsMu    sync.Mutex
 	inputSigs   map[string]*nsgocore.Signal[string]
 	inputSynced map[string]string
+
+	rippleMu     sync.Mutex
+	rippleStarts map[string]time.Time
 }
 
 func (u *pluginUIHost) setWorkspace(host *Host, ws *Workspace) {
@@ -247,6 +258,7 @@ func newPluginUIHost(cx *nsgocore.Scope, postUI func(func()), onAct func(actionI
 		images:           make(map[string]nsgocore.ImageSource),
 		inputSigs:        make(map[string]*nsgocore.Signal[string]),
 		inputSynced:      make(map[string]string),
+		rippleStarts:     make(map[string]time.Time),
 	}
 }
 
@@ -1094,6 +1106,9 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		if n.Radius > 0 {
 			st.CornerRadius = nsgocore.Points(n.Radius)
 		}
+		if n.Clip {
+			st.Overflow = nsgocore.Hidden
+		}
 		switch strings.ToLower(strings.TrimSpace(n.Background)) {
 		case "surface":
 			st.Background = colors.Surface()
@@ -1179,15 +1194,27 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 						Visibility: nsgocore.VisibilityVisible,
 					}
 					if ww > 0 && (nodeCopy.WorldW > 0 || nodeCopy.NodeID != "") {
-						w := math.Max(40, sw-nodeCopy.OffsetX*2)
+						minW := 40.0
+						if nodeCopy.Clip {
+							minW = 8.0
+						}
+						w := math.Max(minW, sw-nodeCopy.OffsetX*2)
 						if nodeCopy.MinWidth > 0 && w < nodeCopy.MinWidth {
 							w = nodeCopy.MinWidth
 						}
 						dyn.Width = nsgocore.Pt(nsgocore.Points(w))
 					}
 					if wh > 0 && nodeCopy.WorldH > 0 {
-						h := math.Max(20, sh-nodeCopy.OffsetY*2)
+						minH := 20.0
+						if nodeCopy.Clip {
+							minH = 8.0
+						}
+						h := math.Max(minH, sh-nodeCopy.OffsetY*2)
 						dyn.Height = nsgocore.Pt(nsgocore.Points(h))
+					}
+					if nodeCopy.Clip && nodeCopy.Radius > 0 {
+						cr := math.Max(2.0, math.Min(nodeCopy.Radius*z, 18.0))
+						dyn.CornerRadius = nsgocore.Points(cr)
 					}
 					return dyn
 				},
@@ -1824,6 +1851,9 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			Children: u.renderChildren(cx, n.Children, embedded),
 		}
 
+	case "asciiripple":
+		return u.renderASCIIRipple(cx, colors, n)
+
 	case "toggle":
 		actionID := n.ActionID
 		checked := n.Checked
@@ -1943,6 +1973,10 @@ func parsePluginUINode(raw any) (pluginUINode, bool) {
 		ContextActionID: strVal(m["contextActionId"]),
 		Bind:            strVal(m["bind"]),
 		NodeID:          strVal(m["nodeId"]),
+		Seed:            strVal(m["seed"]),
+		RefItemID:       strVal(m["refItemId"]),
+		NodeW:           numVal(m["nodeW"]),
+		NodeH:           numVal(m["nodeH"]),
 		Placeholder:     strVal(m["placeholder"]),
 		Src:             strVal(m["src"]),
 		Fit:             strVal(m["fit"]),
@@ -1991,6 +2025,10 @@ func parsePluginUINode(raw any) (pluginUINode, bool) {
 	n.Wrap, _ = m["wrap"].(bool)
 	n.Selectable, _ = m["selectable"].(bool)
 	n.ClampViewport, _ = m["clampViewport"].(bool)
+	n.Clip, _ = m["clip"].(bool)
+	if ov := strings.ToLower(strings.TrimSpace(strVal(m["overflow"]))); ov == "hidden" {
+		n.Clip = true
+	}
 	_, hasWX := m["worldX"]
 	_, hasWY := m["worldY"]
 	n.HasWorldPos = hasWX || hasWY
@@ -2015,6 +2053,173 @@ func parsePluginUINode(raw any) (pluginUINode, bool) {
 		}
 	}
 	return n, n.Type != ""
+}
+
+func (u *pluginUIHost) rippleStart(key string) time.Time {
+	u.rippleMu.Lock()
+	defer u.rippleMu.Unlock()
+	if u.rippleStarts == nil {
+		u.rippleStarts = make(map[string]time.Time)
+	}
+	if len(u.rippleStarts) > 64 {
+		clear(u.rippleStarts)
+	}
+	if ts, ok := u.rippleStarts[key]; ok {
+		return ts
+	}
+	now := time.Now()
+	u.rippleStarts[key] = now
+	return now
+}
+
+func (u *pluginUIHost) resolvePluginItemImagePath(itemID string) string {
+	itemID = strings.TrimSpace(itemID)
+	if itemID == "" {
+		return ""
+	}
+	if u.ws != nil {
+		if p := resolveGeneratingRefImagePath(u.ws, itemID); p != "" {
+			return p
+		}
+	}
+	if u.host != nil && u.host.svc != nil {
+		if it, err := u.host.svc.GetItem(itemID); err == nil && it != nil {
+			if it.HasThumbnail && it.ItemPath != "" {
+				if tp := core.ResolveThumbnailPath(it.ItemPath); tp != "" {
+					if _, statErr := os.Stat(tp); statErr == nil {
+						return tp
+					}
+				}
+			}
+			if it.FilePath != "" {
+				return it.FilePath
+			}
+			if it.ItemPath != "" && it.Filename != "" {
+				return filepath.Join(it.ItemPath, it.Filename)
+			}
+		}
+	}
+	return ""
+}
+
+func (u *pluginUIHost) renderASCIIRipple(cx *nsgocore.Scope, colors ui.Colors, n pluginUINode) nsgocore.Node {
+	seedKey := strings.TrimSpace(n.Seed)
+	if seedKey == "" {
+		seedKey = strings.TrimSpace(n.NodeID)
+	}
+	if seedKey == "" {
+		seedKey = strings.TrimSpace(n.Text)
+	}
+	if seedKey == "" {
+		seedKey = "ascii-ripple"
+	}
+	seed := asciiSeedHash(seedKey)
+	startWall := u.rippleStart(seedKey)
+	initialElapsed := math.Mod(time.Since(startWall).Seconds(), 3600)
+	phase := nsgocore.NewSignal(cx, initialElapsed)
+	refField := nsgocore.NewSignal[*asciiDensityField](cx, nil)
+
+	disposed := false
+	var stopAnim func()
+	stopAnimation := func() {
+		if stopAnim != nil {
+			stopAnim()
+			stopAnim = nil
+		}
+	}
+	cx.Cleanup(func() {
+		disposed = true
+		stopAnimation()
+	})
+
+	if refPath := u.resolvePluginItemImagePath(n.RefItemID); refPath != "" {
+		go func(p string) {
+			field, err := loadASCIIFieldFromImage(p)
+			if err != nil || field == nil {
+				return
+			}
+			u.postUI(func() {
+				if !disposed {
+					refField.Set(field)
+				}
+			})
+		}(refPath)
+	}
+
+	resolveMotionMode := func() appui.MotionMode {
+		if u.ws != nil {
+			return u.ws.MotionMode()
+		}
+		if u.host != nil {
+			return u.host.MotionMode()
+		}
+		return appui.MotionDefault
+	}
+
+	cx.Effect(func() {
+		reduced := appui.ResolveReducedMotion(cx, resolveMotionMode, nil)
+		stopAnimation()
+		if reduced {
+			phase.Set(0.0)
+			return
+		}
+		var lastEmit time.Time
+		var tick func(at time.Time)
+		tick = func(at time.Time) {
+			if disposed {
+				stopAnim = nil
+				return
+			}
+			if lastEmit.IsZero() || at.Sub(lastEmit) >= aiASCIIFrameInterval {
+				lastEmit = at
+				elapsed := math.Mod(time.Since(startWall).Seconds(), 3600)
+				phase.Set(elapsed)
+			}
+			stopAnim = cx.RequestAnimationFrame(tick)
+		}
+		stopAnim = cx.RequestAnimationFrame(tick)
+	})
+
+	nodeW := n.NodeW
+	if nodeW <= 0 {
+		nodeW = n.Width
+	}
+	nodeH := n.NodeH
+	if nodeH <= 0 {
+		nodeH = n.Height
+	}
+	style := ui.FillRest.Merge(nsgocore.Style{
+		Overflow: nsgocore.Hidden,
+	})
+	if n.Radius > 0 {
+		style.CornerRadius = nsgocore.Points(n.Radius)
+	}
+	applyBoxSizing(&style, n)
+
+	var scratch asciiDrawScratch
+	testID := "plugin-ascii-ripple"
+	if n.NodeID != "" {
+		testID = "plugin-ascii-ripple-" + n.NodeID
+	}
+	return nsgocore.View{
+		TestID:        testID,
+		PointerEvents: nsgocore.PointerEventsNone,
+		Style:         style,
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{Background: colors.Surface()}
+		},
+		Children: []nsgocore.Node{
+			nsgocore.Canvas{
+				TestID: testID + "-canvas",
+				Style:  ui.FillRest,
+				Draw: func(d *nsgocore.Drawing, sz nsgocore.Size) {
+					t := phase.Get()
+					f := refField.Get()
+					drawGeneratingASCIIMatrix(d, sz, nodeW, nodeH, f, seed, t, colors.Surface(), colors.Text(), cx.Dark(), &scratch)
+				},
+			},
+		},
+	}
 }
 
 func dispatchPluginUIAction(sess *plugin.NativeSession, actionID string, value any) {

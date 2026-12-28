@@ -1421,3 +1421,83 @@ func TestSettingsSplit_AIProvidersAndMCP(t *testing.T) {
 	app.Settle()
 	app.Find("id:settings-mcp-snippet-mode")
 }
+
+func TestPluginUI_ASCIIRippleGeneratingOverlay(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "RippleLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	pDir := filepath.Join(dataDir, "plugins", "test.ripple-canvas")
+	if err := os.MkdirAll(pDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifest := `{
+		"id": "test.ripple-canvas",
+		"name": "Ripple Canvas",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"pages": [
+				{"id": "board", "title": "Board", "mode": "native", "nativeEntry": "native.js", "gpu": true, "floating": true}
+			]
+		}
+	}`
+	nativeJS := `
+		export function mount(ctx) {
+			ctx.ui.render({
+				type: "hud",
+				children: [{
+					type: "overlay",
+					nodeId: "gen_1",
+					worldX: 40,
+					worldY: 40,
+					worldW: 280,
+					worldH: 280,
+					radius: 10,
+					clip: true,
+					pointerEvents: "none",
+					children: [{
+						type: "asciiRipple",
+						nodeId: "gen_1",
+						seed: "gen_1|sunset",
+						nodeW: 280,
+						nodeH: 280
+					}]
+				}]
+			});
+			return {};
+		}
+	`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(pDir, "native.js"), []byte(nativeJS), 0o644); err != nil {
+		t.Fatalf("write native.js: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	host.pluginHost.Scan()
+	host.pluginHost.SetEnabled("test.ripple-canvas", true)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	ws.RefreshAll()
+	app.Post(func() {
+		ws.Navigate(pluginPageNav("test.ripple-canvas", "board"), "")
+	})
+	app.Settle()
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		slot := ws.PluginPageUI()
+		if slot != nil && slot.Host != nil && slot.Host.HasContent() {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+		app.Settle()
+	}
+
+	app.Find("id:plugin-ascii-ripple-gen_1")
+	app.Find("id:plugin-ascii-ripple-gen_1-canvas")
+}

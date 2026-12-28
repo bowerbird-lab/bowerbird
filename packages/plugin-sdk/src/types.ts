@@ -908,7 +908,9 @@ export interface NativeUINode {
     | "input"
     | "textarea"
     | "select"
-    | "image";
+    | "image"
+    | "overlay"
+    | "asciiRipple";
   title?: string;
   text?: string;
   subtext?: string;
@@ -920,6 +922,12 @@ export interface NativeUINode {
   value?: string | number;
   src?: string;
   fit?: "contain" | "cover";
+  seed?: string;
+  refItemId?: string;
+  nodeId?: string;
+  nodeW?: number;
+  nodeH?: number;
+  clip?: boolean;
   options?: NativeUIOption[];
   checked?: boolean;
   disabled?: boolean;
