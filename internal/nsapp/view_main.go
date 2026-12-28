@@ -469,6 +469,16 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 			}
 			return
 		}
+		if ws.activeCanvas != nil && ws.activeCanvas.GetUntracked() != nil && ws.activeCanvasEngine != nil {
+			eng := ws.activeCanvasEngine
+			eng.ZoomAround(eng.viewportW*0.5, eng.viewportH*0.5, 1.18, true)
+			return
+		}
+		if ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
+			if ctrl := ws.galleryController(); ctrl != nil && ctrl.ZoomFreeform(1.25) {
+				return
+			}
+		}
 		ws.SetRowHeight(min(maxGalleryRowHeight, ws.RowHeight()+20), true)
 	})
 	on(settings.Accelerator(core.ShortcutZoomOut), func() {
@@ -478,6 +488,16 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 			}
 			return
 		}
+		if ws.activeCanvas != nil && ws.activeCanvas.GetUntracked() != nil && ws.activeCanvasEngine != nil {
+			eng := ws.activeCanvasEngine
+			eng.ZoomAround(eng.viewportW*0.5, eng.viewportH*0.5, 0.85, true)
+			return
+		}
+		if ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
+			if ctrl := ws.galleryController(); ctrl != nil && ctrl.ZoomFreeform(0.8) {
+				return
+			}
+		}
 		ws.SetRowHeight(max(minGalleryRowHeight, ws.RowHeight()-20), true)
 	})
 	on(settings.Accelerator(core.ShortcutZoomReset), func() {
@@ -486,6 +506,17 @@ func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
 				ctrl.Reset()
 			}
 			return
+		}
+		if ws.activeCanvas != nil && ws.activeCanvas.GetUntracked() != nil && ws.activeCanvasEngine != nil {
+			eng := ws.activeCanvasEngine
+			curZoom := clampZoom(eng.Camera().Zoom)
+			eng.ZoomAround(eng.viewportW*0.5, eng.viewportH*0.5, 1.0/curZoom, true)
+			return
+		}
+		if ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
+			if ctrl := ws.galleryController(); ctrl != nil && ctrl.ResetFreeformView() {
+				return
+			}
 		}
 		ws.SetRowHeight(defaultRowHeight, true)
 	})

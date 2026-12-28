@@ -210,6 +210,34 @@ func TestCanvasEngine_GesturesSelectionDragResizeBrushAndEraser(t *testing.T) {
 	}
 
 	eng.setCamera(core.CanvasCamera{X: 0, Y: 0, Zoom: 1})
+	eng.HandleWheel(nsgocore.WheelEvent{
+		Position: nsgocore.Point{X: 500, Y: 350},
+		Delta:    nsgocore.Point{Y: -60},
+	})
+	cam = eng.Camera()
+	if cam.Zoom != 1 || cam.Y != 60 {
+		t.Fatalf("expected plain mouse wheel to pan vertically without zooming, got %+v", cam)
+	}
+	eng.HandleWheel(nsgocore.WheelEvent{
+		Position:  nsgocore.Point{X: 500, Y: 350},
+		Delta:     nsgocore.Point{Y: -45},
+		Modifiers: nsgocore.Modifiers{Shift: true},
+	})
+	cam = eng.Camera()
+	if cam.Zoom != 1 || cam.X != 45 {
+		t.Fatalf("expected shift+wheel to pan horizontally without zooming, got %+v", cam)
+	}
+	eng.HandleWheel(nsgocore.WheelEvent{
+		Position:  nsgocore.Point{X: 500, Y: 350},
+		Delta:     nsgocore.Point{Y: 120},
+		Modifiers: nsgocore.Modifiers{Control: true},
+	})
+	cam = eng.Camera()
+	if cam.Zoom <= 1 {
+		t.Fatalf("expected ctrl+wheel to zoom in, got %+v", cam)
+	}
+
+	eng.setCamera(core.CanvasCamera{X: 0, Y: 0, Zoom: 1})
 	eng.HandlePinch(nsgocore.GestureEvent{
 		Phase:    nsgocore.GestureBegan,
 		Position: nsgocore.Point{X: 200, Y: 150},

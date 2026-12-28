@@ -656,7 +656,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				gpuState.lastPrefetchCount = -1
 				gpuState.lastPrefetchTailCount = -1
 			}
-			gpuState.dataRev++
+			if switched || prevCamMode != camMode || !sameDataset {
+				gpuState.dataRev++
+			}
 			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage
 			if mode == ModeFreeform && (!gpuHadFreeformInit || prevCamMode != cameraModeFreeform || switched) {
 				gpuHadFreeformInit = true
@@ -1230,6 +1232,77 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		Children: scrollChildren,
 	}
 
+	listPinchHandler := func(ev nsgocore.GestureEvent) {
+		if !hasItems() || activePagesID.Get() != "" || spec.RowHeight == nil || spec.SetRowHeight == nil {
+			return
+		}
+		isGrid := layoutPrefsMemo.Get().layoutMode == ModeGrid
+		switch ev.Phase {
+		case nsgocore.GestureBegan:
+			pinchActive = true
+			pinchBaseRowH = spec.RowHeight()
+			pinchBaseScale = 1.0
+			pinchFocusY = float64(ev.Position.Y)
+			pinchSnapBack.Set(false)
+			pinchLiveScale.Set(1.0)
+		case nsgocore.GestureChanged:
+			if !pinchActive || pinchBaseRowH <= 0 {
+				pinchActive = true
+				pinchBaseRowH = spec.RowHeight()
+				pinchBaseScale = 1.0
+			}
+			pinchFocusY = float64(ev.Position.Y)
+			if ev.Value <= 0 {
+				return
+			}
+			if pinchBaseScale <= 0 {
+				pinchBaseScale = 1.0
+			}
+			relScale := float64(ev.Value) / pinchBaseScale
+			curRowH := spec.RowHeight()
+			if isGrid {
+				const (
+					zoomInThreshold  = 1.12
+					zoomOutThreshold = 0.89
+				)
+				if relScale >= zoomInThreshold || relScale <= zoomOutThreshold {
+					deltaCols := 1
+					if relScale >= zoomInThreshold {
+						deltaCols = -1
+					}
+					if nextRowH, changed := stepRowHeightForGridCols(curRowH, deltaCols, spec.ZoomBounds); changed {
+						pinchBaseScale = float64(ev.Value)
+						pinchSnapBack.Set(false)
+						pinchLiveScale.Set(1.0)
+						spec.SetRowHeight(nextRowH, false)
+						return
+					}
+				}
+				clampedScale := clampFloat(relScale, 0.65, 1.42, 1.0)
+				pinchSnapBack.Set(false)
+				pinchLiveScale.Set(clampedScale)
+				return
+			}
+			nextRowH := ClampRowHeight(curRowH*relScale, spec.ZoomBounds)
+			if math.Abs(nextRowH-curRowH) >= 0.01 {
+				pinchBaseScale = float64(ev.Value)
+				pinchSnapBack.Set(false)
+				pinchLiveScale.Set(1.0)
+				spec.SetRowHeight(nextRowH, false)
+			}
+		case nsgocore.GestureEnded, nsgocore.GestureCancelled:
+			pinchActive = false
+			pinchBaseScale = 1.0
+			if pinchLiveScale.Get() != 1.0 {
+				pinchSnapBack.Set(true)
+				pinchLiveScale.Set(1.0)
+			}
+			if spec.FlushRowHeight != nil {
+				spec.FlushRowHeight()
+			}
+		}
+	}
+
 	mainContentNode := nsgocore.Show{
 		When: useGPUMemo.Get,
 		Then: func(cx *nsgocore.Scope) nsgocore.Node {
@@ -1255,7 +1328,11 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			}
 		},
 		Else: func(*nsgocore.Scope) nsgocore.Node {
-			return scrollNode
+			return nsgocore.View{
+				Style:    ui.FillRest,
+				OnPinch:  listPinchHandler,
+				Children: []nsgocore.Node{scrollNode},
+			}
 		},
 	}
 
@@ -1495,11 +1572,37 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		return true
 	}
 
+	zoomFreeform := func(factor float64) bool {
+		if !useGPUMemo.Get() || modeMemo.Get() != ModeFreeform || activePagesID.Get() != "" {
+			return false
+		}
+		gpuState.cam.ZoomAroundScreen(factor, gpuState.cam.vpW*0.5, gpuState.cam.vpH*0.5, !animationsEnabled(cx, &spec))
+		gpuState.markDirty()
+		return true
+	}
+
+	resetFreeformView := func() bool {
+		if !useGPUMemo.Get() || modeMemo.Get() != ModeFreeform || activePagesID.Get() != "" {
+			return false
+		}
+		if minX, minY, maxX, maxY, ok := gpuState.scene.WorldBounds(); ok {
+			gpuState.cam.FitWorldBounds(minX, minY, maxX, maxY, 80, animationsEnabled(cx, &spec))
+		} else {
+			gpuState.cam.FitWorldBounds(0, 0, 0, 0, 80, animationsEnabled(cx, &spec))
+		}
+		gpuState.markDirty()
+		return true
+	}
+
 	if spec.Controller != nil {
 		ctrl := spec.Controller
 		ctrl.moveSelection = moveSelection
+		ctrl.zoomFreeform = zoomFreeform
+		ctrl.resetFreeformView = resetFreeformView
 		cx.Cleanup(func() {
 			ctrl.moveSelection = nil
+			ctrl.zoomFreeform = nil
+			ctrl.resetFreeformView = nil
 		})
 	}
 
@@ -1597,74 +1700,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 					}
 				})
 			})
-		},
-		OnPinch: func(ev nsgocore.GestureEvent) {
-			if !hasItems() || activePagesID.Get() != "" || spec.RowHeight == nil || spec.SetRowHeight == nil {
-				return
-			}
-			isGrid := layoutPrefsMemo.Get().layoutMode == ModeGrid
-			switch ev.Phase {
-			case nsgocore.GestureBegan:
-				pinchActive = true
-				pinchBaseRowH = spec.RowHeight()
-				pinchBaseScale = 1.0
-				pinchFocusY = float64(ev.Position.Y)
-				pinchSnapBack.Set(false)
-				pinchLiveScale.Set(1.0)
-			case nsgocore.GestureChanged:
-				if !pinchActive || pinchBaseRowH <= 0 {
-					pinchActive = true
-					pinchBaseRowH = spec.RowHeight()
-					pinchBaseScale = 1.0
-				}
-				pinchFocusY = float64(ev.Position.Y)
-				if ev.Value <= 0 {
-					return
-				}
-				if pinchBaseScale <= 0 {
-					pinchBaseScale = 1.0
-				}
-				relScale := float64(ev.Value) / pinchBaseScale
-				const (
-					zoomInThreshold  = 1.38
-					zoomOutThreshold = 0.70
-				)
-				curRowH := spec.RowHeight()
-				if relScale >= zoomInThreshold || relScale <= zoomOutThreshold {
-					var nextRowH float64
-					var changed bool
-					if isGrid {
-						deltaCols := 1
-						if relScale >= zoomInThreshold {
-							deltaCols = -1
-						}
-						nextRowH, changed = stepRowHeightForGridCols(curRowH, deltaCols, spec.ZoomBounds)
-					} else {
-						nextRowH = ClampRowHeight(curRowH*relScale, spec.ZoomBounds)
-						changed = math.Abs(nextRowH-curRowH) >= 1
-					}
-					if changed {
-						pinchBaseScale = float64(ev.Value)
-						pinchSnapBack.Set(false)
-						pinchLiveScale.Set(1.0)
-						spec.SetRowHeight(nextRowH, false)
-						return
-					}
-				}
-				clampedScale := clampFloat(relScale, 0.65, 1.42, 1.0)
-				pinchSnapBack.Set(false)
-				pinchLiveScale.Set(clampedScale)
-			case nsgocore.GestureEnded, nsgocore.GestureCancelled:
-				pinchActive = false
-				pinchBaseScale = 1.0
-				if pinchLiveScale.Get() != 1.0 {
-					pinchSnapBack.Set(true)
-					pinchLiveScale.Set(1.0)
-				}
-				if spec.FlushRowHeight != nil {
-					spec.FlushRowHeight()
-				}
-			}
 		},
 		OnContextMenu: func(ev nsgocore.ContextMenuEvent) {
 			if activePagesID.Get() == "" && spec.OnBackgroundContextMenu != nil {

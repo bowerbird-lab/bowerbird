@@ -123,7 +123,9 @@ const (
 )
 
 type Controller struct {
-	moveSelection func(dir Direction) bool
+	moveSelection     func(dir Direction) bool
+	zoomFreeform      func(factor float64) bool
+	resetFreeformView func() bool
 }
 
 func NewController() *Controller {
@@ -135,6 +137,20 @@ func (c *Controller) MoveSelection(dir Direction) bool {
 		return false
 	}
 	return c.moveSelection(dir)
+}
+
+func (c *Controller) ZoomFreeform(factor float64) bool {
+	if c == nil || c.zoomFreeform == nil {
+		return false
+	}
+	return c.zoomFreeform(factor)
+}
+
+func (c *Controller) ResetFreeformView() bool {
+	if c == nil || c.resetFreeformView == nil {
+		return false
+	}
+	return c.resetFreeformView()
 }
 
 type Spec struct {

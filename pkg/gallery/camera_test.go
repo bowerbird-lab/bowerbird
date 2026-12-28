@@ -25,14 +25,27 @@ func TestCamera2DRoundtripAndCursorAnchorZoom(t *testing.T) {
 	}
 
 	cam.ZoomAroundScreen(0.5, 340, 220, false)
+	prevZoom := cam.zoom
 	for range 120 {
-		if !cam.step(1.0 / 60.0) {
+		still := cam.step(1.0 / 60.0)
+		if cam.zoom > prevZoom+1e-6 || cam.zoom < cam.targetZoom-1e-6 {
+			t.Fatalf("expected monotonic exponential zoom out without overshoot: prev=%v cur=%v target=%v", prevZoom, cam.zoom, cam.targetZoom)
+		}
+		prevZoom = cam.zoom
+		if !still {
 			break
 		}
 	}
 	wx3, wy3 := cam.ScreenToWorld(340, 220)
 	if math.Abs(wx3-wx) > 1e-2 || math.Abs(wy3-wy) > 1e-2 {
-		t.Fatalf("spring zoom drifted anchor: got (%.4f, %.4f), want (%.4f, %.4f)", wx3, wy3, wx, wy)
+		t.Fatalf("smooth zoom drifted anchor: got (%.4f, %.4f), want (%.4f, %.4f)", wx3, wy3, wx, wy)
+	}
+
+	cam.zoom = 1.0
+	cam.targetZoom = 1.0
+	cam.ZoomAroundScreen(2.0, 340, 220, false)
+	if !cam.step(0.05) || cam.zoom <= 1.0 || cam.zoom > 2.0 {
+		t.Fatalf("expected stable large-dt zoom step in (1, 2], got zoom=%v active=%v", cam.zoom, cam.zoomActive)
 	}
 }
 

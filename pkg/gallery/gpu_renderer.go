@@ -3,6 +3,7 @@ package gallery
 import (
 	"encoding/binary"
 	"math"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ const (
 	hudHysteresisMargin = 120.0
 	hudBandOverscan     = 480.0
 	hudFlingThrottle    = 80 * time.Millisecond
+	hudZoomThrottle     = 50 * time.Millisecond
 )
 
 const canvasGridWGSL = `
@@ -543,6 +545,11 @@ type gpuCanvasState struct {
 	hudBandMode      string
 	hudBandShowNames bool
 	hudLastFlingSync time.Time
+	hudLastZoomSync  time.Time
+
+	wheelZoomRowHActive bool
+	wheelZoomRowHBase   float64
+	wheelZoomRowHAccum  float64
 
 	marquee              marqueeOverlayState
 	marqueePointerX      float64
@@ -857,6 +864,22 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 
 	if !animating && !metaChanged && !outOfBand {
 		return
+	}
+	zoomOnly := s.cam.zoomActive &&
+		s.hudBandValid &&
+		s.hudBandMode == s.scene.mode &&
+		s.hudBandShowNames == showNames &&
+		s.hudBandEpoch == s.scene.layoutEpoch &&
+		s.hudBandDataRev == s.dataRev &&
+		(!showNames || s.hudBandSelRev == s.scene.selectionRev)
+	if zoomOnly {
+		now := time.Now()
+		if !s.hudLastZoomSync.IsZero() && now.Sub(s.hudLastZoomSync) < hudZoomThrottle {
+			return
+		}
+		s.hudLastZoomSync = now
+	} else if !s.cam.zoomActive {
+		s.hudLastZoomSync = time.Time{}
 	}
 	if !animating && !metaChanged && s.lastScrollSpeed > 2400 {
 		now := time.Now()
@@ -1751,6 +1774,14 @@ func renderGPUCanvas(
 		}
 	}
 
+	// On Linux, nsgo turns Ctrl+wheel into 2^(-delta/20) pseudo-pinch events whenever OnPinch is set; omitting OnPinch without touch gestures delivers full wheel notch deltas to OnWheel.
+	var pinchHandler func(nsgocore.GestureEvent)
+	if runtime.GOOS != "linux" || (spec.EnableTouch != nil && spec.EnableTouch()) {
+		pinchHandler = func(ev nsgocore.GestureEvent) {
+			handleCanvasPinch(spec, st, activePagesID, ev)
+		}
+	}
+
 	return nsgocore.View{
 		TestID: "gallery-gpu-stage",
 		Style: nsgocore.Style{
@@ -1769,9 +1800,7 @@ func renderGPUCanvas(
 		OnWheel: func(ev nsgocore.WheelEvent) {
 			handleCanvasWheel(spec, st, activePagesID, ev)
 		},
-		OnPinch: func(ev nsgocore.GestureEvent) {
-			handleCanvasPinch(spec, st, activePagesID, ev)
-		},
+		OnPinch: pinchHandler,
 		Desktop: nsgocore.DesktopViewProps{
 			DropValueTypes:   []string{appui.DragTypeItems},
 			DropValueActions: nsgocore.DragActionMove | nsgocore.DragActionCopy | nsgocore.DragActionLink,

@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -17,6 +18,17 @@ import (
 	"github.com/nsgo-dev/nsgo/gpu"
 	"github.com/nsgo-dev/nsgo/ui"
 )
+
+// On Linux, nsgo turns Ctrl+wheel into 2^(-delta/20) pseudo-pinch events whenever OnPinch is set; omitting OnPinch without touch gestures delivers full wheel notch deltas to OnWheel.
+func useCanvasPinch(ws *Workspace) bool {
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	if ws != nil && ws.host != nil && ws.host.IsMobile() {
+		return true
+	}
+	return ws != nil && ws.prefs != nil && ws.prefs.GetUntracked().EnableTouchGestures
+}
 
 func renderCanvasHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
@@ -608,16 +620,21 @@ func renderCanvasOverlayNodeInner(cx *nsgocore.Scope, engine *CanvasEngine, pick
 											Padding: nsgocore.All(nsgocore.Points(max(4.0, 8.0*z))),
 										}
 									},
-									OnPinch: func(ev nsgocore.GestureEvent) {
-										n, ok := engine.NodeByID(nodeID)
-										if !ok {
-											return
+									OnPinch: func() func(nsgocore.GestureEvent) {
+										if !useCanvasPinch(ws) {
+											return nil
 										}
-										sx, sy := engine.WorldToScreen(n.X, n.Y)
-										ev.Position.X = nsgocore.Points(sx) + ev.Position.X
-										ev.Position.Y = nsgocore.Points(sy) + ev.Position.Y
-										engine.HandlePinch(ev)
-									},
+										return func(ev nsgocore.GestureEvent) {
+											n, ok := engine.NodeByID(nodeID)
+											if !ok {
+												return
+											}
+											sx, sy := engine.WorldToScreen(n.X, n.Y)
+											ev.Position.X = nsgocore.Points(sx) + ev.Position.X
+											ev.Position.Y = nsgocore.Points(sy) + ev.Position.Y
+											engine.HandlePinch(ev)
+										}
+									}(),
 									OnWheel: func(ev nsgocore.WheelEvent) {
 										n, ok := engine.NodeByID(nodeID)
 										if !ok {
@@ -824,6 +841,10 @@ func renderCanvasRenderLayer(cx *nsgocore.Scope, ws *Workspace, engine *CanvasEn
 		OnFrame:      renderer.OnFrame,
 	})
 
+	var pinchHandler func(nsgocore.GestureEvent)
+	if useCanvasPinch(ws) {
+		pinchHandler = engine.HandlePinch
+	}
 	return nsgocore.View{
 		TestID: "canvas-surface",
 		Ref:    engine.ref,
@@ -841,7 +862,7 @@ func renderCanvasRenderLayer(cx *nsgocore.Scope, ws *Workspace, engine *CanvasEn
 			return nsgocore.Style{Cursor: hud.Cursor.Get()}
 		},
 		OnWheel:      engine.HandleWheel,
-		OnPinch:      engine.HandlePinch,
+		OnPinch:      pinchHandler,
 		OnMouseDown:  engine.HandleMouseDown,
 		OnMouseMove:  engine.HandleMouseMove,
 		OnMouseUp:    engine.HandleMouseUp,

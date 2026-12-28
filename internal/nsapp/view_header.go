@@ -15,11 +15,14 @@ func isGalleryBrowseNav(nav string) bool {
 	return nav != NavTags && nav != NavCanvases
 }
 
+const zoomThrottleInterval = 32 * time.Millisecond
+
 func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.HeaderSlot {
 	syncMode := ws.syncLoad || host == nil || host.app == nil
 	var zoomDisposed bool
 	var zoomTimer *time.Timer
 	var pendingZoom float64
+	var lastZoomApply time.Time
 	cx.Cleanup(func() {
 		zoomDisposed = true
 		if zoomTimer != nil {
@@ -34,15 +37,28 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 			return
 		}
 		pendingZoom = v
-		if zoomTimer != nil {
-			zoomTimer.Stop()
+		now := time.Now()
+		elapsed := now.Sub(lastZoomApply)
+		if lastZoomApply.IsZero() || elapsed >= zoomThrottleInterval {
+			if zoomTimer != nil {
+				zoomTimer.Stop()
+				zoomTimer = nil
+			}
+			lastZoomApply = now
+			ws.SetRowHeight(v, false)
+			return
 		}
-		zoomTimer = time.AfterFunc(90*time.Millisecond, func() {
+		if zoomTimer != nil {
+			return
+		}
+		zoomTimer = time.AfterFunc(zoomThrottleInterval-elapsed, func() {
 			ws.postUI(func() {
-				if !zoomDisposed {
-					zoomTimer = nil
-					ws.SetRowHeight(pendingZoom, false)
+				if zoomDisposed {
+					return
 				}
+				zoomTimer = nil
+				lastZoomApply = time.Now()
+				ws.SetRowHeight(pendingZoom, false)
 			})
 		})
 	}

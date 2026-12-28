@@ -8,8 +8,8 @@ const (
 
 	cameraMinZoom     = 0.25
 	cameraMaxZoom     = 5.0
-	cameraZoomOmega   = 18.0
-	cameraScrollOmega = 16.0
+	cameraZoomRate       = 22.0
+	cameraScrollOmega    = 16.0
 	cameraFlingDecay  = 4.2
 	cameraVelEpsilon  = 4.0
 	cameraDragRate       = 22.0
@@ -596,15 +596,14 @@ func (c *camera2D) step(dt float64) bool {
 		leadX := c.targetX - c.x
 		leadY := c.targetY - c.y
 		wx, wy := c.ScreenToWorld(c.zoomAnchorSX, c.zoomAnchorSY)
-		diff := c.zoom - c.targetZoom
-		omega := cameraZoomOmega
-		acc := -omega*omega*diff - 2*omega*c.zoomVel
-		c.zoomVel += acc * dt
-		c.zoom += c.zoomVel * dt
-		c.zoom = clampZoom(c.zoom)
-		if math.Abs(c.zoom-c.targetZoom) < 0.0008 && math.Abs(c.zoomVel) < 0.005 {
-			c.zoom = c.targetZoom
-			c.zoomVel = 0
+		target := clampZoom(c.targetZoom)
+		k := 1.0 - math.Exp(-cameraZoomRate*dt)
+		logCur := math.Log(oldZoom)
+		logTarget := math.Log(target)
+		c.zoom = clampZoom(math.Exp(logCur + (logTarget-logCur)*k))
+		c.zoomVel = 0
+		if math.Abs(c.zoom-target)/max(target, 0.01) < 0.003 {
+			c.zoom = target
 			c.zoomActive = false
 		} else {
 			moving = true

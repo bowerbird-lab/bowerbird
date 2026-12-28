@@ -177,14 +177,176 @@ func TestHandleCanvasWheelRespectsContentDeltaSign(t *testing.T) {
 			t.Fatalf("expected negative touchpad Delta to pan right/down (increase targetX, targetY), got (%v, %v)", st.cam.targetX, st.cam.targetY)
 		}
 
+		st.cam.JumpTo(0, 0)
+		st.cam.zoom, st.cam.targetZoom = 1, 1
+
 		handleCanvasWheel(&spec, st, nil, nsgocore.WheelEvent{
 			Position: nsgocore.Point{X: 400, Y: 300},
-			Delta:    nsgocore.Point{Y: 120},
+			Delta:    nsgocore.Point{Y: -120},
+		})
+		if st.cam.targetY <= 0 || st.cam.targetZoom != 1 {
+			t.Fatalf("expected plain mouse wheel in freeform mode to scroll vertically without zooming, got targetY=%v targetZoom=%v", st.cam.targetY, st.cam.targetZoom)
+		}
+
+		st.cam.JumpTo(0, 0)
+		handleCanvasWheel(&spec, st, nil, nsgocore.WheelEvent{
+			Position:  nsgocore.Point{X: 400, Y: 300},
+			Delta:     nsgocore.Point{Y: -120},
+			Modifiers: nsgocore.Modifiers{Shift: true},
+		})
+		if st.cam.targetX <= 0 || st.cam.targetZoom != 1 {
+			t.Fatalf("expected shift+wheel in freeform mode to pan horizontally without zooming, got targetX=%v targetZoom=%v", st.cam.targetX, st.cam.targetZoom)
+		}
+
+		handleCanvasWheel(&spec, st, nil, nsgocore.WheelEvent{
+			Position:  nsgocore.Point{X: 400, Y: 300},
+			Delta:     nsgocore.Point{Y: 120},
+			Modifiers: nsgocore.Modifiers{Control: true},
 		})
 		if st.cam.targetZoom <= 1 {
-			t.Fatalf("expected positive wheel Delta.Y to zoom in, got targetZoom=%v", st.cam.targetZoom)
+			t.Fatalf("expected ctrl+wheel Delta.Y to zoom in, got targetZoom=%v", st.cam.targetZoom)
+		}
+
+		st.cam.zoom, st.cam.targetZoom = 1, 1
+		handleCanvasWheel(&spec, st, nil, nsgocore.WheelEvent{
+			Position:  nsgocore.Point{X: 400, Y: 300},
+			Delta:     nsgocore.Point{Y: 120},
+			Modifiers: nsgocore.Modifiers{Platform: true},
+		})
+		if st.cam.targetZoom <= 1 {
+			t.Fatalf("expected cmd+wheel Delta.Y to zoom in, got targetZoom=%v", st.cam.targetZoom)
+		}
+
+		st.cam.setMode(cameraModeVertical)
+		st.scene.mode = ModeJustified
+		rowH := 190.0
+		var setRowCalls int
+		vSpec := Spec{
+			RowHeight: func() float64 { return rowH },
+			SetRowHeight: func(h float64, _ bool) {
+				setRowCalls++
+				rowH = h
+			},
+		}
+		handleCanvasWheel(&vSpec, st, nil, nsgocore.WheelEvent{
+			Delta:     nsgocore.Point{Y: 1},
+			Modifiers: nsgocore.Modifiers{Control: true},
+		})
+		if setRowCalls != 1 || rowH <= 190.0 {
+			t.Fatalf("expected small ctrl+wheel delta not to be dropped, calls=%d rowH=%v", setRowCalls, rowH)
+		}
+		handleCanvasWheel(&vSpec, st, nil, nsgocore.WheelEvent{
+			Delta:     nsgocore.Point{Y: 1},
+			Modifiers: nsgocore.Modifiers{Control: true},
+		})
+		if setRowCalls != 2 || rowH <= 191.0 {
+			t.Fatalf("expected consecutive small ctrl+wheel deltas to accumulate, calls=%d rowH=%v", setRowCalls, rowH)
 		}
 	})
+}
+
+func TestSyncHUDThrottlesFreeformZoomAndSnapsOnSettle(t *testing.T) {
+	items := []Item{{ID: "z-1", Name: "One", Width: 200, Height: 200, HasThumbnail: true}}
+	spec := Spec{
+		LayoutMode: func() string { return ModeFreeform },
+		Count:      func() int { return len(items) },
+		IDAt:       func(i int) string { return items[i].ID },
+		DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+		ItemAt:     func(i int, _ string) Item { return items[i] },
+	}
+	var st *gpuCanvasState
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		return nsgocore.View{}
+	})
+	defer st.atlas.Close()
+
+	app.Post(func() {
+		st.cam.setViewport(800, 600)
+		st.cam.setMode(cameraModeFreeform)
+		st.cam.JumpTo(0, 0)
+		st.scene.SyncLayout(sceneSyncParams{
+			mode:          ModeFreeform,
+			itemCount:     1,
+			idAt:          spec.IDAt,
+			dimsAt:        spec.DimsAt,
+			savedFreeform: map[string]CanvasPoint{"z-1": {X: 100, Y: 100}},
+			animate:       false,
+		})
+		st.dataRev = 1
+		st.syncHUD(&spec)
+		st.cam.zoom = 1.2
+		st.cam.targetZoom = 2.0
+		st.cam.zoomActive = true
+		st.syncHUD(&spec)
+		firstZoom := st.hudBandZoom
+		st.cam.zoom = 1.5
+		st.syncHUD(&spec)
+		if st.hudBandZoom != firstZoom {
+			t.Fatalf("expected syncHUD to throttle intermediate freeform zoom rebuild: got %v want %v", st.hudBandZoom, firstZoom)
+		}
+		st.cam.zoom = 2.0
+		st.cam.zoomActive = false
+		st.syncHUD(&spec)
+		if st.hudBandZoom != 2.0 {
+			t.Fatalf("expected syncHUD to snap immediately when zoomActive settles: got %v want 2.0", st.hudBandZoom)
+		}
+	})
+}
+
+func TestHandleCanvasPinchContinuousJustifiedAndGridThreshold(t *testing.T) {
+	var st *gpuCanvasState
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		st = newGPUCanvasState(cx)
+		return nsgocore.View{}
+	})
+	defer st.atlas.Close()
+
+	app.Post(func() {
+		st.scene.mode = ModeJustified
+		rowH := 190.0
+		spec := Spec{
+			RowHeight: func() float64 { return rowH },
+			SetRowHeight: func(h float64, _ bool) {
+				rowH = h
+			},
+		}
+		handleCanvasPinch(&spec, st, nil, nsgocore.GestureEvent{Phase: nsgocore.GestureBegan, Value: 1.0})
+		handleCanvasPinch(&spec, st, nil, nsgocore.GestureEvent{Phase: nsgocore.GestureChanged, Value: 1.03526})
+		handleCanvasPinch(&spec, st, nil, nsgocore.GestureEvent{Phase: nsgocore.GestureEnded, Value: 1.03526})
+		if rowH <= 190.0 {
+			t.Fatalf("expected ModeJustified pinch to apply single 1.03526 step immediately, got rowH=%v", rowH)
+		}
+
+		st.scene.mode = ModeGrid
+		rowH = 190.0
+		startCols := gridColsForZoom(rowH)
+		handleCanvasPinch(&spec, st, nil, nsgocore.GestureEvent{Phase: nsgocore.GestureBegan, Value: 1.0})
+		handleCanvasPinch(&spec, st, nil, nsgocore.GestureEvent{Phase: nsgocore.GestureChanged, Value: 1.13})
+		handleCanvasPinch(&spec, st, nil, nsgocore.GestureEvent{Phase: nsgocore.GestureEnded, Value: 1.13})
+		if gridColsForZoom(rowH) >= startCols {
+			t.Fatalf("expected ModeGrid pinch at 1.13 to step column count down from %d, got rowH=%v cols=%d", startCols, rowH, gridColsForZoom(rowH))
+		}
+	})
+}
+
+func TestGalleryContainerDoesNotRegisterPinchInGPUMode(t *testing.T) {
+	items := []Item{{ID: "g-1", Name: "One", Width: 200, Height: 200}}
+	var rootNode nsgocore.View
+	nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		node := Render(cx, Spec{
+			LayoutMode: func() string { return ModeFreeform },
+			Count:      func() int { return len(items) },
+			IDAt:       func(i int) string { return items[i].ID },
+			DimsAt:     func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt:     func(i int, _ string) Item { return items[i] },
+		})
+		rootNode = node.(nsgocore.View)
+		return node
+	})
+	if rootNode.OnPinch != nil {
+		t.Fatal("expected gallery-container not to register OnPinch (it would hijack Linux Ctrl+wheel from gallery-gpu-stage)")
+	}
 }
 
 func TestGPUCanvasFreeformAutoHidesNames(t *testing.T) {

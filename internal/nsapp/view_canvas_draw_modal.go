@@ -363,7 +363,7 @@ func (s *DrawModalEngine) HandleLayout(b nsgocore.Bounds) {
 }
 
 func (s *DrawModalEngine) HandleWheel(ev nsgocore.WheelEvent) {
-	if ev.Modifiers.Control || ev.Modifiers.Platform || !ev.Touchpad {
+	if ev.Modifiers.Control || ev.Modifiers.Platform {
 		dy := float64(ev.Delta.Y)
 		if dy == 0 && ev.Modifiers.Shift {
 			dy = float64(ev.Delta.X)
@@ -373,8 +373,12 @@ func (s *DrawModalEngine) HandleWheel(ev nsgocore.WheelEvent) {
 		}
 		return
 	}
-	s.camera.X -= float64(ev.Delta.X) / s.camera.Zoom
-	s.camera.Y -= float64(ev.Delta.Y) / s.camera.Zoom
+	dx, dy := float64(ev.Delta.X), float64(ev.Delta.Y)
+	if ev.Modifiers.Shift && !ev.Touchpad && dx == 0 {
+		dx, dy = dy, 0
+	}
+	s.camera.X -= dx / s.camera.Zoom
+	s.camera.Y -= dy / s.camera.Zoom
 	s.renderGen.Add(1)
 	s.bumpOverlay()
 }
@@ -1115,6 +1119,10 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 			}
 		})
 
+		var drawPinch func(nsgocore.GestureEvent)
+		if useCanvasPinch(ws) {
+			drawPinch = st.HandlePinch
+		}
 		return nsgocore.View{
 			TestID: "canvas-draw-overlay",
 			Style: nsgocore.Style{
@@ -1144,7 +1152,7 @@ func renderCanvasDrawModal(cx *nsgocore.Scope, host *Host, ws *Workspace, parent
 					},
 					OnLayout:     st.HandleLayout,
 					OnWheel:      st.HandleWheel,
-					OnPinch:      st.HandlePinch,
+					OnPinch:      drawPinch,
 					OnMouseDown:  st.HandleMouseDown,
 					OnMouseMove:  st.HandleMouseMove,
 					OnMouseUp:    st.HandleMouseUp,

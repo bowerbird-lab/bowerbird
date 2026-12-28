@@ -13,7 +13,7 @@ func handleCanvasWheel(spec *Spec, st *gpuCanvasState, activePagesID *nsgocore.S
 		return
 	}
 	if st.scene.mode == ModeFreeform {
-		zoomGesture := ev.Modifiers.Platform || ev.Modifiers.Control || (!ev.Touchpad && !ev.Modifiers.Shift)
+		zoomGesture := ev.Modifiers.Platform || ev.Modifiers.Control
 		if zoomGesture {
 			factor := math.Exp(float64(ev.Delta.Y) * 0.0045)
 			st.cam.ZoomAroundScreen(factor, float64(ev.Position.X), float64(ev.Position.Y), false)
@@ -49,11 +49,19 @@ func handleCanvasWheel(spec *Spec, st *gpuCanvasState, activePagesID *nsgocore.S
 				return
 			}
 		} else {
-			factor := math.Exp(float64(ev.Delta.Y) * 0.0035)
-			next = ClampRowHeight(cur*factor, spec.ZoomBounds)
-			if math.Abs(next-cur) < 1 {
+			base := cur
+			if st.wheelZoomRowHActive && math.Abs(st.wheelZoomRowHBase-cur) < 1e-2 {
+				base = st.wheelZoomRowHAccum
+			}
+			factor := math.Exp(float64(ev.Delta.Y) * 0.0045)
+			next = ClampRowHeight(base*factor, spec.ZoomBounds)
+			st.wheelZoomRowHActive = true
+			st.wheelZoomRowHBase = cur
+			st.wheelZoomRowHAccum = next
+			if math.Abs(next-cur) < 0.01 {
 				return
 			}
+			st.wheelZoomRowHBase = next
 		}
 		spec.SetRowHeight(next, true)
 		st.markDirty()
@@ -101,29 +109,31 @@ func handleCanvasPinch(spec *Spec, st *gpuCanvasState, activePagesID *nsgocore.S
 		if spec.RowHeight == nil || spec.SetRowHeight == nil {
 			return
 		}
-		const (
-			zoomInThreshold  = 1.24
-			zoomOutThreshold = 0.78
-		)
-		if rel >= zoomInThreshold || rel <= zoomOutThreshold {
-			cur := spec.RowHeight()
-			var next float64
-			var changed bool
-			if st.scene.mode == ModeGrid {
+		if st.scene.mode == ModeGrid {
+			const (
+				zoomInThreshold  = 1.12
+				zoomOutThreshold = 0.89
+			)
+			if rel >= zoomInThreshold || rel <= zoomOutThreshold {
 				deltaCols := 1
 				if rel >= zoomInThreshold {
 					deltaCols = -1
 				}
-				next, changed = stepRowHeightForGridCols(cur, deltaCols, spec.ZoomBounds)
-			} else {
-				next = ClampRowHeight(cur*rel, spec.ZoomBounds)
-				changed = math.Abs(next-cur) >= 1
+				cur := spec.RowHeight()
+				if next, changed := stepRowHeightForGridCols(cur, deltaCols, spec.ZoomBounds); changed {
+					canvasPinchBaseScale = float64(ev.Value)
+					spec.SetRowHeight(next, false)
+					st.markDirty()
+				}
 			}
-			if changed {
-				canvasPinchBaseScale = float64(ev.Value)
-				spec.SetRowHeight(next, false)
-				st.markDirty()
-			}
+			return
+		}
+		cur := spec.RowHeight()
+		next := ClampRowHeight(cur*rel, spec.ZoomBounds)
+		if math.Abs(next-cur) >= 0.01 {
+			canvasPinchBaseScale = float64(ev.Value)
+			spec.SetRowHeight(next, false)
+			st.markDirty()
 		}
 	case nsgocore.GestureEnded, nsgocore.GestureCancelled:
 		canvasPinchActive = false

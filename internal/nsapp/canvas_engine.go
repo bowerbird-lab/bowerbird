@@ -2717,7 +2717,7 @@ func (e *CanvasEngine) HandleWheel(ev nsgocore.WheelEvent) {
 	if e.ws == nil || e.ws.activeCanvas.GetUntracked() == nil {
 		return
 	}
-	if ev.Modifiers.Control || ev.Modifiers.Platform || !ev.Touchpad {
+	if ev.Modifiers.Control || ev.Modifiers.Platform {
 		dy := float64(ev.Delta.Y)
 		if dy == 0 && ev.Modifiers.Shift {
 			dy = float64(ev.Delta.X)
@@ -2730,10 +2730,14 @@ func (e *CanvasEngine) HandleWheel(ev nsgocore.WheelEvent) {
 		e.scheduleCameraCommit()
 		return
 	}
+	dx, dy := float64(ev.Delta.X), float64(ev.Delta.Y)
+	if ev.Modifiers.Shift && !ev.Touchpad && dx == 0 {
+		dx, dy = dy, 0
+	}
 	cam := e.camera
 	zoom := clampZoom(cam.Zoom)
-	cam.X -= float64(ev.Delta.X) / zoom
-	cam.Y -= float64(ev.Delta.Y) / zoom
+	cam.X -= dx / zoom
+	cam.Y -= dy / zoom
 	e.setCamera(cam)
 	e.scheduleCameraCommit()
 }
