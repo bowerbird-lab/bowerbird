@@ -1,0 +1,46 @@
+{
+  "id": "official.glb-preview",
+  "name": "3D Model Preview",
+  "version": "1.1.0",
+  "minAppVersion": "1.0.0",
+  "kind": "preview",
+  "platforms": [
+    "desktop",
+    "mobile"
+  ],
+  "main": "index.js",
+  "hooks": [
+    "thumbnail"
+  ],
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "native.js"
+  },
+  "description": "Render GLB and glTF 3D models with interactive native GPU orbit controls and automatic 3D thumbnails.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 90,
+  "extensions": [
+    "glb",
+    "gltf"
+  ],
+  "mimePrefixes": [
+    "model/gltf-binary",
+    "model/gltf+json"
+  ],
+  "supportsZoom": false,
+  "capabilities": [
+    "preview",
+    "thumbnail"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ],
+    "network": [],
+    "process": []
+  },
+  "settings": [],
+  "cover": "cover.webp"
+}

@@ -1,0 +1,39 @@
+{
+  "id": "official.svg-preview",
+  "name": "SVG Preview",
+  "version": "2.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "preview",
+  "platforms": [
+    "desktop",
+    "mobile"
+  ],
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "native.js"
+  },
+  "description": "Native SVG vector graphics preview with GPU-accelerated zoom and pan.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 90,
+  "extensions": [
+    "svg"
+  ],
+  "mimePrefixes": [
+    "image/svg+xml"
+  ],
+  "supportsZoom": true,
+  "capabilities": [
+    "preview"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ],
+    "network": [],
+    "process": []
+  },
+  "settings": [],
+  "cover": "cover.webp"
+}

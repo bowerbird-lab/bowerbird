@@ -63,7 +63,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 	})
 
 	deletePreviewItem := func() {
-		if ws.nav.Get() != NavCanvases {
+		if !ws.isCanvasViewActive() {
 			ws.RequestDeleteSelected()
 		}
 	}

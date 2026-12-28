@@ -827,7 +827,8 @@ export interface NativeViewportEvent {
     | "pan"
     | "rotation"
     | "doubleClick"
-    | "action";
+    | "action"
+    | "shortcut";
   width?: number;
   height?: number;
   x?: number;
@@ -854,6 +855,8 @@ export interface NativeViewportEvent {
   alt?: boolean;
   meta?: boolean;
   actionId?: string;
+  key?: string;
+  scope?: string;
   value?: unknown;
 }
 
@@ -979,6 +982,42 @@ export interface NativeCanvasAPI {
   openCreateDialog(itemIds?: string[]): void;
 }
 
+export interface NativeShortcutBinding {
+  key?: string;
+  id?: string;
+  actionId: string;
+  when?: "notEditing" | "auto" | "always";
+  repeat?: boolean;
+  yieldsToMenu?: boolean;
+}
+
+export interface NativeShortcutScopeOptions {
+  scope?: string;
+  priority?: number;
+  active?: boolean;
+  bindings: NativeShortcutBinding[];
+}
+
+export interface NativeShortcutsAPI {
+  register(input: NativeShortcutBinding[] | NativeShortcutScopeOptions): void;
+  setScope(
+    scope: string,
+    bindings: NativeShortcutBinding[],
+    opts?: { priority?: number; active?: boolean }
+  ): void;
+  setActiveScopes(scopes: string[]): void;
+  enableScope(scope: string, enabled?: boolean): void;
+  clear(scope?: string): void;
+  getAccelerator(shortcutId: string): string;
+}
+
+export interface NativePreviewAPI {
+  open(itemId: string): void;
+  close(): void;
+  isOpen(): boolean;
+  activeItemId(): string;
+}
+
 export interface NativePluginContext {
   item: PluginItem;
   gpu: NativeGpuAPI;
@@ -987,6 +1026,8 @@ export interface NativePluginContext {
   viewport: NativeViewportAPI;
   gestures?: NativeGesturesAPI;
   canvas?: NativeCanvasAPI;
+  shortcuts?: NativeShortcutsAPI;
+  preview?: NativePreviewAPI;
   ui: NativeUIAPI;
   assets: NativeAssetsAPI;
   storage?: NativeStorageAPI;

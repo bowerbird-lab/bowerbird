@@ -282,10 +282,52 @@ func renderShortcutHost(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.
 	reg := ws.shortcutRegistry()
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		settings := ws.shortcutSettings.Get()
+		if ws.pluginShortcutsRev != nil {
+			_ = ws.pluginShortcutsRev.Get()
+		}
+		if ws.canvasEngineRev != nil {
+			_ = ws.canvasEngineRev.Get()
+		}
 		isFreeform := ws.prefs != nil && ws.prefs.Get().LayoutMode == gallery.ModeFreeform
 		hasGallerySel := ws.selectedIDs != nil && len(ws.selectedIDs.Get()) > 0
 		stack := activeShortcutContexts(ws)
 		claimed := make(map[string]bool, 32)
+		previewOpen := ws.previewOpen != nil && ws.previewOpen.Get()
+		drawOpen := ws.canvasDrawNodeID != nil && ws.canvasDrawNodeID.Get() != ""
+		nav := ""
+		if ws.nav != nil {
+			nav = ws.nav.Get()
+		}
+		if !previewOpen && !drawOpen && isPluginPageNav(nav) && ws.pluginShortcuts != nil {
+			for _, entry := range ws.pluginShortcuts.activeEntriesForNav(nav) {
+				b := entry.Binding
+				key := ""
+				if b.ShortcutID != "" {
+					key = AcceleratorForNSGo(settings.Accelerator(b.ShortcutID))
+				}
+				if key == "" && b.Key != "" {
+					key = AcceleratorForNSGo(b.Key)
+				}
+				if key == "" || claimed[key] {
+					continue
+				}
+				claimed[key] = true
+				actionID := b.ActionID
+				scopeName := entry.Scope
+				dispatch := entry.Dispatch
+				boundKey := key
+				opts := nsgocore.KeyOptions{
+					When:         b.When,
+					Repeat:       b.Repeat,
+					YieldsToMenu: b.YieldsToMenu,
+				}
+				cx.OnKeyWith(boundKey, opts, func() {
+					if dispatch != nil {
+						dispatch(actionID, boundKey, scopeName)
+					}
+				})
+			}
+		}
 		for _, ctx := range stack {
 			specs := shortcutSpecsForContext(ctx)
 			for _, spec := range specs {

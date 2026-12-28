@@ -197,6 +197,9 @@ type Workspace struct {
 	canvasDrawNodeID       *nsgocore.Signal[string]
 	shortcutSettings       *nsgocore.Signal[core.ShortcutSettings]
 	shortcuts              *ShortcutRegistry
+	pluginShortcuts        *pluginShortcutStore
+	pluginShortcutsRev     *nsgocore.Signal[uint64]
+	canvasEngineRev        *nsgocore.Signal[uint64]
 
 	previewOpen             *nsgocore.Signal[bool]
 	previewIndex            *nsgocore.Signal[int]
@@ -480,6 +483,8 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.canvases = nsgocore.NewSignalFunc[[]core.CanvasSummary](cx, nil, nil)
 	w.activeCanvas = nsgocore.NewSignal[*core.Canvas](cx, nil)
 	w.canvasRev = nsgocore.NewSignal(cx, 0)
+	w.pluginShortcutsRev = nsgocore.NewSignal(cx, uint64(0))
+	w.canvasEngineRev = nsgocore.NewSignal(cx, uint64(0))
 	w.canvasSelectedNodeIDs = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
 	w.canvasSearchQuery = nsgocore.NewSignal(cx, "")
 	w.createCanvasOpen = nsgocore.NewSignal(cx, false)

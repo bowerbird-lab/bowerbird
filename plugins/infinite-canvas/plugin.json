@@ -1,0 +1,163 @@
+{
+  "id": "official.infinite-canvas",
+  "name": "Infinite Canvas",
+  "version": "1.1.0",
+  "minAppVersion": "1.0.0",
+  "kind": "action",
+  "main": "index.js",
+  "hooks": [
+    "mcpTool"
+  ],
+  "description": "Installable GPU-accelerated Infinite Canvas plugin reading Bowerbird's native canvas storage format, with declarative Native UI, AI Image plugin interop, and dynamic MCP tools.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 75,
+  "builtin": false,
+  "capabilities": [
+    "canvas",
+    "gpu",
+    "sqlite",
+    "mcp"
+  ],
+  "dependencies": [
+    {
+      "capability": "ai-generate",
+      "optional": true
+    }
+  ],
+  "permissions": {
+    "assets": [
+      "read",
+      "write"
+    ],
+    "fs": [
+      "read",
+      "write"
+    ],
+    "sqlite": true,
+    "plugins": true,
+    "mcp": true
+  },
+  "ui": {
+    "pages": [
+      {
+        "id": "canvas",
+        "title": "Infinite Canvas",
+        "mode": "native",
+        "nativeEntry": "native.js",
+        "gpu": false,
+        "floating": true,
+        "sidebar": "left"
+      }
+    ],
+    "settings": {
+      "id": "canvas-settings",
+      "title": "Infinite Canvas Settings",
+      "mode": "native",
+      "nativeEntry": "settings.js"
+    },
+    "rail": [
+      {
+        "id": "infinite-canvas",
+        "type": "page",
+        "title": "Infinite Canvas",
+        "page": "canvas",
+        "icon": "icon.svg"
+      }
+    ]
+  },
+  "mcp": {
+    "tools": [
+      {
+        "name": "canvas_list",
+        "title": "List Canvases",
+        "description": "List all infinite canvases in the active Bowerbird library.",
+        "readOnly": true,
+        "idempotent": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "canvas_get",
+        "title": "Get Canvas State",
+        "description": "Read structured nodes, edges, strokes, and camera for an infinite canvas.",
+        "readOnly": true,
+        "idempotent": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "canvas_id": {
+              "type": "string",
+              "description": "Canvas ID to inspect (defaults to most recently updated canvas)"
+            }
+          }
+        }
+      },
+      {
+        "name": "canvas_create",
+        "title": "Create Canvas",
+        "description": "Create a new infinite canvas in the active library, optionally populated with library item IDs.",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "item_ids": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      },
+      {
+        "name": "canvas_add_nodes",
+        "title": "Add Nodes to Canvas",
+        "description": "Add library items or text notes onto an existing infinite canvas.",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "canvas_id": { "type": "string" },
+            "item_ids": { "type": "array", "items": { "type": "string" } },
+            "text": { "type": "string" }
+          },
+          "required": ["canvas_id"]
+        }
+      },
+      {
+        "name": "canvas_generate_node",
+        "title": "Generate AI Image Node on Canvas",
+        "description": "Invoke an installed AI Image plugin (capability 'ai-generate') to generate an image into the library and place it on the specified canvas.",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "canvas_id": { "type": "string" },
+            "prompt": { "type": "string" },
+            "aspect_ratio": { "type": "string" }
+          },
+          "required": ["canvas_id", "prompt"]
+        }
+      },
+      {
+        "name": "canvas_render",
+        "title": "Render Canvas Headlessly",
+        "description": "Render an infinite canvas headlessly to a PNG/JPEG image plus structured node manifest.",
+        "readOnly": true,
+        "idempotent": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "canvas_id": { "type": "string" },
+            "target": { "type": "string" },
+            "node_id": { "type": "string" },
+            "max_width": { "type": "integer" },
+            "max_height": { "type": "integer" }
+          }
+        }
+      }
+    ]
+  },
+  "platforms": [
+    "desktop"
+  ]
+}

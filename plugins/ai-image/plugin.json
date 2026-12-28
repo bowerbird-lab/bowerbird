@@ -1,0 +1,258 @@
+{
+  "id": "official.ai-image",
+  "name": "AI Image & Video Generation",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "action",
+  "main": "index.js",
+  "hooks": [
+    "service",
+    "mcpTool",
+    "settingOptions"
+  ],
+  "description": "Installable AI image and video generation plugin supporting OpenAI-compatible and Gemini endpoints. Provides plugin service interop for Infinite Canvas and dynamic MCP tools.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 70,
+  "builtin": false,
+  "capabilities": [
+    "ai-generate",
+    "image-gen",
+    "video-gen",
+    "mcp"
+  ],
+  "permissions": {
+    "assets": [
+      "read",
+      "write"
+    ],
+    "fs": [
+      "read"
+    ],
+    "plugins": true,
+    "network": [
+      "api.openai.com",
+      "*.openai.com",
+      "generativelanguage.googleapis.com",
+      "*.googleapis.com",
+      "openrouter.ai",
+      "*.openrouter.ai"
+    ],
+    "mcp": true
+  },
+  "ui": {
+    "pages": [
+      {
+        "id": "studio",
+        "title": "AI Image Studio",
+        "mode": "native",
+        "nativeEntry": "native.js"
+      }
+    ],
+    "rail": [
+      {
+        "id": "ai-image",
+        "type": "page",
+        "title": "AI Image",
+        "page": "studio",
+        "icon": "icon.svg"
+      }
+    ]
+  },
+  "settings": [
+    {
+      "key": "apiFormat",
+      "label": "API Format",
+      "section": "Image Generation",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "Auto Detect" },
+        { "value": "openai", "label": "OpenAI Compatible" },
+        { "value": "gemini", "label": "Google Gemini" }
+      ]
+    },
+    {
+      "key": "baseUrl",
+      "label": "API Base URL",
+      "section": "Image Generation",
+      "type": "text",
+      "placeholder": "https://api.openai.com/v1"
+    },
+    {
+      "key": "apiKey",
+      "label": "API Key",
+      "section": "Image Generation",
+      "type": "text",
+      "secret": true,
+      "placeholder": "sk-..."
+    },
+    {
+      "key": "model",
+      "label": "Image Model",
+      "section": "Image Generation",
+      "type": "text",
+      "placeholder": "gpt-image-1 / gemini-2.5-flash-image-preview"
+    },
+    {
+      "key": "defaultAspectRatio",
+      "label": "Default Aspect Ratio",
+      "section": "Image Generation",
+      "type": "select",
+      "default": "1:1",
+      "options": [
+        { "value": "1:1", "label": "1:1" },
+        { "value": "16:9", "label": "16:9" },
+        { "value": "9:16", "label": "9:16" },
+        { "value": "4:3", "label": "4:3" },
+        { "value": "3:4", "label": "3:4" },
+        { "value": "3:2", "label": "3:2" },
+        { "value": "2:3", "label": "2:3" },
+        { "value": "21:9", "label": "21:9" }
+      ]
+    },
+    {
+      "key": "defaultResolution",
+      "label": "Default Resolution",
+      "section": "Image Generation",
+      "type": "select",
+      "default": "1K",
+      "options": [
+        { "value": "1K", "label": "1K" },
+        { "value": "2K", "label": "2K" },
+        { "value": "4K", "label": "4K" }
+      ]
+    },
+    {
+      "key": "quality",
+      "label": "Quality",
+      "section": "Image Generation",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "Auto" },
+        { "value": "low", "label": "Low" },
+        { "value": "medium", "label": "Medium" },
+        { "value": "high", "label": "High" }
+      ]
+    },
+    {
+      "key": "background",
+      "label": "Background",
+      "section": "Image Generation",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "Auto" },
+        { "value": "transparent", "label": "Transparent" },
+        { "value": "opaque", "label": "Opaque" }
+      ]
+    },
+    {
+      "key": "outputFormat",
+      "label": "Output Format",
+      "section": "Image Generation",
+      "type": "select",
+      "default": "png",
+      "options": [
+        { "value": "png", "label": "PNG" },
+        { "value": "jpeg", "label": "JPEG" },
+        { "value": "webp", "label": "WebP" }
+      ]
+    },
+    {
+      "key": "useProxy",
+      "label": "Use System Proxy",
+      "section": "Image Generation",
+      "type": "toggle",
+      "default": "false"
+    },
+    {
+      "key": "videoBaseUrl",
+      "label": "Video API Base URL",
+      "section": "Video Generation",
+      "type": "text",
+      "placeholder": "Optional separate endpoint"
+    },
+    {
+      "key": "videoApiKey",
+      "label": "Video API Key",
+      "section": "Video Generation",
+      "type": "text",
+      "secret": true,
+      "placeholder": "Optional separate API key"
+    },
+    {
+      "key": "videoModel",
+      "label": "Video Model",
+      "section": "Video Generation",
+      "type": "text",
+      "placeholder": "veo-3.0-generate-preview"
+    },
+    {
+      "key": "videoAspectRatio",
+      "label": "Video Aspect Ratio",
+      "section": "Video Generation",
+      "type": "select",
+      "default": "16:9",
+      "options": [
+        { "value": "16:9", "label": "16:9" },
+        { "value": "9:16", "label": "9:16" }
+      ]
+    },
+    {
+      "key": "videoResolution",
+      "label": "Video Resolution",
+      "section": "Video Generation",
+      "type": "select",
+      "default": "720p",
+      "options": [
+        { "value": "720p", "label": "720p" },
+        { "value": "1080p", "label": "1080p" }
+      ]
+    },
+    {
+      "key": "videoGenerateAudio",
+      "label": "Generate Audio",
+      "section": "Video Generation",
+      "type": "toggle",
+      "default": "true"
+    }
+  ],
+  "mcp": {
+    "tools": [
+      {
+        "name": "ai_generate_image",
+        "title": "Generate AI Image",
+        "description": "Generate an image with the AI Image plugin's configured provider and save it directly into the active Bowerbird library.",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "prompt": { "type": "string", "description": "Image generation prompt" },
+            "model": { "type": "string", "description": "Optional model override" },
+            "aspect_ratio": { "type": "string", "description": "Aspect ratio (e.g. 1:1, 16:9, 9:16)" },
+            "resolution": { "type": "string", "description": "Resolution tier (1K, 2K, 4K)" },
+            "quality": { "type": "string", "description": "auto, low, medium, or high" },
+            "name": { "type": "string", "description": "Optional display name for the saved item" }
+          },
+          "required": ["prompt"]
+        }
+      },
+      {
+        "name": "ai_image_config",
+        "title": "Get AI Image Config Status",
+        "description": "Inspect the active AI Image plugin configuration (provider format, model, defaults) without exposing secrets.",
+        "readOnly": true,
+        "idempotent": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    ]
+  },
+  "platforms": [
+    "desktop"
+  ]
+}

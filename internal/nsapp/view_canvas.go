@@ -1151,10 +1151,10 @@ func renderCanvasWorldOverlayLayer(cx *nsgocore.Scope, engine *CanvasEngine, pic
 func renderCanvasView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	engine := NewCanvasEngine(cx, ws)
 	hud := engine.HUD()
-	ws.activeCanvasEngine = engine
+	ws.setActiveCanvasEngine(engine)
 	cx.Cleanup(func() {
 		if ws.activeCanvasEngine == engine {
-			ws.activeCanvasEngine = nil
+			ws.setActiveCanvasEngine(nil)
 			ws.setCanvasDrawNodeID("")
 		}
 		engine.Dispose()

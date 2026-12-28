@@ -194,6 +194,22 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 		})
 	}
 
+	var shortcutToken uint64
+	if ws != nil && pl != nil && strings.TrimSpace(entry.ID) != "" {
+		pageNav := pluginPageNav(pl.Manifest.ID, entry.ID)
+		store := ws.pluginShortcutStore()
+		shortcutToken = store.openSession(pageNav, func(actionID, key, scope string) {
+			sessMu.RLock()
+			s := sessRef
+			sessMu.RUnlock()
+			dispatchPluginShortcut(s, actionID, key, scope)
+		})
+		cx.Cleanup(func() {
+			store.closeSession(shortcutToken)
+			ws.bumpPluginShortcutsRev()
+		})
+	}
+
 	storagePath := ""
 	if host != nil && host.userDataDir != "" && pl != nil {
 		storagePath = filepath.Join(host.userDataDir, "plugin-storage", pl.Manifest.ID+".json")
@@ -207,9 +223,11 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 			Item:   item,
 			Bindings: func(rt *moejs.Runtime, loop *eventloop.Loop) (map[string]any, error) {
 				out := map[string]any{
-					"storage":  storage.installBinding(rt, loop),
-					"gestures": makePluginGesturesBinding(rt),
-					"canvas":   makePluginCanvasBinding(rt, loop, host, ws),
+					"storage":   storage.installBinding(rt, loop),
+					"gestures":  makePluginGesturesBinding(rt),
+					"canvas":    makePluginCanvasBinding(rt, loop, host, ws),
+					"shortcuts": makePluginShortcutsBinding(rt, loop, ws, shortcutToken),
+					"preview":   makePluginPreviewBinding(rt, loop, host, ws),
 					"assets": map[string]any{
 						"save": nativeAssetSaveFunc(rt, loop, host, pl, item),
 					},

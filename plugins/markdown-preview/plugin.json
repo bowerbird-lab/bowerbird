@@ -1,0 +1,46 @@
+{
+  "id": "official.markdown-preview",
+  "name": "Markdown Preview",
+  "version": "2.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "preview",
+  "native": "markdown",
+  "description": "Native Markdown document preview rendered directly by Bowerbird.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 50,
+  "extensions": [
+    "md",
+    "markdown",
+    "mdown",
+    "mkd",
+    "mdwn",
+    "mdt"
+  ],
+  "mimePrefixes": [
+    "text/markdown",
+    "text/x-markdown"
+  ],
+  "supportsZoom": false,
+  "capabilities": [
+    "preview"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ],
+    "network": [],
+    "process": []
+  },
+  "settings": [],
+  "platforms": [
+    "desktop",
+    "mobile"
+  ],
+  "preview": {
+    "mode": "native",
+    "renderer": "markdown"
+  },
+  "cover": "cover.webp"
+}
