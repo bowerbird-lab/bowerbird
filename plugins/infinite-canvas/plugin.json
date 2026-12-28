@@ -1,14 +1,15 @@
 {
   "id": "official.infinite-canvas",
   "name": "Infinite Canvas",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "minAppVersion": "1.0.0",
   "kind": "action",
-  "main": "index.js",
+  "runtime": "wasm",
+  "main": "plugin.wasm",
   "hooks": [
     "mcpTool"
   ],
-  "description": "Installable GPU-accelerated Infinite Canvas plugin reading Bowerbird's native canvas storage format, with declarative Native UI, AI Image plugin interop, and dynamic MCP tools.",
+  "description": "Pure Go WebAssembly GPU-accelerated Infinite Canvas plugin with O(1) SDF brush streaming, declarative Native UI, dedicated left sidebar, native right inspector sync, AI Image interop, and dynamic MCP tools.",
   "author": "Bowerbird Team",
   "license": "MIT",
   "priority": 75,
@@ -16,7 +17,7 @@
   "capabilities": [
     "canvas",
     "gpu",
-    "sqlite",
+    "wasm",
     "mcp"
   ],
   "dependencies": [
@@ -44,18 +45,13 @@
         "id": "canvas",
         "title": "Infinite Canvas",
         "mode": "native",
-        "nativeEntry": "native.js",
-        "gpu": false,
+        "nativeEntry": "plugin.wasm",
+        "gpu": true,
         "floating": true,
-        "sidebar": "left"
+        "sidebar": "left",
+        "inspector": "native"
       }
     ],
-    "settings": {
-      "id": "canvas-settings",
-      "title": "Infinite Canvas Settings",
-      "mode": "native",
-      "nativeEntry": "settings.js"
-    },
     "rail": [
       {
         "id": "infinite-canvas",
@@ -66,6 +62,43 @@
       }
     ]
   },
+  "settings": [
+    {
+      "key": "stabilizationEnabled",
+      "label": "Brush Stabilization",
+      "section": "Brush",
+      "type": "toggle",
+      "default": "true"
+    },
+    {
+      "key": "stabilizationStrength",
+      "label": "Stabilization Strength (0-100)",
+      "section": "Brush",
+      "type": "number",
+      "default": "45"
+    },
+    {
+      "key": "preserveCorners",
+      "label": "Preserve Sharp Corners",
+      "section": "Brush",
+      "type": "toggle",
+      "default": "true"
+    },
+    {
+      "key": "showDotGrid",
+      "label": "Show Dot Grid",
+      "section": "Canvas Display",
+      "type": "toggle",
+      "default": "true"
+    },
+    {
+      "key": "gridSpacing",
+      "label": "Grid Spacing (px)",
+      "section": "Canvas Display",
+      "type": "number",
+      "default": "28"
+    }
+  ],
   "mcp": {
     "tools": [
       {
@@ -90,7 +123,7 @@
           "properties": {
             "canvas_id": {
               "type": "string",
-              "description": "Canvas ID to inspect (defaults to most recently updated canvas)"
+              "description": "Canvas ID to inspect"
             }
           }
         }
@@ -98,7 +131,7 @@
       {
         "name": "canvas_create",
         "title": "Create Canvas",
-        "description": "Create a new infinite canvas in the active library, optionally populated with library item IDs.",
+        "description": "Create a new infinite canvas in the active library.",
         "requiresWrite": true,
         "inputSchema": {
           "type": "object",

@@ -111,7 +111,8 @@ export interface PluginUIEntry {
   url?: string;
   gpu?: boolean;
   floating?: boolean;
-  sidebar?: "left" | "right" | "none";
+  sidebar?: "left" | "right" | "both" | "none";
+  inspector?: "none" | "native" | "custom" | "auto";
   interceptDownloads?: boolean;
   title?: string;
   location?: "inspector";
@@ -757,6 +758,8 @@ export interface NativeUIAPI {
   clear(): void;
   renderSidebar?(node: NativeUINode | null): void;
   clearSidebar?(): void;
+  renderInspector?(node: NativeUINode | null): void;
+  clearInspector?(): void;
   renderHeader?(
     header: NativeUINode | { content?: NativeUINode | null; actions?: NativeUINode | null } | null,
     actions?: NativeUINode | null

@@ -6,7 +6,64 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"bowerbird/core"
+	"bowerbird/pkg/mcpserver"
 )
+
+type testMemLibraryBridge struct {
+	canvases map[string]*core.Canvas
+	nextID   int
+}
+
+func (b *testMemLibraryBridge) ActiveLibraryPath() string { return "" }
+func (b *testMemLibraryBridge) ListItems(limit, offset int, query string) ([]core.Item, int, error) {
+	return nil, 0, nil
+}
+func (b *testMemLibraryBridge) GetItem(id string) (*core.Item, error) { return nil, os.ErrNotExist }
+func (b *testMemLibraryBridge) ImportItem(req LibraryImportRequest) (*core.Item, error) {
+	return nil, os.ErrInvalid
+}
+func (b *testMemLibraryBridge) ListCanvases() ([]core.CanvasSummary, error) {
+	out := make([]core.CanvasSummary, 0, len(b.canvases))
+	for _, c := range b.canvases {
+		out = append(out, core.CanvasSummary{ID: c.ID, Name: c.Name, ItemCount: len(c.Data.Nodes)})
+	}
+	return out, nil
+}
+func (b *testMemLibraryBridge) GetCanvas(id string) (*core.Canvas, error) {
+	c, ok := b.canvases[id]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return c, nil
+}
+func (b *testMemLibraryBridge) CreateCanvas(name string, itemIDs []string) (*core.Canvas, error) {
+	b.nextID++
+	id := "c_" + string(rune('0'+b.nextID))
+	c := &core.Canvas{ID: id, Name: name}
+	b.canvases[id] = c
+	return c, nil
+}
+func (b *testMemLibraryBridge) SaveCanvasData(id string, data core.CanvasData) (*core.Canvas, error) {
+	c, ok := b.canvases[id]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	c.Data = data
+	c.ItemCount = len(data.Nodes)
+	return c, nil
+}
+func (b *testMemLibraryBridge) DeleteCanvas(id string) error {
+	delete(b.canvases, id)
+	return nil
+}
+func (b *testMemLibraryBridge) RenderCanvasHeadless(ctx context.Context, args map[string]any) (*mcpserver.DynamicToolResult, error) {
+	return &mcpserver.DynamicToolResult{Content: []mcpserver.DynamicContentBlock{{Type: "text", Text: "{}"}}}, nil
+}
+func (b *testMemLibraryBridge) GetLegacyAIImageSettings() core.AIImageSettings {
+	return core.AIImageSettings{}
+}
 
 func TestPluginSQLiteVecFSAndMCPTool(t *testing.T) {
 	baseDir := t.TempDir()
@@ -106,6 +163,7 @@ func TestInstallableCanvasAndAISearchPluginsLoadAndRouteMCP(t *testing.T) {
 	}
 
 	h := NewHost(t.TempDir())
+	h.SetLibraryBridge(&testMemLibraryBridge{canvases: map[string]*core.Canvas{}})
 	h.SetLocalDirs(pluginsRoot)
 
 	regs := h.BuildMCPRegistrations()

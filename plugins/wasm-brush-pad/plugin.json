@@ -1,0 +1,66 @@
+{
+  "id": "official.wasm-brush-pad",
+  "name": "Wasm Brush Pad",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "action",
+  "runtime": "wasm",
+  "main": "plugin.wasm",
+  "hooks": [
+    "mcpTool"
+  ],
+  "description": "Compiled Go WebAssembly pressure-sensitive brush pad with zero-copy GPU capsule streaming, stabilization, shortcuts, and dynamic MCP tools.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 70,
+  "builtin": false,
+  "capabilities": [
+    "brush",
+    "gpu",
+    "wasm",
+    "mcp"
+  ],
+  "permissions": {
+    "mcp": true
+  },
+  "ui": {
+    "pages": [
+      {
+        "id": "pad",
+        "title": "Wasm Brush Pad",
+        "mode": "native",
+        "nativeEntry": "plugin.wasm",
+        "gpu": true,
+        "floating": true,
+        "sidebar": "none"
+      }
+    ],
+    "rail": [
+      {
+        "id": "wasm-brush-pad",
+        "type": "page",
+        "title": "Wasm Brush",
+        "page": "pad",
+        "icon": "icon.svg"
+      }
+    ]
+  },
+  "mcp": {
+    "tools": [
+      {
+        "name": "wasm_brush_info",
+        "title": "Wasm Brush Runtime Info",
+        "description": "Inspect the compiled Go WebAssembly brush plugin runtime capabilities.",
+        "readOnly": true,
+        "idempotent": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    ]
+  },
+  "platforms": [
+    "desktop"
+  ]
+}

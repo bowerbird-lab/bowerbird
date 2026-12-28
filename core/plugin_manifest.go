@@ -97,6 +97,7 @@ type PluginUIEntry struct {
 	GPU                bool   `json:"gpu,omitempty"`
 	Floating           bool   `json:"floating,omitempty"`
 	Sidebar            string `json:"sidebar,omitempty"`
+	Inspector          string `json:"inspector,omitempty"`
 	InterceptDownloads bool   `json:"interceptDownloads,omitempty"`
 }
 

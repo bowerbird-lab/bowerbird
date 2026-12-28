@@ -709,8 +709,11 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 				}
 			}
 			if !isMobile {
-				if _, entry, ok := activePluginPageEntry(host, ws); ok && strings.EqualFold(strings.TrimSpace(entry.Sidebar), "left") {
-					return renderPluginPageSidebar(cx, host, ws)
+				if _, entry, ok := activePluginPageEntry(host, ws); ok {
+					sb := strings.ToLower(strings.TrimSpace(entry.Sidebar))
+					if sb == "left" || sb == "both" {
+						return renderPluginPageSidebar(cx, host, ws)
+					}
 				}
 				if ws.nav.Get() == NavCanvases {
 					return renderCanvasSidebar(cx, host, ws, tr)

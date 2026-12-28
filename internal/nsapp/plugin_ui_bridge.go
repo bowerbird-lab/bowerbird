@@ -25,44 +25,53 @@ type pluginUIOption struct {
 }
 
 type pluginUINode struct {
-	Type        string
-	Title       string
-	Text        string
-	Subtext     string
-	Icon        string
-	ActionIcon  string
-	Count       string
-	ActionID    string
-	Placeholder string
-	TextValue   string
-	HasTextVal  bool
-	Src         string
-	Fit         string
-	Checked     bool
-	Disabled    bool
-	Active      bool
-	Wrap        bool
-	Selectable  bool
-	Align       string
-	Position    string
-	Width       float64
-	Height      float64
-	MinWidth    float64
-	MaxWidth    float64
-	MaxHeight   float64
-	FlexGrow    float64
-	Radius      float64
-	Gap         float64
-	Padding     float64
-	FontSize    float64
-	Weight      string
-	Tone        string
-	Variant     string
-	Value       float64
-	Min         float64
-	Max         float64
-	Options     []pluginUIOption
-	Children    []pluginUINode
+	Type            string
+	Title           string
+	Text            string
+	Subtext         string
+	Icon            string
+	ActionIcon      string
+	Count           string
+	ActionID        string
+	ContextActionID string
+	Placeholder     string
+	TextValue       string
+	HasTextVal      bool
+	Src             string
+	Fit             string
+	Color           string
+	Background      string
+	BorderColor     string
+	PointerEvents   string
+	Checked         bool
+	Disabled        bool
+	Active          bool
+	Wrap            bool
+	Selectable      bool
+	Align           string
+	Position        string
+	X               float64
+	Y               float64
+	ZIndex          int
+	Size            float64
+	Width           float64
+	Height          float64
+	MinWidth        float64
+	MaxWidth        float64
+	MaxHeight       float64
+	FlexGrow        float64
+	Radius          float64
+	Gap             float64
+	Padding         float64
+	FontSize        float64
+	Weight          string
+	Tone            string
+	Variant         string
+	Value           float64
+	Min             float64
+	Max             float64
+	Options         []pluginUIOption
+	Children        []pluginUINode
 }
 
 type pluginUIHost struct {
@@ -71,6 +80,7 @@ type pluginUIHost struct {
 	ws               *Workspace
 	rootSig          *nsgocore.Signal[*pluginUINode]
 	sidebarSig       *nsgocore.Signal[*pluginUINode]
+	inspectorSig     *nsgocore.Signal[*pluginUINode]
 	headerContentSig *nsgocore.Signal[*pluginUINode]
 	headerActionsSig *nsgocore.Signal[*pluginUINode]
 	imageVer         *nsgocore.Signal[uint64]
@@ -106,6 +116,7 @@ func newPluginUIHost(cx *nsgocore.Scope, postUI func(func()), onAct func(actionI
 		cx:               cx,
 		rootSig:          nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
 		sidebarSig:       nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
+		inspectorSig:     nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
 		headerContentSig: nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
 		headerActionsSig: nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
 		imageVer:         nsgocore.NewSignal(cx, uint64(0)),
@@ -170,6 +181,34 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 	clearSidebarFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
 		u.postUI(func() {
 			u.sidebarSig.Set(nil)
+		})
+		return moejs.Undefined(), nil
+	})
+
+	renderInspectorFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if len(args) == 0 || args[0].IsNull() || args[0].IsUndefined() {
+			u.postUI(func() {
+				u.inspectorSig.Set(nil)
+			})
+			return moejs.Undefined(), nil
+		}
+		raw, err := rt.ToGo(args[0])
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		node, ok := parsePluginUINode(raw)
+		if !ok {
+			return moejs.Undefined(), errors.New("ui.renderInspector requires a valid node object")
+		}
+		u.postUI(func() {
+			u.inspectorSig.Set(&node)
+		})
+		return moejs.Undefined(), nil
+	})
+
+	clearInspectorFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		u.postUI(func() {
+			u.inspectorSig.Set(nil)
 		})
 		return moejs.Undefined(), nil
 	})
@@ -277,14 +316,16 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 	})
 
 	return map[string]any{
-		"render":        renderFn,
-		"clear":         clearFn,
-		"renderSidebar": renderSidebarFn,
-		"clearSidebar":  clearSidebarFn,
-		"renderHeader":  renderHeaderFn,
-		"clearHeader":   clearHeaderFn,
-		"setImage":      setImageFn,
-		"clearImage":    clearImageFn,
+		"render":          renderFn,
+		"clear":           clearFn,
+		"renderSidebar":   renderSidebarFn,
+		"clearSidebar":    clearSidebarFn,
+		"renderInspector": renderInspectorFn,
+		"clearInspector":  clearInspectorFn,
+		"renderHeader":    renderHeaderFn,
+		"clearHeader":     clearHeaderFn,
+		"setImage":        setImageFn,
+		"clearImage":      clearImageFn,
 	}
 }
 
@@ -391,6 +432,23 @@ func (u *pluginUIHost) HasSidebar() bool {
 func (u *pluginUIHost) RenderSidebar(cx *nsgocore.Scope) nsgocore.Node {
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		root := u.sidebarSig.Get()
+		if root == nil {
+			return nil
+		}
+		return u.renderNode(cx, *root, true)
+	})
+}
+
+func (u *pluginUIHost) HasInspector() bool {
+	if u == nil || u.inspectorSig == nil {
+		return false
+	}
+	return u.inspectorSig.Get() != nil
+}
+
+func (u *pluginUIHost) RenderInspector(cx *nsgocore.Scope) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		root := u.inspectorSig.Get()
 		if root == nil {
 			return nil
 		}
@@ -533,9 +591,10 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		if radius <= 0 {
 			radius = 12
 		}
-		if pos == "top-left" || pos == "top-center" || pos == "top-right" || pos == "bottom-left" || pos == "bottom-center" || pos == "bottom-right" {
+		if pos == "left-center" || pos == "right-center" {
 			capsule := nsgocore.Style{
 				Direction:     nsgocore.Column,
+				AlignItems:    nsgocore.AlignCenter,
 				Gap:           nsgocore.Points(gap),
 				Padding:       nsgocore.All(nsgocore.Points(pad)),
 				CornerRadius:  nsgocore.Points(radius),
@@ -543,6 +602,67 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				BorderWidth:   1,
 				BorderColor:   colors.Border(),
 				PointerEvents: nsgocore.PointerEventsAuto,
+				Shadows: []nsgocore.BoxShadow{
+					{Offset: nsgocore.Point{Y: 6}, Blur: 18, Color: ui.Black(0.20)},
+				},
+			}
+			applyBoxSizing(&capsule, n)
+			anchor := nsgocore.Style{
+				Position:       nsgocore.Absolute,
+				Top:            nsgocore.Pt(0),
+				Bottom:         nsgocore.Pt(0),
+				Direction:      nsgocore.Column,
+				JustifyContent: nsgocore.JustifyCenter,
+				PointerEvents:  nsgocore.PointerEventsBoxNone,
+				ZIndex:         22,
+			}
+			var anchorStyleFunc func() nsgocore.Style
+			if pos == "left-center" {
+				anchor.Left = nsgocore.Pt(16)
+				if u.ws != nil && u.ws.prefs != nil {
+					ws := u.ws
+					anchorStyleFunc = func() nsgocore.Style {
+						p := ws.prefs.Get()
+						if p.SidebarOpen {
+							w := p.SidebarWidth
+							if w <= 0 {
+								w = 240
+							}
+							return nsgocore.Style{Left: nsgocore.Pt(nsgocore.Points(w + 24))}
+						}
+						return nsgocore.Style{Left: nsgocore.Pt(16)}
+					}
+				}
+			} else {
+				anchor.Right = nsgocore.Pt(16)
+			}
+			return nsgocore.View{
+				TestID:    "plugin-native-ui-dock-anchor",
+				Style:     anchor,
+				StyleFunc: anchorStyleFunc,
+				Children: []nsgocore.Node{
+					nsgocore.View{
+						TestID:   "plugin-native-ui-dock",
+						Style:    capsule,
+						Children: u.renderChildren(cx, n.Children, false),
+					},
+				},
+			}
+		}
+		if pos == "top-left" || pos == "top-center" || pos == "top-right" || pos == "bottom-left" || pos == "bottom-center" || pos == "bottom-right" {
+			capsule := nsgocore.Style{
+				Direction:     nsgocore.Column,
+				AlignItems:    nsgocore.AlignCenter,
+				Gap:           nsgocore.Points(gap),
+				Padding:       nsgocore.All(nsgocore.Points(pad)),
+				CornerRadius:  nsgocore.Points(radius),
+				Background:    colors.Surface(),
+				BorderWidth:   1,
+				BorderColor:   colors.Border(),
+				PointerEvents: nsgocore.PointerEventsAuto,
+				Shadows: []nsgocore.BoxShadow{
+					{Offset: nsgocore.Point{Y: 6}, Blur: 18, Color: ui.Black(0.22)},
+				},
 			}
 			applyBoxSizing(&capsule, n)
 			anchor := nsgocore.Style{
@@ -551,11 +671,12 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				Right:         nsgocore.Pt(16),
 				Direction:     nsgocore.Row,
 				PointerEvents: nsgocore.PointerEventsBoxNone,
+				ZIndex:        24,
 			}
 			if strings.HasPrefix(pos, "top-") {
 				anchor.Top = nsgocore.Pt(56)
 			} else {
-				anchor.Bottom = nsgocore.Pt(18)
+				anchor.Bottom = nsgocore.Pt(16)
 			}
 			switch {
 			case strings.HasSuffix(pos, "-left"):
@@ -699,7 +820,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		}
 
 	case "scroll":
-		if embedded {
+		if embedded && n.FlexGrow <= 0 {
 			return nsgocore.View{
 				Style: nsgocore.Style{
 					Direction: nsgocore.Column,
@@ -716,9 +837,13 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			Gap:       nsgocore.Points(n.Gap),
 		}
 		applyBoxSizing(&style, n)
-		return nsgocore.Scroll{
-			Style:    style,
-			Children: u.renderChildren(cx, n.Children, false),
+		return ui.ScrollView{
+			Style: style,
+			ContentStyle: nsgocore.Style{
+				Gap:     nsgocore.Points(n.Gap),
+				Padding: nsgocore.Symmetric(4, 8),
+			},
+			Children: u.renderChildren(cx, n.Children, embedded),
 		}
 
 	case "spacer":
@@ -727,11 +852,219 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		}
 
 	case "divider":
+		if strings.EqualFold(strings.TrimSpace(n.Variant), "vertical") {
+			h := n.Height
+			if h <= 0 {
+				h = 18
+			}
+			return nsgocore.View{
+				Style: nsgocore.Style{
+					Width:      nsgocore.Pt(1),
+					Height:     nsgocore.Pt(nsgocore.Points(h)),
+					Margin:     nsgocore.Symmetric(0, 4),
+					Background: colors.Border(),
+					FlexShrink: nsgocore.NoShrink,
+				},
+			}
+		}
 		return nsgocore.View{
 			Style: nsgocore.Style{
 				Height:     nsgocore.Pt(1),
 				Width:      nsgocore.Pct(100),
 				Background: colors.Border(),
+			},
+		}
+
+	case "vdivider":
+		h := n.Height
+		if h <= 0 {
+			h = 18
+		}
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Width:      nsgocore.Pt(1),
+				Height:     nsgocore.Pt(nsgocore.Points(h)),
+				Margin:     nsgocore.Symmetric(0, 4),
+				Background: colors.Border(),
+				FlexShrink: nsgocore.NoShrink,
+			},
+		}
+
+	case "overlay":
+		pe := nsgocore.PointerEventsAuto
+		switch strings.ToLower(strings.TrimSpace(n.PointerEvents)) {
+		case "none":
+			pe = nsgocore.PointerEventsNone
+		case "box-none":
+			pe = nsgocore.PointerEventsBoxNone
+		}
+		z := n.ZIndex
+		if z == 0 {
+			z = 12
+		}
+		st := nsgocore.Style{
+			Position:      nsgocore.Absolute,
+			Left:          nsgocore.Pt(nsgocore.Points(n.X)),
+			Top:           nsgocore.Pt(nsgocore.Points(n.Y)),
+			ZIndex:        z,
+			Direction:     nsgocore.Column,
+			Gap:           nsgocore.Points(n.Gap),
+			PointerEvents: pe,
+		}
+		if n.Padding > 0 {
+			st.Padding = nsgocore.All(nsgocore.Points(n.Padding))
+		}
+		if n.Radius > 0 {
+			st.CornerRadius = nsgocore.Points(n.Radius)
+		}
+		switch strings.ToLower(strings.TrimSpace(n.Background)) {
+		case "surface":
+			st.Background = colors.Surface()
+			st.BorderWidth = 1
+			st.BorderColor = colors.Border()
+			st.Shadows = []nsgocore.BoxShadow{
+				{Offset: nsgocore.Point{Y: 6}, Blur: 18, Color: ui.Black(0.24)},
+			}
+		case "inset":
+			st.Background = colors.Inset()
+		default:
+			if strings.HasPrefix(strings.TrimSpace(n.Background), "#") {
+				st.Background = parseCanvasColor(n.Background, 1)
+			}
+		}
+		if strings.HasPrefix(strings.TrimSpace(n.BorderColor), "#") {
+			st.BorderWidth = 1
+			st.BorderColor = parseCanvasColor(n.BorderColor, 1)
+		}
+		applyBoxSizing(&st, n)
+		return nsgocore.View{
+			Style:    st,
+			Children: u.renderChildren(cx, n.Children, false),
+		}
+
+	case "icon":
+		ic := icons.Load(strings.TrimSpace(n.Icon))
+		if ic == nil {
+			return nil
+		}
+		captured := ic
+		sz := n.Size
+		if sz <= 0 {
+			sz = 14
+		}
+		tint := colors.Muted
+		switch strings.ToLower(strings.TrimSpace(n.Tone)) {
+		case "accent":
+			tint = colors.Accent
+		case "text", "default":
+			tint = colors.Text
+		case "faint":
+			tint = colors.Faint
+		}
+		return icons.Node(func() *icons.Icon { return captured }, nsgocore.Points(sz), tint)
+
+	case "swatch":
+		actionID := n.ActionID
+		active := n.Active
+		sz := n.Size
+		if sz <= 0 {
+			sz = 20
+		}
+		colHex := strings.TrimSpace(n.Color)
+		if colHex == "" {
+			colHex = "#EF4444"
+		}
+		swatchCol := parseCanvasColor(colHex, 1)
+		outer := sz + 6
+		return nsgocore.View{
+			Role:  nsgocore.RoleButton,
+			Label: colHex,
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pt(nsgocore.Points(outer)),
+				Height:         nsgocore.Pt(nsgocore.Points(outer)),
+				CornerRadius:   nsgocore.Points(outer * 0.5),
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				BorderWidth:    1.5,
+				FlexShrink:     nsgocore.NoShrink,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if active {
+					return nsgocore.Style{BorderColor: colors.Accent()}
+				}
+				return nsgocore.Style{
+					BorderColor: nsgocore.Transparent,
+					Hover:       &nsgocore.Style{BorderColor: colors.Border()},
+				}
+			},
+			OnPress: func(nsgocore.PressEvent) {
+				if u.onAct != nil && actionID != "" {
+					u.onAct(actionID, colHex)
+				}
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{
+						Width:        nsgocore.Pt(nsgocore.Points(sz)),
+						Height:       nsgocore.Pt(nsgocore.Points(sz)),
+						CornerRadius: nsgocore.Points(sz * 0.5),
+						Background:   swatchCol,
+						BorderWidth:  1,
+						BorderColor:  ui.Black(0.18),
+					},
+				},
+			},
+		}
+
+	case "sizedot":
+		actionID := n.ActionID
+		active := n.Active
+		dot := n.Value
+		if dot < 3 {
+			dot = 3
+		}
+		if dot > 14 {
+			dot = 14
+		}
+		return nsgocore.View{
+			Role:  nsgocore.RoleButton,
+			Label: n.Title,
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pt(26),
+				Height:         nsgocore.Pt(26),
+				CornerRadius:   7,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				FlexShrink:     nsgocore.NoShrink,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if active {
+					return nsgocore.Style{Background: colors.Accent().Faded(0.18)}
+				}
+				return nsgocore.Style{
+					Background: nsgocore.Transparent,
+					Hover:      &nsgocore.Style{Background: colors.Hover()},
+				}
+			},
+			OnPress: func(nsgocore.PressEvent) {
+				if u.onAct != nil && actionID != "" {
+					u.onAct(actionID, n.Value)
+				}
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{
+						Width:        nsgocore.Pt(nsgocore.Points(dot)),
+						Height:       nsgocore.Pt(nsgocore.Points(dot)),
+						CornerRadius: nsgocore.Points(dot * 0.5),
+					},
+					StyleFunc: func() nsgocore.Style {
+						if active {
+							return nsgocore.Style{Background: colors.Accent()}
+						}
+						return nsgocore.Style{Background: colors.Text()}
+					},
+				},
 			},
 		}
 
@@ -920,7 +1253,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		}
 		return imgNode
 
-	case "sidebarHeader":
+	case "sidebarheader":
 		var lead []nsgocore.Node
 		if icName := strings.TrimSpace(n.Icon); icName != "" {
 			if ic := icons.Load(icName); ic != nil {
@@ -969,18 +1302,42 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			Children: children,
 		}
 
-	case "navItem":
+	case "navitem":
 		actionID := n.ActionID
+		ctxActionID := n.ContextActionID
 		active := n.Active
+		label := n.Title
+		if strings.TrimSpace(label) == "" {
+			label = n.Text
+		}
 		var rowChildren []nsgocore.Node
 		if icName := strings.TrimSpace(n.Icon); icName != "" {
 			if ic := icons.Load(icName); ic != nil {
 				captured := ic
-				tint := colors.Muted
-				if active {
-					tint = colors.Accent
-				}
-				rowChildren = append(rowChildren, icons.Node(func() *icons.Icon { return captured }, 14, tint))
+				rowChildren = append(rowChildren, nsgocore.View{
+					Style: nsgocore.Style{
+						Width:          nsgocore.Pt(28),
+						Height:         nsgocore.Pt(28),
+						CornerRadius:   7,
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifyCenter,
+						FlexShrink:     nsgocore.NoShrink,
+					},
+					StyleFunc: func() nsgocore.Style {
+						if active {
+							return nsgocore.Style{Background: colors.Accent().Faded(0.18)}
+						}
+						return nsgocore.Style{Background: colors.Inset()}
+					},
+					Children: []nsgocore.Node{
+						icons.Node(func() *icons.Icon { return captured }, 14, func() nsgocore.Color {
+							if active {
+								return colors.Accent()
+							}
+							return colors.Muted()
+						}),
+					},
+				})
 			}
 		}
 		textCol := colors.Text
@@ -989,9 +1346,9 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		}
 		labelNodes := []nsgocore.Node{
 			nsgocore.Text{
-				Content:   n.Text,
+				Content:   label,
 				MaxLines:  1,
-				Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ternaryWeight(active, ui.Medium, ui.Regular)},
+				Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ternaryWeight(active, ui.Semibold, ui.Regular)},
 				StyleFunc: ui.Colored(textCol),
 			},
 		}
@@ -1012,21 +1369,24 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		}
 		bg := nsgocore.Transparent
 		if active {
-			bg = colors.Hover()
+			bg = colors.Pressed()
 		}
-		return nsgocore.View{
+		view := nsgocore.View{
 			Role: nsgocore.RoleButton,
 			Style: nsgocore.Style{
 				Direction:    nsgocore.Row,
 				AlignItems:   nsgocore.AlignCenter,
-				Gap:          8,
-				Padding:      nsgocore.Symmetric(6, 10),
+				Gap:          9,
+				Padding:      nsgocore.Symmetric(7, 10),
 				CornerRadius: 8,
 				Background:   bg,
 			},
 			StyleFunc: func() nsgocore.Style {
+				if active {
+					return nsgocore.Style{Background: colors.Pressed()}
+				}
 				return nsgocore.Style{
-					Background: bg,
+					Background: nsgocore.Transparent,
 					Hover:      &nsgocore.Style{Background: colors.Hover()},
 				}
 			},
@@ -1037,8 +1397,19 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			},
 			Children: rowChildren,
 		}
+		if ctxActionID != "" {
+			view.OnContextMenu = func(ev nsgocore.ContextMenuEvent) {
+				if u.onAct != nil {
+					u.onAct(ctxActionID, map[string]any{
+						"pageX": float64(ev.PagePosition.X),
+						"pageY": float64(ev.PagePosition.Y),
+					})
+				}
+			}
+		}
+		return view
 
-	case "iconButton":
+	case "iconbutton":
 		actionID := n.ActionID
 		active := n.Active
 		disabled := n.Disabled
@@ -1047,38 +1418,66 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			ic = icons.Sparkles()
 		}
 		captured := ic
-		size := n.Width
+		hasText := strings.TrimSpace(n.Text) != ""
+		size := n.Size
 		if size <= 0 {
-			size = 28
+			size = n.Width
+		}
+		if size <= 0 {
+			size = 30
 		}
 		iconSz := nsgocore.Points(15)
 		if size <= 24 {
 			iconSz = 13
 		}
-		bg := nsgocore.Transparent
-		if active {
-			bg = colors.Accent()
+		if hasText {
+			iconSz = 14
 		}
-		tint := colors.Muted
-		if active {
-			tint = colors.OnAccent
-		} else if disabled {
-			tint = colors.Faint
+		tint := func() nsgocore.Color {
+			if active {
+				return colors.Accent()
+			}
+			if disabled {
+				return colors.Faint()
+			}
+			return colors.Text()
+		}
+		st := nsgocore.Style{
+			Height:         nsgocore.Pt(nsgocore.Points(size)),
+			CornerRadius:   7,
+			Direction:      nsgocore.Row,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+			FlexShrink:     nsgocore.NoShrink,
+		}
+		if hasText {
+			st.Padding = nsgocore.Symmetric(0, 9)
+			st.Gap = 5
+		} else {
+			st.Width = nsgocore.Pt(nsgocore.Points(size))
+		}
+		children := []nsgocore.Node{
+			icons.Node(func() *icons.Icon { return captured }, iconSz, tint),
+		}
+		if hasText {
+			children = append(children, nsgocore.Text{
+				Content:   n.Text,
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
+				StyleFunc: ui.Colored(tint),
+			})
+		}
+		label := n.Title
+		if label == "" {
+			label = n.Text
 		}
 		return nsgocore.View{
 			Role:  nsgocore.RoleButton,
-			Label: n.Text,
-			Style: nsgocore.Style{
-				Width:          nsgocore.Pt(nsgocore.Points(size)),
-				Height:         nsgocore.Pt(nsgocore.Points(size)),
-				CornerRadius:   7,
-				AlignItems:     nsgocore.AlignCenter,
-				JustifyContent: nsgocore.JustifyCenter,
-				Background:     bg,
-			},
+			Label: label,
+			Style: st,
 			StyleFunc: func() nsgocore.Style {
 				if active {
-					return nsgocore.Style{Background: colors.Accent()}
+					return nsgocore.Style{Background: colors.Accent().Faded(0.18)}
 				}
 				return nsgocore.Style{
 					Background: nsgocore.Transparent,
@@ -1090,9 +1489,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 					u.onAct(actionID, nil)
 				}
 			},
-			Children: []nsgocore.Node{
-				icons.Node(func() *icons.Icon { return captured }, iconSz, tint),
-			},
+			Children: children,
 		}
 
 	case "capsule":
@@ -1227,35 +1624,44 @@ func parsePluginUINode(raw any) (pluginUINode, bool) {
 		return pluginUINode{}, false
 	}
 	n := pluginUINode{
-		Type:        strVal(m["type"]),
-		Title:       strVal(m["title"]),
-		Text:        strVal(m["text"]),
-		Subtext:     strVal(m["subtext"]),
-		Icon:        strVal(m["icon"]),
-		ActionIcon:  strVal(m["actionIcon"]),
-		Count:       strVal(m["count"]),
-		ActionID:    strVal(m["actionId"]),
-		Placeholder: strVal(m["placeholder"]),
-		Src:         strVal(m["src"]),
-		Fit:         strVal(m["fit"]),
-		Align:       strVal(m["align"]),
-		Position:    strVal(m["position"]),
-		Width:       numVal(m["width"]),
-		Height:      numVal(m["height"]),
-		MinWidth:    numVal(m["minWidth"]),
-		MaxWidth:    numVal(m["maxWidth"]),
-		MaxHeight:   numVal(m["maxHeight"]),
-		FlexGrow:    numVal(m["flexGrow"]),
-		Radius:      numVal(m["radius"]),
-		Gap:         numVal(m["gap"]),
-		Padding:     numVal(m["padding"]),
-		FontSize:    numVal(m["fontSize"]),
-		Weight:      strVal(m["weight"]),
-		Tone:        strVal(m["tone"]),
-		Variant:     strVal(m["variant"]),
-		Value:       numVal(m["value"]),
-		Min:         numVal(m["min"]),
-		Max:         numVal(m["max"]),
+		Type:            strVal(m["type"]),
+		Title:           strVal(m["title"]),
+		Text:            strVal(m["text"]),
+		Subtext:         strVal(m["subtext"]),
+		Icon:            strVal(m["icon"]),
+		ActionIcon:      strVal(m["actionIcon"]),
+		Count:           strVal(m["count"]),
+		ActionID:        strVal(m["actionId"]),
+		ContextActionID: strVal(m["contextActionId"]),
+		Placeholder:     strVal(m["placeholder"]),
+		Src:             strVal(m["src"]),
+		Fit:             strVal(m["fit"]),
+		Color:           strVal(m["color"]),
+		Background:      strVal(m["background"]),
+		BorderColor:     strVal(m["borderColor"]),
+		PointerEvents:   strVal(m["pointerEvents"]),
+		Align:           strVal(m["align"]),
+		Position:        strVal(m["position"]),
+		X:               numVal(m["x"]),
+		Y:               numVal(m["y"]),
+		ZIndex:          int(numVal(m["zIndex"])),
+		Size:            numVal(m["size"]),
+		Width:           numVal(m["width"]),
+		Height:          numVal(m["height"]),
+		MinWidth:        numVal(m["minWidth"]),
+		MaxWidth:        numVal(m["maxWidth"]),
+		MaxHeight:       numVal(m["maxHeight"]),
+		FlexGrow:        numVal(m["flexGrow"]),
+		Radius:          numVal(m["radius"]),
+		Gap:             numVal(m["gap"]),
+		Padding:         numVal(m["padding"]),
+		FontSize:        numVal(m["fontSize"]),
+		Weight:          strVal(m["weight"]),
+		Tone:            strVal(m["tone"]),
+		Variant:         strVal(m["variant"]),
+		Value:           numVal(m["value"]),
+		Min:             numVal(m["min"]),
+		Max:             numVal(m["max"]),
 	}
 	if s, ok := m["value"].(string); ok {
 		n.TextValue = s

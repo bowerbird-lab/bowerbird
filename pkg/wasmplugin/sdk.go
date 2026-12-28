@@ -203,12 +203,94 @@ func UIRenderSidebar(node map[string]any) error {
 	return err
 }
 
+func UIRenderInspector(node map[string]any) error {
+	_, err := CallHost("ui.renderInspector", node)
+	return err
+}
+
+func UIClearInspector() error {
+	_, err := CallHost("ui.clearInspector", nil)
+	return err
+}
+
+func UISetInspectorOpen(open bool) error {
+	_, err := CallHost("ui.setInspectorOpen", map[string]any{"open": open})
+	return err
+}
+
+func UISelectItems(itemIDs []string) error {
+	_, err := CallHost("ui.selectItems", map[string]any{"itemIds": itemIDs})
+	return err
+}
+
+func UIPopupMenu(items []map[string]any, x, y float64) error {
+	_, err := CallHost("ui.popupMenu", map[string]any{
+		"items": items,
+		"x":     x,
+		"y":     y,
+	})
+	return err
+}
+
 func UIRenderHeader(content, actions map[string]any) error {
 	_, err := CallHost("ui.renderHeader", map[string]any{
 		"content": content,
 		"actions": actions,
 	})
 	return err
+}
+
+func GPULoadItemTexture(itemID, kind string) (uint32, int, int, error) {
+	res, err := CallHost("gpu.loadItemTexture", map[string]any{
+		"itemId": itemID,
+		"kind":   kind,
+	})
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	m, _ := res.(map[string]any)
+	tex, _ := m["texture"].(float64)
+	w, _ := m["width"].(float64)
+	h, _ := m["height"].(float64)
+	return uint32(tex), int(w), int(h), nil
+}
+
+func GesturesApplyWheel(camX, camY, camZoom float64, ev map[string]any) (float64, float64, float64) {
+	res, err := CallHost("gestures.applyWheel", map[string]any{
+		"camera": map[string]any{"x": camX, "y": camY, "zoom": camZoom},
+		"event":  ev,
+	})
+	if err != nil {
+		return camX, camY, camZoom
+	}
+	if m, ok := res.(map[string]any); ok {
+		nx, _ := m["x"].(float64)
+		ny, _ := m["y"].(float64)
+		nz, _ := m["zoom"].(float64)
+		if nz > 0 {
+			return nx, ny, nz
+		}
+	}
+	return camX, camY, camZoom
+}
+
+func GesturesApplyPinch(camX, camY, camZoom float64, ev map[string]any) (float64, float64, float64) {
+	res, err := CallHost("gestures.applyPinch", map[string]any{
+		"camera": map[string]any{"x": camX, "y": camY, "zoom": camZoom},
+		"event":  ev,
+	})
+	if err != nil {
+		return camX, camY, camZoom
+	}
+	if m, ok := res.(map[string]any); ok {
+		nx, _ := m["x"].(float64)
+		ny, _ := m["y"].(float64)
+		nz, _ := m["zoom"].(float64)
+		if nz > 0 {
+			return nx, ny, nz
+		}
+	}
+	return camX, camY, camZoom
 }
 
 func ShortcutsRegister(scope string, priority int, bindings []map[string]any) error {
@@ -229,6 +311,29 @@ func GPUSetCanvas2D(scene map[string]any) error {
 func PreviewOpen(itemID string) error {
 	_, err := CallHost("preview.open", map[string]any{"itemId": itemID})
 	return err
+}
+
+func NavBack() {
+	_, _ = CallHost("nav.back", nil)
+}
+
+func NavForward() {
+	_, _ = CallHost("nav.forward", nil)
+}
+
+func UIGetViewport() (float64, float64) {
+	res, err := CallHost("ui.viewportSize", nil)
+	if err != nil {
+		return 1000, 700
+	}
+	if m, ok := res.(map[string]any); ok {
+		w, _ := m["width"].(float64)
+		h, _ := m["height"].(float64)
+		if w > 0 && h > 0 {
+			return w, h
+		}
+	}
+	return 1000, 700
 }
 
 func Log(level, message, detail string) {

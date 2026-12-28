@@ -18,6 +18,7 @@ import (
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/eventloop"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/gpu"
 	"github.com/nsgo-dev/nsgo/ui"
 )
@@ -95,6 +96,25 @@ func renderPluginPageSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgo
 			}),
 			Children: []nsgocore.Node{
 				slot.Host.RenderSidebar(cx),
+			},
+		}
+	})
+}
+
+func renderPluginPageInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		slot := ws.PluginPageUI()
+		if slot == nil || slot.Host == nil {
+			return nil
+		}
+		return nsgocore.View{
+			TestID: "plugin-page-inspector",
+			Style: ui.FillRest.Merge(nsgocore.Style{
+				Direction:  nsgocore.Column,
+				Background: appui.SidebarChrome(cx),
+			}),
+			Children: []nsgocore.Node{
+				slot.Host.RenderInspector(cx),
 			},
 		}
 	})
@@ -181,18 +201,20 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 		}
 	}
 
+	onUIAction := func(actionID string, value any) {
+		dispatchAny(map[string]any{
+			"type":     "action",
+			"actionId": actionID,
+			"value":    value,
+		})
+	}
 	if entry.GPU {
 		ensureStylusMonitor()
 		bridge = newPluginGPUBridge(cx, nil, postUI, item)
 		uiHost = bridge.uiHost
+		uiHost.onAct = onUIAction
 	} else {
-		uiHost = newPluginUIHost(cx, postUI, func(actionID string, value any) {
-			dispatchAny(map[string]any{
-				"type":     "action",
-				"actionId": actionID,
-				"value":    value,
-			})
-		})
+		uiHost = newPluginUIHost(cx, postUI, onUIAction)
 	}
 	uiHost.setWorkspace(host, ws)
 
@@ -240,7 +262,7 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				Plugin:        pl,
 				Entry:         entry.NativeEntry,
 				Item:          item,
-				ExtraHostCall: makeWasmExtraHostCall(host, ws, uiHost, bridge, shortcutToken),
+				ExtraHostCall: makeWasmExtraHostCall(host, ws, uiHost, bridge, shortcutToken, dispatchAny),
 				OnCapsules: func(raw []byte) error {
 					if bridge != nil {
 						bridge.setRawCapsules(raw)
@@ -401,7 +423,16 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 		children = append(children, nsgocore.View{
 			TestID: testID + "-gpu-wrap",
 			OnLayout: func(bounds nsgocore.Bounds) {
-				bridge.setLogicalSize(float64(bounds.Size.Width), float64(bounds.Size.Height))
+				w := float64(bounds.Size.Width)
+				h := float64(bounds.Size.Height)
+				bridge.setLogicalSize(w, h)
+				if w > 0 && h > 0 {
+					dispatchInput(map[string]any{
+						"type":   "resize",
+						"width":  w,
+						"height": h,
+					})
+				}
 			},
 			Style: nsgocore.Style{
 				Position: nsgocore.Absolute,
@@ -509,6 +540,37 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 					"scale": float64(e.Value),
 					"phase": gesturePhaseName(e.Phase),
 				})
+			},
+			OnContextMenu: func(e nsgocore.ContextMenuEvent) {
+				dispatchInput(map[string]any{
+					"type":  "contextMenu",
+					"x":     float64(e.Position.X),
+					"y":     float64(e.Position.Y),
+					"pageX": float64(e.PagePosition.X),
+					"pageY": float64(e.PagePosition.Y),
+				})
+			},
+			OnFileDrop: func(uris []string) {
+				if len(uris) > 0 {
+					dispatchInput(map[string]any{
+						"type":  "dropFiles",
+						"paths": uris,
+					})
+				}
+			},
+			Desktop: nsgocore.DesktopViewProps{
+				DropValueTypes:   []string{appui.DragTypeItems},
+				DropValueActions: nsgocore.DragActionMove | nsgocore.DragActionCopy | nsgocore.DragActionLink,
+				OnValueDrop: func(ev nsgocore.ValueDropEvent) {
+					if ids := appui.DecodeItemDragEvent(ev); len(ids) > 0 {
+						dispatchInput(map[string]any{
+							"type":    "dropItems",
+							"itemIds": ids,
+							"x":       float64(ev.Position.X),
+							"y":       float64(ev.Position.Y),
+						})
+					}
+				},
 			},
 			Children: []nsgocore.Node{
 				gpu.View(cx, gpu.ViewProps{
@@ -752,7 +814,7 @@ func makeLoadItemTextureFunc(rt *moejs.Runtime, loop *eventloop.Loop, host *Host
 	})
 }
 
-func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, bridge *pluginGPUBridge, shortcutToken uint64) func(method string, args map[string]any) (any, error) {
+func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, bridge *pluginGPUBridge, shortcutToken uint64, dispatch func(map[string]any)) func(method string, args map[string]any) (any, error) {
 	runUI := func(fn func()) {
 		if fn == nil {
 			return
@@ -766,6 +828,17 @@ func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, brid
 			return
 		}
 		fn()
+	}
+
+	var pinchMu sync.Mutex
+	pinchActive := false
+	pinchBaseZoom := 1.0
+	zoomAround := func(camX, camY, camZoom, sx, sy, factor float64) (float64, float64, float64) {
+		curZoom := clampZoom(camZoom)
+		nextZoom := clampZoom(curZoom * factor)
+		wx := sx/curZoom + camX
+		wy := sy/curZoom + camY
+		return wx - sx/nextZoom, wy - sy/nextZoom, nextZoom
 	}
 
 	return func(method string, args map[string]any) (any, error) {
@@ -803,6 +876,202 @@ func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, brid
 				uiHost.postUI(func() { uiHost.sidebarSig.Set(nil) })
 			}
 			return map[string]any{"ok": true}, nil
+
+		case "ui.renderInspector":
+			if uiHost == nil {
+				return nil, errors.New("ui host unavailable")
+			}
+			node, ok := parsePluginUINode(args)
+			if !ok {
+				return nil, errors.New("ui.renderInspector requires a valid node object")
+			}
+			uiHost.postUI(func() { uiHost.inspectorSig.Set(&node) })
+			return map[string]any{"ok": true}, nil
+
+		case "ui.clearInspector":
+			if uiHost != nil {
+				uiHost.postUI(func() { uiHost.inspectorSig.Set(nil) })
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "ui.setInspectorOpen":
+			if ws == nil {
+				return map[string]any{"ok": false}, nil
+			}
+			open, _ := args["open"].(bool)
+			runUI(func() {
+				if ws.host != nil && ws.host.IsMobile() {
+					if ws.mobileInspectorOpen != nil {
+						ws.mobileInspectorOpen.Set(open)
+					}
+					return
+				}
+				ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = open })
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "ui.selectItems":
+			if ws == nil {
+				return map[string]any{"ok": false}, nil
+			}
+			var ids []string
+			if raw, ok := args["itemIds"].([]any); ok {
+				for _, v := range raw {
+					if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+						ids = append(ids, strings.TrimSpace(s))
+					}
+				}
+			}
+			runUI(func() {
+				if len(ids) == 0 {
+					ws.ClearSelection()
+					return
+				}
+				ws.SelectItem(ids[0], false)
+				for _, id := range ids[1:] {
+					ws.SelectItem(id, true)
+				}
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "ui.popupMenu":
+			if ws == nil {
+				return map[string]any{"ok": false}, nil
+			}
+			rawItems, _ := args["items"].([]any)
+			px := c2dFloat(args["x"])
+			py := c2dFloat(args["y"])
+			menuItems := make([]desktop.MenuItem, 0, len(rawItems))
+			for _, it := range rawItems {
+				m, ok := it.(map[string]any)
+				if !ok {
+					continue
+				}
+				if sep, _ := m["separator"].(bool); sep {
+					menuItems = append(menuItems, desktop.MenuItem{Separator: true})
+					continue
+				}
+				label := strings.TrimSpace(pluginStringArg(m["label"]))
+				actionID := strings.TrimSpace(pluginStringArg(m["actionId"]))
+				if label == "" {
+					continue
+				}
+				act := actionID
+				menuItems = append(menuItems, desktop.MenuItem{
+					Label: label,
+					OnSelect: func() {
+						if dispatch != nil && act != "" {
+							dispatch(map[string]any{
+								"type":     "action",
+								"actionId": act,
+							})
+						}
+					},
+				})
+			}
+			if len(menuItems) > 0 {
+				runUI(func() {
+					ws.PopupMenu(menuItems, nsgocore.Point{
+						X: nsgocore.Points(px),
+						Y: nsgocore.Points(py),
+					})
+				})
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "gestures.applyWheel":
+			cm, _ := args["camera"].(map[string]any)
+			em, _ := args["event"].(map[string]any)
+			camX := c2dFloat(cm["x"])
+			camY := c2dFloat(cm["y"])
+			camZoom := clampZoom(c2dFloat(cm["zoom"]))
+			dx := c2dFloat(em["deltaX"])
+			dy := c2dFloat(em["deltaY"])
+			ctrl, _ := em["ctrl"].(bool)
+			meta, _ := em["meta"].(bool)
+			touchpad, _ := em["touchpad"].(bool)
+			if ctrl || meta || !touchpad {
+				if dy != 0 {
+					factor := math.Exp(-dy * 0.004)
+					camX, camY, camZoom = zoomAround(camX, camY, camZoom, c2dFloat(em["x"]), c2dFloat(em["y"]), factor)
+				}
+			} else {
+				camX -= dx / camZoom
+				camY -= dy / camZoom
+			}
+			return map[string]any{"x": camX, "y": camY, "zoom": camZoom}, nil
+
+		case "gestures.applyPinch":
+			cm, _ := args["camera"].(map[string]any)
+			em, _ := args["event"].(map[string]any)
+			camX := c2dFloat(cm["x"])
+			camY := c2dFloat(cm["y"])
+			camZoom := clampZoom(c2dFloat(cm["zoom"]))
+			phase, _ := em["phase"].(string)
+			scale := c2dFloat(em["scale"])
+			pinchMu.Lock()
+			switch phase {
+			case "began":
+				pinchActive = true
+				pinchBaseZoom = camZoom
+			case "ended", "cancelled":
+				pinchActive = false
+			default:
+				if !pinchActive || pinchBaseZoom <= 0 {
+					pinchActive = true
+					pinchBaseZoom = camZoom
+				}
+				if scale > 0 {
+					targetZoom := clampZoom(pinchBaseZoom * scale)
+					camX, camY, camZoom = zoomAround(camX, camY, camZoom, c2dFloat(em["x"]), c2dFloat(em["y"]), targetZoom/camZoom)
+				}
+			}
+			pinchMu.Unlock()
+			return map[string]any{"x": camX, "y": camY, "zoom": camZoom}, nil
+
+		case "gpu.loadItemTexture":
+			if host == nil || host.svc == nil || bridge == nil {
+				return nil, errors.New("texture loader unavailable")
+			}
+			itemID := strings.TrimSpace(pluginStringArg(args["itemId"]))
+			if itemID == "" {
+				return nil, errors.New("itemId is required")
+			}
+			kind := strings.TrimSpace(pluginStringArg(args["kind"]))
+			it, err := host.svc.GetItem(itemID)
+			if err != nil || it == nil {
+				if err == nil {
+					err = errors.New("item not found")
+				}
+				return nil, err
+			}
+			imgPath := ItemImagePath(*it)
+			if kind != "original" && it.HasThumbnail && it.ItemPath != "" {
+				if tp := core.ResolveThumbnailPath(it.ItemPath); tp != "" {
+					imgPath = tp
+				}
+			}
+			if imgPath == "" {
+				return nil, errors.New("item image path empty")
+			}
+			f, err := os.Open(imgPath)
+			if err != nil {
+				return nil, err
+			}
+			defer f.Close()
+			src, _, err := image.Decode(f)
+			if err != nil {
+				return nil, err
+			}
+			bounds := src.Bounds()
+			rgba := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+			draw.Draw(rgba, rgba.Bounds(), src, bounds.Min, draw.Src)
+			handle := bridge.queueTextureFromRGBA(rgba, true)
+			return map[string]any{
+				"texture": handle,
+				"width":   bounds.Dx(),
+				"height":  bounds.Dy(),
+			}, nil
 
 		case "ui.renderHeader":
 			if uiHost == nil {
@@ -918,6 +1187,68 @@ func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, brid
 				}
 			}
 			return "", nil
+
+		case "ui.viewportSize":
+			if bridge == nil {
+				return map[string]any{"width": 1000.0, "height": 700.0}, nil
+			}
+			bridge.mu.Lock()
+			w, h := bridge.logicalW, bridge.logicalH
+			bridge.mu.Unlock()
+			return map[string]any{"width": w, "height": h}, nil
+
+		case "nav.back":
+			if ws != nil {
+				runUI(func() { ws.GoHistory(-1) })
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "nav.forward":
+			if ws != nil {
+				runUI(func() { ws.GoHistory(1) })
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "library.renameCanvas":
+			if host == nil || host.svc == nil {
+				return nil, errors.New("service unavailable")
+			}
+			id := strings.TrimSpace(pluginStringArg(args["id"]))
+			name := strings.TrimSpace(pluginStringArg(args["name"]))
+			if err := host.svc.RenameCanvas(id, name); err != nil {
+				return nil, err
+			}
+			if ws != nil {
+				runUI(func() { ws.RefreshCanvases() })
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "library.duplicateCanvas":
+			if host == nil || host.svc == nil {
+				return nil, errors.New("service unavailable")
+			}
+			id := strings.TrimSpace(pluginStringArg(args["id"]))
+			dup, err := host.svc.DuplicateCanvas(id, "")
+			if err != nil {
+				return nil, err
+			}
+			if ws != nil {
+				runUI(func() { ws.RefreshCanvases() })
+			}
+			return dup, nil
+
+		case "library.deleteCanvas":
+			if host == nil || host.svc == nil {
+				return nil, errors.New("service unavailable")
+			}
+			id := strings.TrimSpace(pluginStringArg(args["id"]))
+			if err := host.svc.DeleteCanvas(id); err != nil {
+				return nil, err
+			}
+			if ws != nil {
+				runUI(func() { ws.RefreshCanvases() })
+			}
+			return map[string]any{"ok": true}, nil
 
 		case "gpu.setCanvas2D":
 			if bridge == nil {

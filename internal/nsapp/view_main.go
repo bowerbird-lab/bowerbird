@@ -92,7 +92,10 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 										return nsgocore.Show{
 											When: func() bool { return isPluginPageNav(ws.nav.Get()) },
 											Then: func(cx *nsgocore.Scope) nsgocore.Node {
-												return renderPluginWorkspacePage(cx, host, ws)
+												return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+													_ = ws.nav.Get()
+													return renderPluginWorkspacePage(cx, host, ws)
+												})
 											},
 											Else: func(cx *nsgocore.Scope) nsgocore.Node {
 												return renderGallery(cx, host, ws)
@@ -131,8 +134,13 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			Content:       []nsgocore.Node{contentPane},
 			Right: []nsgocore.Node{
 				nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-					if _, entry, ok := activePluginPageEntry(host, ws); ok && strings.EqualFold(strings.TrimSpace(entry.Sidebar), "right") {
-						return renderPluginPageSidebar(cx, host, ws)
+					if _, entry, ok := activePluginPageEntry(host, ws); ok {
+						if slot := ws.PluginPageUI(); slot != nil && slot.Host != nil && slot.Host.HasInspector() {
+							return renderPluginPageInspector(cx, host, ws)
+						}
+						if strings.EqualFold(strings.TrimSpace(entry.Sidebar), "right") {
+							return renderPluginPageSidebar(cx, host, ws)
+						}
 					}
 					return nsgocore.View{
 						Style:    ui.FillRest,

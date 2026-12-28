@@ -40,14 +40,16 @@ type cachedWasmModule struct {
 }
 
 type wasmPool struct {
-	mu      sync.Mutex
-	runtime wazero.Runtime
-	modules map[string]cachedWasmModule
+	mu       sync.Mutex
+	cacheDir string
+	runtime  wazero.Runtime
+	modules  map[string]cachedWasmModule
 }
 
-func newWasmPool() *wasmPool {
+func newWasmPool(cacheDir string) *wasmPool {
 	return &wasmPool{
-		modules: make(map[string]cachedWasmModule),
+		cacheDir: cacheDir,
+		modules:  make(map[string]cachedWasmModule),
 	}
 }
 
@@ -64,7 +66,14 @@ func (wp *wasmPool) ensureRuntime(ctx context.Context) (wazero.Runtime, error) {
 	if wp.runtime != nil {
 		return wp.runtime, nil
 	}
-	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithCloseOnContextDone(false))
+	cfg := wazero.NewRuntimeConfig().WithCloseOnContextDone(false)
+	if strings.TrimSpace(wp.cacheDir) != "" {
+		_ = os.MkdirAll(wp.cacheDir, 0o755)
+		if cc, err := wazero.NewCompilationCacheWithDir(wp.cacheDir); err == nil {
+			cfg = cfg.WithCompilationCache(cc)
+		}
+	}
+	r := wazero.NewRuntimeWithConfig(ctx, cfg)
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, r); err != nil {
 		_ = r.Close(ctx)
 		return nil, err
@@ -471,6 +480,24 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 		}
 		return b.SaveCanvasData(id, data)
 
+	case "library.deleteCanvas":
+		b := h.currentLibraryBridge()
+		if b == nil {
+			return nil, errors.New("library bridge unavailable")
+		}
+		id, _ := args["id"].(string)
+		if err := b.DeleteCanvas(id); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "library.renderCanvasHeadless":
+		b := h.currentLibraryBridge()
+		if b == nil {
+			return nil, errors.New("library bridge unavailable")
+		}
+		return b.RenderCanvasHeadless(ctx, args)
+
 	case "library.listItems":
 		b := h.currentLibraryBridge()
 		if b == nil {
@@ -670,6 +697,7 @@ type WasmNativeSessionOptions struct {
 type WasmNativeSession struct {
 	host        *Host
 	plugin      *Plugin
+	mu          sync.RWMutex
 	mod         api.Module
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -703,34 +731,42 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		onLiveReset:   opts.OnLiveReset,
 		onLiveAppend:  opts.OnLiveAppend,
 	})
-	mod, err := h.instantiateWasm(ctx, opts.Plugin, entry)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
 	s := &WasmNativeSession{
-		host:        h,
-		plugin:      opts.Plugin,
-		mod:         mod,
-		ctx:         ctx,
-		cancel:      cancel,
-		onEventFn:   mod.ExportedFunction("bb_on_event"),
-		onPointerFn: mod.ExportedFunction("bb_on_pointer"),
-		onFrameFn:   mod.ExportedFunction("bb_on_frame"),
-		unmountFn:   mod.ExportedFunction("bb_on_unmount"),
-		onError:     opts.OnError,
-		onClose:     opts.OnClose,
-		events:      make(chan func(), 512),
-		done:        make(chan struct{}),
+		host:    h,
+		plugin:  opts.Plugin,
+		ctx:     ctx,
+		cancel:  cancel,
+		onError: opts.OnError,
+		onClose: opts.OnClose,
+		events:  make(chan func(), 512),
+		done:    make(chan struct{}),
 	}
 
 	go func() {
 		defer close(s.done)
-		if mountFn := s.mod.ExportedFunction("bb_mount"); mountFn != nil {
+		mod, err := h.instantiateWasm(s.ctx, opts.Plugin, entry)
+		if err != nil {
+			if s.onError != nil && s.ctx.Err() == nil {
+				s.onError(err)
+			}
+			if s.onClose != nil {
+				s.onClose()
+			}
+			return
+		}
+		s.mu.Lock()
+		s.mod = mod
+		s.onEventFn = mod.ExportedFunction("bb_on_event")
+		s.onPointerFn = mod.ExportedFunction("bb_on_pointer")
+		s.onFrameFn = mod.ExportedFunction("bb_on_frame")
+		s.unmountFn = mod.ExportedFunction("bb_on_unmount")
+		s.mu.Unlock()
+
+		if mountFn := mod.ExportedFunction("bb_mount"); mountFn != nil && s.ctx.Err() == nil {
 			initPayload, _ := json.Marshal(map[string]any{
 				"item": opts.Item,
 			})
-			ptr, length, err := writeToWasmGuest(s.ctx, s.mod, initPayload)
+			ptr, length, err := writeToWasmGuest(s.ctx, mod, initPayload)
 			if err != nil {
 				if s.onError != nil {
 					s.onError(err)
@@ -747,7 +783,7 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 				if s.unmountFn != nil {
 					_, _ = s.unmountFn.Call(context.Background())
 				}
-				_ = s.mod.Close(context.Background())
+				_ = mod.Close(context.Background())
 				if s.onClose != nil {
 					s.onClose()
 				}
@@ -764,7 +800,7 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 }
 
 func (s *WasmNativeSession) DispatchEvent(ev map[string]any) {
-	if s == nil || s.onEventFn == nil {
+	if s == nil {
 		return
 	}
 	raw, err := json.Marshal(ev)
@@ -773,14 +809,21 @@ func (s *WasmNativeSession) DispatchEvent(ev map[string]any) {
 	}
 	select {
 	case s.events <- func() {
-		ptr, length, err := writeToWasmGuest(s.ctx, s.mod, raw)
+		s.mu.RLock()
+		mod := s.mod
+		fn := s.onEventFn
+		s.mu.RUnlock()
+		if mod == nil || fn == nil {
+			return
+		}
+		ptr, length, err := writeToWasmGuest(s.ctx, mod, raw)
 		if err != nil {
 			if s.onError != nil {
 				s.onError(err)
 			}
 			return
 		}
-		if _, err := s.onEventFn.Call(s.ctx, uint64(ptr), uint64(length)); err != nil && s.onError != nil {
+		if _, err := fn.Call(s.ctx, uint64(ptr), uint64(length)); err != nil && s.onError != nil {
 			s.onError(err)
 		}
 	}:
@@ -789,11 +832,23 @@ func (s *WasmNativeSession) DispatchEvent(ev map[string]any) {
 }
 
 func (s *WasmNativeSession) HasPointerFastPath() bool {
-	return s != nil && s.onPointerFn != nil
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	has := s.onPointerFn != nil
+	s.mu.RUnlock()
+	return has
 }
 
 func (s *WasmNativeSession) DispatchPointer(kind, button, flags uint32, x, y, pressure float32) bool {
-	if s == nil || s.onPointerFn == nil {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	fn := s.onPointerFn
+	s.mu.RUnlock()
+	if fn == nil {
 		return false
 	}
 	xBits := uint64(math.Float32bits(x))
@@ -801,7 +856,7 @@ func (s *WasmNativeSession) DispatchPointer(kind, button, flags uint32, x, y, pr
 	pBits := uint64(math.Float32bits(pressure))
 	select {
 	case s.events <- func() {
-		if _, err := s.onPointerFn.Call(s.ctx, uint64(kind), uint64(button), uint64(flags), xBits, yBits, pBits); err != nil && s.onError != nil {
+		if _, err := fn.Call(s.ctx, uint64(kind), uint64(button), uint64(flags), xBits, yBits, pBits); err != nil && s.onError != nil {
 			s.onError(err)
 		}
 	}:
@@ -811,13 +866,19 @@ func (s *WasmNativeSession) DispatchPointer(kind, button, flags uint32, x, y, pr
 }
 
 func (s *WasmNativeSession) DispatchFrame(dt float32, width, height uint32) {
-	if s == nil || s.onFrameFn == nil {
+	if s == nil {
+		return
+	}
+	s.mu.RLock()
+	fn := s.onFrameFn
+	s.mu.RUnlock()
+	if fn == nil {
 		return
 	}
 	dtBits := math.Float32bits(dt)
 	select {
 	case s.events <- func() {
-		if _, err := s.onFrameFn.Call(s.ctx, uint64(dtBits), uint64(width), uint64(height)); err != nil && s.onError != nil {
+		if _, err := fn.Call(s.ctx, uint64(dtBits), uint64(width), uint64(height)); err != nil && s.onError != nil {
 			s.onError(err)
 		}
 	}:
@@ -831,6 +892,5 @@ func (s *WasmNativeSession) Close() {
 	}
 	s.closeOnce.Do(func() {
 		s.cancel()
-		<-s.done
 	})
 }
