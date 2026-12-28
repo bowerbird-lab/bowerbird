@@ -302,7 +302,34 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 	}
 
 	sessionCtx, cancelSession := context.WithCancel(context.Background())
-	cx.Cleanup(cancelSession)
+	var sessionUnmounted atomic.Bool
+	cx.Cleanup(func() {
+		sessionUnmounted.Store(true)
+		cancelSession()
+	})
+	if host != nil && host.pluginHost != nil && pl != nil {
+		unsubTasks := host.pluginHost.SubscribeTasks(pl.Manifest.ID, func(task plugin.PluginTask) bool {
+			if sessionUnmounted.Load() {
+				return false
+			}
+			sessMu.RLock()
+			hasSess := sessRef != nil || wasmSessRef != nil
+			sessMu.RUnlock()
+			if !hasSess {
+				return false
+			}
+			var taskMap any
+			if raw, err := json.Marshal(task); err == nil {
+				_ = json.Unmarshal(raw, &taskMap)
+			}
+			dispatchAny(map[string]any{
+				"type": "taskUpdated",
+				"task": taskMap,
+			})
+			return true
+		})
+		cx.Cleanup(unsubTasks)
+	}
 
 	if host != nil && host.pluginHost != nil && pl != nil {
 		if plugin.IsWasmEntry(pl, entry.NativeEntry) {

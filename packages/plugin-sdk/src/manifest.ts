@@ -27,6 +27,7 @@ const HOOKS: PluginHookName[] = [
   "search",
   "indexItem",
   "service",
+  "taskCompleted",
 ];
 const RENDER_MODES = ["auto", "native", "webview"] as const;
 

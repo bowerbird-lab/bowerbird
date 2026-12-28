@@ -7,7 +7,8 @@
   "runtime": "wasm",
   "main": "plugin.wasm",
   "hooks": [
-    "mcpTool"
+    "mcpTool",
+    "taskCompleted"
   ],
   "description": "Pure Go WebAssembly GPU-accelerated Infinite Canvas plugin with O(1) SDF brush streaming, declarative Native UI, plugin-owned AI Chat/Image/Video studio backed by App AI Providers, plugin-owned headless rendering, and dynamic MCP tools.",
   "author": "Bowerbird Team",

@@ -441,6 +441,7 @@ func ValidatePluginManifest(m *PluginManifest) error {
 		"search":         true,
 		"indexItem":      true,
 		"service":        true,
+		"taskCompleted":  true,
 	}
 	seenHooks := map[string]bool{}
 	normalizedHooks := make([]string, 0, len(m.Hooks))

@@ -566,6 +566,56 @@ func LibraryImportItem(req map[string]any) (any, error) {
 	return CallHost("library.importItem", req)
 }
 
+func TasksStart(req map[string]any) (map[string]any, error) {
+	res, err := CallHost("tasks.start", req)
+	if err != nil {
+		return nil, err
+	}
+	if m, ok := res.(map[string]any); ok {
+		return m, nil
+	}
+	return nil, errors.New("tasks.start returned unexpected response")
+}
+
+func TasksList(status string, includeAcked bool) ([]map[string]any, error) {
+	args := map[string]any{
+		"includeAcked": includeAcked,
+	}
+	if status != "" {
+		args["status"] = status
+	}
+	res, err := CallHost("tasks.list", args)
+	if err != nil {
+		return nil, err
+	}
+	rawList, _ := res.([]any)
+	out := make([]map[string]any, 0, len(rawList))
+	for _, item := range rawList {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func TasksUpdateMeta(id string, meta map[string]any) error {
+	_, err := CallHost("tasks.updateMeta", map[string]any{
+		"id":   id,
+		"meta": meta,
+	})
+	return err
+}
+
+func TasksAck(id string) error {
+	_, err := CallHost("tasks.ack", map[string]any{"id": id})
+	return err
+}
+
+func TasksCancel(id string) error {
+	_, err := CallHost("tasks.cancel", map[string]any{"id": id})
+	return err
+}
+
 //go:wasmexport bb_call
 func bbCall(hookPtr, hookLen, reqPtr, reqLen uint32) uint64 {
 	hook := string(bytesFromPtr(hookPtr, hookLen))

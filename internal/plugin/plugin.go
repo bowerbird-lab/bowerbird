@@ -75,6 +75,7 @@ type Host struct {
 	aiBridge      AIBridge
 	sqlitePool    *sqlitePool
 	wasmPool      *wasmPool
+	taskMgr       *taskManager
 }
 
 type pluginState struct {
@@ -104,6 +105,7 @@ func NewHost(baseDir string) *Host {
 		sqlitePool: newSQLitePool(),
 		wasmPool:   newWasmPool(filepath.Join(baseDir, ".wasm-cache")),
 	}
+	h.taskMgr = newTaskManager(h)
 	_ = os.MkdirAll(baseDir, 0o755)
 	h.loadIndex()
 	h.Scan()

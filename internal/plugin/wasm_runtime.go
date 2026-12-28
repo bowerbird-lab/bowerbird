@@ -647,6 +647,9 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 	case "render.render2D", "render.render3D":
 		return h.handleRenderHostCall(ctx, p, method, args)
 
+	case "tasks.start", "tasks.list", "tasks.get", "tasks.updateMeta", "tasks.ack", "tasks.cancel":
+		return h.handleTasksHostCall(p, method, args)
+
 	case "plugins.list":
 		if !p.Manifest.Permissions.Plugins {
 			return nil, errors.New("plugins permission not granted")

@@ -188,7 +188,8 @@ export type PluginHookName =
   | "mcpPrompt"
   | "search"
   | "indexItem"
-  | "service";
+  | "service"
+  | "taskCompleted";
 
 export interface PluginItemMeta {
   colorModel?: string;
@@ -621,6 +622,40 @@ export interface Headless2DRenderResult {
   worldRect?: { x: number; y: number; w: number; h: number };
 }
 
+export interface PluginTask {
+  id: string;
+  pluginId: string;
+  kind: "ai.chat" | "ai.generateImage" | "ai.generateVideo" | "ai.request" | "service" | (string & {});
+  status: "running" | "completed" | "failed" | "cancelled";
+  label?: string;
+  meta?: Record<string, unknown>;
+  result?: unknown;
+  error?: string;
+  onCompleteHook?: string;
+  applied?: boolean;
+  acked?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt?: number;
+}
+
+export interface PluginTaskStartRequest {
+  kind: "ai.chat" | "ai.generateImage" | "ai.generateVideo" | "ai.request" | "service";
+  label?: string;
+  args?: Record<string, unknown>;
+  meta?: Record<string, unknown>;
+  onCompleteHook?: string;
+}
+
+export interface HostTasksAPI {
+  start(req: PluginTaskStartRequest): PluginTask;
+  list(opts?: string | { status?: string; includeAcked?: boolean }): PluginTask[];
+  get(id: string): PluginTask | null;
+  updateMeta(id: string, meta: Record<string, unknown>): PluginTask;
+  ack(id: string): { ok: boolean };
+  cancel(id: string): { ok: boolean };
+}
+
 export interface HostRenderAPI {
   render2D(spec: Headless2DSceneSpec): Headless2DRenderResult;
   render3D(
@@ -654,6 +689,7 @@ export interface PluginHost {
   ml?: HostMLAPI;
   ai?: HostAIAPI;
   render?: HostRenderAPI;
+  tasks?: HostTasksAPI;
   plugins?: HostPluginsAPI;
   log(message: string, detail?: string): void;
   log(level: PluginLogLevel, message: string, detail?: string): void;
@@ -1292,6 +1328,7 @@ export interface NativePluginContext {
   ml?: HostMLAPI;
   ai?: HostAIAPI;
   render?: HostRenderAPI;
+  tasks?: HostTasksAPI;
   plugins?: HostPluginsAPI;
   settings: HostSettings;
   log(level: PluginLogLevel, message: string, detail?: string): void;

@@ -368,6 +368,9 @@ func (h *Host) installGlobalsContext(callCtx context.Context, rt *moejs.Runtime,
 	if renderAPI := h.buildRenderBinding(callCtx, rt, p); renderAPI != nil {
 		host["render"] = renderAPI
 	}
+	if tasksAPI := h.buildTasksBinding(rt, p); tasksAPI != nil {
+		host["tasks"] = tasksAPI
+	}
 	if pluginsAPI := h.buildPluginsBinding(callCtx, rt, p); pluginsAPI != nil {
 		host["plugins"] = pluginsAPI
 	}

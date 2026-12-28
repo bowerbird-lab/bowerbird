@@ -309,6 +309,9 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 	if renderAPI := s.host.buildRenderBinding(context.Background(), s.rt, opts.Plugin); renderAPI != nil {
 		ctxObj["render"] = renderAPI
 	}
+	if tasksAPI := s.host.buildTasksBinding(s.rt, opts.Plugin); tasksAPI != nil {
+		ctxObj["tasks"] = tasksAPI
+	}
 	if pluginsAPI := s.host.buildPluginsBinding(context.Background(), s.rt, opts.Plugin); pluginsAPI != nil {
 		ctxObj["plugins"] = pluginsAPI
 	}
