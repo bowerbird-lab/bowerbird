@@ -998,6 +998,14 @@ func renderGPUCanvas(
 		st.clearValueDrag()
 		st.onValueDragScroll = nil
 		st.pagesOverlayActive = nil
+		st.visibleScratch = nil
+		st.hudQueryScratch = nil
+		st.lookAheadScratch = nil
+		st.tileScratch = nil
+		st.preloadPathsScratch = nil
+		st.packScratch = nil
+		st.marqueeHitsScratch = nil
+		st.marqueeNextScratch = nil
 		st.atlas.ResetGPUState()
 		st.emitMonitor(spec, "gpu_unmount")
 	})

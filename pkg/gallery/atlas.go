@@ -1,6 +1,7 @@
 package gallery
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	_ "image/gif"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -282,11 +284,31 @@ func (a *canvasAtlas) ResetGPUState() {
 	}
 	clear(a.hiByP)
 	clear(a.loByP)
-	clear(a.metaByP)
-	clear(a.inFlight)
-	clear(a.failed)
-	clear(a.pendingIdx)
-	a.pending = a.pending[:0]
+	if len(a.metaByP) > 256 {
+		a.metaByP = make(map[string]atlasMeta, 64)
+	} else {
+		clear(a.metaByP)
+	}
+	if len(a.inFlight) > 256 {
+		a.inFlight = make(map[string]bool, 64)
+	} else {
+		clear(a.inFlight)
+	}
+	if len(a.failed) > 256 {
+		a.failed = make(map[string]struct{}, 64)
+	} else {
+		clear(a.failed)
+	}
+	if len(a.pendingIdx) > 256 {
+		a.pendingIdx = make(map[string]int, 128)
+	} else {
+		clear(a.pendingIdx)
+	}
+	if cap(a.pending) > 256 {
+		a.pending = nil
+	} else {
+		a.pending = a.pending[:0]
+	}
 	a.curFrame = 0
 	for i := a.uploadHead; i < len(a.uploads); i++ {
 		if a.uploads[i].rgba != nil {
@@ -294,12 +316,95 @@ func (a *canvasAtlas) ResetGPUState() {
 			a.uploads[i].rgba = nil
 		}
 	}
-	a.uploads = a.uploads[:0]
+	if cap(a.uploads) > 128 {
+		a.uploads = nil
+	} else {
+		a.uploads = a.uploads[:0]
+	}
 	a.uploadHead = 0
 	a.hiFreeCursor = 0
 	a.loFreeCursor = 0
 	a.hiEvictHand = 0
 	a.loEvictHand = 0
+}
+
+func (a *canvasAtlas) TrimIdle(keepHi, keepLo int) (evictedHi, evictedLo int) {
+	if keepHi < 0 {
+		keepHi = 0
+	}
+	if keepLo < 0 {
+		keepLo = 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	minActive := uint64(0)
+	if a.curFrame > 1 {
+		minActive = a.curFrame - 1
+	} else if a.curFrame == 1 {
+		minActive = 1
+	}
+	type candidate struct {
+		idx      int
+		lastUsed uint64
+	}
+	trimTier := func(slots []atlasTierSlot, byPath map[string]int, keep int) int {
+		if len(byPath) <= keep || len(slots) == 0 {
+			return 0
+		}
+		var evictable []candidate
+		for i := range slots {
+			sl := &slots[i]
+			if sl.path == "" || sl.uploading {
+				continue
+			}
+			if minActive > 0 && sl.lastUsed >= minActive {
+				continue
+			}
+			evictable = append(evictable, candidate{idx: i, lastUsed: sl.lastUsed})
+		}
+		excess := len(byPath) - keep
+		if excess <= 0 || len(evictable) == 0 {
+			return 0
+		}
+		slices.SortFunc(evictable, func(x, y candidate) int {
+			return cmp.Compare(x.lastUsed, y.lastUsed)
+		})
+		if excess > len(evictable) {
+			excess = len(evictable)
+		}
+		for i := range excess {
+			idx := evictable[i].idx
+			p := slots[idx].path
+			if p != "" {
+				delete(byPath, p)
+			}
+			slots[idx] = atlasTierSlot{}
+		}
+		return excess
+	}
+	evictedHi = trimTier(a.hiSlots, a.hiByP, keepHi)
+	evictedLo = trimTier(a.loSlots, a.loByP, keepLo)
+	if evictedHi > 0 || evictedLo > 0 {
+		a.evictCount += uint64(evictedHi + evictedLo)
+		for p := range a.metaByP {
+			_, inHi := a.hiByP[p]
+			_, inLo := a.loByP[p]
+			if !inHi && !inLo {
+				delete(a.metaByP, p)
+			}
+		}
+		if len(a.metaByP) > max(256, (len(a.hiByP)+len(a.loByP))*2) {
+			rebuilt := make(map[string]atlasMeta, len(a.metaByP))
+			for k, v := range a.metaByP {
+				rebuilt[k] = v
+			}
+			a.metaByP = rebuilt
+		}
+	}
+	if len(a.failed) > 256 {
+		a.failed = make(map[string]struct{}, 64)
+	}
+	return evictedHi, evictedLo
 }
 
 func (a *canvasAtlas) Close() {

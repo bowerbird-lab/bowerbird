@@ -3,7 +3,9 @@ package gallery
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"testing"
+	"weak"
 )
 
 func TestSceneEngineMorphAndDatasetSwitch(t *testing.T) {
@@ -617,4 +619,79 @@ func TestSceneEngineHitTestExcludingAndCancelFreeformDrag(t *testing.T) {
 	}
 	_ = bh
 	_ = bw
+}
+
+func TestSceneEngineShrinkReleasesSlabAndFreeformState(t *testing.T) {
+	const bigN = 4096
+	ids := make([]string, bigN)
+	ratios := make([]float32, bigN)
+	saved := make(map[string]CanvasPoint, bigN)
+	for i := range bigN {
+		id := fmt.Sprintf("item-%d", i)
+		ids[i] = id
+		ratios[i] = 1.0
+		saved[id] = CanvasPoint{X: float64(i%64) * 240, Y: float64(i/64) * 240, ZOrder: i}
+	}
+	idAt := func(i int) string { return ids[i] }
+	dimsAt := func(int) (int, int) { return 400, 400 }
+
+	e := newSceneEngine()
+	e.SyncLayout(sceneSyncParams{
+		mode:             ModeFreeform,
+		itemCount:        bigN,
+		idAt:             idAt,
+		dimsAt:           dimsAt,
+		freeformScope:    "all",
+		savedFreeform:    saved,
+		animate:          true,
+		hasVisibleBounds: true,
+		visMinX:          0,
+		visMinY:          0,
+		visMaxX:          1200,
+		visMaxY:          800,
+	})
+	oldNodeWP := weak.Make(e.byID[ids[bigN-1]])
+
+	e.SyncLayout(sceneSyncParams{
+		mode:             ModeJustified,
+		plan:             computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160}, ratios, 840, bigN, ids[0]),
+		itemCount:        bigN,
+		idAt:             idAt,
+		dimsAt:           dimsAt,
+		freeformScope:    "all",
+		animate:          true,
+		hasVisibleBounds: true,
+		visMinX:          0,
+		visMinY:          0,
+		visMaxX:          1200,
+		visMaxY:          800,
+		sameDataset:      true,
+	})
+	if len(e.freeformPos) != 0 || len(e.spatial.cells) != 0 || len(e.rectsScratch) != 0 {
+		t.Fatalf("expected leaving freeform to release freeformPos/spatial/rectsScratch, got pos=%d cells=%d rects=%d",
+			len(e.freeformPos), len(e.spatial.cells), len(e.rectsScratch))
+	}
+
+	e.SyncLayout(sceneSyncParams{
+		mode:             ModeJustified,
+		plan:             computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160}, ratios[:12], 840, 12, ids[0]),
+		itemCount:        12,
+		idAt:             idAt,
+		dimsAt:           dimsAt,
+		freeformScope:    "folder:small",
+		animate:          true,
+		hasVisibleBounds: true,
+		visMinX:          0,
+		visMinY:          0,
+		visMaxX:          1200,
+		visMaxY:          800,
+	})
+	runtime.GC()
+	runtime.GC()
+	if oldNodeWP.Value() != nil {
+		t.Fatalf("expected oversized nodeSlab to be released after shrinking to 12 overlapping items")
+	}
+	if len(e.nodes) != 12 || len(e.byID) != 12 {
+		t.Fatalf("expected 12 nodes/byID after shrink, got nodes=%d byID=%d", len(e.nodes), len(e.byID))
+	}
 }

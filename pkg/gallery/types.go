@@ -127,6 +127,7 @@ type Controller struct {
 	zoomFreeform      func(factor float64) bool
 	resetFreeformView func() bool
 	closePagesOverlay func() bool
+	trimIdleCache     func(keepHi, keepLo int) (int, int)
 }
 
 func NewController() *Controller {
@@ -159,6 +160,13 @@ func (c *Controller) ClosePagesOverlay() bool {
 		return false
 	}
 	return c.closePagesOverlay()
+}
+
+func (c *Controller) TrimIdleCache(keepHi, keepLo int) (int, int) {
+	if c == nil || c.trimIdleCache == nil {
+		return 0, 0
+	}
+	return c.trimIdleCache(keepHi, keepLo)
 }
 
 type Spec struct {

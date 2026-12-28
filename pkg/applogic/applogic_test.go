@@ -161,3 +161,32 @@ func TestLibraryOrderFilterAndReorder(t *testing.T) {
 		t.Fatalf("ReorderLibraryIDs(2 -> 0) = %q, want c,b,lib", got)
 	}
 }
+
+func TestApplyVariantGroupingInPlaceAndExpanded(t *testing.T) {
+	items := []core.Item{
+		{ID: "p1", Size: 100, Variants: []string{"c1"}},
+		{ID: "c1", Size: 50, VariantOf: "p1"},
+		{ID: "u1", Size: 200},
+	}
+	nonMut, nonMutSize := ApplyVariantGrouping(items, nil, "stacked")
+	if len(nonMut) != 2 || nonMutSize != 300 || items[1].ID != "c1" || items[2].ID != "u1" {
+		t.Fatalf("ApplyVariantGrouping mutated input or returned wrong result: %+v / %+v", nonMut, items)
+	}
+	grouped, totalSize := applyVariantGrouping(items, nil, "stacked", true)
+	if len(grouped) != 2 || totalSize != 300 || grouped[0].ID != "p1" || grouped[1].ID != "u1" {
+		t.Fatalf("collapsed grouping = %+v total=%d", grouped, totalSize)
+	}
+	if &grouped[0] != &items[0] {
+		t.Fatalf("expected collapsed grouping to compact in place")
+	}
+
+	items2 := []core.Item{
+		{ID: "p1", Size: 100, Variants: []string{"c1"}},
+		{ID: "c1", Size: 50, VariantOf: "p1"},
+		{ID: "u1", Size: 200},
+	}
+	expanded, expSize := ApplyVariantGrouping(items2, map[string]bool{"p1": true}, "stacked")
+	if len(expanded) != 3 || expSize != 350 || expanded[0].ID != "p1" || expanded[1].ID != "c1" || expanded[2].ID != "u1" {
+		t.Fatalf("expanded grouping = %+v total=%d", expanded, expSize)
+	}
+}

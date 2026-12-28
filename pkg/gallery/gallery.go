@@ -182,7 +182,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	})
 
 	gpuState := newGPUCanvasState(cx)
-	var justifiedPlanRing [3]uikit.GalleryPlan
+	var justifiedPlanRing [2]uikit.GalleryPlan
 	justifiedRingIdx := 0
 	var prevGPUPlan planState
 	var hasPrevGPUPlan bool
@@ -684,6 +684,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			prevGPUPlan = ps
 			hasPrevGPUPlan = true
 			prevGPULayoutRev = curLayoutRev
+			if mode != ModeJustified {
+				clear(justifiedPlanRing[:])
+			}
 			if switched {
 				gpuState.lastPrefetchPage = -1
 				gpuState.lastPrefetchCount = -1
@@ -1639,11 +1642,18 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			closePagesOverlay()
 			return true
 		}
+		ctrl.trimIdleCache = func(keepHi, keepLo int) (int, int) {
+			if gpuState == nil || gpuState.atlas == nil {
+				return 0, 0
+			}
+			return gpuState.atlas.TrimIdle(keepHi, keepLo)
+		}
 		cx.Cleanup(func() {
 			ctrl.moveSelection = nil
 			ctrl.zoomFreeform = nil
 			ctrl.resetFreeformView = nil
 			ctrl.closePagesOverlay = nil
+			ctrl.trimIdleCache = nil
 		})
 	}
 

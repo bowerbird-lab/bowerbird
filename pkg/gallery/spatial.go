@@ -73,7 +73,7 @@ func (g *spatialGrid) Rebuild(rects []worldRect) {
 		}
 	}
 	if len(rects) == 0 {
-		clear(g.cells)
+		g.cells = nil
 		g.rects = nil
 		g.queryMarks = nil
 		g.queryGen = 0
@@ -81,7 +81,7 @@ func (g *spatialGrid) Rebuild(rects []worldRect) {
 		return
 	}
 	if len(g.cells) > max(256, len(rects)*2) {
-		clear(g.cells)
+		g.cells = make(map[uint64][]int, max(64, len(rects)/4))
 	}
 	if cap(g.rects) < len(rects) || cap(g.rects) > max(4096, len(rects)*4) {
 		g.rects = make([]worldRect, len(rects))

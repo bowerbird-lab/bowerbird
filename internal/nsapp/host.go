@@ -24,6 +24,7 @@ import (
 	"bowerbird/internal/i18n"
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/connect"
+	"bowerbird/pkg/gallery"
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/mcpserver"
 	"bowerbird/pkg/mobile"
@@ -94,9 +95,13 @@ type Host struct {
 
 	reclaimMu         sync.Mutex
 	reclaimTimer      *time.Timer
+	reclaimDueAt      time.Time
 	reclaimTrimImages bool
 	reclaimInFlight   bool
 	reclaimPending    bool
+	lastActivityUnix  atomic.Int64
+	lastReclaimHeap   atomic.Uint64
+	idleReclaimed     atomic.Bool
 
 	systemAccentReader func() nsgocore.Color
 	lastSystemAccent   atomic.Uint32
@@ -675,6 +680,15 @@ func (h *Host) UpdatePrefs(fn func(*Prefs)) {
 		}
 		if prev.PerfMemoryReclaim != cur.PerfMemoryReclaim || prev.PerfMemoryLimitMB != cur.PerfMemoryLimitMB {
 			h.syncMemoryLimit(cur)
+		}
+		if prev.LayoutMode != cur.LayoutMode {
+			h.MarkActivity()
+			if prev.LayoutMode == gallery.ModeFreeform && cur.LayoutMode != gallery.ModeFreeform {
+				h.releaseWorkspaceCanvasPositions()
+			} else if prev.LayoutMode != gallery.ModeFreeform && cur.LayoutMode == gallery.ModeFreeform {
+				h.ensureWorkspaceCanvasPositions()
+			}
+			h.ScheduleMemoryReclaimAfter(idleSwitchReclaimDelay, cur.PerfIdleCacheTrim)
 		}
 	}
 	if h.app != nil && !h.onEngineGoroutine() {
@@ -1629,7 +1643,13 @@ func (h *Host) EnterLightweightMode() {
 	})
 }
 
-const windowCloseReclaimDelay = 200 * time.Millisecond
+const (
+	windowCloseReclaimDelay = 200 * time.Millisecond
+	idleSwitchReclaimDelay  = 1500 * time.Millisecond
+	idlePreviewReclaimDelay = 3000 * time.Millisecond
+	idleQuietThreshold      = 15 * time.Second
+	idleReclaimAllocGrowth  = 64 << 20
+)
 
 func effectiveMemoryLimitBytes(requestedMB int, liveHeap, nonHeap uint64) int64 {
 	if requestedMB <= 0 {
@@ -1716,6 +1736,7 @@ func (h *Host) cancelPendingMemoryReclaim() {
 		h.reclaimTimer.Stop()
 		h.reclaimTimer = nil
 	}
+	h.reclaimDueAt = time.Time{}
 	h.reclaimPending = false
 	h.reclaimTrimImages = false
 	h.reclaimMu.Unlock()
@@ -1736,9 +1757,17 @@ func (h *Host) shrinkAllDBMemory() {
 	}
 }
 
-func (h *Host) clearWorkspaceEphemeralCaches() {
+func (h *Host) MarkActivity() {
 	if h == nil {
 		return
+	}
+	h.lastActivityUnix.Store(time.Now().UnixNano())
+	h.idleReclaimed.Store(false)
+}
+
+func (h *Host) snapshotWorkspaces() []*Workspace {
+	if h == nil {
+		return nil
 	}
 	h.mu.RLock()
 	wss := make([]*Workspace, 0, len(h.workspaces))
@@ -1748,8 +1777,33 @@ func (h *Host) clearWorkspaceEphemeralCaches() {
 		}
 	}
 	h.mu.RUnlock()
-	for _, ws := range wss {
+	return wss
+}
+
+func (h *Host) clearWorkspaceEphemeralCaches() {
+	for _, ws := range h.snapshotWorkspaces() {
 		ws.ClearEphemeralCaches()
+	}
+}
+
+func (h *Host) releaseWorkspaceCanvasPositions() {
+	for _, ws := range h.snapshotWorkspaces() {
+		ws.ReleaseCanvasPositions()
+	}
+}
+
+func (h *Host) ensureWorkspaceCanvasPositions() {
+	for _, ws := range h.snapshotWorkspaces() {
+		ws.EnsureCanvasPositionsLoaded()
+	}
+}
+
+func (h *Host) trimWorkspaceIdleCaches(keep int) {
+	if keep < 0 {
+		keep = 0
+	}
+	for _, ws := range h.snapshotWorkspaces() {
+		ws.TrimIdleCaches(keep)
 	}
 }
 
@@ -1775,11 +1829,19 @@ func (h *Host) trimImageCaches() {
 }
 
 func (h *Host) ScheduleMemoryReclaim(trimImageCache bool) {
+	h.ScheduleMemoryReclaimAfter(windowCloseReclaimDelay, trimImageCache)
+}
+
+func (h *Host) ScheduleMemoryReclaimAfter(delay time.Duration, trimImageCache bool) {
 	if h == nil || h.quitting.Load() {
 		return
 	}
+	if delay < 0 {
+		delay = 0
+	}
 	if h.syncLoad {
 		if trimImageCache {
+			h.trimWorkspaceIdleCaches(h.PrefsSnapshot().PerfIdleThumbKeep)
 			h.trimImageCaches()
 		}
 		h.shrinkAllDBMemory()
@@ -1787,15 +1849,50 @@ func (h *Host) ScheduleMemoryReclaim(trimImageCache bool) {
 		debug.FreeOSMemory()
 		return
 	}
+	due := time.Now().Add(delay)
 	h.reclaimMu.Lock()
 	if trimImageCache {
 		h.reclaimTrimImages = true
 	}
+	if h.reclaimTimer != nil && !h.reclaimDueAt.IsZero() && h.reclaimDueAt.Before(due) {
+		h.reclaimMu.Unlock()
+		return
+	}
 	if h.reclaimTimer != nil {
 		h.reclaimTimer.Stop()
 	}
-	h.reclaimTimer = time.AfterFunc(windowCloseReclaimDelay, h.runScheduledMemoryReclaim)
+	h.reclaimDueAt = due
+	h.reclaimTimer = time.AfterFunc(delay, h.runScheduledMemoryReclaim)
 	h.reclaimMu.Unlock()
+}
+
+func (h *Host) MaybeRunIdleMemoryReclaim() {
+	if h == nil || h.quitting.Load() || h.syncLoad {
+		return
+	}
+	last := h.lastActivityUnix.Load()
+	if last == 0 {
+		h.lastActivityUnix.Store(time.Now().UnixNano())
+		return
+	}
+	if time.Since(time.Unix(0, last)) < idleQuietThreshold {
+		return
+	}
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	if h.idleReclaimed.Load() {
+		prev := h.lastReclaimHeap.Load()
+		if ms.HeapAlloc < prev+idleReclaimAllocGrowth {
+			return
+		}
+	}
+	p := h.PrefsSnapshot()
+	needGC := p.PerfMemoryReclaim || ms.HeapAlloc >= 128<<20 || (ms.HeapIdle > ms.HeapReleased && ms.HeapIdle-ms.HeapReleased >= 32<<20)
+	if !needGC && !p.PerfIdleCacheTrim {
+		return
+	}
+	h.idleReclaimed.Store(true)
+	h.ScheduleMemoryReclaimAfter(0, p.PerfIdleCacheTrim)
 }
 
 func (h *Host) runScheduledMemoryReclaim() {
@@ -1804,6 +1901,7 @@ func (h *Host) runScheduledMemoryReclaim() {
 	}
 	h.reclaimMu.Lock()
 	h.reclaimTimer = nil
+	h.reclaimDueAt = time.Time{}
 	if h.reclaimInFlight {
 		h.reclaimPending = true
 		h.reclaimMu.Unlock()
@@ -1819,9 +1917,16 @@ func (h *Host) runScheduledMemoryReclaim() {
 		if h.quitting.Load() {
 			break
 		}
-		if trimImages && h.app != nil {
-			h.Post(h.trimImageCaches)
-			time.Sleep(50 * time.Millisecond)
+		if trimImages {
+			keep := h.PrefsSnapshot().PerfIdleThumbKeep
+			if keep <= 0 {
+				keep = 64
+			}
+			h.trimWorkspaceIdleCaches(keep)
+			if h.app != nil {
+				h.Post(h.trimImageCaches)
+				time.Sleep(50 * time.Millisecond)
+			}
 		}
 		if h.quitting.Load() {
 			break
@@ -1829,6 +1934,9 @@ func (h *Host) runScheduledMemoryReclaim() {
 		h.shrinkAllDBMemory()
 		runtime.GC()
 		debug.FreeOSMemory()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		h.lastReclaimHeap.Store(ms.HeapAlloc)
 
 		h.reclaimMu.Lock()
 		if !h.reclaimPending || h.quitting.Load() {

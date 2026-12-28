@@ -441,6 +441,7 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 		e.verticalHeaderH = p.canvasHeaderH
 		e.layoutEpoch++
 		epoch := e.layoutEpoch
+		clear(e.animating)
 		e.animating = e.animating[:0]
 		e.exiting = nil
 
@@ -536,18 +537,35 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 		e.verticalHeaderH = 0
 	}
 	scopeChanged := p.freeformScope != e.freeformScope
-	if scopeChanged {
-		clear(e.freeformPos)
+	if p.mode != ModeFreeform {
+		e.freeformPos = nil
 		e.freeformNextZ = 0
 		e.freeformScope = p.freeformScope
+		e.rectsScratch = nil
+		e.spatial.Rebuild(nil)
+	} else if scopeChanged {
+		if len(e.freeformPos) > 1024 || p.itemCount*4 < len(e.freeformPos) {
+			e.freeformPos = make(map[string]CanvasPoint, max(p.itemCount, len(p.savedFreeform)))
+		} else {
+			clear(e.freeformPos)
+		}
+		e.freeformNextZ = 0
+		e.freeformScope = p.freeformScope
+	} else if e.freeformPos == nil {
+		e.freeformPos = make(map[string]CanvasPoint, max(p.itemCount, len(p.savedFreeform)))
 	}
 	prevByID := e.byID
 	prevCount := len(prevByID)
 
-	nextNodes := make([]*cardSceneNode, 0, p.itemCount)
-	nextByID := make(map[string]*cardSceneNode, p.itemCount)
+	var nextNodes []*cardSceneNode
+	var nextByID map[string]*cardSceneNode
+	if p.itemCount > 0 {
+		nextNodes = make([]*cardSceneNode, 0, p.itemCount)
+		nextByID = make(map[string]*cardSceneNode, p.itemCount)
+	}
+	clear(e.animating)
 	e.animating = e.animating[:0]
-	if p.itemCount == 0 {
+	if p.itemCount == 0 || p.mode != ModeFreeform {
 		e.rectsScratch = nil
 	} else if cap(e.rectsScratch) < p.itemCount || cap(e.rectsScratch) > max(4096, p.itemCount*4) {
 		e.rectsScratch = make([]worldRect, p.itemCount)
@@ -576,7 +594,11 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 
 	if p.mode == ModeFreeform {
 		if datasetSwitched && !scopeChanged {
-			clear(e.freeformPos)
+			if len(e.freeformPos) > 1024 || p.itemCount*4 < len(e.freeformPos) {
+				e.freeformPos = make(map[string]CanvasPoint, max(p.itemCount, len(p.savedFreeform)))
+			} else {
+				clear(e.freeformPos)
+			}
 			e.freeformNextZ = 0
 		}
 		e.ensureFreeformLayout(p.itemCount, p.idAt, p.dimsAt, p.savedFreeform)
@@ -597,10 +619,11 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 			visFirst, visLast = 0, 0
 		}
 	}
+	shrinkSlab := prevCount > 1024 && p.itemCount*4 < prevCount
 	var nodeSlab []cardSceneNode
 	slabIdx := 0
 	if p.itemCount > 0 {
-		if prevCount == 0 || datasetSwitched {
+		if prevCount == 0 || datasetSwitched || shrinkSlab {
 			nodeSlab = make([]cardSceneNode, p.itemCount)
 		}
 	}
@@ -625,6 +648,11 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 		}
 
 		n, exists := prevByID[id]
+		if exists && shrinkSlab && n != nil {
+			cp := *n
+			n = allocNode()
+			*n = cp
+		}
 		if lazyVertical && (!exists || datasetSwitched) && (i < visFirst || i >= visLast) {
 			if !exists {
 				n = allocNode()
@@ -783,13 +811,21 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 	}
 
 	if !datasetSwitched && p.animate {
+		if shrinkSlab {
+			e.exiting = nil
+		}
 		for id, old := range prevByID {
 			if _, ok := seen[id]; !ok {
 				inVis := !p.hasVisibleBounds || rectsOverlapBounds(old.x.pos, old.y.pos, old.w.pos, max(old.h.pos, old.fullH), p.visMinX, p.visMinY, p.visMaxX, p.visMaxY)
 				if inVis {
-					old.alpha.target = 0
-					old.settled = false
-					e.exiting = append(e.exiting, old)
+					target := old
+					if shrinkSlab && old != nil {
+						cp := *old
+						target = &cp
+					}
+					target.alpha.target = 0
+					target.settled = false
+					e.exiting = append(e.exiting, target)
 				}
 			}
 		}
@@ -799,6 +835,10 @@ func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 
 	e.nodes = nextNodes
 	e.byID = nextByID
+	if p.itemCount == 0 {
+		e.animating = nil
+		e.exiting = nil
+	}
 	if p.mode == ModeFreeform {
 		e.rectsScratch = rects
 		e.spatial.Rebuild(rects)
@@ -832,6 +872,7 @@ func (e *sceneEngine) Step(dt float64) bool {
 			n.inAnim = false
 		}
 	}
+	clear(e.animating[wIdx:])
 	e.animating = e.animating[:wIdx]
 	if len(e.exiting) > 0 {
 		w := 0
@@ -843,6 +884,7 @@ func (e *sceneEngine) Step(dt float64) bool {
 				moving = true
 			}
 		}
+		clear(e.exiting[w:])
 		e.exiting = e.exiting[:w]
 	}
 	return moving
@@ -860,6 +902,7 @@ func (e *sceneEngine) SnapAnimations() {
 		n.settled = true
 		n.inAnim = false
 	}
+	clear(e.animating)
 	e.animating = e.animating[:0]
 	e.exiting = nil
 }
@@ -1040,6 +1083,7 @@ func (e *sceneEngine) SyncVisibleMetadata(indices []int, dataRev int, maxHydrate
 }
 
 func (e *sceneEngine) BeginFreeformDrag(ids []string) {
+	clear(e.dragStarts)
 	e.dragStarts = e.dragStarts[:0]
 	for _, id := range ids {
 		n, ok := e.byID[id]
@@ -1176,7 +1220,11 @@ func (e *sceneEngine) ArrangeFreeform(mode string, onlySelected bool, animate bo
 }
 
 func (e *sceneEngine) ResetFreeformLayout(animate bool, hasVisibleBounds bool, visMinX, visMinY, visMaxX, visMaxY float64) {
-	clear(e.freeformPos)
+	if len(e.freeformPos) > 1024 {
+		e.freeformPos = make(map[string]CanvasPoint, len(e.nodes))
+	} else {
+		clear(e.freeformPos)
+	}
 	e.ArrangeFreeform(FreeformArrangeRows, false, animate, hasVisibleBounds, visMinX, visMinY, visMaxX, visMaxY)
 }
 
@@ -1189,6 +1237,7 @@ func (e *sceneEngine) EndFreeformDrag() map[string]CanvasPoint {
 		ds.node.dragging = false
 		moves[ds.node.id] = CanvasPoint{X: ds.node.x.pos, Y: ds.node.y.pos, ZOrder: ds.node.zOrder}
 	}
+	clear(e.dragStarts)
 	e.dragStarts = e.dragStarts[:0]
 	e.dragging = false
 	return moves
@@ -1213,6 +1262,7 @@ func (e *sceneEngine) CancelFreeformDrag(animate bool) {
 		}
 		e.spatial.Update(n.index, n.hitRect())
 	}
+	clear(e.dragStarts)
 	e.dragStarts = e.dragStarts[:0]
 	e.dragging = false
 	e.zOrderRev++

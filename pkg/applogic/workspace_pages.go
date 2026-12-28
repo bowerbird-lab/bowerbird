@@ -125,6 +125,10 @@ func (c *PageCache) touch(page int) {
 }
 
 func ApplyVariantGrouping(items []core.Item, expanded map[string]bool, variantMode string) ([]core.Item, int64) {
+	return applyVariantGrouping(items, expanded, variantMode, false)
+}
+
+func applyVariantGrouping(items []core.Item, expanded map[string]bool, variantMode string, inPlace bool) ([]core.Item, int64) {
 	if len(items) == 0 {
 		return items, 0
 	}
@@ -153,22 +157,36 @@ func ApplyVariantGrouping(items []core.Item, expanded map[string]bool, variantMo
 		return items, totalSize
 	}
 
-	present := make(map[string]int, len(items))
+	needed := make(map[string]int)
 	for i := range items {
-		present[items[i].ID] = i
+		it := &items[i]
+		if it.VariantOf != "" {
+			needed[it.VariantOf] = -1
+		}
+		if expanded[it.ID] && len(it.Variants) > 0 {
+			for _, vid := range it.Variants {
+				needed[vid] = -1
+			}
+		}
+	}
+	for i := range items {
+		id := items[i].ID
+		if _, ok := needed[id]; ok {
+			needed[id] = i
+		}
 	}
 	needsRebuild := false
 	for i := range items {
 		it := &items[i]
 		if it.VariantOf != "" {
-			if _, hasParent := present[it.VariantOf]; hasParent {
+			if idx, ok := needed[it.VariantOf]; ok && idx >= 0 {
 				needsRebuild = true
 				break
 			}
 		}
 		if expanded[it.ID] && len(it.Variants) > 0 {
 			for _, vid := range it.Variants {
-				if _, ok := present[vid]; ok {
+				if idx, ok := needed[vid]; ok && idx >= 0 {
 					needsRebuild = true
 					break
 				}
@@ -181,12 +199,31 @@ func ApplyVariantGrouping(items []core.Item, expanded map[string]bool, variantMo
 	if !needsRebuild {
 		return items, totalSize
 	}
+	if inPlace && !hasExpandedVariant {
+		write := 0
+		totalSize = 0
+		for i := range items {
+			it := &items[i]
+			if it.VariantOf != "" {
+				if idx, ok := needed[it.VariantOf]; ok && idx >= 0 {
+					continue
+				}
+			}
+			if write != i {
+				items[write] = *it
+			}
+			totalSize += it.Size
+			write++
+		}
+		clear(items[write:])
+		return items[:write], totalSize
+	}
 	out := make([]core.Item, 0, len(items))
 	totalSize = 0
 	for i := range items {
 		it := &items[i]
 		if it.VariantOf != "" {
-			if _, hasParent := present[it.VariantOf]; hasParent {
+			if idx, ok := needed[it.VariantOf]; ok && idx >= 0 {
 				continue
 			}
 		}
@@ -194,7 +231,7 @@ func ApplyVariantGrouping(items []core.Item, expanded map[string]bool, variantMo
 		totalSize += it.Size
 		if expanded[it.ID] && len(it.Variants) > 0 {
 			for _, vid := range it.Variants {
-				if vIdx, ok := present[vid]; ok {
+				if vIdx, ok := needed[vid]; ok && vIdx >= 0 {
 					vIt := &items[vIdx]
 					out = append(out, *vIt)
 					totalSize += vIt.Size
@@ -250,7 +287,7 @@ func FetchWorkspace(svc *core.Service, req WorkspaceRequest) ([]core.Item, int, 
 	total := page.Total
 	totalSize := page.TotalSize
 	if !req.Trash {
-		itemsToGroup, totalSize = ApplyVariantGrouping(itemsToGroup, req.Expanded, req.VariantMode)
+		itemsToGroup, totalSize = applyVariantGrouping(itemsToGroup, req.Expanded, req.VariantMode, true)
 		total = len(itemsToGroup)
 	}
 	ids := make([]string, min(WorkspacePageSize, len(itemsToGroup)))

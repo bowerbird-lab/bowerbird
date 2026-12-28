@@ -1,6 +1,7 @@
 package gallery
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -272,5 +273,53 @@ func TestAtlasResolveFrameBatchCacheHitAndPool(t *testing.T) {
 	out = a.ResolveFrame(4, true, nodes, indices, nil, out)
 	if out[0].ready || node.atlasLoSlot != -1 || node.atlasHiSlot != -1 {
 		t.Fatalf("expected ResetGPUState to invalidate slot hints, got ready=%v lo=%d hi=%d", out[0].ready, node.atlasLoSlot, node.atlasHiSlot)
+	}
+}
+
+func TestAtlasTrimIdleKeepsActiveAndEvictsOld(t *testing.T) {
+	a := newCanvasAtlas()
+	defer a.Close()
+
+	src := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for i := range 10 {
+		path := fmt.Sprintf("img-%d", i)
+		a.mu.Lock()
+		a.curFrame = uint64(i + 1)
+		a.mu.Unlock()
+		a.completeDecode(decodeJob{path: path, wantHi: true, hiTile: 128, loTile: 64, gen: a.gen}, src)
+	}
+	a.mu.Lock()
+	for i := range 10 {
+		p := fmt.Sprintf("img-%d", i)
+		if idx, ok := a.hiByP[p]; ok {
+			a.hiSlots[idx].uploading = false
+			a.hiSlots[idx].resident = true
+			a.hiSlots[idx].lastUsed = uint64(i + 1)
+		}
+		if idx, ok := a.loByP[p]; ok {
+			a.loSlots[idx].uploading = false
+			a.loSlots[idx].resident = true
+			a.loSlots[idx].lastUsed = uint64(i + 1)
+		}
+	}
+	a.curFrame = 10
+	a.mu.Unlock()
+
+	evHi, evLo := a.TrimIdle(3, 4)
+	if evHi != 7 || evLo != 6 {
+		t.Fatalf("TrimIdle(3, 4) evicted hi=%d lo=%d, want hi=7 lo=6", evHi, evLo)
+	}
+	st := a.Stats()
+	if st.hiUsed != 3 || st.loUsed != 4 {
+		t.Fatalf("Stats after TrimIdle = hi:%d lo:%d, want hi:3 lo:4", st.hiUsed, st.loUsed)
+	}
+	a.mu.Lock()
+	_, keptActive := a.hiByP["img-9"]
+	_, keptPrev := a.hiByP["img-8"]
+	_, droppedOld := a.hiByP["img-0"]
+	_, metaDropped := a.metaByP["img-0"]
+	a.mu.Unlock()
+	if !keptActive || !keptPrev || droppedOld || metaDropped {
+		t.Fatalf("unexpected retention keptActive=%v keptPrev=%v droppedOld=%v metaDropped=%v", keptActive, keptPrev, droppedOld, metaDropped)
 	}
 }

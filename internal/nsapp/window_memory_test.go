@@ -7,9 +7,11 @@ import (
 	"runtime"
 	"runtime/debug"
 	"testing"
+	"time"
 	"weak"
 
 	"bowerbird/core"
+	"bowerbird/pkg/gallery"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -446,4 +448,87 @@ func TestMainWindowCloseReleasesLibraryAndSecondaryDoesNotHijackMain(t *testing.
 	if reopened == nil || !reopened.bound || reopened.isDisposed() {
 		t.Fatalf("expected reopened mainWS to be bound and live, got %+v", reopened)
 	}
+}
+
+func TestLazyCanvasPositionsAndIdleMemoryReclaim(t *testing.T) {
+	_, svc, host, app, libA, _ := setupMultiWindowTestHost(t)
+	seedTestLibraryItems(t, libA.Path, 20)
+
+	var ws *Workspace
+	app.Post(func() {
+		host.mu.RLock()
+		ws = host.mainWS
+		host.mu.RUnlock()
+		if _, err := svc.OpenLibrary(libA.Path); err != nil {
+			t.Errorf("OpenLibrary libA: %v", err)
+			return
+		}
+		if err := svc.SaveCanvasPositions("all", map[string]core.CanvasItemPosition{
+			"item_0": {X: 120, Y: 240, ZOrder: 3},
+		}); err != nil {
+			t.Errorf("SaveCanvasPositions: %v", err)
+			return
+		}
+		host.UpdatePrefs(func(p *Prefs) {
+			p.LayoutMode = gallery.ModeGrid
+		})
+		ws.RefreshAll()
+	})
+	app.Settle()
+
+	ws.canvasPosMu.RLock()
+	gridPosLen := len(ws.canvasPos)
+	ws.canvasPosMu.RUnlock()
+	if gridPosLen != 0 {
+		t.Fatalf("expected grid mode to skip loading canvasPos, got %d", gridPosLen)
+	}
+
+	app.Post(func() {
+		host.UpdatePrefs(func(p *Prefs) {
+			p.LayoutMode = gallery.ModeFreeform
+		})
+	})
+	app.Settle()
+	ws.canvasPosMu.RLock()
+	freeformPosLen := len(ws.canvasPos)
+	ws.canvasPosMu.RUnlock()
+	if freeformPosLen != 1 {
+		t.Fatalf("expected freeform mode to load canvasPos, got %d", freeformPosLen)
+	}
+
+	app.Post(func() {
+		host.UpdatePrefs(func(p *Prefs) {
+			p.LayoutMode = gallery.ModeJustified
+		})
+	})
+	app.Settle()
+	ws.canvasPosMu.RLock()
+	afterLeaveLen := len(ws.canvasPos)
+	ws.canvasPosMu.RUnlock()
+	if afterLeaveLen != 0 {
+		t.Fatalf("expected leaving freeform to release canvasPos, got %d", afterLeaveLen)
+	}
+
+	ws.thumbPathMu.Lock()
+	ws.thumbPathCache = make(map[string]string, 200)
+	for i := range 200 {
+		ws.thumbPathCache[fmt.Sprintf("k-%d", i)] = fmt.Sprintf("v-%d", i)
+	}
+	ws.thumbPathMu.Unlock()
+	ws.TrimIdleCaches(32)
+	ws.thumbPathMu.RLock()
+	trimmedThumbs := len(ws.thumbPathCache)
+	ws.thumbPathMu.RUnlock()
+	if trimmedThumbs != 0 {
+		t.Fatalf("expected TrimIdleCaches to drop oversized thumbPathCache, got %d", trimmedThumbs)
+	}
+
+	host.syncLoad = false
+	host.lastActivityUnix.Store(time.Now().Add(-idleQuietThreshold - time.Second).UnixNano())
+	host.idleReclaimed.Store(false)
+	host.MaybeRunIdleMemoryReclaim()
+	if !host.idleReclaimed.Load() {
+		t.Fatalf("expected MaybeRunIdleMemoryReclaim to mark idleReclaimed after quiet period")
+	}
+	host.cancelPendingMemoryReclaim()
 }
