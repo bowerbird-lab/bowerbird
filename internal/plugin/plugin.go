@@ -3,6 +3,7 @@ package plugin
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1102,7 +1103,17 @@ func hasHook(m Manifest, hook string) bool {
 }
 
 func (h *Host) Thumbnail(filePath, extension, mimeType string) (map[string]any, error) {
+	return h.ThumbnailContext(context.Background(), filePath, extension, mimeType)
+}
+
+func (h *Host) ThumbnailContext(ctx context.Context, filePath, extension, mimeType string) (map[string]any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	for _, p := range h.Plugins() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !p.Enabled || p.Manifest.Main == "" || !hasHook(p.Manifest, "thumbnail") {
 			continue
 		}
@@ -1111,7 +1122,11 @@ func (h *Host) Thumbnail(filePath, extension, mimeType string) (map[string]any, 
 			continue
 		}
 		var out map[string]any
-		if err := h.call(p, "thumbnail", map[string]any{"filePath": filePath, "mimeType": mimeType}, &out); err == nil && out != nil {
+		err := h.callContext(ctx, p, "thumbnail", map[string]any{"filePath": filePath, "mimeType": mimeType}, &out)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		if err == nil && out != nil {
 			return out, nil
 		}
 	}

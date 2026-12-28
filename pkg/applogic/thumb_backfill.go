@@ -2,6 +2,8 @@ package applogic
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -10,7 +12,9 @@ import (
 	_ "image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"bowerbird/core"
@@ -27,9 +31,12 @@ const (
 )
 
 type thumbTask struct {
-	item  core.Item
-	force bool
-	gen   uint64
+	item    core.Item
+	force   bool
+	gen     uint64
+	viewGen uint64
+	rank    int
+	seq     uint64
 }
 
 type ThumbBackfillConfig struct {
@@ -41,25 +48,35 @@ type ThumbBackfillConfig struct {
 }
 
 type ThumbBackfillQueue struct {
-	cfg      ThumbBackfillConfig
-	gen      uint64
-	queue    []thumbTask
-	queued   map[string]bool
-	inFlight map[string]bool
-	attempts map[string]int
-	failed   map[string]bool
-	force    map[string]bool
-	active   int
+	cfg            ThumbBackfillConfig
+	mu             sync.Mutex
+	gen            uint64
+	paused         bool
+	viewGen        uint64
+	hasViewport    bool
+	visibleRank    map[string]int
+	seq            uint64
+	queue          []thumbTask
+	queued         map[string]bool
+	inFlight       map[string]bool
+	inFlightCancel map[string]context.CancelFunc
+	inFlightForce  map[string]bool
+	attempts       map[string]int
+	failed         map[string]bool
+	force          map[string]bool
+	active         int
 }
 
 func NewThumbBackfillQueue(cfg ThumbBackfillConfig) *ThumbBackfillQueue {
 	return &ThumbBackfillQueue{
-		cfg:      cfg,
-		queued:   make(map[string]bool),
-		inFlight: make(map[string]bool),
-		attempts: make(map[string]int),
-		failed:   make(map[string]bool),
-		force:    make(map[string]bool),
+		cfg:            cfg,
+		queued:         make(map[string]bool),
+		inFlight:       make(map[string]bool),
+		inFlightCancel: make(map[string]context.CancelFunc),
+		inFlightForce:  make(map[string]bool),
+		attempts:       make(map[string]int),
+		failed:         make(map[string]bool),
+		force:          make(map[string]bool),
 	}
 }
 
@@ -67,14 +84,192 @@ func (q *ThumbBackfillQueue) Reset() {
 	if q == nil {
 		return
 	}
+	for id, cancel := range q.inFlightCancel {
+		if cancel != nil {
+			cancel()
+		}
+		delete(q.inFlightCancel, id)
+	}
+	q.mu.Lock()
 	q.gen++
+	q.paused = false
+	q.viewGen++
+	q.hasViewport = false
+	q.visibleRank = nil
+	q.mu.Unlock()
+	q.seq = 0
 	q.queue = nil
 	q.queued = make(map[string]bool)
 	q.inFlight = make(map[string]bool)
+	q.inFlightCancel = make(map[string]context.CancelFunc)
+	q.inFlightForce = make(map[string]bool)
 	q.attempts = make(map[string]int)
 	q.failed = make(map[string]bool)
 	q.force = make(map[string]bool)
 	q.active = 0
+}
+
+func (q *ThumbBackfillQueue) IsPaused() bool {
+	if q == nil {
+		return false
+	}
+	q.mu.Lock()
+	paused := q.paused
+	q.mu.Unlock()
+	return paused
+}
+
+func (q *ThumbBackfillQueue) SetScrollPaused(paused bool) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	q.paused = paused
+	if paused {
+		q.viewGen++
+	}
+	q.mu.Unlock()
+	if !paused {
+		q.drain()
+		return
+	}
+	for id, cancel := range q.inFlightCancel {
+		if q.inFlightForce[id] {
+			continue
+		}
+		if cancel != nil {
+			cancel()
+		}
+	}
+	w := 0
+	for _, task := range q.queue {
+		if task.force {
+			q.queue[w] = task
+			w++
+			continue
+		}
+		delete(q.queued, task.item.ID)
+	}
+	clear(q.queue[w:])
+	q.queue = q.queue[:w]
+}
+
+func (q *ThumbBackfillQueue) SubmitViewport(visibleItems []core.Item) {
+	if q == nil {
+		return
+	}
+	rank := make(map[string]int, len(visibleItems))
+	for i, item := range visibleItems {
+		if item.ID != "" {
+			if _, exists := rank[item.ID]; !exists {
+				rank[item.ID] = i
+			}
+		}
+	}
+	q.mu.Lock()
+	q.paused = false
+	q.hasViewport = true
+	q.visibleRank = rank
+	q.viewGen++
+	curViewGen := q.viewGen
+	q.mu.Unlock()
+
+	for id, cancel := range q.inFlightCancel {
+		if q.inFlightForce[id] {
+			continue
+		}
+		if _, ok := rank[id]; !ok {
+			if cancel != nil {
+				cancel()
+			}
+		}
+	}
+
+	w := 0
+	for _, task := range q.queue {
+		if task.force {
+			q.queue[w] = task
+			w++
+			continue
+		}
+		r, ok := rank[task.item.ID]
+		if !ok {
+			delete(q.queued, task.item.ID)
+			continue
+		}
+		task.rank = r
+		task.viewGen = curViewGen
+		q.queue[w] = task
+		w++
+	}
+	clear(q.queue[w:])
+	q.queue = q.queue[:w]
+
+	const maxViewportQueue = 256
+	for i, item := range visibleItems {
+		if i >= maxViewportQueue {
+			break
+		}
+		if (item.HasThumbnail && item.DominantColor != "") || item.InTrash {
+			continue
+		}
+		q.enqueueWithCap(item, false, i, curViewGen, maxViewportQueue)
+	}
+
+	q.sortQueue()
+	q.drain()
+}
+
+func (q *ThumbBackfillQueue) sortQueue() {
+	if len(q.queue) <= 1 {
+		return
+	}
+	slices.SortFunc(q.queue, func(a, b thumbTask) int {
+		if a.force != b.force {
+			if a.force {
+				return -1
+			}
+			return 1
+		}
+		if a.rank != b.rank {
+			return cmp.Compare(a.rank, b.rank)
+		}
+		return cmp.Compare(a.seq, b.seq)
+	})
+}
+
+func (q *ThumbBackfillQueue) isTaskWanted(gen uint64, id string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if gen != q.gen || q.paused {
+		return false
+	}
+	if q.hasViewport {
+		_, ok := q.visibleRank[id]
+		return ok
+	}
+	return true
+}
+
+func (q *ThumbBackfillQueue) isTaskPaused() bool {
+	q.mu.Lock()
+	p := q.paused
+	q.mu.Unlock()
+	return p
+}
+
+func (q *ThumbBackfillQueue) currentGen() uint64 {
+	q.mu.Lock()
+	g := q.gen
+	q.mu.Unlock()
+	return g
+}
+
+func (q *ThumbBackfillQueue) currentViewGen() uint64 {
+	q.mu.Lock()
+	g := q.viewGen
+	q.mu.Unlock()
+	return g
 }
 
 func MediaCategory(item core.Item) string {
@@ -142,15 +337,23 @@ func (q *ThumbBackfillQueue) CanGenerate(item core.Item) bool {
 }
 
 func (q *ThumbBackfillQueue) Backfill(items []core.Item) {
-	if q == nil {
+	if q == nil || q.isTaskPaused() {
 		return
 	}
+	curViewGen := q.currentViewGen()
 	for _, item := range items {
 		if (item.HasThumbnail && item.DominantColor != "") || item.InTrash {
 			continue
 		}
-		q.enqueue(item, false)
+		rank := 100000
+		q.mu.Lock()
+		if r, ok := q.visibleRank[item.ID]; ok {
+			rank = r
+		}
+		q.mu.Unlock()
+		q.enqueueWithCap(item, false, rank, curViewGen, 64)
 	}
+	q.sortQueue()
 	q.drain()
 }
 
@@ -162,19 +365,21 @@ func (q *ThumbBackfillQueue) Regenerate(items []core.Item, ids []string) int {
 	for _, id := range ids {
 		wanted[id] = true
 	}
+	curViewGen := q.currentViewGen()
 	queued := 0
 	for _, item := range items {
 		if !wanted[item.ID] || item.InTrash || !q.CanGenerate(item) {
 			continue
 		}
-		q.enqueue(item, true)
+		q.enqueueWithCap(item, true, -1, curViewGen, 0)
 		queued++
 	}
+	q.sortQueue()
 	q.drain()
 	return queued
 }
 
-func (q *ThumbBackfillQueue) enqueue(item core.Item, force bool) {
+func (q *ThumbBackfillQueue) enqueueWithCap(item core.Item, force bool, rank int, viewGen uint64, maxQueue int) {
 	if item.ID == "" || !q.CanGenerate(item) {
 		return
 	}
@@ -189,21 +394,33 @@ func (q *ThumbBackfillQueue) enqueue(item core.Item, force bool) {
 		return
 	}
 	if q.queued[item.ID] {
-		if force {
-			for i := range q.queue {
-				if q.queue[i].item.ID == item.ID {
+		for i := range q.queue {
+			if q.queue[i].item.ID == item.ID {
+				if force {
 					q.queue[i].force = true
-					break
 				}
+				if rank < q.queue[i].rank {
+					q.queue[i].rank = rank
+				}
+				q.queue[i].viewGen = viewGen
+				break
 			}
 		}
 		return
 	}
-	if !force && len(q.queue) >= 64 {
+	if !force && maxQueue > 0 && len(q.queue) >= maxQueue {
 		return
 	}
+	q.seq++
 	q.queued[item.ID] = true
-	q.queue = append(q.queue, thumbTask{item: item, force: force || q.force[item.ID], gen: q.gen})
+	q.queue = append(q.queue, thumbTask{
+		item:    item,
+		force:   force || q.force[item.ID],
+		gen:     q.currentGen(),
+		viewGen: viewGen,
+		rank:    rank,
+		seq:     q.seq,
+	})
 	delete(q.force, item.ID)
 }
 
@@ -211,12 +428,16 @@ func (q *ThumbBackfillQueue) drain() {
 	if q.cfg.Service == nil {
 		return
 	}
+	paused := q.isTaskPaused()
 	post := q.cfg.Post
 	if post == nil {
 		post = func(fn func()) { fn() }
 	}
 	for q.active < thumbnailWorkers && len(q.queue) > 0 {
 		task := q.queue[0]
+		if paused && !task.force {
+			break
+		}
 		q.queue[0] = thumbTask{}
 		q.queue = q.queue[1:]
 		id := task.item.ID
@@ -224,20 +445,26 @@ func (q *ThumbBackfillQueue) drain() {
 		if q.inFlight[id] {
 			continue
 		}
-		if !task.force && ((task.item.HasThumbnail && task.item.DominantColor != "") || q.failed[id]) {
+		if !task.force && ((task.item.HasThumbnail && task.item.DominantColor != "") || q.failed[id] || !q.isTaskWanted(task.gen, id)) {
 			continue
 		}
+		ctx, cancel := context.WithCancel(context.Background())
 		q.active++
 		q.inFlight[id] = true
-		go func(t thumbTask) {
-			updated, err := q.generate(t.item, t.force)
-			post(func() { q.finish(t, updated, err) })
-		}(task)
+		q.inFlightCancel[id] = cancel
+		q.inFlightForce[id] = task.force
+		go func(t thumbTask, taskCtx context.Context, taskCancel context.CancelFunc) {
+			updated, err := q.generate(taskCtx, t)
+			post(func() {
+				taskCancel()
+				q.finish(t, updated, err)
+			})
+		}(task, ctx, cancel)
 	}
 }
 
 func (q *ThumbBackfillQueue) finish(task thumbTask, updated *core.Item, err error) {
-	if task.gen != q.gen {
+	if task.gen != q.currentGen() {
 		return
 	}
 	id := task.item.ID
@@ -245,6 +472,24 @@ func (q *ThumbBackfillQueue) finish(task thumbTask, updated *core.Item, err erro
 		q.active--
 	}
 	delete(q.inFlight, id)
+	delete(q.inFlightCancel, id)
+	delete(q.inFlightForce, id)
+	if errors.Is(err, context.Canceled) {
+		if task.force || q.isTaskWanted(task.gen, id) {
+			rank := task.rank
+			if !task.force {
+				q.mu.Lock()
+				if r, ok := q.visibleRank[id]; ok {
+					rank = r
+				}
+				q.mu.Unlock()
+			}
+			q.enqueueWithCap(task.item, task.force, rank, q.currentViewGen(), 256)
+			q.sortQueue()
+		}
+		q.drain()
+		return
+	}
 	if err == nil && updated != nil {
 		delete(q.attempts, id)
 		delete(q.failed, id)
@@ -255,8 +500,11 @@ func (q *ThumbBackfillQueue) finish(task thumbTask, updated *core.Item, err erro
 		tries := q.attempts[id] + 1
 		q.attempts[id] = tries
 		if tries < thumbnailMaxAttempts {
-			q.queued[id] = true
-			q.queue = append(q.queue, task)
+			if task.force || q.isTaskWanted(task.gen, id) {
+				q.queued[id] = true
+				q.queue = append(q.queue, task)
+				q.sortQueue()
+			}
 		} else {
 			q.failed[id] = true
 			delete(q.attempts, id)
@@ -272,7 +520,21 @@ func (q *ThumbBackfillQueue) finish(task thumbTask, updated *core.Item, err erro
 	q.drain()
 }
 
-func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, error) {
+func (q *ThumbBackfillQueue) generate(ctx context.Context, task thumbTask) (*core.Item, error) {
+	item := task.item
+	force := task.force
+	checkAlive := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !force && !q.isTaskWanted(task.gen, item.ID) {
+			return context.Canceled
+		}
+		return nil
+	}
+	if err := checkAlive(); err != nil {
+		return nil, err
+	}
 	start := time.Now()
 	ext := strings.ToLower(item.Extension)
 	featureOn := func(id string) bool {
@@ -289,9 +551,16 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 		if err != nil {
 			return nil, err
 		}
+		if err := checkAlive(); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
 		img, _, err := image.Decode(f)
 		_ = f.Close()
 		if err != nil {
+			return nil, err
+		}
+		if err := checkAlive(); err != nil {
 			return nil, err
 		}
 		w, h := item.Width, item.Height
@@ -310,7 +579,13 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 	}
 
 	if (ext == "psd" || ext == "psb") && nativePreviewOn("psd") {
+		if err := checkAlive(); err != nil {
+			return nil, err
+		}
 		if info, img, err := core.ReadPSD(item.FilePath); err == nil && img != nil {
+			if err := checkAlive(); err != nil {
+				return nil, err
+			}
 			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, info.Width, info.Height); err == nil {
 				logThumbSuccess(item, "psd", start)
 				return updated, nil
@@ -320,7 +595,13 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 		}
 	}
 	if ext == "hsj" && nativePreviewOn("hsj") {
+		if err := checkAlive(); err != nil {
+			return nil, err
+		}
 		if img, w, h, err := core.ReadHSJ(item.FilePath); err == nil && img != nil {
+			if err := checkAlive(); err != nil {
+				return nil, err
+			}
 			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h); err == nil {
 				logThumbSuccess(item, "hsj", start)
 				return updated, nil
@@ -330,7 +611,13 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 		}
 	}
 	if ext == "ipv" && nativePreviewOn("ipv") {
+		if err := checkAlive(); err != nil {
+			return nil, err
+		}
 		if img, w, h, err := core.ReadIPV(item.FilePath); err == nil && img != nil {
+			if err := checkAlive(); err != nil {
+				return nil, err
+			}
 			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h); err == nil {
 				logThumbSuccess(item, "ipv", start)
 				return updated, nil
@@ -340,7 +627,13 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 		}
 	}
 	if ext == "pntr" && nativePreviewOn("pntr") {
+		if err := checkAlive(); err != nil {
+			return nil, err
+		}
 		if img, w, h, err := core.ReadPNTR(item.FilePath); err == nil && img != nil {
+			if err := checkAlive(); err != nil {
+				return nil, err
+			}
 			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h); err == nil {
 				logThumbSuccess(item, "pntr", start)
 				return updated, nil
@@ -350,12 +643,21 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 		}
 	}
 	if MediaCategory(item) == "video" && featureOn("builtin.video") {
+		if err := checkAlive(); err != nil {
+			return nil, err
+		}
 		img, w, h := core.ExtractNativeVideoFrame(item.FilePath)
 		var err error
 		if img == nil && q.cfg.ExtractVideo != nil {
+			if err := checkAlive(); err != nil {
+				return nil, err
+			}
 			img, w, h, err = q.cfg.ExtractVideo(item.FilePath, item.Width, item.Height)
 		}
 		if err == nil && img != nil {
+			if err := checkAlive(); err != nil {
+				return nil, err
+			}
 			if updated, saveErr := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h); saveErr == nil {
 				logThumbSuccess(item, "video", start)
 				return updated, nil
@@ -365,7 +667,10 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 		}
 	}
 	if pluginFallback {
-		out, err := q.cfg.PluginHost.Thumbnail(item.FilePath, item.Extension, item.MimeType)
+		if err := checkAlive(); err != nil {
+			return nil, err
+		}
+		out, err := q.cfg.PluginHost.ThumbnailContext(ctx, item.FilePath, item.Extension, item.MimeType)
 		if err != nil {
 			return nil, err
 		}
@@ -376,12 +681,21 @@ func (q *ThumbBackfillQueue) generate(item core.Item, force bool) (*core.Item, e
 		if cleanup, _ := out["cleanup"].(bool); cleanup {
 			defer os.Remove(imagePath)
 		}
+		if err := checkAlive(); err != nil {
+			return nil, err
+		}
 		data, err := os.ReadFile(imagePath)
 		if err != nil {
 			return nil, err
 		}
+		if err := checkAlive(); err != nil {
+			return nil, err
+		}
 		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
+			return nil, err
+		}
+		if err := checkAlive(); err != nil {
 			return nil, err
 		}
 		w, h := anyInt(out["width"]), anyInt(out["height"])

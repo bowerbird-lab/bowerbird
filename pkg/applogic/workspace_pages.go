@@ -28,7 +28,7 @@ func WorkspaceSummary(item core.Item) core.Item {
 	return core.Item{
 		ID: item.ID, Name: item.Name, Extension: item.Extension, MimeType: item.MimeType,
 		Width: item.Width, Height: item.Height, Size: item.Size, Rating: item.Rating,
-		HasThumbnail: item.HasThumbnail, InTrash: item.InTrash,
+		HasThumbnail: item.HasThumbnail, DominantColor: item.DominantColor, InTrash: item.InTrash,
 		Variants: item.Variants, VariantOf: item.VariantOf,
 	}
 }

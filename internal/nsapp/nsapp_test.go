@@ -1114,6 +1114,18 @@ func TestPerfPresetsAndTransitions(t *testing.T) {
 	if !p.EnableTransitions {
 		t.Fatalf("DefaultPrefs EnableTransitions = false, want true")
 	}
+	if !p.PerfScrollPlaceholder {
+		t.Fatalf("DefaultPrefs PerfScrollPlaceholder = false, want true")
+	}
+	if p.PerfScrollPlaceholderStyle != ScrollPlaceholderDominant {
+		t.Fatalf("DefaultPrefs PerfScrollPlaceholderStyle = %q, want %q", p.PerfScrollPlaceholderStyle, ScrollPlaceholderDominant)
+	}
+	if got := NormalizePrefs(Prefs{PerfScrollPlaceholderStyle: "bad"}).PerfScrollPlaceholderStyle; got != ScrollPlaceholderDominant {
+		t.Fatalf("NormalizePrefs invalid style = %q, want %q", got, ScrollPlaceholderDominant)
+	}
+	if got := NormalizePrefs(Prefs{PerfScrollPlaceholderStyle: ScrollPlaceholderSkeleton}).PerfScrollPlaceholderStyle; got != ScrollPlaceholderSkeleton {
+		t.Fatalf("NormalizePrefs skeleton style = %q, want %q", got, ScrollPlaceholderSkeleton)
+	}
 	if got := detectPerfProfile(p); got != "balanced" {
 		t.Fatalf("detectPerfProfile(DefaultPrefs) = %q, want balanced", got)
 	}
@@ -1125,6 +1137,9 @@ func TestPerfPresetsAndTransitions(t *testing.T) {
 	if p.EnableTransitions {
 		t.Fatalf("low-memory preset should disable EnableTransitions")
 	}
+	if !p.PerfScrollPlaceholder {
+		t.Fatalf("low-memory preset should enable PerfScrollPlaceholder")
+	}
 
 	applyPerfPreset(&p, "high-performance")
 	if got := detectPerfProfile(p); got != "high-performance" {
@@ -1133,7 +1148,15 @@ func TestPerfPresetsAndTransitions(t *testing.T) {
 	if !p.EnableTransitions {
 		t.Fatalf("high-performance preset should enable EnableTransitions")
 	}
+	if p.PerfScrollPlaceholder {
+		t.Fatalf("high-performance preset should disable PerfScrollPlaceholder")
+	}
 
+	p.PerfScrollPlaceholder = true
+	if got := detectPerfProfile(p); got != "custom" {
+		t.Fatalf("detectPerfProfile after toggling PerfScrollPlaceholder = %q, want custom", got)
+	}
+	p.PerfScrollPlaceholder = false
 	p.EnableTransitions = false
 	if got := detectPerfProfile(p); got != "custom" {
 		t.Fatalf("detectPerfProfile after toggling EnableTransitions = %q, want custom", got)

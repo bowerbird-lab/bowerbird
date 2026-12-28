@@ -1,11 +1,13 @@
 package plugin
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bowerbird/core"
 )
@@ -511,5 +513,42 @@ func TestInstalledJSONIsAuthoritativeForEnabledState(t *testing.T) {
 	}
 	if h.IsEnabled("test.unregistered") {
 		t.Fatalf("expected unregistered external plugin to remain disabled after SyncEnabledStates")
+	}
+}
+
+func TestThumbnailContextCancellation(t *testing.T) {
+	dir := t.TempDir()
+	pluginDir := filepath.Join(dir, "slow-thumb")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"id":"test.slow-thumb","name":"SlowThumb","version":"1.0.0","main":"index.js","hooks":["thumbnail"],"extensions":["xyz"]}`
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code := `export function thumbnail() { let i = 0; while (true) { i++; } }`
+	if err := os.WriteFile(filepath.Join(pluginDir, "index.js"), []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := NewHost(dir)
+	h.timeout = 5 * time.Second
+	h.SetEnabled("test.slow-thumb", true)
+
+	preCanceled, preCancel := context.WithCancel(context.Background())
+	preCancel()
+	if _, err := h.ThumbnailContext(preCanceled, "/tmp/a.xyz", "xyz", ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled for pre-cancelled context, got %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := h.ThumbnailContext(ctx, "/tmp/a.xyz", "xyz", "")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("expected quick cancellation, took %v", elapsed)
 	}
 }

@@ -2,6 +2,7 @@ package gallery
 
 import (
 	"cmp"
+	"context"
 	"image"
 	"image/color"
 	_ "image/gif"
@@ -115,6 +116,9 @@ type decodeJob struct {
 	loTile    int
 	lastFrame uint64
 	gen       uint64
+	viewGen   uint64
+	priority  int
+	ctx       context.Context
 }
 
 type atlasStats struct {
@@ -166,6 +170,13 @@ type canvasAtlas struct {
 	pending      []decodeJob
 	pendingIdx   map[string]int
 
+	paused              bool
+	viewGen             uint64
+	viewCtx             context.Context
+	viewCancel          context.CancelFunc
+	activePaths         map[string]struct{}
+	activeFilterEnabled bool
+
 	wakeCh  chan struct{}
 	stopCh  chan struct{}
 	stopped bool
@@ -181,6 +192,7 @@ func (a *canvasAtlas) startWorkersLocked() {
 }
 
 func newCanvasAtlas() *canvasAtlas {
+	viewCtx, viewCancel := context.WithCancel(context.Background())
 	a := &canvasAtlas{
 		hiGrid:     atlasHiGrid,
 		hiTile:     atlasHiTileBig,
@@ -194,6 +206,8 @@ func newCanvasAtlas() *canvasAtlas {
 		inFlight:   make(map[string]bool, 64),
 		failed:     make(map[string]struct{}, 64),
 		pendingIdx: make(map[string]int, 128),
+		viewCtx:    viewCtx,
+		viewCancel: viewCancel,
 		wakeCh:     make(chan struct{}, 1),
 		stopCh:     make(chan struct{}),
 	}
@@ -211,6 +225,7 @@ func (a *canvasAtlas) EnsureRunning() {
 	}
 	a.stopped = false
 	a.stopCh = make(chan struct{})
+	a.viewCtx, a.viewCancel = context.WithCancel(context.Background())
 	a.gen++
 	a.startWorkersLocked()
 }
@@ -276,6 +291,13 @@ func (a *canvasAtlas) ResetGPUState() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.gen++
+	a.paused = false
+	a.activeFilterEnabled = false
+	if a.viewCancel != nil {
+		a.viewCancel()
+	}
+	a.viewCtx, a.viewCancel = context.WithCancel(context.Background())
+	clear(a.activePaths)
 	for i := range a.hiSlots {
 		a.hiSlots[i] = atlasTierSlot{}
 	}
@@ -414,9 +436,159 @@ func (a *canvasAtlas) Close() {
 		return
 	}
 	a.stopped = true
+	if a.viewCancel != nil {
+		a.viewCancel()
+		a.viewCancel = nil
+	}
 	close(a.stopCh)
 	a.mu.Unlock()
 	a.wg.Wait()
+}
+
+func (a *canvasAtlas) rotateViewCtxLocked() {
+	if a.viewCancel != nil {
+		a.viewCancel()
+	}
+	a.viewCtx, a.viewCancel = context.WithCancel(context.Background())
+}
+
+func (a *canvasAtlas) dropUploadLocked(u dirtyTileUpload) {
+	if u.isLo {
+		if u.slot >= 0 && u.slot < len(a.loSlots) && a.loSlots[u.slot].path == u.path && a.loSlots[u.slot].uploading {
+			delete(a.loByP, u.path)
+			a.loSlots[u.slot] = atlasTierSlot{}
+		}
+	} else {
+		if u.slot >= 0 && u.slot < len(a.hiSlots) && a.hiSlots[u.slot].path == u.path && a.hiSlots[u.slot].uploading {
+			delete(a.hiByP, u.path)
+			a.hiSlots[u.slot] = atlasTierSlot{}
+		}
+	}
+	putTileRGBA(u.rgba)
+}
+
+func (a *canvasAtlas) clearPendingAndUploadsLocked(keepActive bool) {
+	for _, j := range a.pending {
+		delete(a.pendingIdx, j.path)
+	}
+	a.pending = a.pending[:0]
+	if a.uploadHead >= len(a.uploads) {
+		return
+	}
+	if !keepActive {
+		for i := a.uploadHead; i < len(a.uploads); i++ {
+			a.dropUploadLocked(a.uploads[i])
+			a.uploads[i] = dirtyTileUpload{}
+		}
+		a.uploads = a.uploads[:0]
+		a.uploadHead = 0
+		return
+	}
+	w := 0
+	for i := a.uploadHead; i < len(a.uploads); i++ {
+		u := a.uploads[i]
+		if _, ok := a.activePaths[u.path]; !ok {
+			a.dropUploadLocked(u)
+			continue
+		}
+		a.uploads[w] = u
+		w++
+	}
+	clear(a.uploads[w:])
+	a.uploads = a.uploads[:w]
+	a.uploadHead = 0
+}
+
+func (a *canvasAtlas) PauseAndClearPending(viewGen uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.paused = true
+	a.activeFilterEnabled = true
+	if viewGen > a.viewGen {
+		a.viewGen = viewGen
+	} else {
+		a.viewGen++
+	}
+	clear(a.activePaths)
+	a.rotateViewCtxLocked()
+	a.clearPendingAndUploadsLocked(false)
+}
+
+func (a *canvasAtlas) SetViewportState(paused bool, viewGen uint64, paths []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	wasPaused := a.paused
+	a.paused = paused
+	a.activeFilterEnabled = true
+	if viewGen > a.viewGen {
+		a.viewGen = viewGen
+	}
+	if paused {
+		clear(a.activePaths)
+		a.rotateViewCtxLocked()
+		a.clearPendingAndUploadsLocked(false)
+		return
+	}
+	if a.activePaths == nil {
+		a.activePaths = make(map[string]struct{}, max(len(paths), 64))
+	} else {
+		clear(a.activePaths)
+	}
+	for _, p := range paths {
+		if p != "" {
+			a.activePaths[p] = struct{}{}
+		}
+	}
+	if wasPaused {
+		a.rotateViewCtxLocked()
+	}
+	w := 0
+	for _, j := range a.pending {
+		if _, ok := a.activePaths[j.path]; !ok {
+			delete(a.pendingIdx, j.path)
+			continue
+		}
+		a.pending[w] = j
+		a.pendingIdx[j.path] = w
+		w++
+	}
+	a.pending = a.pending[:w]
+	if len(a.pending) > 0 {
+		select {
+		case a.wakeCh <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (a *canvasAtlas) isJobStillWantedLocked(job decodeJob) bool {
+	if a.stopped || job.gen != a.gen {
+		return false
+	}
+	if job.ctx != nil && job.ctx.Err() != nil {
+		return false
+	}
+	if a.paused {
+		return false
+	}
+	if a.activeFilterEnabled {
+		_, ok := a.activePaths[job.path]
+		return ok
+	}
+	return true
+}
+
+func (a *canvasAtlas) isJobStillWanted(job decodeJob) bool {
+	a.mu.Lock()
+	ok := a.isJobStillWantedLocked(job)
+	a.mu.Unlock()
+	return ok
+}
+
+func (a *canvasAtlas) abandonJob(job decodeJob) {
+	a.mu.Lock()
+	delete(a.inFlight, job.path)
+	a.mu.Unlock()
 }
 
 func (a *canvasAtlas) ReleaseMemory() {
@@ -441,9 +613,11 @@ func (a *canvasAtlas) ReleaseMemory() {
 	a.flushDone = nil
 	a.pending = nil
 	a.pendingIdx = nil
+	a.activePaths = nil
+	a.viewCancel = nil
 }
 
-func (a *canvasAtlas) resolvePathLocked(path string, frameSeq uint64, wantHi, allowDecode bool, hintLo, hintHi *int32, hintGen *uint64) (tileHandle, bool) {
+func (a *canvasAtlas) resolvePathLocked(path string, frameSeq uint64, wantHi, allowDecode bool, priority int, hintLo, hintHi *int32, hintGen *uint64) (tileHandle, bool) {
 	if frameSeq > a.curFrame {
 		a.curFrame = frameSeq
 	}
@@ -518,7 +692,7 @@ func (a *canvasAtlas) resolvePathLocked(path string, frameSeq uint64, wantHi, al
 	}
 	h.ready = h.hasHi || h.hasLo
 
-	if !allowDecode || a.stopped || h.failed {
+	if !allowDecode || a.stopped || a.paused || h.failed {
 		return h, false
 	}
 	needLo := !h.hasLo && !loUploading
@@ -532,6 +706,13 @@ func (a *canvasAtlas) resolvePathLocked(path string, frameSeq uint64, wantHi, al
 	}
 	if idx, ok := a.pendingIdx[path]; ok {
 		a.pending[idx].lastFrame = frameSeq
+		if a.viewGen > a.pending[idx].viewGen {
+			a.pending[idx].viewGen = a.viewGen
+			a.pending[idx].priority = priority
+			a.pending[idx].ctx = a.viewCtx
+		} else if a.viewGen == a.pending[idx].viewGen && priority < a.pending[idx].priority {
+			a.pending[idx].priority = priority
+		}
 		if needHi {
 			a.pending[idx].wantHi = true
 		}
@@ -546,12 +727,19 @@ func (a *canvasAtlas) resolvePathLocked(path string, frameSeq uint64, wantHi, al
 		loTile:    a.loTile,
 		lastFrame: frameSeq,
 		gen:       a.gen,
+		viewGen:   a.viewGen,
+		priority:  priority,
+		ctx:       a.viewCtx,
 	})
 	h.loading = true
 	return h, true
 }
 
 func (a *canvasAtlas) ResolveFrame(frameSeq uint64, wantHi bool, nodes []*cardSceneNode, indices []int, allowDecode func(int) bool, out []tileHandle) []tileHandle {
+	return a.ResolveFramePrioritized(frameSeq, wantHi, nodes, indices, allowDecode, nil, out)
+}
+
+func (a *canvasAtlas) ResolveFramePrioritized(frameSeq uint64, wantHi bool, nodes []*cardSceneNode, indices []int, allowDecode func(int) bool, priorityOf func(int) int, out []tileHandle) []tileHandle {
 	if cap(out) < len(indices) {
 		out = make([]tileHandle, len(indices))
 	} else {
@@ -574,7 +762,11 @@ func (a *canvasAtlas) ResolveFrame(frameSeq uint64, wantHi bool, nodes []*cardSc
 			continue
 		}
 		allow := allowDecode == nil || allowDecode(idx)
-		h, queued := a.resolvePathLocked(n.imgPath, frameSeq, wantHi, allow, &n.atlasLoSlot, &n.atlasHiSlot, &n.atlasGen)
+		prio := i
+		if priorityOf != nil {
+			prio = priorityOf(idx)
+		}
+		h, queued := a.resolvePathLocked(n.imgPath, frameSeq, wantHi, allow, prio, &n.atlasLoSlot, &n.atlasHiSlot, &n.atlasGen)
 		out[i] = h
 		if queued {
 			woke = true
@@ -595,15 +787,15 @@ func (a *canvasAtlas) TouchPreloadBatch(frameSeq uint64, wantHi bool, paths []st
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.stopped {
+	if a.stopped || a.paused {
 		return
 	}
 	woke := false
-	for _, p := range paths {
+	for i, p := range paths {
 		if p == "" {
 			continue
 		}
-		if _, queued := a.resolvePathLocked(p, frameSeq, wantHi, true, nil, nil, nil); queued {
+		if _, queued := a.resolvePathLocked(p, frameSeq, wantHi, true, 100000+i, nil, nil, nil); queued {
 			woke = true
 		}
 	}
@@ -616,7 +808,7 @@ func (a *canvasAtlas) TouchPreloadBatch(frameSeq uint64, wantHi bool, paths []st
 }
 
 func (a *canvasAtlas) lookupLocked(path string, frameSeq uint64) tileHandle {
-	h, _ := a.resolvePathLocked(path, frameSeq, false, false, nil, nil, nil)
+	h, _ := a.resolvePathLocked(path, frameSeq, false, false, 0, nil, nil, nil)
 	return h
 }
 
@@ -630,12 +822,16 @@ func (a *canvasAtlas) Peek(path string, frameSeq uint64) tileHandle {
 }
 
 func (a *canvasAtlas) Touch(path string, frameSeq uint64, wantHi bool) tileHandle {
+	return a.TouchWithPriority(path, frameSeq, wantHi, 0)
+}
+
+func (a *canvasAtlas) TouchWithPriority(path string, frameSeq uint64, wantHi bool, priority int) tileHandle {
 	if path == "" {
 		return tileHandle{}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	h, queued := a.resolvePathLocked(path, frameSeq, wantHi, true, nil, nil, nil)
+	h, queued := a.resolvePathLocked(path, frameSeq, wantHi, true, priority, nil, nil, nil)
 	if queued {
 		select {
 		case a.wakeCh <- struct{}{}:
@@ -648,11 +844,20 @@ func (a *canvasAtlas) Touch(path string, frameSeq uint64, wantHi bool) tileHandl
 func (a *canvasAtlas) popJob() (decodeJob, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.stopped || a.paused {
+		return decodeJob{}, false
+	}
 
 	w := 0
 	for i := range a.pending {
 		j := a.pending[i]
-		if a.curFrame > j.lastFrame+12 {
+		stale := a.curFrame > j.lastFrame+12 || (j.ctx != nil && j.ctx.Err() != nil)
+		if !stale && a.activeFilterEnabled {
+			if _, ok := a.activePaths[j.path]; !ok {
+				stale = true
+			}
+		}
+		if stale {
 			delete(a.pendingIdx, j.path)
 			continue
 		}
@@ -667,11 +872,21 @@ func (a *canvasAtlas) popJob() (decodeJob, bool) {
 	}
 
 	best := 0
-	bestFrame := a.pending[0].lastFrame
+	bestJob := a.pending[0]
 	for i := 1; i < len(a.pending); i++ {
-		if a.pending[i].lastFrame > bestFrame {
+		cand := a.pending[i]
+		better := false
+		switch {
+		case cand.viewGen != bestJob.viewGen:
+			better = cand.viewGen > bestJob.viewGen
+		case cand.priority != bestJob.priority:
+			better = cand.priority < bestJob.priority
+		default:
+			better = cand.lastFrame > bestJob.lastFrame
+		}
+		if better {
 			best = i
-			bestFrame = a.pending[i].lastFrame
+			bestJob = cand
 		}
 	}
 
@@ -799,7 +1014,17 @@ func (a *canvasAtlas) worker() {
 	defer a.wg.Done()
 	for {
 		if job, ok := a.popJob(); ok {
-			img := decodeImageSource(job.path)
+			if !a.isJobStillWanted(job) {
+				a.abandonJob(job)
+				continue
+			}
+			img, cancelled := decodeImageSourceWithCheck(job.ctx, job.path, func() bool {
+				return a.isJobStillWanted(job)
+			})
+			if cancelled {
+				a.abandonJob(job)
+				continue
+			}
 			a.completeDecode(job, img)
 			continue
 		}
@@ -815,7 +1040,7 @@ func (a *canvasAtlas) completeDecode(job decodeJob, src image.Image) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	delete(a.inFlight, job.path)
-	if a.stopped || job.gen != a.gen {
+	if !a.isJobStillWantedLocked(job) {
 		return
 	}
 	if src == nil {
@@ -937,6 +1162,12 @@ func (a *canvasAtlas) FlushUploads(dev *gpu.Device, hiTex, loTex *gpu.Texture, b
 			putTileRGBA(u.rgba)
 			continue
 		}
+		if a.activeFilterEnabled {
+			if _, ok := a.activePaths[u.path]; !ok {
+				a.dropUploadLocked(u)
+				continue
+			}
+		}
 		if u.isLo {
 			if u.slot < 0 || u.slot >= len(a.loSlots) || a.loSlots[u.slot].path != u.path {
 				putTileRGBA(u.rgba)
@@ -1020,31 +1251,58 @@ func (a *canvasAtlas) FlushUploads(dev *gpu.Device, hiTex, loTex *gpu.Texture, b
 }
 
 func decodeImageSource(path string) image.Image {
+	img, _ := decodeImageSourceWithCheck(nil, path, nil)
+	return img
+}
+
+func decodeImageSourceWithCheck(ctx context.Context, path string, stillWanted func() bool) (image.Image, bool) {
+	if stillWanted != nil && !stillWanted() {
+		return nil, true
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
-		resp, err := atlasHTTPClient.Get(path)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 		if err != nil {
-			return nil
+			return nil, false
+		}
+		resp, err := atlasHTTPClient.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, true
+			}
+			return nil, false
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil
+			return nil, false
+		}
+		if stillWanted != nil && !stillWanted() {
+			return nil, true
 		}
 		img, _, err := image.Decode(resp.Body)
 		if err != nil {
-			return nil
+			if ctx.Err() != nil {
+				return nil, true
+			}
+			return nil, false
 		}
-		return img
+		return img, false
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer f.Close()
+	if stillWanted != nil && !stillWanted() {
+		return nil, true
+	}
 	img, _, err := image.Decode(f)
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	return img
+	return img, false
 }
 
 func fitTileDims(srcW, srcH, tileSize int) (fitW, fitH int, uvX, uvY float32) {

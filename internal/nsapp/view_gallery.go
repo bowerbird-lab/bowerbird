@@ -121,6 +121,7 @@ func toGalleryItem(ws *Workspace, it core.Item) gallery.Item {
 		Extension:       ext,
 		MediaKind:       MediaKind(it),
 		ImagePath:       ws.ItemImagePathCached(it),
+		DominantColor:   it.DominantColor,
 		HasThumbnail:    it.HasThumbnail,
 		Rating:          it.Rating,
 		VariantCount:    len(it.Variants),
@@ -251,6 +252,8 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		ShowNames:         func() bool { return ws.prefs.Get().ShowNames },
 		PrivacyMode:       func() bool { return ws.prefs.Get().PrivacyMode },
 		EnableTransitions: func() bool { return ws.prefs.Get().EnableTransitions },
+		ScrollPlaceholder:      func() bool { return ws.prefs.Get().PerfScrollPlaceholder },
+		ScrollPlaceholderStyle: func() string { return ws.prefs.Get().PerfScrollPlaceholderStyle },
 		MotionMode:        func() appui.MotionMode { return appui.MotionMode(ws.prefs.Get().MotionMode) },
 		ImageCacheLimitMB: func() int { return ws.prefs.Get().PerfThumbCacheMB },
 
@@ -300,7 +303,22 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			}
 			return ""
 		},
+		CachedImagePathAt: func(idx int) string {
+			items := ws.items.Get()
+			if idx >= 0 && idx < len(items) {
+				return ws.ItemImagePathMemCached(items[idx])
+			}
+			return ""
+		},
+		DominantColorAt: func(idx int) string {
+			items := ws.items.Get()
+			if idx >= 0 && idx < len(items) {
+				return items[idx].DominantColor
+			}
+			return ""
+		},
 		OnPrefetchRange: ws.PrefetchPage,
+		OnScrollMotion:  ws.SetGalleryScrollMotion,
 		FreeformScope:   ws.LoadedCanvasScopeKey,
 		FreeformPositions: ws.CopyFreeformPositions,
 		OnFreeformMove: func(moves map[string]gallery.CanvasPoint) {

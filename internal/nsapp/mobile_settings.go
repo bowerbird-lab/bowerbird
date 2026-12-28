@@ -1286,6 +1286,29 @@ func renderMobileSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 									})
 								}),
 							),
+							mobileSettingsControlRow(colors, tr.T("settings.perfScrollPlaceholder.title"), tr.T("settings.perfScrollPlaceholder.description"),
+								appSwitch(cx, host, ws, "settings-perf-scroll-placeholder", func() bool { return host.prefs.Get().PerfScrollPlaceholder }, func(v bool) {
+									updateSettingsPrefs(host, ws, func(pf *Prefs) {
+										pf.PerfScrollPlaceholder = v
+										pf.PerfProfile = detectPerfProfile(*pf)
+									})
+								}),
+							),
+							mobileSettingsControlRow(colors, tr.T("settings.perfScrollPlaceholderStyle.title"), tr.T("settings.perfScrollPlaceholderStyle.description"),
+								appui.StyledSelect(cx, appui.SelectSpec[string]{
+									TestID: "settings-perf-scroll-placeholder-style",
+									Value:  func() string { return host.prefs.Get().PerfScrollPlaceholderStyle },
+									Options: []ui.Option[string]{
+										{Value: ScrollPlaceholderDominant, Label: tr.T("settings.perfScrollPlaceholderStyle.dominant")},
+										{Value: ScrollPlaceholderSkeleton, Label: tr.T("settings.perfScrollPlaceholderStyle.skeleton")},
+									},
+									OnChange: func(v string) {
+										updateSettingsPrefs(host, ws, func(pf *Prefs) {
+											pf.PerfScrollPlaceholderStyle = v
+										})
+									},
+								}),
+							),
 						}, 14),
 						mobileSettingsGroup(colors, tr.T("mobile.settingsMaintenance"), []nsgocore.Node{
 							mobileSettingsNavRow(colors, "settings-open-userdata", nsgocore.RGB(0x52525B), icons.FolderOpen, tr.T("mobile.settingsOpenDataDir"), nil, func() {

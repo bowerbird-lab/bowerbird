@@ -703,6 +703,37 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 										})
 									}),
 								},
+								{
+									ID:          "perf-scroll-placeholder",
+									Title:       tr.T("settings.perfScrollPlaceholder.title"),
+									Description: tr.T("settings.perfScrollPlaceholder.description"),
+									Keywords:    []string{"scroll", "fast", "placeholder", "color", "throttle", "滚动", "色块", "占位", "优化"},
+									Control: appSwitch(cx, host, ws, "settings-perf-scroll-placeholder", func() bool { return host.prefs.Get().PerfScrollPlaceholder }, func(v bool) {
+										updateSettingsPrefs(host, ws, func(p *Prefs) {
+											p.PerfScrollPlaceholder = v
+											p.PerfProfile = detectPerfProfile(*p)
+										})
+									}),
+								},
+								{
+									ID:          "perf-scroll-placeholder-style",
+									Title:       tr.T("settings.perfScrollPlaceholderStyle.title"),
+									Description: tr.T("settings.perfScrollPlaceholderStyle.description"),
+									Keywords:    []string{"placeholder", "color", "dominant", "skeleton", "主色", "骨架", "色块"},
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+										TestID: "settings-perf-scroll-placeholder-style",
+										Value:  func() string { return host.prefs.Get().PerfScrollPlaceholderStyle },
+										Options: []ui.Option[string]{
+											{Value: ScrollPlaceholderDominant, Label: tr.T("settings.perfScrollPlaceholderStyle.dominant")},
+											{Value: ScrollPlaceholderSkeleton, Label: tr.T("settings.perfScrollPlaceholderStyle.skeleton")},
+										},
+										OnChange: func(v string) {
+											updateSettingsPrefs(host, ws, func(p *Prefs) {
+												p.PerfScrollPlaceholderStyle = v
+											})
+										},
+									}),
+								},
 							},
 						},
 						{

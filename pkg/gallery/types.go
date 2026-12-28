@@ -16,6 +16,9 @@ const (
 	VariantStyleCover   = "cover"
 	VariantStyleCollage = "collage"
 
+	ScrollPlaceholderDominant = "dominant"
+	ScrollPlaceholderSkeleton = "skeleton"
+
 	FreeformArrangeRows    = "rows"
 	FreeformArrangeGrid    = "grid"
 	FreeformArrangeSpread  = "spread"
@@ -81,6 +84,7 @@ type Item struct {
 	Extension       string
 	MediaKind       string
 	ImagePath       string
+	DominantColor   string
 	HasThumbnail    bool
 	Rating          int
 	VariantCount    int
@@ -178,8 +182,10 @@ type Spec struct {
 	ZoomBounds        ZoomBounds
 	ShowNames         func() bool
 	PrivacyMode       func() bool
-	EnableTransitions func() bool
-	MotionMode        func() appui.MotionMode
+	EnableTransitions      func() bool
+	ScrollPlaceholder      func() bool
+	ScrollPlaceholderStyle func() string
+	MotionMode             func() appui.MotionMode
 	ImageCacheLimitMB func() int
 	DefaultWidth      nsgocore.Points
 
@@ -192,10 +198,13 @@ type Spec struct {
 	Count           func() int
 	IDAt            func(index int) string
 	DimsAt          func(index int) (width, height int)
-	ItemAt          func(index int, expectedID string) Item
-	ImagePathAt     func(index int) string
-	ResolveFileIcon thumb.FileIconResolver
-	OnPrefetchRange func(endIndex int)
+	ItemAt            func(index int, expectedID string) Item
+	ImagePathAt       func(index int) string
+	CachedImagePathAt func(index int) string
+	DominantColorAt   func(index int) string
+	ResolveFileIcon   thumb.FileIconResolver
+	OnPrefetchRange   func(endIndex int)
+	OnScrollMotion    func(throttled bool, visibleIndices []int)
 
 	FreeformScope     func() string
 	FreeformPositions func() map[string]CanvasPoint

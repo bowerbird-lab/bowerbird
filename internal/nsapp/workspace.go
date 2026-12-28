@@ -2267,7 +2267,7 @@ func (w *Workspace) requestItemPage(page int, items []core.Item) {
 			if w.pageTick != nil {
 				w.pageTick.Set(w.pageTick.Get() + 1)
 			}
-			if !w.syncLoad && w.thumbQueue != nil {
+			if !w.syncLoad && w.thumbQueue != nil && !w.thumbQueue.IsPaused() {
 				w.thumbQueue.Backfill(cards)
 			}
 		}
@@ -3698,6 +3698,51 @@ func (w *Workspace) ToggleMobileFilters() {
 		return
 	}
 	w.mobileFiltersOpen.Set(!w.mobileFiltersOpen.Get())
+}
+
+func (w *Workspace) SetGalleryScrollMotion(throttled bool, visibleIndices []int) {
+	if w == nil || w.syncLoad || w.thumbQueue == nil {
+		return
+	}
+	if throttled {
+		w.thumbQueue.SetScrollPaused(true)
+		return
+	}
+	items := w.items.Get()
+	visible := make([]core.Item, 0, len(visibleIndices))
+	for _, idx := range visibleIndices {
+		if idx >= 0 && idx < len(items) {
+			visible = append(visible, items[idx])
+		}
+	}
+	w.thumbQueue.SubmitViewport(visible)
+}
+
+func (w *Workspace) ItemImagePathMemCached(item core.Item) string {
+	if w != nil && w.remoteClient != nil && item.ID != "" {
+		return w.remoteClient.ThumbURL(item.ID)
+	}
+	if item.HasThumbnail {
+		itemDir := item.ItemPath
+		if itemDir == "" && item.ID != "" && w != nil && w.library != nil {
+			if lib := w.library.Get(); lib != nil && lib.Path != "" {
+				itemDir = filepath.Join(lib.Path, "items", item.ID)
+			}
+		}
+		if itemDir != "" && w != nil {
+			w.thumbPathMu.RLock()
+			cached, ok := w.thumbPathCache[itemDir]
+			w.thumbPathMu.RUnlock()
+			if ok {
+				return cached
+			}
+		}
+		return ""
+	}
+	if MediaKind(item) == "image" && item.FilePath != "" {
+		return item.FilePath
+	}
+	return ""
 }
 
 func (w *Workspace) ItemImagePathCached(item core.Item) string {

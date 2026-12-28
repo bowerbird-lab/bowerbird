@@ -1038,6 +1038,16 @@
       "title": "Gallery layout transitions",
       "description": "Animate gallery rows and thumbnails smoothly after toggling the sidebar, resizing, or zooming."
     },
+    "perfScrollPlaceholder": {
+      "title": "Fast-scroll color placeholders",
+      "description": "During rapid scrolling or jumping, pause new disk reads and decodes and show solid placeholders for uncached items. Turn off on fast hardware to keep loading continuously."
+    },
+    "perfScrollPlaceholderStyle": {
+      "title": "Placeholder block color",
+      "description": "Choose whether uncached items use their dominant color blended with the background or a uniform neutral skeleton color.",
+      "dominant": "Dominant color",
+      "skeleton": "Neutral skeleton"
+    },
     "perfAdvanced": "Advanced options",
     "perfReleasePixels": {
       "title": "Release thumbnail CPU pixels",

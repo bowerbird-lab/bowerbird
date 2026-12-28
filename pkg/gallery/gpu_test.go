@@ -103,7 +103,7 @@ func TestGPUCanvasSyncHUDTracksSpringMotion(t *testing.T) {
 			animate:   true,
 		})
 		st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, 120, st.visibleScratch)
-		st.scene.SyncVisibleMetadata(st.visibleScratch, 1, 0, 0, 0, nil, spec.ItemAt, false, nil)
+		st.scene.SyncVisibleMetadata(st.visibleScratch, 1, 0, 0, 0, false, nil, nil, nil, spec.ItemAt, false, nil)
 		st.syncHUD(&spec)
 		if items := st.hudItems.Get(); len(items) != len(items) || st.hudItems.Get()[0].alpha != 1 {
 			t.Fatalf("expected initial mount HUD items visible immediately with alpha=1, got len=%d", len(items))
@@ -376,7 +376,7 @@ func TestGPUCanvasFreeformAutoHidesNames(t *testing.T) {
 			animate:   false,
 		})
 		st.visibleScratch = st.scene.QueryVisibleSorted(st.cam, gpuRenderOverscan, st.visibleScratch)
-		st.scene.SyncVisibleMetadata(st.visibleScratch, 1, 10, 0, 0, nil, spec.ItemAt, false, nil)
+		st.scene.SyncVisibleMetadata(st.visibleScratch, 1, 10, 0, 0, false, nil, nil, nil, spec.ItemAt, false, nil)
 		st.syncHUD(&spec)
 		if got := st.hudItems.Get(); len(got) != 0 {
 			t.Fatalf("expected Freeform to hide name HUD items, got %d", len(got))

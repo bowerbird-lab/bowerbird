@@ -505,9 +505,10 @@ type marqueeOverlayState struct {
 }
 
 type gpuCanvasState struct {
-	cam   *camera2D
-	scene *sceneEngine
-	atlas *canvasAtlas
+	cam    *camera2D
+	scene  *sceneEngine
+	atlas  *canvasAtlas
+	motion *scrollMotion
 
 	dirtyFrames           int
 	frameSeq              uint64
@@ -515,6 +516,18 @@ type gpuCanvasState struct {
 	lastPrefetchPage      int
 	lastPrefetchCount     int
 	lastPrefetchTailCount int
+	pendingSettleFlush    bool
+	lastMotionThrottled   bool
+	lastSlowMotionFirst   int
+	lastSlowMotionLast    int
+	lastSlowMotionCount   int
+	lastAtlasViewGen      uint64
+	lastAtlasPaused       bool
+	lastAtlasPathCount    int
+	lastAtlasFirstPath    string
+	lastAtlasLastPath     string
+	scrollPlaceholderFn   func() bool
+	onScrollMotion        func(throttled bool, visibleIndices []int)
 
 	scrollEnergy    float64
 	prevFrameCamX   float64
@@ -594,6 +607,9 @@ type gpuCanvasState struct {
 	lookAheadScratch    []int
 	tileScratch         []tileHandle
 	preloadPathsScratch []string
+	activePathsScratch  []string
+	decodeOrderScratch  []int
+	decodePrioScratch   []int
 	visMarks            []uint32
 	visMarkGen          uint32
 	decodeAllowMarks    []uint32
@@ -605,17 +621,99 @@ type gpuCanvasState struct {
 }
 
 func newGPUCanvasState(cx *nsgocore.Scope) *gpuCanvasState {
-	return &gpuCanvasState{
-		cam:              newCamera2D(),
-		scene:            newSceneEngine(),
-		atlas:            newCanvasAtlas(),
+	st := &gpuCanvasState{
+		cam:                   newCamera2D(),
+		scene:                 newSceneEngine(),
+		atlas:                 newCanvasAtlas(),
 		dirtyFrames:           2,
 		lastPrefetchPage:      -1,
 		lastPrefetchCount:     -1,
 		lastPrefetchTailCount: -1,
-		hudCam:           nsgocore.NewSignal(cx, canvasHUDCamera{zoom: 1}),
-		hudItems:         nsgocore.NewSignalFunc[[]hudOverlayItem](cx, nil, nil),
-		cursor:           nsgocore.NewSignal(cx, nsgocore.CursorDefault),
+		lastSlowMotionFirst:   -1,
+		lastSlowMotionLast:    -1,
+		hudCam:                nsgocore.NewSignal(cx, canvasHUDCamera{zoom: 1}),
+		hudItems:              nsgocore.NewSignalFunc[[]hudOverlayItem](cx, nil, nil),
+		cursor:                nsgocore.NewSignal(cx, nsgocore.CursorDefault),
+	}
+	st.motion = newScrollMotion(nil, func(uint64) {
+		st.pendingSettleFlush = true
+		st.lastMotionThrottled = false
+		st.hudBandValid = false
+		st.markDirty()
+	})
+	return st
+}
+
+func (s *gpuCanvasState) scrollPlaceholderEnabled() bool {
+	return s != nil && (s.scrollPlaceholderFn == nil || s.scrollPlaceholderFn())
+}
+
+func (s *gpuCanvasState) bindMotionPostUI(postUI func(func()), scrollPlaceholder func() bool, onScrollMotion func(bool, []int)) {
+	s.scrollPlaceholderFn = scrollPlaceholder
+	s.onScrollMotion = onScrollMotion
+	if s.motion == nil {
+		s.motion = newScrollMotion(postUI, func(uint64) {
+			s.pendingSettleFlush = true
+			s.lastMotionThrottled = false
+			s.hudBandValid = false
+			s.markDirty()
+		})
+		return
+	}
+	if postUI != nil {
+		s.motion.setPostUI(postUI)
+	}
+}
+
+func (s *gpuCanvasState) notifyJump(armSettle bool) {
+	if s == nil || s.motion == nil || !s.scrollPlaceholderEnabled() {
+		return
+	}
+	if s.motion.NotifyJump(armSettle) {
+		s.onEnteredThrottle()
+	}
+	if s.atlas != nil {
+		s.atlas.PauseAndClearPending(s.motion.ViewGen())
+		s.lastAtlasPaused = true
+		s.lastAtlasViewGen = s.motion.ViewGen()
+	}
+	s.markDirty()
+}
+
+func (s *gpuCanvasState) setScrollbarScrubbing(active bool) {
+	if s == nil || s.motion == nil {
+		return
+	}
+	if active && !s.scrollPlaceholderEnabled() {
+		return
+	}
+	entered, _ := s.motion.SetScrubbing(active)
+	if entered || active {
+		if entered {
+			s.onEnteredThrottle()
+		}
+		if s.atlas != nil {
+			s.atlas.PauseAndClearPending(s.motion.ViewGen())
+			s.lastAtlasPaused = true
+			s.lastAtlasViewGen = s.motion.ViewGen()
+		}
+	}
+	s.markDirty()
+}
+
+func (s *gpuCanvasState) onEnteredThrottle() {
+	if s.lastMotionThrottled {
+		return
+	}
+	s.lastMotionThrottled = true
+	s.hudBandValid = false
+	if s.atlas != nil {
+		s.atlas.PauseAndClearPending(s.motion.ViewGen())
+		s.lastAtlasPaused = true
+		s.lastAtlasViewGen = s.motion.ViewGen()
+	}
+	if s.onScrollMotion != nil {
+		s.onScrollMotion(true, nil)
 	}
 }
 
@@ -840,7 +938,7 @@ func equalHUDCamera(a, b canvasHUDCamera) bool {
 }
 
 func needsFileIconPlaceholder(imgPath, mediaKind string, hasThumb bool) bool {
-	return imgPath == "" && !hasThumb && mediaKind != "image"
+	return imgPath == "" && !hasThumb && mediaKind != "" && mediaKind != "image"
 }
 
 func (s *gpuCanvasState) syncHUD(spec *Spec) {
@@ -930,6 +1028,7 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 	s.hudBandShowNames = showNames
 
 	items := s.hudScratch[:0]
+	throttled := s.scrollPlaceholderEnabled() && s.motion != nil && s.motion.Throttled()
 	if z >= hudOverlayMinZoom && len(srcIndices) > 0 {
 		for _, idx := range srcIndices {
 			if idx < 0 || idx >= len(s.scene.nodes) {
@@ -939,7 +1038,7 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 			if n.alpha.pos <= 0.02 && n.alpha.target <= 0.02 {
 				continue
 			}
-			showIcon := needsFileIconPlaceholder(n.imgPath, n.mediaKind, n.hasThumbnail)
+			showIcon := !throttled && needsFileIconPlaceholder(n.imgPath, n.mediaKind, n.hasThumbnail)
 			needsOverlay := showIcon || n.variantCount > 0 || n.rating > 0 || showNames
 			if !needsOverlay {
 				continue
@@ -953,6 +1052,7 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 				mediaKind:    n.mediaKind,
 				imgPath:      n.imgPath,
 				hasThumbnail: n.hasThumbnail,
+				showIcon:     showIcon,
 				rating:       n.rating,
 				variantCount: n.variantCount,
 				selected:     n.selected,
@@ -1003,6 +1103,9 @@ func renderGPUCanvas(
 		st.lookAheadScratch = nil
 		st.tileScratch = nil
 		st.preloadPathsScratch = nil
+		st.activePathsScratch = nil
+		st.decodeOrderScratch = nil
+		st.decodePrioScratch = nil
 		st.packScratch = nil
 		st.marqueeHitsScratch = nil
 		st.marqueeNextScratch = nil
@@ -1080,7 +1183,7 @@ func renderGPUCanvas(
 		dev.WriteBuffer(cardUB, 0, buf[:])
 	}
 
-	appendCard := func(out []byte, count int, n *cardSceneNode, preResolved tileHandle, surfR, surfG, surfB, accR, accG, accB float32, z, dt float64, wantHi, allowDecode, animOn, privacyOn bool) ([]byte, int, bool, uint8) {
+	appendCard := func(out []byte, count int, n *cardSceneNode, preResolved tileHandle, surfR, surfG, surfB, bgR, bgG, bgB, accR, accG, accB float32, z, dt float64, wantHi, allowDecode, animOn, privacyOn, domPlaceholderOn bool, cardPrio int) ([]byte, int, bool, uint8) {
 		scale := n.dropScale.pos
 		if scale <= 0 {
 			scale = 1
@@ -1134,7 +1237,7 @@ func renderGPUCanvas(
 				p := n.collagePaths[ci]
 				var th tileHandle
 				if allowDecode {
-					th = st.atlas.Touch(p, st.frameSeq, wantHi)
+					th = st.atlas.TouchWithPriority(p, st.frameSeq, wantHi, cardPrio)
 				} else {
 					th = st.atlas.Peek(p, st.frameSeq)
 				}
@@ -1211,6 +1314,10 @@ func renderGPUCanvas(
 				if st.scene.mode == ModeFreeform {
 					collageShadow = 0.0
 				}
+				cSurfR, cSurfG, cSurfB := surfR, surfG, surfB
+				if domPlaceholderOn && !privacyOn && n.hasDomColor && (!th.ready || n.texAlpha < 0.995) {
+					cSurfR, cSurfG, cSurfB = blendRGB(n.domR, n.domG, n.domB, bgR, bgG, bgB, dominantPlaceholderAlpha)
+				}
 				out = appendPackedCard(
 					out,
 					float32(cxPt+tx*z), float32(cyPt+ty*z), float32(cw*0.5), float32(ch*0.5),
@@ -1218,7 +1325,7 @@ func renderGPUCanvas(
 					fl,
 					float32(th.hiSlot), float32(th.loSlot), max(th.uvX, 0.001), max(th.uvY, 0.001),
 					accR, accG, accB, max(aspect, 0.01),
-					surfR, surfG, surfB, collageShadow,
+					cSurfR, cSurfG, cSurfB, collageShadow,
 					ta,
 				)
 				count++
@@ -1267,6 +1374,10 @@ func renderGPUCanvas(
 		if rad < 2 {
 			rad = 2
 		}
+		cardSurfR, cardSurfG, cardSurfB := surfR, surfG, surfB
+		if domPlaceholderOn && !privacyOn && n.hasDomColor && (!th.ready || n.texAlpha < 0.995) {
+			cardSurfR, cardSurfG, cardSurfB = blendRGB(n.domR, n.domG, n.domB, bgR, bgG, bgB, dominantPlaceholderAlpha)
+		}
 		out = appendPackedCard(
 			out,
 			float32(cxPt), float32(cyPt), float32(w*0.5), float32(h*0.5),
@@ -1274,7 +1385,7 @@ func renderGPUCanvas(
 			fl,
 			float32(th.hiSlot), float32(th.loSlot), max(th.uvX, 0.001), max(th.uvY, 0.001),
 			accR, accG, accB, max(aspect, 0.01),
-			surfR, surfG, surfB, shStr,
+			cardSurfR, cardSurfG, cardSurfB, shStr,
 			float32(n.texAlpha),
 		)
 		count++
@@ -1481,14 +1592,43 @@ func renderGPUCanvas(
 				st.syncInteractionAfterCameraStep()
 			}
 			sceneMoving := st.scene.Step(dt)
+			prevCamX, prevCamY, prevZoom := st.prevFrameCamX, st.prevFrameCamY, st.prevFrameZoom
+			hadPrevCam := st.hasPrevFrameCam
 			scrollAnimating := st.stepScrollEnergy(dt, animOn)
-			if !autoScrolled && !camMoving && !sceneMoving && !scrollAnimating && uploaded == 0 && st.dirtyFrames <= 0 {
+			settleFlush := st.pendingSettleFlush
+			if !autoScrolled && !camMoving && !sceneMoving && !scrollAnimating && !settleFlush && uploaded == 0 && st.dirtyFrames <= 0 {
 				return
 			}
 			if st.dirtyFrames > 0 {
 				st.dirtyFrames--
 			}
 			st.frameSeq += 2
+
+			z := st.cam.safeZoom()
+			camDeltaPx := 0.0
+			if hadPrevCam {
+				dxPx := (st.cam.x - prevCamX) * z
+				dyPx := (st.cam.y - prevCamY) * z
+				zoomDelta := math.Abs(z-prevZoom) / max(prevZoom, 0.1) * min(st.cam.vpW, st.cam.vpH) * 0.35
+				camDeltaPx = math.Hypot(dxPx, dyPx) + zoomDelta
+			}
+			scrollPlaceholderOn := !spec.SyncMode && st.scrollPlaceholderEnabled()
+			domPlaceholderOn := scrollPlaceholderOn && (spec.ScrollPlaceholderStyle == nil || spec.ScrollPlaceholderStyle() != ScrollPlaceholderSkeleton)
+			if st.motion != nil {
+				if scrollPlaceholderOn {
+					if entered := st.motion.Observe(camDeltaPx, dt, st.cam.vpH, time.Now()); entered {
+						st.onEnteredThrottle()
+					}
+				} else if st.motion.ForceSettle() || st.lastMotionThrottled {
+					st.lastMotionThrottled = false
+					settleFlush = true
+					st.hudBandValid = false
+				}
+			}
+			throttled := scrollPlaceholderOn && st.motion != nil && st.motion.Throttled()
+			if settleFlush {
+				st.pendingSettleFlush = false
+			}
 
 			physW, _ := frame.Size()
 			dpr := float32(1.0)
@@ -1497,6 +1637,7 @@ func renderGPUCanvas(
 			}
 
 			bgCol := colors.Background()
+			bgR, bgG, bgB := colorRGBFloat(bgCol)
 			surfR, surfG, surfB := colorRGBFloat(colors.Surface())
 			accR, accG, accB := colorRGBFloat(colors.Accent())
 			isFreeform := st.scene.mode == ModeFreeform
@@ -1506,7 +1647,6 @@ func renderGPUCanvas(
 				writeGridUniforms(dev, dpr)
 			}
 
-			z := st.cam.safeZoom()
 			canReuseVis := st.visCacheValid &&
 				len(st.scene.animating) == 0 &&
 				st.visCacheMode == st.scene.mode &&
@@ -1532,73 +1672,57 @@ func renderGPUCanvas(
 			centerWX := st.cam.x + st.cam.vpW/(2*z)
 			centerWY := st.cam.y + st.cam.vpH/(2*z)
 			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage
-			st.scene.SyncVisibleMetadata(st.visibleScratch, st.dataRev, gpuMaxHydrateBudget, centerWX, centerWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
-			st.maybePrefetchVisible(spec, isFreeform)
+			st.scene.SyncVisibleMetadata(st.visibleScratch, st.dataRev, gpuMaxHydrateBudget, centerWX, centerWY, throttled, spec.ImagePathAt, spec.CachedImagePathAt, spec.DominantColorAt, spec.ItemAt, collage, spec.VariantPagesAt)
+			if !throttled {
+				st.maybePrefetchVisible(spec, isFreeform)
+			}
 			allowHi := len(st.visibleScratch) <= gpuMaxHiResVisible && (!isFreeform || freeformBaseHeight*z*float64(dpr) >= 84.0)
 			decodeBudget := st.atlas.LoCapacity()
 			allowAllDecode := len(st.visibleScratch) <= decodeBudget
 			var allowDecodeFn func(int) bool
-			if !allowAllDecode {
-				st.decodeAllowMarks = st.ensureMarksCap(st.decodeAllowMarks, len(st.scene.nodes))
-				st.decodeAllowGen++
-				if st.decodeAllowGen == 0 {
-					clear(st.decodeAllowMarks)
-					st.decodeAllowGen = 1
+			var prioOf func(int) int
+			decodeOrder := st.visibleScratch
+			if !throttled && len(st.visibleScratch) > 0 {
+				ordered := st.scene.selectClosestIndices(st.visibleScratch, len(st.visibleScratch), centerWX, centerWY)
+				st.decodeOrderScratch = append(st.decodeOrderScratch[:0], ordered...)
+				decodeOrder = st.decodeOrderScratch
+				if len(st.decodePrioScratch) < len(st.scene.nodes) {
+					st.decodePrioScratch = make([]int, len(st.scene.nodes))
 				}
-				gen := st.decodeAllowGen
-				for _, idx := range st.scene.selectClosestIndices(st.visibleScratch, decodeBudget, centerWX, centerWY) {
-					if idx >= 0 && idx < len(st.decodeAllowMarks) {
-						st.decodeAllowMarks[idx] = gen
+				for rank, idx := range decodeOrder {
+					if idx >= 0 && idx < len(st.decodePrioScratch) {
+						st.decodePrioScratch[idx] = rank
 					}
 				}
-				allowDecodeFn = func(idx int) bool {
-					return idx >= 0 && idx < len(st.decodeAllowMarks) && st.decodeAllowMarks[idx] == gen
+				prioOf = func(idx int) int {
+					if idx >= 0 && idx < len(st.decodePrioScratch) {
+						return st.decodePrioScratch[idx]
+					}
+					return len(decodeOrder)
 				}
+				if !allowAllDecode {
+					st.decodeAllowMarks = st.ensureMarksCap(st.decodeAllowMarks, len(st.scene.nodes))
+					st.decodeAllowGen++
+					if st.decodeAllowGen == 0 {
+						clear(st.decodeAllowMarks)
+						st.decodeAllowGen = 1
+					}
+					gen := st.decodeAllowGen
+					for _, idx := range decodeOrder[:decodeBudget] {
+						if idx >= 0 && idx < len(st.decodeAllowMarks) {
+							st.decodeAllowMarks[idx] = gen
+						}
+					}
+					allowDecodeFn = func(idx int) bool {
+						return idx >= 0 && idx < len(st.decodeAllowMarks) && st.decodeAllowMarks[idx] == gen
+					}
+				}
+			} else if throttled {
+				allowDecodeFn = func(int) bool { return false }
 			}
-			st.tileScratch = st.atlas.ResolveFrame(st.frameSeq, allowHi, st.scene.nodes, st.visibleScratch, allowDecodeFn, st.tileScratch)
 
-			packBuf := st.packScratch[:0]
-			cardCount := 0
-			texFading := false
-			var readyTex, loadingTex, blankTex, missingPath int
-			for i, idx := range st.visibleScratch {
-				if idx < 0 || idx >= len(st.scene.nodes) {
-					continue
-				}
-				n := st.scene.nodes[idx]
-				if n.imgPath == "" && n.hasThumbnail {
-					missingPath++
-				}
-				allowDec := allowAllDecode || allowDecodeFn(idx)
-				var fading bool
-				var ts uint8
-				packBuf, cardCount, fading, ts = appendCard(packBuf, cardCount, n, st.tileScratch[i], surfR, surfG, surfB, accR, accG, accB, z, dt, allowHi, allowDec, animOn, privacyOn)
-				switch ts {
-				case 1:
-					readyTex++
-				case 2:
-					loadingTex++
-				case 3:
-					blankTex++
-				}
-				if fading {
-					texFading = true
-				}
-			}
-			for _, n := range st.scene.exiting {
-				var th tileHandle
-				if n.imgPath != "" {
-					th = st.atlas.Peek(n.imgPath, st.frameSeq)
-				}
-				packBuf, cardCount, _, _ = appendCard(packBuf, cardCount, n, th, surfR, surfG, surfB, accR, accG, accB, z, dt, false, false, animOn, privacyOn)
-			}
-			st.lastRendered = cardCount
-			st.lastReadyTex = readyTex
-			st.lastLoadingTex = loadingTex
-			st.lastBlankTex = blankTex
-			st.lastMissingPath = missingPath
-
-			if len(st.visibleScratch) < decodeBudget {
+			preloadPaths := st.preloadPathsScratch[:0]
+			if !throttled && len(st.visibleScratch) < decodeBudget {
 				st.visMarks = st.ensureMarksCap(st.visMarks, len(st.scene.nodes))
 				st.visMarkGen++
 				if st.visMarkGen == 0 {
@@ -1612,7 +1736,6 @@ func renderGPUCanvas(
 					}
 				}
 				limit := min(64, decodeBudget-len(st.visibleScratch))
-				preloadPaths := st.preloadPathsScratch[:0]
 				if camMoving {
 					if laMinX, laMinY, laMaxX, laMaxY, ok := st.cam.LookAheadWorldRect(gpuPreloadOverscan); ok {
 						st.lookAheadScratch = st.scene.QueryWorldRect(float32(laMinX), float32(laMinY), float32(laMaxX), float32(laMaxY), st.lookAheadScratch[:0])
@@ -1655,8 +1778,110 @@ func renderGPUCanvas(
 					}
 				}
 				st.preloadPathsScratch = preloadPaths
-				if len(preloadPaths) > 0 {
-					st.atlas.TouchPreloadBatch(st.frameSeq-1, allowHi, preloadPaths)
+			}
+
+			if throttled {
+				if !st.lastAtlasPaused || st.lastAtlasViewGen != st.motion.ViewGen() {
+					st.atlas.PauseAndClearPending(st.motion.ViewGen())
+					st.lastAtlasPaused = true
+					st.lastAtlasViewGen = st.motion.ViewGen()
+				}
+			} else {
+				activePaths := st.activePathsScratch[:0]
+				for _, idx := range st.visibleScratch {
+					if idx < 0 || idx >= len(st.scene.nodes) {
+						continue
+					}
+					n := st.scene.nodes[idx]
+					if n.collageCount >= 2 {
+						for ci := range n.collageCount {
+							if n.collagePaths[ci] != "" {
+								activePaths = append(activePaths, n.collagePaths[ci])
+							}
+						}
+					} else if n.imgPath != "" {
+						activePaths = append(activePaths, n.imgPath)
+					}
+				}
+				activePaths = append(activePaths, preloadPaths...)
+				st.activePathsScratch = activePaths
+				firstP, lastP := "", ""
+				if len(activePaths) > 0 {
+					firstP = activePaths[0]
+					lastP = activePaths[len(activePaths)-1]
+				}
+				vg := st.motion.ViewGen()
+				if settleFlush || st.lastAtlasPaused || st.lastAtlasViewGen != vg || st.lastAtlasPathCount != len(activePaths) || st.lastAtlasFirstPath != firstP || st.lastAtlasLastPath != lastP {
+					st.atlas.SetViewportState(false, vg, activePaths)
+					st.lastAtlasPaused = false
+					st.lastAtlasViewGen = vg
+					st.lastAtlasPathCount = len(activePaths)
+					st.lastAtlasFirstPath = firstP
+					st.lastAtlasLastPath = lastP
+				}
+			}
+
+			st.tileScratch = st.atlas.ResolveFramePrioritized(st.frameSeq, allowHi, st.scene.nodes, st.visibleScratch, allowDecodeFn, prioOf, st.tileScratch)
+
+			packBuf := st.packScratch[:0]
+			cardCount := 0
+			texFading := false
+			var readyTex, loadingTex, blankTex, missingPath int
+			for i, idx := range st.visibleScratch {
+				if idx < 0 || idx >= len(st.scene.nodes) {
+					continue
+				}
+				n := st.scene.nodes[idx]
+				if n.imgPath == "" && n.hasThumbnail {
+					missingPath++
+				}
+				allowDec := !throttled && (allowAllDecode || allowDecodeFn(idx))
+				cardPrio := i
+				if prioOf != nil {
+					cardPrio = prioOf(idx)
+				}
+				var fading bool
+				var ts uint8
+				packBuf, cardCount, fading, ts = appendCard(packBuf, cardCount, n, st.tileScratch[i], surfR, surfG, surfB, bgR, bgG, bgB, accR, accG, accB, z, dt, allowHi, allowDec, animOn, privacyOn, domPlaceholderOn, cardPrio)
+				switch ts {
+				case 1:
+					readyTex++
+				case 2:
+					loadingTex++
+				case 3:
+					blankTex++
+				}
+				if fading {
+					texFading = true
+				}
+			}
+			for _, n := range st.scene.exiting {
+				var th tileHandle
+				if n.imgPath != "" {
+					th = st.atlas.Peek(n.imgPath, st.frameSeq)
+				}
+				packBuf, cardCount, _, _ = appendCard(packBuf, cardCount, n, th, surfR, surfG, surfB, bgR, bgG, bgB, accR, accG, accB, z, dt, false, false, animOn, privacyOn, domPlaceholderOn, 0)
+			}
+			st.lastRendered = cardCount
+			st.lastReadyTex = readyTex
+			st.lastLoadingTex = loadingTex
+			st.lastBlankTex = blankTex
+			st.lastMissingPath = missingPath
+
+			if !throttled && len(preloadPaths) > 0 {
+				st.atlas.TouchPreloadBatch(st.frameSeq-1, allowHi, preloadPaths)
+			}
+			if !throttled && spec.OnScrollMotion != nil {
+				firstVis, lastVis := -1, -1
+				if len(decodeOrder) > 0 {
+					firstVis = decodeOrder[0]
+					lastVis = decodeOrder[len(decodeOrder)-1]
+				}
+				if settleFlush || st.lastSlowMotionFirst != firstVis || st.lastSlowMotionLast != lastVis || st.lastSlowMotionCount != len(decodeOrder) {
+					st.lastSlowMotionFirst = firstVis
+					st.lastSlowMotionLast = lastVis
+					st.lastSlowMotionCount = len(decodeOrder)
+					spec.OnScrollMotion(false, decodeOrder)
 				}
 			}
 

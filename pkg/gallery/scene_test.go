@@ -151,7 +151,7 @@ func TestSceneEngineLargeLibraryOnlyHydratesVisibleAndAnimatesViewport(t *testin
 	}
 
 	itemCalls := 0
-	e.SyncVisibleMetadata(vis, 1, 0, 0, 0, nil, func(idx int, id string) Item {
+	e.SyncVisibleMetadata(vis, 1, 0, 0, 0, false, nil, nil, nil, func(idx int, id string) Item {
 		itemCalls++
 		return Item{ID: id, Name: id, HasThumbnail: true}
 	}, false, nil)
@@ -159,7 +159,7 @@ func TestSceneEngineLargeLibraryOnlyHydratesVisibleAndAnimatesViewport(t *testin
 		t.Fatalf("expected ItemAt called only %d times for visible items, got %d", len(vis), itemCalls)
 	}
 
-	e.SyncVisibleMetadata(vis, 1, 0, 0, 0, nil, func(idx int, id string) Item {
+	e.SyncVisibleMetadata(vis, 1, 0, 0, 0, false, nil, nil, nil, func(idx int, id string) Item {
 		itemCalls++
 		return Item{ID: id, Name: id, HasThumbnail: true}
 	}, false, nil)
@@ -210,10 +210,10 @@ func TestSceneEngineVisibleHydrationBudgetCapsAtCenter(t *testing.T) {
 	}
 	calls := 0
 	pathCalls := 0
-	e.SyncVisibleMetadata(indices, 1, 20, 0, 0, func(idx int) string {
+	e.SyncVisibleMetadata(indices, 1, 20, 0, 0, false, func(idx int) string {
 		pathCalls++
 		return fmt.Sprintf("/thumb/%d.jpg", idx)
-	}, func(idx int, id string) Item {
+	}, nil, nil, func(idx int, id string) Item {
 		calls++
 		return Item{ID: id, HasThumbnail: true}
 	}, false, nil)
@@ -222,6 +222,23 @@ func TestSceneEngineVisibleHydrationBudgetCapsAtCenter(t *testing.T) {
 	}
 	if pathCalls != count {
 		t.Fatalf("expected all %d visible items to receive imagePath, got %d", count, pathCalls)
+	}
+
+	fastPathCalls := 0
+	fastItemCalls := 0
+	e.SyncVisibleMetadata(indices[:5], 2, 5, 0, 0, true, func(idx int) string {
+		fastPathCalls++
+		return "/stat.jpg"
+	}, func(idx int) string {
+		return fmt.Sprintf("/cached/%d.jpg", idx)
+	}, func(int) string {
+		return "#112233"
+	}, func(int, string) Item {
+		fastItemCalls++
+		return Item{}
+	}, false, nil)
+	if fastPathCalls != 0 || fastItemCalls != 0 || !e.nodes[0].hasDomColor {
+		t.Fatalf("expected fastMode to avoid stat/hydrate and parse dominant color: pathCalls=%d itemCalls=%d hasDom=%v", fastPathCalls, fastItemCalls, e.nodes[0].hasDomColor)
 	}
 }
 

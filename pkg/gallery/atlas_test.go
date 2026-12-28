@@ -323,3 +323,47 @@ func TestAtlasTrimIdleKeepsActiveAndEvictsOld(t *testing.T) {
 		t.Fatalf("unexpected retention keptActive=%v keptPrev=%v droppedOld=%v metaDropped=%v", keptActive, keptPrev, droppedOld, metaDropped)
 	}
 }
+
+func TestAtlasViewportPriorityPauseAndCancel(t *testing.T) {
+	a := newCanvasAtlas()
+	defer a.Close()
+
+	a.SetViewportState(false, 1, []string{"edge", "center", "preload"})
+	a.mu.Lock()
+	a.curFrame = 10
+	a.pending = []decodeJob{
+		{path: "offscreen", lastFrame: 10, viewGen: 1, priority: 0, gen: a.gen, ctx: a.viewCtx},
+		{path: "preload", lastFrame: 10, viewGen: 1, priority: 100000, gen: a.gen, ctx: a.viewCtx},
+		{path: "edge", lastFrame: 10, viewGen: 1, priority: 5, gen: a.gen, ctx: a.viewCtx},
+		{path: "center", lastFrame: 10, viewGen: 1, priority: 0, gen: a.gen, ctx: a.viewCtx},
+	}
+	a.pendingIdx = map[string]int{"offscreen": 0, "preload": 1, "edge": 2, "center": 3}
+	a.mu.Unlock()
+
+	j1, ok1 := a.popJob()
+	j2, ok2 := a.popJob()
+	j3, ok3 := a.popJob()
+	if !ok1 || j1.path != "center" || !ok2 || j2.path != "edge" || !ok3 || j3.path != "preload" {
+		t.Fatalf("unexpected pop order: (%v,%s) (%v,%s) (%v,%s)", ok1, j1.path, ok2, j2.path, ok3, j3.path)
+	}
+	if _, ok := a.popJob(); ok {
+		t.Fatal("expected offscreen job dropped")
+	}
+
+	a.PauseAndClearPending(2)
+	a.mu.Lock()
+	a.pending = []decodeJob{{path: "center", lastFrame: 11, viewGen: 2, priority: 0, gen: a.gen, ctx: a.viewCtx}}
+	a.pendingIdx = map[string]int{"center": 0}
+	a.mu.Unlock()
+	if _, ok := a.popJob(); ok {
+		t.Fatal("expected popJob blocked while paused")
+	}
+
+	staleCtx := j1.ctx
+	a.SetViewportState(false, 3, []string{"new-center"})
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	a.completeDecode(decodeJob{path: "center", wantHi: false, hiTile: 64, loTile: 32, gen: a.gen, viewGen: 1, ctx: staleCtx}, img)
+	if a.Stats().loUsed != 0 || a.Stats().decodeFails != 0 {
+		t.Fatalf("expected cancelled offscreen decode dropped cleanly without failure, stats=%+v", a.Stats())
+	}
+}

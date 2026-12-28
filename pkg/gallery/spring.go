@@ -83,6 +83,11 @@ type cardSceneNode struct {
 
 	imgPath      string
 	hasThumbnail bool
+	hasDomColor  bool
+	domChecked   bool
+	domR         float32
+	domG         float32
+	domB         float32
 	imgRatio     float32
 	metaRev      int
 	variantCount int
@@ -1020,7 +1025,36 @@ func (e *sceneEngine) selectClosestIndices(indices []int, limit int, centerWX, c
 	return out
 }
 
-func (e *sceneEngine) SyncVisibleMetadata(indices []int, dataRev int, maxHydrate int, centerWX, centerWY float64, imagePathAt func(int) string, itemAt func(int, string) Item, collage bool, pagesAt func(string) []Item) {
+func (e *sceneEngine) SyncVisibleMetadata(indices []int, dataRev int, maxHydrate int, centerWX, centerWY float64, fastMode bool, imagePathAt func(int) string, cachedImagePathAt func(int) string, dominantColorAt func(int) string, itemAt func(int, string) Item, collage bool, pagesAt func(string) []Item) {
+	if dominantColorAt != nil {
+		for _, idx := range indices {
+			if idx < 0 || idx >= len(e.nodes) {
+				continue
+			}
+			n := e.nodes[idx]
+			if !n.domChecked {
+				n.domChecked = true
+				if r, g, b, ok := parseHexColorRGB(dominantColorAt(n.index)); ok {
+					n.domR, n.domG, n.domB = r, g, b
+					n.hasDomColor = true
+				}
+			}
+		}
+	}
+	if fastMode {
+		if cachedImagePathAt != nil {
+			for _, idx := range indices {
+				if idx < 0 || idx >= len(e.nodes) {
+					continue
+				}
+				n := e.nodes[idx]
+				if n.imgPath == "" {
+					n.imgPath = cachedImagePathAt(n.index)
+				}
+			}
+		}
+		return
+	}
 	if imagePathAt != nil {
 		for _, idx := range indices {
 			if idx < 0 || idx >= len(e.nodes) {
@@ -1061,6 +1095,13 @@ func (e *sceneEngine) SyncVisibleMetadata(indices []int, dataRev int, maxHydrate
 		it := itemAt(n.index, n.id)
 		n.imgPath = it.ImagePath
 		n.hasThumbnail = it.HasThumbnail
+		if it.DominantColor != "" {
+			if r, g, b, ok := parseHexColorRGB(it.DominantColor); ok {
+				n.domR, n.domG, n.domB = r, g, b
+				n.hasDomColor = true
+				n.domChecked = true
+			}
+		}
 		n.variantCount = it.VariantCount
 		n.rating = it.Rating
 		n.name = it.Name

@@ -1522,3 +1522,50 @@ func TestEqualPlanStateIgnoresWidthInFreeform(t *testing.T) {
 		t.Fatalf("expected justified planState equality to detect container width changes")
 	}
 }
+
+func TestGalleryListModeContinuousScrollBypassesColorBlockThrottle(t *testing.T) {
+	items := make([]Item, 160)
+	for i := range items {
+		items[i] = Item{
+			ID:            fmt.Sprintf("lf-%03d", i),
+			Name:          fmt.Sprintf("Row %03d", i),
+			Width:         800,
+			Height:        600,
+			Size:          1024 + int64(i),
+			Extension:     "png",
+			MediaKind:     "image",
+			DominantColor: "#336699",
+		}
+	}
+	var throttledCalls int
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		return Render(cx, Spec{
+			LayoutMode:        func() string { return ModeList },
+			RowHeight:         func() float64 { return 180 },
+			ScrollPlaceholder: func() bool { return true },
+			ScrollPlaceholderStyle: func() string {
+				return ScrollPlaceholderDominant
+			},
+			OnScrollMotion: func(throttled bool, _ []int) {
+				if throttled {
+					throttledCalls++
+				}
+			},
+			Count:  func() int { return len(items) },
+			IDAt:   func(i int) string { return items[i].ID },
+			DimsAt: func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt: func(i int, _ string) Item { return items[i] },
+			PostUI: func(fn func()) { fn() },
+		})
+	}, nsgotest.Size(900, 500))
+
+	for _, y := range []nsgocore.Points{1000, 1000, 1000, 1500} {
+		app.Scroll("id:gallery-list", y)
+		app.Settle()
+	}
+	if throttledCalls != 0 {
+		t.Fatalf("expected List mode never to enter scroll throttle, got %d throttled calls", throttledCalls)
+	}
+	app.Find("id:gallery-item-lf-085")
+	app.Find("id:gallery-label-lf-085")
+}

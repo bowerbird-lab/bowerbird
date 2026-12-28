@@ -1038,6 +1038,16 @@
       "title": "画廊布局过渡动画",
       "description": "在收起侧边栏、调整窗口或切换缩放比例后，为画廊条目重排启用平滑过渡动画。"
     },
+    "perfScrollPlaceholder": {
+      "title": "快速滚动色块占位优化",
+      "description": "高速滚动或跳转时暂停新的读盘与解码，未命中缓存的素材先显示纯色占位。电脑性能较好时可关闭以保持实时加载。"
+    },
+    "perfScrollPlaceholderStyle": {
+      "title": "色块占位样式",
+      "description": "选择未命中缓存的素材使用与背景融合的素材主色，还是统一的通用骨架色。",
+      "dominant": "素材主色",
+      "skeleton": "通用骨架色"
+    },
     "perfAdvanced": "高级选项",
     "perfReleasePixels": {
       "title": "释放缩略图 CPU 像素副本",

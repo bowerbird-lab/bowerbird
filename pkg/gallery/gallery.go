@@ -32,7 +32,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	var hasLayoutWidth bool
 	var disposed bool
 	var widthTimer *time.Timer
-	var scrollCoalesceTimer *time.Timer
 	var listScrollEndTimer *time.Timer
 	var stopListAutoScroll func()
 	var listAutoScrollActive bool
@@ -40,6 +39,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	var listDragActive bool
 	var listDragViewportY float64
 	var pendingWidth nsgocore.Points
+	listThrottledSig := nsgocore.NewSignal(cx, false)
+	loadedPaths := newLoadedPathLRU(scrollLoadedCacheCap)
+	var listMotion *scrollMotion
 	var crossZoomStartTimer *time.Timer
 	var crossZoomEndTimer *time.Timer
 	var crossZoomGen uint64
@@ -85,9 +87,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			widthTimer.Stop()
 			widthTimer = nil
 		}
-		if scrollCoalesceTimer != nil {
-			scrollCoalesceTimer.Stop()
-			scrollCoalesceTimer = nil
+		if listMotion != nil {
+			listMotion.Dispose()
+			listMotion = nil
 		}
 		if listScrollEndTimer != nil {
 			listScrollEndTimer.Stop()
@@ -98,6 +100,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		prefetchedFirstID = ""
 		clear(prefetchedPaths)
 		prefetchedPaths = nil
+		loadedPaths.Clear()
 		marqueeBase = nil
 		if spec.FlushRowHeight != nil {
 			spec.FlushRowHeight()
@@ -182,11 +185,15 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	})
 
 	gpuState := newGPUCanvasState(cx)
+	gpuState.bindMotionPostUI(spec.PostUI, spec.ScrollPlaceholder, spec.OnScrollMotion)
 	var justifiedPlanRing [2]uikit.GalleryPlan
 	justifiedRingIdx := 0
 	var prevGPUPlan planState
 	var hasPrevGPUPlan bool
 	cx.Cleanup(func() {
+		if gpuState.motion != nil {
+			gpuState.motion.Dispose()
+		}
 		gpuState.atlas.Close()
 		gpuState.atlas.ReleaseMemory()
 		gpuState.scene.Reset()
@@ -195,6 +202,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		gpuState.lookAheadScratch = nil
 		gpuState.tileScratch = nil
 		gpuState.preloadPathsScratch = nil
+		gpuState.activePathsScratch = nil
+		gpuState.decodeOrderScratch = nil
+		gpuState.decodePrioScratch = nil
 		gpuState.visMarks = nil
 		gpuState.decodeAllowMarks = nil
 		gpuState.packScratch = nil
@@ -379,8 +389,72 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		}
 	}
 
-	updateScrollWindowForScroll := func(y float64, velocityPtPerSec float64, deltaY float64) {
+	scrollPlaceholderEnabled := func() bool {
+		return spec.ScrollPlaceholder == nil || spec.ScrollPlaceholder()
+	}
+	scrollDominantEnabled := func() bool {
+		return scrollPlaceholderEnabled() && (spec.ScrollPlaceholderStyle == nil || spec.ScrollPlaceholderStyle() != ScrollPlaceholderSkeleton)
+	}
+
+	nonGPUThrottleEnabled := func() bool {
+		return scrollPlaceholderEnabled() && modeMemo.Get() != ModeList
+	}
+
+	var notifyListViewportSettled func()
+	listMotion = newScrollMotion(spec.PostUI, func(uint64) {
+		if disposed {
+			return
+		}
+		listThrottledSig.Set(false)
+		syncBandNow(scrollY)
+		if notifyListViewportSettled != nil {
+			notifyListViewportSettled()
+		}
+	})
+
+	cx.Effect(func() {
+		globalEnabled := scrollPlaceholderEnabled()
+		listThrottleOn := nonGPUThrottleEnabled()
+		cx.Untrack(func() {
+			if !listThrottleOn && listMotion != nil && (listMotion.ForceSettle() || listThrottledSig.GetUntracked()) {
+				listThrottledSig.Set(false)
+				syncBandNow(scrollY)
+				if notifyListViewportSettled != nil {
+					notifyListViewportSettled()
+				}
+			}
+			if !globalEnabled && gpuState != nil && gpuState.motion != nil && (gpuState.motion.ForceSettle() || gpuState.lastMotionThrottled) {
+				gpuState.lastMotionThrottled = false
+				gpuState.pendingSettleFlush = true
+				gpuState.hudBandValid = false
+				gpuState.markDirty()
+			}
+		})
+	})
+
+	listImageHooks := thumbImageHooks{
+		throttledFn:          listThrottledSig.Get,
+		placeholderEnabledFn: scrollDominantEnabled,
+		isLoaded:             loadedPaths.Has,
+		markLoaded:           loadedPaths.Add,
+	}
+	listModeImageHooks := thumbImageHooks{
+		isLoaded:   loadedPaths.Has,
+		markLoaded: loadedPaths.Add,
+	}
+
+	updateScrollWindowForScroll := func(y float64, dtSec float64, deltaY float64) {
 		vpH := currentViewportH()
+		if !spec.SyncMode && nonGPUThrottleEnabled() {
+			entered := listMotion.Observe(deltaY, dtSec, vpH, time.Now())
+			if entered {
+				listThrottledSig.Set(true)
+				if spec.OnScrollMotion != nil {
+					spec.OnScrollMotion(true, nil)
+				}
+			}
+		}
+
 		overscan := max(vpH*0.75, minOverscan)
 		keepMargin := overscan * 0.35
 		cur := scrollWindowSig.Get()
@@ -391,25 +465,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			return
 		}
 
-		bigJump := deltaY > vpH*1.5 || velocityPtPerSec > 3800
-		if bigJump && !spec.SyncMode {
-			if scrollCoalesceTimer != nil {
-				scrollCoalesceTimer.Stop()
-			}
-			scrollCoalesceTimer = time.AfterFunc(scrollCoalesceWait, func() {
-				spec.PostUI(func() {
-					if !disposed {
-						syncBandNow(scrollY)
-					}
-				})
-			})
-			return
-		}
-
-		if scrollCoalesceTimer != nil {
-			scrollCoalesceTimer.Stop()
-			scrollCoalesceTimer = nil
-		}
 		if listScrollEndTimer != nil {
 			listScrollEndTimer.Stop()
 			listScrollEndTimer = nil
@@ -691,6 +746,10 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				gpuState.lastPrefetchPage = -1
 				gpuState.lastPrefetchCount = -1
 				gpuState.lastPrefetchTailCount = -1
+				gpuState.lastSlowMotionFirst = -1
+				gpuState.lastSlowMotionLast = -1
+				gpuState.lastSlowMotionCount = -1
+				gpuState.lastAtlasPathCount = -1
 			}
 			if switched || prevCamMode != camMode || !sameDataset {
 				gpuState.dataRev++
@@ -708,7 +767,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			z := gpuState.cam.safeZoom()
 			cWX := gpuState.cam.x + gpuState.cam.vpW/(2*z)
 			cWY := gpuState.cam.y + gpuState.cam.vpH/(2*z)
-			gpuState.scene.SyncVisibleMetadata(gpuState.visibleScratch, gpuState.dataRev, gpuMaxHydrateBudget, cWX, cWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
+			gpuState.scene.SyncVisibleMetadata(gpuState.visibleScratch, gpuState.dataRev, gpuMaxHydrateBudget, cWX, cWY, false, spec.ImagePathAt, spec.CachedImagePathAt, spec.DominantColorAt, spec.ItemAt, collage, spec.VariantPagesAt)
 			gpuState.visCacheValid = false
 			gpuState.syncHUD(&spec)
 			if switched || prevCamMode != camMode {
@@ -772,7 +831,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			z := gpuState.cam.safeZoom()
 			cWX := gpuState.cam.x + gpuState.cam.vpW/(2*z)
 			cWY := gpuState.cam.y + gpuState.cam.vpH/(2*z)
-			gpuState.scene.SyncVisibleMetadata(gpuState.visibleScratch, gpuState.dataRev, gpuMaxHydrateBudget, cWX, cWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
+			gpuState.scene.SyncVisibleMetadata(gpuState.visibleScratch, gpuState.dataRev, gpuMaxHydrateBudget, cWX, cWY, false, spec.ImagePathAt, spec.CachedImagePathAt, spec.DominantColorAt, spec.ItemAt, collage, spec.VariantPagesAt)
 			gpuState.visCacheValid = false
 			gpuState.syncHUD(&spec)
 			gpuState.markDirty()
@@ -801,8 +860,59 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		})
 	})
 
+	notifyListViewportSettled = func() {
+		if disposed || useGPUMemo.Get() || spec.OnScrollMotion == nil {
+			return
+		}
+		ps := planMemo.Get()
+		if ps.itemCount == 0 || ps.plan.SlotCount() == 0 {
+			spec.OnScrollMotion(false, nil)
+			return
+		}
+		ch := canvasHeaderHSig.Get()
+		vpH := currentViewportH()
+		topY := float32(max(0.0, scrollY-ch-float64(ps.padY)))
+		botY := float32(max(0.0, scrollY+vpH-ch-float64(ps.padY)))
+		firstSlot, lastSlot, ok := ps.plan.VisibleSlotRange(topY, botY)
+		if !ok || lastSlot <= firstSlot {
+			spec.OnScrollMotion(false, nil)
+			return
+		}
+		centerY := (topY + botY) * 0.5
+		type rankedIdx struct {
+			idx  int
+			dist float32
+		}
+		ranked := make([]rankedIdx, 0, lastSlot-firstSlot)
+		for i := firstSlot; i < lastSlot; i++ {
+			s := ps.plan.SlotAt(i)
+			if s.Index < 0 || s.Index >= ps.itemCount {
+				continue
+			}
+			d := (s.Y + s.FullH*0.5) - centerY
+			ranked = append(ranked, rankedIdx{idx: s.Index, dist: d * d})
+		}
+		slices.SortFunc(ranked, func(a, b rankedIdx) int {
+			if a.dist < b.dist {
+				return -1
+			}
+			if a.dist > b.dist {
+				return 1
+			}
+			return 0
+		})
+		out := make([]int, len(ranked))
+		for i, r := range ranked {
+			out[i] = r.idx
+		}
+		spec.OnScrollMotion(false, out)
+	}
+
 	cx.Effect(func() {
 		if disposed || useGPUMemo.Get() {
+			return
+		}
+		if !spec.SyncMode && listThrottledSig.Get() {
 			return
 		}
 		ps := planMemo.Get()
@@ -813,7 +923,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		band := scrollWindowSig.Get()
 		topY := float32(max(0.0, band.startY-ch-float64(ps.padY)))
 		botY := float32(max(0.0, band.endY-ch-float64(ps.padY)))
-		_, lastSlot, ok := ps.plan.VisibleSlotRange(topY, botY)
+		firstSlot, lastSlot, ok := ps.plan.VisibleSlotRange(topY, botY)
 		if !ok {
 			return
 		}
@@ -828,20 +938,30 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		if spec.SyncMode || spec.ImagePathAt == nil {
 			return
 		}
-		prefetchLim := min(ps.itemCount-1, lastSlot+24)
-		for i := max(0, lastSlot); i <= prefetchLim; i++ {
+		prefetchPath := func(i int) {
 			p := spec.ImagePathAt(i)
 			if p == "" {
-				continue
+				return
 			}
 			if _, seen := prefetchedPaths[p]; seen {
-				continue
+				return
 			}
 			if len(prefetchedPaths) > 4096 {
 				clear(prefetchedPaths)
 			}
 			prefetchedPaths[p] = struct{}{}
-			cx.PrefetchImage(nsgocore.Src(p), nil)
+			cx.PrefetchImage(nsgocore.Src(p), func(ok bool) {
+				if ok && !disposed {
+					loadedPaths.Add(p)
+				}
+			})
+		}
+		for i := max(0, firstSlot); i < min(ps.itemCount, lastSlot); i++ {
+			prefetchPath(i)
+		}
+		prefetchLim := min(ps.itemCount-1, lastSlot+24)
+		for i := max(0, lastSlot); i <= prefetchLim; i++ {
+			prefetchPath(i)
 		}
 	})
 
@@ -1007,16 +1127,14 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		}
 
 		dy := math.Abs(newY - lastScrollY)
-		var vel float64
+		dt := 0.0
 		if !lastScrollAt.IsZero() {
-			if dt := now.Sub(lastScrollAt).Seconds(); dt > 0.001 && dt < 0.25 {
-				vel = dy / dt
-			}
+			dt = now.Sub(lastScrollAt).Seconds()
 		}
 		lastScrollAt = now
 		lastScrollY = newY
 		scrollY = newY
-		updateScrollWindowForScroll(newY, vel, dy)
+		updateScrollWindowForScroll(newY, dt, dy)
 		if layoutPrefsMemo.Get().layoutMode == ModeList && !spec.SyncMode && animationsEnabled(cx, &spec) {
 			listScrollAnimSig.Set(listScrollState{
 				scrollY:    newY,
@@ -1159,7 +1277,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 										func(s visibleSlotItem) string { return s.id },
 										96,
 										func(cx *nsgocore.Scope, slotFn func() pooledSlot[visibleSlotItem]) nsgocore.Node {
-											return renderPooledListRow(cx, &spec, slotFn, listScrollAnimSig.Get, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery, onListDragHover, onListDragLeave)
+											return renderPooledListRow(cx, &spec, slotFn, listScrollAnimSig.Get, listModeImageHooks, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery, onListDragHover, onListDragLeave)
 										},
 									)
 								},
@@ -1169,7 +1287,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 										visibleSlotsMemo.Get,
 										func(s visibleSlotItem) string { return s.id },
 										func(cx *nsgocore.Scope, slotFn func() visibleSlotItem) nsgocore.Node {
-											return renderVirtualSlot(cx, &spec, slotFn, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery, onListDragHover, onListDragLeave)
+											return renderVirtualSlot(cx, &spec, slotFn, listImageHooks, activePagesID, pagesExpanded, togglePagesOverlay, closePagesOverlay, focusGallery, onListDragHover, onListDragLeave)
 										},
 									)
 								},
@@ -1263,6 +1381,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			}
 			if listScrollAnimSig.Get().active {
 				listScrollAnimSig.Set(listScrollState{})
+			}
+			if listMotion != nil && listMotion.Throttled() {
+				listMotion.armSettle()
 			}
 		},
 		Children: scrollChildren,
@@ -1451,7 +1572,11 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		itemBot := itemTop + float64(slot.FullH)
 		const margin = 16.0
 		if useGPUMemo.Get() {
+			prevY := gpuState.cam.y
 			if gpuState.cam.EnsureVerticalVisible(itemTop, itemBot, margin, animationsEnabled(cx, &spec)) {
+				if !spec.SyncMode && gpuState.motion != nil && gpuState.motion.IsAPIJumpDelta(math.Abs(gpuState.cam.targetY-prevY), gpuState.cam.vpH) {
+					gpuState.notifyJump(true)
+				}
 				gpuState.visCacheValid = false
 				gpuState.markDirty()
 			}
@@ -1467,8 +1592,17 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			nextY = min(nextMax, itemBot-vpH+margin)
 		}
 		if math.Abs(nextY-scrollY) >= 0.5 {
+			dy := math.Abs(nextY - scrollY)
 			maxScrollY = nextMax
 			scrollY = nextY
+			if !spec.SyncMode && nonGPUThrottleEnabled() && listMotion != nil && listMotion.IsAPIJumpDelta(dy, vpH) {
+				if listMotion.NotifyJump(true) {
+					listThrottledSig.Set(true)
+					if spec.OnScrollMotion != nil {
+						spec.OnScrollMotion(true, nil)
+					}
+				}
+			}
 			syncBandNow(nextY)
 			scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
 		}

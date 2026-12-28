@@ -35,6 +35,16 @@ type cachedModule struct {
 }
 
 func (h *Host) call(p *Plugin, hook string, args any, out any) error {
+	return h.callContext(context.Background(), p, hook, args, out)
+}
+
+func (h *Host) callContext(ctx context.Context, p *Plugin, hook string, args any, out any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if p == nil || !hasHook(p.Manifest, hook) {
 		if p != nil {
 			h.logPlugin("warn", p, "hook "+hook, "not declared in plugin.json; denied", 0)
@@ -86,16 +96,22 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 	}
 	defer api.Close()
 
-	if err := h.installGlobals(rt, p, hook); err != nil {
+	if err := h.installGlobalsContext(ctx, rt, p, hook); err != nil {
 		h.logPlugin("error", p, "hook "+hook, "globals: "+err.Error(), time.Since(started).Milliseconds())
 		return err
 	}
 
 	var (
-		result   moejs.Value
-		callErr  error
-		timedOut atomic.Bool
+		result    moejs.Value
+		callErr   error
+		timedOut  atomic.Bool
+		cancelled atomic.Bool
 	)
+	stopCancel := context.AfterFunc(ctx, func() {
+		cancelled.Store(true)
+		loop.Interrupt("plugin cancelled")
+	})
+	defer stopCancel()
 	timeout := time.AfterFunc(h.timeout, func() {
 		timedOut.Store(true)
 		loop.Interrupt("plugin timeout")
@@ -103,6 +119,10 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 	defer timeout.Stop()
 
 	runErr := loop.Run(func(rt *moejs.Runtime) error {
+		if err := ctx.Err(); err != nil {
+			cancelled.Store(true)
+			return err
+		}
 		if err := rt.Load(mod); err != nil {
 			return err
 		}
@@ -113,6 +133,9 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 		result, callErr = rt.Call(hookRef, arg)
 		return callErr
 	})
+	if cancelled.Load() || ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if timedOut.Load() {
 		h.logPlugin("error", p, "hook "+hook, fmt.Sprintf("timed out after %s", h.timeout), time.Since(started).Milliseconds())
 		return fmt.Errorf("plugin timed out after %s", h.timeout)
@@ -200,6 +223,13 @@ func (h *Host) compilePluginFile(p *Plugin, relPath string) (*moejs.Module, erro
 }
 
 func (h *Host) installGlobals(rt *moejs.Runtime, p *Plugin, hook string) error {
+	return h.installGlobalsContext(context.Background(), rt, p, hook)
+}
+
+func (h *Host) installGlobalsContext(callCtx context.Context, rt *moejs.Runtime, p *Plugin, hook string) error {
+	if callCtx == nil {
+		callCtx = context.Background()
+	}
 	settings := map[string]string{}
 	for _, setting := range p.Manifest.Settings {
 		if setting.Default != "" {
@@ -243,7 +273,7 @@ func (h *Host) installGlobals(rt *moejs.Runtime, p *Plugin, hook string) error {
 			h.logPlugin("warn", p, "api.spawn", fmt.Sprintf("hook=%s command=%s denied", hook, command), 0)
 			return moejs.Undefined(), err
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), spawnTimeout)
+		ctx, cancel := context.WithTimeout(callCtx, spawnTimeout)
 		defer cancel()
 		start := time.Now()
 		out, err := exec.CommandContext(ctx, command, commandArgs...).Output()
@@ -353,10 +383,16 @@ func (h *Host) installGlobals(rt *moejs.Runtime, p *Plugin, hook string) error {
 							}
 						}
 					}
+					if err := callCtx.Err(); err != nil {
+						return moejs.Undefined(), err
+					}
 					started := time.Now()
 					img, err := render3D(filePath, opts)
 					if err != nil {
 						h.logPlugin("error", p, "api.scene3d.renderThumbnail", fmt.Sprintf("hook=%s err=%s", hook, err.Error()), time.Since(started).Milliseconds())
+						return moejs.Undefined(), err
+					}
+					if err := callCtx.Err(); err != nil {
 						return moejs.Undefined(), err
 					}
 					if img == nil {

@@ -293,7 +293,7 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 
 	if compact && !needTrashFolders {
 		if simple {
-			columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
+			columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.dominant_color,''), COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
 			rows, err := m.db.QueryContext(ctx, "SELECT "+columns+" FROM items i WHERE "+where+" ORDER BY "+diskItemOrder(sortOrder, trash), args...)
 			if err != nil {
 				return err
@@ -303,7 +303,7 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 				var item Item
 				var thumbnail int
 				var variantsJSON string
-				if err := rows.Scan(&item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &item.Rating, &variantsJSON, &item.VariantOf); err != nil {
+				if err := rows.Scan(&item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &item.DominantColor, &item.Rating, &variantsJSON, &item.VariantOf); err != nil {
 					return err
 				}
 				item.HasThumbnail = thumbnail != 0
@@ -321,9 +321,9 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 		needTags := len(spec.Tags) > 0 || text != ""
 		needTextFields := text != ""
 
-		columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
+		columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.dominant_color,''), COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
 		if needColors {
-			columns += ", COALESCE(i.dominant_color,''), COALESCE(i.palette,'')"
+			columns += ", COALESCE(i.palette,'')"
 		}
 		if needOrient {
 			columns += ", COALESCE(i.meta_json,'')"
@@ -345,9 +345,9 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 		var thumbnail int
 		var variantsJSON, domColor, paletteStr, metaJSON, tagsStr, hexStr, noteStr, promptStr string
 		scanDest := make([]any, 0, 18)
-		scanDest = append(scanDest, &item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &item.Rating, &variantsJSON, &item.VariantOf)
+		scanDest = append(scanDest, &item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &domColor, &item.Rating, &variantsJSON, &item.VariantOf)
 		if needColors {
-			scanDest = append(scanDest, &domColor, &paletteStr)
+			scanDest = append(scanDest, &paletteStr)
 		}
 		if needOrient {
 			scanDest = append(scanDest, &metaJSON)
@@ -366,6 +366,7 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 				return err
 			}
 			item.HasThumbnail = thumbnail != 0
+			item.DominantColor = domColor
 
 			if len(spec.Types) > 0 {
 				ok := true
@@ -514,7 +515,7 @@ func compactWorkspaceItem(item Item) Item {
 	return Item{
 		ID: item.ID, Name: item.Name, Extension: item.Extension, MimeType: item.MimeType,
 		Width: item.Width, Height: item.Height, Size: item.Size, Rating: item.Rating,
-		HasThumbnail: item.HasThumbnail, InTrash: item.InTrash,
+		HasThumbnail: item.HasThumbnail, DominantColor: item.DominantColor, InTrash: item.InTrash,
 		Variants: item.Variants, VariantOf: item.VariantOf,
 	}
 }

@@ -22,6 +22,7 @@ type hudOverlayItem struct {
 	mediaKind    string
 	imgPath      string
 	hasThumbnail bool
+	showIcon     bool
 	rating       int
 	variantCount int
 	selected     bool
@@ -228,7 +229,7 @@ func renderHUDOverlay(
 							return false
 						}
 						it := s.item
-						return needsFileIconPlaceholder(it.imgPath, it.mediaKind, it.hasThumbnail) || it.rating > 0 || it.variantCount > 0
+						return it.showIcon || it.rating > 0 || it.variantCount > 0
 					}
 					return nsgocore.View{
 						PointerEvents: nsgocore.PointerEventsBoxNone,
@@ -262,8 +263,7 @@ func renderHUDOverlay(
 									return nsgocore.Group{
 										nsgocore.Show{
 											When: func() bool {
-												it := itemFn()
-												return needsFileIconPlaceholder(it.imgPath, it.mediaKind, it.hasThumbnail)
+												return itemFn().showIcon
 											},
 											Then: func(cx *nsgocore.Scope) nsgocore.Node {
 												return nsgocore.View{
@@ -422,6 +422,7 @@ func renderHUDOverlay(
 						return
 					}
 					st.scrollbarDragging = true
+					st.setScrollbarScrubbing(true)
 					st.cam.SetDragging(true)
 					cam := st.hudCam.Get()
 					if cam.maxScroll > 0 {
@@ -431,11 +432,13 @@ func renderHUDOverlay(
 						usable := max(1.0, trackH-thumbH)
 						frac := clampFloat((float64(ev.Position.Y)-thumbH*0.5)/usable, 0, 1, 0)
 						st.cam.JumpTo(0, frac*cam.maxScroll)
+						st.notifyJump(false)
 						st.markDirty()
 					}
 				},
 				OnMouseUp: func(nsgocore.MouseButtonEvent) {
 					st.scrollbarDragging = false
+					st.setScrollbarScrubbing(false)
 					st.cam.SetDragging(false)
 				},
 				Children: []nsgocore.Node{
@@ -471,11 +474,13 @@ func renderHUDOverlay(
 						OnMouseDown: func(ev nsgocore.MouseButtonEvent) {
 							if ev.Button == nsgocore.MouseButtonLeft {
 								st.scrollbarDragging = true
+								st.setScrollbarScrubbing(true)
 								st.cam.SetDragging(true)
 							}
 						},
 						OnMouseUp: func(nsgocore.MouseButtonEvent) {
 							st.scrollbarDragging = false
+							st.setScrollbarScrubbing(false)
 							st.cam.SetDragging(false)
 						},
 						OnPan: func(ev nsgocore.PanEvent) {
@@ -485,6 +490,7 @@ func renderHUDOverlay(
 							}
 							if ev.Phase == nsgocore.GestureBegan {
 								st.scrollbarDragging = true
+								st.setScrollbarScrubbing(true)
 								scrubStartY = st.cam.y
 								st.cam.SetDragging(true)
 								return
@@ -496,10 +502,12 @@ func renderHUDOverlay(
 								usable := max(1.0, trackH-thumbH)
 								nextY := scrubStartY + (float64(ev.Translation.Y)/usable)*cam.maxScroll
 								st.cam.JumpTo(0, nextY)
+								st.notifyJump(false)
 								st.markDirty()
 								return
 							}
 							st.scrollbarDragging = false
+							st.setScrollbarScrubbing(false)
 							st.cam.SetDragging(false)
 						},
 					},
@@ -559,7 +567,15 @@ func renderHUDOverlay(
 				}
 				searchOpen.Set(false)
 				animate := animationsEnabled(cx, spec)
+				prevX, prevY := st.cam.x, st.cam.y
 				st.cam.FocusWorldRect(n.x.target, n.y.target, n.w.target, max(n.h.target, n.fullH), animate)
+				if st.motion != nil {
+					z := st.cam.safeZoom()
+					jumpDist := math.Hypot((st.cam.targetX-prevX)*z, (st.cam.targetY-prevY)*z)
+					if st.motion.IsAPIJumpDelta(jumpDist, st.cam.vpH) {
+						st.notifyJump(true)
+					}
+				}
 				if spec.SetSelection != nil {
 					spec.SetSelection([]string{id})
 				}
