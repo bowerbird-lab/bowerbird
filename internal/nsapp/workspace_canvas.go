@@ -50,6 +50,38 @@ func (w *Workspace) RefreshCanvases() {
 	go run()
 }
 
+func (w *Workspace) isCanvasViewActive() bool {
+	if w == nil || w.nav == nil {
+		return false
+	}
+	nav := w.nav.Get()
+	return nav == NavCanvases || (isPluginPageNav(nav) && w.activeCanvasEngine != nil)
+}
+
+func (w *Workspace) isCanvasViewActiveUntracked() bool {
+	if w == nil || w.nav == nil {
+		return false
+	}
+	nav := w.nav.GetUntracked()
+	return nav == NavCanvases || (isPluginPageNav(nav) && w.activeCanvasEngine != nil)
+}
+
+func (w *Workspace) preferredCanvasNav() string {
+	if w != nil && w.host != nil && w.host.pluginHost != nil {
+		for _, pl := range w.host.pluginHost.Plugins() {
+			if pl == nil || !pl.Enabled || len(pl.Manifest.UI.Pages) == 0 {
+				continue
+			}
+			for _, cap := range pl.Manifest.Capabilities {
+				if strings.EqualFold(strings.TrimSpace(cap), "canvas") {
+					return pluginPageNav(pl.Manifest.ID, pl.Manifest.UI.Pages[0].ID)
+				}
+			}
+		}
+	}
+	return NavCanvases
+}
+
 func (w *Workspace) OpenCanvas(id string) {
 	if w == nil || w.svc == nil {
 		return
@@ -61,8 +93,9 @@ func (w *Workspace) OpenCanvas(id string) {
 	w.FlushCanvasSave()
 	w.canvasID.Set(id)
 	w.ClearSelection()
-	if w.nav.Get() != NavCanvases {
-		w.nav.Set(NavCanvases)
+	curNav := w.nav.Get()
+	if curNav != NavCanvases && !isPluginPageNav(curNav) {
+		w.nav.Set(w.preferredCanvasNav())
 		w.folderID.Set("")
 		w.previewOpen.Set(false)
 		if !w.restoring {
@@ -110,8 +143,9 @@ func (w *Workspace) CreateAndOpenCanvas(name string, itemIDs ...string) {
 	w.canvasID.Set(c.ID)
 	w.activeCanvas.Set(c)
 	w.ClearSelection()
-	if w.nav.Get() != NavCanvases {
-		w.nav.Set(NavCanvases)
+	curNav := w.nav.Get()
+	if curNav != NavCanvases && !isPluginPageNav(curNav) {
+		w.nav.Set(w.preferredCanvasNav())
 		w.folderID.Set("")
 		w.previewOpen.Set(false)
 		if !w.restoring {

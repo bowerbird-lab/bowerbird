@@ -692,6 +692,11 @@ export interface NativeUINode {
     | "root"
     | "hud"
     | "panel"
+    | "canvasSurface"
+    | "canvasSidebar"
+    | "canvasHeader"
+    | "canvasHeaderActions"
+    | "canvasSettings"
     | "capsule"
     | "sidebarHeader"
     | "navItem"
@@ -751,6 +756,11 @@ export interface NativeUIAPI {
   clear(): void;
   renderSidebar?(node: NativeUINode | null): void;
   clearSidebar?(): void;
+  renderHeader?(
+    header: NativeUINode | { content?: NativeUINode | null; actions?: NativeUINode | null } | null,
+    actions?: NativeUINode | null
+  ): void;
+  clearHeader?(): void;
   setImage?(id: string, data: ArrayBuffer | ArrayBufferView | string | null): void;
   clearImage?(id: string): void;
 }
@@ -878,6 +888,97 @@ export interface NativeGesturesAPI {
   zoomAround(camera: NativeCameraState, sx: number, sy: number, factor: number): NativeCameraState;
 }
 
+export interface NativeCanvasBrushState {
+  color: string;
+  width: number;
+  stabilizationEnabled: boolean;
+  stabilizationStrength: number;
+  preserveCorners: boolean;
+}
+
+export interface NativeCanvasStrokeInput {
+  id?: string;
+  tool?: string;
+  color?: string;
+  width?: number;
+  opacity?: number;
+  targetItemId?: string;
+  text?: string;
+  index?: number;
+  points: Array<{ x: number; y: number; p?: number; pressure?: number }>;
+}
+
+export interface NativeCanvasState {
+  activeId: string;
+  tool: string;
+  brushColor: string;
+  brushWidth: number;
+  zoom: number;
+  camera: NativeCameraState;
+  selectedIds: string[];
+  selectedEdgeId: string;
+  nodeCount: number;
+  edgeCount: number;
+  groupCount: number;
+  strokeCount: number;
+  drawEditorNodeId: string;
+  aiBarOpen: boolean;
+}
+
+export interface NativeCanvasAPI {
+  list(): Array<{
+    id: string;
+    name: string;
+    itemCount: number;
+    strokeCount: number;
+    createdAt: number;
+    updatedAt: number;
+  }>;
+  active(): {
+    id: string;
+    name: string;
+    itemCount: number;
+    strokeCount: number;
+    createdAt: number;
+    updatedAt: number;
+  } | null;
+  refresh(): void;
+  open(id: string): void;
+  create(name?: string, itemIds?: string[]): void;
+  rename(id: string, name: string): void;
+  duplicate(id: string): void;
+  delete(id: string): void;
+  getState(): NativeCanvasState;
+  getTool(): string;
+  setTool(tool: string): void;
+  getBrush(): NativeCanvasBrushState;
+  setBrush(patch: Partial<NativeCanvasBrushState>): void;
+  addStroke(stroke: NativeCanvasStrokeInput): string;
+  replaceNodeStrokes(nodeId: string, strokes: NativeCanvasStrokeInput[]): void;
+  clearStrokes(nodeId?: string): void;
+  openDrawEditor(nodeId: string): void;
+  closeDrawEditor(): void;
+  addTextNode(title?: string, text?: string, fromNodeId?: string): void;
+  addBoardNode(title?: string, fromNodeId?: string): void;
+  addSubjectNode(title?: string, fromNodeId?: string): void;
+  addItems(itemIds: string[], worldX?: number, worldY?: number): void;
+  removeNodes(ids: string[]): void;
+  addEdge(fromId: string, toId: string): void;
+  removeEdge(edgeId: string): void;
+  groupSelected(label?: string): void;
+  ungroupSelected(): void;
+  stackSelected(): void;
+  arrange(mode: string): void;
+  getCamera(): NativeCameraState;
+  zoomAround(sx: number, sy: number, factor: number, persist?: boolean): void;
+  fitToView(): void;
+  screenToWorld(sx: number, sy: number): { x: number; y: number };
+  worldToScreen(wx: number, wy: number): { x: number; y: number };
+  undo(): void;
+  redo(): void;
+  openCreateDialog(itemIds?: string[]): void;
+}
+
 export interface NativePluginContext {
   item: PluginItem;
   gpu: NativeGpuAPI;
@@ -885,6 +986,7 @@ export interface NativePluginContext {
   scene3d: NativeScene3DAPI;
   viewport: NativeViewportAPI;
   gestures?: NativeGesturesAPI;
+  canvas?: NativeCanvasAPI;
   ui: NativeUIAPI;
   assets: NativeAssetsAPI;
   storage?: NativeStorageAPI;

@@ -2302,7 +2302,7 @@ func (w *Workspace) applyThumbnailUpdate(updated *core.Item) {
 		}
 	}
 	w.canvasItemCacheMu.Unlock()
-	if w.canvasRev != nil && w.nav != nil && w.nav.Get() == NavCanvases {
+	if w.canvasRev != nil && w.isCanvasViewActive() {
 		w.canvasRev.Set(w.canvasRev.Get() + 1)
 	}
 	items := w.items.Get()

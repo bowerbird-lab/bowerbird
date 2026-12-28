@@ -618,7 +618,7 @@ func (e *CanvasEngine) setSelectedIDs(ids []string) {
 }
 
 func (e *CanvasEngine) syncInspectorSelection() {
-	if e.ws == nil || e.ws.nav == nil || e.ws.nav.GetUntracked() != NavCanvases {
+	if e.ws == nil || !e.ws.isCanvasViewActiveUntracked() {
 		return
 	}
 	if len(e.selectedIDs) == 0 {

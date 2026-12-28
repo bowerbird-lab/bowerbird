@@ -73,6 +73,12 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 				if ws.nav.Get() == NavCanvases {
 					return renderCanvasHeaderContent(cx, host, ws, tr)
 				}
+				if isPluginPageNav(ws.nav.Get()) {
+					if slot := ws.PluginPageUI(); slot != nil && slot.Host != nil && slot.Host.HasHeaderContent() {
+						return slot.Host.RenderHeaderContent(cx)
+					}
+					return nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}}
+				}
 				if !isGalleryBrowseNav(ws.nav.Get()) {
 					return nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}}
 				}
@@ -87,6 +93,12 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 				}
 				if ws.nav.Get() == NavCanvases {
 					return renderCanvasHeaderActions(cx, ws, tr)
+				}
+				if isPluginPageNav(ws.nav.Get()) {
+					if slot := ws.PluginPageUI(); slot != nil && slot.Host != nil && slot.Host.HasHeaderActions() {
+						return slot.Host.RenderHeaderActions(cx)
+					}
+					return nil
 				}
 				if !isGalleryBrowseNav(ws.nav.Get()) {
 					return nil

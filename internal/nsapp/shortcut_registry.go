@@ -171,7 +171,7 @@ func activeShortcutContexts(ws *Workspace) []core.ShortcutContext {
 	if ws.nav != nil {
 		nav = ws.nav.Get()
 	}
-	if nav == NavCanvases {
+	if nav == NavCanvases || (isPluginPageNav(nav) && ws.activeCanvasEngine != nil) {
 		if ws.activeCanvas != nil && ws.activeCanvas.Get() != nil {
 			return []core.ShortcutContext{core.ShortcutContextCanvas, core.ShortcutContextApp}
 		}

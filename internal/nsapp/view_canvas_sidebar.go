@@ -358,7 +358,7 @@ func renderLibraryCanvasSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bund
 								"nav-canvas-"+c.ID,
 								strings.TrimSpace(c.Name),
 								icons.Infinity,
-								func() bool { return ws.nav.Get() == NavCanvases && ws.canvasID.Get() == c.ID },
+								func() bool { return ws.isCanvasViewActive() && ws.canvasID.Get() == c.ID },
 								countFn,
 								func() { ws.OpenCanvas(c.ID) },
 							),

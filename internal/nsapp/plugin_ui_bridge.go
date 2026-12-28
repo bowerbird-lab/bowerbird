@@ -66,12 +66,16 @@ type pluginUINode struct {
 }
 
 type pluginUIHost struct {
-	cx         *nsgocore.Scope
-	rootSig    *nsgocore.Signal[*pluginUINode]
-	sidebarSig *nsgocore.Signal[*pluginUINode]
-	imageVer   *nsgocore.Signal[uint64]
-	postUI   func(func())
-	onAct    func(actionID string, value any)
+	cx               *nsgocore.Scope
+	host             *Host
+	ws               *Workspace
+	rootSig          *nsgocore.Signal[*pluginUINode]
+	sidebarSig       *nsgocore.Signal[*pluginUINode]
+	headerContentSig *nsgocore.Signal[*pluginUINode]
+	headerActionsSig *nsgocore.Signal[*pluginUINode]
+	imageVer         *nsgocore.Signal[uint64]
+	postUI           func(func())
+	onAct            func(actionID string, value any)
 
 	imagesMu   sync.RWMutex
 	images     map[string]nsgocore.ImageSource
@@ -80,6 +84,14 @@ type pluginUIHost struct {
 	inputsMu    sync.Mutex
 	inputSigs   map[string]*nsgocore.Signal[string]
 	inputSynced map[string]string
+}
+
+func (u *pluginUIHost) setWorkspace(host *Host, ws *Workspace) {
+	if u == nil {
+		return
+	}
+	u.host = host
+	u.ws = ws
 }
 
 func newPluginUIHost(cx *nsgocore.Scope, postUI func(func()), onAct func(actionID string, value any)) *pluginUIHost {
@@ -91,15 +103,17 @@ func newPluginUIHost(cx *nsgocore.Scope, postUI func(func()), onAct func(actionI
 		}
 	}
 	return &pluginUIHost{
-		cx:          cx,
-		rootSig:     nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
-		sidebarSig:  nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
-		imageVer:    nsgocore.NewSignal(cx, uint64(0)),
-		postUI:      postUI,
-		onAct:       onAct,
-		images:      make(map[string]nsgocore.ImageSource),
-		inputSigs:   make(map[string]*nsgocore.Signal[string]),
-		inputSynced: make(map[string]string),
+		cx:               cx,
+		rootSig:          nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
+		sidebarSig:       nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
+		headerContentSig: nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
+		headerActionsSig: nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
+		imageVer:         nsgocore.NewSignal(cx, uint64(0)),
+		postUI:           postUI,
+		onAct:            onAct,
+		images:           make(map[string]nsgocore.ImageSource),
+		inputSigs:        make(map[string]*nsgocore.Signal[string]),
+		inputSynced:      make(map[string]string),
 	}
 }
 
@@ -156,6 +170,52 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 	clearSidebarFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
 		u.postUI(func() {
 			u.sidebarSig.Set(nil)
+		})
+		return moejs.Undefined(), nil
+	})
+
+	renderHeaderFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		var contentNode, actionsNode *pluginUINode
+		if len(args) > 0 && !args[0].IsNull() && !args[0].IsUndefined() {
+			raw, err := rt.ToGo(args[0])
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			if m, ok := raw.(map[string]any); ok {
+				if c, has := m["content"]; has {
+					if parsed, ok := parsePluginUINode(c); ok {
+						contentNode = &parsed
+					}
+				} else if parsed, ok := parsePluginUINode(m); ok {
+					contentNode = &parsed
+				}
+				if a, has := m["actions"]; has {
+					if parsed, ok := parsePluginUINode(a); ok {
+						actionsNode = &parsed
+					}
+				}
+			}
+		}
+		if len(args) > 1 && !args[1].IsNull() && !args[1].IsUndefined() {
+			raw, err := rt.ToGo(args[1])
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			if parsed, ok := parsePluginUINode(raw); ok {
+				actionsNode = &parsed
+			}
+		}
+		u.postUI(func() {
+			u.headerContentSig.Set(contentNode)
+			u.headerActionsSig.Set(actionsNode)
+		})
+		return moejs.Undefined(), nil
+	})
+
+	clearHeaderFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		u.postUI(func() {
+			u.headerContentSig.Set(nil)
+			u.headerActionsSig.Set(nil)
 		})
 		return moejs.Undefined(), nil
 	})
@@ -221,6 +281,8 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 		"clear":         clearFn,
 		"renderSidebar": renderSidebarFn,
 		"clearSidebar":  clearSidebarFn,
+		"renderHeader":  renderHeaderFn,
+		"clearHeader":   clearHeaderFn,
 		"setImage":      setImageFn,
 		"clearImage":    clearImageFn,
 	}
@@ -336,6 +398,40 @@ func (u *pluginUIHost) RenderSidebar(cx *nsgocore.Scope) nsgocore.Node {
 	})
 }
 
+func (u *pluginUIHost) HasHeaderContent() bool {
+	if u == nil || u.headerContentSig == nil {
+		return false
+	}
+	return u.headerContentSig.Get() != nil
+}
+
+func (u *pluginUIHost) RenderHeaderContent(cx *nsgocore.Scope) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		root := u.headerContentSig.Get()
+		if root == nil {
+			return nil
+		}
+		return u.renderNode(cx, *root, true)
+	})
+}
+
+func (u *pluginUIHost) HasHeaderActions() bool {
+	if u == nil || u.headerActionsSig == nil {
+		return false
+	}
+	return u.headerActionsSig.Get() != nil
+}
+
+func (u *pluginUIHost) RenderHeaderActions(cx *nsgocore.Scope) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		root := u.headerActionsSig.Get()
+		if root == nil {
+			return nil
+		}
+		return u.renderNode(cx, *root, true)
+	})
+}
+
 func (u *pluginUIHost) ensureInputSignal(actionID string, initial string, hasInitial bool) *nsgocore.Signal[string] {
 	u.inputsMu.Lock()
 	defer u.inputsMu.Unlock()
@@ -377,6 +473,21 @@ func applyBoxSizing(st *nsgocore.Style, n pluginUINode) {
 func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded bool) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	switch strings.ToLower(strings.TrimSpace(n.Type)) {
+	case "canvassurface":
+		return renderPluginCanvasSurface(cx, u.host, u.ws)
+
+	case "canvassidebar":
+		return renderPluginCanvasSidebar(cx, u.host, u.ws)
+
+	case "canvasheader":
+		return renderPluginCanvasHeaderContent(cx, u.host, u.ws)
+
+	case "canvasheaderactions":
+		return renderPluginCanvasHeaderActions(cx, u.host, u.ws)
+
+	case "canvassettings":
+		return renderPluginCanvasSettings(cx, u.host, u.ws)
+
 	case "window", "root":
 		pad := n.Padding
 		if pad <= 0 {

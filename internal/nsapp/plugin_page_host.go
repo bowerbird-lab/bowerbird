@@ -178,9 +178,9 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 			dispatchPluginUIAction(s, actionID, value)
 		})
 	}
+	uiHost.setWorkspace(host, ws)
 
-	sidebarMode := strings.ToLower(strings.TrimSpace(entry.Sidebar))
-	if ws != nil && (sidebarMode == "left" || sidebarMode == "right") {
+	if ws != nil {
 		title := strings.TrimSpace(entry.Title)
 		if title == "" && pl != nil {
 			title = pl.Manifest.Name
@@ -209,6 +209,7 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				out := map[string]any{
 					"storage":  storage.installBinding(rt, loop),
 					"gestures": makePluginGesturesBinding(rt),
+					"canvas":   makePluginCanvasBinding(rt, loop, host, ws),
 					"assets": map[string]any{
 						"save": nativeAssetSaveFunc(rt, loop, host, pl, item),
 					},
