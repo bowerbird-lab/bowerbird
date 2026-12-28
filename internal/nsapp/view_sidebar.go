@@ -41,7 +41,8 @@ func railActionDefs(host *Host, ws *Workspace, tr *i18n.Bundle) (map[string]rail
 			label:  tr.T("sidebar.allItems"),
 			icon:   icons.LayoutGrid,
 			active: func() bool {
-				return ws.nav.Get() != NavTags && ws.nav.Get() != NavCanvases
+				nav := ws.nav.Get()
+				return nav != NavTags && nav != NavCanvases && !isPluginPageNav(nav)
 			},
 			run: func() { ws.Navigate(NavAll, "") },
 		},
@@ -87,15 +88,29 @@ func railActionDefs(host *Host, ws *Workspace, tr *i18n.Bundle) (map[string]rail
 		if iconFn == nil {
 			iconFn = icons.Sparkles
 		}
-		defs[act.ID] = railActionDef{
-			id:     act.ID,
-			testID: "rail-plugin-" + act.PluginID + "-" + act.ActionID,
-			label:  act.Title,
-			icon:   iconFn,
-			active: func() bool { return false },
-			run: func() {
-				_ = host.OpenPluginWindow(act.PluginID, act.WindowID, nil)
-			},
+		if act.Type == "page" {
+			targetNav := pluginPageNav(act.PluginID, act.PageID)
+			defs[act.ID] = railActionDef{
+				id:     act.ID,
+				testID: "rail-plugin-" + act.PluginID + "-" + act.ActionID,
+				label:  act.Title,
+				icon:   iconFn,
+				active: func() bool { return ws.nav.Get() == targetNav },
+				run: func() {
+					ws.Navigate(targetNav, "")
+				},
+			}
+		} else {
+			defs[act.ID] = railActionDef{
+				id:     act.ID,
+				testID: "rail-plugin-" + act.PluginID + "-" + act.ActionID,
+				label:  act.Title,
+				icon:   iconFn,
+				active: func() bool { return false },
+				run: func() {
+					_ = host.OpenPluginWindow(act.PluginID, act.WindowID, nil)
+				},
+			}
 		}
 		extraIDs = append(extraIDs, act.ID)
 	}
@@ -693,8 +708,13 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 					},
 				}
 			}
-			if !isMobile && ws.nav.Get() == NavCanvases {
-				return renderCanvasSidebar(cx, host, ws, tr)
+			if !isMobile {
+				if _, entry, ok := activePluginPageEntry(host, ws); ok && strings.EqualFold(strings.TrimSpace(entry.Sidebar), "left") {
+					return renderPluginPageSidebar(cx, host, ws)
+				}
+				if ws.nav.Get() == NavCanvases {
+					return renderCanvasSidebar(cx, host, ws, tr)
+				}
 			}
 			topNode := nsgocore.View{
 				TestID: "sidebar-lib-header",

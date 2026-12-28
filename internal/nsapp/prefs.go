@@ -54,8 +54,8 @@ const (
 )
 
 var (
-	DefaultRailOrder  = []string{RailItemAll, RailItemCanvases, RailItemTags, RailItemLogs}
-	DefaultRailPinned = []string{RailItemAll, RailItemCanvases, RailItemTags}
+	DefaultRailOrder  = []string{RailItemAll, RailItemTags, RailItemLogs}
+	DefaultRailPinned = []string{RailItemAll, RailItemTags}
 )
 
 func isRailPluginID(id string) bool {

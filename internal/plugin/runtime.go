@@ -347,6 +347,21 @@ func (h *Host) installGlobalsContext(callCtx context.Context, rt *moejs.Runtime,
 	if p.Manifest.Permissions.OpenExternal {
 		host["platformOpen"] = platformOpen
 	}
+	if sqliteAPI := h.buildSQLiteBinding(rt, p); sqliteAPI != nil {
+		host["sqlite"] = sqliteAPI
+	}
+	if fsAPI := h.buildFSBinding(rt, p); fsAPI != nil {
+		host["fs"] = fsAPI
+	}
+	if libAPI := h.buildLibraryBinding(callCtx, rt, p); libAPI != nil {
+		host["library"] = libAPI
+	}
+	if mlAPI := h.buildMLBinding(rt, p); mlAPI != nil {
+		host["ml"] = mlAPI
+	}
+	if pluginsAPI := h.buildPluginsBinding(callCtx, rt, p); pluginsAPI != nil {
+		host["plugins"] = pluginsAPI
+	}
 	if hasAssetPermission(p.Manifest, "read") {
 		if render3D := h.currentRender3DThumbnailFunc(); render3D != nil {
 			host["scene3d"] = map[string]any{

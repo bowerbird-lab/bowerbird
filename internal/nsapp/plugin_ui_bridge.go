@@ -12,6 +12,8 @@ import (
 	"bowerbird/internal/plugin"
 	appui "bowerbird/pkg/ui"
 
+	"github.com/owocc/bowerbird/shared/icons"
+
 	"github.com/MoeForge/moejs"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -27,6 +29,9 @@ type pluginUINode struct {
 	Title       string
 	Text        string
 	Subtext     string
+	Icon        string
+	ActionIcon  string
+	Count       string
 	ActionID    string
 	Placeholder string
 	TextValue   string
@@ -61,9 +66,10 @@ type pluginUINode struct {
 }
 
 type pluginUIHost struct {
-	cx       *nsgocore.Scope
-	rootSig  *nsgocore.Signal[*pluginUINode]
-	imageVer *nsgocore.Signal[uint64]
+	cx         *nsgocore.Scope
+	rootSig    *nsgocore.Signal[*pluginUINode]
+	sidebarSig *nsgocore.Signal[*pluginUINode]
+	imageVer   *nsgocore.Signal[uint64]
 	postUI   func(func())
 	onAct    func(actionID string, value any)
 
@@ -87,6 +93,7 @@ func newPluginUIHost(cx *nsgocore.Scope, postUI func(func()), onAct func(actionI
 	return &pluginUIHost{
 		cx:          cx,
 		rootSig:     nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
+		sidebarSig:  nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
 		imageVer:    nsgocore.NewSignal(cx, uint64(0)),
 		postUI:      postUI,
 		onAct:       onAct,
@@ -121,6 +128,34 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 	clearFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
 		u.postUI(func() {
 			u.rootSig.Set(nil)
+		})
+		return moejs.Undefined(), nil
+	})
+
+	renderSidebarFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if len(args) == 0 || args[0].IsNull() || args[0].IsUndefined() {
+			u.postUI(func() {
+				u.sidebarSig.Set(nil)
+			})
+			return moejs.Undefined(), nil
+		}
+		raw, err := rt.ToGo(args[0])
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		node, ok := parsePluginUINode(raw)
+		if !ok {
+			return moejs.Undefined(), errors.New("ui.renderSidebar requires a valid node object")
+		}
+		u.postUI(func() {
+			u.sidebarSig.Set(&node)
+		})
+		return moejs.Undefined(), nil
+	})
+
+	clearSidebarFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		u.postUI(func() {
+			u.sidebarSig.Set(nil)
 		})
 		return moejs.Undefined(), nil
 	})
@@ -182,10 +217,12 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 	})
 
 	return map[string]any{
-		"render":     renderFn,
-		"clear":      clearFn,
-		"setImage":   setImageFn,
-		"clearImage": clearImageFn,
+		"render":        renderFn,
+		"clear":         clearFn,
+		"renderSidebar": renderSidebarFn,
+		"clearSidebar":  clearSidebarFn,
+		"setImage":      setImageFn,
+		"clearImage":    clearImageFn,
 	}
 }
 
@@ -282,6 +319,23 @@ func (u *pluginUIHost) RenderWindow(cx *nsgocore.Scope) nsgocore.Node {
 	})
 }
 
+func (u *pluginUIHost) HasSidebar() bool {
+	if u == nil || u.sidebarSig == nil {
+		return false
+	}
+	return u.sidebarSig.Get() != nil
+}
+
+func (u *pluginUIHost) RenderSidebar(cx *nsgocore.Scope) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		root := u.sidebarSig.Get()
+		if root == nil {
+			return nil
+		}
+		return u.renderNode(cx, *root, true)
+	})
+}
+
 func (u *pluginUIHost) ensureInputSignal(actionID string, initial string, hasInitial bool) *nsgocore.Signal[string] {
 	u.inputsMu.Lock()
 	defer u.inputsMu.Unlock()
@@ -359,13 +413,62 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				Children: u.renderChildren(cx, n.Children, true),
 			}
 		}
-		width := n.Width
-		if width <= 0 {
-			width = 256
-		}
+		pos := strings.ToLower(strings.TrimSpace(n.Position))
 		pad := n.Padding
 		if pad <= 0 {
 			pad = 10
+		}
+		radius := n.Radius
+		if radius <= 0 {
+			radius = 12
+		}
+		if pos == "top-left" || pos == "top-center" || pos == "top-right" || pos == "bottom-left" || pos == "bottom-center" || pos == "bottom-right" {
+			capsule := nsgocore.Style{
+				Direction:     nsgocore.Column,
+				Gap:           nsgocore.Points(gap),
+				Padding:       nsgocore.All(nsgocore.Points(pad)),
+				CornerRadius:  nsgocore.Points(radius),
+				Background:    colors.Surface(),
+				BorderWidth:   1,
+				BorderColor:   colors.Border(),
+				PointerEvents: nsgocore.PointerEventsAuto,
+			}
+			applyBoxSizing(&capsule, n)
+			anchor := nsgocore.Style{
+				Position:      nsgocore.Absolute,
+				Left:          nsgocore.Pt(16),
+				Right:         nsgocore.Pt(16),
+				Direction:     nsgocore.Row,
+				PointerEvents: nsgocore.PointerEventsBoxNone,
+			}
+			if strings.HasPrefix(pos, "top-") {
+				anchor.Top = nsgocore.Pt(56)
+			} else {
+				anchor.Bottom = nsgocore.Pt(18)
+			}
+			switch {
+			case strings.HasSuffix(pos, "-left"):
+				anchor.JustifyContent = nsgocore.JustifyStart
+			case strings.HasSuffix(pos, "-right"):
+				anchor.JustifyContent = nsgocore.JustifyEnd
+			default:
+				anchor.JustifyContent = nsgocore.JustifyCenter
+			}
+			return nsgocore.View{
+				TestID: "plugin-native-ui-hud-anchor",
+				Style:  anchor,
+				Children: []nsgocore.Node{
+					nsgocore.View{
+						TestID:   "plugin-native-ui-panel",
+						Style:    capsule,
+						Children: u.renderChildren(cx, n.Children, false),
+					},
+				},
+			}
+		}
+		width := n.Width
+		if width <= 0 {
+			width = 256
 		}
 		style := nsgocore.Style{
 			Position:      nsgocore.Absolute,
@@ -375,13 +478,13 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			Direction:     nsgocore.Column,
 			Gap:           nsgocore.Points(gap),
 			Padding:       nsgocore.All(nsgocore.Points(pad)),
-			CornerRadius:  12,
+			CornerRadius:  nsgocore.Points(radius),
 			Background:    colors.Surface(),
 			BorderWidth:   1,
 			BorderColor:   colors.Border(),
 			PointerEvents: nsgocore.PointerEventsAuto,
 		}
-		if strings.EqualFold(n.Position, "left") {
+		if pos == "left" {
 			style.Left = nsgocore.Pt(16)
 		} else {
 			style.Right = nsgocore.Pt(16)
@@ -389,6 +492,20 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		return nsgocore.View{
 			TestID:   "plugin-native-ui-panel",
 			Style:    style,
+			Children: u.renderChildren(cx, n.Children, false),
+		}
+
+	case "hud":
+		return nsgocore.View{
+			TestID: "plugin-native-ui-hud",
+			Style: nsgocore.Style{
+				Position:      nsgocore.Absolute,
+				Left:          nsgocore.Pt(0),
+				Top:           nsgocore.Pt(0),
+				Right:         nsgocore.Pt(0),
+				Bottom:        nsgocore.Pt(0),
+				PointerEvents: nsgocore.PointerEventsBoxNone,
+			},
 			Children: u.renderChildren(cx, n.Children, false),
 		}
 
@@ -692,6 +809,205 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		}
 		return imgNode
 
+	case "sidebarHeader":
+		var lead []nsgocore.Node
+		if icName := strings.TrimSpace(n.Icon); icName != "" {
+			if ic := icons.Load(icName); ic != nil {
+				captured := ic
+				lead = append(lead, icons.Node(func() *icons.Icon { return captured }, 15, colors.Accent))
+			}
+		}
+		lead = append(lead, nsgocore.Text{
+			Content:   n.Title,
+			MaxLines:  1,
+			Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+			StyleFunc: ui.Colored(colors.Text),
+		})
+		children := []nsgocore.Node{
+			nsgocore.View{
+				Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+				Children: lead,
+			},
+		}
+		if n.ActionID != "" {
+			actionID := n.ActionID
+			actIconName := strings.TrimSpace(n.ActionIcon)
+			if actIconName == "" {
+				actIconName = "plus"
+			}
+			ic := icons.Load(actIconName)
+			if ic == nil {
+				ic = icons.Plus()
+			}
+			captured := ic
+			children = append(children, appui.GhostIconButton("plugin-sidebar-hdr-"+actionID, func() *icons.Icon { return captured }, n.Text, 24, func() {
+				if u.onAct != nil {
+					u.onAct(actionID, nil)
+				}
+			}))
+		}
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:      nsgocore.Row,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifySpaceBetween,
+				Height:         nsgocore.Pt(appui.PanelHeaderHeight),
+				Padding:        nsgocore.Symmetric(0, 12),
+				FlexShrink:     nsgocore.NoShrink,
+			},
+			Children: children,
+		}
+
+	case "navItem":
+		actionID := n.ActionID
+		active := n.Active
+		var rowChildren []nsgocore.Node
+		if icName := strings.TrimSpace(n.Icon); icName != "" {
+			if ic := icons.Load(icName); ic != nil {
+				captured := ic
+				tint := colors.Muted
+				if active {
+					tint = colors.Accent
+				}
+				rowChildren = append(rowChildren, icons.Node(func() *icons.Icon { return captured }, 14, tint))
+			}
+		}
+		textCol := colors.Text
+		if !active && n.Tone == "muted" {
+			textCol = colors.Muted
+		}
+		labelNodes := []nsgocore.Node{
+			nsgocore.Text{
+				Content:   n.Text,
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ternaryWeight(active, ui.Medium, ui.Regular)},
+				StyleFunc: ui.Colored(textCol),
+			},
+		}
+		if strings.TrimSpace(n.Subtext) != "" {
+			labelNodes = append(labelNodes, nsgocore.Text{
+				Content:   n.Subtext,
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 10.5},
+				StyleFunc: ui.Colored(colors.Faint),
+			})
+		}
+		rowChildren = append(rowChildren, nsgocore.View{
+			Style:    nsgocore.Style{Direction: nsgocore.Column, FlexGrow: 1, MinWidth: nsgocore.Pt(0), Gap: 1},
+			Children: labelNodes,
+		})
+		if strings.TrimSpace(n.Count) != "" {
+			rowChildren = append(rowChildren, ui.Text(n.Count, 11, ui.Regular, colors.Faint))
+		}
+		bg := nsgocore.Transparent
+		if active {
+			bg = colors.Hover()
+		}
+		return nsgocore.View{
+			Role: nsgocore.RoleButton,
+			Style: nsgocore.Style{
+				Direction:    nsgocore.Row,
+				AlignItems:   nsgocore.AlignCenter,
+				Gap:          8,
+				Padding:      nsgocore.Symmetric(6, 10),
+				CornerRadius: 8,
+				Background:   bg,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Background: bg,
+					Hover:      &nsgocore.Style{Background: colors.Hover()},
+				}
+			},
+			OnPress: func(nsgocore.PressEvent) {
+				if u.onAct != nil && actionID != "" {
+					u.onAct(actionID, nil)
+				}
+			},
+			Children: rowChildren,
+		}
+
+	case "iconButton":
+		actionID := n.ActionID
+		active := n.Active
+		disabled := n.Disabled
+		ic := icons.Load(strings.TrimSpace(n.Icon))
+		if ic == nil {
+			ic = icons.Sparkles()
+		}
+		captured := ic
+		size := n.Width
+		if size <= 0 {
+			size = 28
+		}
+		iconSz := nsgocore.Points(15)
+		if size <= 24 {
+			iconSz = 13
+		}
+		bg := nsgocore.Transparent
+		if active {
+			bg = colors.Accent()
+		}
+		tint := colors.Muted
+		if active {
+			tint = colors.OnAccent
+		} else if disabled {
+			tint = colors.Faint
+		}
+		return nsgocore.View{
+			Role:  nsgocore.RoleButton,
+			Label: n.Text,
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pt(nsgocore.Points(size)),
+				Height:         nsgocore.Pt(nsgocore.Points(size)),
+				CornerRadius:   7,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				Background:     bg,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if active {
+					return nsgocore.Style{Background: colors.Accent()}
+				}
+				return nsgocore.Style{
+					Background: nsgocore.Transparent,
+					Hover:      &nsgocore.Style{Background: colors.Hover()},
+				}
+			},
+			OnPress: func(nsgocore.PressEvent) {
+				if !disabled && u.onAct != nil && actionID != "" {
+					u.onAct(actionID, nil)
+				}
+			},
+			Children: []nsgocore.Node{
+				icons.Node(func() *icons.Icon { return captured }, iconSz, tint),
+			},
+		}
+
+	case "capsule":
+		pad := n.Padding
+		if pad <= 0 {
+			pad = 6
+		}
+		radius := n.Radius
+		if radius <= 0 {
+			radius = 999
+		}
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:     nsgocore.Row,
+				AlignItems:    nsgocore.AlignCenter,
+				Gap:           nsgocore.Points(n.Gap),
+				Padding:       nsgocore.Symmetric(nsgocore.Points(pad), nsgocore.Points(pad+4)),
+				CornerRadius:  nsgocore.Points(radius),
+				Background:    colors.Surface(),
+				BorderWidth:   1,
+				BorderColor:   colors.Border(),
+				PointerEvents: nsgocore.PointerEventsAuto,
+			},
+			Children: u.renderChildren(cx, n.Children, embedded),
+		}
+
 	case "toggle":
 		actionID := n.ActionID
 		checked := n.Checked
@@ -787,6 +1103,13 @@ func ternaryColor(cond bool, a, b nsgocore.Color) nsgocore.Color {
 	return b
 }
 
+func ternaryWeight(cond bool, a, b nsgocore.FontWeight) nsgocore.FontWeight {
+	if cond {
+		return a
+	}
+	return b
+}
+
 func parsePluginUINode(raw any) (pluginUINode, bool) {
 	m, ok := raw.(map[string]any)
 	if !ok {
@@ -797,6 +1120,9 @@ func parsePluginUINode(raw any) (pluginUINode, bool) {
 		Title:       strVal(m["title"]),
 		Text:        strVal(m["text"]),
 		Subtext:     strVal(m["subtext"]),
+		Icon:        strVal(m["icon"]),
+		ActionIcon:  strVal(m["actionIcon"]),
+		Count:       strVal(m["count"]),
 		ActionID:    strVal(m["actionId"]),
 		Placeholder: strVal(m["placeholder"]),
 		Src:         strVal(m["src"]),

@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -289,6 +290,21 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 		},
 		"log":       logFn,
 		"setStatus": setStatus,
+	}
+	if sqliteAPI := s.host.buildSQLiteBinding(s.rt, opts.Plugin); sqliteAPI != nil {
+		ctxObj["sqlite"] = sqliteAPI
+	}
+	if fsAPI := s.host.buildFSBinding(s.rt, opts.Plugin); fsAPI != nil {
+		ctxObj["fs"] = fsAPI
+	}
+	if libAPI := s.host.buildLibraryBinding(context.Background(), s.rt, opts.Plugin); libAPI != nil {
+		ctxObj["library"] = libAPI
+	}
+	if mlAPI := s.host.buildMLBinding(s.rt, opts.Plugin); mlAPI != nil {
+		ctxObj["ml"] = mlAPI
+	}
+	if pluginsAPI := s.host.buildPluginsBinding(context.Background(), s.rt, opts.Plugin); pluginsAPI != nil {
+		ctxObj["plugins"] = pluginsAPI
 	}
 	if opts.Bindings != nil {
 		extra, err := opts.Bindings(s.rt, s.loop)

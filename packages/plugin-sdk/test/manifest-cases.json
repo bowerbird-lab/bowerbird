@@ -253,5 +253,67 @@
         "rail": [{ "id": "flow", "type": "window", "title": "Google Flow", "window": "flow", "icon": "../icon.svg" }]
       }
     }
+  },
+  {
+    "name": "valid-gpu-page-and-dynamic-mcp",
+    "valid": true,
+    "manifest": {
+      "id": "official.infinite-canvas",
+      "name": "Infinite Canvas",
+      "version": "1.0.0",
+      "main": "index.js",
+      "hooks": ["mcpTool"],
+      "permissions": {
+        "assets": ["read", "write"],
+        "sqlite": true,
+        "mcp": true
+      },
+      "ui": {
+        "pages": [{ "id": "canvas", "title": "Infinite Canvas", "mode": "native", "nativeEntry": "native.js", "gpu": true }],
+        "rail": [{ "id": "canvas", "type": "page", "title": "Canvas", "page": "canvas" }]
+      },
+      "mcp": {
+        "tools": [
+          {
+            "name": "render_canvas",
+            "title": "Render Canvas",
+            "description": "Render an infinite canvas to an image",
+            "readOnly": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "reject-mcp-tools-without-permission",
+    "valid": false,
+    "manifest": {
+      "id": "example.mcp-no-perm",
+      "name": "MCP No Perm",
+      "version": "1.0.0",
+      "main": "index.js",
+      "hooks": ["mcpTool"],
+      "mcp": {
+        "tools": [
+          {
+            "name": "my_tool",
+            "description": "Missing mcp permission"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "reject-rail-page-missing-page",
+    "valid": false,
+    "manifest": {
+      "id": "example.rail-missing-page",
+      "name": "Rail Missing Page",
+      "version": "1.0.0",
+      "ui": {
+        "pages": [{ "id": "canvas", "nativeEntry": "native.js", "gpu": true }],
+        "rail": [{ "id": "canvas", "type": "page", "title": "Canvas", "page": "missing" }]
+      }
+    }
   }
 ]

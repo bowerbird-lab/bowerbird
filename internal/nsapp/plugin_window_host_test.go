@@ -354,9 +354,9 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 	app.Find("id:plugin-card-test.config-plugin")
 	app.Press("id:plugin-card-more-builtin.video")
 	app.Settle()
-	if app.Exists("id:plugin-card-uninstall-builtin.video") {
-		t.Fatalf("builtin plugin must not expose uninstall button")
-	}
+	app.Find("id:plugin-card-uninstall-builtin.video")
+	app.Press("id:plugin-card-more-builtin.video")
+	app.Settle()
 	app.Press("id:plugin-card-more-test.config-plugin")
 	app.Settle()
 	app.Find("id:plugin-card-uninstall-test.config-plugin")
@@ -429,7 +429,6 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 	app.Find("id:plugin-uninstall-dialog")
 	app.Press("id:plugin-uninstall-confirm")
 
-	app.Find("id:plugins-empty")
 	if app.Exists("id:plugin-detail-view") {
 		t.Fatalf("expected detail view to close after uninstalling active plugin")
 	}
@@ -441,6 +440,18 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 	}
 	if _, err := os.Stat(pDir); !os.IsNotExist(err) {
 		t.Fatalf("expected plugin directory %s to be deleted, stat err=%v", pDir, err)
+	}
+
+	app.Press("id:plugin-card-more-builtin.video")
+	app.Settle()
+	app.Press("id:plugin-card-uninstall-builtin.video")
+	app.Find("id:plugin-uninstall-dialog")
+	app.Press("id:plugin-uninstall-confirm")
+	if app.Exists("id:plugin-card-builtin.video") {
+		t.Fatalf("uninstalled builtin plugin card should be removed from grid")
+	}
+	if _, ok := host.pluginHost.Get("builtin.video"); ok {
+		t.Fatalf("uninstalled builtin plugin should be removed from pluginHost")
 	}
 }
 

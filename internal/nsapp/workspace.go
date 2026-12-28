@@ -114,6 +114,7 @@ type Workspace struct {
 	mobilePreviewChromeVisible *nsgocore.Signal[bool]
 	inspectorTab               *nsgocore.Signal[string]
 	previewPluginUI            *nsgocore.Signal[*previewPluginInspectorSlot]
+	pluginPageUI               *nsgocore.Signal[*previewPluginInspectorSlot]
 	rowHeight                  *nsgocore.Signal[float64]
 	rowHeightSaveTimer         *time.Timer
 	zoomAnimate                bool
@@ -361,6 +362,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.mobileFiltersOpen = nsgocore.NewSignal(cx, false)
 	w.inspectorTab = nsgocore.NewSignal(cx, "details")
 	w.previewPluginUI = nsgocore.NewSignalFunc[*previewPluginInspectorSlot](cx, nil, nil)
+	w.pluginPageUI = nsgocore.NewSignalFunc[*previewPluginInspectorSlot](cx, nil, nil)
 	w.rowHeight = nsgocore.NewSignal(cx, p.RowHeight)
 	w.nav = nsgocore.NewSignal(cx, NavAll)
 	w.folderID = nsgocore.NewSignal(cx, "")
@@ -951,7 +953,10 @@ func (w *Workspace) AISearchAvailable() bool {
 	}
 	if w.host != nil {
 		_ = w.host.PluginVersion()
-		return w.host.NativeFeature(core.AISearchPluginID)
+		if w.host.NativeFeature(core.AISearchPluginID) {
+			return true
+		}
+		return w.host.pluginHost != nil && w.host.pluginHost.HasEnabledCapability("search")
 	}
 	return true
 }
@@ -3666,6 +3671,30 @@ func (w *Workspace) ClearPreviewPluginUI(host *pluginUIHost) {
 		if w.InspectorTab() == "plugin" {
 			w.SetInspectorTab("details")
 		}
+	}
+}
+
+func (w *Workspace) PluginPageUI() *previewPluginInspectorSlot {
+	if w == nil || w.pluginPageUI == nil {
+		return nil
+	}
+	return w.pluginPageUI.Get()
+}
+
+func (w *Workspace) SetPluginPageUI(slot *previewPluginInspectorSlot) {
+	if w == nil || w.pluginPageUI == nil {
+		return
+	}
+	w.pluginPageUI.Set(slot)
+}
+
+func (w *Workspace) ClearPluginPageUI(host *pluginUIHost) {
+	if w == nil || w.pluginPageUI == nil {
+		return
+	}
+	cur := w.pluginPageUI.Get()
+	if cur != nil && (host == nil || cur.Host == host) {
+		w.pluginPageUI.Set(nil)
 	}
 }
 

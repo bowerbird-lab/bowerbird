@@ -12,7 +12,7 @@ import (
 )
 
 func isGalleryBrowseNav(nav string) bool {
-	return nav != NavTags && nav != NavCanvases
+	return nav != NavTags && nav != NavCanvases && !isPluginPageNav(nav)
 }
 
 const zoomThrottleInterval = 32 * time.Millisecond

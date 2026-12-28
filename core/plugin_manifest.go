@@ -27,7 +27,9 @@ type PluginManifest struct {
 	URLPatterns   []string                    `json:"urlPatterns,omitempty"`
 	URLHosts      []string                    `json:"urlHosts,omitempty"`
 	Permissions   PluginPermissions           `json:"permissions,omitempty"`
+	Dependencies  []PluginDependency          `json:"dependencies,omitempty"`
 	UI            PluginUI                    `json:"ui,omitempty"`
+	MCP           PluginMCP                   `json:"mcp,omitempty"`
 	Settings      []PluginSetting             `json:"settings,omitempty"`
 	Hooks         []string                    `json:"hooks,omitempty"`
 	Icon          string                      `json:"icon,omitempty"`
@@ -61,6 +63,8 @@ type PreviewContribution struct {
 type PluginUI struct {
 	Panels    []PluginUIEntry         `json:"panels,omitempty"`
 	Windows   []PluginUIEntry         `json:"windows,omitempty"`
+	Pages     []PluginUIEntry         `json:"pages,omitempty"`
+	Settings  *PluginUIEntry          `json:"settings,omitempty"`
 	Inspector []PluginInspectorAction `json:"inspector,omitempty"`
 	Rail      []PluginRailAction      `json:"rail,omitempty"`
 }
@@ -76,7 +80,8 @@ type PluginRailAction struct {
 	ID     string `json:"id"`
 	Type   string `json:"type"`
 	Title  string `json:"title"`
-	Window string `json:"window"`
+	Window string `json:"window,omitempty"`
+	Page   string `json:"page,omitempty"`
 	Icon   string `json:"icon,omitempty"`
 }
 
@@ -88,14 +93,67 @@ type PluginUIEntry struct {
 	NativeEntry        string `json:"nativeEntry,omitempty"`
 	Entry              string `json:"entry,omitempty"`
 	URL                string `json:"url,omitempty"`
+	GPU                bool   `json:"gpu,omitempty"`
+	Floating           bool   `json:"floating,omitempty"`
+	Sidebar            string `json:"sidebar,omitempty"`
 	InterceptDownloads bool   `json:"interceptDownloads,omitempty"`
+}
+
+type PluginDependency struct {
+	ID         string `json:"id,omitempty"`
+	Capability string `json:"capability,omitempty"`
+	Optional   bool   `json:"optional,omitempty"`
 }
 
 type PluginPermissions struct {
 	Network      []string `json:"network,omitempty"`
 	Assets       []string `json:"assets,omitempty"`
+	FS           []string `json:"fs,omitempty"`
+	SQLite       bool     `json:"sqlite,omitempty"`
+	ML           bool     `json:"ml,omitempty"`
+	MCP          bool     `json:"mcp,omitempty"`
+	Plugins      bool     `json:"plugins,omitempty"`
 	Process      []string `json:"process,omitempty"`
 	OpenExternal bool     `json:"openExternal,omitempty"`
+}
+
+type PluginMCP struct {
+	Tools     []PluginMCPTool     `json:"tools,omitempty"`
+	Resources []PluginMCPResource `json:"resources,omitempty"`
+	Prompts   []PluginMCPPrompt   `json:"prompts,omitempty"`
+}
+
+type PluginMCPTool struct {
+	Name          string         `json:"name"`
+	Title         string         `json:"title,omitempty"`
+	Description   string         `json:"description"`
+	InputSchema   map[string]any `json:"inputSchema,omitempty"`
+	ReadOnly      bool           `json:"readOnly,omitempty"`
+	Destructive   bool           `json:"destructive,omitempty"`
+	Idempotent    bool           `json:"idempotent,omitempty"`
+	RequiresWrite bool           `json:"requiresWrite,omitempty"`
+	RequiresTrash bool           `json:"requiresTrash,omitempty"`
+}
+
+type PluginMCPResource struct {
+	URI         string `json:"uri"`
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	MIMEType    string `json:"mimeType,omitempty"`
+}
+
+type PluginMCPPromptArgument struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Required    bool   `json:"required,omitempty"`
+}
+
+type PluginMCPPrompt struct {
+	Name        string                    `json:"name"`
+	Title       string                    `json:"title,omitempty"`
+	Description string                    `json:"description,omitempty"`
+	Arguments   []PluginMCPPromptArgument `json:"arguments,omitempty"`
 }
 
 type PluginSettingOption struct {
@@ -106,6 +164,7 @@ type PluginSettingOption struct {
 type PluginSetting struct {
 	Key         string                `json:"key"`
 	Label       string                `json:"label"`
+	Section     string                `json:"section,omitempty"`
 	Type        string                `json:"type,omitempty"`
 	Help        string                `json:"help,omitempty"`
 	Placeholder string                `json:"placeholder,omitempty"`
@@ -199,7 +258,7 @@ func ValidatePluginManifest(m *PluginManifest) error {
 		}
 		m.Preview.Entry = cleanEntry
 	}
-	for idx, entries := range [][]PluginUIEntry{m.UI.Panels, m.UI.Windows} {
+	for idx, entries := range [][]PluginUIEntry{m.UI.Panels, m.UI.Windows, m.UI.Pages} {
 		isWindow := idx == 1
 		seen := map[string]bool{}
 		for i := range entries {
@@ -225,7 +284,7 @@ func ValidatePluginManifest(m *PluginManifest) error {
 			}
 			if entry.URL != "" {
 				if !isWindow {
-					return fmt.Errorf("plugin UI panel %q cannot use an external url", entry.ID)
+					return fmt.Errorf("plugin UI entry %q cannot use an external url", entry.ID)
 				}
 				if entry.Entry != "" || entry.NativeEntry != "" {
 					return fmt.Errorf("plugin UI window %q cannot specify both entry/nativeEntry and url", entry.ID)
@@ -248,9 +307,33 @@ func ValidatePluginManifest(m *PluginManifest) error {
 			}
 		}
 	}
+	if m.UI.Settings != nil {
+		entry := m.UI.Settings
+		if entry.NativeEntry == "" && entry.Entry == "" {
+			return errors.New("plugin UI settings must specify nativeEntry or entry")
+		}
+		if entry.NativeEntry != "" {
+			cleanNative, err := CleanRelativePluginPath(entry.NativeEntry)
+			if err != nil {
+				return fmt.Errorf("plugin UI settings nativeEntry must stay inside its directory: %q", entry.NativeEntry)
+			}
+			entry.NativeEntry = cleanNative
+		}
+		if entry.Entry != "" {
+			cleanEntry, err := CleanRelativePluginPath(entry.Entry)
+			if err != nil {
+				return fmt.Errorf("plugin UI settings entry must stay inside its directory: %q", entry.Entry)
+			}
+			entry.Entry = cleanEntry
+		}
+	}
 	windowIDs := make(map[string]bool, len(m.UI.Windows))
 	for _, window := range m.UI.Windows {
 		windowIDs[window.ID] = true
+	}
+	pageIDs := make(map[string]bool, len(m.UI.Pages))
+	for _, page := range m.UI.Pages {
+		pageIDs[page.ID] = true
 	}
 	actionIDs := map[string]bool{}
 	for _, action := range m.UI.Inspector {
@@ -262,7 +345,8 @@ func ValidatePluginManifest(m *PluginManifest) error {
 	railIDs := map[string]bool{}
 	for i := range m.UI.Rail {
 		action := &m.UI.Rail[i]
-		if action.ID == "" || strings.ContainsAny(action.ID, "/\\") || railIDs[action.ID] || strings.TrimSpace(action.Title) == "" || action.Type != "window" || !windowIDs[action.Window] {
+		validTarget := (action.Type == "window" && windowIDs[action.Window]) || (action.Type == "page" && pageIDs[action.Page])
+		if action.ID == "" || strings.ContainsAny(action.ID, "/\\") || railIDs[action.ID] || strings.TrimSpace(action.Title) == "" || !validTarget {
 			return fmt.Errorf("invalid rail action %q", action.ID)
 		}
 		if action.Icon != "" {
@@ -335,7 +419,20 @@ func ValidatePluginManifest(m *PluginManifest) error {
 		}
 		m.FormatIcons = normalizedIcons
 	}
-	allowedHooks := map[string]bool{"resolveUrl": true, "inspect": true, "actions": true, "runAction": true, "thumbnail": true, "settingOptions": true}
+	allowedHooks := map[string]bool{
+		"resolveUrl":     true,
+		"inspect":        true,
+		"actions":        true,
+		"runAction":      true,
+		"thumbnail":      true,
+		"settingOptions": true,
+		"mcpTool":        true,
+		"mcpResource":    true,
+		"mcpPrompt":      true,
+		"search":         true,
+		"indexItem":      true,
+		"service":        true,
+	}
 	seenHooks := map[string]bool{}
 	normalizedHooks := make([]string, 0, len(m.Hooks))
 	for _, raw := range m.Hooks {
@@ -353,8 +450,8 @@ func ValidatePluginManifest(m *PluginManifest) error {
 		normalizedHooks = append(normalizedHooks, hook)
 	}
 	m.Hooks = normalizedHooks
-	if m.Main == "" && m.Native == "" && m.Preview.Entry == "" && m.Preview.NativeEntry == "" && len(m.UI.Windows) == 0 && len(m.UI.Panels) == 0 {
-		return errors.New("plugin must declare at least one of main, preview.entry, preview.nativeEntry, native, or ui (windows/panels)")
+	if m.Main == "" && m.Native == "" && m.Preview.Entry == "" && m.Preview.NativeEntry == "" && len(m.UI.Windows) == 0 && len(m.UI.Panels) == 0 && len(m.UI.Pages) == 0 && m.UI.Settings == nil {
+		return errors.New("plugin must declare at least one of main, preview.entry, preview.nativeEntry, native, or ui (windows/panels/pages/settings)")
 	}
 	if m.Main != "" && len(m.Hooks) == 0 {
 		return errors.New("JavaScript plugins must declare hooks in plugin.json")
@@ -365,6 +462,62 @@ func ValidatePluginManifest(m *PluginManifest) error {
 	for _, permission := range m.Permissions.Assets {
 		if permission != "read" && permission != "write" {
 			return fmt.Errorf("unknown asset permission %q", permission)
+		}
+	}
+	for _, permission := range m.Permissions.FS {
+		if permission != "read" && permission != "write" {
+			return fmt.Errorf("unknown fs permission %q", permission)
+		}
+	}
+	hasMCPDecl := len(m.MCP.Tools) > 0 || len(m.MCP.Resources) > 0 || len(m.MCP.Prompts) > 0
+	if hasMCPDecl && !m.Permissions.MCP {
+		return errors.New("plugins declaring mcp tools/resources/prompts must request permissions.mcp")
+	}
+	if len(m.MCP.Tools) > 0 {
+		if m.Main == "" || !seenHooks["mcpTool"] {
+			return errors.New("plugins declaring mcp.tools must specify main and the 'mcpTool' hook")
+		}
+		seenTools := map[string]bool{}
+		for i := range m.MCP.Tools {
+			tool := &m.MCP.Tools[i]
+			tool.Name = strings.TrimSpace(tool.Name)
+			tool.Description = strings.TrimSpace(tool.Description)
+			if tool.Name == "" || !validPluginIDRegex.MatchString(tool.Name) || strings.Contains(tool.Name, "..") || seenTools[tool.Name] {
+				return fmt.Errorf("invalid or duplicate mcp tool name %q", tool.Name)
+			}
+			if tool.Description == "" {
+				return fmt.Errorf("mcp tool %q requires a description", tool.Name)
+			}
+			seenTools[tool.Name] = true
+		}
+	}
+	if len(m.MCP.Resources) > 0 {
+		if m.Main == "" || !seenHooks["mcpResource"] {
+			return errors.New("plugins declaring mcp.resources must specify main and the 'mcpResource' hook")
+		}
+		seenURIs := map[string]bool{}
+		for i := range m.MCP.Resources {
+			res := &m.MCP.Resources[i]
+			res.URI = strings.TrimSpace(res.URI)
+			res.Name = strings.TrimSpace(res.Name)
+			if res.URI == "" || res.Name == "" || seenURIs[res.URI] {
+				return fmt.Errorf("invalid or duplicate mcp resource %q", res.URI)
+			}
+			seenURIs[res.URI] = true
+		}
+	}
+	if len(m.MCP.Prompts) > 0 {
+		if m.Main == "" || !seenHooks["mcpPrompt"] {
+			return errors.New("plugins declaring mcp.prompts must specify main and the 'mcpPrompt' hook")
+		}
+		seenPrompts := map[string]bool{}
+		for i := range m.MCP.Prompts {
+			pr := &m.MCP.Prompts[i]
+			pr.Name = strings.TrimSpace(pr.Name)
+			if pr.Name == "" || !validPluginIDRegex.MatchString(pr.Name) || seenPrompts[pr.Name] {
+				return fmt.Errorf("invalid or duplicate mcp prompt %q", pr.Name)
+			}
+			seenPrompts[pr.Name] = true
 		}
 	}
 	for _, host := range m.Permissions.Network {

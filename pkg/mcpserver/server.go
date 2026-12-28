@@ -31,12 +31,14 @@ type Server struct {
 	mcpServer   *mcp.Server
 	httpHandler http.Handler
 	activity    *activityTracker
+	dynamic     *dynamicRegistry
 }
 
 func New(backend Backend) *Server {
 	s := &Server{
 		backend:  backend,
 		activity: newActivityTracker(),
+		dynamic:  newDynamicRegistry(),
 	}
 	s.mcpServer = mcp.NewServer(
 		&mcp.Implementation{

@@ -26,6 +26,13 @@ func toMCPCanvasSummary(s CanvasSummary) mcpserver.CanvasSummary {
 	}
 }
 
+func (s *Service) RenderCanvasHeadless(ctx context.Context, params mcpserver.RenderCanvasParams) (*mcpserver.RenderCanvasResult, error) {
+	if s == nil || s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return newMCPBackend(s.mgr).RenderCanvas(ctx, params)
+}
+
 func toMCPCanvasState(mgr *LibraryManager, libID string, c *Canvas, selectedNodeIDs []string) *mcpserver.CanvasState {
 	if c == nil {
 		return nil

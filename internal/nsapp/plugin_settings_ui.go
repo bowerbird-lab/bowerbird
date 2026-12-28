@@ -167,7 +167,8 @@ func pluginSettingControls(
 		valSig := nsgocore.NewSignal(cx, host.pluginHost.GetSetting(pluginID, s.Key))
 
 		var control nsgocore.Node
-		if strings.EqualFold(strings.TrimSpace(s.Type), "select") {
+		settingType := strings.ToLower(strings.TrimSpace(s.Type))
+		if settingType == "select" {
 			rawOpts := s.Options
 			if len(rawOpts) == 0 && s.OptionsHook != "" {
 				if dynamicOpts, err := host.pluginHost.SettingOptions(pluginID, s.Key); err == nil {
@@ -192,6 +193,27 @@ func pluginSettingControls(
 				OnChange: func(v string) {
 					valSig.Set(v)
 					host.pluginHost.SetSetting(pluginID, s.Key, v)
+					if stateTick != nil {
+						stateTick.Set(stateTick.Get() + 1)
+					}
+				},
+			})
+		} else if settingType == "toggle" {
+			checked := func() bool {
+				v := strings.ToLower(strings.TrimSpace(valSig.Get()))
+				return v == "true" || v == "1" || v == "yes" || v == "on"
+			}
+			control = appui.SwitchNode(cx, appui.SwitchSpec{
+				TestID:  "plugin-setting-" + pluginID + "-" + s.Key,
+				Label:   label,
+				Checked: checked,
+				OnChange: func(v bool) {
+					str := "false"
+					if v {
+						str = "true"
+					}
+					valSig.Set(str)
+					host.pluginHost.SetSetting(pluginID, s.Key, str)
 					if stateTick != nil {
 						stateTick.Set(stateTick.Get() + 1)
 					}
@@ -310,8 +332,8 @@ func isBuiltinPlugin(p core.InstalledPlugin, runtimePl *plugin.Plugin) bool {
 	return runtimePl != nil && runtimePl.Manifest.Builtin
 }
 
-func canUninstallPlugin(p core.InstalledPlugin, runtimePl *plugin.Plugin) bool {
-	return !isBuiltinPlugin(p, runtimePl)
+func canUninstallPlugin(_ core.InstalledPlugin, _ *plugin.Plugin) bool {
+	return true
 }
 
 func pluginStatusBadge(tr *i18n.Bundle, p core.InstalledPlugin, runtimePl *plugin.Plugin) (string, ui.BadgeVariant) {
@@ -350,7 +372,7 @@ func loadDisplayPlugins(host *Host, svc *core.Service) []core.InstalledPlugin {
 	}
 	if host != nil && host.pluginHost != nil {
 		for _, pl := range host.pluginHost.Plugins() {
-			if pl == nil || !pl.Manifest.Builtin || seen[pl.Manifest.ID] {
+			if pl == nil || seen[pl.Manifest.ID] {
 				continue
 			}
 			seen[pl.Manifest.ID] = true
@@ -438,8 +460,22 @@ func performPluginUninstall(
 	selectedPluginID *nsgocore.Signal[string],
 	stateTick *nsgocore.Signal[int],
 ) {
+	shouldUnloadAI := pluginID == core.AISearchPluginID
+	if !shouldUnloadAI && host != nil && host.pluginHost != nil {
+		if pl, ok := host.pluginHost.Get(pluginID); ok && pl != nil {
+			for _, c := range pl.Manifest.Capabilities {
+				if strings.EqualFold(strings.TrimSpace(c), "search") {
+					shouldUnloadAI = true
+					break
+				}
+			}
+		}
+	}
 	if svc != nil {
 		_ = svc.UninstallPlugin(pluginID)
+		if shouldUnloadAI {
+			_ = svc.UnloadAIModel()
+		}
 	}
 	if host != nil && host.pluginHost != nil && host.pluginHost.CanUninstall(pluginID) {
 		_ = host.pluginHost.Uninstall(pluginID)
@@ -447,10 +483,8 @@ func performPluginUninstall(
 	if host != nil {
 		host.SyncPlugins()
 	}
-	if svc != nil && pluginsSig != nil {
-		if next, err := svc.ListInstalledPlugins(); err == nil {
-			pluginsSig.Set(next)
-		}
+	if pluginsSig != nil {
+		pluginsSig.Set(loadDisplayPlugins(host, svc))
 	}
 	if selectedPluginID != nil && selectedPluginID.Get() == pluginID {
 		selectedPluginID.Set("")
@@ -1511,6 +1545,10 @@ func renderPluginDetail(
 	if p.ID == core.AISearchPluginID {
 		if aiCard := renderAISearchPluginCard(cx, host, svc, tr); aiCard != nil {
 			sections = append(sections, aiCard)
+		}
+	} else if runtimePl != nil && runtimePl.Manifest.UI.Settings != nil {
+		if nativeSettingsCard := renderNativePluginSettingsCard(cx, host, runtimePl); nativeSettingsCard != nil {
+			sections = append(sections, nativeSettingsCard)
 		}
 	}
 	sections = append(sections, renderPluginDetailPermissionsCard(cx, host, tr, p, runtimePl, stateTick))

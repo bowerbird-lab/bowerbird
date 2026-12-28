@@ -23,6 +23,15 @@ func isNativePluginTab(tab pluginWindowTab) bool {
 }
 
 func renderNativePluginWindowPane(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin, tab pluginWindowTab) nsgocore.Node {
+	if tab.Entry.GPU {
+		item := tab.Item
+		if host != nil && host.svc != nil && item.ID != "" {
+			if loaded, err := host.svc.GetItem(item.ID); err == nil && loaded != nil {
+				item = *loaded
+			}
+		}
+		return renderNativePluginSurface(cx, host, nil, pl, tab.Entry, item, "plugin-window-native-gpu")
+	}
 	colors := ui.ColorsOf(cx)
 	statusText := nsgocore.NewSignal(cx, "")
 	var postUI func(func())

@@ -9,11 +9,61 @@ export type NativeRenderer =
   | "prompt"
   | (string & {});
 
+export interface PluginDependency {
+  id?: string;
+  capability?: string;
+  optional?: boolean;
+}
+
 export interface PluginPermissions {
   assets?: ("read" | "write")[];
+  fs?: ("read" | "write")[];
+  sqlite?: boolean;
+  ml?: boolean;
+  mcp?: boolean;
+  plugins?: boolean;
   network?: string[];
   process?: string[];
   openExternal?: boolean;
+}
+
+export interface PluginMCPTool {
+  name: string;
+  title?: string;
+  description: string;
+  inputSchema?: Record<string, unknown>;
+  readOnly?: boolean;
+  destructive?: boolean;
+  idempotent?: boolean;
+  requiresWrite?: boolean;
+  requiresTrash?: boolean;
+}
+
+export interface PluginMCPResource {
+  uri: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export interface PluginMCPPromptArgument {
+  name: string;
+  description?: string;
+  required?: boolean;
+}
+
+export interface PluginMCPPrompt {
+  name: string;
+  title?: string;
+  description?: string;
+  arguments?: PluginMCPPromptArgument[];
+}
+
+export interface PluginMCP {
+  tools?: PluginMCPTool[];
+  resources?: PluginMCPResource[];
+  prompts?: PluginMCPPrompt[];
 }
 
 export interface FormatIconConfig {
@@ -29,7 +79,8 @@ export interface PluginSettingOption {
 export interface PluginSetting {
   key: string;
   label: string;
-  type?: "text" | "select";
+  section?: string;
+  type?: "text" | "select" | "toggle" | "number";
   help?: string;
   placeholder?: string;
   default?: string;
@@ -58,6 +109,9 @@ export interface PluginUIEntry {
   nativeEntry?: string;
   entry?: string;
   url?: string;
+  gpu?: boolean;
+  floating?: boolean;
+  sidebar?: "left" | "right" | "none";
   interceptDownloads?: boolean;
   title?: string;
   location?: "inspector";
@@ -92,12 +146,16 @@ export interface PluginManifest {
   descriptionKey?: string;
 
   permissions?: PluginPermissions;
+  dependencies?: PluginDependency[];
   ui?: {
     panels?: PluginUIEntry[];
     windows?: PluginUIEntry[];
+    pages?: PluginUIEntry[];
+    settings?: PluginUIEntry;
     inspector?: Array<{ id: string; type: "window"; title: string; window: string }>;
-    rail?: Array<{ id: string; type: "window"; title: string; window: string; icon?: string }>;
+    rail?: Array<{ id: string; type: "window" | "page"; title: string; window?: string; page?: string; icon?: string }>;
   };
+  mcp?: PluginMCP;
   settings?: PluginSetting[];
 
   hooks?: PluginHookName[];
@@ -121,7 +179,13 @@ export type PluginHookName =
   | "actions"
   | "runAction"
   | "thumbnail"
-  | "settingOptions";
+  | "settingOptions"
+  | "mcpTool"
+  | "mcpResource"
+  | "mcpPrompt"
+  | "search"
+  | "indexItem"
+  | "service";
 
 export interface PluginItemMeta {
   colorModel?: string;
@@ -286,12 +350,118 @@ export interface HostSettings {
   get(key: string, fallback: string): string;
 }
 
+export interface HostSQLiteExecResult {
+  rowsAffected: number;
+  lastInsertId: number;
+}
+
+export interface HostSQLiteDB {
+  exec(sql: string, params?: unknown[]): HostSQLiteExecResult;
+  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): T[];
+  queryOne<T = Record<string, unknown>>(sql: string, params?: unknown[]): T | null;
+  batch(ops: Array<{ sql: string; params?: unknown[] }>): { rowsAffected: number };
+  path(): string;
+}
+
+export interface HostSQLiteAPI {
+  open(name?: string | { name?: string; scope?: "library" | "global" }, opts?: { scope?: "library" | "global" }): HostSQLiteDB;
+  float32ToBlob(vec: number[] | Float32Array): Uint8Array;
+  blobToFloat32(blob: Uint8Array | ArrayBuffer): number[];
+}
+
+export interface HostFSStat {
+  size: number;
+  isDir: boolean;
+  modTime: number;
+}
+
+export interface HostFSAPI {
+  dataDir(): string;
+  libraryDataDir(): string;
+  readFile(path: string): Uint8Array;
+  readText(path: string): string;
+  writeFile(path: string, data: Uint8Array | ArrayBuffer | string): void;
+  writeText(path: string, text: string): void;
+  exists(path: string): boolean;
+  stat(path: string): HostFSStat;
+  mkdir(path: string): void;
+  readdir(path: string): string[];
+  remove(path: string): void;
+}
+
+export interface HostLibraryImportRequest {
+  base64: string;
+  filename?: string;
+  name?: string;
+  prompt?: string;
+  note?: string;
+  tags?: string[];
+}
+
+export interface HostLibraryAPI {
+  activePath(): string;
+  listItems(opts?: { limit?: number; offset?: number; query?: string }): { items: PluginItem[]; total: number };
+  getItem(id: string): PluginItem | null;
+  importItem(req: HostLibraryImportRequest): PluginItem;
+  listCanvases(): unknown[];
+  getCanvas(id: string): unknown | null;
+  createCanvas(name: string, itemIds?: string[]): unknown;
+  saveCanvasData(id: string, data: unknown): unknown;
+  deleteCanvas(id: string): boolean;
+  renderCanvasHeadless(args?: Record<string, unknown>): PluginMCPToolResult;
+  getLegacyAIImageSettings(): Record<string, unknown>;
+}
+
+export interface PluginServiceInfo {
+  id: string;
+  name: string;
+  version: string;
+  capabilities?: string[];
+  hasService: boolean;
+}
+
+export interface HostPluginsAPI {
+  list(capability?: string): PluginServiceInfo[];
+  has(idOrCapability: string): boolean;
+  call<T = unknown>(idOrCapability: string, method: string, args?: Record<string, unknown>): T;
+}
+
+export interface HostMLAPI {
+  status(): Record<string, unknown>;
+  selectModel(modelId: string): boolean;
+  downloadModel(mirrorUrl?: string): boolean;
+  cancelDownload(): void;
+  deleteModel(): boolean;
+  ensureLoaded(): boolean;
+  embedText(text: string): number[];
+  embedImage(imagePath: string): number[];
+  embedComposed(imagePath: string, text: string): number[];
+}
+
+export interface PluginMCPContentBlock {
+  type: "text" | "image";
+  text?: string;
+  data?: string;
+  mimeType?: string;
+}
+
+export interface PluginMCPToolResult {
+  content?: PluginMCPContentBlock[];
+  isError?: boolean;
+  error?: string;
+}
+
 export interface PluginHost {
   fetch(input: string | URL, init?: HostFetchInit): Promise<Response>;
   settings: HostSettings;
   spawn(command: string, args?: string[]): string;
   platformOpen?(url: string): void;
   scene3d?: HostScene3DAPI;
+  sqlite?: HostSQLiteAPI;
+  fs?: HostFSAPI;
+  library?: HostLibraryAPI;
+  ml?: HostMLAPI;
+  plugins?: HostPluginsAPI;
   log(message: string, detail?: string): void;
   log(level: PluginLogLevel, message: string, detail?: string): void;
 }
@@ -465,6 +635,8 @@ export interface NativeGpuAPI {
   resetViewport(): void;
   submit(commands: GpuCommand[]): void;
   requestRender(): void;
+  loadItemTexture?(itemId: string, kind?: "thumbnail" | "original"): Promise<NativeDecodedTexture>;
+  setCanvas2D?(scene: Record<string, unknown> | null): void;
 }
 
 export interface NativeDecodedTexture {
@@ -518,7 +690,12 @@ export interface NativeUINode {
   type:
     | "window"
     | "root"
+    | "hud"
     | "panel"
+    | "capsule"
+    | "sidebarHeader"
+    | "navItem"
+    | "iconButton"
     | "card"
     | "box"
     | "column"
@@ -537,6 +714,9 @@ export interface NativeUINode {
   title?: string;
   text?: string;
   subtext?: string;
+  icon?: string;
+  actionIcon?: string;
+  count?: string;
   actionId?: string;
   placeholder?: string;
   value?: string | number;
@@ -549,7 +729,7 @@ export interface NativeUINode {
   wrap?: boolean;
   selectable?: boolean;
   align?: "start" | "between" | "stretch";
-  position?: "left" | "right";
+  position?: "left" | "right" | "top-left" | "top-center" | "top-right" | "bottom-left" | "bottom-center" | "bottom-right";
   width?: number;
   height?: number;
   minWidth?: number;
@@ -569,6 +749,8 @@ export interface NativeUINode {
 export interface NativeUIAPI {
   render(node: NativeUINode | null): void;
   clear(): void;
+  renderSidebar?(node: NativeUINode | null): void;
+  clearSidebar?(): void;
   setImage?(id: string, data: ArrayBuffer | ArrayBufferView | string | null): void;
   clearImage?(id: string): void;
 }
@@ -653,6 +835,9 @@ export interface NativeViewportEvent {
   button?: "left" | "right" | "middle" | "none";
   clicks?: number;
   touchpad?: boolean;
+  pressure?: number;
+  hasTablet?: boolean;
+  isEraser?: boolean;
   phase?: "began" | "changed" | "ended" | "cancelled" | "none";
   shift?: boolean;
   ctrl?: boolean;
@@ -681,15 +866,33 @@ export interface NativeScene3DAPI {
   resetCamera(): void;
 }
 
+export interface NativeCameraState {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface NativeGesturesAPI {
+  applyWheel(camera: NativeCameraState, event: NativeViewportEvent): NativeCameraState;
+  applyPinch(camera: NativeCameraState, event: NativeViewportEvent): NativeCameraState;
+  zoomAround(camera: NativeCameraState, sx: number, sy: number, factor: number): NativeCameraState;
+}
+
 export interface NativePluginContext {
   item: PluginItem;
   gpu: NativeGpuAPI;
   codec: NativeCodecAPI;
   scene3d: NativeScene3DAPI;
   viewport: NativeViewportAPI;
+  gestures?: NativeGesturesAPI;
   ui: NativeUIAPI;
   assets: NativeAssetsAPI;
   storage?: NativeStorageAPI;
+  sqlite?: HostSQLiteAPI;
+  fs?: HostFSAPI;
+  library?: HostLibraryAPI;
+  ml?: HostMLAPI;
+  plugins?: HostPluginsAPI;
   settings: HostSettings;
   log(level: PluginLogLevel, message: string, detail?: string): void;
   setStatus(text: string): void;

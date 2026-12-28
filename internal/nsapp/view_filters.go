@@ -86,7 +86,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 	return nsgocore.Show{
 		When: func() bool {
-			return ws.nav.Get() != NavTags && ws.nav.Get() != NavCanvases && ws.prefs.Get().LayoutMode != gallery.ModeFreeform && layoutFor(host).ShowFilterBar(ws)
+			return ws.nav.Get() != NavTags && ws.nav.Get() != NavCanvases && !isPluginPageNav(ws.nav.Get()) && ws.prefs.Get().LayoutMode != gallery.ModeFreeform && layoutFor(host).ShowFilterBar(ws)
 		},
 		Then: func(cx *nsgocore.Scope) nsgocore.Node {
 			if host == nil || !host.IsMobile() {

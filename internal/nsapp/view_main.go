@@ -89,7 +89,15 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 										return renderCanvasView(cx, host, ws)
 									},
 									Else: func(cx *nsgocore.Scope) nsgocore.Node {
-										return renderGallery(cx, host, ws)
+										return nsgocore.Show{
+											When: func() bool { return isPluginPageNav(ws.nav.Get()) },
+											Then: func(cx *nsgocore.Scope) nsgocore.Node {
+												return renderPluginWorkspacePage(cx, host, ws)
+											},
+											Else: func(cx *nsgocore.Scope) nsgocore.Node {
+												return renderGallery(cx, host, ws)
+											},
+										}
 									},
 								}
 							},
@@ -121,7 +129,17 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			Header:        headerSlot.Content,
 			Actions:       headerSlot.Actions,
 			Content:       []nsgocore.Node{contentPane},
-			Right:         renderInspector(cx, host, ws),
+			Right: []nsgocore.Node{
+				nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+					if _, entry, ok := activePluginPageEntry(host, ws); ok && strings.EqualFold(strings.TrimSpace(entry.Sidebar), "right") {
+						return renderPluginPageSidebar(cx, host, ws)
+					}
+					return nsgocore.View{
+						Style:    ui.FillRest,
+						Children: renderInspector(cx, host, ws),
+					}
+				}),
+			},
 			BottomBar:     layoutFor(host).RenderBottomBar(cx, host, ws),
 			BottomBarBare: func() bool { return host != nil && host.IsMobile() },
 			ShowBottomBar: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
@@ -135,7 +153,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				return host != nil && host.IsMobile() && ws.IsMobileSelectMode()
 			},
 			FloatingPanels: func() bool {
-				return ws.nav.Get() == NavCanvases || ws.prefs.Get().LayoutMode == gallery.ModeFreeform
+				return ws.nav.Get() == NavCanvases || isActivePluginPageFloating(host, ws) || ws.prefs.Get().LayoutMode == gallery.ModeFreeform
 			},
 			ToggleLabel: tr.T("common.toggleSidebar"),
 			RightLabel:  tr.T("inspector.title"),

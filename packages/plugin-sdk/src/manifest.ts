@@ -14,7 +14,20 @@ export interface ManifestValidationResult {
 }
 
 const KINDS: PluginKind[] = ["preview", "metadata", "resolver", "action"];
-const HOOKS: PluginHookName[] = ["resolveUrl", "inspect", "actions", "runAction", "thumbnail", "settingOptions"];
+const HOOKS: PluginHookName[] = [
+  "resolveUrl",
+  "inspect",
+  "actions",
+  "runAction",
+  "thumbnail",
+  "settingOptions",
+  "mcpTool",
+  "mcpResource",
+  "mcpPrompt",
+  "search",
+  "indexItem",
+  "service",
+];
 const RENDER_MODES = ["auto", "native", "webview"] as const;
 
 function isSafeRelativePath(p: string): boolean {
@@ -71,19 +84,29 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
   const ui = m.ui as {
     panels?: Array<Record<string, unknown>>;
     windows?: Array<Record<string, unknown>>;
+    pages?: Array<Record<string, unknown>>;
+    settings?: Record<string, unknown>;
     inspector?: Array<Record<string, unknown>>;
     rail?: Array<Record<string, unknown>>;
   } | undefined;
-  const hasUI = Boolean(ui && ((Array.isArray(ui.panels) && ui.panels.length > 0) || (Array.isArray(ui.windows) && ui.windows.length > 0)));
+  const hasUI = Boolean(
+    ui &&
+      ((Array.isArray(ui.panels) && ui.panels.length > 0) ||
+        (Array.isArray(ui.windows) && ui.windows.length > 0) ||
+        (Array.isArray(ui.pages) && ui.pages.length > 0) ||
+        (ui.settings && typeof ui.settings === "object"))
+  );
   if (m.main === undefined && native === undefined && !previewEntry && !previewNativeEntry && !hasUI) {
-    errors.push("A plugin must declare 'main' (JS hooks), 'preview.entry'/'preview.nativeEntry'/'native' (preview), or 'ui' (panels/windows)");
+    errors.push("A plugin must declare 'main' (JS hooks), 'preview.entry'/'preview.nativeEntry'/'native' (preview), or 'ui' (panels/windows/pages/settings)");
   }
 
   const windowIds = new Set<string>();
+  const pageIds = new Set<string>();
   if (ui) {
     for (const [groupName, entries] of [
       ["panels", ui.panels],
       ["windows", ui.windows],
+      ["pages", ui.pages],
     ] as const) {
       if (!Array.isArray(entries)) continue;
       const seen = new Set<string>();
@@ -95,6 +118,7 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
         }
         seen.add(id);
         if (groupName === "windows") windowIds.add(id);
+        if (groupName === "pages") pageIds.add(id);
         const rawUrl = typeof entry.url === "string" ? entry.url : "";
         const rawEntry = typeof entry.entry === "string" ? entry.entry : "";
         const rawNativeEntry = typeof entry.nativeEntry === "string" ? entry.nativeEntry : "";
@@ -106,8 +130,8 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
           errors.push(`Plugin UI nativeEntry must stay inside its directory: '${rawNativeEntry}'`);
         }
         if (rawUrl) {
-          if (groupName === "panels") {
-            errors.push(`Plugin UI panel '${id}' cannot use an external url`);
+          if (groupName !== "windows") {
+            errors.push(`Plugin UI entry '${id}' cannot use an external url`);
           } else if (rawEntry || rawNativeEntry) {
             errors.push(`Plugin UI window '${id}' cannot specify both entry/nativeEntry and url`);
           } else {
@@ -131,6 +155,19 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
         }
       }
     }
+    if (ui.settings && typeof ui.settings === "object") {
+      const rawEntry = typeof ui.settings.entry === "string" ? ui.settings.entry : "";
+      const rawNativeEntry = typeof ui.settings.nativeEntry === "string" ? ui.settings.nativeEntry : "";
+      if (!rawEntry && !rawNativeEntry) {
+        errors.push("Plugin UI settings must specify nativeEntry or entry");
+      }
+      if (rawNativeEntry && !isSafeRelativePath(rawNativeEntry)) {
+        errors.push(`Plugin UI settings nativeEntry must stay inside its directory: '${rawNativeEntry}'`);
+      }
+      if (rawEntry && !isSafeRelativePath(rawEntry)) {
+        errors.push(`Plugin UI settings entry must stay inside its directory: '${rawEntry}'`);
+      }
+    }
     if (Array.isArray(ui.inspector)) {
       const seenActionIds = new Set<string>();
       for (const action of ui.inspector) {
@@ -152,8 +189,10 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
         const title = typeof action?.title === "string" ? action.title.trim() : "";
         const type = action?.type;
         const win = typeof action?.window === "string" ? action.window : "";
+        const page = typeof action?.page === "string" ? action.page : "";
         const icon = typeof action?.icon === "string" ? action.icon : "";
-        if (!id || /[/\\]/.test(id) || seenRailIds.has(id) || !title || type !== "window" || !windowIds.has(win)) {
+        const validTarget = (type === "window" && windowIds.has(win)) || (type === "page" && pageIds.has(page));
+        if (!id || /[/\\]/.test(id) || seenRailIds.has(id) || !title || !validTarget) {
           errors.push(`Invalid rail action '${id}'`);
         } else if (icon && !isSafeRelativePath(icon)) {
           errors.push(`Plugin rail icon must stay inside its directory: '${icon}'`);
@@ -209,6 +248,21 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
     if (permissions.assets !== undefined && (!Array.isArray(permissions.assets) || permissions.assets.some((v) => v !== "read" && v !== "write"))) {
       errors.push("'permissions.assets' must contain only 'read' and 'write'");
     }
+    if (permissions.fs !== undefined && (!Array.isArray(permissions.fs) || permissions.fs.some((v) => v !== "read" && v !== "write"))) {
+      errors.push("'permissions.fs' must contain only 'read' and 'write'");
+    }
+    if (permissions.sqlite !== undefined && typeof permissions.sqlite !== "boolean") {
+      errors.push("'permissions.sqlite' must be a boolean");
+    }
+    if (permissions.ml !== undefined && typeof permissions.ml !== "boolean") {
+      errors.push("'permissions.ml' must be a boolean");
+    }
+    if (permissions.mcp !== undefined && typeof permissions.mcp !== "boolean") {
+      errors.push("'permissions.mcp' must be a boolean");
+    }
+    if (permissions.plugins !== undefined && typeof permissions.plugins !== "boolean") {
+      errors.push("'permissions.plugins' must be a boolean");
+    }
     if (permissions.network !== undefined && !isStringArray(permissions.network)) {
       errors.push("'permissions.network' must be an array of strings");
     }
@@ -230,6 +284,65 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
         if (typeof command !== "string" || !command.trim() || command === "*") {
           errors.push(`Invalid process permission: ${String(command)}`);
         }
+      }
+    }
+  }
+  const mcp = m.mcp as {
+    tools?: Array<Record<string, unknown>>;
+    resources?: Array<Record<string, unknown>>;
+    prompts?: Array<Record<string, unknown>>;
+  } | undefined;
+  const hookSet = new Set(Array.isArray(m.hooks) ? (m.hooks as string[]) : []);
+  const permissionsObj = (m.permissions ?? {}) as Record<string, unknown>;
+  if (mcp && typeof mcp === "object") {
+    const tools = Array.isArray(mcp.tools) ? mcp.tools : [];
+    const resources = Array.isArray(mcp.resources) ? mcp.resources : [];
+    const prompts = Array.isArray(mcp.prompts) ? mcp.prompts : [];
+    if ((tools.length > 0 || resources.length > 0 || prompts.length > 0) && permissionsObj.mcp !== true) {
+      errors.push("Plugins declaring mcp tools/resources/prompts must request permissions.mcp");
+    }
+    if (tools.length > 0) {
+      if (!hasMain || !hookSet.has("mcpTool")) {
+        errors.push("Plugins declaring mcp.tools must specify main and the 'mcpTool' hook");
+      }
+      const seenTools = new Set<string>();
+      for (const tool of tools) {
+        const name = typeof tool?.name === "string" ? tool.name.trim() : "";
+        const desc = typeof tool?.description === "string" ? tool.description.trim() : "";
+        if (!name || name.includes("..") || !/^[a-zA-Z0-9_\-.]+$/.test(name) || seenTools.has(name)) {
+          errors.push(`Invalid or duplicate mcp tool name '${name}'`);
+        }
+        if (!desc) {
+          errors.push(`MCP tool '${name}' requires a description`);
+        }
+        seenTools.add(name);
+      }
+    }
+    if (resources.length > 0) {
+      if (!hasMain || !hookSet.has("mcpResource")) {
+        errors.push("Plugins declaring mcp.resources must specify main and the 'mcpResource' hook");
+      }
+      const seenURIs = new Set<string>();
+      for (const res of resources) {
+        const uri = typeof res?.uri === "string" ? res.uri.trim() : "";
+        const name = typeof res?.name === "string" ? res.name.trim() : "";
+        if (!uri || !name || seenURIs.has(uri)) {
+          errors.push(`Invalid or duplicate mcp resource '${uri}'`);
+        }
+        seenURIs.add(uri);
+      }
+    }
+    if (prompts.length > 0) {
+      if (!hasMain || !hookSet.has("mcpPrompt")) {
+        errors.push("Plugins declaring mcp.prompts must specify main and the 'mcpPrompt' hook");
+      }
+      const seenPrompts = new Set<string>();
+      for (const pr of prompts) {
+        const name = typeof pr?.name === "string" ? pr.name.trim() : "";
+        if (!name || !/^[a-zA-Z0-9_\-.]+$/.test(name) || seenPrompts.has(name)) {
+          errors.push(`Invalid or duplicate mcp prompt '${name}'`);
+        }
+        seenPrompts.add(name);
       }
     }
   }
@@ -302,6 +415,11 @@ export function normalizePluginManifest(manifest: PluginManifest): PluginManifes
     supportsZoom: manifest.supportsZoom ?? preview?.supportsZoom ?? false,
     permissions: {
       assets: manifest.permissions?.assets ?? [],
+      fs: manifest.permissions?.fs ?? [],
+      sqlite: manifest.permissions?.sqlite ?? false,
+      ml: manifest.permissions?.ml ?? false,
+      mcp: manifest.permissions?.mcp ?? false,
+      plugins: manifest.permissions?.plugins ?? false,
       network: normalizeList(manifest.permissions?.network),
       process: normalizeList(manifest.permissions?.process),
       openExternal: manifest.permissions?.openExternal ?? false,
@@ -321,7 +439,7 @@ export function normalizePluginManifest(manifest: PluginManifest): PluginManifes
     }
     normalized.formatIcons = formatIcons;
   }
-  if (!normalized.main && (normalized.native || preview?.entry || normalized.ui?.windows?.length || normalized.ui?.panels?.length)) {
+  if (!normalized.main && (normalized.native || preview?.entry || normalized.ui?.windows?.length || normalized.ui?.panels?.length || normalized.ui?.pages?.length || normalized.ui?.settings)) {
     delete normalized.main;
   } else if (!normalized.main) {
     normalized.main = "index.js";

@@ -21,6 +21,15 @@ func TestAISearchPluginSettingsAndWorkspaceControls(t *testing.T) {
 	defer svc.CloseLibrary()
 
 	host := NewTestHost(svc, t.TempDir())
+	host.pluginHost.RegisterBuiltin(core.PluginManifest{
+		ID:           core.AISearchPluginID,
+		Name:         "AI Search",
+		Version:      "1.0.0",
+		Kind:         "action",
+		Native:       "ai-search",
+		Capabilities: []string{"search"},
+		Extensions:   []string{"jpg", "png"},
+	})
 	mgr.SetHost(host)
 	ws := NewWorkspace(host, svc)
 

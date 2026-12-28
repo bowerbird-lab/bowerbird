@@ -69,12 +69,17 @@ type Host struct {
 	httpMu        sync.RWMutex
 	render3DMu    sync.RWMutex
 	render3DThumb Render3DThumbnailFunc
+	bridgeMu      sync.RWMutex
+	libraryBridge LibraryBridge
+	mlBridge      MLBridge
+	sqlitePool    *sqlitePool
 }
 
 type pluginState struct {
-	Enabled  bool              `json:"enabled"`
-	Settings map[string]string `json:"settings"`
-	Grants   map[string]string `json:"grants,omitempty"`
+	Enabled     bool              `json:"enabled"`
+	Uninstalled bool              `json:"uninstalled,omitempty"`
+	Settings    map[string]string `json:"settings"`
+	Grants      map[string]string `json:"grants,omitempty"`
 }
 
 type urlMatchIndex struct {
@@ -94,6 +99,7 @@ func NewHost(baseDir string) *Host {
 		timeout:    60 * time.Second,
 		httpClient: &http.Client{Timeout: 60 * time.Second},
 		modules:    map[string]cachedModule{},
+		sqlitePool: newSQLitePool(),
 	}
 	_ = os.MkdirAll(baseDir, 0o755)
 	h.loadIndex()
@@ -155,7 +161,12 @@ func (h *Host) Scan() {
 	scanRoot(base, found, true)
 	for id, p := range builtins {
 		if _, exists := found[id]; !exists {
-			found[id] = p
+			h.mu.RLock()
+			uninstalled := h.states[id].Uninstalled
+			h.mu.RUnlock()
+			if !uninstalled {
+				found[id] = p
+			}
 		}
 	}
 	installedEnabled, hasInstalledIndex := loadInstalledEnabled(base)
@@ -176,7 +187,12 @@ func (h *Host) Scan() {
 			p.Settings = old.Settings
 			p.Grants = old.Grants
 		} else if state, ok := h.states[id]; ok {
-			p.Enabled = state.Enabled
+			if p.Dir != "" && state.Uninstalled {
+				state.Uninstalled = false
+				h.states[id] = state
+			} else {
+				p.Enabled = state.Enabled
+			}
 			p.Settings = state.Settings
 			p.Grants = state.Grants
 		}
@@ -387,6 +403,9 @@ func (h *Host) RegisterBuiltin(manifests ...Manifest) {
 		if err := validateManifest(&m); err != nil {
 			continue
 		}
+		if h.states[m.ID].Uninstalled {
+			continue
+		}
 		m.Builtin = true
 		p := &Plugin{Manifest: m, Enabled: true, Settings: map[string]string{}}
 		if err := p.prepareURLRules(); err != nil {
@@ -409,6 +428,26 @@ func (h *Host) IsEnabled(id string) bool {
 	defer h.mu.RUnlock()
 	p, ok := h.plugins[id]
 	return ok && p.Enabled
+}
+
+func (h *Host) HasEnabledCapability(cap string) bool {
+	target := strings.TrimSpace(cap)
+	if target == "" {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, p := range h.plugins {
+		if p == nil || !p.Enabled {
+			continue
+		}
+		for _, c := range p.Manifest.Capabilities {
+			if strings.EqualFold(strings.TrimSpace(c), target) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (p *Plugin) MatchesItem(extension, mimeType string) bool {
@@ -586,8 +625,11 @@ func (h *Host) CanUninstall(id string) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	p, ok := h.plugins[id]
-	if !ok || p.Manifest.Builtin || p.Dir == "" {
+	if !ok {
 		return false
+	}
+	if p.Manifest.Builtin || p.Dir == "" {
+		return true
 	}
 	base := filepath.Clean(h.baseDir)
 	dir := filepath.Clean(p.Dir)
@@ -747,15 +789,25 @@ func (h *Host) Uninstall(id string) error {
 	if !ok {
 		return fmt.Errorf("plugin %s is not installed", id)
 	}
-	if !strings.HasPrefix(filepath.Clean(p.Dir), filepath.Clean(base)+string(os.PathSeparator)) {
-		return errors.New("refusing to remove a local plugin")
-	}
-	if err := os.RemoveAll(p.Dir); err != nil {
-		h.logPlugin("error", p, "api.uninstall", err.Error(), 0)
-		return err
+	if p.Dir != "" {
+		if !strings.HasPrefix(filepath.Clean(p.Dir), filepath.Clean(base)+string(os.PathSeparator)) {
+			return errors.New("refusing to remove a local plugin")
+		}
+		if err := os.RemoveAll(p.Dir); err != nil {
+			h.logPlugin("error", p, "api.uninstall", err.Error(), 0)
+			return err
+		}
 	}
 	h.mu.Lock()
-	delete(h.states, id)
+	if p.Manifest.Builtin || p.Dir == "" {
+		h.states[id] = pluginState{Enabled: false, Uninstalled: true}
+		delete(h.builtins, id)
+	} else {
+		delete(h.states, id)
+	}
+	delete(h.plugins, id)
+	h.rebuildURLIndexLocked()
+	h.saveIndexLocked()
 	h.mu.Unlock()
 	h.logPlugin("info", p, "api.uninstall", "removed "+p.Dir, 0)
 	h.Scan()

@@ -870,8 +870,6 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					},
 				},
 				renderMobileSettingsCategory(cx, host, ws, tr),
-				renderCanvasSettingsCategory(cx, host, ws, tr),
-				renderAIImageSettingsCategory(cx, host, ws, tr),
 				renderMCPSettingsCategory(cx, host, ws, tr, mcpState),
 				{
 					ID:    "data",

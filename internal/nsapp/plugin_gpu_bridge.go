@@ -237,8 +237,12 @@ type pluginGPUBridge struct {
 	bindGroups   map[uint32]*gpu.BindGroup
 	docs         map[uint32]*core.PSDDocument
 
-	stage    *pluginGPUStage
-	commands []pluginGPUCommand
+	stage       *pluginGPUStage
+	commands    []pluginGPUCommand
+	canvas2D    *pluginCanvas2DScene
+	canvas2DRes *pluginCanvas2DResources
+	logicalW    float64
+	logicalH    float64
 
 	dev            *gpu.Device
 	uniformRing    *gpu.RingBuffer
@@ -329,6 +333,7 @@ func (b *pluginGPUBridge) closeResources() {
 	clear(b.docs)
 	b.stage = nil
 	b.commands = nil
+	b.canvas2D = nil
 	b.mu.Unlock()
 	if b.scene3d != nil {
 		b.scene3d.Close()
@@ -1134,6 +1139,7 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 			"createBindGroup": createBindGroup,
 			"release":         releaseHandle,
 			"setStage":        setStage,
+			"setCanvas2D":     b.makeSetCanvas2DFunc(rt),
 			"resetViewport":   resetViewport,
 			"submit":          submit,
 			"requestRender":   requestRender,
@@ -1302,6 +1308,7 @@ func (b *pluginGPUBridge) OnReady(dev *gpu.Device) {
 	b.layerPipeMul = mulPipe
 	b.dirty = true
 	b.mu.Unlock()
+	b.initCanvas2DResources(dev, ring, uniformBGL, texBGL, samp)
 }
 
 func (b *pluginGPUBridge) OnResize(width, height int) {
@@ -1350,6 +1357,8 @@ func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
 	b.mu.Lock()
 	stage := b.stage
 	cmds := b.commands
+	canvas2D := b.canvas2D
+	canvas2DRes := b.canvas2DRes
 	ring := b.uniformRing
 	checkerPipe := b.checkerPipe
 	layerPipeAlpha := b.layerPipeAlpha
@@ -1359,6 +1368,10 @@ func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
 	layerUniformBG := b.layerUniformBG
 	b.mu.Unlock()
 
+	if canvas2D != nil && canvas2DRes != nil {
+		b.renderCanvas2D(frame, dev, ring, checkerBG, canvas2DRes, canvas2D)
+		return
+	}
 	if len(cmds) > 0 {
 		b.executeCommandBatch(frame, cmds)
 		return

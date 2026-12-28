@@ -49,8 +49,10 @@ type RailPluginAction struct {
 	ID       string
 	PluginID string
 	ActionID string
+	Type     string
 	Title    string
 	WindowID string
+	PageID   string
 	IconPath string
 	Dir      string
 	IsRemote bool
@@ -301,27 +303,48 @@ func (h *Host) RailPluginActions() []RailPluginAction {
 			continue
 		}
 		for _, act := range pl.Manifest.UI.Rail {
-			if act.Type != "window" || act.Window == "" {
-				continue
-			}
-			entry, ok := resolvePluginWindowEntry(pl, act.Window)
-			if !ok {
-				continue
-			}
 			iconPath := strings.TrimSpace(act.Icon)
 			if iconPath == "" {
 				iconPath = strings.TrimSpace(pl.Manifest.Icon)
 			}
-			out = append(out, RailPluginAction{
-				ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
-				PluginID: pl.Manifest.ID,
-				ActionID: act.ID,
-				Title:    act.Title,
-				WindowID: act.Window,
-				IconPath: iconPath,
-				Dir:      pl.Dir,
-				IsRemote: strings.TrimSpace(entry.URL) != "",
-			})
+			switch act.Type {
+			case "window":
+				if act.Window == "" {
+					continue
+				}
+				entry, ok := resolvePluginWindowEntry(pl, act.Window)
+				if !ok {
+					continue
+				}
+				out = append(out, RailPluginAction{
+					ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
+					PluginID: pl.Manifest.ID,
+					ActionID: act.ID,
+					Type:     "window",
+					Title:    act.Title,
+					WindowID: act.Window,
+					IconPath: iconPath,
+					Dir:      pl.Dir,
+					IsRemote: strings.TrimSpace(entry.URL) != "",
+				})
+			case "page":
+				if act.Page == "" {
+					continue
+				}
+				if _, ok := resolvePluginPageEntry(pl, act.Page); !ok {
+					continue
+				}
+				out = append(out, RailPluginAction{
+					ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
+					PluginID: pl.Manifest.ID,
+					ActionID: act.ID,
+					Type:     "page",
+					Title:    act.Title,
+					PageID:   act.Page,
+					IconPath: iconPath,
+					Dir:      pl.Dir,
+				})
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

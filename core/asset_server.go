@@ -177,6 +177,13 @@ func (s *AssetServer) GetMCPActivity() mcpserver.ActivitySnapshot {
 	return s.mcpServer.ActivitySnapshot()
 }
 
+func (s *AssetServer) MCPServer() *mcpserver.Server {
+	if s == nil {
+		return nil
+	}
+	return s.mcpServer
+}
+
 func (s *AssetServer) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
