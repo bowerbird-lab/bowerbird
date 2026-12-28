@@ -60,6 +60,9 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
   if (m.kind !== undefined && !KINDS.includes(m.kind as PluginKind)) {
     errors.push(`Invalid 'kind': expected one of ${KINDS.join(", ")}`);
   }
+  if (m.runtime !== undefined && m.runtime !== "js" && m.runtime !== "wasm") {
+    errors.push("Invalid 'runtime': expected 'js' or 'wasm'");
+  }
 
   const preview = m.preview as Record<string, unknown> | undefined;
   const previewEntry = preview && typeof preview.entry === "string" ? preview.entry.trim() : "";

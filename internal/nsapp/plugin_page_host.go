@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"image/draw"
 	"math"
@@ -165,6 +166,20 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 	var uiHost *pluginUIHost
 	var sessMu sync.RWMutex
 	var sessRef *plugin.NativeSession
+	var wasmSessRef *plugin.WasmNativeSession
+
+	dispatchAny := func(ev map[string]any) {
+		sessMu.RLock()
+		js := sessRef
+		wsess := wasmSessRef
+		sessMu.RUnlock()
+		if js != nil {
+			js.DispatchEvent(ev)
+		}
+		if wsess != nil {
+			wsess.DispatchEvent(ev)
+		}
+	}
 
 	if entry.GPU {
 		ensureStylusMonitor()
@@ -172,10 +187,11 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 		uiHost = bridge.uiHost
 	} else {
 		uiHost = newPluginUIHost(cx, postUI, func(actionID string, value any) {
-			sessMu.RLock()
-			s := sessRef
-			sessMu.RUnlock()
-			dispatchPluginUIAction(s, actionID, value)
+			dispatchAny(map[string]any{
+				"type":     "action",
+				"actionId": actionID,
+				"value":    value,
+			})
 		})
 	}
 	uiHost.setWorkspace(host, ws)
@@ -199,10 +215,12 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 		pageNav := pluginPageNav(pl.Manifest.ID, entry.ID)
 		store := ws.pluginShortcutStore()
 		shortcutToken = store.openSession(pageNav, func(actionID, key, scope string) {
-			sessMu.RLock()
-			s := sessRef
-			sessMu.RUnlock()
-			dispatchPluginShortcut(s, actionID, key, scope)
+			dispatchAny(map[string]any{
+				"type":     "shortcut",
+				"actionId": actionID,
+				"key":      key,
+				"scope":    scope,
+			})
 		})
 		cx.Cleanup(func() {
 			store.closeSession(shortcutToken)
@@ -217,81 +235,106 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 	storage := newPluginNativeStorage(storagePath)
 
 	if host != nil && host.pluginHost != nil && pl != nil {
-		sess, err := host.pluginHost.StartNativeSession(plugin.NativeSessionOptions{
-			Plugin: pl,
-			Entry:  entry.NativeEntry,
-			Item:   item,
-			Bindings: func(rt *moejs.Runtime, loop *eventloop.Loop) (map[string]any, error) {
-				out := map[string]any{
-					"storage":   storage.installBinding(rt, loop),
-					"gestures":  makePluginGesturesBinding(rt),
-					"canvas":    makePluginCanvasBinding(rt, loop, host, ws),
-					"shortcuts": makePluginShortcutsBinding(rt, loop, ws, shortcutToken),
-					"preview":   makePluginPreviewBinding(rt, loop, host, ws),
-					"assets": map[string]any{
-						"save": nativeAssetSaveFunc(rt, loop, host, pl, item),
-					},
-				}
-				if bridge != nil {
-					gpuBindings, err := bridge.installBindings(rt, loop)
+		if plugin.IsWasmEntry(pl, entry.NativeEntry) {
+			wsess, err := host.pluginHost.StartWasmNativeSession(plugin.WasmNativeSessionOptions{
+				Plugin: pl,
+				Entry:  entry.NativeEntry,
+				Item:   item,
+				ExtraHostCall: makeWasmExtraHostCall(host, ws, uiHost, bridge, shortcutToken),
+				OnError: func(err error) {
 					if err != nil {
-						return nil, err
+						msg := err.Error()
+						uiHost.postUI(func() {
+							statusText.Set(msg)
+						})
 					}
-					for k, v := range gpuBindings {
-						out[k] = v
+				},
+				OnClose: func() {
+					if bridge != nil {
+						bridge.closeResources()
 					}
-					if gpuObj, ok := out["gpu"].(map[string]any); ok {
-						gpuObj["loadItemTexture"] = makeLoadItemTextureFunc(rt, loop, host, bridge)
-					}
-				} else {
-					out["ui"] = uiHost.installBinding(rt)
-				}
-				return out, nil
-			},
-			OnStatus: func(text string) {
-				uiHost.postUI(func() {
-					statusText.Set(text)
-				})
-			},
-			OnError: func(err error) {
-				if err != nil {
-					msg := err.Error()
-					uiHost.postUI(func() {
-						statusText.Set(msg)
-					})
-				}
-			},
-			OnClose: func() {
-				if bridge != nil {
-					bridge.closeResources()
-				}
-			},
-		})
-		if err != nil {
-			statusText.Set(err.Error())
-		} else {
-			sessMu.Lock()
-			sessRef = sess
-			sessMu.Unlock()
-			if bridge != nil {
-				bridge.setSession(sess)
-			}
-			cx.Cleanup(func() {
-				sess.Close()
+				},
 			})
+			if err != nil {
+				statusText.Set(err.Error())
+			} else {
+				sessMu.Lock()
+				wasmSessRef = wsess
+				sessMu.Unlock()
+				cx.Cleanup(func() {
+					wsess.Close()
+				})
+			}
+		} else {
+			sess, err := host.pluginHost.StartNativeSession(plugin.NativeSessionOptions{
+				Plugin: pl,
+				Entry:  entry.NativeEntry,
+				Item:   item,
+				Bindings: func(rt *moejs.Runtime, loop *eventloop.Loop) (map[string]any, error) {
+					out := map[string]any{
+						"storage":   storage.installBinding(rt, loop),
+						"gestures":  makePluginGesturesBinding(rt),
+						"canvas":    makePluginCanvasBinding(rt, loop, host, ws),
+						"shortcuts": makePluginShortcutsBinding(rt, loop, ws, shortcutToken),
+						"preview":   makePluginPreviewBinding(rt, loop, host, ws),
+						"assets": map[string]any{
+							"save": nativeAssetSaveFunc(rt, loop, host, pl, item),
+						},
+					}
+					if bridge != nil {
+						gpuBindings, err := bridge.installBindings(rt, loop)
+						if err != nil {
+							return nil, err
+						}
+						for k, v := range gpuBindings {
+							out[k] = v
+						}
+						if gpuObj, ok := out["gpu"].(map[string]any); ok {
+							gpuObj["loadItemTexture"] = makeLoadItemTextureFunc(rt, loop, host, bridge)
+						}
+					} else {
+						out["ui"] = uiHost.installBinding(rt)
+					}
+					return out, nil
+				},
+				OnStatus: func(text string) {
+					uiHost.postUI(func() {
+						statusText.Set(text)
+					})
+				},
+				OnError: func(err error) {
+					if err != nil {
+						msg := err.Error()
+						uiHost.postUI(func() {
+							statusText.Set(msg)
+						})
+					}
+				},
+				OnClose: func() {
+					if bridge != nil {
+						bridge.closeResources()
+					}
+				},
+			})
+			if err != nil {
+				statusText.Set(err.Error())
+			} else {
+				sessMu.Lock()
+				sessRef = sess
+				sessMu.Unlock()
+				if bridge != nil {
+					bridge.setSession(sess)
+				}
+				cx.Cleanup(func() {
+					sess.Close()
+				})
+			}
 		}
 	}
 
 	children := make([]nsgocore.Node, 0, 3)
 	if bridge != nil {
-		dispatchInput := func(ev map[string]any) {
-			sessMu.RLock()
-			s := sessRef
-			sessMu.RUnlock()
-			if s != nil {
-				s.DispatchEvent(ev)
-			}
-		}
+		dispatchInput := dispatchAny
 		children = append(children, nsgocore.View{
 			TestID: testID + "-gpu-wrap",
 			Style: nsgocore.Style{
@@ -629,4 +672,188 @@ func makeLoadItemTextureFunc(rt *moejs.Runtime, loop *eventloop.Loop, host *Host
 		}()
 		return p, nil
 	})
+}
+
+func makeWasmExtraHostCall(host *Host, ws *Workspace, uiHost *pluginUIHost, bridge *pluginGPUBridge, shortcutToken uint64) func(method string, args map[string]any) (any, error) {
+	runUI := func(fn func()) {
+		if fn == nil {
+			return
+		}
+		if ws != nil {
+			ws.postUI(fn)
+			return
+		}
+		if host != nil {
+			host.Post(fn)
+			return
+		}
+		fn()
+	}
+
+	return func(method string, args map[string]any) (any, error) {
+		switch method {
+		case "ui.render":
+			if uiHost == nil {
+				return nil, errors.New("ui host unavailable")
+			}
+			node, ok := parsePluginUINode(args)
+			if !ok {
+				return nil, errors.New("ui.render requires a valid node object")
+			}
+			uiHost.postUI(func() { uiHost.rootSig.Set(&node) })
+			return map[string]any{"ok": true}, nil
+
+		case "ui.clear":
+			if uiHost != nil {
+				uiHost.postUI(func() { uiHost.rootSig.Set(nil) })
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "ui.renderSidebar":
+			if uiHost == nil {
+				return nil, errors.New("ui host unavailable")
+			}
+			node, ok := parsePluginUINode(args)
+			if !ok {
+				return nil, errors.New("ui.renderSidebar requires a valid node object")
+			}
+			uiHost.postUI(func() { uiHost.sidebarSig.Set(&node) })
+			return map[string]any{"ok": true}, nil
+
+		case "ui.clearSidebar":
+			if uiHost != nil {
+				uiHost.postUI(func() { uiHost.sidebarSig.Set(nil) })
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "ui.renderHeader":
+			if uiHost == nil {
+				return nil, errors.New("ui host unavailable")
+			}
+			var contentNode, actionsNode *pluginUINode
+			if c, has := args["content"]; has {
+				if parsed, ok := parsePluginUINode(c); ok {
+					contentNode = &parsed
+				}
+			}
+			if a, has := args["actions"]; has {
+				if parsed, ok := parsePluginUINode(a); ok {
+					actionsNode = &parsed
+				}
+			}
+			uiHost.postUI(func() {
+				uiHost.headerContentSig.Set(contentNode)
+				uiHost.headerActionsSig.Set(actionsNode)
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "ui.clearHeader":
+			if uiHost != nil {
+				uiHost.postUI(func() {
+					uiHost.headerContentSig.Set(nil)
+					uiHost.headerActionsSig.Set(nil)
+				})
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "shortcuts.register":
+			if ws == nil || shortcutToken == 0 {
+				return map[string]any{"ok": false}, nil
+			}
+			scope := strings.TrimSpace(pluginStringArg(args["scope"]))
+			if scope == "" {
+				scope = "default"
+			}
+			priority := int(pluginFloatArg(args["priority"], 0))
+			active := true
+			if a, ok := args["active"].(bool); ok {
+				active = a
+			}
+			ws.pluginShortcutStore().register(shortcutToken, scope, priority, active, parsePluginShortcutBindings(args["bindings"]))
+			ws.bumpPluginShortcutsRev()
+			return map[string]any{"ok": true}, nil
+
+		case "shortcuts.enableScope":
+			if ws == nil || shortcutToken == 0 {
+				return map[string]any{"ok": false}, nil
+			}
+			scope := strings.TrimSpace(pluginStringArg(args["scope"]))
+			enabled := true
+			if e, ok := args["enabled"].(bool); ok {
+				enabled = e
+			}
+			ws.pluginShortcutStore().enableScope(shortcutToken, scope, enabled)
+			ws.bumpPluginShortcutsRev()
+			return map[string]any{"ok": true}, nil
+
+		case "shortcuts.setActiveScopes":
+			if ws == nil || shortcutToken == 0 {
+				return map[string]any{"ok": false}, nil
+			}
+			var scopes []string
+			if raw, ok := args["scopes"].([]any); ok {
+				for _, v := range raw {
+					if s, ok := v.(string); ok {
+						scopes = append(scopes, s)
+					}
+				}
+			}
+			ws.pluginShortcutStore().setActiveScopes(shortcutToken, scopes)
+			ws.bumpPluginShortcutsRev()
+			return map[string]any{"ok": true}, nil
+
+		case "shortcuts.clear":
+			if ws != nil && shortcutToken != 0 {
+				ws.pluginShortcutStore().clear(shortcutToken, strings.TrimSpace(pluginStringArg(args["scope"])))
+				ws.bumpPluginShortcutsRev()
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "preview.open":
+			if ws == nil {
+				return map[string]any{"ok": false}, nil
+			}
+			itemID := strings.TrimSpace(pluginStringArg(args["itemId"]))
+			if itemID != "" {
+				runUI(func() {
+					if it, ok := ws.CanvasItemByID(itemID); ok {
+						ws.activeItem.Set(&it)
+					}
+					ws.OpenPreview(itemID)
+				})
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "preview.close":
+			if ws != nil {
+				runUI(func() { ws.ClosePreview() })
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "preview.isOpen":
+			return ws != nil && ws.previewOpen != nil && ws.previewOpen.GetUntracked(), nil
+
+		case "preview.activeItemId":
+			if ws != nil && ws.activeItem != nil {
+				if it := ws.activeItem.GetUntracked(); it != nil {
+					return it.ID, nil
+				}
+			}
+			return "", nil
+
+		case "gpu.setCanvas2D":
+			if bridge == nil {
+				return nil, errors.New("gpu bridge unavailable")
+			}
+			scene := parsePluginCanvas2DScene(args)
+			bridge.mu.Lock()
+			bridge.canvas2D = scene
+			bridge.stage = nil
+			bridge.commands = nil
+			bridge.dirty = true
+			bridge.mu.Unlock()
+			return map[string]any{"ok": true}, nil
+		}
+		return nil, fmt.Errorf("unknown native wasm host_call method %q", method)
+	}
 }

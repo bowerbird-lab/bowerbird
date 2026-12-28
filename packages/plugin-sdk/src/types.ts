@@ -129,6 +129,7 @@ export interface PluginManifest {
   repository?: string;
 
   kind?: PluginKind;
+  runtime?: "js" | "wasm";
   native?: NativeRenderer;
   preview?: PreviewContribution;
   platforms?: ("desktop" | "mobile" | (string & {}))[];

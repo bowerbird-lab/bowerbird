@@ -14,6 +14,7 @@ type PluginManifest struct {
 	Version       string                      `json:"version"`
 	MinAppVersion string                      `json:"minAppVersion,omitempty"`
 	Kind          string                      `json:"kind,omitempty"`
+	Runtime       string                      `json:"runtime,omitempty"`
 	Native        string                      `json:"native,omitempty"`
 	Preview       PreviewContribution         `json:"preview,omitempty"`
 	Main          string                      `json:"main,omitempty"`
@@ -228,6 +229,12 @@ func ValidatePluginManifest(m *PluginManifest) error {
 	}
 	if m.Name == "" || m.Version == "" {
 		return errors.New("plugin name and version are required")
+	}
+	if m.Runtime != "" {
+		m.Runtime = strings.ToLower(strings.TrimSpace(m.Runtime))
+		if m.Runtime != "js" && m.Runtime != "wasm" {
+			return fmt.Errorf("invalid plugin runtime %q: must be 'js' or 'wasm'", m.Runtime)
+		}
 	}
 	if m.Main != "" {
 		cleanMain, err := CleanRelativePluginPath(m.Main)

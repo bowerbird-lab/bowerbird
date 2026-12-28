@@ -51,6 +51,9 @@ func (h *Host) callContext(ctx context.Context, p *Plugin, hook string, args any
 		}
 		return ErrHookNotDeclared
 	}
+	if IsWasmEntry(p, p.Manifest.Main) {
+		return h.callWasmContext(ctx, p, hook, args, out)
+	}
 	started := time.Now()
 	argsJSON, err := json.Marshal(args)
 	if err != nil {

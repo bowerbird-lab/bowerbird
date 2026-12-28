@@ -73,6 +73,7 @@ type Host struct {
 	libraryBridge LibraryBridge
 	mlBridge      MLBridge
 	sqlitePool    *sqlitePool
+	wasmPool      *wasmPool
 }
 
 type pluginState struct {
@@ -100,6 +101,7 @@ func NewHost(baseDir string) *Host {
 		httpClient: &http.Client{Timeout: 60 * time.Second},
 		modules:    map[string]cachedModule{},
 		sqlitePool: newSQLitePool(),
+		wasmPool:   newWasmPool(),
 	}
 	_ = os.MkdirAll(baseDir, 0o755)
 	h.loadIndex()
