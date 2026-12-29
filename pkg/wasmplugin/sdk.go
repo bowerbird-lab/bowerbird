@@ -130,6 +130,21 @@ func packBytes(b []byte) uint64 {
 	return (uint64(ptr) << 32) | uint64(len(b))
 }
 
+func releasePinned(ptr uint32) {
+	if ptr == 0 {
+		return
+	}
+	for i := len(pinnedBuffers) - 1; i >= 0; i-- {
+		b := pinnedBuffers[i]
+		if len(b) > 0 && uint32(uintptr(unsafe.Pointer(&b[0]))) == ptr {
+			pinnedBuffers[i] = pinnedBuffers[len(pinnedBuffers)-1]
+			pinnedBuffers[len(pinnedBuffers)-1] = nil
+			pinnedBuffers = pinnedBuffers[:len(pinnedBuffers)-1]
+			return
+		}
+	}
+}
+
 func CallHost(method string, args map[string]any) (any, error) {
 	mb := []byte(method)
 	if args == nil {
@@ -158,7 +173,9 @@ func CallHost(method string, args map[string]any) (any, error) {
 		Result any    `json:"result"`
 		Error  string `json:"error"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
+	err = json.Unmarshal(raw, &envelope)
+	releasePinned(rp)
+	if err != nil {
 		return nil, err
 	}
 	if !envelope.OK {

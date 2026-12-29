@@ -546,9 +546,9 @@ func (s *pluginScene3D) OnDeviceLost(_ gpu.DeviceLostEvent) {
 
 func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3DData) {
 	s.prims = nil
-	decodedTextures := scene.DecodedTextures()
-	s.texBGs = make([]*gpu.BindGroup, len(decodedTextures))
-	for i, img := range decodedTextures {
+	s.texBGs = make([]*gpu.BindGroup, len(scene.Textures))
+	for i := range scene.Textures {
+		img := scene.DecodeTexture(i)
 		if img == nil {
 			continue
 		}
@@ -558,6 +558,7 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 			continue
 		}
 		mips := gpu.GenerateMipChainRGBA(img, gpu.MaxMipLevels(w, h))
+		img = nil
 		tex, err := dev.CreateTexture(s.cx, gpu.TextureDesc{
 			Dimension: gpu.Dim2D,
 			Width:     w,
@@ -573,6 +574,7 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 		for lvl, mip := range mips {
 			dev.WriteTextureRGBA(tex, uint32(lvl), 0, mip)
 		}
+		mips = nil
 		if bg, err := dev.CreateBindGroup(s.cx, s.texBGL, []gpu.BindGroupEntry{
 			{Binding: 0, Texture: tex},
 			{Binding: 1, Sampler: s.sampler},
