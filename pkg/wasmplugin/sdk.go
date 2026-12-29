@@ -725,6 +725,70 @@ func Scene3DResetCamera() error {
 	return err
 }
 
+func Scene3DSetCamera(pos, target [3]float64, fov float64) error {
+	_, err := CallHost("scene3d.setCamera", map[string]any{
+		"pos":    []float64{pos[0], pos[1], pos[2]},
+		"target": []float64{target[0], target[1], target[2]},
+		"fov":    fov,
+	})
+	return err
+}
+
+func Scene3DSetTransforms(updates []map[string]any) error {
+	_, err := CallHost("scene3d.setTransforms", map[string]any{
+		"updates": updates,
+	})
+	return err
+}
+
+func Scene3DSetTextureBudget(maxTextures int) error {
+	_, err := CallHost("scene3d.setTextureBudget", map[string]any{
+		"maxTextures": maxTextures,
+	})
+	return err
+}
+
+func Scene3DEvictTextures() error {
+	_, err := CallHost("scene3d.evictTextures", nil)
+	return err
+}
+
+func Scene3DTextureStats() (map[string]any, error) {
+	res, err := CallHost("scene3d.textureStats", nil)
+	if err != nil {
+		return nil, err
+	}
+	if m, ok := res.(map[string]any); ok {
+		return m, nil
+	}
+	return map[string]any{}, nil
+}
+
+func Scene3DSetAtmosphere(opts map[string]any) error {
+	_, err := CallHost("scene3d.setAtmosphere", opts)
+	return err
+}
+
+func InputSetRawKeys(enabled bool) error {
+	_, err := CallHost("input.setRawKeys", map[string]any{"enabled": enabled})
+	return err
+}
+
+func InputLockPointer() error {
+	_, err := CallHost("input.lockPointer", nil)
+	return err
+}
+
+func InputUnlockPointer() error {
+	_, err := CallHost("input.unlockPointer", nil)
+	return err
+}
+
+func FrameSetContinuous(enabled bool) error {
+	_, err := CallHost("frame.setContinuous", map[string]any{"enabled": enabled})
+	return err
+}
+
 func Render3DScene(scene map[string]any, opts map[string]any) (map[string]any, error) {
 	payload := map[string]any{"scene": scene}
 	for k, v := range opts {

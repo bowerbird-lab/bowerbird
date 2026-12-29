@@ -298,6 +298,22 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 	storage := newPluginNativeStorage(storagePath)
 
 	var appStateMu sync.RWMutex
+	var previewOpenCached atomic.Bool
+	var previewActiveIDCached atomic.Value
+	previewActiveIDCached.Store("")
+	if ws != nil {
+		cx.Effect(func() {
+			isOpen := ws.previewOpen != nil && ws.previewOpen.Get()
+			previewOpenCached.Store(isOpen)
+			id := ""
+			if ws.activeItem != nil {
+				if it := ws.activeItem.Get(); it != nil {
+					id = it.ID
+				}
+			}
+			previewActiveIDCached.Store(id)
+		})
+	}
 	cachedAppState := buildPluginAppState(cx, host, ws, false)
 	getCachedAppState := func() map[string]any {
 		appStateMu.RLock()
@@ -340,13 +356,76 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 		cx.Cleanup(unsubTasks)
 	}
 
+	var rawKeysEnabled atomic.Bool
+	rawKeysSig := nsgocore.NewSignal(cx, false)
+	var gpuWrapRef nsgocore.Ref
+	var pointerLockMu sync.Mutex
+	var pointerUnlockFn func()
+	pointerLocked := false
+	unlockPointer := func(notify bool) {
+		pointerLockMu.Lock()
+		fn := pointerUnlockFn
+		wasLocked := pointerLocked
+		pointerUnlockFn = nil
+		pointerLocked = false
+		pointerLockMu.Unlock()
+		if fn != nil {
+			if uiHost != nil {
+				uiHost.postUI(fn)
+			} else {
+				fn()
+			}
+		}
+		if notify && wasLocked {
+			dispatchAny(map[string]any{"type": "pointerLockChange", "locked": false})
+		}
+	}
+	lockPointer := func() {
+		if uiHost == nil {
+			return
+		}
+		uiHost.postUI(func() {
+			pointerLockMu.Lock()
+			if pointerLocked {
+				pointerLockMu.Unlock()
+				return
+			}
+			pointerLockMu.Unlock()
+			unlock := gpuWrapRef.LockPointer()
+			if unlock == nil {
+				return
+			}
+			pointerLockMu.Lock()
+			pointerUnlockFn = unlock
+			pointerLocked = true
+			pointerLockMu.Unlock()
+			dispatchAny(map[string]any{"type": "pointerLockChange", "locked": true})
+		})
+	}
+	cx.Cleanup(func() {
+		unlockPointer(false)
+	})
+	setRawKeys := func(enabled bool) {
+		rawKeysEnabled.Store(enabled)
+		if uiHost != nil {
+			uiHost.postUI(func() {
+				rawKeysSig.Set(enabled)
+				if enabled {
+					uiHost.postUI(func() {
+						gpuWrapRef.Focus()
+					})
+				}
+			})
+		}
+	}
+
 	if host != nil && host.pluginHost != nil && pl != nil {
 		if plugin.IsWasmEntry(pl, entry.NativeEntry) {
 			wsess, err := host.pluginHost.StartWasmNativeSession(plugin.WasmNativeSessionOptions{
 				Plugin:        pl,
 				Entry:         entry.NativeEntry,
 				Item:          item,
-				ExtraHostCall: makeWasmExtraHostCall(sessionCtx, host, ws, pl, uiHost, bridge, shortcutToken, dispatchAny, getCachedAppState),
+				ExtraHostCall: makeWasmExtraHostCall(sessionCtx, host, ws, pl, uiHost, bridge, shortcutToken, dispatchAny, getCachedAppState, setRawKeys, lockPointer, func() { unlockPointer(true) }, &previewOpenCached, &previewActiveIDCached),
 				OnCapsules: func(raw []byte) error {
 					if bridge != nil {
 						bridge.setRawCapsules(raw)
@@ -415,7 +494,16 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				sessMu.Lock()
 				wasmSessRef = wsess
 				sessMu.Unlock()
+				if bridge != nil && bridge.scene3d != nil {
+					bridge.scene3d.SetFrameCallback(func(dt float32, w, h uint32) {
+						wsess.DispatchFrame(dt, w, h)
+					})
+				}
 				cx.Cleanup(func() {
+					if bridge != nil && bridge.scene3d != nil {
+						bridge.scene3d.SetContinuous(false)
+						bridge.scene3d.SetFrameCallback(nil)
+					}
 					wsess.Close()
 				})
 			}
@@ -533,7 +621,64 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 			return wsess.DispatchPointer(kind, b, flags, x, y, float32(st.Pressure))
 		}
 		children = append(children, nsgocore.View{
-			TestID: testID + "-gpu-wrap",
+			Ref:       &gpuWrapRef,
+			TestID:    testID + "-gpu-wrap",
+			Focusable: func() bool { return rawKeysSig.Get() },
+			OnKeyDown: func(e nsgocore.KeyEvent) bool {
+				if !rawKeysEnabled.Load() {
+					return false
+				}
+				if e.Modifiers.Platform || e.Modifiers.Control {
+					return false
+				}
+				dispatchInput(map[string]any{
+					"type":   "keyDown",
+					"key":    strings.ToLower(e.Key),
+					"code":   e.Code,
+					"repeat": e.Repeat,
+					"shift":  e.Modifiers.Shift,
+					"ctrl":   e.Modifiers.Control,
+					"alt":    e.Modifiers.Alt,
+					"meta":   e.Modifiers.Platform,
+				})
+				return true
+			},
+			OnKeyUp: func(e nsgocore.KeyEvent) {
+				if !rawKeysEnabled.Load() {
+					return
+				}
+				dispatchInput(map[string]any{
+					"type":  "keyUp",
+					"key":   strings.ToLower(e.Key),
+					"code":  e.Code,
+					"shift": e.Modifiers.Shift,
+					"ctrl":  e.Modifiers.Control,
+					"alt":   e.Modifiers.Alt,
+					"meta":  e.Modifiers.Platform,
+				})
+			},
+			OnBlur: func() {
+				if rawKeysEnabled.Load() {
+					dispatchInput(map[string]any{"type": "blur"})
+				}
+			},
+			OnPointerDelta: func(dx, dy float64) {
+				dispatchInput(map[string]any{
+					"type": "pointerDelta",
+					"dx":   dx,
+					"dy":   dy,
+				})
+			},
+			OnPointerUnlock: func() {
+				pointerLockMu.Lock()
+				pointerUnlockFn = nil
+				pointerLocked = false
+				pointerLockMu.Unlock()
+				dispatchInput(map[string]any{
+					"type":   "pointerLockChange",
+					"locked": false,
+				})
+			},
 			OnLayout: func(bounds nsgocore.Bounds) {
 				w := float64(bounds.Size.Width)
 				h := float64(bounds.Size.Height)
@@ -554,6 +699,9 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				Bottom:   nsgocore.Pt(0),
 			},
 			OnMouseDown: func(e nsgocore.MouseButtonEvent) {
+				if rawKeysEnabled.Load() {
+					gpuWrapRef.Focus()
+				}
 				st := currentStylusSnapshot()
 				if dispatchPointerFast(0, e.Button, float32(e.Position.X), float32(e.Position.Y), st, e.Modifiers) {
 					return
@@ -685,22 +833,45 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				},
 			},
 			Children: []nsgocore.Node{
-				gpu.View(cx, gpu.ViewProps{
-					TestID:          testID + "-gpu",
-					RetainResources: true,
-					FramesInFlight:  2,
-					Style: nsgocore.Style{
-						Position:      nsgocore.Absolute,
-						Left:          nsgocore.Pt(0),
-						Top:           nsgocore.Pt(0),
-						Right:         nsgocore.Pt(0),
-						Bottom:        nsgocore.Pt(0),
-						PointerEvents: nsgocore.PointerEventsNone,
-					},
-					OnReady:      bridge.OnReady,
-					OnResize:     bridge.OnResize,
-					OnDeviceLost: bridge.OnDeviceLost,
-					OnFrame:      bridge.OnFrame,
+				nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+					if bridge.scene3DActive.Get() {
+						return gpu.View(cx, gpu.ViewProps{
+							TestID:          testID + "-gpu-3d",
+							DepthFormat:     gpu.FormatDepth24Plus,
+							SampleCount:     4,
+							RetainResources: true,
+							FramesInFlight:  2,
+							Style: nsgocore.Style{
+								Position:      nsgocore.Absolute,
+								Left:          nsgocore.Pt(0),
+								Top:           nsgocore.Pt(0),
+								Right:         nsgocore.Pt(0),
+								Bottom:        nsgocore.Pt(0),
+								PointerEvents: nsgocore.PointerEventsNone,
+							},
+							OnReady:      bridge.scene3d.OnReady,
+							OnResize:     bridge.scene3d.OnResize,
+							OnDeviceLost: bridge.scene3d.OnDeviceLost,
+							OnFrame:      bridge.scene3d.OnFrame,
+						})
+					}
+					return gpu.View(cx, gpu.ViewProps{
+						TestID:          testID + "-gpu",
+						RetainResources: true,
+						FramesInFlight:  2,
+						Style: nsgocore.Style{
+							Position:      nsgocore.Absolute,
+							Left:          nsgocore.Pt(0),
+							Top:           nsgocore.Pt(0),
+							Right:         nsgocore.Pt(0),
+							Bottom:        nsgocore.Pt(0),
+							PointerEvents: nsgocore.PointerEventsNone,
+						},
+						OnReady:      bridge.OnReady,
+						OnResize:     bridge.OnResize,
+						OnDeviceLost: bridge.OnDeviceLost,
+						OnFrame:      bridge.OnFrame,
+					})
 				}),
 			},
 		})
@@ -750,9 +921,12 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 
 	if bridge != nil {
 		cx.Effect(func() {
-			_ = colors.Background()
+			bg := colors.Background()
 			_ = colors.Text()
 			bridge.markDirty()
+			if bridge.scene3d != nil {
+				bridge.scene3d.SetClearColor(bg)
+			}
 		})
 	}
 
@@ -1054,7 +1228,7 @@ func buildPluginAppState(cx *nsgocore.Scope, host *Host, ws *Workspace, tracked 
 	}
 }
 
-func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace, pl *plugin.Plugin, uiHost *pluginUIHost, bridge *pluginGPUBridge, shortcutToken uint64, dispatch func(map[string]any), getAppState func() map[string]any) func(method string, args map[string]any) (any, error) {
+func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace, pl *plugin.Plugin, uiHost *pluginUIHost, bridge *pluginGPUBridge, shortcutToken uint64, dispatch func(map[string]any), getAppState func() map[string]any, setRawKeys func(bool), lockPointer func(), unlockPointer func(), previewOpenCached *atomic.Bool, previewActiveIDCached *atomic.Value) func(method string, args map[string]any) (any, error) {
 	var aiJobSeq atomic.Uint64
 	runUI := func(fn func()) {
 		if fn == nil {
@@ -1455,12 +1629,12 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 			return map[string]any{"ok": true}, nil
 
 		case "preview.isOpen":
-			return ws != nil && ws.previewOpen != nil && ws.previewOpen.GetUntracked(), nil
+			return previewOpenCached != nil && previewOpenCached.Load(), nil
 
 		case "preview.activeItemId":
-			if ws != nil && ws.activeItem != nil {
-				if it := ws.activeItem.GetUntracked(); it != nil {
-					return it.ID, nil
+			if previewActiveIDCached != nil {
+				if s, ok := previewActiveIDCached.Load().(string); ok {
+					return s, nil
 				}
 			}
 			return "", nil
@@ -1492,6 +1666,195 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 			}
 			scene := parsePluginCanvas2DScene(args)
 			bridge.setCanvas2DScene(scene)
+			runUI(func() {
+				if bridge.scene3DActive.GetUntracked() {
+					bridge.scene3DActive.Set(false)
+				}
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "scene3d.setScene":
+			if bridge == nil || bridge.scene3d == nil {
+				return nil, errors.New("3D scene renderer unavailable")
+			}
+			scene, err := plugin.DecodeScene3DData(args)
+			if err != nil {
+				return nil, err
+			}
+			bridge.scene3d.SetItemTextureLoader(func(itemID, kind string) *image.RGBA {
+				if host == nil || host.svc == nil {
+					return nil
+				}
+				it, err := host.svc.GetItem(itemID)
+				if err != nil || it == nil {
+					return nil
+				}
+				imgPath := ItemImagePath(*it)
+				if kind == "thumbnail" && it.HasThumbnail && it.ItemPath != "" {
+					if tp := core.ResolveThumbnailPath(it.ItemPath); tp != "" {
+						imgPath = tp
+					}
+				}
+				f, err := os.Open(imgPath)
+				if err != nil {
+					return nil
+				}
+				defer f.Close()
+				src, _, err := image.Decode(f)
+				if err != nil {
+					return nil
+				}
+				bounds := src.Bounds()
+				rgba := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+				draw.Draw(rgba, rgba.Bounds(), src, bounds.Min, draw.Src)
+				return rgba
+			})
+			bridge.scene3d.SetScene(scene)
+			runUI(func() {
+				if !bridge.scene3DActive.GetUntracked() {
+					bridge.scene3DActive.Set(true)
+				}
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "scene3d.setOptions":
+			if bridge == nil || bridge.scene3d == nil {
+				return map[string]any{"ok": false}, nil
+			}
+			var grid, wire, rot *bool
+			if v, ok := args["grid"].(bool); ok {
+				grid = &v
+			}
+			if v, ok := args["wireframe"].(bool); ok {
+				wire = &v
+			}
+			if v, ok := args["autoRotate"].(bool); ok {
+				rot = &v
+			}
+			bridge.scene3d.SetOptions(grid, wire, rot)
+			return map[string]any{"ok": true}, nil
+
+		case "scene3d.resetCamera":
+			if bridge != nil && bridge.scene3d != nil {
+				bridge.scene3d.ResetCamera()
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "scene3d.setCamera":
+			if bridge == nil || bridge.scene3d == nil {
+				return map[string]any{"ok": false}, nil
+			}
+			pos := parseScene3DVec3Arg(args["pos"])
+			target := parseScene3DVec3Arg(args["target"])
+			fov := pluginFloatArg(args["fov"], 45.0)
+			bridge.scene3d.SetCamera(pos, target, fov)
+			return map[string]any{"ok": true}, nil
+
+		case "scene3d.setTransforms":
+			if bridge == nil || bridge.scene3d == nil {
+				return map[string]any{"ok": false}, nil
+			}
+			rawUpdates, _ := args["updates"].([]any)
+			updates := make([]scene3DNodeUpdate, 0, len(rawUpdates))
+			for _, item := range rawUpdates {
+				um, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				u := scene3DNodeUpdate{ID: pluginStringArg(um["id"])}
+				if u.ID == "" {
+					continue
+				}
+				if _, has := um["pos"]; has {
+					u.HasPos = true
+					u.Pos = parseScene3DVec3Arg(um["pos"])
+					u.RotY = pluginFloatArg(um["rotY"], 0)
+				}
+				if _, has := um["scale"]; has {
+					u.HasScale = true
+					u.Scale = parseScene3DVec3Arg(um["scale"])
+				}
+				if rawCol, ok := um["color"].([]any); ok && len(rawCol) >= 4 {
+					u.HasColor = true
+					u.Color = [4]float32{
+						float32(pluginFloatArg(rawCol[0], 1)),
+						float32(pluginFloatArg(rawCol[1], 1)),
+						float32(pluginFloatArg(rawCol[2], 1)),
+						float32(pluginFloatArg(rawCol[3], 1)),
+					}
+				}
+				updates = append(updates, u)
+			}
+			bridge.scene3d.SetNodeTransforms(updates)
+			return map[string]any{"ok": true}, nil
+
+		case "scene3d.setTextureBudget":
+			if bridge == nil || bridge.scene3d == nil {
+				return map[string]any{"ok": false}, nil
+			}
+			maxTex := int(pluginFloatArg(args["maxTextures"], 96))
+			bridge.scene3d.SetTextureBudget(maxTex)
+			return map[string]any{"ok": true}, nil
+
+		case "scene3d.evictTextures":
+			if bridge != nil && bridge.scene3d != nil {
+				bridge.scene3d.EvictTextures(true)
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "scene3d.textureStats":
+			if bridge == nil || bridge.scene3d == nil {
+				return Scene3DTextureStats{}, nil
+			}
+			return bridge.scene3d.TextureStats(), nil
+
+		case "scene3d.setAtmosphere":
+			if bridge == nil || bridge.scene3d == nil {
+				return map[string]any{"ok": false}, nil
+			}
+			fog := parseScene3DVec3Arg(args["fogColor"])
+			sconce := parseScene3DVec3Arg(args["sconceColor"])
+			bridge.scene3d.SetAtmosphere(scene3DAtmosphere{
+				FogColor:        [3]float32{float32(fog[0]), float32(fog[1]), float32(fog[2])},
+				FogDensity:      float32(pluginFloatArg(args["fogDensity"], 0)),
+				FogStart:        float32(pluginFloatArg(args["fogStart"], 8.0)),
+				LightSpacing:    float32(pluginFloatArg(args["lightSpacing"], 0)),
+				LightPhase:      float32(pluginFloatArg(args["lightPhase"], 0)),
+				LightIntensity:  float32(pluginFloatArg(args["lightIntensity"], 0)),
+				LightHeight:     float32(pluginFloatArg(args["lightHeight"], 4.4)),
+				SconceColor:     [3]float32{float32(sconce[0]), float32(sconce[1]), float32(sconce[2])},
+				SconceIntensity: float32(pluginFloatArg(args["sconceIntensity"], 0)),
+				SconceSpacing:   float32(pluginFloatArg(args["sconceSpacing"], 0)),
+				SconcePhase:     float32(pluginFloatArg(args["sconcePhase"], 0)),
+				HalfW:           float32(pluginFloatArg(args["halfWidth"], 3.4)),
+				PortalFX:        float32(pluginFloatArg(args["portalFX"], 0)),
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "input.setRawKeys":
+			if setRawKeys != nil {
+				enabled, _ := args["enabled"].(bool)
+				setRawKeys(enabled)
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "input.lockPointer":
+			if lockPointer != nil {
+				lockPointer()
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "input.unlockPointer":
+			if unlockPointer != nil {
+				unlockPointer()
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "frame.setContinuous":
+			if bridge != nil && bridge.scene3d != nil {
+				enabled, _ := args["enabled"].(bool)
+				bridge.scene3d.SetContinuous(enabled)
+			}
 			return map[string]any{"ok": true}, nil
 
 		case "ai.chatAsync", "ai.generateImageAsync", "ai.generateVideoAsync":
@@ -1567,6 +1930,16 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 		}
 		return nil, fmt.Errorf("unknown native wasm host_call method %q", method)
 	}
+}
+
+func parseScene3DVec3Arg(raw any) [3]float64 {
+	var out [3]float64
+	if arr, ok := raw.([]any); ok {
+		for i := 0; i < 3 && i < len(arr); i++ {
+			out[i] = pluginFloatArg(arr[i], 0)
+		}
+	}
+	return out
 }
 
 func pluginStringArg(v any) string {

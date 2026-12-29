@@ -20,9 +20,18 @@ type Scene3DTexture struct {
 	Height int    `json:"height"`
 	RGBA   string `json:"rgba,omitempty"`
 	Image  string `json:"image,omitempty"`
+	ItemID string `json:"itemId,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+}
+
+type Scene3DCamera struct {
+	Pos    [3]float64 `json:"pos"`
+	Target [3]float64 `json:"target"`
+	FOV    float64    `json:"fov,omitempty"`
 }
 
 type Scene3DPrimitive struct {
+	ID             string     `json:"id,omitempty"`
 	Vertices       []float32  `json:"vertices,omitempty"`
 	VerticesBase64 string     `json:"verticesBase64,omitempty"`
 	Indices        []uint32   `json:"indices,omitempty"`
@@ -40,6 +49,9 @@ type Scene3DData struct {
 	MaterialCount int                `json:"materialCount"`
 	BoundsMin     [3]float32         `json:"boundsMin"`
 	BoundsMax     [3]float32         `json:"boundsMax"`
+	WorldSpace    bool               `json:"worldSpace,omitempty"`
+	FarPlane      float64            `json:"farPlane,omitempty"`
+	Camera        *Scene3DCamera     `json:"camera,omitempty"`
 }
 
 func DecodeScene3DData(raw any) (*Scene3DData, error) {
@@ -74,6 +86,19 @@ func decodeScene3DFromMap(m map[string]any) (*Scene3DData, error) {
 		MaterialCount: scene3DInt(m["materialCount"]),
 		BoundsMin:     scene3DVec3(m["boundsMin"]),
 		BoundsMax:     scene3DVec3(m["boundsMax"]),
+		FarPlane:      scene3DFloat(m["farPlane"]),
+	}
+	if ws, ok := m["worldSpace"].(bool); ok {
+		scene.WorldSpace = ws
+	}
+	if cm, ok := m["camera"].(map[string]any); ok {
+		pos3 := scene3DVec3(cm["pos"])
+		tgt3 := scene3DVec3(cm["target"])
+		scene.Camera = &Scene3DCamera{
+			Pos:    [3]float64{float64(pos3[0]), float64(pos3[1]), float64(pos3[2])},
+			Target: [3]float64{float64(tgt3[0]), float64(tgt3[1]), float64(tgt3[2])},
+			FOV:    scene3DFloat(cm["fov"]),
+		}
 	}
 
 	if rawPrims, ok := m["primitives"].([]any); ok {
@@ -84,6 +109,9 @@ func decodeScene3DFromMap(m map[string]any) (*Scene3DData, error) {
 				continue
 			}
 			var prim Scene3DPrimitive
+			if id, ok := pm["id"].(string); ok {
+				prim.ID = id
+			}
 			prim.BaseColor = scene3DVec4(pm["baseColor"])
 			prim.TextureIndex = scene3DInt(pm["textureIndex"])
 			if vb64, ok := pm["verticesBase64"].(string); ok && vb64 != "" {
@@ -133,6 +161,12 @@ func decodeScene3DFromMap(m map[string]any) (*Scene3DData, error) {
 			}
 			if s, ok := tm["image"].(string); ok {
 				t.Image = s
+			}
+			if s, ok := tm["itemId"].(string); ok {
+				t.ItemID = s
+			}
+			if s, ok := tm["kind"].(string); ok {
+				t.Kind = s
 			}
 			scene.Textures = append(scene.Textures, t)
 		}

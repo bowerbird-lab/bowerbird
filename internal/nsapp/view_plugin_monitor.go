@@ -6,6 +6,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"bowerbird/core"
@@ -98,7 +99,7 @@ func (h *Host) PluginMonitorSnapshot() PluginMonitorSnapshot {
 			return
 		}
 		seenWS[ws] = struct{}{}
-		nav := ws.nav.Get()
+		nav := ws.nav.GetUntracked()
 		if pid, pageID, ok := parsePluginPageNav(nav); ok {
 			activePagesByPlugin[pid] = append(activePagesByPlugin[pid], fmt.Sprintf("%s:%s", key, pageID))
 		}
@@ -283,13 +284,17 @@ func PluginMonitorView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) n
 			if host == nil {
 				return
 			}
-			snap := host.PluginMonitorSnapshot()
 			host.Post(func() {
-				snapSig.Set(snap)
+				snapSig.Set(host.PluginMonitorSnapshot())
 			})
 		}
 
 		if host != nil {
+			var autoRefreshEnabled atomic.Bool
+			autoRefreshEnabled.Store(true)
+			cx.Effect(func() {
+				autoRefreshEnabled.Store(autoRefreshSig.Get())
+			})
 			unsub := host.Subscribe(func(name string, _ any) {
 				if name == "plugin:changed" {
 					refreshNow()
@@ -306,10 +311,9 @@ func PluginMonitorView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) n
 					case <-stopCh:
 						return
 					case <-ticker.C:
-						if autoRefreshSig.Get() {
-							snap := host.PluginMonitorSnapshot()
+						if autoRefreshEnabled.Load() {
 							host.Post(func() {
-								snapSig.Set(snap)
+								snapSig.Set(host.PluginMonitorSnapshot())
 							})
 						}
 					}

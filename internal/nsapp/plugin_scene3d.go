@@ -22,6 +22,11 @@ struct MeshUniforms {
 	model: mat4x4<f32>,
 	baseColor: vec4<f32>,
 	camPos: vec4<f32>,
+	fog: vec4<f32>,
+	fogParams: vec4<f32>,
+	sconce: vec4<f32>,
+	sconceParams: vec4<f32>,
+	anim: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> u: MeshUniforms;
@@ -56,25 +61,147 @@ fn vs_main(in: VertexIn) -> VertexOut {
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	let texCol = textureSample(baseTex, baseSamp, in.uv);
 	let albedo = texCol.rgb * u.baseColor.rgb;
-	let alpha = texCol.a * u.baseColor.a;
-	if (u.camPos.w > 0.5) {
+	var alpha = texCol.a * u.baseColor.a;
+	let mode = u.camPos.w;
+	if (mode > 0.5 && mode < 1.5) {
 		return vec4<f32>(0.55, 0.72, 0.98, 0.92);
 	}
-	let n = normalize(in.normal);
-	let v = normalize(u.camPos.xyz - in.worldPos);
-	let l1 = normalize(vec3<f32>(0.6, 0.85, 0.55));
-	let l2 = normalize(vec3<f32>(-0.7, 0.35, -0.5));
-	let l3 = normalize(vec3<f32>(0.0, -0.6, -0.8));
+	let camDist = length(in.worldPos - u.camPos.xyz);
+	var lit = albedo;
+	if (mode > 4.5) {
+		let t = u.anim.x;
+		let centered = in.uv - vec2<f32>(0.5, 0.5);
+		let r = length(centered);
+		if (r > 0.50) {
+			discard;
+		}
+		let angle = atan2(centered.y, centered.x);
+		let warp =
+			sin(angle * 4.0 + t * 2.1) * 0.018 +
+			cos(angle * 7.0 - t * 2.9) * 0.012 +
+			sin(angle * 11.0 + t * 3.7) * 0.006;
+		let ringR = 0.355 + warp;
+		let d = r - ringR;
+		let innerCut = smoothstep(-0.028, 0.002, d);
+		let core = exp(-d * d * 2600.0);
+		let band = exp(-d * d * 280.0);
+		let wisps = 0.58 + 0.42 * sin(angle * 9.0 + r * 28.0 - t * 4.2) * cos(angle * 5.0 - r * 18.0 + t * 2.6);
+		let outerFade = 1.0 - smoothstep(0.41, 0.50, r);
+		let ringAlpha = innerCut * (core * 0.98 + band * wisps * 0.85) * outerFade * u.baseColor.a;
+		if (ringAlpha <= 0.005) {
+			discard;
+		}
+		let mixVal = 0.5 + 0.5 * sin(angle * 2.0 + t * 1.8 + r * 6.0);
+		let cA = vec3<f32>(0.28, 0.82, 1.0);
+		let cB = vec3<f32>(0.96, 0.34, 1.0);
+		let baseCol = mix(cA, cB, mixVal) * u.baseColor.rgb;
+		let hotCol = mix(baseCol * 1.25, vec3<f32>(1.0, 0.94, 1.0), clamp(core * 1.15, 0.0, 1.0));
+		return vec4<f32>(hotCol, clamp(ringAlpha, 0.0, 1.0));
+	}
+	if (mode > 1.5 && mode < 2.5) {
+		lit = albedo * 1.45;
+	} else if (mode > 3.5) {
+		let n = normalize(in.normal);
+		let v = normalize(u.camPos.xyz - in.worldPos);
+		let ndv = max(dot(n, v), 0.0);
+		let fresnel = pow(1.0 - ndv, 4.0);
+		let l1 = normalize(vec3<f32>(0.45, 0.85, 0.65));
+		let h1 = normalize(l1 + v);
+		let glassSpec = pow(max(dot(n, h1), 0.0), 96.0) * 0.22;
+		let sheen = fresnel * 0.14;
 
-	let d1 = max(dot(n, l1), 0.0) * 0.78;
-	let d2 = max(dot(n, l2), 0.0) * 0.34;
-	let d3 = max(dot(n, l3), 0.0) * 0.16;
+		let fx = u.anim.y;
+		var outAlpha = alpha;
+		if (fx > 0.01) {
+			let t = u.anim.x;
+			let centered = in.uv - vec2<f32>(0.5, 0.5);
+			let dist = length(centered);
+			let angle = atan2(centered.y, centered.x);
+			let morph =
+				sin(angle * 4.0 + t * 2.1) * 0.024 +
+				cos(angle * 7.0 - t * 2.9) * 0.016 +
+				sin(angle * 11.0 + t * 3.7) * 0.008;
+			let edgeR = 0.415 + morph;
+			let mask = 1.0 - smoothstep(edgeR - 0.022, edgeR + 0.012, dist);
+			alpha = alpha * mask;
+			if (alpha <= 0.005) {
+				discard;
+			}
+		}
+		let baseLit = albedo * (0.95 + 0.06 * max(dot(n, l1), 0.0));
+		lit = baseLit + vec3<f32>(glassSpec + sheen);
+	} else {
+		let n = normalize(in.normal);
+		let v = normalize(u.camPos.xyz - in.worldPos);
+		let l1 = normalize(vec3<f32>(0.6, 0.85, 0.55));
+		let l2 = normalize(vec3<f32>(-0.7, 0.35, -0.5));
+		let l3 = normalize(vec3<f32>(0.0, -0.6, -0.8));
 
-	let h1 = normalize(l1 + v);
-	let spec = pow(max(dot(n, h1), 0.0), 32.0) * 0.18;
+		let d1 = max(dot(n, l1), 0.0) * 0.78;
+		let d2 = max(dot(n, l2), 0.0) * 0.34;
+		let d3 = max(dot(n, l3), 0.0) * 0.16;
 
-	let hemi = mix(vec3<f32>(0.18, 0.19, 0.22), vec3<f32>(0.34, 0.36, 0.40), n.y * 0.5 + 0.5);
-	let lit = albedo * (hemi + vec3<f32>(d1 + d2 + d3)) + vec3<f32>(spec);
+		let h1 = normalize(l1 + v);
+		let spec = pow(max(dot(n, h1), 0.0), 32.0) * 0.18;
+
+		let hemi = mix(vec3<f32>(0.18, 0.19, 0.22), vec3<f32>(0.34, 0.36, 0.40), n.y * 0.5 + 0.5);
+		var extraLight = vec3<f32>(0.0);
+
+		let lSpacing = u.fogParams.y;
+		let lIntensity = u.fogParams.w;
+		if (lSpacing > 0.5 && lIntensity > 0.0) {
+			let lPhase = u.fogParams.z;
+			let lH = u.sconceParams.w;
+			let cellZ = round((in.worldPos.z - lPhase) / lSpacing) * lSpacing + lPhase;
+			let lp = vec3<f32>(0.0, lH - 0.12, cellZ);
+			let toL = lp - in.worldPos;
+			let distSq = dot(toL, toL) + 1.8;
+			let distL = sqrt(distSq);
+			let ndl = max(dot(n, toL / distL), 0.0);
+			let cone = pow(max(-(toL.y / distL), 0.0), 1.35);
+			let att = lIntensity / distSq;
+			let ceilGlow = (0.35 + 0.65 * cone) * (0.28 + 0.72 * ndl);
+			let softPool = exp(-dot(in.worldPos.xz - lp.xz, in.worldPos.xz - lp.xz) * 0.09) * 0.32 * max(n.y, 0.0);
+			extraLight += vec3<f32>(1.0, 0.96, 0.88) * (att * ceilGlow * 4.5 + softPool * lIntensity);
+		}
+
+		let sSpacing = u.sconceParams.x;
+		let sIntensity = u.sconce.w;
+		if (sSpacing > 0.5 && sIntensity > 0.0) {
+			let sPhase = u.sconceParams.y;
+			let halfW = u.sconceParams.z;
+			let sz = round((in.worldPos.z - sPhase) / sSpacing) * sSpacing + sPhase;
+			let spL = vec3<f32>(-halfW + 0.12, 2.05, sz);
+			let spR = vec3<f32>(halfW - 0.12, 2.05, sz);
+			let vL = spL - in.worldPos;
+			let vR = spR - in.worldPos;
+			let dL2 = dot(vL, vL) + 0.35;
+			let dR2 = dot(vR, vR) + 0.35;
+			let haloL = exp(-dL2 * 0.55) * (0.38 + 0.62 * max(dot(n, normalize(vL)), 0.0));
+			let haloR = exp(-dR2 * 0.55) * (0.38 + 0.62 * max(dot(n, normalize(vR)), 0.0));
+			extraLight += u.sconce.rgb * sIntensity * (haloL + haloR);
+		}
+
+		lit = albedo * (hemi + vec3<f32>(d1 + d2 + d3) + extraLight) + vec3<f32>(spec);
+		if (mode > 2.5) {
+			let ndv = max(dot(n, v), 0.0);
+			let fresnel = 0.08 + 0.92 * pow(1.0 - ndv, 3.2);
+			let refl = reflect(-v, n);
+			let skyMix = clamp(refl.y * 0.65 + 0.35, 0.0, 1.0);
+			let envCol = mix(u.fog.rgb, vec3<f32>(0.92, 0.95, 1.0), skyMix * 0.55);
+			let lum = dot(albedo, vec3<f32>(0.299, 0.587, 0.114));
+			let gloss = clamp(0.45 + lum * 0.55, 0.35, 1.0);
+			let clearSpec = pow(max(dot(n, h1), 0.0), 80.0) * 0.35 * gloss;
+			lit = mix(lit, envCol, fresnel * 0.42 * gloss) + vec3<f32>(clearSpec);
+		}
+	}
+
+	let fogDensity = u.fog.w;
+	if (fogDensity > 0.0) {
+		let fogDist = max(camDist - u.fogParams.x, 0.0);
+		let fogFactor = clamp(1.0 - exp(-fogDensity * fogDensity * fogDist * fogDist), 0.0, 1.0);
+		lit = mix(lit, u.fog.rgb, fogFactor);
+	}
 	return vec4<f32>(lit, alpha);
 }
 `
@@ -127,6 +254,7 @@ func scene3DShaderModules() (*gpu.ShaderModule, *gpu.ShaderModule) {
 }
 
 type gpuPrimBuffers struct {
+	id           string
 	vb           *gpu.Buffer
 	ib           *gpu.Buffer
 	wireIB       *gpu.Buffer
@@ -134,21 +262,87 @@ type gpuPrimBuffers struct {
 	wireCount    uint32
 	baseColor    [4]float32
 	textureIndex int
+	model        [16]float64
+}
+
+type scene3DNodeUpdate struct {
+	ID       string
+	HasPos   bool
+	Pos      [3]float64
+	RotY     float64
+	HasScale bool
+	Scale    [3]float64
+	HasColor bool
+	Color    [4]float32
+}
+
+const defaultScene3DMaxCachedTextures = 96
+
+type scene3DItemTexEntry struct {
+	tex      *gpu.Texture
+	bg       *gpu.BindGroup
+	lastUsed uint64
+	bytes    int64
+}
+
+type Scene3DTextureStats struct {
+	CachedCount int   `json:"cachedCount"`
+	MaxCached   int   `json:"maxCached"`
+	ApproxBytes int64 `json:"approxBytes"`
+	Hits        int64 `json:"hits"`
+	Misses      int64 `json:"misses"`
+	Evictions   int64 `json:"evictions"`
+}
+
+type scene3DAtmosphere struct {
+	FogColor        [3]float32
+	FogDensity      float32
+	FogStart        float32
+	LightSpacing    float32
+	LightPhase      float32
+	LightIntensity  float32
+	LightHeight     float32
+	SconceColor     [3]float32
+	SconceIntensity float32
+	SconceSpacing   float32
+	SconcePhase     float32
+	HalfW           float32
+	PortalFX        float32
 }
 
 type pluginScene3D struct {
 	cx *nsgocore.Scope
 
-	mu          sync.Mutex
-	scene       *plugin.Scene3DData
-	needsUpload bool
-	dirty      bool
-	closed     bool
+	mu              sync.Mutex
+	startAt         time.Time
+	scene           *plugin.Scene3DData
+	needsUpload     bool
+	dirty           bool
+	closed          bool
+	loadItemTexture func(itemID, kind string) *image.RGBA
+	onFrame         func(dt float32, width, height uint32)
+	continuous      bool
+	nodeUpdates     map[string]scene3DNodeUpdate
+	atmosphere      scene3DAtmosphere
+
+	itemTexCache map[string]*scene3DItemTexEntry
+	texUseSeq    uint64
+	maxCachedTex int
+	texHits      int64
+	texMisses    int64
+	texEvictions int64
+	inlineTex    []*gpu.Texture
+	inlineBGs    []*gpu.BindGroup
 
 	yaw        float64
 	pitch      float64
 	distance   float64
 	target     [3]float64
+	customCam  bool
+	camPos     [3]float64
+	camTarget  [3]float64
+	camFOV     float64
+	farPlane   float64
 	showGrid   bool
 	wireframe  bool
 	autoRotate bool
@@ -184,14 +378,51 @@ type pluginScene3D struct {
 
 func newPluginScene3D(cx *nsgocore.Scope) *pluginScene3D {
 	return &pluginScene3D{
-		cx:       cx,
-		dirty:    true,
-		yaw:      0.65,
-		pitch:    0.35,
-		distance: 2.8,
-		target:   [3]float64{0, 0.45, 0},
-		showGrid: true,
+		cx:           cx,
+		startAt:      time.Now(),
+		dirty:        true,
+		yaw:          0.65,
+		pitch:        0.35,
+		distance:     2.8,
+		target:       [3]float64{0, 0.45, 0},
+		showGrid:     true,
+		maxCachedTex: defaultScene3DMaxCachedTextures,
 	}
+}
+
+func (s *pluginScene3D) SetItemTextureLoader(fn func(itemID, kind string) *image.RGBA) {
+	s.mu.Lock()
+	s.loadItemTexture = fn
+	s.mu.Unlock()
+}
+
+func (s *pluginScene3D) SetClearColor(c nsgocore.Color) {
+	s.mu.Lock()
+	s.clearColor = c
+	s.dirty = true
+	s.mu.Unlock()
+}
+
+func (s *pluginScene3D) SetFrameCallback(fn func(dt float32, width, height uint32)) {
+	s.mu.Lock()
+	s.onFrame = fn
+	s.mu.Unlock()
+}
+
+func (s *pluginScene3D) SetContinuous(enabled bool) {
+	s.mu.Lock()
+	s.continuous = enabled
+	if enabled {
+		s.dirty = true
+	}
+	s.mu.Unlock()
+}
+
+func (s *pluginScene3D) SetAtmosphere(a scene3DAtmosphere) {
+	s.mu.Lock()
+	s.atmosphere = a
+	s.dirty = true
+	s.mu.Unlock()
 }
 
 func (s *pluginScene3D) SetScene(scene *plugin.Scene3DData) {
@@ -199,10 +430,107 @@ func (s *pluginScene3D) SetScene(scene *plugin.Scene3DData) {
 	s.scene = scene
 	s.needsUpload = true
 	s.dirty = true
+	s.nodeUpdates = nil
 	s.yaw = 0.65
 	s.pitch = 0.35
 	s.distance = 2.8
 	s.target = [3]float64{0, 0.45, 0}
+	s.customCam = false
+	s.camFOV = 45.0
+	s.farPlane = 100.0
+	if scene != nil {
+		if scene.FarPlane > 1 {
+			s.farPlane = scene.FarPlane
+		}
+		if scene.Camera != nil {
+			s.customCam = true
+			s.camPos = scene.Camera.Pos
+			s.camTarget = scene.Camera.Target
+			if scene.Camera.FOV > 1 {
+				s.camFOV = scene.Camera.FOV
+			}
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *pluginScene3D) SetCamera(pos, target [3]float64, fov float64) {
+	s.mu.Lock()
+	s.customCam = true
+	s.camPos = pos
+	s.camTarget = target
+	if fov > 1 && fov < 150 {
+		s.camFOV = fov
+	} else if s.camFOV <= 1 {
+		s.camFOV = 45.0
+	}
+	s.dirty = true
+	s.mu.Unlock()
+}
+
+func buildNodeModelMatrix(pos [3]float64, rotY float64, scale [3]float64) [16]float64 {
+	if scale[0] == 0 {
+		scale[0] = 1
+	}
+	if scale[1] == 0 {
+		scale[1] = 1
+	}
+	if scale[2] == 0 {
+		scale[2] = 1
+	}
+	c := math.Cos(rotY)
+	sn := math.Sin(rotY)
+	return [16]float64{
+		c * scale[0], 0, -sn * scale[0], 0,
+		0, scale[1], 0, 0,
+		sn * scale[2], 0, c * scale[2], 0,
+		pos[0], pos[1], pos[2], 1,
+	}
+}
+
+func (s *pluginScene3D) SetNodeTransforms(updates []scene3DNodeUpdate) {
+	if len(updates) == 0 {
+		return
+	}
+	s.mu.Lock()
+	if s.nodeUpdates == nil {
+		s.nodeUpdates = make(map[string]scene3DNodeUpdate, len(updates))
+	}
+	for _, u := range updates {
+		if u.ID == "" {
+			continue
+		}
+		prev := s.nodeUpdates[u.ID]
+		prev.ID = u.ID
+		if u.HasPos {
+			prev.HasPos = true
+			prev.Pos = u.Pos
+			prev.RotY = u.RotY
+			if u.HasScale {
+				prev.HasScale = true
+				prev.Scale = u.Scale
+			}
+		} else if u.HasScale {
+			prev.HasScale = true
+			prev.Scale = u.Scale
+		}
+		if u.HasColor {
+			prev.HasColor = true
+			prev.Color = u.Color
+		}
+		s.nodeUpdates[u.ID] = prev
+		for i := range s.prims {
+			if s.prims[i].id == u.ID {
+				if prev.HasPos {
+					s.prims[i].model = buildNodeModelMatrix(prev.Pos, prev.RotY, prev.Scale)
+				}
+				if prev.HasColor {
+					s.prims[i].baseColor = prev.Color
+				}
+			}
+		}
+	}
+	s.dirty = true
 	s.mu.Unlock()
 }
 
@@ -231,11 +559,140 @@ func (s *pluginScene3D) ResetCamera() {
 	s.mu.Unlock()
 }
 
+func (s *pluginScene3D) SetTextureBudget(maxTextures int) {
+	if maxTextures < 8 {
+		maxTextures = 8
+	}
+	if maxTextures > 512 {
+		maxTextures = 512
+	}
+	s.mu.Lock()
+	s.maxCachedTex = maxTextures
+	s.evictItemTexturesLocked(nil)
+	s.mu.Unlock()
+}
+
+func (s *pluginScene3D) EvictTextures(keepAllActive bool) {
+	s.mu.Lock()
+	var active map[string]bool
+	if keepAllActive && s.scene != nil {
+		active = make(map[string]bool, len(s.scene.Textures))
+		for _, t := range s.scene.Textures {
+			if t.ItemID != "" {
+				kind := t.Kind
+				if kind == "" {
+					kind = "thumbnail"
+				}
+				active[t.ItemID+":"+kind] = true
+			}
+		}
+	}
+	s.evictItemTexturesToLocked(active, 0)
+	s.mu.Unlock()
+}
+
+func (s *pluginScene3D) TextureStats() Scene3DTextureStats {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var approx int64
+	for _, e := range s.itemTexCache {
+		approx += e.bytes
+	}
+	return Scene3DTextureStats{
+		CachedCount: len(s.itemTexCache),
+		MaxCached:   s.maxCachedTex,
+		ApproxBytes: approx,
+		Hits:        s.texHits,
+		Misses:      s.texMisses,
+		Evictions:   s.texEvictions,
+	}
+}
+
+func (s *pluginScene3D) releasePrimsLocked() {
+	for i := range s.prims {
+		if s.prims[i].vb != nil {
+			_ = s.prims[i].vb.Close()
+		}
+		if s.prims[i].ib != nil {
+			_ = s.prims[i].ib.Close()
+		}
+		if s.prims[i].wireIB != nil {
+			_ = s.prims[i].wireIB.Close()
+		}
+	}
+	s.prims = nil
+}
+
+func (s *pluginScene3D) releaseInlineTexturesLocked() {
+	for _, bg := range s.inlineBGs {
+		if bg != nil {
+			_ = bg.Close()
+		}
+	}
+	for _, tex := range s.inlineTex {
+		if tex != nil {
+			_ = tex.Close()
+		}
+	}
+	s.inlineBGs = nil
+	s.inlineTex = nil
+}
+
+func (s *pluginScene3D) releaseAllItemTexturesLocked() {
+	for k, e := range s.itemTexCache {
+		if e.bg != nil {
+			_ = e.bg.Close()
+		}
+		if e.tex != nil {
+			_ = e.tex.Close()
+		}
+		delete(s.itemTexCache, k)
+	}
+}
+
+func (s *pluginScene3D) evictItemTexturesLocked(active map[string]bool) {
+	budget := s.maxCachedTex
+	if budget <= 0 {
+		budget = defaultScene3DMaxCachedTextures
+	}
+	s.evictItemTexturesToLocked(active, budget)
+}
+
+func (s *pluginScene3D) evictItemTexturesToLocked(active map[string]bool, limit int) {
+	for len(s.itemTexCache) > limit {
+		var victimKey string
+		var victimUsed uint64 = math.MaxUint64
+		for k, e := range s.itemTexCache {
+			if active != nil && active[k] {
+				continue
+			}
+			if e.lastUsed < victimUsed {
+				victimUsed = e.lastUsed
+				victimKey = k
+			}
+		}
+		if victimKey == "" {
+			return
+		}
+		e := s.itemTexCache[victimKey]
+		if e.bg != nil {
+			_ = e.bg.Close()
+		}
+		if e.tex != nil {
+			_ = e.tex.Close()
+		}
+		delete(s.itemTexCache, victimKey)
+		s.texEvictions++
+	}
+}
+
 func (s *pluginScene3D) Close() {
 	s.mu.Lock()
 	s.closed = true
 	s.scene = nil
-	s.prims = nil
+	s.releasePrimsLocked()
+	s.releaseInlineTexturesLocked()
+	s.releaseAllItemTexturesLocked()
 	s.texBGs = nil
 	s.mu.Unlock()
 }
@@ -386,7 +843,7 @@ func (s *pluginScene3D) OnReady(dev *gpu.Device) {
 		return
 	}
 	meshUBG, err := dev.CreateBindGroup(s.cx, dynUBGL, []gpu.BindGroupEntry{
-		{Binding: 0, Buffer: ring.Buffer(), Size: 160},
+		{Binding: 0, Buffer: ring.Buffer(), Size: 240},
 	})
 	if err != nil {
 		return
@@ -538,17 +995,52 @@ func (s *pluginScene3D) OnResize(w, h int) {
 func (s *pluginScene3D) OnDeviceLost(_ gpu.DeviceLostEvent) {
 	s.mu.Lock()
 	s.dev = nil
-	s.prims = nil
+	s.releasePrimsLocked()
+	s.releaseInlineTexturesLocked()
+	s.releaseAllItemTexturesLocked()
 	s.texBGs = nil
 	s.dirty = true
 	s.mu.Unlock()
 }
 
 func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3DData) {
-	s.prims = nil
+	s.releasePrimsLocked()
+	s.releaseInlineTexturesLocked()
+	if s.itemTexCache == nil {
+		s.itemTexCache = make(map[string]*scene3DItemTexEntry)
+	}
 	s.texBGs = make([]*gpu.BindGroup, len(scene.Textures))
+	activeKeys := make(map[string]bool, len(scene.Textures))
 	for i := range scene.Textures {
-		img := scene.DecodeTexture(i)
+		t := scene.Textures[i]
+		cacheKey := ""
+		if t.ItemID != "" {
+			kind := t.Kind
+			if kind == "" {
+				kind = "thumbnail"
+			}
+			cacheKey = t.ItemID + ":" + kind
+			activeKeys[cacheKey] = true
+			if entry, ok := s.itemTexCache[cacheKey]; ok && entry != nil && entry.bg != nil {
+				s.texUseSeq++
+				entry.lastUsed = s.texUseSeq
+				s.texHits++
+				s.texBGs[i] = entry.bg
+				continue
+			}
+			s.texMisses++
+		}
+		var img *image.RGBA
+		if t.ItemID != "" && s.loadItemTexture != nil {
+			kind := t.Kind
+			if kind == "" {
+				kind = "thumbnail"
+			}
+			img = s.loadItemTexture(t.ItemID, kind)
+		}
+		if img == nil {
+			img = scene.DecodeTexture(i)
+		}
 		if img == nil {
 			continue
 		}
@@ -559,6 +1051,10 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 		}
 		mips := gpu.GenerateMipChainRGBA(img, gpu.MaxMipLevels(w, h))
 		img = nil
+		var approxBytes int64
+		for _, mip := range mips {
+			approxBytes += int64(len(mip.Pix))
+		}
 		tex, err := dev.CreateTexture(s.cx, gpu.TextureDesc{
 			Dimension: gpu.Dim2D,
 			Width:     w,
@@ -575,12 +1071,32 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 			dev.WriteTextureRGBA(tex, uint32(lvl), 0, mip)
 		}
 		mips = nil
-		if bg, err := dev.CreateBindGroup(s.cx, s.texBGL, []gpu.BindGroupEntry{
+		bg, err := dev.CreateBindGroup(s.cx, s.texBGL, []gpu.BindGroupEntry{
 			{Binding: 0, Texture: tex},
 			{Binding: 1, Sampler: s.sampler},
-		}); err == nil {
-			s.texBGs[i] = bg
+		})
+		if err != nil {
+			_ = tex.Close()
+			continue
 		}
+		s.texBGs[i] = bg
+		if cacheKey != "" {
+			s.texUseSeq++
+			s.itemTexCache[cacheKey] = &scene3DItemTexEntry{
+				tex:      tex,
+				bg:       bg,
+				lastUsed: s.texUseSeq,
+				bytes:    approxBytes,
+			}
+		} else {
+			s.inlineTex = append(s.inlineTex, tex)
+			s.inlineBGs = append(s.inlineBGs, bg)
+		}
+	}
+	s.evictItemTexturesLocked(activeKeys)
+	for i := range scene.Textures {
+		scene.Textures[i].RGBA = ""
+		scene.Textures[i].Image = ""
 	}
 
 	for _, p := range scene.Primitives {
@@ -608,15 +1124,35 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 		if err != nil {
 			continue
 		}
+		m := mat4IdentityF64()
+		bc := p.BaseColor
+		if p.ID != "" && s.nodeUpdates != nil {
+			if u, ok := s.nodeUpdates[p.ID]; ok {
+				if u.HasPos {
+					m = buildNodeModelMatrix(u.Pos, u.RotY, u.Scale)
+				}
+				if u.HasColor {
+					bc = u.Color
+				}
+			}
+		}
 		s.prims = append(s.prims, gpuPrimBuffers{
+			id:           p.ID,
 			vb:           vb,
 			ib:           ib,
 			wireIB:       wib,
 			indexCount:   uint32(len(p.Indices)),
 			wireCount:    uint32(len(wireIdx)),
-			baseColor:    p.BaseColor,
+			baseColor:    bc,
 			textureIndex: p.TextureIndex,
+			model:        m,
 		})
+	}
+	for i := range scene.Primitives {
+		scene.Primitives[i].Vertices = nil
+		scene.Primitives[i].VerticesBase64 = ""
+		scene.Primitives[i].Indices = nil
+		scene.Primitives[i].IndicesBase64 = ""
 	}
 }
 
@@ -633,20 +1169,29 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 		s.dirty = true
 	}
 	now := time.Now()
+	dt := 0.016
+	if !s.lastFrameAt.IsZero() {
+		dt = math.Min(0.05, math.Max(0.001, now.Sub(s.lastFrameAt).Seconds()))
+	}
+	s.lastFrameAt = now
 	if s.autoRotate && !s.dragging {
-		dt := 0.016
-		if !s.lastFrameAt.IsZero() {
-			dt = math.Min(0.1, now.Sub(s.lastFrameAt).Seconds())
-		}
 		s.yaw += dt * 0.55
 		s.dirty = true
 	}
-	s.lastFrameAt = now
+	onFrame := s.onFrame
+	continuous := s.continuous
+	if continuous {
+		s.dirty = true
+	}
 	if !s.dirty {
 		s.mu.Unlock()
+		if onFrame != nil && continuous {
+			surfW, surfH := frame.Size()
+			onFrame(float32(dt), uint32(surfW), uint32(surfH))
+		}
 		return
 	}
-	s.dirty = false
+	s.dirty = continuous
 
 	scene := s.scene
 	prims := s.prims
@@ -664,9 +1209,15 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 	pitch := s.pitch
 	dist := s.distance
 	target := s.target
+	customCam := s.customCam
+	camPos := s.camPos
+	camTarget := s.camTarget
+	camFOV := s.camFOV
+	farPlane := s.farPlane
 	showGrid := s.showGrid
 	wireframe := s.wireframe
 	clearColor := s.clearColor
+	atmo := s.atmosphere
 	s.mu.Unlock()
 
 	surfW, surfH := frame.Size()
@@ -676,18 +1227,35 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 	if surfW <= 0 || surfH <= 0 {
 		return
 	}
+	if onFrame != nil && continuous {
+		onFrame(float32(dt), uint32(surfW), uint32(surfH))
+	}
 	aspect := float64(surfW) / float64(surfH)
 
-	camX := target[0] + dist*math.Cos(pitch)*math.Sin(yaw)
-	camY := target[1] + dist*math.Sin(pitch)
-	camZ := target[2] + dist*math.Cos(pitch)*math.Cos(yaw)
+	var camX, camY, camZ float64
+	activeTarget := target
+	fovDeg := 45.0
+	if customCam {
+		camX, camY, camZ = camPos[0], camPos[1], camPos[2]
+		activeTarget = camTarget
+		if camFOV > 1 {
+			fovDeg = camFOV
+		}
+	} else {
+		camX = target[0] + dist*math.Cos(pitch)*math.Sin(yaw)
+		camY = target[1] + dist*math.Sin(pitch)
+		camZ = target[2] + dist*math.Cos(pitch)*math.Cos(yaw)
+	}
+	if farPlane < 10 {
+		farPlane = 100.0
+	}
 
-	proj := mat4Perspective(45.0*math.Pi/180.0, aspect, 0.05, 100.0)
-	view := mat4LookAt([3]float64{camX, camY, camZ}, target, [3]float64{0, 1, 0})
+	proj := mat4Perspective(fovDeg*math.Pi/180.0, aspect, 0.05, farPlane)
+	view := mat4LookAt([3]float64{camX, camY, camZ}, activeTarget, [3]float64{0, 1, 0})
 	vp := mat4MulF64(proj, view)
 
-	model := mat4IdentityF64()
-	if scene != nil {
+	baseModel := mat4IdentityF64()
+	if scene != nil && !scene.WorldSpace {
 		cx := float64(scene.BoundsMin[0]+scene.BoundsMax[0]) * 0.5
 		cy := float64(scene.BoundsMin[1])
 		cz := float64(scene.BoundsMin[2]+scene.BoundsMax[2]) * 0.5
@@ -699,14 +1267,13 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 		if maxDim > 1e-5 {
 			sc = 1.6 / maxDim
 		}
-		model = [16]float64{
+		baseModel = [16]float64{
 			sc, 0, 0, 0,
 			0, sc, 0, 0,
 			0, 0, sc, 0,
 			-cx * sc, -cy * sc, -cz * sc, 1,
 		}
 	}
-	mvp := mat4MulF64(vp, model)
 
 	pass := frame.BeginRenderPass(gpu.RenderPassDesc{
 		ColorAttachments: []gpu.ColorAttachment{{
@@ -741,11 +1308,37 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 	}
 	pass.SetPipeline(activePipe)
 	for _, p := range prims {
-		var mbuf [160]byte
+		model := baseModel
+		if p.id != "" {
+			model = mat4MulF64(baseModel, p.model)
+		}
+		mvp := mat4MulF64(vp, model)
+		mode := wireFlag
+		if !wireframe {
+			if strings.HasPrefix(p.id, "portalring:") {
+				mode = 5
+			} else if strings.HasPrefix(p.id, "glow:") {
+				mode = 2
+			} else if strings.HasPrefix(p.id, "reflect:") {
+				mode = 3
+			} else if strings.HasPrefix(p.id, "art:") {
+				mode = 4
+			}
+		}
+		fogDensity := atmo.FogDensity
+		if p.id == "glow:sky" {
+			fogDensity = 0
+		}
+		var mbuf [240]byte
 		putMat4F32(mbuf[0:64], mvp)
 		putMat4F32(mbuf[64:128], model)
 		putFloat32s(mbuf[128:144], p.baseColor[0], p.baseColor[1], p.baseColor[2], p.baseColor[3])
-		putFloat32s(mbuf[144:160], float32(camX), float32(camY), float32(camZ), wireFlag)
+		putFloat32s(mbuf[144:160], float32(camX), float32(camY), float32(camZ), mode)
+		putFloat32s(mbuf[160:176], atmo.FogColor[0], atmo.FogColor[1], atmo.FogColor[2], fogDensity)
+		putFloat32s(mbuf[176:192], atmo.FogStart, atmo.LightSpacing, atmo.LightPhase, atmo.LightIntensity)
+		putFloat32s(mbuf[192:208], atmo.SconceColor[0], atmo.SconceColor[1], atmo.SconceColor[2], atmo.SconceIntensity)
+		putFloat32s(mbuf[208:224], atmo.SconceSpacing, atmo.SconcePhase, atmo.HalfW, atmo.LightHeight)
+		putFloat32s(mbuf[224:240], float32(time.Since(s.startAt).Seconds()), atmo.PortalFX, 0, 0)
 		_, off, err := ring.Write(mbuf[:])
 		if err != nil {
 			continue
