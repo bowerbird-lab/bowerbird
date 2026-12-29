@@ -2198,6 +2198,7 @@ func (h *Host) buildAppMenu(cx *nsgocore.Scope) {
 			Label: "File",
 			Items: []desktop.MenuItem{
 				{Label: tr.T("tray.newWindow"), Shortcut: newWinKey, OnSelect: func() { h.OpenNewMainWindow("") }},
+				{Label: tr.T("appMenu.resourcePicker"), OnSelect: h.OpenResourcePicker},
 				{Label: tr.T("contextMenu.importLocalFiles"), OnSelect: func() {
 					if _, ws := h.activeWorkspace(); ws != nil {
 						ws.PickAndImportFiles()
@@ -2290,6 +2291,15 @@ func (h *Host) setupTray() {
 		OnClick:  func() { h.FocusMainWindow() },
 		Menu:     buildItems,
 	})
+}
+
+func (h *Host) OpenResourcePicker() {
+	if h == nil {
+		return
+	}
+	if _, ws := h.activeWorkspace(); ws != nil && ws.resourcePicker != nil {
+		ws.resourcePicker.Toggle(h, "floating", "", "")
+	}
 }
 
 func (h *Host) refreshMenuAndTray() {

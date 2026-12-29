@@ -93,6 +93,7 @@
     "label": "应用程序菜单",
     "logs": "运行日志…",
     "pluginMonitor": "插件监控…",
+    "resourcePicker": "从资源库添加",
     "openMainWindow": "显示主窗口",
     "quit": "退出 Bowerbird",
     "enterLightweight": "立即进入轻量模式",
@@ -549,6 +550,10 @@
       "insetUIDescription": "将整个界面内嵌在圆角容器中，外层背景透出系统模糊（Windows 上启用 Acrylic 模糊）。",
       "insetGap": "面板留白分割",
       "insetGapDescription": "开启后侧边栏、主工作区与详细栏之间使用透明留白分割；关闭后合并为同一张圆角卡片并使用细线分割。"
+    },
+    "pluginPanelsFloating": {
+      "title": "浮动插件面板",
+      "description": "在插件页面将侧边栏和检查器显示为浮动面板，而不是固定分栏。"
     },
     "shellLayout": {
       "title": "布局",

@@ -58,6 +58,19 @@ type RailPluginAction struct {
 	IsRemote bool
 }
 
+type SearchPluginAction struct {
+	ID       string
+	PluginID string
+	ActionID string
+	Type     string
+	Title    string
+	WindowID string
+	PageID   string
+	IconPath string
+	Dir      string
+	IsRemote bool
+}
+
 type pluginWindowTab struct {
 	ID           string
 	WindowID     string
@@ -341,6 +354,79 @@ func (h *Host) RailPluginActions() []RailPluginAction {
 					Type:     "page",
 					Title:    act.Title,
 					PageID:   act.Page,
+					IconPath: iconPath,
+					Dir:      pl.Dir,
+				})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PluginID != out[j].PluginID {
+			return out[i].PluginID < out[j].PluginID
+		}
+		return out[i].ActionID < out[j].ActionID
+	})
+	return out
+}
+
+func (h *Host) SearchPluginActions() []SearchPluginAction {
+	if h == nil || h.pluginHost == nil {
+		return nil
+	}
+	var out []SearchPluginAction
+	for _, pl := range h.pluginHost.Plugins() {
+		if !pl.Enabled || len(pl.Manifest.UI.Search) == 0 {
+			continue
+		}
+		for _, act := range pl.Manifest.UI.Search {
+			iconPath := strings.TrimSpace(act.Icon)
+			if iconPath == "" {
+				iconPath = strings.TrimSpace(pl.Manifest.Icon)
+			}
+			switch act.Type {
+			case "window":
+				if act.Window == "" {
+					continue
+				}
+				entry, ok := resolvePluginWindowEntry(pl, act.Window)
+				if !ok {
+					continue
+				}
+				out = append(out, SearchPluginAction{
+					ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
+					PluginID: pl.Manifest.ID,
+					ActionID: act.ID,
+					Type:     "window",
+					Title:    act.Title,
+					WindowID: act.Window,
+					IconPath: iconPath,
+					Dir:      pl.Dir,
+					IsRemote: strings.TrimSpace(entry.URL) != "",
+				})
+			case "page":
+				if act.Page == "" {
+					continue
+				}
+				if _, ok := resolvePluginPageEntry(pl, act.Page); !ok {
+					continue
+				}
+				out = append(out, SearchPluginAction{
+					ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
+					PluginID: pl.Manifest.ID,
+					ActionID: act.ID,
+					Type:     "page",
+					Title:    act.Title,
+					PageID:   act.Page,
+					IconPath: iconPath,
+					Dir:      pl.Dir,
+				})
+			case "aiSearch":
+				out = append(out, SearchPluginAction{
+					ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
+					PluginID: pl.Manifest.ID,
+					ActionID: act.ID,
+					Type:     "aiSearch",
+					Title:    act.Title,
 					IconPath: iconPath,
 					Dir:      pl.Dir,
 				})

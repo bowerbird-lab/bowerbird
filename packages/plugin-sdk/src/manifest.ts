@@ -92,6 +92,7 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
     settings?: Record<string, unknown>;
     inspector?: Array<Record<string, unknown>>;
     rail?: Array<Record<string, unknown>>;
+    search?: Array<Record<string, unknown>>;
   } | undefined;
   const hasUI = Boolean(
     ui &&

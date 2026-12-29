@@ -25,12 +25,13 @@ func pinIcon() *icons.Icon    { return icons.Pin() }
 func pinOffIcon() *icons.Icon { return icons.PinOff() }
 
 type railActionDef struct {
-	id     string
-	testID string
-	label  string
-	icon   func() *icons.Icon
-	active func() bool
-	run    func()
+	id      string
+	testID  string
+	label   string
+	pageNav string
+	icon    func() *icons.Icon
+	active  func() bool
+	run     func()
 }
 
 func railActionDefs(host *Host, ws *Workspace, tr *i18n.Bundle) (map[string]railActionDef, []string) {
@@ -83,11 +84,12 @@ func railActionDefs(host *Host, ws *Workspace, tr *i18n.Bundle) (map[string]rail
 		if act.Type == "page" {
 			targetNav := pluginPageNav(act.PluginID, act.PageID)
 			defs[act.ID] = railActionDef{
-				id:     act.ID,
-				testID: "rail-plugin-" + act.PluginID + "-" + act.ActionID,
-				label:  act.Title,
-				icon:   iconFn,
-				active: func() bool { return ws.nav.Get() == targetNav },
+				id:      act.ID,
+				testID:  "rail-plugin-" + act.PluginID + "-" + act.ActionID,
+				label:   act.Title,
+				pageNav: targetNav,
+				icon:    iconFn,
+				active:  func() bool { return ws.nav.Get() == targetNav },
 				run: func() {
 					ws.Navigate(targetNav, "")
 				},
@@ -177,17 +179,62 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 
 			pinnedList := nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
 				_ = host.PluginVersion()
+				nav := ws.nav.Get()
 				defs, extraIDs := railActionDefs(host, ws, tr)
 				p := ws.prefs.Get()
 				order := resolveRailOrder(p.RailOrder, extraIDs)
 				pinned := resolveRailPinned(p.RailOrder, p.RailPinned, extraIDs)
 				var btns []nsgocore.Node
+				shownActivePage := false
 				for _, id := range order {
 					if !slices.Contains(pinned, id) {
 						continue
 					}
 					if def, ok := defs[id]; ok {
+						if def.pageNav != "" && def.pageNav == nav {
+							shownActivePage = true
+						}
 						btns = append(btns, railBtn(def))
+					}
+				}
+				if !shownActivePage {
+					if pl, entry, ok := activePluginPageEntry(host, ws); ok && strings.TrimSpace(entry.NativeEntry) != "" {
+						var matched *railActionDef
+						for _, id := range order {
+							if def, exists := defs[id]; exists && def.pageNav == nav {
+								d := def
+								matched = &d
+								break
+							}
+						}
+						if matched != nil {
+							btns = append(btns, railBtn(*matched))
+						} else {
+							iconFn := icons.Sparkles
+							if iconPath := strings.TrimSpace(pl.Manifest.Icon); iconPath != "" && pl.Dir != "" {
+								if loaded := host.loadPluginSVG(pl.Dir, iconPath); loaded != nil {
+									ic := icons.FromSVG(loaded)
+									iconFn = func() *icons.Icon { return ic }
+								}
+							}
+							label := strings.TrimSpace(entry.Title)
+							if label == "" {
+								label = strings.TrimSpace(pl.Manifest.Name)
+							}
+							if label == "" {
+								label = entry.ID
+							}
+							targetNav := nav
+							btns = append(btns, railBtn(railActionDef{
+								id:      "plugin-active:" + pl.Manifest.ID + ":" + entry.ID,
+								testID:  "rail-plugin-active-" + pl.Manifest.ID + "-" + entry.ID,
+								label:   label,
+								pageNav: targetNav,
+								icon:    iconFn,
+								active:  func() bool { return ws.nav.Get() == targetNav },
+								run:     func() { ws.Navigate(targetNav, "") },
+							}))
+						}
 					}
 				}
 				return nsgocore.View{

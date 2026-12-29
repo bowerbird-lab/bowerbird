@@ -82,8 +82,8 @@ func TestPluginPageSidebarOwnershipAndFloatingInspector(t *testing.T) {
 	if ws.IsInspectorOpen() {
 		t.Fatal("expected plugin page detail inspector closed by default and independent from App gallery")
 	}
-	if !app.Exists("id:header-plugin-floating-toggle") {
-		t.Fatal("expected floating/docked toggle button on plugin page")
+	if app.Exists("id:header-plugin-floating-toggle") {
+		t.Fatal("expected floating/docked toggle button removed from plugin page header")
 	}
 
 	ws.ToggleInspector()

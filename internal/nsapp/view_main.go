@@ -121,7 +121,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 						return renderPreview(cx, host, ws)
 					},
 				},
-				renderImportProgressBar(cx, host, ws, tr),
+				renderBottomProgressBar(cx, host, ws, tr),
 			},
 		}
 

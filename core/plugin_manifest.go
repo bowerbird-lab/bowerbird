@@ -68,6 +68,7 @@ type PluginUI struct {
 	Settings  *PluginUIEntry          `json:"settings,omitempty"`
 	Inspector []PluginInspectorAction `json:"inspector,omitempty"`
 	Rail      []PluginRailAction      `json:"rail,omitempty"`
+	Search    []PluginSearchAction    `json:"search,omitempty"`
 }
 
 type PluginInspectorAction struct {
@@ -78,6 +79,15 @@ type PluginInspectorAction struct {
 }
 
 type PluginRailAction struct {
+	ID     string `json:"id"`
+	Type   string `json:"type"`
+	Title  string `json:"title"`
+	Window string `json:"window,omitempty"`
+	Page   string `json:"page,omitempty"`
+	Icon   string `json:"icon,omitempty"`
+}
+
+type PluginSearchAction struct {
 	ID     string `json:"id"`
 	Type   string `json:"type"`
 	Title  string `json:"title"`
@@ -366,6 +376,22 @@ func ValidatePluginManifest(m *PluginManifest) error {
 			action.Icon = cleanIcon
 		}
 		railIDs[action.ID] = true
+	}
+	searchIDs := map[string]bool{}
+	for i := range m.UI.Search {
+		action := &m.UI.Search[i]
+		validTarget := (action.Type == "window" && windowIDs[action.Window]) || (action.Type == "page" && pageIDs[action.Page]) || action.Type == "aiSearch"
+		if action.ID == "" || strings.ContainsAny(action.ID, "/\\") || searchIDs[action.ID] || strings.TrimSpace(action.Title) == "" || !validTarget {
+			return fmt.Errorf("invalid search action %q", action.ID)
+		}
+		if action.Icon != "" {
+			cleanIcon, err := CleanRelativePluginPath(action.Icon)
+			if err != nil {
+				return fmt.Errorf("plugin search icon must stay inside its directory: %q", action.Icon)
+			}
+			action.Icon = cleanIcon
+		}
+		searchIDs[action.ID] = true
 	}
 	if m.Preview.Renderer != "" {
 		if m.Native == "" {

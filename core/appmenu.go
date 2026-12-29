@@ -24,6 +24,7 @@ const (
 	AppMenuNewWindow         AppMenuAction = "new-window"
 	AppMenuToggleMainWindow  AppMenuAction = "toggle-main-window"
 	AppMenuEnterLightweight  AppMenuAction = "enter-lightweight"
+	AppMenuResourcePicker    AppMenuAction = "resource-picker"
 )
 
 const (
@@ -213,6 +214,11 @@ func (s *Service) InvokeAppMenu(action string) error {
 	case AppMenuEnterLightweight:
 		s.EnterLightweightMode()
 		return nil
+	case AppMenuResourcePicker:
+		if opener, ok := s.getHost().(resourcePickerOpener); ok && opener != nil {
+			opener.OpenResourcePicker()
+		}
+		return nil
 	case AppMenuSettings:
 		return s.OpenSettingsWindow()
 
@@ -251,6 +257,7 @@ func TrayMenuModelWithSettings(appName string, isZh bool, settings ShortcutSetti
 	windowTitle := "Window Capture"
 	showTitle := "Show Main Window"
 	newWinTitle := "New Window"
+	pickerTitle := "Resource Picker"
 	settingsTitle := "Settings…"
 	liteTitle := "Enter Lightweight Mode"
 	quitTitle := "Quit " + appName
@@ -261,6 +268,7 @@ func TrayMenuModelWithSettings(appName string, isZh bool, settings ShortcutSetti
 		windowTitle = "窗口截图"
 		showTitle = "显示主窗口"
 		newWinTitle = "新建窗口"
+		pickerTitle = "从资源库添加"
 		settingsTitle = "偏好设置…"
 		liteTitle = "立即进入轻量模式"
 		quitTitle = "退出 " + appName
@@ -273,9 +281,14 @@ func TrayMenuModelWithSettings(appName string, isZh bool, settings ShortcutSetti
 		{Separator: true},
 		{Label: showTitle, Action: AppMenuOpenMainWindow, Accelerator: appMenuAcceleratorFromSettings(AppMenuToggleMainWindow, settings)},
 		{Label: newWinTitle, Action: AppMenuNewWindow, Accelerator: settings.Accelerator(ShortcutNewWindow)},
+		{Label: pickerTitle, Action: AppMenuResourcePicker},
 		{Label: settingsTitle, Action: AppMenuSettings, Accelerator: appMenuAcceleratorFromSettings(AppMenuSettings, settings)},
 		{Label: liteTitle, Action: AppMenuEnterLightweight},
 		{Separator: true},
 		{Label: quitTitle, Action: AppMenuQuit, Accelerator: appMenuAcceleratorFromSettings(AppMenuQuit, settings)},
 	}
+}
+
+type resourcePickerOpener interface {
+	OpenResourcePicker()
 }

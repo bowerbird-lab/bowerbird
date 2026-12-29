@@ -489,6 +489,23 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Stacked:     true,
 									Content:     renderShellLayoutPicker(cx, host, ws, tr),
 								},
+								{
+									ID:          "plugin-panels-floating",
+									Title:       tr.T("settings.pluginPanelsFloating.title"),
+									Description: tr.T("settings.pluginPanelsFloating.description"),
+									Keywords:    []string{"floating", "docked", "panel", "plugin", "canvas", "浮动", "固定", "面板", "插件"},
+									Control: appSwitch(cx, host, ws, "settings-plugin-panels-floating", func() bool {
+										if pref := host.prefs.Get().PluginPanelsFloating; pref != nil {
+											return *pref
+										}
+										return false
+									}, func(v bool) {
+										val := v
+										updateSettingsPrefs(host, ws, func(p *Prefs) {
+											p.PluginPanelsFloating = &val
+										})
+									}),
+								},
 							},
 						},
 						{

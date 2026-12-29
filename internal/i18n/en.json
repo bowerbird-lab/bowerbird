@@ -93,6 +93,7 @@
     "label": "Application menu",
     "logs": "Logs…",
     "pluginMonitor": "Plugin Monitor…",
+    "resourcePicker": "Resource Picker",
     "openMainWindow": "Show Main Window",
     "quit": "Quit Bowerbird",
     "enterLightweight": "Enter Lightweight Mode",
@@ -549,6 +550,10 @@
       "insetUIDescription": "Embed the entire UI inside rounded containers with a system blur backdrop behind them (uses Acrylic blur on Windows).",
       "insetGap": "Separate panels with gap",
       "insetGapDescription": "Separate sidebar, workspace, and inspector into individual rounded cards with a blurred gap; when off, keep them in one rounded card with hairline dividers."
+    },
+    "pluginPanelsFloating": {
+      "title": "Floating plugin panels",
+      "description": "Display plugin sidebars and inspectors as floating overlays instead of docked panes."
     },
     "shellLayout": {
       "title": "Layout",

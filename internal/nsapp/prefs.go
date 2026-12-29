@@ -145,12 +145,6 @@ func resolveRailPinned(savedOrder, savedPinned, extraIDs []string) []string {
 			out = append(out, id)
 		}
 	}
-	for _, id := range extraIDs {
-		if !seen[id] && !slices.Contains(savedOrder, id) {
-			seen[id] = true
-			out = append(out, id)
-		}
-	}
 	return out
 }
 

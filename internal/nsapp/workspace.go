@@ -164,6 +164,10 @@ type Workspace struct {
 	importSeq             atomic.Uint64
 	activeImportID        atomic.Uint64
 	localImports          atomic.Int32
+	progressProvidersMu   sync.RWMutex
+	progressProviders     []BottomProgressProvider
+	progressRev           *nsgocore.Signal[int]
+	customProgress        *nsgocore.Signal[[]BottomProgressItem]
 	switchingLib          atomic.Bool
 	pageTick              *nsgocore.Signal[int]
 	layoutRev             *nsgocore.Signal[int]
@@ -400,6 +404,10 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.totalSize = nsgocore.NewSignal(cx, int64(0))
 	w.loading = nsgocore.NewSignal(cx, false)
 	w.importProgress = nsgocore.NewSignal(cx, ImportProgressState{})
+	w.progressRev = nsgocore.NewSignal(cx, 0)
+	w.customProgress = nsgocore.NewSignalFunc[[]BottomProgressItem](cx, nil, nil)
+	w.RegisterBottomProgressProvider(importBottomProgressProvider)
+	w.RegisterBottomProgressProvider(aiSearchBottomProgressProvider)
 	w.pageTick = nsgocore.NewSignal(cx, 0)
 	w.layoutRev = nsgocore.NewSignal(cx, 0)
 	w.canvasPosScopeSig = nsgocore.NewSignal(cx, NavAll)

@@ -1246,14 +1246,19 @@ func TestPluginRailActionShowsInSideRailAndSupportsUnpinAndDisable(t *testing.T)
 	ws.RefreshAll()
 	app.Settle()
 
-	app.Find("id:rail-plugin-test.google-flow-flow")
+	if app.Exists("id:rail-plugin-test.google-flow-flow") {
+		t.Fatal("expected newly installed plugin rail icon not to be pinned by default")
+	}
 
 	app.Press("id:rail-more-btn")
 	app.Settle()
 	app.Find("id:rail-item-plugin:test.google-flow:flow")
 	app.Press("id:rail-pin-plugin:test.google-flow:flow")
 	app.Settle()
+	app.Find("id:rail-plugin-test.google-flow-flow")
 
+	app.Press("id:rail-pin-plugin:test.google-flow:flow")
+	app.Settle()
 	if app.Exists("id:rail-plugin-test.google-flow-flow") {
 		t.Fatal("expected plugin rail icon to hide after unpinning")
 	}
@@ -1269,6 +1274,81 @@ func TestPluginRailActionShowsInSideRailAndSupportsUnpinAndDisable(t *testing.T)
 	app.Settle()
 	if app.Exists("id:rail-plugin-test.google-flow-flow") {
 		t.Fatal("expected disabled plugin rail icon to be removed")
+	}
+}
+
+func TestRailNativePluginPage_ShowsTemporarilyWhenActive(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "RailTempLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	pluginDir := filepath.Join(dataDir, "plugins", "test.temp-rail")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "page.js"), []byte(`export default function() {}`), 0o644); err != nil {
+		t.Fatalf("write page.js: %v", err)
+	}
+	manifest := `{
+		"id": "test.temp-rail",
+		"name": "Temp Rail",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"pages": [
+				{"id": "main", "title": "Main Page", "nativeEntry": "page.js"},
+				{"id": "hidden", "title": "Hidden Page", "nativeEntry": "page.js"}
+			],
+			"rail": [
+				{"id": "main", "type": "page", "title": "Main Page", "page": "main"}
+			]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write plugin.json: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	host.pluginHost.Scan()
+	host.pluginHost.SetEnabled("test.temp-rail", true)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	ws.RefreshAll()
+	app.Settle()
+
+	if app.Exists("id:rail-plugin-test.temp-rail-main") {
+		t.Fatal("expected unpinned native page plugin not to appear in sidebar before opening")
+	}
+
+	app.Post(func() {
+		ws.Navigate(pluginPageNav("test.temp-rail", "main"), "")
+	})
+	app.Settle()
+	app.Find("id:rail-plugin-test.temp-rail-main")
+
+	app.Post(func() {
+		ws.Navigate(NavAll, "")
+	})
+	app.Settle()
+	if app.Exists("id:rail-plugin-test.temp-rail-main") {
+		t.Fatal("expected temporary native page plugin icon to disappear after navigating away")
+	}
+
+	app.Post(func() {
+		ws.Navigate(pluginPageNav("test.temp-rail", "hidden"), "")
+	})
+	app.Settle()
+	app.Find("id:rail-plugin-active-test.temp-rail-hidden")
+
+	app.Post(func() {
+		ws.Navigate(NavAll, "")
+	})
+	app.Settle()
+	if app.Exists("id:rail-plugin-active-test.temp-rail-hidden") {
+		t.Fatal("expected temporary active icon for unrailed native page to disappear after navigating away")
 	}
 }
 
@@ -1344,7 +1424,10 @@ func TestPluginWorkspacePage_DoesNotRemountOnSidebarOrInspectorToggle(t *testing
 		t.Fatalf("plugin surface remounted on ToggleInspector: got %d, want %d", got, initialSurfaceID)
 	}
 
-	app.Press("id:header-resource-picker-btn")
+	if app.Exists("id:header-resource-picker-btn") {
+		t.Fatal("expected header resource picker button removed from top bar")
+	}
+	app.Post(func() { host.OpenResourcePicker() })
 	app.Settle()
 	app.Find("id:floating-resource-picker")
 	if got := app.FindMounted("id:plugin-page-test.canvas-stable-board").ID; got != initialSurfaceID {
