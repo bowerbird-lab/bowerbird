@@ -753,6 +753,9 @@
       "pluginToolsTitle": "动态注册的插件工具",
       "pluginToolsDesc": "已启用插件动态暴露给外部 AI Agent 的 MCP 工具路由。",
       "pluginToolsEmpty": "当前没有已启用的插件注册 MCP 工具。",
+      "pluginToolCount": "{{count}} 个工具",
+      "pluginToolCountOne": "1 个工具",
+      "pluginToolsSummary": "{{readOnly}} 只读 · {{write}} 写入",
       "toolReadOnly": "只读",
       "toolWrite": "写入"
     },

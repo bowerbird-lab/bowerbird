@@ -753,6 +753,9 @@
       "pluginToolsTitle": "Dynamically Registered Tools",
       "pluginToolsDesc": "Tools dynamically exposed to MCP agents by enabled plugins.",
       "pluginToolsEmpty": "No enabled plugins currently register MCP tools.",
+      "pluginToolCount": "{{count}} tools",
+      "pluginToolCountOne": "1 tool",
+      "pluginToolsSummary": "{{readOnly}} read-only · {{write}} write",
       "toolReadOnly": "Read-only",
       "toolWrite": "Write"
     },

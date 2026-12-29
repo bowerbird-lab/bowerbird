@@ -42,6 +42,7 @@ type mcpSettingsState struct {
 	revSig            *nsgocore.Signal[int]
 	statusMsgSig      *nsgocore.Signal[string]
 	selectedAgent     *nsgocore.Signal[string]
+	selectedPluginID  *nsgocore.Signal[string]
 	snippetMode       *nsgocore.Signal[string]
 	copiedKey         *nsgocore.Signal[string]
 	portDraft         *nsgocore.Signal[string]
@@ -64,6 +65,7 @@ func newMCPSettingsState(cx *nsgocore.Scope, svc *core.Service) *mcpSettingsStat
 		revSig:            nsgocore.NewSignal(cx, 1),
 		statusMsgSig:      nsgocore.NewSignal(cx, ""),
 		selectedAgent:     nsgocore.NewSignal(cx, ""),
+		selectedPluginID:  nsgocore.NewSignal(cx, ""),
 		snippetMode:       nsgocore.NewSignal(cx, "http"),
 		copiedKey:         nsgocore.NewSignal(cx, ""),
 		portDraft:         nsgocore.NewSignal(cx, initialPort),
@@ -129,6 +131,19 @@ func (s *mcpSettingsState) activeAgentTitle(tr *i18n.Bundle) string {
 		}
 	}
 	return tr.T("settings.nav.mcp")
+}
+
+func (s *mcpSettingsState) activePluginTitle(tr *i18n.Bundle, plugins []core.InstalledPlugin) string {
+	id := s.selectedPluginID.Get()
+	if id == "" {
+		return tr.T("settings.nav.mcp")
+	}
+	for _, pl := range plugins {
+		if pl.ID == id && strings.TrimSpace(pl.Name) != "" {
+			return pl.Name
+		}
+	}
+	return id
 }
 
 func agentDisplayName(a mcpAgentSpec, tr *i18n.Bundle) string {
@@ -278,13 +293,17 @@ func renderMCPPromptRow(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, state *
 	}
 }
 
-func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, state *mcpSettingsState) ui.SettingsCategory {
+func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, state *mcpSettingsState, pluginsSig *nsgocore.Signal[[]core.InstalledPlugin]) ui.SettingsCategory {
 	svc := host.svc
 
 	if agentID := state.selectedAgent.Get(); agentID != "" {
 		if agent, ok := findMCPAgent(agentID); ok {
 			return renderMCPAgentSubpageCategory(cx, host, tr, state, svc, agent)
 		}
+	}
+
+	if pluginID := state.selectedPluginID.Get(); pluginID != "" {
+		return renderMCPPluginSubpageCategory(cx, host, tr, state, svc, pluginsSig, pluginID)
 	}
 
 	return ui.SettingsCategory{
@@ -422,6 +441,7 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 									Role:   nsgocore.RoleButton,
 									Label:  agentDisplayName(a, tr),
 									OnPress: func(nsgocore.PressEvent) {
+										state.selectedPluginID.Set("")
 										state.selectedAgent.Set(a.ID)
 									},
 									Style: nsgocore.Style{
@@ -804,6 +824,10 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 							if host != nil {
 								_ = host.PluginVersion()
 							}
+							var plugins []core.InstalledPlugin
+							if pluginsSig != nil {
+								plugins = pluginsSig.Get()
+							}
 							colors := ui.ColorsOf(cx)
 							if svc == nil || svc.MCPServer() == nil {
 								return nil
@@ -812,43 +836,93 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 							if len(tools) == 0 {
 								return ui.Text(tr.T("settings.mcp.pluginToolsEmpty"), 12, ui.Regular, colors.Muted)
 							}
-							rows := make([]nsgocore.Node, 0, len(tools))
-							for _, dt := range tools {
-								badge := tr.T("settings.mcp.toolWrite")
-								if dt.ReadOnly {
-									badge = tr.T("settings.mcp.toolReadOnly")
+							groups := groupMCPDynamicTools(tools, plugins)
+							rows := make([]nsgocore.Node, 0, len(groups))
+							for _, g := range groups {
+								grp := g
+								roCount, wrCount := countMCPToolModes(grp.Tools)
+								summary := tr.Tf("settings.mcp.pluginToolsSummary", map[string]any{
+									"readOnly": roCount,
+									"write":    wrCount,
+								})
+								subtitle := summary
+								if grp.Name != grp.PluginID {
+									subtitle = grp.PluginID + " · " + summary
 								}
+								countLabel := formatMCPPluginToolCount(tr, len(grp.Tools))
 								rows = append(rows, nsgocore.View{
+									TestID: "settings-mcp-plugin-" + grp.PluginID,
+									Role:   nsgocore.RoleButton,
+									Label:  grp.Name,
+									OnPress: func(nsgocore.PressEvent) {
+										state.selectedAgent.Set("")
+										state.selectedPluginID.Set(grp.PluginID)
+									},
 									Style: nsgocore.Style{
 										Direction:      nsgocore.Row,
 										AlignItems:     nsgocore.AlignCenter,
 										JustifyContent: nsgocore.JustifySpaceBetween,
-										Padding:        nsgocore.Symmetric(8, 12),
+										Padding:        nsgocore.Symmetric(10, 12),
 										Gap:            10,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{
+											Hover: &nsgocore.Style{Background: colors.Hover()},
+										}
 									},
 									Children: []nsgocore.Node{
 										nsgocore.View{
-											Style: nsgocore.Style{Direction: nsgocore.Column, Gap: 2, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+											Style: nsgocore.Style{
+												Direction:  nsgocore.Row,
+												AlignItems: nsgocore.AlignCenter,
+												Gap:        10,
+												FlexGrow:   1,
+												MinWidth:   nsgocore.Pt(0),
+											},
 											Children: []nsgocore.Node{
 												nsgocore.View{
-													Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+													Style: nsgocore.Style{
+														Width:          nsgocore.Pt(28),
+														Height:         nsgocore.Pt(28),
+														CornerRadius:   7,
+														BorderWidth:    1,
+														AlignItems:     nsgocore.AlignCenter,
+														JustifyContent: nsgocore.JustifyCenter,
+													},
+													StyleFunc: func() nsgocore.Style {
+														return nsgocore.Style{
+															Background:  settingsInnerBg(cx),
+															BorderColor: settingsBorderColor(cx),
+														}
+													},
 													Children: []nsgocore.Node{
-														nsgocore.Text{
-															Content:   dt.Name,
-															Style:     nsgocore.Style{FontSize: 12.5, FontFamily: ui.Mono, FontWeight: ui.Medium},
-															StyleFunc: ui.Colored(colors.Text),
-														},
-														appui.Badge(dt.PluginID, ui.BadgeNeutral),
+														icons.Node(icons.PuzzlePiece, 14, colors.Text),
 													},
 												},
-												ui.Text(dt.Description, 11.5, ui.Regular, colors.Muted),
+												nsgocore.View{
+													Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+													Children: []nsgocore.Node{
+														ui.Text(grp.Name, 13, ui.Medium, colors.Text),
+														ui.Text(subtitle, 11, ui.Regular, colors.Muted),
+													},
+												},
 											},
 										},
-										appui.Badge(badge, ui.BadgeAccent),
+										nsgocore.View{
+											Style: nsgocore.Style{
+												Direction:  nsgocore.Row,
+												AlignItems: nsgocore.AlignCenter,
+												Gap:        8,
+											},
+											Children: []nsgocore.Node{
+												appui.Badge(countLabel, ui.BadgeNeutral),
+												icons.Node(icons.ChevronRight, 14, colors.Muted),
+											},
+										},
 									},
 								})
 							}
-							return settingsCardRows(cx, rows)
+							return renderMCPInsetCard(cx, rows)
 						}),
 					},
 				},
@@ -1029,6 +1103,187 @@ func renderMCPAgentSubpageCategory(
 		Title:  tr.T("settings.nav.mcp"),
 		Icon:   settingsCatIcon(icons.PuzzlePiece),
 		Groups: groups,
+	}
+}
+
+type mcpPluginToolsGroup struct {
+	PluginID string
+	Name     string
+	Tools    []mcpserver.DynamicToolSummary
+}
+
+func groupMCPDynamicTools(tools []mcpserver.DynamicToolSummary, plugins []core.InstalledPlugin) []mcpPluginToolsGroup {
+	nameByID := make(map[string]string, len(plugins))
+	for _, pl := range plugins {
+		if strings.TrimSpace(pl.Name) != "" {
+			nameByID[pl.ID] = pl.Name
+		}
+	}
+	groups := make([]mcpPluginToolsGroup, 0)
+	indexByID := make(map[string]int)
+	for _, dt := range tools {
+		idx, ok := indexByID[dt.PluginID]
+		if !ok {
+			displayName := nameByID[dt.PluginID]
+			if displayName == "" {
+				displayName = dt.PluginID
+			}
+			idx = len(groups)
+			indexByID[dt.PluginID] = idx
+			groups = append(groups, mcpPluginToolsGroup{
+				PluginID: dt.PluginID,
+				Name:     displayName,
+			})
+		}
+		groups[idx].Tools = append(groups[idx].Tools, dt)
+	}
+	return groups
+}
+
+func countMCPToolModes(tools []mcpserver.DynamicToolSummary) (readOnly, write int) {
+	for _, dt := range tools {
+		if dt.ReadOnly {
+			readOnly++
+		} else {
+			write++
+		}
+	}
+	return readOnly, write
+}
+
+func formatMCPPluginToolCount(tr *i18n.Bundle, count int) string {
+	if count == 1 {
+		return tr.T("settings.mcp.pluginToolCountOne")
+	}
+	return tr.Tf("settings.mcp.pluginToolCount", map[string]any{"count": count})
+}
+
+func renderMCPPluginSubpageCategory(
+	cx *nsgocore.Scope,
+	host *Host,
+	tr *i18n.Bundle,
+	state *mcpSettingsState,
+	svc *core.Service,
+	pluginsSig *nsgocore.Signal[[]core.InstalledPlugin],
+	pluginID string,
+) ui.SettingsCategory {
+	var plugins []core.InstalledPlugin
+	if pluginsSig != nil {
+		plugins = pluginsSig.Get()
+	}
+	pluginTitle := state.activePluginTitle(tr, plugins)
+	itemDesc := tr.T("settings.mcp.pluginToolsDesc")
+	if pluginTitle != pluginID {
+		itemDesc = pluginID
+	}
+
+	return ui.SettingsCategory{
+		ID:    "mcp",
+		Title: tr.T("settings.nav.mcp"),
+		Icon:  settingsCatIcon(icons.PuzzlePiece),
+		Groups: []ui.SettingsGroup{
+			{
+				ID:    "mcp-plugin-detail",
+				Title: tr.T("settings.mcp.pluginToolsTitle"),
+				Items: []ui.SettingsItem{
+					{
+						ID:          "mcp-plugin-detail-tools",
+						Title:       pluginTitle,
+						Description: itemDesc,
+						Stacked:     true,
+						Content: nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+							_ = state.revSig.Get()
+							if host != nil {
+								_ = host.PluginVersion()
+							}
+							colors := ui.ColorsOf(cx)
+							if svc == nil || svc.MCPServer() == nil {
+								return nil
+							}
+							allTools := svc.MCPServer().ListDynamicTools()
+							pluginTools := make([]mcpserver.DynamicToolSummary, 0)
+							for _, dt := range allTools {
+								if dt.PluginID == pluginID {
+									pluginTools = append(pluginTools, dt)
+								}
+							}
+							if len(pluginTools) == 0 {
+								return ui.Text(tr.T("settings.mcp.pluginToolsEmpty"), 12, ui.Regular, colors.Muted)
+							}
+							rows := make([]nsgocore.Node, 0, len(pluginTools))
+							for _, dt := range pluginTools {
+								badge := tr.T("settings.mcp.toolWrite")
+								badgeVariant := ui.BadgeAccent
+								if dt.ReadOnly {
+									badge = tr.T("settings.mcp.toolReadOnly")
+									badgeVariant = ui.BadgeNeutral
+								}
+								leftChildren := []nsgocore.Node{
+									nsgocore.View{
+										Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+										Children: []nsgocore.Node{
+											nsgocore.Text{
+												Content:   dt.Name,
+												Style:     nsgocore.Style{FontSize: 12.5, FontFamily: ui.Mono, FontWeight: ui.Medium},
+												StyleFunc: ui.Colored(colors.Text),
+											},
+										},
+									},
+								}
+								if strings.TrimSpace(dt.Title) != "" && dt.Title != dt.Name {
+									leftChildren[0] = nsgocore.View{
+										Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+										Children: []nsgocore.Node{
+											nsgocore.Text{
+												Content:   dt.Name,
+												Style:     nsgocore.Style{FontSize: 12.5, FontFamily: ui.Mono, FontWeight: ui.Medium},
+												StyleFunc: ui.Colored(colors.Text),
+											},
+											ui.Text(dt.Title, 11.5, ui.Regular, colors.Muted),
+										},
+									}
+								}
+								if strings.TrimSpace(dt.Description) != "" {
+									leftChildren = append(leftChildren, ui.Text(dt.Description, 11.5, ui.Regular, colors.Muted))
+								}
+								rows = append(rows, nsgocore.View{
+									TestID: "settings-mcp-plugin-tool-" + dt.Name,
+									Style: nsgocore.Style{
+										Direction:      nsgocore.Row,
+										AlignItems:     nsgocore.AlignCenter,
+										JustifyContent: nsgocore.JustifySpaceBetween,
+										Padding:        nsgocore.Symmetric(10, 12),
+										Gap:            10,
+									},
+									Children: []nsgocore.Node{
+										nsgocore.View{
+											Style:    nsgocore.Style{Direction: nsgocore.Column, Gap: 2, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
+											Children: leftChildren,
+										},
+										appui.Badge(badge, badgeVariant),
+									},
+								})
+							}
+							roCount, wrCount := countMCPToolModes(pluginTools)
+							summary := tr.Tf("settings.mcp.pluginToolsSummary", map[string]any{
+								"readOnly": roCount,
+								"write":    wrCount,
+							})
+							return nsgocore.View{
+								Style: nsgocore.Style{Gap: 8},
+								Children: []nsgocore.Node{
+									renderMCPInsetCard(cx, rows),
+									nsgocore.View{
+										Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
+										Children: []nsgocore.Node{ui.Text(formatMCPPluginToolCount(tr, len(pluginTools))+" · "+summary, 11.5, ui.Regular, colors.Muted)},
+									},
+								},
+							}
+						}),
+					},
+				},
+			},
+		},
 	}
 }
 

@@ -208,8 +208,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			if cat != "ai-providers" && aiProvidersState.selectedProviderID.Get() != "" {
 				aiProvidersState.selectedProviderID.Set("")
 			}
-			if cat != "mcp" && mcpState.selectedAgent.Get() != "" {
+			if cat != "mcp" && (mcpState.selectedAgent.Get() != "" || mcpState.selectedPluginID.Get() != "") {
 				mcpState.selectedAgent.Set("")
+				mcpState.selectedPluginID.Set("")
 			}
 			if cat != "plugins" && selectedPluginID.Get() != "" {
 				selectedPluginID.Set("")
@@ -241,6 +242,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			case "mcp":
 				if mcpState.selectedAgent.Get() != "" {
 					return func() { mcpState.selectedAgent.Set("") }, true
+				}
+				if mcpState.selectedPluginID.Get() != "" {
+					return func() { mcpState.selectedPluginID.Set("") }, true
 				}
 			case "plugins":
 				if selectedPluginID.Get() != "" {
@@ -879,7 +883,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				},
 				renderMobileSettingsCategory(cx, host, ws, tr),
 				renderAIProvidersSettingsCategory(cx, host, ws, tr, aiProvidersState),
-				renderMCPSettingsCategory(cx, host, ws, tr, mcpState),
+				renderMCPSettingsCategory(cx, host, ws, tr, mcpState, pluginsSig),
 				{
 					ID:    "data",
 					Title: tr.T("settings.nav.data"),
@@ -962,6 +966,16 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						mcpState.selectedAgent.Set("")
 					},
 				}
+			} else if categorySig.Get() == "mcp" && mcpState.selectedPluginID.Get() != "" {
+				subpage = &settingsSubpage{
+					ParentTitle: tr.T("settings.nav.mcp"),
+					Title:       mcpState.activePluginTitle(tr, pluginsSig.Get()),
+					BackTestID:  "settings-mcp-plugin-back",
+					BackLabel:   tr.T("common.back"),
+					OnBack: func() {
+						mcpState.selectedPluginID.Set("")
+					},
+				}
 			} else if categorySig.Get() == "plugins" && selectedPluginID.Get() != "" {
 				title := selectedPluginID.Get()
 				for _, pl := range pluginsSig.Get() {
@@ -982,7 +996,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			}
 
 			var headerTrailing nsgocore.Node
-			if categorySig.Get() == "mcp" && strings.TrimSpace(querySig.Get()) == "" && mcpState.selectedAgent.Get() == "" && svc != nil {
+			if categorySig.Get() == "mcp" && strings.TrimSpace(querySig.Get()) == "" && mcpState.selectedAgent.Get() == "" && mcpState.selectedPluginID.Get() == "" && svc != nil {
 				headerTrailing = nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 					_ = mcpState.revSig.Get()
 					st := svc.GetMCPStatus()
