@@ -523,20 +523,202 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		},
 		Empty: func(*nsgocore.Scope) nsgocore.Node {
 			return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-				return appui.EmptyState(
-					cx,
-					icons.Image,
-					tr.T("gallery.empty"),
-					tr.T("gallery.emptyHint"),
-					tr.T("contextMenu.importLocalFiles"),
-					ws.PickAndImportFiles,
-					"gallery-empty",
-				)
+				return renderGalleryEmptyState(cx, ws, tr)
 			})
 		},
 		PostUI:   ws.postUI,
 		SyncMode: syncMode,
 	})
+}
+
+func renderGalleryEmptyState(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	var motionFn func() appui.MotionMode
+	if ws != nil {
+		motionFn = ws.MotionMode
+	}
+	reduced := appui.ResolveReducedMotion(cx, motionFn, nil)
+	entered := nsgocore.NewSignal(cx, reduced)
+	if !reduced {
+		disposed := false
+		timer := time.AfterFunc(16*time.Millisecond, func() {
+			if ws != nil {
+				ws.postUI(func() {
+					if !disposed {
+						entered.Set(true)
+					}
+				})
+				return
+			}
+			if !disposed {
+				entered.Set(true)
+			}
+		})
+		cx.Cleanup(func() {
+			disposed = true
+			timer.Stop()
+		})
+	}
+	animEase := nsgocore.Curve{X1: 0.16, Y1: 1, X2: 0.3, Y2: 1}
+	animProps := nsgocore.TransitionOpacity | nsgocore.TransitionTransform
+	cardNode := func(left, top, w, h nsgocore.Points, deg float32, startDX, startDY nsgocore.Points, delayMs int) nsgocore.Node {
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Position:     nsgocore.Absolute,
+				Left:         nsgocore.Pt(left),
+				Top:          nsgocore.Pt(top),
+				Width:        nsgocore.Pt(w),
+				Height:       nsgocore.Pt(h),
+				CornerRadius: 10,
+				BorderWidth:  1,
+				BorderCurve:  nsgocore.BorderCurveContinuous,
+			},
+			StyleFunc: func() nsgocore.Style {
+				bg := colors.Surface()
+				if cx == nil || !cx.Dark() {
+					bg = ui.Mix(colors.Background(), colors.Text(), 0.03)
+				}
+				st := nsgocore.Style{
+					Background:  bg,
+					BorderColor: colors.Border(),
+				}
+				if !reduced {
+					st.Transition = nsgocore.Transition{
+						Duration:   360 * time.Millisecond,
+						Delay:      time.Duration(delayMs) * time.Millisecond,
+						Easing:     animEase,
+						Properties: animProps,
+					}
+				}
+				if entered.Get() {
+					st.Opacity = nsgocore.Alpha(1)
+					st.Transform = nsgocore.Transform{Rotate: deg, Scale: 1}
+				} else {
+					st.Opacity = nsgocore.Alpha(0)
+					st.Transform = nsgocore.Transform{TranslateX: startDX, TranslateY: startDY, Rotate: 0, Scale: 0.88}
+				}
+				return st
+			},
+		}
+	}
+	pixelGlyph := func(left, top, cell nsgocore.Points, deg float32, hex uint32, rows []string, startDX, startDY nsgocore.Points, delayMs int) nsgocore.Node {
+		gridRows := make([]nsgocore.Node, 0, len(rows))
+		for _, row := range rows {
+			cells := make([]nsgocore.Node, 0, len(row))
+			for i := 0; i < len(row); i++ {
+				bg := nsgocore.Transparent
+				if row[i] == '#' {
+					bg = nsgocore.RGB(hex)
+				}
+				cells = append(cells, nsgocore.View{
+					Style: nsgocore.Style{
+						Width:      nsgocore.Pt(cell),
+						Height:     nsgocore.Pt(cell),
+						Background: bg,
+					},
+				})
+			}
+			gridRows = append(gridRows, nsgocore.View{
+				Style:    nsgocore.Style{Direction: nsgocore.Row},
+				Children: cells,
+			})
+		}
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Position:  nsgocore.Absolute,
+				Left:      nsgocore.Pt(left),
+				Top:       nsgocore.Pt(top),
+				Direction: nsgocore.Column,
+			},
+			StyleFunc: func() nsgocore.Style {
+				st := nsgocore.Style{}
+				if !reduced {
+					st.Transition = nsgocore.Transition{
+						Duration:   400 * time.Millisecond,
+						Delay:      time.Duration(delayMs) * time.Millisecond,
+						Easing:     animEase,
+						Properties: animProps,
+					}
+				}
+				if entered.Get() {
+					st.Opacity = nsgocore.Alpha(1)
+					st.Transform = nsgocore.Transform{Rotate: deg, Scale: 1}
+				} else {
+					st.Opacity = nsgocore.Alpha(0)
+					st.Transform = nsgocore.Transform{TranslateX: startDX, TranslateY: startDY, Rotate: 0, Scale: 0.45}
+				}
+				return st
+			},
+			Children: gridRows,
+		}
+	}
+
+	illustration := nsgocore.View{
+		Style: nsgocore.Style{
+			Position: nsgocore.Relative,
+			Width:    nsgocore.Pt(260),
+			Height:   nsgocore.Pt(148),
+		},
+		Children: []nsgocore.Node{
+			pixelGlyph(8, 60, 4.5, -18, 0xE87A3E, []string{
+				".#.#",
+				"#.#.",
+				".#.#",
+				"#.#.",
+			}, 36, 18, 120),
+			pixelGlyph(54, 16, 4.5, -16, 0x4A90E2, []string{
+				"###",
+				"#.#",
+				"...",
+				".#.",
+			}, 20, 26, 90),
+			pixelGlyph(122, 2, 4.5, 22, 0xEAB93E, []string{
+				"#.#",
+				"#.#",
+				"###",
+				"#.#",
+			}, 0, 30, 140),
+			pixelGlyph(184, 18, 4.5, -24, 0x4FB286, []string{
+				".#.",
+				"#.#",
+				".#.",
+				"#.#",
+			}, -20, 26, 110),
+			pixelGlyph(226, 56, 4.5, 16, 0xD864A9, []string{
+				"#.#",
+				".#.",
+				"#.#",
+			}, -36, 18, 160),
+			cardNode(42, 46, 112, 80, -9, 28, 6, 0),
+			cardNode(72, 34, 116, 82, -2, 0, 12, 40),
+			cardNode(96, 48, 122, 86, 5, -26, 6, 80),
+		},
+	}
+
+	return nsgocore.View{
+		TestID: "gallery-empty",
+		Style: ui.FillRest.Merge(nsgocore.Style{
+			Direction:      nsgocore.Column,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+			Gap:            10,
+			Padding:        nsgocore.All(32),
+		}),
+		Children: []nsgocore.Node{
+			illustration,
+			nsgocore.View{
+				Style: nsgocore.Style{
+					Direction:  nsgocore.Column,
+					AlignItems: nsgocore.AlignCenter,
+					Gap:        6,
+				},
+				Children: []nsgocore.Node{
+					ui.Text(tr.T("gallery.empty"), 15, ui.Semibold, colors.Text),
+					ui.Text(tr.T("gallery.emptyHint"), 12.5, ui.Regular, colors.Muted),
+				},
+			},
+		},
+	}
 }
 
 func activeSubfolders(host *Host, ws *Workspace) ([]core.Folder, *i18n.Bundle, map[string]core.FolderPreview, bool) {
