@@ -158,7 +158,7 @@ func nativeButtonNode(cx *nsgocore.Scope, spec ButtonSpec) nsgocore.Node {
 	if textFunc == nil {
 		textFunc = func() string { return text }
 	}
-	children = append(children, nsui.Textf(textFunc, fontSize, nsui.Medium, func() nsgocore.Color { return textColor }))
+	children = append(children, Textf(textFunc, fontSize, nsui.Medium, func() nsgocore.Color { return textColor }))
 
 	label := spec.Text
 	if label == "" {

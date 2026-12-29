@@ -510,7 +510,7 @@ func renderBottomProgressRow(colors ui.Colors, item BottomProgressItem) nsgocore
 				FlexShrink: titleShrink,
 				MinWidth:   nsgocore.Pt(0),
 			},
-			StyleFunc: ui.Colored(colors.Text),
+			StyleFunc: appui.Colored(colors.Text),
 		},
 	}
 	if item.ShowProgress {
@@ -541,7 +541,7 @@ func renderBottomProgressRow(colors ui.Colors, item BottomProgressItem) nsgocore
 				FontWeight: ui.Semibold,
 				FlexShrink: nsgocore.NoShrink,
 			},
-			StyleFunc: ui.Colored(colors.Muted),
+			StyleFunc: appui.Colored(colors.Muted),
 		})
 	}
 	if len(item.Actions) > 0 {
@@ -576,7 +576,7 @@ func renderBottomProgressRow(colors ui.Colors, item BottomProgressItem) nsgocore
 					Width:  nsgocore.Pct(100),
 					Height: nsgocore.Pt(1),
 				},
-				StyleFunc: ui.Filled(colors.Border),
+				StyleFunc: appui.Filled(colors.Border),
 			},
 			nsgocore.View{
 				TestID: prefix + "-row",

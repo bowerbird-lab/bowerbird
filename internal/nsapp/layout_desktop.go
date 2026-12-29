@@ -125,7 +125,7 @@ func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, _ *Host, ws 
 			nsgocore.Show{
 				When: func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() != "" },
 				Then: func(*nsgocore.Scope) nsgocore.Node {
-					return ui.Textf(func() string {
+					return appui.Textf(func() string {
 						if f, ok := ws.FolderIndex().ByID[ws.folderID.Get()]; ok {
 							return f.Name
 						}
@@ -253,7 +253,7 @@ func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, 
 				Content:   tr.T("contextMenu.showName"),
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: appui.Colored(colors.Text),
 			},
 		},
 	}
@@ -543,7 +543,7 @@ func renderPreviewZoomDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 					ContentFunc: func() string { return fmt.Sprintf("%d%%", int(ws.previewZoom.Get()*100+0.5)) },
 					MaxLines:    1,
 					Style:       nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, TextAlign: nsgocore.TextAlignCenter},
-					StyleFunc:   ui.Colored(colors.Text),
+					StyleFunc:   appui.Colored(colors.Text),
 				},
 			},
 		},
@@ -626,7 +626,7 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 		return settingsHistoryPill(cx, canBack, params.CanGoForward, backTestID, backLabel, tr.T("common.forward"), onBack, params.OnGoForward)
 	})
 
-	headerTitle := ui.Textf(func() string {
+	headerTitle := appui.Textf(func() string {
 		if strings.TrimSpace(params.Query.Get()) != "" {
 			return tr.T("common.search")
 		}
@@ -641,7 +641,7 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 
 	var headerContent []nsgocore.Node
 	if params.Subpage != nil && params.Subpage.ParentTitle != "" && strings.TrimSpace(params.Query.Get()) == "" {
-		headerContent = append(headerContent, ui.Text(params.Subpage.ParentTitle+" /", 12.5, ui.Medium, colors.Muted))
+		headerContent = append(headerContent, appui.Text(params.Subpage.ParentTitle+" /", 12.5, ui.Medium, colors.Muted))
 	}
 	headerContent = append(headerContent, headerTitle)
 
@@ -717,14 +717,14 @@ func buildSettingsSidebarFooter(cx *nsgocore.Scope, host *Host) nsgocore.Node {
 				Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
 				Children: []nsgocore.Node{
 					iconNode,
-					ui.Text("Bowerbird", 11.5, ui.Medium, colors.Muted),
+					appui.Text("Bowerbird", 11.5, ui.Medium, colors.Muted),
 				},
 			},
 			nsgocore.Text{
 				Content: settingsAppVersion,
 				MaxLines: 1,
 				Style:   nsgocore.Style{FontSize: 10.5, FontFamily: ui.Mono},
-				StyleFunc: ui.Colored(colors.Faint),
+				StyleFunc: appui.Colored(colors.Faint),
 			},
 		},
 	}
@@ -777,7 +777,7 @@ func buildSettingsSidebar(
 					return nsgocore.Style{Background: badgeBg}
 				},
 				Children: []nsgocore.Node{
-					ui.Icon(cat.Icon, 12, func() nsgocore.Color {
+					appui.Icon(cat.Icon, 12, func() nsgocore.Color {
 						return nsgocore.RGB(0xFFFFFF)
 					}),
 				},
@@ -902,13 +902,13 @@ func renderDesktopSettingsContent(
 						for _, b := range buckets {
 							if b.category.ID != lastCatID {
 								if searching && len(categories) > 1 {
-									title := ui.Text(b.category.Title, 13.5, ui.Semibold, colors.Muted)
+									title := appui.Text(b.category.Title, 13.5, ui.Semibold, colors.Muted)
 									title.Role = nsgocore.RoleHeader
 									title.Style.Padding = nsgocore.Edges{Left: 4, Top: 4}
 									sections = append(sections, title)
 								}
 								if b.category.Description != "" {
-									desc := ui.Text(b.category.Description, 12.5, ui.Regular, colors.Muted)
+									desc := appui.Text(b.category.Description, 12.5, ui.Regular, colors.Muted)
 									desc.Style.Padding = nsgocore.Symmetric(0, 4)
 									sections = append(sections, desc)
 								}
@@ -917,7 +917,7 @@ func renderDesktopSettingsContent(
 
 							var secChildren []nsgocore.Node
 							if b.group.Title != "" || len(b.group.Actions) > 0 {
-								title := ui.Text(b.group.Title, 13, ui.Semibold, colors.Text)
+								title := appui.Text(b.group.Title, 13, ui.Semibold, colors.Text)
 								title.Style.FlexGrow = 1
 								title.Style.FlexShrink = nsgocore.Shrink(1)
 								headRow := nsgocore.View{
@@ -973,7 +973,7 @@ func renderDesktopSettingsContent(
 						if len(sections) == 0 {
 							sections = append(sections, nsgocore.View{
 								Style:    nsgocore.Style{Padding: nsgocore.All(16), AlignItems: nsgocore.AlignCenter},
-								Children: []nsgocore.Node{ui.Text(emptyText, 13, ui.Regular, colors.Muted)},
+								Children: []nsgocore.Node{appui.Text(emptyText, 13, ui.Regular, colors.Muted)},
 							})
 						}
 
@@ -1005,10 +1005,10 @@ func renderDesktopSettingsRow(cx *nsgocore.Scope, item ui.SettingsItem, testID s
 	}
 	var texts []nsgocore.Node
 	if item.Title != "" {
-		texts = append(texts, ui.Text(item.Title, titleSize, ui.Medium, colors.Text))
+		texts = append(texts, appui.Text(item.Title, titleSize, ui.Medium, colors.Text))
 	}
 	if item.Description != "" {
-		desc := ui.Text(item.Description, 11.5, ui.Regular, colors.Muted)
+		desc := appui.Text(item.Description, 11.5, ui.Regular, colors.Muted)
 		desc.Style.LineHeight = 16
 		texts = append(texts, desc)
 	}

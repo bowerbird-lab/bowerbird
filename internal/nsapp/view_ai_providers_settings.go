@@ -347,7 +347,7 @@ func renderAIProvidersSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Works
 										}
 									},
 									Children: []nsgocore.Node{
-										ui.Text(tr.T("settings.aiProviders.emptyHint"), 12.5, ui.Regular, colors.Muted),
+										appui.Text(tr.T("settings.aiProviders.emptyHint"), 12.5, ui.Regular, colors.Muted),
 									},
 								})
 							} else {
@@ -387,12 +387,12 @@ func renderAIProvidersSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Works
 													nsgocore.View{
 														Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
 														Children: []nsgocore.Node{
-															ui.Text(prov.Name, 13, ui.Medium, colors.Text),
+															appui.Text(prov.Name, 13, ui.Medium, colors.Text),
 															appui.Badge(protocolBadgeLabel(prov.Protocol), ui.BadgeNeutral),
 															appui.Badge(statusLabel, statusVariant),
 														},
 													},
-													ui.Text(
+													appui.Text(
 														fmt.Sprintf("%s · %s", prov.BaseURL, tr.Tf("settings.aiProviders.modelCount", map[string]any{"count": enabledCount})),
 														11.5,
 														ui.Regular,
@@ -745,7 +745,7 @@ func renderAIProviderEditorSubpage(
 									if msg == "" {
 										return nil
 									}
-									return ui.Text(msg, 11.5, ui.Regular, ui.ColorsOf(cx).Muted)
+									return appui.Text(msg, 11.5, ui.Regular, ui.ColorsOf(cx).Muted)
 								}),
 								nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 									colors := ui.ColorsOf(cx)
@@ -800,7 +800,7 @@ func renderAIProviderEditorSubpage(
 												}
 											},
 											Children: []nsgocore.Node{
-												ui.Text(mid, 11, ui.Medium, func() nsgocore.Color {
+												appui.Text(mid, 11, ui.Medium, func() nsgocore.Color {
 													if added {
 														return colors.Accent()
 													}
@@ -830,7 +830,7 @@ func renderAIProviderEditorSubpage(
 									colors := ui.ColorsOf(cx)
 									prov, ok := findProvider(state.regSig.Get())
 									if !ok || len(prov.Models) == 0 {
-										return ui.Text(tr.T("settings.aiProviders.noModelsHint"), 12, ui.Regular, colors.Muted)
+										return appui.Text(tr.T("settings.aiProviders.noModelsHint"), 12, ui.Regular, colors.Muted)
 									}
 									rows := make([]nsgocore.Node, 0, len(prov.Models))
 									for _, model := range prov.Models {
@@ -848,7 +848,7 @@ func renderAIProviderEditorSubpage(
 												nsgocore.View{
 													Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
 													Children: []nsgocore.Node{
-														ui.Text(m.ID, 12.5, ui.Medium, colors.Text),
+														appui.Text(m.ID, 12.5, ui.Medium, colors.Text),
 														nsgocore.View{
 															Role: nsgocore.RoleButton,
 															OnPress: func(nsgocore.PressEvent) {
@@ -865,7 +865,7 @@ func renderAIProviderEditorSubpage(
 																}
 															},
 															Children: []nsgocore.Node{
-																ui.Text(capLabel, 10.5, ui.Medium, colors.Muted),
+																appui.Text(capLabel, 10.5, ui.Medium, colors.Muted),
 															},
 														},
 													},

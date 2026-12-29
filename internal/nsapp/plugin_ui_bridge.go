@@ -1236,8 +1236,8 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 						nsgocore.View{
 							Style: nsgocore.Style{Gap: 2},
 							Children: []nsgocore.Node{
-								ui.Text(n.Title, 14, ui.Semibold, colors.Text),
-								ui.Text(sub, 11, ui.Regular, colors.Muted),
+								appui.Text(n.Title, 14, ui.Semibold, colors.Text),
+								appui.Text(sub, 11, ui.Regular, colors.Muted),
 							},
 						},
 					},
@@ -1264,7 +1264,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 						JustifyContent: nsgocore.JustifySpaceBetween,
 					},
 					Children: []nsgocore.Node{
-						ui.Textf(func() string {
+						appui.Textf(func() string {
 							return formatDur(pos.Get()) + " / " + formatDur(dur.Get())
 						}, 12, ui.Regular, colors.Muted),
 						appui.Button(appui.ButtonSpec{
@@ -1654,7 +1654,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 					return fmt.Sprintf("%d%%", int(math.Round(z*100)))
 				},
 				Style:     nsgocore.Style{FontSize: nsgocore.Points(sz), FontWeight: weight},
-				StyleFunc: ui.Colored(col),
+				StyleFunc: appui.Colored(col),
 			}
 		}
 		if n.Selectable {
@@ -1664,10 +1664,10 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				Style: nsgocore.Style{
 					FontSize: nsgocore.Points(sz),
 				},
-				StyleFunc: ui.Colored(col),
+				StyleFunc: appui.Colored(col),
 			}
 		}
-		return ui.Text(n.Text, nsgocore.Points(sz), weight, col)
+		return appui.Text(n.Text, nsgocore.Points(sz), weight, col)
 
 	case "badge":
 		return nsgocore.View{
@@ -1677,7 +1677,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				Background:   colors.Inset(),
 			},
 			Children: []nsgocore.Node{
-				ui.Text(n.Text, 10, ui.Medium, colors.Muted),
+				appui.Text(n.Text, 10, ui.Medium, colors.Muted),
 			},
 		}
 
@@ -1726,7 +1726,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 							return fmt.Sprintf("%d%%", int(math.Round(z*100)))
 						},
 						Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
-						StyleFunc: ui.Colored(colors.Text),
+						StyleFunc: appui.Colored(colors.Text),
 					},
 				},
 			}
@@ -1890,7 +1890,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			Content:   n.Title,
 			MaxLines:  1,
 			Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
-			StyleFunc: ui.Colored(colors.Text),
+			StyleFunc: appui.Colored(colors.Text),
 		})
 		children := []nsgocore.Node{
 			nsgocore.View{
@@ -1974,7 +1974,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				Content:   label,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ternaryWeight(active, ui.Semibold, ui.Regular)},
-				StyleFunc: ui.Colored(textCol),
+				StyleFunc: appui.Colored(textCol),
 			},
 		}
 		if strings.TrimSpace(n.Subtext) != "" {
@@ -1982,7 +1982,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				Content:   n.Subtext,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 10.5},
-				StyleFunc: ui.Colored(colors.Faint),
+				StyleFunc: appui.Colored(colors.Faint),
 			})
 		}
 		rowChildren = append(rowChildren, nsgocore.View{
@@ -1990,7 +1990,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			Children: labelNodes,
 		})
 		if strings.TrimSpace(n.Count) != "" {
-			rowChildren = append(rowChildren, ui.Text(n.Count, 11, ui.Regular, colors.Faint))
+			rowChildren = append(rowChildren, appui.Text(n.Count, 11, ui.Regular, colors.Faint))
 		}
 		bg := nsgocore.Transparent
 		if active {
@@ -2089,7 +2089,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				Content:   n.Text,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
-				StyleFunc: ui.Colored(tint),
+				StyleFunc: appui.Colored(tint),
 			})
 		}
 		label := n.Title
@@ -2224,10 +2224,10 @@ func (u *pluginUIHost) renderChildren(cx *nsgocore.Scope, list []pluginUINode, e
 
 func toggleLabels(title, sub string, titleCol, subCol func() nsgocore.Color) []nsgocore.Node {
 	nodes := []nsgocore.Node{
-		ui.Text(title, 12, ui.Medium, titleCol),
+		appui.Text(title, 12, ui.Medium, titleCol),
 	}
 	if strings.TrimSpace(sub) != "" {
-		nodes = append(nodes, ui.Text(sub, 10, ui.Regular, subCol))
+		nodes = append(nodes, appui.Text(sub, 10, ui.Regular, subCol))
 	}
 	return nodes
 }

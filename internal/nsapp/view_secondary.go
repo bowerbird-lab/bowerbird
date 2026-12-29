@@ -69,9 +69,9 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 			actionsNode := layoutFor(host).RenderSetupActions(cx, host, ws, tr, openLib)
 
 			cardChildren := []nsgocore.Node{
-				ui.Text("Bowerbird", 22, ui.Bold, colors.Text),
-				ui.Text(tr.T("setup.title"), 15, ui.Semibold, colors.Text),
-				ui.Text(tr.T("setup.subtitle"), 13, ui.Regular, colors.Muted),
+				appui.Text("Bowerbird", 22, ui.Bold, colors.Text),
+				appui.Text(tr.T("setup.title"), 15, ui.Semibold, colors.Text),
+				appui.Text(tr.T("setup.subtitle"), 13, ui.Regular, colors.Muted),
 				actionsNode,
 			}
 			if len(recentNodes) > 0 {
@@ -89,7 +89,7 @@ func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node
 					JustifyContent: nsgocore.JustifyCenter,
 					Padding:        nsgocore.All(24),
 				},
-				StyleFunc: ui.Filled(colors.Background),
+				StyleFunc: appui.Filled(colors.Background),
 				Children: []nsgocore.Node{
 					appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
 						Style: nsgocore.Style{
@@ -664,7 +664,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 											statusLine = fmt.Sprintf("%s: %s", tr.T("settings.network.activeProxy"), tr.T("settings.network.direct"))
 										}
 										children := []nsgocore.Node{
-											ui.Text(statusLine, 12, ui.Regular, colors.Muted),
+											appui.Text(statusLine, 12, ui.Regular, colors.Muted),
 										}
 										if mode == core.ProxyModeCustom {
 											children = append(children, nsgocore.View{
@@ -694,7 +694,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 											})
 										}
 										if errMsg := proxyErrSig.Get(); errMsg != "" {
-											children = append(children, ui.Text(errMsg, 12, ui.Regular, colors.Danger))
+											children = append(children, appui.Text(errMsg, 12, ui.Regular, colors.Danger))
 										}
 										return nsgocore.View{
 											Style:    nsgocore.Style{Gap: 6},
@@ -1131,7 +1131,7 @@ func renderShortcutRecorderDialog(
 		},
 		Title: tr.T("settings.shortcuts.editTitle"),
 		Children: []nsgocore.Node{
-			ui.Textf(func() string {
+			appui.Textf(func() string {
 				return shortcutLabel(tr, editID.Get())
 			}, 13, ui.Medium, colors.Muted),
 			nsgocore.View{
@@ -1171,17 +1171,17 @@ func renderShortcutRecorderDialog(
 					nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 						disp := core.AcceleratorDisplay(draftAccel.Get())
 						if disp == "" {
-							return ui.Text(tr.T("settings.shortcuts.recording"), 13, ui.Regular, colors.Muted)
+							return appui.Text(tr.T("settings.shortcuts.recording"), 13, ui.Regular, colors.Muted)
 						}
-						return ui.Text(disp, 15, ui.Semibold, colors.Text)
+						return appui.Text(disp, 15, ui.Semibold, colors.Text)
 					}),
 				},
 			},
-			ui.Text(tr.T("settings.shortcuts.editHint"), 11, ui.Regular, colors.Muted),
+			appui.Text(tr.T("settings.shortcuts.editHint"), 11, ui.Regular, colors.Muted),
 			nsgocore.Show{
 				When: func() bool { return conflictID.Get() != "" },
 				Then: func(*nsgocore.Scope) nsgocore.Node {
-					return ui.Textf(func() string {
+					return appui.Textf(func() string {
 						return tr.Tf("settings.shortcuts.conflict", map[string]any{"action": shortcutLabel(tr, conflictID.Get())})
 					}, 12, ui.Medium, colors.Danger)
 				},
@@ -1322,7 +1322,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 			return nsgocore.View{
 				TestID:    "logs-view",
 				Style:     ui.FillRest,
-				StyleFunc: ui.Filled(colors.Background),
+				StyleFunc: appui.Filled(colors.Background),
 				Children: []nsgocore.Node{
 					appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
 						Style: nsgocore.Style{
@@ -1425,15 +1425,15 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 											Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 											Children: []nsgocore.Node{
 												appui.Badge(strings.ToUpper(e.Level), badgeVariant),
-												ui.Text(e.Category, 11, ui.Semibold, colors.Accent),
-												ui.Text(e.Timestamp, 11, ui.Regular, colors.Muted),
+												appui.Text(e.Category, 11, ui.Semibold, colors.Accent),
+												appui.Text(e.Timestamp, 11, ui.Regular, colors.Muted),
 											},
 										},
-										ui.Text(e.Message, 13, ui.Medium, colors.Text),
+										appui.Text(e.Message, 13, ui.Medium, colors.Text),
 										nsgocore.Show{
 											When: func() bool { return e.Detail != "" },
 											Then: func(*nsgocore.Scope) nsgocore.Node {
-												return ui.Text(e.Detail, 11, ui.Regular, colors.Muted)
+												return appui.Text(e.Detail, 11, ui.Regular, colors.Muted)
 											},
 										},
 									},
@@ -1462,11 +1462,11 @@ func AboutView(host *Host) func(cx *nsgocore.Scope) nsgocore.Node {
 					Gap:            8,
 					Padding:        nsgocore.All(24),
 				},
-				StyleFunc: ui.Filled(colors.Background),
+				StyleFunc: appui.Filled(colors.Background),
 				Children: []nsgocore.Node{
 					icons.Node(icons.Sparkles, 32, colors.Accent),
-					ui.Text("Bowerbird", 20, ui.Bold, colors.Text),
-					ui.Text(tr.T("settings.aboutText"), 13, ui.Regular, colors.Muted),
+					appui.Text("Bowerbird", 20, ui.Bold, colors.Text),
+					appui.Text(tr.T("settings.aboutText"), 13, ui.Regular, colors.Muted),
 					appui.OutlineButton("about-close", tr.T("common.close"), nil, func() { host.CloseWindow("about") }),
 				},
 			}

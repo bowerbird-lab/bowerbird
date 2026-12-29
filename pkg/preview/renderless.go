@@ -60,7 +60,10 @@ func (r Renderless) Render(cx *nsgocore.Scope) nsgocore.Node {
 		OnMouseMove:   ctrl.HandleMouseMove,
 		OnMouseUp:     ctrl.HandleMouseUp,
 		OnPress:       onPress,
-		OnWheel:       ctrl.HandleWheel,
+		OnWheel: func(ev nsgocore.WheelEvent) bool {
+			ctrl.HandleWheel(ev)
+			return true
+		},
 		OnPinch:       ctrl.HandlePinch,
 		OnPan:         ctrl.HandlePan,
 		OnRotation:    ctrl.HandleRotation,

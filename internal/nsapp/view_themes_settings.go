@@ -174,7 +174,7 @@ func themeSettingRow(cx *nsgocore.Scope, label string, infoNode, control nsgocor
 					MinWidth:   nsgocore.Pt(0),
 				},
 				Children: []nsgocore.Node{
-					ui.Text(label, 13, ui.Regular, colors.Text),
+					appui.Text(label, 13, ui.Regular, colors.Text),
 					infoNode,
 				},
 			},
@@ -371,11 +371,11 @@ func buildThemesSettingsCategory(
 												nsgocore.View{
 													Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
 													Children: []nsgocore.Node{
-														ui.Text(tr.T("settings.themes.editTheme"), 13.5, ui.Medium, ui.ColorsOf(cx).Text),
+														appui.Text(tr.T("settings.themes.editTheme"), 13.5, ui.Medium, ui.ColorsOf(cx).Text),
 														themeInfoTooltip(cx, "settings-theme-editor-info", tr.T("settings.themes.editHint")),
 													},
 												},
-												ui.Text(tr.T("settings.themes.editHint"), 11.5, ui.Regular, ui.ColorsOf(cx).Muted),
+												appui.Text(tr.T("settings.themes.editHint"), 11.5, ui.Regular, ui.ColorsOf(cx).Muted),
 											},
 										},
 									},
@@ -423,7 +423,7 @@ func renderThemeEditor(
 		state.draft.Set(draft)
 	}
 	if draft == nil {
-		return ui.Text(tr.T("settings.themes.editHint"), 12, ui.Regular, colors.Muted)
+		return appui.Text(tr.T("settings.themes.editHint"), 12, ui.Regular, colors.Muted)
 	}
 
 	isBuiltin := draft.Builtin || sharedtheme.BuiltinIDs[draft.ID]
@@ -522,7 +522,7 @@ func renderThemeEditor(
 		children = append(children, nsgocore.Show{
 			When: state.dirty.Get,
 			Then: func(*nsgocore.Scope) nsgocore.Node {
-				return ui.Text(tr.T("settings.themes.unsaved"), 12, ui.Medium, colors.Accent)
+				return appui.Text(tr.T("settings.themes.unsaved"), 12, ui.Medium, colors.Accent)
 			},
 		})
 	}
@@ -594,7 +594,7 @@ func renderThemeEditor(
 		nsgocore.View{
 			Style: nsgocore.Style{Gap: 8},
 			Children: []nsgocore.Node{
-				ui.Text(tr.T("settings.themes.edit"), 13, ui.Semibold, colors.Text),
+				appui.Text(tr.T("settings.themes.edit"), 13, ui.Semibold, colors.Text),
 				settingsCard(cx, nsgocore.View{
 					TestID: "settings-theme-swatch-grid",
 					Style: nsgocore.Style{
@@ -664,7 +664,7 @@ func renderThemePreviewWindow(
 		headerTint := col(draft.Material.HeaderTint, surface)
 
 		txt := func(s string, size nsgocore.Points, w nsgocore.FontWeight, c nsgocore.Color) nsgocore.Node {
-			return ui.Text(s, size, w, func() nsgocore.Color { return c })
+			return appui.Text(s, size, w, func() nsgocore.Color { return c })
 		}
 
 		dot := func(bgColor nsgocore.Color) nsgocore.Node {
@@ -1039,7 +1039,7 @@ func renderThemeColorSwatch(
 				nsgocore.View{
 					Style: nsgocore.Style{Gap: 8},
 					Children: []nsgocore.Node{
-						ui.Text(label, 12, ui.Medium, colors.Text),
+						appui.Text(label, 12, ui.Medium, colors.Text),
 						ui.ColorPicker{
 							TestID: "theme-color-picker-" + key,
 							Value:  parseCurrent,
@@ -1160,14 +1160,14 @@ func renderThemeFloatRow(
 					When: func() bool { return uiStyle() == appui.UIStyleNative },
 					Then: func(_ *nsgocore.Scope) nsgocore.Node {
 						return nsgocore.Dynamic(func(_ *nsgocore.Scope) nsgocore.Node {
-							return ui.Text(formatFloat(getValue()), 12, ui.Regular, colors.Muted)
+							return appui.Text(formatFloat(getValue()), 12, ui.Regular, colors.Muted)
 						})
 					},
 				},
 			},
 		}
 	} else {
-		rightNode = ui.Text(formatFloat(getValue()), 12, ui.Regular, colors.Muted)
+		rightNode = appui.Text(formatFloat(getValue()), 12, ui.Regular, colors.Muted)
 	}
 
 	return nsgocore.View{
@@ -1180,7 +1180,7 @@ func renderThemeFloatRow(
 			Padding:        nsgocore.Symmetric(10, settingsRowPadX),
 		},
 		Children: []nsgocore.Node{
-			ui.Text(label, 13.5, ui.Medium, colors.Text),
+			appui.Text(label, 13.5, ui.Medium, colors.Text),
 			rightNode,
 		},
 	}

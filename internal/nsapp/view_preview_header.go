@@ -36,7 +36,7 @@ func renderPreviewHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 		Content:   title,
 		MaxLines:  1,
 		Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1, MinWidth: nsgocore.Pt(0), Margin: nsgocore.Edges{Left: 4}},
-		StyleFunc: ui.Colored(colors.Text),
+		StyleFunc: appui.Colored(colors.Text),
 	})
 
 	return nsgocore.View{

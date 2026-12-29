@@ -97,7 +97,7 @@ func styledRadioGroup[T comparable](cx *nsgocore.Scope, spec RadioGroupSpec[T]) 
 					},
 					Children: []nsgocore.Node{mark},
 				},
-				nsui.Textf(func() string { return label }, AdaptivePoints(cx, 13, 15), nsui.Regular, colors.Text),
+				Textf(func() string { return label }, AdaptivePoints(cx, 13, 15), nsui.Regular, colors.Text),
 			},
 		})
 	}

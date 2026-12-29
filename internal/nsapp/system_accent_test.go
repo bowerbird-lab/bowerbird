@@ -1,9 +1,6 @@
 package nsapp
 
 import (
-	"math"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"bowerbird/core"
@@ -75,7 +72,7 @@ func TestSystemAccentAppliesAndFollowsLiveChanges(t *testing.T) {
 	}
 }
 
-func TestSystemAccentHostParamAndPlatformFallback(t *testing.T) {
+func TestSystemAccentHostParamAndEnvPrecedence(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("BOWERBIRD_USER_DATA_DIR", dataDir)
 	mgr := core.NewLibraryManager()
@@ -87,9 +84,6 @@ func TestSystemAccentHostParamAndPlatformFallback(t *testing.T) {
 
 	envAccent := nsgocore.RGB(0x3584e4)
 	host.peerEnv.Accent = "#10b981"
-	host.systemAccentReader = func() nsgocore.Color {
-		return nsgocore.Color(0xef444400)
-	}
 
 	var gotAccent nsgocore.Color
 	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
@@ -112,19 +106,19 @@ func TestSystemAccentHostParamAndPlatformFallback(t *testing.T) {
 
 	host.peerEnv.Accent = ""
 	app.SetAccentColor(0)
-	if gotAccent != nsgocore.RGB(0xef4444) {
-		t.Fatalf("platform fallback normalized accent = %#08x, want %#08x", gotAccent, nsgocore.RGB(0xef4444))
+	wantTheme := sharedtheme.MustColor(sharedtheme.Default(sharedtheme.Light).Colors.Accent)
+	if gotAccent != wantTheme {
+		t.Fatalf("cleared accent fallback = %#08x, want theme accent %#08x", gotAccent, wantTheme)
 	}
 
 	host.UpdatePrefs(func(p *Prefs) { p.SystemAccent = false })
-	app.SetAccentColor(0)
-	wantTheme := sharedtheme.MustColor(sharedtheme.Default(sharedtheme.Light).Colors.Accent)
+	app.SetAccentColor(envAccent)
 	if gotAccent != wantTheme {
 		t.Fatalf("SystemAccent=false suppressed check failed: got %#08x, want %#08x", gotAccent, wantTheme)
 	}
 
-	if got := resolveSystemAccent(nil, "", func() nsgocore.Color { return nsgocore.Color(0x3584e400) }); got != nsgocore.RGB(0x3584e4) {
-		t.Fatalf("resolveSystemAccent(nil) normalized = %#08x, want %#08x", got, nsgocore.RGB(0x3584e4))
+	if got := resolveSystemAccent(nil, "#3584e4"); got != nsgocore.RGB(0x3584e4) {
+		t.Fatalf("resolveSystemAccent(nil) = %#08x, want %#08x", got, nsgocore.RGB(0x3584e4))
 	}
 }
 
@@ -142,7 +136,7 @@ func TestPluginThemePayloadRespectsSystemAccent(t *testing.T) {
 	origDarkAccent := host.themes.ByID[sharedtheme.DefaultDark].Colors.Accent
 
 	accent := nsgocore.RGB(0xffcc00)
-	host.lastSystemAccent.Store(uint32(accent))
+	host.lastSystemAccent.Store(uint64(accent))
 
 	_, light, dark := resolvePluginThemePayload(host)
 	wantHex := sharedtheme.FormatColor(accent)
@@ -164,120 +158,5 @@ func TestPluginThemePayloadRespectsSystemAccent(t *testing.T) {
 	_, light, dark = resolvePluginThemePayload(host)
 	if light.Colors.Accent != origLightAccent || dark.Colors.Accent != origDarkAccent {
 		t.Fatalf("SystemAccent=false plugin theme = (%s, %s), want (%s, %s)", light.Colors.Accent, dark.Colors.Accent, origLightAccent, origDarkAccent)
-	}
-}
-
-func TestSystemAccentParsers(t *testing.T) {
-	if got := parseWindowsABGR(0xffb85f00); got != nsgocore.RGB(0x005fb8) {
-		t.Fatalf("parseWindowsABGR(0xffb85f00) = %#08x, want %#08x", got, nsgocore.RGB(0x005fb8))
-	}
-	if got := parseWindowsARGB(0xc40078d7); got != nsgocore.RGB(0x0078d7) {
-		t.Fatalf("parseWindowsARGB(0xc40078d7) = %#08x, want %#08x", got, nsgocore.RGB(0x0078d7))
-	}
-
-	if got := macOSAccentColorForCode(4); got != nsgocore.RGB(0x007aff) {
-		t.Fatalf("macOSAccentColorForCode(4) = %#08x, want %#08x", got, nsgocore.RGB(0x007aff))
-	}
-	if got := macOSAccentColorForCode(99); got != 0 {
-		t.Fatalf("macOSAccentColorForCode(99) = %#08x, want 0", got)
-	}
-
-	if got := packAccentSRGB(1, 0, 0.5); got != nsgocore.RGB(0xff0080) {
-		t.Fatalf("packAccentSRGB(1, 0, 0.5) = %#08x, want %#08x", got, nsgocore.RGB(0xff0080))
-	}
-	for _, bad := range [][3]float64{
-		{math.NaN(), 0, 0},
-		{math.Inf(1), 0, 0},
-		{-0.1, 0, 0},
-		{1.1, 0, 0},
-	} {
-		if got := packAccentSRGB(bad[0], bad[1], bad[2]); got != 0 {
-			t.Fatalf("packAccentSRGB(%v) = %#08x, want 0", bad, got)
-		}
-	}
-
-	kde := `
-# comment
-[General]
-AccentColor=233,84,32
-[Colors:Selection]
-BackgroundNormal=#3daee9
-`
-	exp, sel := parseKDEAccentColor(kde)
-	if exp != nsgocore.RGB(0xe95420) || sel != nsgocore.RGB(0x3daee9) {
-		t.Fatalf("parseKDEAccentColor = (%#08x, %#08x), want (%#08x, %#08x)", exp, sel, nsgocore.RGB(0xe95420), nsgocore.RGB(0x3daee9))
-	}
-
-	exp, sel = parseKDEAccentColor("[General]\nAccentColor=invalid\n[Colors:Selection]\nBackgroundNormal=999,1,2\n")
-	if exp != 0 || sel != 0 {
-		t.Fatalf("parseKDEAccentColor invalid = (%#08x, %#08x), want (0, 0)", exp, sel)
-	}
-
-	css := `
-@define-color brand #e95420;
-@define-color accent_color @brand;
-@define-color theme_selected_bg_color rgb(53, 132, 228);
-`
-	if got := parseGTKCSSAccentColor(css); got != nsgocore.RGB(0xe95420) {
-		t.Fatalf("parseGTKCSSAccentColor(alias) = %#08x, want %#08x", got, nsgocore.RGB(0xe95420))
-	}
-	cssPriority := `
-@define-color accent_bg_color rgba(16, 185, 129, 0.85);
-@define-color accent_color #f00;
-`
-	if got := parseGTKCSSAccentColor(cssPriority); got != nsgocore.RGB(0x10b981) {
-		t.Fatalf("parseGTKCSSAccentColor(priority) = %#08x, want %#08x", got, nsgocore.RGB(0x10b981))
-	}
-	cssCycle := `
-@define-color accent_bg_color @a;
-@define-color a @b;
-@define-color b @a;
-@define-color theme_selected_bg_color #3a8;
-`
-	if got := parseGTKCSSAccentColor(cssCycle); got != nsgocore.RGB(0x33aa88) {
-		t.Fatalf("parseGTKCSSAccentColor(cycle fallback) = %#08x, want %#08x", got, nsgocore.RGB(0x33aa88))
-	}
-}
-
-func TestLinuxSystemAccentFromConfigDir(t *testing.T) {
-	dir := t.TempDir()
-	if got := linuxSystemAccentFromConfigDir(dir); got != 0 {
-		t.Fatalf("empty dir accent = %#08x, want 0", got)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "kdeglobals"), []byte("[Colors:Selection]\nBackgroundNormal=61,174,233\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := linuxSystemAccentFromConfigDir(dir); got != nsgocore.RGB(0x3daee9) {
-		t.Fatalf("kde selection fallback = %#08x, want %#08x", got, nsgocore.RGB(0x3daee9))
-	}
-
-	gtk3Dir := filepath.Join(dir, "gtk-3.0")
-	if err := os.MkdirAll(gtk3Dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(gtk3Dir, "gtk.css"), []byte("@define-color theme_selected_bg_color #2190a4;\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := linuxSystemAccentFromConfigDir(dir); got != nsgocore.RGB(0x2190a4) {
-		t.Fatalf("gtk3 over kde selection = %#08x, want %#08x", got, nsgocore.RGB(0x2190a4))
-	}
-
-	gtk4Dir := filepath.Join(dir, "gtk-4.0")
-	if err := os.MkdirAll(gtk4Dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(gtk4Dir, "gtk.css"), []byte("@define-color accent_bg_color #3a944a;\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := linuxSystemAccentFromConfigDir(dir); got != nsgocore.RGB(0x3a944a) {
-		t.Fatalf("gtk4 over gtk3 = %#08x, want %#08x", got, nsgocore.RGB(0x3a944a))
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "kdeglobals"), []byte("[General]\nAccentColor=237,91,0\n[Colors:Selection]\nBackgroundNormal=61,174,233\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := linuxSystemAccentFromConfigDir(dir); got != nsgocore.RGB(0xed5b00) {
-		t.Fatalf("kde explicit over gtk4 = %#08x, want %#08x", got, nsgocore.RGB(0xed5b00))
 	}
 }

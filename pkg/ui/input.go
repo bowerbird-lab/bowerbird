@@ -69,7 +69,7 @@ func InputNode(cx *nsgocore.Scope, spec InputSpec) nsgocore.Node {
 		colors := nsui.ColorsOf(cx)
 		st := nsgocore.Style{
 			Hover:        UnifiedHover(cx, spec.MotionMode, spec.ReducedMotion, colors.Hover()),
-			FocusVisible: nsui.FocusRing(cx, -1),
+			FocusVisible: nsui.FocusRing(-1),
 		}
 		if spec.StyleFunc != nil {
 			st = st.Merge(spec.StyleFunc())

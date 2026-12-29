@@ -313,7 +313,7 @@ func renderHUDOverlay(
 														nsgocore.Text{
 															ContentFunc: func() string { return fmt.Sprintf("%d", itemFn().rating) },
 															Style:       nsgocore.Style{FontSize: 10, FontWeight: ui.Semibold},
-															StyleFunc:   ui.Colored(colors.Background),
+															StyleFunc:   appui.Colored(colors.Background),
 														},
 													},
 												}
@@ -646,7 +646,7 @@ func renderHUDOverlay(
 							},
 							MaxLines:  1,
 							Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
-							StyleFunc: ui.Colored(colors.Text),
+							StyleFunc: appui.Colored(colors.Text),
 						},
 					},
 				}
@@ -773,7 +773,7 @@ func renderHUDOverlay(
 															Background:  nsgocore.Transparent,
 															BorderWidth: 0,
 														},
-														StyleFunc: ui.Colored(colors.Text),
+														StyleFunc: appui.Colored(colors.Text),
 													},
 													nsgocore.Show{
 														When: func() bool { return searchQuery.Get() != "" },
@@ -813,7 +813,7 @@ func renderHUDOverlay(
 														Content:   freeformHUDLabel(spec, "searchEmpty", 0),
 														MaxLines:  2,
 														Style:     nsgocore.Style{FontSize: 11, Padding: nsgocore.Symmetric(8, 4), TextAlign: nsgocore.TextAlignCenter},
-														StyleFunc: ui.Colored(colors.Muted),
+														StyleFunc: appui.Colored(colors.Muted),
 													}
 												}
 												hits := runSearch(q)
@@ -822,7 +822,7 @@ func renderHUDOverlay(
 														Content:   freeformHUDLabel(spec, "searchNoResults", 0),
 														MaxLines:  2,
 														Style:     nsgocore.Style{FontSize: 11, Padding: nsgocore.Symmetric(8, 4), TextAlign: nsgocore.TextAlignCenter},
-														StyleFunc: ui.Colored(colors.Muted),
+														StyleFunc: appui.Colored(colors.Muted),
 													}
 												}
 												rows := make([]nsgocore.Node, 0, len(hits))
@@ -855,7 +855,7 @@ func renderHUDOverlay(
 															Content:   title,
 															MaxLines:  1,
 															Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
-															StyleFunc: ui.Colored(colors.Text),
+															StyleFunc: appui.Colored(colors.Text),
 														},
 													}
 													if subtitle != "" {
@@ -863,7 +863,7 @@ func renderHUDOverlay(
 															Content:   subtitle,
 															MaxLines:  1,
 															Style:     nsgocore.Style{FontSize: 10},
-															StyleFunc: ui.Colored(colors.Muted),
+															StyleFunc: appui.Colored(colors.Muted),
 														})
 													}
 													rows = append(rows, nsgocore.View{
@@ -1105,7 +1105,7 @@ func renderHUDOverlay(
 										},
 										MaxLines:  1,
 										Style:     nsgocore.Style{FontSize: 11, FontWeight: ui.Medium},
-										StyleFunc: ui.Colored(colors.Text),
+										StyleFunc: appui.Colored(colors.Text),
 									},
 									icons.Node(icons.ChevronDown, 11, colors.Muted),
 								},
@@ -1130,7 +1130,7 @@ func renderHUDOverlay(
 								},
 								MaxLines:  1,
 								Style:     nsgocore.Style{MinWidth: nsgocore.Pt(42), FontSize: 11, FontWeight: ui.Medium, TextAlign: nsgocore.TextAlignCenter},
-								StyleFunc: ui.Colored(colors.Text),
+								StyleFunc: appui.Colored(colors.Text),
 							},
 							btn("gallery-freeform-zoom-in", icons.ZoomIn, func() {
 								st.cam.ZoomAroundScreen(1.25, st.cam.vpW*0.5, st.cam.vpH*0.5, !animationsEnabled(cx, spec))

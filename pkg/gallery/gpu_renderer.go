@@ -2052,8 +2052,9 @@ func renderGPUCanvas(
 				st.markDirty()
 			}
 		},
-		OnWheel: func(ev nsgocore.WheelEvent) {
+		OnWheel: func(ev nsgocore.WheelEvent) bool {
 			handleCanvasWheel(spec, st, activePagesID, ev)
+			return true
 		},
 		OnPinch: pinchHandler,
 		Desktop: nsgocore.DesktopViewProps{

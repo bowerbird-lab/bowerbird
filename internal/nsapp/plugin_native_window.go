@@ -1,6 +1,7 @@
 package nsapp
 
 import (
+	appui "bowerbird/pkg/ui"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -133,7 +134,7 @@ func renderNativePluginWindowPane(cx *nsgocore.Scope, host *Host, pl *plugin.Plu
 						JustifyContent: nsgocore.JustifyCenter,
 					},
 					Children: []nsgocore.Node{
-						ui.Text(msg, 13, ui.Medium, colors.Muted),
+						appui.Text(msg, 13, ui.Medium, colors.Muted),
 					},
 				}
 			}),

@@ -54,7 +54,7 @@ func styledSettingsLayout(cx *nsgocore.Scope, spec SettingsLayoutSpec) nsgocore.
 			nav = append(nav, nsgocore.View{
 				Style: nsgocore.Style{Padding: nsgocore.Symmetric(4, 8)},
 				Children: []nsgocore.Node{
-					nsui.Text(g.Title, 11, nsui.Medium, colors.Muted),
+					Text(g.Title, 11, nsui.Medium, colors.Muted),
 				},
 			})
 		}
@@ -233,15 +233,15 @@ func SettingsSection(cx *nsgocore.Scope, spec SettingsSectionSpec) nsgocore.Node
 	colors := nsui.ColorsOf(cx)
 	header := make([]nsgocore.Node, 0, 2)
 	if spec.Title != "" {
-		header = append(header, nsui.Text(spec.Title, AdaptivePoints(cx, 13, 15), nsui.Semibold, colors.Text))
+		header = append(header, Text(spec.Title, AdaptivePoints(cx, 13, 15), nsui.Semibold, colors.Text))
 	}
 	if spec.Description != "" {
-		header = append(header, nsui.Text(spec.Description, AdaptivePoints(cx, 11, 12), nsui.Regular, colors.Muted))
+		header = append(header, Text(spec.Description, AdaptivePoints(cx, 11, 12), nsui.Regular, colors.Muted))
 	}
 	children := append([]nsgocore.Node{}, header...)
 	children = append(children, spec.Children...)
 	if spec.Footer != "" {
-		children = append(children, nsui.Text(spec.Footer, 11, nsui.Regular, colors.Muted))
+		children = append(children, Text(spec.Footer, 11, nsui.Regular, colors.Muted))
 	}
 	st := nsgocore.Style{
 		Direction:    nsgocore.Column,
@@ -307,10 +307,10 @@ func styledSettingsRow(cx *nsgocore.Scope, spec SettingsRowSpec) nsgocore.Node {
 		children = append(children, spec.Leading)
 	}
 	textColumn := []nsgocore.Node{
-		nsui.Text(spec.Title, AdaptivePoints(cx, 13, 15), nsui.Regular, colors.Text),
+		Text(spec.Title, AdaptivePoints(cx, 13, 15), nsui.Regular, colors.Text),
 	}
 	if spec.Description != "" {
-		desc := nsui.Text(spec.Description, AdaptivePoints(cx, 11, 12), nsui.Regular, colors.Muted)
+		desc := Text(spec.Description, AdaptivePoints(cx, 11, 12), nsui.Regular, colors.Muted)
 		desc.MaxLines = 3
 		textColumn = append(textColumn, desc)
 	}
@@ -364,7 +364,7 @@ func SettingsGroup(cx *nsgocore.Scope, spec SettingsGroupSpec) nsgocore.Node {
 		children = append(children, nsgocore.View{
 			Style: nsgocore.Style{Padding: nsgocore.Symmetric(0, 2)},
 			Children: []nsgocore.Node{
-				nsui.Text(spec.Title, 11, nsui.Medium, colors.Muted),
+				Text(spec.Title, 11, nsui.Medium, colors.Muted),
 			},
 		})
 	}

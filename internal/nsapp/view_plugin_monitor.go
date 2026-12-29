@@ -372,19 +372,19 @@ func PluginMonitorView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) n
 						Gap:          2,
 					},
 					Children: []nsgocore.Node{
-						ui.Text(label, 11, ui.Medium, colors.Muted),
+						appui.Text(label, 11, ui.Medium, colors.Muted),
 						nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 							col := colors.Text
 							if danger != nil && danger() {
 								col = colors.Danger
 							}
-							return ui.Text(value(), 14, ui.Semibold, col)
+							return appui.Text(value(), 14, ui.Semibold, col)
 						}),
 						nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 							if sub == nil {
 								return nil
 							}
-							return ui.Text(sub(), 10.5, ui.Regular, colors.Muted)
+							return appui.Text(sub(), 10.5, ui.Regular, colors.Muted)
 						}),
 					},
 				})
@@ -468,7 +468,7 @@ func PluginMonitorView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) n
 			return nsgocore.View{
 				TestID:    "plugin-monitor-view",
 				Style:     ui.FillRest,
-				StyleFunc: ui.Filled(colors.Background),
+				StyleFunc: appui.Filled(colors.Background),
 				Children: []nsgocore.Node{
 					appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
 						Style: nsgocore.Style{
@@ -648,8 +648,8 @@ func PluginMonitorView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) n
 													FlexShrink: nsgocore.Shrink(1),
 												},
 												Children: append([]nsgocore.Node{
-													ui.Text(p.Name, 13, ui.Semibold, colors.Text),
-													ui.Text(fmt.Sprintf("%s · v%s", p.ID, p.Version), 11, ui.Regular, colors.Muted),
+													appui.Text(p.Name, 13, ui.Semibold, colors.Text),
+													appui.Text(fmt.Sprintf("%s · v%s", p.ID, p.Version), 11, ui.Regular, colors.Muted),
 												}, badges...),
 											},
 											nsgocore.View{
@@ -663,7 +663,7 @@ func PluginMonitorView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) n
 											},
 										},
 									},
-									ui.Text(strings.Join(detailParts, "  ·  "), 11.5, ui.Regular, colors.Muted),
+									appui.Text(strings.Join(detailParts, "  ·  "), 11.5, ui.Regular, colors.Muted),
 								}
 
 								for _, sess := range p.Sessions {
@@ -672,13 +672,13 @@ func PluginMonitorView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) n
 										memDesc = formatMonitorBytes(sess.WasmMemoryBytes)
 									}
 									line := fmt.Sprintf("• [%s] %s · mem=%s · uptime=%s", strings.ToUpper(sess.Kind), sess.Entry, memDesc, formatSessionUptime(sess.StartedAt))
-									cardChildren = append(cardChildren, ui.Text(line, 11, ui.Regular, colors.Accent))
+									cardChildren = append(cardChildren, appui.Text(line, 11, ui.Regular, colors.Accent))
 								}
 								if len(p.OpenWindows) > 0 {
-									cardChildren = append(cardChildren, ui.Text("• Windows: "+strings.Join(p.OpenWindows, ", "), 11, ui.Regular, colors.Accent))
+									cardChildren = append(cardChildren, appui.Text("• Windows: "+strings.Join(p.OpenWindows, ", "), 11, ui.Regular, colors.Accent))
 								}
 								if len(p.ActivePages) > 0 {
-									cardChildren = append(cardChildren, ui.Text("• Pages: "+strings.Join(p.ActivePages, ", "), 11, ui.Regular, colors.Accent))
+									cardChildren = append(cardChildren, appui.Text("• Pages: "+strings.Join(p.ActivePages, ", "), 11, ui.Regular, colors.Accent))
 								}
 
 								return appui.SurfaceBox(cx, appui.SurfaceBoxSpec{

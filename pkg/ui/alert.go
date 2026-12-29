@@ -60,11 +60,11 @@ func styledAlert(cx *nsgocore.Scope, spec AlertSpec) nsgocore.Node {
 		nsgocore.View{
 			Style: nsgocore.Style{FlexGrow: 1, Gap: 2},
 			Children: []nsgocore.Node{
-				nsui.Textf(titleFunc, 13, nsui.Medium, colors.Text),
+				Textf(titleFunc, 13, nsui.Medium, colors.Text),
 				nsgocore.Show{
 					When: func() bool { return descFunc() != "" },
 					Then: func(*nsgocore.Scope) nsgocore.Node {
-						return nsui.Textf(descFunc, 12, nsui.Regular, colors.Muted)
+						return Textf(descFunc, 12, nsui.Regular, colors.Muted)
 					},
 				},
 			},
@@ -120,11 +120,11 @@ func nativeAlert(cx *nsgocore.Scope, spec AlertSpec) nsgocore.Node {
 		nsgocore.View{
 			Style: nsgocore.Style{FlexGrow: 1, Gap: 2},
 			Children: []nsgocore.Node{
-				nsui.Textf(titleFunc, 13, nsui.Regular, colors.Text),
+				Textf(titleFunc, 13, nsui.Regular, colors.Text),
 				nsgocore.Show{
 					When: func() bool { return descFunc() != "" },
 					Then: func(*nsgocore.Scope) nsgocore.Node {
-						return nsui.Textf(descFunc, 12, nsui.Regular, colors.Muted)
+						return Textf(descFunc, 12, nsui.Regular, colors.Muted)
 					},
 				},
 			},

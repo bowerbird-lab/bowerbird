@@ -489,7 +489,7 @@ func renderColorFilterPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 	}
 
 	popChildren := []nsgocore.Node{
-		ui.Text(tr.T("filters.color"), 12, ui.Semibold, ui.ColorsOf(cx).Text),
+		appui.Text(tr.T("filters.color"), 12, ui.Semibold, ui.ColorsOf(cx).Text),
 		appui.ColorSwatchBar(cx, swatches, func() string {
 			return firstOrEmpty(ws.filters.Get().Colors)
 		}, func(hex string) {
@@ -536,7 +536,7 @@ func renderManageFiltersPopover(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 		applogic.FilterRating:      tr.T("filters.rating"),
 	}
 	rows := make([]nsgocore.Node, 0, len(applogic.AllFilterCriteria)+1)
-	rows = append(rows, ui.Text(tr.T("filters.manageFilters"), 12, ui.Semibold, ui.ColorsOf(cx).Text))
+	rows = append(rows, appui.Text(tr.T("filters.manageFilters"), 12, ui.Semibold, ui.ColorsOf(cx).Text))
 	for _, crit := range applogic.AllFilterCriteria {
 		c := crit
 		rows = append(rows, appui.Checkbox(
@@ -830,7 +830,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 			return nsgocore.View{
 				Style: nsgocore.Style{Width: nsgocore.Pct(100), Gap: 4},
 				Children: []nsgocore.Node{
-					ui.Text(label, 11, ui.Medium, colors.Muted),
+					appui.Text(label, 11, ui.Medium, colors.Muted),
 					control,
 				},
 			}
@@ -1087,9 +1087,9 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					AlignItems:     nsgocore.AlignCenter,
 					JustifyContent: nsgocore.JustifyCenter,
 				},
-				StyleFunc: ui.Filled(colors.Accent),
+				StyleFunc: appui.Filled(colors.Accent),
 				Children: []nsgocore.Node{
-					ui.Text(fmt.Sprintf("%d", count), 10, ui.Semibold, colors.OnAccent),
+					appui.Text(fmt.Sprintf("%d", count), 10, ui.Semibold, colors.OnAccent),
 				},
 			})
 		}
@@ -1226,7 +1226,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					Content:   label,
 					MaxLines:  1,
 					Style:     nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
-					StyleFunc: ui.Colored(colors.Text),
+					StyleFunc: appui.Colored(colors.Text),
 				},
 				nsgocore.View{
 					TestID:  "header-ai-ref-clear",

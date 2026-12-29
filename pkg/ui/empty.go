@@ -46,9 +46,9 @@ func styledEmpty(cx *nsgocore.Scope, spec EmptySpec) nsgocore.Node {
 			},
 		})
 	}
-	children = append(children, nsui.Text(spec.Title, AdaptivePoints(cx, 14, 16), nsui.Medium, colors.Text))
+	children = append(children, Text(spec.Title, AdaptivePoints(cx, 14, 16), nsui.Medium, colors.Text))
 	if spec.Description != "" {
-		desc := nsui.Text(spec.Description, AdaptivePoints(cx, 12, 14), nsui.Regular, colors.Muted)
+		desc := Text(spec.Description, AdaptivePoints(cx, 12, 14), nsui.Regular, colors.Muted)
 		desc.MaxLines = 3
 		desc.Style.TextAlign = nsgocore.TextAlignCenter
 		children = append(children, desc)
@@ -86,9 +86,9 @@ func nativeEmpty(cx *nsgocore.Scope, spec EmptySpec) nsgocore.Node {
 	if spec.Icon != nil {
 		children = append(children, icons.Node(spec.Icon, 20, colors.Muted))
 	}
-	children = append(children, nsui.Text(spec.Title, 13, nsui.Regular, colors.Text))
+	children = append(children, Text(spec.Title, 13, nsui.Regular, colors.Text))
 	if spec.Description != "" {
-		children = append(children, nsui.Text(spec.Description, 12, nsui.Regular, colors.Muted))
+		children = append(children, Text(spec.Description, 12, nsui.Regular, colors.Muted))
 	}
 	if spec.ActionLabel != "" && spec.OnAction != nil {
 		children = append(children, ButtonNode(ButtonSpec{

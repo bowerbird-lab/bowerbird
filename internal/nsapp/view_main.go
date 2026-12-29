@@ -316,7 +316,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 									}
 								})
 							}),
-							ui.Textf(func() string {
+							appui.Textf(func() string {
 								d := ws.newLibParentDir.Get()
 								if d == "" {
 									return tr.T("setup.create.noDirectory")
@@ -373,10 +373,10 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 							return nil
 						}
 						nodes := []nsgocore.Node{
-							ui.Text(tr.T("workspace.deleteLastFolderMessage"), 13, ui.Regular, colors.Text),
+							appui.Text(tr.T("workspace.deleteLastFolderMessage"), 13, ui.Regular, colors.Text),
 						}
 						if len(pending.Plan.UnlinkIDs) > 0 {
-							nodes = append(nodes, ui.Text(tr.T("workspace.deleteLastFolderOtherItems"), 12, ui.Regular, colors.Muted))
+							nodes = append(nodes, appui.Text(tr.T("workspace.deleteLastFolderOtherItems"), 12, ui.Regular, colors.Muted))
 						}
 						return nsgocore.View{Style: nsgocore.Style{Gap: 8}, Children: nodes}
 					}),

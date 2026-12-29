@@ -172,7 +172,7 @@ func renderFallbackState(cx *nsgocore.Scope, spec Spec, item Item, detail string
 		thumb.FileIconFunc(cx, item.Extension, string(item.Kind), sizeFn, styleOverride...),
 	}
 	if item.Name != "" {
-		children = append(children, ui.Text(item.Name, 15, ui.Semibold, colors.Text))
+		children = append(children, appui.Text(item.Name, 15, ui.Semibold, colors.Text))
 	}
 	if sub != "" {
 		children = append(children, nsgocore.Text{
@@ -183,7 +183,7 @@ func renderFallbackState(cx *nsgocore.Scope, spec Spec, item Item, detail string
 				TextAlign:  nsgocore.TextAlignCenter,
 				MaxWidth:   nsgocore.Pt(340),
 			},
-			StyleFunc: ui.Colored(colors.Muted),
+			StyleFunc: appui.Colored(colors.Muted),
 		})
 	}
 	if spec.Labels.OpenWithDefault != "" && onOpen != nil {
@@ -519,7 +519,7 @@ func renderRasterPreview(cx *nsgocore.Scope, spec Spec, ctrl *Controller, item I
 				Style:  nsgocore.Style{AlignItems: nsgocore.AlignCenter, Gap: 10},
 				Children: []nsgocore.Node{
 					ui.Spinner{Size: 28},
-					ui.Text(item.Name, 12, ui.Regular, colors.Muted),
+					appui.Text(item.Name, 12, ui.Regular, colors.Muted),
 				},
 			})
 		}
@@ -625,7 +625,7 @@ func renderDocumentPreview(cx *nsgocore.Scope, spec Spec, vp func() ViewportStat
 							Content:    textSig.Get(),
 							Selectable: nsgocore.SelectableOn,
 							Style:      nsgocore.Style{FontSize: 13, LineHeight: 20, Width: nsgocore.Pct(100)},
-							StyleFunc:  ui.Colored(colors.Text),
+							StyleFunc:  appui.Colored(colors.Text),
 						},
 					},
 				},
@@ -690,8 +690,8 @@ func renderAudioPreview(cx *nsgocore.Scope, labels Labels, item Item) nsgocore.N
 					nsgocore.View{
 						Style: nsgocore.Style{Gap: 2},
 						Children: []nsgocore.Node{
-							ui.Text(item.Name, 14, ui.Semibold, colors.Text),
-							ui.Text(labels.AudioHint, 11, ui.Regular, colors.Muted),
+							appui.Text(item.Name, 14, ui.Semibold, colors.Text),
+							appui.Text(labels.AudioHint, 11, ui.Regular, colors.Muted),
 						},
 					},
 				},
@@ -718,7 +718,7 @@ func renderAudioPreview(cx *nsgocore.Scope, labels Labels, item Item) nsgocore.N
 					JustifyContent: nsgocore.JustifySpaceBetween,
 				},
 				Children: []nsgocore.Node{
-					ui.Textf(func() string {
+					appui.Textf(func() string {
 						return formatDuration(pos.Get()) + " / " + formatDuration(dur.Get())
 					}, 12, ui.Regular, colors.Muted),
 					appui.Button(appui.ButtonSpec{

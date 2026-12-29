@@ -350,7 +350,7 @@ func dragBarNode(cx *nsgocore.Scope, spec SliderSpec) nsgocore.Node {
 
 	var content []nsgocore.Node
 	if showLabel {
-		label := nsui.Textf(func() string {
+		label := Textf(func() string {
 			if spec.LabelFunc != nil {
 				return spec.LabelFunc()
 			}
@@ -363,7 +363,7 @@ func dragBarNode(cx *nsgocore.Scope, spec SliderSpec) nsgocore.Node {
 		content = append(content, nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}})
 	}
 	if showValue {
-		val := nsui.Textf(func() string { return format(readValue()) }, dragBarFontSize, nsui.Medium, colors.Text)
+		val := Textf(func() string { return format(readValue()) }, dragBarFontSize, nsui.Medium, colors.Text)
 		val.MaxLines = 1
 		val.Style.FlexShrink = nsgocore.NoShrink
 		content = append(content, val)

@@ -105,11 +105,11 @@ func renderShellLayoutPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 						}
 					},
 				},
-				ui.Text(o.Title, 12.5, ui.Semibold, colors.Text),
+				appui.Text(o.Title, 12.5, ui.Semibold, colors.Text),
 			},
 		}
 
-		desc := ui.Text(o.Desc, 11, ui.Regular, colors.Muted)
+		desc := appui.Text(o.Desc, 11, ui.Regular, colors.Muted)
 		desc.Style.LineHeight = 14
 
 		card := nsgocore.View{
@@ -148,8 +148,8 @@ func renderShellLayoutPicker(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 			nsgocore.View{
 				Style: nsgocore.Style{Gap: 2},
 				Children: []nsgocore.Node{
-					ui.Text(tr.T("settings.shellLayout.title"), 13.5, ui.Medium, colors.Text),
-					ui.Text(tr.T("settings.shellLayout.description"), 11.5, ui.Regular, colors.Muted),
+					appui.Text(tr.T("settings.shellLayout.title"), 13.5, ui.Medium, colors.Text),
+					appui.Text(tr.T("settings.shellLayout.description"), 11.5, ui.Regular, colors.Muted),
 				},
 			},
 			nsgocore.View{

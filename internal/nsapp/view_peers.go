@@ -172,7 +172,7 @@ func renderPeerServerNodes(cx *nsgocore.Scope, s *peerViewState) []nsgocore.Node
 	}
 
 	nodes := []nsgocore.Node{
-		ui.Text("This Device (Peer Server)", 13, ui.Semibold, colors.Text),
+		appui.Text("This Device (Peer Server)", 13, ui.Semibold, colors.Text),
 	}
 	if srvStatus == nil {
 		return nodes
@@ -183,7 +183,7 @@ func renderPeerServerNodes(cx *nsgocore.Scope, s *peerViewState) []nsgocore.Node
 		stateText = fmt.Sprintf("Listening on port %d · Code: %s", srvStatus.Port, srvStatus.PairingCode)
 	}
 	nodes = append(nodes,
-		ui.Text(stateText, 12, ui.Regular, colors.Muted),
+		appui.Text(stateText, 12, ui.Regular, colors.Muted),
 		nsgocore.View{
 			Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 8},
 			Children: []nsgocore.Node{
@@ -225,7 +225,7 @@ func renderPeerServerNodes(cx *nsgocore.Scope, s *peerViewState) []nsgocore.Node
 			Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 			Children: []nsgocore.Node{
 				nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}, Children: []nsgocore.Node{
-					ui.Text(label, 12, ui.Regular, colors.Text),
+					appui.Text(label, 12, ui.Regular, colors.Text),
 				}},
 				appui.OutlineButton("", "Revoke", nil, func() {
 					if s.svc != nil {
@@ -252,7 +252,7 @@ func renderPeerConnectNodes(cx *nsgocore.Scope, s *peerViewState, tr *i18n.Bundl
 	}
 
 	nodes := []nsgocore.Node{
-		ui.Text(t("settings.mobile.connectOtherTitle", "Connect to Another Device"), 13, ui.Semibold, colors.Text),
+		appui.Text(t("settings.mobile.connectOtherTitle", "Connect to Another Device"), 13, ui.Semibold, colors.Text),
 		appui.Input(appui.InputSpec{
 			TestID:      "peers-address-input",
 			Placeholder: "192.168.1.8:17878 or bowerbird://pair?data=...",
@@ -313,7 +313,7 @@ func renderPeerConnectNodes(cx *nsgocore.Scope, s *peerViewState, tr *i18n.Bundl
 		nsgocore.Show{
 			When: func() bool { return s.statusMsgSig.Get() != "" },
 			Then: func(*nsgocore.Scope) nsgocore.Node {
-				return ui.Text(s.statusMsgSig.Get(), 12, ui.Regular, colors.Muted)
+				return appui.Text(s.statusMsgSig.Get(), 12, ui.Regular, colors.Muted)
 			},
 		},
 	}
@@ -328,7 +328,7 @@ func renderPeerConnectNodes(cx *nsgocore.Scope, s *peerViewState, tr *i18n.Bundl
 			Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 			Children: []nsgocore.Node{
 				nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}, Children: []nsgocore.Node{
-					ui.Text(fmt.Sprintf("%s (%s)", item.Name, target), 12, ui.Regular, colors.Text),
+					appui.Text(fmt.Sprintf("%s (%s)", item.Name, target), 12, ui.Regular, colors.Text),
 				}},
 				appui.OutlineButton("", "Fill", nil, func() {
 					s.addressSig.Set(target)
@@ -356,7 +356,7 @@ func renderPeerConnectNodes(cx *nsgocore.Scope, s *peerViewState, tr *i18n.Bundl
 			label += " · " + rec.BaseURL
 			rowChildren := []nsgocore.Node{
 				nsgocore.View{Style: nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1)}, Children: []nsgocore.Node{
-					ui.Text(label, 12, ui.Regular, colors.Text),
+					appui.Text(label, 12, ui.Regular, colors.Text),
 				}},
 			}
 			if isActive {
@@ -581,11 +581,11 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 							_ = state.revSig.Get()
 							colors := ui.ColorsOf(cx)
 							if svc == nil {
-								return ui.Text(tr.T("settings.mobile.qrUnavailable"), 12, ui.Regular, colors.Muted)
+								return appui.Text(tr.T("settings.mobile.qrUnavailable"), 12, ui.Regular, colors.Muted)
 							}
 							st, err := svc.GetMobileServerStatus()
 							if err != nil || st == nil || !st.Running {
-								return ui.Text(tr.T("settings.mobile.qrUnavailable"), 12, ui.Regular, colors.Muted)
+								return appui.Text(tr.T("settings.mobile.qrUnavailable"), 12, ui.Regular, colors.Muted)
 							}
 							pairingURL, _ := svc.GetMobilePairingURL()
 							nodes := []nsgocore.Node{
@@ -604,7 +604,7 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 										nsgocore.View{
 											Style: nsgocore.Style{Gap: 8, AlignItems: nsgocore.AlignStart},
 											Children: []nsgocore.Node{
-												ui.Text(tr.T("settings.mobile.pairingCode"), 11.5, ui.Regular, colors.Muted),
+												appui.Text(tr.T("settings.mobile.pairingCode"), 11.5, ui.Regular, colors.Muted),
 												nsgocore.View{
 													Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 													Children: []nsgocore.Node{
@@ -624,7 +624,7 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 																nsgocore.Text{
 																	Content:   st.PairingCode,
 																	Style:     nsgocore.Style{FontSize: 17, FontWeight: ui.Bold, FontFamily: ui.Mono, LetterSpacing: 2},
-																	StyleFunc: ui.Colored(colors.Text),
+																	StyleFunc: appui.Colored(colors.Text),
 																},
 															},
 														},
@@ -651,11 +651,11 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 							_ = state.revSig.Get()
 							colors := ui.ColorsOf(cx)
 							if svc == nil {
-								return ui.Text(tr.T("settings.mobile.noNetworksFound"), 12, ui.Regular, colors.Muted)
+								return appui.Text(tr.T("settings.mobile.noNetworksFound"), 12, ui.Regular, colors.Muted)
 							}
 							st, err := svc.GetMobileServerStatus()
 							if err != nil || st == nil || len(st.AvailableNetworks) == 0 {
-								return ui.Text(tr.T("settings.mobile.noNetworksFound"), 12, ui.Regular, colors.Muted)
+								return appui.Text(tr.T("settings.mobile.noNetworksFound"), 12, ui.Regular, colors.Muted)
 							}
 							rows := make([]nsgocore.Node, 0, len(st.AvailableNetworks)+1)
 							anySelected := false
@@ -694,11 +694,11 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 										nsgocore.View{
 											Style: nsgocore.Style{FlexGrow: 1, Gap: 1},
 											Children: []nsgocore.Node{
-												ui.Text(n.Name, 13, ui.Medium, colors.Text),
+												appui.Text(n.Name, 13, ui.Medium, colors.Text),
 												nsgocore.Text{
 													Content:   strings.Join(n.IPs, ", "),
 													Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono},
-													StyleFunc: ui.Colored(colors.Muted),
+													StyleFunc: appui.Colored(colors.Muted),
 												},
 											},
 										},
@@ -723,7 +723,7 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 								})
 							}
 							if !anySelected {
-								rows = append(rows, ui.Text(tr.T("settings.mobile.noNetworksSelected"), 12, ui.Regular, colors.Muted))
+								rows = append(rows, appui.Text(tr.T("settings.mobile.noNetworksSelected"), 12, ui.Regular, colors.Muted))
 							}
 							return nsgocore.View{Style: nsgocore.Style{Gap: 8}, Children: rows}
 						}),
@@ -760,11 +760,11 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 							_ = state.revSig.Get()
 							colors := ui.ColorsOf(cx)
 							if svc == nil {
-								return ui.Text(tr.T("settings.mobile.noDevices"), 12, ui.Regular, colors.Muted)
+								return appui.Text(tr.T("settings.mobile.noDevices"), 12, ui.Regular, colors.Muted)
 							}
 							st, err := svc.GetMobileServerStatus()
 							if err != nil || st == nil || len(st.Devices) == 0 {
-								return ui.Text(tr.T("settings.mobile.noDevices"), 12, ui.Regular, colors.Muted)
+								return appui.Text(tr.T("settings.mobile.noDevices"), 12, ui.Regular, colors.Muted)
 							}
 							rows := make([]nsgocore.Node, 0, len(st.Devices))
 							for _, dev := range st.Devices {
@@ -782,7 +782,7 @@ func renderMobileSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace,
 									Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 									Children: []nsgocore.Node{
 										nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}, Children: []nsgocore.Node{
-											ui.Text(label, 12, ui.Regular, colors.Text),
+											appui.Text(label, 12, ui.Regular, colors.Text),
 										}},
 										appui.OutlineButton("", tr.T("settings.mobile.revoke"), nil, func() {
 											_ = svc.RevokeMobileDevice(d.ID)

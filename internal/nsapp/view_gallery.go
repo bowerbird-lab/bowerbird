@@ -544,24 +544,9 @@ func renderGalleryEmptyState(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 	}
 	reduced := appui.ResolveReducedMotion(cx, motionFn, nil)
 	entered := nsgocore.NewSignal(cx, reduced)
-	if !reduced {
-		disposed := false
-		timer := time.AfterFunc(16*time.Millisecond, func() {
-			if ws != nil {
-				ws.postUI(func() {
-					if !disposed {
-						entered.Set(true)
-					}
-				})
-				return
-			}
-			if !disposed {
-				entered.Set(true)
-			}
-		})
-		cx.Cleanup(func() {
-			disposed = true
-			timer.Stop()
+	if !reduced && cx != nil {
+		cx.AfterFunc(16*time.Millisecond, func() {
+			entered.Set(true)
 		})
 	}
 	animEase := nsgocore.Curve{X1: 0.16, Y1: 1, X2: 0.3, Y2: 1}
@@ -718,8 +703,8 @@ func renderGalleryEmptyState(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 					Gap:        6,
 				},
 				Children: []nsgocore.Node{
-					ui.Text(tr.T("gallery.empty"), 15, ui.Semibold, colors.Text),
-					ui.Text(tr.T("gallery.emptyHint"), 12.5, ui.Regular, colors.Muted),
+					appui.Text(tr.T("gallery.empty"), 15, ui.Semibold, colors.Text),
+					appui.Text(tr.T("gallery.emptyHint"), 12.5, ui.Regular, colors.Muted),
 				},
 			},
 		},
@@ -820,7 +805,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 					AlignItems:     nsgocore.AlignCenter,
 					JustifyContent: nsgocore.JustifyCenter,
 				},
-				StyleFunc: ui.Filled(colors.Inset),
+				StyleFunc: appui.Filled(colors.Inset),
 				Children:  []nsgocore.Node{icons.Node(icons.Folder, 18, colors.Accent)},
 			}
 			if len(pv.Items) > 0 {
@@ -865,8 +850,8 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 					nsgocore.View{
 						Style: nsgocore.Style{FlexGrow: 1, Gap: 2},
 						Children: []nsgocore.Node{
-							ui.Text(c.Name, 12, ui.Medium, colors.Text),
-							ui.Text(fmt.Sprintf("%d", count), 11, ui.Regular, colors.Muted),
+							appui.Text(c.Name, 12, ui.Medium, colors.Text),
+							appui.Text(fmt.Sprintf("%d", count), 11, ui.Regular, colors.Muted),
 						},
 					},
 				},
@@ -891,7 +876,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				}
 			},
 			Children: []nsgocore.Node{
-				ui.Text(tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}), 12, ui.Semibold, colors.Muted),
+				appui.Text(tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}), 12, ui.Semibold, colors.Muted),
 				ui.ScrollView{
 					Horizontal:   true,
 					Style:        nsgocore.Style{Height: nsgocore.Pt(62)},
@@ -970,7 +955,7 @@ func renderSubfolderCanvas(cx *nsgocore.Scope, host *Host, ws *Workspace, canvas
 			},
 			Children: []nsgocore.Node{
 				icons.Node(chev, 13, colors.Muted),
-				ui.Text(tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}), 12, ui.Semibold, colors.Text),
+				appui.Text(tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}), 12, ui.Semibold, colors.Text),
 			},
 		}
 
@@ -1053,7 +1038,7 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 						Height:     nsgocore.Pct(100),
 						Overflow:   nsgocore.Hidden,
 					},
-					StyleFunc: ui.Filled(colors.Surface),
+					StyleFunc: appui.Filled(colors.Surface),
 					Children:  []nsgocore.Node{cellChild},
 				})
 			}
@@ -1085,7 +1070,7 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 			CornerRadius: 7,
 			Overflow:     nsgocore.Hidden,
 		},
-		StyleFunc: ui.Filled(colors.Inset),
+		StyleFunc: appui.Filled(colors.Inset),
 		Children:  []nsgocore.Node{thumbContent},
 	}
 
@@ -1104,9 +1089,9 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 				Content:   c.Name,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: appui.Colored(colors.Text),
 			},
-			ui.Text(fmt.Sprintf("%d", count), 11, ui.Regular, colors.Muted),
+			appui.Text(fmt.Sprintf("%d", count), 11, ui.Regular, colors.Muted),
 		},
 	}
 
@@ -1204,7 +1189,7 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 					Padding: nsgocore.All(7),
 					Gap:     4,
 				},
-				StyleFunc: ui.Filled(colors.Surface),
+				StyleFunc: appui.Filled(colors.Surface),
 				Children: []nsgocore.Node{
 					nsgocore.View{
 						Style:     nsgocore.Style{Width: nsgocore.Pct(78), Height: nsgocore.Pt(4), CornerRadius: 2},
@@ -1356,13 +1341,13 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 				Content:   c.Name,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ui.Semibold, TextAlign: nsgocore.TextAlignCenter, MaxWidth: nsgocore.Pct(100)},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: appui.Colored(colors.Text),
 			},
 			nsgocore.Text{
 				Content:   tr.Tf("workspace.itemCount", map[string]any{"count": count}),
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 11, FontWeight: ui.Regular, TextAlign: nsgocore.TextAlignCenter, MaxWidth: nsgocore.Pct(100)},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: appui.Colored(colors.Muted),
 			},
 		},
 	}

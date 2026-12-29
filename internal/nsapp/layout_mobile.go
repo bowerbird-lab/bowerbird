@@ -783,7 +783,7 @@ func renderMobilePageOverlay(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgo
 							appui.GhostIconButton("mobile-page-back", icons.ChevronLeft, tr.T("common.back"), 0, func() {
 								ws.PopMobileRoute()
 							}),
-							ui.Text(title, 15, ui.Semibold, colors.Text),
+							appui.Text(title, 15, ui.Semibold, colors.Text),
 						},
 					})
 				}

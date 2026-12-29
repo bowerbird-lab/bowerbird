@@ -159,7 +159,7 @@ func PagesTogglePill(cx *nsgocore.Scope, spec PagesTogglePillSpec) nsgocore.Node
 		StyleFunc: styleFunc,
 		Children: []nsgocore.Node{
 			icons.Node(icons.Layers, 10, fg),
-			nsui.Text(fmt.Sprintf("%d", spec.Count), 10, nsui.Semibold, fg),
+			Text(fmt.Sprintf("%d", spec.Count), 10, nsui.Semibold, fg),
 		},
 	}
 }

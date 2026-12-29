@@ -67,7 +67,7 @@ func previewBaseNavActions(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, i
 	colors := ui.ColorsOf(cx)
 	return []nsgocore.Node{
 		appui.IconButton(appui.IconButtonSpec{TestID: "preview-prev", Icon: icons.ChevronLeft, Label: tr.T("preview.previous"), IconSize: 16, OnPress: func() { ws.StepPreview(-1) }}),
-		ui.Text(fmt.Sprintf("%d / %d", idx+1, total), 12, ui.Medium, colors.Muted),
+		appui.Text(fmt.Sprintf("%d / %d", idx+1, total), 12, ui.Medium, colors.Muted),
 		appui.IconButton(appui.IconButtonSpec{TestID: "preview-next", Icon: icons.ChevronRight, Label: tr.T("preview.next"), IconSize: 16, OnPress: func() { ws.StepPreview(1) }}),
 	}
 }

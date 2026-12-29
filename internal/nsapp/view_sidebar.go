@@ -427,7 +427,7 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 										Content:   def.label,
 										MaxLines:  1,
 										Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
-										StyleFunc: ui.Colored(colors.Text),
+										StyleFunc: appui.Colored(colors.Text),
 									},
 									nsgocore.View{
 										TestID: "rail-pin-" + id,
@@ -505,7 +505,7 @@ func renderSideRail(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.No
 							Height:     nsgocore.Pt(1),
 							FlexShrink: nsgocore.NoShrink,
 						},
-						StyleFunc: ui.Filled(colors.Border),
+						StyleFunc: appui.Filled(colors.Border),
 					},
 					nsgocore.View{
 						Style: nsgocore.Style{
@@ -782,7 +782,7 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 						},
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
-						StyleFunc: ui.Colored(colors.Text),
+						StyleFunc: appui.Colored(colors.Text),
 					},
 				},
 			}
@@ -914,7 +914,7 @@ func renderLibraryAvatar(cx *nsgocore.Scope, lib *core.LibraryInfo, size nsgocor
 					CornerRadius: radius,
 					Overflow:     nsgocore.Hidden,
 				},
-				StyleFunc: ui.Filled(colors.Inset),
+				StyleFunc: appui.Filled(colors.Inset),
 				Children: []nsgocore.Node{
 					nsgocore.Image{
 						Source:     nsgocore.Src(iconPath),
@@ -933,7 +933,7 @@ func renderLibraryAvatar(cx *nsgocore.Scope, lib *core.LibraryInfo, size nsgocor
 			AlignItems:     nsgocore.AlignCenter,
 			JustifyContent: nsgocore.JustifyCenter,
 		},
-		StyleFunc: ui.Filled(colors.Inset),
+		StyleFunc: appui.Filled(colors.Inset),
 		Children: []nsgocore.Node{
 			icons.Node(libraryIconSVG(lib), size*0.54, colors.Text),
 		},
@@ -987,7 +987,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					Content:   name,
 					MaxLines:  1,
 					Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ui.Semibold, FlexGrow: 1},
-					StyleFunc: ui.Colored(colors.Text),
+					StyleFunc: appui.Colored(colors.Text),
 				},
 				icons.Node(icons.ChevronsUpDown, 13, colors.Muted),
 			},
@@ -1143,7 +1143,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 						if len(vis) == 0 {
 							return nsgocore.View{
 								Style:    nsgocore.Style{Padding: nsgocore.Symmetric(10, 8), AlignItems: nsgocore.AlignCenter},
-								Children: []nsgocore.Node{ui.Text(tr.T("sidebar.noLibrariesFound"), 11.5, ui.Regular, colors.Muted)},
+								Children: []nsgocore.Node{appui.Text(tr.T("sidebar.noLibrariesFound"), 11.5, ui.Regular, colors.Muted)},
 							}
 						}
 						canReorder := len(all) > 1 && strings.TrimSpace(searchSig.Get()) == ""
@@ -1356,7 +1356,7 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					}),
 					nsgocore.View{
 						Style:     nsgocore.Style{Width: nsgocore.Pct(100), Height: nsgocore.Pt(1)},
-						StyleFunc: ui.Filled(colors.Border),
+						StyleFunc: appui.Filled(colors.Border),
 					},
 					nsgocore.View{
 						Style: nsgocore.Style{Width: nsgocore.Pct(100), Padding: nsgocore.All(6), Gap: 2},
@@ -1675,7 +1675,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 								}
 								return icons.Node(ic, 12, colors.Muted)
 							}),
-							ui.Text(tr.T("sidebar.folders"), 11.5, ui.Semibold, ui.ColorsOf(cx).Muted),
+							appui.Text(tr.T("sidebar.folders"), 11.5, ui.Semibold, ui.ColorsOf(cx).Muted),
 						},
 					},
 					addBtn,
@@ -1688,7 +1688,7 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 				colors := ui.ColorsOf(cx)
 				allFolders := ws.folders.Get()
 				if len(allFolders) == 0 {
-					return ui.Text(tr.T("sidebar.noFolders"), 12, ui.Regular, colors.Faint)
+					return appui.Text(tr.T("sidebar.noFolders"), 12, ui.Regular, colors.Faint)
 				}
 				idx := ws.FolderIndex()
 				expanded := ws.expandedFolders.Get()

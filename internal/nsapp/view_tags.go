@@ -224,7 +224,7 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 											Content:   tag.Name,
 											MaxLines:  1,
 											Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Medium, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
-											StyleFunc: ui.Colored(colors.Text),
+											StyleFunc: appui.Colored(colors.Text),
 										},
 										appui.Badge(fmt.Sprintf("%d", tag.ItemCount), ui.BadgeNeutral),
 									},

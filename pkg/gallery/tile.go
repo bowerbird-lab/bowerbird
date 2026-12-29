@@ -640,7 +640,7 @@ func renderVirtualSlot(
 								nsgocore.Text{
 									ContentFunc: func() string { return fmt.Sprintf("%d", itemMemo.Get().Rating) },
 									Style:       nsgocore.Style{FontSize: 10, FontWeight: ui.Semibold},
-									StyleFunc:   ui.Colored(colors.Background),
+									StyleFunc:   appui.Colored(colors.Background),
 								},
 							},
 						}
@@ -796,7 +796,7 @@ func renderVirtualSlot(
 									Padding:      nsgocore.Symmetric(2, 6),
 									CornerRadius: 4,
 								},
-								StyleFunc: ui.Filled(colors.Inset),
+								StyleFunc: appui.Filled(colors.Inset),
 								Children:  []nsgocore.Node{icons.Node(icons.Layers, 10, colors.Muted)},
 							}
 						}
@@ -814,7 +814,7 @@ func renderVirtualSlot(
 							nsgocore.Text{
 								ContentFunc: func() string { return fmt.Sprintf("%d", itemMemo.Get().Rating) },
 								Style:       nsgocore.Style{FontSize: 11, FontWeight: ui.Semibold},
-								StyleFunc:   ui.Colored(colors.Warn),
+								StyleFunc:   appui.Colored(colors.Warn),
 							},
 						},
 					}
@@ -830,7 +830,7 @@ func renderVirtualSlot(
 				},
 				MaxLines:  1,
 				Style:     nsgocore.Style{Width: nsgocore.Pt(88), FontSize: 11, TextAlign: nsgocore.TextAlignEnd},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: appui.Colored(colors.Muted),
 			},
 			nsgocore.View{
 				Style: nsgocore.Style{
@@ -840,7 +840,7 @@ func renderVirtualSlot(
 					AlignItems:     nsgocore.AlignCenter,
 					JustifyContent: nsgocore.JustifyCenter,
 				},
-				StyleFunc: ui.Filled(colors.Inset),
+				StyleFunc: appui.Filled(colors.Inset),
 				Children: []nsgocore.Node{
 					nsgocore.Text{
 						ContentFunc: func() string {
@@ -852,7 +852,7 @@ func renderVirtualSlot(
 						},
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 10, FontWeight: ui.Semibold},
-						StyleFunc: ui.Colored(colors.Muted),
+						StyleFunc: appui.Colored(colors.Muted),
 					},
 				},
 			},
@@ -860,7 +860,7 @@ func renderVirtualSlot(
 				ContentFunc: func() string { return appui.FormatBytes(itemMemo.Get().Size) },
 				MaxLines:    1,
 				Style:       nsgocore.Style{Width: nsgocore.Pt(72), FontSize: 11, TextAlign: nsgocore.TextAlignEnd},
-				StyleFunc:   ui.Colored(colors.Muted),
+				StyleFunc:   appui.Colored(colors.Muted),
 			},
 		}
 	}
@@ -1516,7 +1516,7 @@ func renderPooledListRow(
 									Padding:      nsgocore.Symmetric(2, 6),
 									CornerRadius: 4,
 								},
-								StyleFunc: ui.Filled(colors.Inset),
+								StyleFunc: appui.Filled(colors.Inset),
 								Children:  []nsgocore.Node{icons.Node(icons.Layers, 10, colors.Muted)},
 							}
 						}
@@ -1534,7 +1534,7 @@ func renderPooledListRow(
 							nsgocore.Text{
 								ContentFunc: func() string { return displayMemo.Get().ratingText },
 								Style:       nsgocore.Style{FontSize: 11, FontWeight: ui.Semibold},
-								StyleFunc:   ui.Colored(colors.Warn),
+								StyleFunc:   appui.Colored(colors.Warn),
 							},
 						},
 					}
@@ -1544,7 +1544,7 @@ func renderPooledListRow(
 				ContentFunc: func() string { return displayMemo.Get().dimsText },
 				MaxLines:    1,
 				Style:       nsgocore.Style{Width: nsgocore.Pt(88), FontSize: 11, TextAlign: nsgocore.TextAlignEnd},
-				StyleFunc:   ui.Colored(colors.Muted),
+				StyleFunc:   appui.Colored(colors.Muted),
 			},
 			nsgocore.View{
 				Style: nsgocore.Style{
@@ -1554,13 +1554,13 @@ func renderPooledListRow(
 					AlignItems:     nsgocore.AlignCenter,
 					JustifyContent: nsgocore.JustifyCenter,
 				},
-				StyleFunc: ui.Filled(colors.Inset),
+				StyleFunc: appui.Filled(colors.Inset),
 				Children: []nsgocore.Node{
 					nsgocore.Text{
 						ContentFunc: func() string { return displayMemo.Get().extText },
 						MaxLines:    1,
 						Style:       nsgocore.Style{FontSize: 10, FontWeight: ui.Semibold},
-						StyleFunc:   ui.Colored(colors.Muted),
+						StyleFunc:   appui.Colored(colors.Muted),
 					},
 				},
 			},
@@ -1568,7 +1568,7 @@ func renderPooledListRow(
 				ContentFunc: func() string { return displayMemo.Get().sizeText },
 				MaxLines:    1,
 				Style:       nsgocore.Style{Width: nsgocore.Pt(72), FontSize: 11, TextAlign: nsgocore.TextAlignEnd},
-				StyleFunc:   ui.Colored(colors.Muted),
+				StyleFunc:   appui.Colored(colors.Muted),
 			},
 		},
 	}

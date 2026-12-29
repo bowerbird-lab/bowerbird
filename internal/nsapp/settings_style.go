@@ -248,7 +248,7 @@ func settingsDangerActionPill(cx *nsgocore.Scope, testID, text string, onPress f
 				Content:   text,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium},
-				StyleFunc: ui.Colored(colors.Danger),
+				StyleFunc: appui.Colored(colors.Danger),
 			},
 			icons.Node(icons.ChevronRight, 12, colors.Danger),
 		},
@@ -281,7 +281,7 @@ func settingsKeycapBadge(cx *nsgocore.Scope, text string) nsgocore.Node {
 					FontWeight: ui.Medium,
 					FontFamily: ui.Mono,
 				},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: appui.Colored(colors.Muted),
 			},
 		},
 	}
@@ -490,10 +490,10 @@ func settingsNavSearch(cx *nsgocore.Scope, glass func() bool, testID, placeholde
 func settingsActionRow(cx *nsgocore.Scope, title, description, path string, action nsgocore.Node) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	texts := []nsgocore.Node{
-		ui.Text(title, 13.5, ui.Medium, colors.Text),
+		appui.Text(title, 13.5, ui.Medium, colors.Text),
 	}
 	if description != "" {
-		desc := ui.Text(description, 11.5, ui.Regular, colors.Muted)
+		desc := appui.Text(description, 11.5, ui.Regular, colors.Muted)
 		desc.Style.LineHeight = 16
 		texts = append(texts, desc)
 	}
@@ -506,7 +506,7 @@ func settingsActionRow(cx *nsgocore.Scope, title, description, path string, acti
 				FontFamily: ui.Mono,
 				Margin:     nsgocore.Edges{Top: 2},
 			},
-			StyleFunc: ui.Colored(colors.Muted),
+			StyleFunc: appui.Colored(colors.Muted),
 		})
 	}
 	return nsgocore.View{

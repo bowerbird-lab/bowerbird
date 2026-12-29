@@ -151,7 +151,7 @@ func renderPluginWorkspacePage(cx *nsgocore.Scope, host *Host, ws *Workspace, na
 				JustifyContent: nsgocore.JustifyCenter,
 			}),
 			Children: []nsgocore.Node{
-				ui.Text("Plugin is disabled or not installed", 13, ui.Medium, colors.Muted),
+				appui.Text("Plugin is disabled or not installed", 13, ui.Medium, colors.Muted),
 			},
 		}
 	}
@@ -163,7 +163,7 @@ func renderPluginWorkspacePage(cx *nsgocore.Scope, host *Host, ws *Workspace, na
 				JustifyContent: nsgocore.JustifyCenter,
 			}),
 			Children: []nsgocore.Node{
-				ui.Text("Plugin page entry not found", 13, ui.Medium, colors.Muted),
+				appui.Text("Plugin page entry not found", 13, ui.Medium, colors.Muted),
 			},
 		}
 	}
@@ -777,7 +777,7 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 					"y":    float64(e.Position.Y),
 				})
 			},
-			OnWheel: func(e nsgocore.WheelEvent) {
+			OnWheel: func(e nsgocore.WheelEvent) bool {
 				dispatchInput(map[string]any{
 					"type":     "wheel",
 					"x":        float64(e.Position.X),
@@ -791,6 +791,7 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 					"alt":      e.Modifiers.Alt,
 					"meta":     e.Modifiers.Platform,
 				})
+				return true
 			},
 			OnPinch: func(e nsgocore.GestureEvent) {
 				dispatchInput(map[string]any{
@@ -914,7 +915,7 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				PointerEvents:  nsgocore.PointerEventsNone,
 			},
 			Children: []nsgocore.Node{
-				ui.Text(msg, 13, ui.Medium, colors.Muted),
+				appui.Text(msg, 13, ui.Medium, colors.Muted),
 			},
 		}
 	}))

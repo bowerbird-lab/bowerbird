@@ -70,7 +70,7 @@ func menuActionRowStyled(cx *nsgocore.Scope, spec MenuActionRowSpec) nsgocore.No
 				Content:   spec.Label,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: fontSize, FlexGrow: 1},
-				StyleFunc: nsui.Colored(colors.Text),
+				StyleFunc: Colored(colors.Text),
 			},
 		},
 	}
@@ -107,7 +107,7 @@ func nativeMenuActionRow(cx *nsgocore.Scope, spec MenuActionRowSpec) nsgocore.No
 		},
 		Children: []nsgocore.Node{
 			icons.Node(spec.Icon, AdaptivePoints(cx, 14, 16), colors.Muted),
-			nsui.Text(spec.Label, AdaptivePoints(cx, 12, 14), nsui.Regular, colors.Text),
+			Text(spec.Label, AdaptivePoints(cx, 12, 14), nsui.Regular, colors.Text),
 		},
 	}
 }
@@ -152,7 +152,7 @@ func sidebarItemButtonStyled(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 	padH := AdaptivePoints(cx, 8, 12)
 	gap := AdaptivePoints(cx, 8, 10)
 
-	lbl := nsui.Text(spec.Label, fontSize, nsui.Regular, colors.Text)
+	lbl := Text(spec.Label, fontSize, nsui.Regular, colors.Text)
 	lbl.MaxLines = 1
 	lbl.Style.FlexGrow = 1
 	lbl.Style.FlexShrink = nsgocore.Shrink(1)
@@ -163,7 +163,7 @@ func sidebarItemButtonStyled(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 	}
 	children = append(children, lbl)
 	if spec.CountFn != nil {
-		countText := nsui.Textf(func() string {
+		countText := Textf(func() string {
 			c := spec.CountFn()
 			if c <= 0 {
 				return ""
@@ -200,7 +200,7 @@ func sidebarItemButtonStyled(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 			return nsgocore.Style{
 				Hover:        UnifiedHover(cx, spec.MotionMode, spec.ReducedMotion, colors.Hover()),
 				Selected:     &nsgocore.Style{Background: nsui.Alpha(colors.Text(), 0.1)},
-				FocusVisible: nsui.FocusRing(cx, -2),
+				FocusVisible: nsui.FocusRing(-2),
 			}
 		},
 		Children: children,
@@ -214,9 +214,9 @@ func nativeSidebarItemButton(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 	if spec.Icon != nil {
 		children = append(children, icons.Node(spec.Icon, AdaptivePoints(cx, 16, 18), colors.Muted))
 	}
-	children = append(children, nsui.Text(spec.Label, AdaptivePoints(cx, 13, 15), nsui.Regular, colors.Text))
+	children = append(children, Text(spec.Label, AdaptivePoints(cx, 13, 15), nsui.Regular, colors.Text))
 	if spec.CountFn != nil {
-		children = append(children, nsui.Textf(func() string {
+		children = append(children, Textf(func() string {
 			if c := spec.CountFn(); c > 0 {
 				return fmt.Sprintf("%d", c)
 			}

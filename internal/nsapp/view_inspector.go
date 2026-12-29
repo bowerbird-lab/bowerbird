@@ -126,7 +126,7 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 							Content:   label,
 							MaxLines:  1,
 							Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1},
-							StyleFunc: ui.Colored(fg),
+							StyleFunc: appui.Colored(fg),
 						},
 					},
 				}
@@ -239,7 +239,7 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 				},
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: appui.Colored(colors.Text),
 			}
 		} else {
 			return nil
@@ -319,7 +319,7 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 func inspectorSectionTitle(cx *nsgocore.Scope, title string, action nsgocore.Node) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	headerChildren := []nsgocore.Node{
-		ui.Text(title, 11.5, ui.Semibold, colors.Text),
+		appui.Text(title, 11.5, ui.Semibold, colors.Text),
 	}
 	if action != nil {
 		headerChildren = append(headerChildren, action)
@@ -376,7 +376,7 @@ func inspectorKVRow(cx *nsgocore.Scope, label string, value nsgocore.Node) nsgoc
 			Gap:            8,
 		},
 		Children: []nsgocore.Node{
-			ui.Text(label, 11.5, ui.Regular, colors.Muted),
+			appui.Text(label, 11.5, ui.Regular, colors.Muted),
 			value,
 		},
 	}
@@ -512,13 +512,13 @@ func renderInspectorPagesTab(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 							Content:   rowItem.Name,
 							MaxLines:  1,
 							Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
-							StyleFunc: ui.Colored(colors.Text),
+							StyleFunc: appui.Colored(colors.Text),
 						},
 						nsgocore.Text{
 							Content:   meta,
 							MaxLines:  1,
 							Style:     nsgocore.Style{FontSize: 10.5},
-							StyleFunc: ui.Colored(colors.Muted),
+							StyleFunc: appui.Colored(colors.Muted),
 						},
 					},
 				},
@@ -580,7 +580,7 @@ func renderInspectorPagesTab(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 		Desktop:         pagesDrop.DesktopProps(),
 		Children: []nsgocore.Node{
 			icons.Node(icons.ImagePlus, 16, colors.Muted),
-			ui.Text(tr.T("variants.dropToAddPages"), 11.5, ui.Regular, colors.Muted),
+			appui.Text(tr.T("variants.dropToAddPages"), 11.5, ui.Regular, colors.Muted),
 		},
 	}
 
@@ -813,7 +813,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 									FlexGrow:   1,
 									MinWidth:   nsgocore.Pt(0),
 								},
-								StyleFunc: ui.Colored(colors.Text),
+								StyleFunc: appui.Colored(colors.Text),
 							},
 							appui.GhostIconButton("inspector-library-rename", icons.Pencil, tr.T("inspector.renameLibrary"), 26, func() {
 								nameDraft.Set(lib.Name)
@@ -843,7 +843,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			Gap:            6,
 		},
 		Children: []nsgocore.Node{
-			ui.Text(strings.ToUpper(tr.T("inspector.libraryPath")), 10.5, ui.Semibold, colors.Faint),
+			appui.Text(strings.ToUpper(tr.T("inspector.libraryPath")), 10.5, ui.Semibold, colors.Faint),
 			appui.Button(appui.ButtonSpec{
 				TestID:  "inspector-library-open",
 				Variant: ui.ButtonGhost,
@@ -885,7 +885,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 						Content:   lib.ID,
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono, FlexShrink: nsgocore.Shrink(1)},
-						StyleFunc: ui.Colored(colors.Muted),
+						StyleFunc: appui.Colored(colors.Muted),
 					},
 					appui.GhostIconButton("inspector-library-copy-id", icons.Copy, tr.T("inspector.copyId"), 20, func() {
 						if ws.svc != nil {
@@ -927,14 +927,14 @@ func renderInspectorFolder(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, f
 							JustifyContent: nsgocore.JustifyCenter,
 							FlexShrink:     nsgocore.NoShrink,
 						},
-						StyleFunc: ui.Filled(colors.Inset),
+						StyleFunc: appui.Filled(colors.Inset),
 						Children:  []nsgocore.Node{icons.Node(icons.Folder, 20, colors.Accent)},
 					},
 					nsgocore.Text{
 						Content:   folder.Name,
 						MaxLines:  2,
 						Style:     nsgocore.Style{FontSize: 15, FontWeight: ui.Semibold, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
-						StyleFunc: ui.Colored(colors.Text),
+						StyleFunc: appui.Colored(colors.Text),
 					},
 				},
 			},
@@ -946,7 +946,7 @@ func renderInspectorFolder(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, f
 				Content:   path,
 				MaxLines:  2,
 				Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, TextAlign: nsgocore.TextAlignEnd, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: appui.Colored(colors.Text),
 			}),
 			inspectorKVRow(cx, "ID", nsgocore.View{
 				Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4, MinWidth: nsgocore.Pt(0), FlexShrink: nsgocore.Shrink(1)},
@@ -955,7 +955,7 @@ func renderInspectorFolder(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, f
 						Content:   folder.ID,
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono, FlexShrink: nsgocore.Shrink(1)},
-						StyleFunc: ui.Colored(colors.Muted),
+						StyleFunc: appui.Colored(colors.Muted),
 					},
 					appui.GhostIconButton("inspector-folder-copy-id", icons.Copy, tr.T("inspector.copyId"), 20, func() {
 						_ = ws.svc.WriteClipboardText(folder.ID)
@@ -980,8 +980,8 @@ func libraryMetaRow(cx *nsgocore.Scope, label, value string) nsgocore.Node {
 			Gap:            8,
 		},
 		Children: []nsgocore.Node{
-			ui.Text(label, 12, ui.Regular, colors.Muted),
-			ui.Text(value, 12, ui.Medium, colors.Text),
+			appui.Text(label, 12, ui.Regular, colors.Muted),
+			appui.Text(value, 12, ui.Medium, colors.Text),
 		},
 	}
 }
@@ -1084,7 +1084,7 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			},
 			MaxLines:  1,
 			Style:     nsgocore.Style{FontSize: 15, FontWeight: ui.Semibold},
-			StyleFunc: ui.Colored(colors.Text),
+			StyleFunc: appui.Colored(colors.Text),
 		},
 		nsgocore.Text{
 			ContentFunc: func() string {
@@ -1093,7 +1093,7 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			},
 			MaxLines:  1,
 			Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Regular},
-			StyleFunc: ui.Colored(colors.Muted),
+			StyleFunc: appui.Colored(colors.Muted),
 		},
 	}
 
@@ -1184,7 +1184,7 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 								ws.ExecutePluginAction(s.ID, actCtx)
 							},
 							Children: []nsgocore.Node{
-								ui.Text(s.Title, 11.5, ui.Medium, colors.Text),
+								appui.Text(s.Title, 11.5, ui.Medium, colors.Text),
 							},
 						})
 					}
@@ -1192,7 +1192,7 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 						TestID: "inspector-plugin-action-group-" + act.ID,
 						Style:  nsgocore.Style{Gap: 6},
 						Children: []nsgocore.Node{
-							ui.Text(act.Title, 11.5, ui.Medium, colors.Muted),
+							appui.Text(act.Title, 11.5, ui.Medium, colors.Muted),
 							nsgocore.View{
 								Style:    nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
 								Children: btns,
@@ -1302,7 +1302,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				Content:   leafName,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, MinWidth: nsgocore.Pt(0)},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: appui.Colored(colors.Text),
 			},
 		}
 		if parentPath != "" {
@@ -1310,14 +1310,14 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				Content:   parentPath,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 10.5, MinWidth: nsgocore.Pt(0)},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: appui.Colored(colors.Muted),
 			})
 		}
 
 		folderChips = append(folderChips, nsgocore.View{
 			TestID:  "inspector-folder-" + id,
 			Label:   fullPath,
-			Tooltip: ui.Text(fullPath, 11.5, ui.Regular, colors.Text),
+			Tooltip: appui.Text(fullPath, 11.5, ui.Regular, colors.Text),
 			Role:    nsgocore.RoleButton,
 			Style: nsgocore.Style{
 				Direction:    nsgocore.Row,
@@ -1523,7 +1523,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		folderBody = []nsgocore.Node{
 			nsgocore.View{
 				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(4, 0), AlignItems: nsgocore.AlignCenter},
-				Children: []nsgocore.Node{ui.Text(tr.T("inspector.noFolder"), 11.5, ui.Regular, colors.Faint)},
+				Children: []nsgocore.Node{appui.Text(tr.T("inspector.noFolder"), 11.5, ui.Regular, colors.Faint)},
 			},
 		}
 	}
@@ -1538,7 +1538,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		tagBody = []nsgocore.Node{
 			nsgocore.View{
 				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(4, 0), AlignItems: nsgocore.AlignCenter},
-				Children: []nsgocore.Node{ui.Text(tr.T("inspector.noTags"), 11.5, ui.Regular, colors.Faint)},
+				Children: []nsgocore.Node{appui.Text(tr.T("inspector.noTags"), 11.5, ui.Regular, colors.Faint)},
 			},
 		}
 	}
@@ -1554,7 +1554,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		return nsgocore.Style{
 			Background:   inputBg(),
 			BorderColor:  colors.Border(),
-			FocusVisible: ui.FocusRing(cx, -1),
+			FocusVisible: ui.FocusRing(-1),
 		}
 	}
 
@@ -1614,7 +1614,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					Background:   nsgocore.Transparent,
 					BorderColor:  nsgocore.Transparent,
 					Hover:        &nsgocore.Style{BorderColor: colors.Border()},
-					FocusVisible: ui.FocusRing(cx, -1),
+					FocusVisible: ui.FocusRing(-1),
 				}
 			},
 			OnSubmit: func(v string) {
@@ -1744,17 +1744,17 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 							Content:   copyIDValue,
 							MaxLines:  1,
 							Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono, FlexShrink: nsgocore.Shrink(1)},
-							StyleFunc: ui.Colored(colors.Muted),
+							StyleFunc: appui.Colored(colors.Muted),
 						},
 						appui.GhostIconButton("inspector-copy-id", icons.Copy, tr.T("inspector.copyId"), 20, func() {
 							ws.CopyItemIDs([]string{item.ID}, tr)
 						}),
 					},
 				}),
-				inspectorKVRow(cx, tr.T("inspector.format"), ui.Text(extLabel, 11.5, ui.Medium, colors.Text)),
-				inspectorKVRow(cx, tr.T("inspector.dimensions"), ui.Text(dimLabel, 11.5, ui.Medium, colors.Text)),
-				inspectorKVRow(cx, tr.T("inspector.size"), ui.Text(appui.FormatBytes(item.Size), 11.5, ui.Medium, colors.Text)),
-				inspectorKVRow(cx, tr.T("inspector.importedAt"), ui.Text(formatUnixDate(item.CreatedAt), 11.5, ui.Medium, colors.Text)),
+				inspectorKVRow(cx, tr.T("inspector.format"), appui.Text(extLabel, 11.5, ui.Medium, colors.Text)),
+				inspectorKVRow(cx, tr.T("inspector.dimensions"), appui.Text(dimLabel, 11.5, ui.Medium, colors.Text)),
+				inspectorKVRow(cx, tr.T("inspector.size"), appui.Text(appui.FormatBytes(item.Size), 11.5, ui.Medium, colors.Text)),
+				inspectorKVRow(cx, tr.T("inspector.importedAt"), appui.Text(formatUnixDate(item.CreatedAt), 11.5, ui.Medium, colors.Text)),
 			},
 		),
 		nsgocore.View{
@@ -1802,7 +1802,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 						Content:   fmt.Sprintf("%s (%s)", v.Filename, appui.FormatBytes(v.Size)),
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 11, FlexGrow: 1},
-						StyleFunc: ui.Colored(colors.Muted),
+						StyleFunc: appui.Colored(colors.Muted),
 					},
 					appui.GhostIconButton("version-restore-"+v.ID, icons.RotateCcw, tr.T("versions.restore"), 20, func() {
 						if updated, err := ws.svc.RestoreItemVersion(item.ID, v.ID); err != nil {

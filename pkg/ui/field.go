@@ -56,15 +56,15 @@ func fieldStrings(spec FieldSpec) (label, desc, errText func() string) {
 func styledField(cx *nsgocore.Scope, spec FieldSpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	label, desc, errText := fieldStrings(spec)
-	labelNode := nsui.Textf(func() string {
+	labelNode := Textf(func() string {
 		text := label()
 		if spec.Required {
 			text += " *"
 		}
 		return text
 	}, 12, nsui.Medium, colors.Text)
-	descNode := nsui.Textf(desc, 11, nsui.Regular, colors.Muted)
-	errNode := nsui.Textf(errText, 11, nsui.Regular, colors.Danger)
+	descNode := Textf(desc, 11, nsui.Regular, colors.Muted)
+	errNode := Textf(errText, 11, nsui.Regular, colors.Danger)
 
 	var children []nsgocore.Node
 	textColumn := func() []nsgocore.Node {
@@ -115,9 +115,9 @@ func styledField(cx *nsgocore.Scope, spec FieldSpec) nsgocore.Node {
 func nativeField(cx *nsgocore.Scope, spec FieldSpec) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	label, desc, errText := fieldStrings(spec)
-	labelText := nsui.Textf(label, 13, nsui.Regular, colors.Text)
-	descText := nsui.Textf(desc, 11, nsui.Regular, colors.Muted)
-	errTextNode := nsui.Textf(errText, 11, nsui.Regular, colors.Danger)
+	labelText := Textf(label, 13, nsui.Regular, colors.Text)
+	descText := Textf(desc, 11, nsui.Regular, colors.Muted)
+	errTextNode := Textf(errText, 11, nsui.Regular, colors.Danger)
 
 	labelColumn := []nsgocore.Node{labelText}
 	labelColumn = append(labelColumn, nsgocore.Show{

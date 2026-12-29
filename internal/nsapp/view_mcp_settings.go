@@ -212,7 +212,7 @@ func renderMCPLocalAddressRow(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, s
 			Gap:            12,
 		},
 		Children: []nsgocore.Node{
-			ui.Text(tr.T("settings.mcp.localAddress"), 13, ui.Medium, colors.Text),
+			appui.Text(tr.T("settings.mcp.localAddress"), 13, ui.Medium, colors.Text),
 			nsgocore.View{
 				Style: nsgocore.Style{
 					Direction:  nsgocore.Row,
@@ -285,7 +285,7 @@ func renderMCPPromptRow(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, state *
 			nsgocore.View{
 				Style: nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1)},
 				Children: []nsgocore.Node{
-					ui.Text(displayText, 13, ui.Regular, colors.Text),
+					appui.Text(displayText, 13, ui.Regular, colors.Text),
 				},
 			},
 			renderMCPCopyIconButton(cx, host, tr, state, key, tr.T("settings.mcp.copied"), rawPrompt),
@@ -364,7 +364,7 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 								}),
 								nsgocore.View{
 									Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
-									Children: []nsgocore.Node{ui.Text(hint, 11.5, ui.Regular, colors.Muted)},
+									Children: []nsgocore.Node{appui.Text(hint, 11.5, ui.Regular, colors.Muted)},
 								},
 							}
 							if st.Enabled && !st.Running {
@@ -383,8 +383,8 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 											nsgocore.View{
 												Style: nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), Gap: 2},
 												Children: []nsgocore.Node{
-													ui.Text(tr.Tf("settings.mcp.portConflictBanner", map[string]any{"port": conflictPort}), 12.5, ui.Medium, colors.Danger),
-													ui.Text(tr.T("settings.mcp.portConflictBannerHint"), 11, ui.Regular, colors.Muted),
+													appui.Text(tr.Tf("settings.mcp.portConflictBanner", map[string]any{"port": conflictPort}), 12.5, ui.Medium, colors.Danger),
+													appui.Text(tr.T("settings.mcp.portConflictBannerHint"), 11, ui.Regular, colors.Muted),
 												},
 											},
 											appui.OutlineButton("settings-mcp-open-port-conflict", tr.T("settings.mcp.inspectPortAction"), nil, func() {
@@ -397,7 +397,7 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 								children = append(children, nsgocore.View{
 									TestID:   "settings-mcp-status-msg",
 									Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
-									Children: []nsgocore.Node{ui.Text(msg, 11.5, ui.Regular, colors.Muted)},
+									Children: []nsgocore.Node{appui.Text(msg, 11.5, ui.Regular, colors.Muted)},
 								})
 							}
 							return nsgocore.View{
@@ -487,8 +487,8 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 												nsgocore.View{
 													Style: nsgocore.Style{FlexGrow: 1},
 													Children: []nsgocore.Node{
-														ui.Text(agentDisplayName(a, tr), 13, ui.Medium, colors.Text),
-														ui.Text(tr.T(a.DescKey), 11, ui.Regular, colors.Muted),
+														appui.Text(agentDisplayName(a, tr), 13, ui.Medium, colors.Text),
+														appui.Text(tr.T(a.DescKey), 11, ui.Regular, colors.Muted),
 													},
 												},
 											},
@@ -774,8 +774,8 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 									nsgocore.View{
 										Style: nsgocore.Style{FlexGrow: 1},
 										Children: []nsgocore.Node{
-											ui.Text(t.Name, 13, ui.Medium, colors.Text),
-											ui.Text(t.Path, 11, ui.Regular, colors.Muted),
+											appui.Text(t.Name, 13, ui.Medium, colors.Text),
+											appui.Text(t.Path, 11, ui.Regular, colors.Muted),
 										},
 									},
 								}
@@ -834,7 +834,7 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 							}
 							tools := svc.MCPServer().ListDynamicTools()
 							if len(tools) == 0 {
-								return ui.Text(tr.T("settings.mcp.pluginToolsEmpty"), 12, ui.Regular, colors.Muted)
+								return appui.Text(tr.T("settings.mcp.pluginToolsEmpty"), 12, ui.Regular, colors.Muted)
 							}
 							groups := groupMCPDynamicTools(tools, plugins)
 							rows := make([]nsgocore.Node, 0, len(groups))
@@ -902,8 +902,8 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 												nsgocore.View{
 													Style: nsgocore.Style{FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
 													Children: []nsgocore.Node{
-														ui.Text(grp.Name, 13, ui.Medium, colors.Text),
-														ui.Text(subtitle, 11, ui.Regular, colors.Muted),
+														appui.Text(grp.Name, 13, ui.Medium, colors.Text),
+														appui.Text(subtitle, 11, ui.Regular, colors.Muted),
 													},
 												},
 											},
@@ -991,7 +991,7 @@ func renderMCPAgentSubpageCategory(
 
 						children := []nsgocore.Node{
 							renderMCPInsetCard(cx, rows),
-							ui.Text(hint, 12, ui.Regular, colors.Muted),
+							appui.Text(hint, 12, ui.Regular, colors.Muted),
 						}
 
 						if agent.ID == "other" || agent.ID == "cursor" || agent.ID == "antigravity" {
@@ -999,7 +999,7 @@ func renderMCPAgentSubpageCategory(
 								renderMCPInsetCard(cx, []nsgocore.Node{
 									renderMCPCodeSnippetRow(cx, host, tr, state, "agent-"+agent.ID+"-stdio", tr.T("settings.mcp.copyStdioConfig"), buildMCPStdioConfigJSON(st)),
 								}),
-								ui.Text(tr.T("settings.mcp.snippetStdioHint"), 12, ui.Regular, colors.Muted),
+								appui.Text(tr.T("settings.mcp.snippetStdioHint"), 12, ui.Regular, colors.Muted),
 							)
 						}
 
@@ -1043,8 +1043,8 @@ func renderMCPAgentSubpageCategory(
 							nsgocore.View{
 								Style: nsgocore.Style{FlexGrow: 1},
 								Children: []nsgocore.Node{
-									ui.Text(target.Name, 13, ui.Medium, colors.Text),
-									ui.Text(target.Path, 11, ui.Regular, colors.Muted),
+									appui.Text(target.Name, 13, ui.Medium, colors.Text),
+									appui.Text(target.Path, 11, ui.Regular, colors.Muted),
 								},
 							},
 						}
@@ -1208,7 +1208,7 @@ func renderMCPPluginSubpageCategory(
 								}
 							}
 							if len(pluginTools) == 0 {
-								return ui.Text(tr.T("settings.mcp.pluginToolsEmpty"), 12, ui.Regular, colors.Muted)
+								return appui.Text(tr.T("settings.mcp.pluginToolsEmpty"), 12, ui.Regular, colors.Muted)
 							}
 							rows := make([]nsgocore.Node, 0, len(pluginTools))
 							for _, dt := range pluginTools {
@@ -1225,7 +1225,7 @@ func renderMCPPluginSubpageCategory(
 											nsgocore.Text{
 												Content:   dt.Name,
 												Style:     nsgocore.Style{FontSize: 12.5, FontFamily: ui.Mono, FontWeight: ui.Medium},
-												StyleFunc: ui.Colored(colors.Text),
+												StyleFunc: appui.Colored(colors.Text),
 											},
 										},
 									},
@@ -1237,14 +1237,14 @@ func renderMCPPluginSubpageCategory(
 											nsgocore.Text{
 												Content:   dt.Name,
 												Style:     nsgocore.Style{FontSize: 12.5, FontFamily: ui.Mono, FontWeight: ui.Medium},
-												StyleFunc: ui.Colored(colors.Text),
+												StyleFunc: appui.Colored(colors.Text),
 											},
-											ui.Text(dt.Title, 11.5, ui.Regular, colors.Muted),
+											appui.Text(dt.Title, 11.5, ui.Regular, colors.Muted),
 										},
 									}
 								}
 								if strings.TrimSpace(dt.Description) != "" {
-									leftChildren = append(leftChildren, ui.Text(dt.Description, 11.5, ui.Regular, colors.Muted))
+									leftChildren = append(leftChildren, appui.Text(dt.Description, 11.5, ui.Regular, colors.Muted))
 								}
 								rows = append(rows, nsgocore.View{
 									TestID: "settings-mcp-plugin-tool-" + dt.Name,
@@ -1275,7 +1275,7 @@ func renderMCPPluginSubpageCategory(
 									renderMCPInsetCard(cx, rows),
 									nsgocore.View{
 										Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
-										Children: []nsgocore.Node{ui.Text(formatMCPPluginToolCount(tr, len(pluginTools))+" · "+summary, 11.5, ui.Regular, colors.Muted)},
+										Children: []nsgocore.Node{appui.Text(formatMCPPluginToolCount(tr, len(pluginTools))+" · "+summary, 11.5, ui.Regular, colors.Muted)},
 									},
 								},
 							}
@@ -1315,18 +1315,18 @@ func renderMCPPortConflictDialog(
 				info := state.portConflictInfo.Get()
 				children := make([]nsgocore.Node, 0, 5)
 				if info.Available {
-					children = append(children, ui.Text(
+					children = append(children, appui.Text(
 						tr.Tf("settings.mcp.portNowAvailable", map[string]any{"port": info.Port}),
 						12.5, ui.Medium, func() nsgocore.Color { return settingsSuccessColor(cx) },
 					))
 				} else {
-					children = append(children, ui.Text(
+					children = append(children, appui.Text(
 						tr.Tf("settings.mcp.portConflictDialogDesc", map[string]any{"port": info.Port}),
 						12.5, ui.Regular, colors.Muted,
 					))
 
 					occRows := make([]nsgocore.Node, 0, 3)
-					occRows = append(occRows, ui.Text(tr.T("settings.mcp.portOccupiedBy"), 11.5, ui.Semibold, colors.Muted))
+					occRows = append(occRows, appui.Text(tr.T("settings.mcp.portOccupiedBy"), 11.5, ui.Semibold, colors.Muted))
 					if info.Occupant != nil && (info.Occupant.Process != "" || info.Occupant.PID > 0) {
 						procLabel := info.Occupant.Process
 						if procLabel == "" {
@@ -1339,7 +1339,7 @@ func renderMCPPortConflictDialog(
 							TestID:    "settings-mcp-conflict-occupant",
 							Content:   procLabel,
 							Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold},
-							StyleFunc: ui.Colored(colors.Text),
+							StyleFunc: appui.Colored(colors.Text),
 						})
 						detail := strings.TrimSpace(info.Occupant.Command)
 						if detail == "" {
@@ -1350,7 +1350,7 @@ func renderMCPPortConflictDialog(
 								Content:   detail,
 								MaxLines:  2,
 								Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono},
-								StyleFunc: ui.Colored(colors.Muted),
+								StyleFunc: appui.Colored(colors.Muted),
 							})
 						}
 					} else {
@@ -1358,7 +1358,7 @@ func renderMCPPortConflictDialog(
 							TestID:    "settings-mcp-conflict-occupant",
 							Content:   tr.T("settings.mcp.portOccupantUnavailable"),
 							Style:     nsgocore.Style{FontSize: 12},
-							StyleFunc: ui.Colored(colors.Muted),
+							StyleFunc: appui.Colored(colors.Muted),
 						})
 					}
 
@@ -1380,7 +1380,7 @@ func renderMCPPortConflictDialog(
 				}
 
 				switchChildren := []nsgocore.Node{
-					ui.Text(tr.T("settings.mcp.portSwitchLabel"), 12, ui.Medium, colors.Text),
+					appui.Text(tr.T("settings.mcp.portSwitchLabel"), 12, ui.Medium, colors.Text),
 					ui.Input{
 						TestID:      "settings-mcp-conflict-port-input",
 						Placeholder: strconv.Itoa(mcpserver.DefaultMCPPort),
@@ -1389,7 +1389,7 @@ func renderMCPPortConflictDialog(
 					},
 				}
 				if info.SuggestedPort > 0 {
-					switchChildren = append(switchChildren, ui.Text(tr.Tf("settings.mcp.portSwitchHint", map[string]any{"port": info.SuggestedPort}), 11, ui.Regular, colors.Muted))
+					switchChildren = append(switchChildren, appui.Text(tr.Tf("settings.mcp.portSwitchHint", map[string]any{"port": info.SuggestedPort}), 11, ui.Regular, colors.Muted))
 				}
 				children = append(children,
 					nsgocore.View{
@@ -1399,7 +1399,7 @@ func renderMCPPortConflictDialog(
 				)
 
 				if errMsg := strings.TrimSpace(state.portConflictErr.Get()); errMsg != "" {
-					children = append(children, ui.Text(errMsg, 11.5, ui.Medium, colors.Danger))
+					children = append(children, appui.Text(errMsg, 11.5, ui.Medium, colors.Danger))
 				}
 
 				return nsgocore.View{

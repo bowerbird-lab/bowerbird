@@ -1,6 +1,7 @@
 package nsapp
 
 import (
+	appui "bowerbird/pkg/ui"
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
@@ -1936,7 +1937,7 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, ws *Workspace, ct
 				PointerEvents:  nsgocore.PointerEventsNone,
 			},
 			Children: []nsgocore.Node{
-				ui.Text(msg, 12, ui.Medium, colors.Muted),
+				appui.Text(msg, 12, ui.Medium, colors.Muted),
 			},
 		}
 	})

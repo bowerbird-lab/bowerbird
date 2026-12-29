@@ -397,12 +397,12 @@ func renderResourcePickerBody(cx *nsgocore.Scope, host *Host, ws *Workspace, p *
 						ContentFunc: titleLabel,
 						MaxLines:    1,
 						Style:       nsgocore.Style{FontSize: 12.5, FontWeight: ui.Semibold},
-						StyleFunc:   ui.Colored(colors.Text),
+						StyleFunc:   appui.Colored(colors.Text),
 					},
 					nsgocore.Text{
 						ContentFunc: func() string { return fmt.Sprintf("%d", p.total.Get()) },
 						Style:       nsgocore.Style{FontSize: 11},
-						StyleFunc:   ui.Colored(colors.Faint),
+						StyleFunc:   appui.Colored(colors.Faint),
 					},
 				},
 			},
@@ -579,14 +579,14 @@ func renderResourcePickerBody(cx *nsgocore.Scope, host *Host, ws *Workspace, p *
 					if p.loading.Get() {
 						return nsgocore.View{
 							Style:    nsgocore.Style{Padding: nsgocore.All(24), AlignItems: nsgocore.AlignCenter},
-							Children: []nsgocore.Node{ui.Text(tr.T("common.loading"), 11.5, ui.Regular, colors.Faint)},
+							Children: []nsgocore.Node{appui.Text(tr.T("common.loading"), 11.5, ui.Regular, colors.Faint)},
 						}
 					}
 					return nsgocore.View{
 						Style: nsgocore.Style{Padding: nsgocore.All(24), AlignItems: nsgocore.AlignCenter, Gap: 6},
 						Children: []nsgocore.Node{
 							icons.Node(icons.Image, 24, colors.Faint),
-							ui.Text("No resources found", 11.5, ui.Regular, colors.Faint),
+							appui.Text("No resources found", 11.5, ui.Regular, colors.Faint),
 						},
 					}
 				}
@@ -621,7 +621,7 @@ func renderResourcePickerBody(cx *nsgocore.Scope, host *Host, ws *Workspace, p *
 									AlignItems:     nsgocore.AlignCenter,
 									JustifyContent: nsgocore.JustifyCenter,
 								}),
-								StyleFunc: ui.Filled(colors.Inset),
+								StyleFunc: appui.Filled(colors.Inset),
 								Children:  []nsgocore.Node{icons.Node(icons.File, 18, colors.Faint)},
 							}
 						}

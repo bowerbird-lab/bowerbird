@@ -60,7 +60,7 @@ func renderVariantSortControls(
 					Content:   label,
 					MaxLines:  1,
 					Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1},
-					StyleFunc: ui.Colored(colors.Text),
+					StyleFunc: appui.Colored(colors.Text),
 				},
 			},
 		}

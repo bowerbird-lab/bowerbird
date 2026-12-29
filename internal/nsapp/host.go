@@ -103,10 +103,9 @@ type Host struct {
 	lastReclaimHeap   atomic.Uint64
 	idleReclaimed     atomic.Bool
 
-	systemAccentReader func() nsgocore.Color
-	lastSystemAccent   atomic.Uint32
-	appliedThemeMu     sync.Mutex
-	appliedTheme       map[*nsgocore.Scope]appliedThemeState
+	lastSystemAccent atomic.Uint64
+	appliedThemeMu   sync.Mutex
+	appliedTheme     map[*nsgocore.Scope]appliedThemeState
 }
 
 type appliedThemeState struct {
@@ -121,7 +120,6 @@ func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, a
 	userDataDir := core.UserDataDir()
 	h := newHostBase(mgr, svc, userDataDir, assets, false)
 	h.app = app
-	h.systemAccentReader = platformSystemAccent
 	ph := plugin.NewHost(filepath.Join(userDataDir, "plugins"))
 	ph.SetRender3DSceneFunc(RenderScene3DThumbnail)
 	ph.SetLibraryBridge(&nsappLibraryBridge{host: h, svc: svc})
@@ -815,7 +813,7 @@ func (h *Host) ApplyThemeToScope(cx *nsgocore.Scope) {
 	if p.SystemAccent {
 		accent = h.SystemAccentColor(cx)
 	}
-	h.lastSystemAccent.Store(uint32(accent))
+	h.lastSystemAccent.Store(uint64(accent))
 	next := appliedThemeState{
 		themeVer:   ver,
 		lightTheme: p.LightTheme,

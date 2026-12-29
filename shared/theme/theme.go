@@ -441,10 +441,25 @@ func PaletteForTheme(t *Theme, accent core.Color) core.Palette {
 	text := MustColor(c.Text)
 	bg := MustColor(c.Background)
 	accentColor := MustColor(c.Accent)
+	accentHover := accentColor
+	accentPressed := accentColor
 	onAccent := MustColor(c.OnAccent)
+	selection := accentColor.Faded(0.22)
+	focus := accentColor.Faded(0.55)
 	if accent != 0 {
-		accentColor = accent
-		onAccent = AccentText(accent)
+		accentColor = accent | 0xff
+		onAccent = AccentText(accentColor)
+		if t.Appearance == Dark {
+			accentHover = core.RGB(0xffffff).Faded(0.12).Over(accentColor)
+			accentPressed = core.RGB(0x000000).Faded(0.12).Over(accentColor)
+			selection = accentColor.Faded(0.24)
+			focus = accentColor.Faded(0.8)
+		} else {
+			accentHover = core.RGB(0x000000).Faded(0.12).Over(accentColor)
+			accentPressed = core.RGB(0x000000).Faded(0.25).Over(accentColor)
+			selection = accentColor.Faded(0.22)
+			focus = accentColor.Faded(0.55)
+		}
 	}
 	p := core.Palette{
 		Background:     bg,
@@ -455,14 +470,14 @@ func PaletteForTheme(t *Theme, accent core.Color) core.Palette {
 		Text:           text,
 		TextMuted:      MustColor(c.TextMuted),
 		Accent:         accentColor,
-		AccentHover:    accentColor,
-		AccentPressed:  accentColor,
+		AccentHover:    accentHover,
+		AccentPressed:  accentPressed,
 		AccentText:     onAccent,
 		Danger:         MustColor(c.Danger),
 		Warning:        MustColor(c.Warning),
 		Success:        MustColor(c.Success),
-		Selection:      accentColor.Faded(0.22),
-		Focus:          accentColor.Faded(0.55),
+		Selection:      selection,
+		Focus:          focus,
 		Scrollbar:      MustColor(c.TextFaint),
 	}
 	inputBg := bg

@@ -815,7 +815,7 @@ func renderPluginWindowDragBar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 				},
 			},
 			renderPluginIcon(cx, host, pl.Manifest.ID, pl, 20, 11, 6),
-			ui.Text(pl.Manifest.Name, 12.5, ui.Semibold, colors.Text),
+			appui.Text(pl.Manifest.Name, 12.5, ui.Semibold, colors.Text),
 			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 				tab, ok := sess.activeTab()
 				if !ok {
@@ -832,7 +832,7 @@ func renderPluginWindowDragBar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 						Gap:        6,
 					},
 					Children: []nsgocore.Node{
-						ui.Text("/", 12, ui.Regular, func() nsgocore.Color { return colors.Muted().Faded(0.6) }),
+						appui.Text("/", 12, ui.Regular, func() nsgocore.Color { return colors.Muted().Faded(0.6) }),
 						nsgocore.View{
 							Style: nsgocore.Style{MaxWidth: nsgocore.Pt(240), Overflow: nsgocore.Hidden},
 							Children: []nsgocore.Node{
@@ -840,7 +840,7 @@ func renderPluginWindowDragBar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 									Content:   pageTitle,
 									MaxLines:  1,
 									Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ui.Medium},
-									StyleFunc: ui.Colored(colors.Muted),
+									StyleFunc: appui.Colored(colors.Muted),
 								},
 							},
 						},
@@ -993,7 +993,7 @@ func renderPluginWindowMoreMenu(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle,
 								Content:   label,
 								MaxLines:  1,
 								Style:     nsgocore.Style{FontSize: 12.5, FlexGrow: 1},
-								StyleFunc: ui.Colored(fg),
+								StyleFunc: appui.Colored(fg),
 							},
 						},
 					}
@@ -1170,7 +1170,7 @@ func renderPluginWindowSidebar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 				return colors.Muted()
 			}))
 		} else {
-			tileChildren = append(tileChildren, ui.Text(pluginTabMonogram(title), 11.5, ui.Semibold, func() nsgocore.Color {
+			tileChildren = append(tileChildren, appui.Text(pluginTabMonogram(title), 11.5, ui.Semibold, func() nsgocore.Color {
 				return nsgocore.RGB(0xFFFFFF)
 			}))
 		}
@@ -1191,7 +1191,7 @@ func renderPluginWindowSidebar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 					ZIndex:         2,
 				},
 				Children: []nsgocore.Node{
-					ui.Text(fmt.Sprintf("%d", t.Badge), 9.5, ui.Bold, func() nsgocore.Color {
+					appui.Text(fmt.Sprintf("%d", t.Badge), 9.5, ui.Bold, func() nsgocore.Color {
 						return nsgocore.RGB(0xFFFFFF)
 					}),
 				},
@@ -1359,7 +1359,7 @@ func renderPluginWindowSidebar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 					}
 				},
 				Children: []nsgocore.Node{
-					ui.Text(tr.T("pluginWindow.pinned"), 10.5, ui.Medium, colors.Muted),
+					appui.Text(tr.T("pluginWindow.pinned"), 10.5, ui.Medium, colors.Muted),
 				},
 			})
 			for _, t := range pinned {
@@ -1399,8 +1399,8 @@ func renderPluginWindowSidebar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 				}
 			},
 			Children: []nsgocore.Node{
-				ui.Text(tr.T("pluginWindow.openPages"), 10.5, ui.Medium, colors.Muted),
-				ui.Text(fmt.Sprintf("%d", len(open)), 10.5, ui.Regular, colors.Muted),
+				appui.Text(tr.T("pluginWindow.openPages"), 10.5, ui.Medium, colors.Muted),
+				appui.Text(fmt.Sprintf("%d", len(open)), 10.5, ui.Regular, colors.Muted),
 			},
 		})
 		for _, t := range open {

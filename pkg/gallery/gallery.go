@@ -1322,7 +1322,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 											CornerRadius: 8,
 											Overflow:     nsgocore.Hidden,
 										},
-										StyleFunc: ui.Filled(colors.Surface),
+										StyleFunc: appui.Filled(colors.Surface),
 										Children:  []nsgocore.Node{inner},
 									})
 								}
