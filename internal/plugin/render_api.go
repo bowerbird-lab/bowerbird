@@ -80,54 +80,49 @@ func (h *Host) handleRenderHostCall(ctx context.Context, pl *Plugin, method stri
 		}
 		return h.render2DForPlugin(pl, spec)
 
-	case "render.render3D":
-		if pl == nil || !hasAssetPermission(pl.Manifest, "read") {
-			return nil, errors.New("asset read permission denied")
-		}
-		render3D := h.currentRender3DThumbnailFunc()
+	case "render.render3D", "render.render3DScene":
+		render3D := h.currentRender3DSceneFunc()
 		if render3D == nil {
 			return nil, errors.New("3D headless renderer unavailable")
 		}
-		filePath, _ := args["filePath"].(string)
-		filePath = strings.TrimSpace(filePath)
-		if filePath == "" {
-			if itemID, ok := args["itemId"].(string); ok && strings.TrimSpace(itemID) != "" {
-				if b := h.currentLibraryBridge(); b != nil {
-					if it, err := b.GetItem(strings.TrimSpace(itemID)); err == nil && it != nil {
-						filePath = it.FilePath
-					}
-				}
-			}
+		sceneRaw := args["scene"]
+		if sceneRaw == nil {
+			sceneRaw = args
 		}
-		if filePath == "" {
-			return nil, errors.New("filePath or itemId is required")
+		scene, err := DecodeScene3DData(sceneRaw)
+		if err != nil {
+			return nil, err
+		}
+		optMap := args
+		if nested, ok := args["options"].(map[string]any); ok {
+			optMap = nested
 		}
 		var opts Render3DThumbnailOptions
-		if v, ok := toIntOpt(args["width"]); ok {
+		if v, ok := toIntOpt(optMap["width"]); ok {
 			opts.Width = v
 		}
-		if v, ok := toIntOpt(args["height"]); ok {
+		if v, ok := toIntOpt(optMap["height"]); ok {
 			opts.Height = v
 		}
-		if v, ok := toFloatOpt(args["yaw"]); ok {
+		if v, ok := toFloatOpt(optMap["yaw"]); ok {
 			opts.Yaw = &v
 		}
-		if v, ok := toFloatOpt(args["pitch"]); ok {
+		if v, ok := toFloatOpt(optMap["pitch"]); ok {
 			opts.Pitch = &v
 		}
-		if v, ok := toFloatOpt(args["distance"]); ok {
+		if v, ok := toFloatOpt(optMap["distance"]); ok {
 			opts.Distance = &v
 		}
-		if v, ok := args["grid"].(bool); ok {
+		if v, ok := optMap["grid"].(bool); ok {
 			opts.ShowGrid = &v
 		}
-		if v, ok := args["background"].(string); ok {
+		if v, ok := optMap["background"].(string); ok {
 			opts.Background = strings.TrimSpace(v)
 		}
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		img, err := render3D(filePath, opts)
+		img, err := render3D(scene, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -148,6 +143,42 @@ func (h *Host) handleRenderHostCall(ctx context.Context, pl *Plugin, method stri
 			"mimeType": "image/png",
 			"width":    b.Dx(),
 			"height":   b.Dy(),
+		}, nil
+
+	case "media.extractVideoFrame":
+		if pl == nil || !hasAssetPermission(pl.Manifest, "read") {
+			return nil, errors.New("asset read permission denied")
+		}
+		filePath, _ := args["filePath"].(string)
+		filePath = strings.TrimSpace(filePath)
+		if filePath == "" {
+			return nil, errors.New("filePath is required")
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		img, vw, vh := core.ExtractNativeVideoFrame(filePath)
+		if img == nil {
+			return nil, errors.New("unable to extract video frame")
+		}
+		var buf strings.Builder
+		enc := base64.NewEncoder(base64.StdEncoding, &buf)
+		if err := png.Encode(enc, img); err != nil {
+			return nil, err
+		}
+		if err := enc.Close(); err != nil {
+			return nil, err
+		}
+		if vw <= 0 || vh <= 0 {
+			b := img.Bounds()
+			vw, vh = b.Dx(), b.Dy()
+		}
+		return map[string]any{
+			"imageBase64": buf.String(),
+			"base64":      buf.String(),
+			"mimeType":    "image/png",
+			"width":       vw,
+			"height":      vh,
 		}, nil
 	}
 	return nil, fmt.Errorf("unknown render method %q", method)
@@ -178,27 +209,25 @@ func (h *Host) buildRenderBinding(callCtx context.Context, rt *moejs.Runtime, pl
 
 	render3DFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		params := map[string]any{}
-		if len(args) > 0 {
-			if args[0].IsString() {
-				params["filePath"] = strings.TrimSpace(args[0].String())
-				if len(args) > 1 && args[1].IsObject() {
-					if raw, err := rt.ToGo(args[1]); err == nil {
-						if m, ok := raw.(map[string]any); ok {
-							for k, v := range m {
-								params[k] = v
-							}
-						}
-					}
-				}
-			} else if args[0].IsObject() {
-				if raw, err := rt.ToGo(args[0]); err == nil {
-					if m, ok := raw.(map[string]any); ok {
+		if len(args) > 0 && args[0].IsObject() {
+			if raw, err := rt.ToGo(args[0]); err == nil {
+				if m, ok := raw.(map[string]any); ok {
+					if _, hasScene := m["scene"]; hasScene {
 						params = m
+					} else {
+						params["scene"] = m
 					}
 				}
 			}
 		}
-		res, err := h.handleRenderHostCall(callCtx, pl, "render.render3D", params)
+		if len(args) > 1 && args[1].IsObject() {
+			if raw, err := rt.ToGo(args[1]); err == nil {
+				if m, ok := raw.(map[string]any); ok {
+					params["options"] = m
+				}
+			}
+		}
+		res, err := h.handleRenderHostCall(callCtx, pl, "render.render3DScene", params)
 		if err != nil {
 			return moejs.Undefined(), err
 		}
@@ -206,7 +235,8 @@ func (h *Host) buildRenderBinding(callCtx context.Context, rt *moejs.Runtime, pl
 	})
 
 	return map[string]any{
-		"render2D": render2DFn,
-		"render3D": render3DFn,
+		"render2D":      render2DFn,
+		"render3D":      render3DFn,
+		"render3DScene": render3DFn,
 	}
 }

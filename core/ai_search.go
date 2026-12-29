@@ -23,7 +23,6 @@ import (
 )
 
 const (
-	AISearchPluginID           = "builtin.ai-search"
 	AISearchStatusChangedEvent = "aisearch:status"
 
 	AISearchStrictnessRelaxed  = "relaxed"

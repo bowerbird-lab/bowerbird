@@ -58,6 +58,9 @@ func renderMobilePreview(
 		},
 		Children: []nsgocore.Node{
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+				if host != nil {
+					_ = host.PluginVersion()
+				}
 				if ws.previewVariantID != nil {
 					_ = ws.previewVariantID.Get()
 				}

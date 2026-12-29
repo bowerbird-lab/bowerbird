@@ -7,6 +7,8 @@
   "runtime": "wasm",
   "main": "plugin.wasm",
   "hooks": [
+    "actions",
+    "runAction",
     "mcpTool",
     "taskCompleted"
   ],
@@ -183,6 +185,51 @@
             "max_width": { "type": "integer" },
             "max_height": { "type": "integer" }
           }
+        }
+      },
+      {
+        "name": "create_collage",
+        "title": "Create Image Collage",
+        "description": "Headlessly stitch 2 or more library images or canvas nodes into a single composite PNG/JPEG image (horizontal, vertical, grid, or board layout).",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "canvas_id": { "type": "string" },
+            "item_ids": { "type": "array", "items": { "type": "string" } },
+            "node_ids": { "type": "array", "items": { "type": "string" } },
+            "layout": { "type": "string" },
+            "columns": { "type": "integer" },
+            "gap": { "type": "integer" },
+            "padding": { "type": "integer" },
+            "background": { "type": "string" },
+            "max_width": { "type": "integer" },
+            "max_height": { "type": "integer" },
+            "format": { "type": "string" },
+            "show_labels": { "type": "boolean" },
+            "save_to_library": { "type": "boolean" },
+            "add_to_canvas": { "type": "boolean" },
+            "name": { "type": "string" },
+            "tags": { "type": "array", "items": { "type": "string" } },
+            "return_image": { "type": "boolean" }
+          }
+        }
+      },
+      {
+        "name": "create_canvas_item_version",
+        "title": "Create Item Version from Canvas",
+        "description": "Create a backed-up replacement version for a library item without deleting the original.",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "item_id": { "type": "string" },
+            "base64": { "type": "string" },
+            "filename": { "type": "string" },
+            "prompt": { "type": "string" },
+            "note": { "type": "string" }
+          },
+          "required": ["item_id", "base64"]
         }
       }
     ]

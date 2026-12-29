@@ -12,7 +12,7 @@ import (
 )
 
 func isGalleryBrowseNav(nav string) bool {
-	return nav != NavTags && nav != NavCanvases && !isPluginPageNav(nav)
+	return nav != NavTags && !isPluginPageNav(nav)
 }
 
 const zoomThrottleInterval = 32 * time.Millisecond
@@ -70,9 +70,6 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 				if ws.previewOpen != nil && ws.previewOpen.Get() {
 					return renderPreviewHeaderContent(cx, host, ws, tr)
 				}
-				if ws.nav.Get() == NavCanvases {
-					return renderCanvasHeaderContent(cx, host, ws, tr)
-				}
 				if isPluginPageNav(ws.nav.Get()) {
 					if slot := ws.PluginPageUI(); slot != nil && slot.Host != nil && slot.Host.HasHeaderContent() {
 						return slot.Host.RenderHeaderContent(cx)
@@ -91,9 +88,6 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				if ws.previewOpen != nil && ws.previewOpen.Get() {
 					return renderPreviewHeaderActions(cx, host, ws, tr)
-				}
-				if ws.nav.Get() == NavCanvases {
-					return renderCanvasHeaderActions(cx, ws, tr)
 				}
 				if isPluginPageNav(ws.nav.Get()) {
 					if slot := ws.PluginPageUI(); slot != nil && slot.Host != nil && slot.Host.HasHeaderActions() {

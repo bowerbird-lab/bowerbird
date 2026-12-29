@@ -3,13 +3,11 @@ package nsapp
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"strings"
 
 	"bowerbird/core"
 	"bowerbird/internal/plugin"
-	"bowerbird/pkg/mcpserver"
 )
 
 type nsappLibraryBridge struct {
@@ -80,86 +78,28 @@ func (b *nsappLibraryBridge) ImportItem(req plugin.LibraryImportRequest) (*core.
 	return item, nil
 }
 
-func (b *nsappLibraryBridge) GetLegacyAIImageSettings() core.AIImageSettings {
-	if b.svc == nil {
-		return core.DefaultAIImageSettings()
-	}
-	return core.NormalizeAIImageSettings(b.svc.GetAIImageSettings())
-}
-
-func (b *nsappLibraryBridge) ListCanvases() ([]core.CanvasSummary, error) {
+func (b *nsappLibraryBridge) CreateItemVersion(itemID string, req plugin.LibraryImportRequest) (*core.Item, error) {
 	if b.svc == nil {
 		return nil, errors.New("service unavailable")
 	}
-	return b.svc.ListCanvases()
-}
-
-func (b *nsappLibraryBridge) GetCanvas(id string) (*core.Canvas, error) {
-	if b.svc == nil {
-		return nil, errors.New("service unavailable")
+	raw := strings.TrimSpace(req.Base64)
+	if idx := strings.Index(raw, ","); strings.HasPrefix(raw, "data:") && idx >= 0 {
+		raw = raw[idx+1:]
 	}
-	return b.svc.GetCanvas(id)
-}
-
-func (b *nsappLibraryBridge) CreateCanvas(name string, itemIDs []string) (*core.Canvas, error) {
-	if b.svc == nil {
-		return nil, errors.New("service unavailable")
-	}
-	return b.svc.CreateCanvas(name, itemIDs...)
-}
-
-func (b *nsappLibraryBridge) SaveCanvasData(id string, data core.CanvasData) (*core.Canvas, error) {
-	if b.svc == nil {
-		return nil, errors.New("service unavailable")
-	}
-	if err := b.svc.SaveCanvasData(id, data); err != nil {
-		return nil, err
-	}
-	return b.svc.GetCanvas(id)
-}
-
-func (b *nsappLibraryBridge) DeleteCanvas(id string) error {
-	if b.svc == nil {
-		return errors.New("service unavailable")
-	}
-	return b.svc.DeleteCanvas(id)
-}
-
-func (b *nsappLibraryBridge) RenderCanvasHeadless(ctx context.Context, args map[string]any) (*mcpserver.DynamicToolResult, error) {
-	if b.svc == nil {
-		return nil, errors.New("service unavailable")
-	}
-	raw, err := json.Marshal(args)
+	data, err := base64.StdEncoding.DecodeString(raw)
 	if err != nil {
 		return nil, err
 	}
-	var params mcpserver.RenderCanvasParams
-	if err := json.Unmarshal(raw, &params); err != nil {
-		return nil, err
+	ext := ""
+	if dot := strings.LastIndex(req.Filename, "."); dot >= 0 {
+		ext = strings.TrimPrefix(req.Filename[dot:], ".")
 	}
-	res, err := b.svc.RenderCanvasHeadless(ctx, params)
-	if err != nil {
-		return nil, err
-	}
-	metaJSON, err := json.Marshal(res.Manifest)
-	if err != nil {
-		return nil, err
-	}
-	blocks := []mcpserver.DynamicContentBlock{
-		{Type: "text", Text: string(metaJSON)},
-	}
-	if len(res.Data) > 0 {
-		mime := strings.TrimSpace(res.MimeType)
-		if mime == "" {
-			mime = "image/png"
-		}
-		blocks = append(blocks, mcpserver.DynamicContentBlock{
-			Type:     "image",
-			Data:     base64.StdEncoding.EncodeToString(res.Data),
-			MIMEType: mime,
-		})
-	}
-	return &mcpserver.DynamicToolResult{Content: blocks}, nil
+	return b.svc.ReplaceItemWithBackup(itemID, data, core.ReplaceItemOptions{
+		Extension: ext,
+		Prompt:    strings.TrimSpace(req.Prompt),
+		Note:      strings.TrimSpace(req.Note),
+		Source:    strings.TrimSpace(req.Source),
+	})
 }
 
 type nsappMLBridge struct {

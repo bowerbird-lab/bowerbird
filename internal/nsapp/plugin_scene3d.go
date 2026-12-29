@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"bowerbird/core"
 	"bowerbird/internal/plugin"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
@@ -140,8 +139,8 @@ type gpuPrimBuffers struct {
 type pluginScene3D struct {
 	cx *nsgocore.Scope
 
-	mu         sync.Mutex
-	scene      *core.GLTFScene
+	mu          sync.Mutex
+	scene       *plugin.Scene3DData
 	needsUpload bool
 	dirty      bool
 	closed     bool
@@ -195,7 +194,7 @@ func newPluginScene3D(cx *nsgocore.Scope) *pluginScene3D {
 	}
 }
 
-func (s *pluginScene3D) SetScene(scene *core.GLTFScene) {
+func (s *pluginScene3D) SetScene(scene *plugin.Scene3DData) {
 	s.mu.Lock()
 	s.scene = scene
 	s.needsUpload = true
@@ -545,10 +544,11 @@ func (s *pluginScene3D) OnDeviceLost(_ gpu.DeviceLostEvent) {
 	s.mu.Unlock()
 }
 
-func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *core.GLTFScene) {
+func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3DData) {
 	s.prims = nil
-	s.texBGs = make([]*gpu.BindGroup, len(scene.Textures))
-	for i, img := range scene.Textures {
+	decodedTextures := scene.DecodedTextures()
+	s.texBGs = make([]*gpu.BindGroup, len(decodedTextures))
+	for i, img := range decodedTextures {
 		if img == nil {
 			continue
 		}
@@ -767,11 +767,7 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 	pass.End()
 }
 
-func RenderGLTFThumbnail(filePath string, opts plugin.Render3DThumbnailOptions) (*image.RGBA, error) {
-	scene, err := core.ReadGLTFScene(filePath)
-	if err != nil {
-		return nil, err
-	}
+func RenderScene3DThumbnail(scene *plugin.Scene3DData, opts plugin.Render3DThumbnailOptions) (*image.RGBA, error) {
 	if scene == nil || len(scene.Primitives) == 0 {
 		return nil, errors.New("scene has no renderable primitives")
 	}

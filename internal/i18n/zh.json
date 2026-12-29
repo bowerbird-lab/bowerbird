@@ -92,6 +92,7 @@
     "fullscreen": "切换全屏",
     "label": "应用程序菜单",
     "logs": "运行日志…",
+    "pluginMonitor": "插件监控…",
     "openMainWindow": "显示主窗口",
     "quit": "退出 Bowerbird",
     "enterLightweight": "立即进入轻量模式",
@@ -121,6 +122,44 @@
     "statusLive": "实时日志流开启中",
     "statusPaused": "日志流已暂停",
     "title": "诊断日志"
+  },
+  "pluginMonitor": {
+    "title": "插件监控",
+    "searchPlaceholder": "搜索插件名称或 ID…",
+    "autoLive": "实时 (1s)",
+    "autoPaused": "已暂停",
+    "purgeDisabled": "清理已禁用",
+    "forceGC": "触发 GC",
+    "empty": "没有匹配的插件",
+    "filters": {
+      "all": "全部插件",
+      "running": "运行中",
+      "enabled": "已启用",
+      "disabled": "已禁用",
+      "stale": "残留异常"
+    },
+    "metrics": {
+      "processHeap": "进程堆内存",
+      "plugins": "已启用 / 总插件",
+      "windows": "窗口/页面",
+      "wasmMem": "Wasm 线性内存",
+      "jsMem": "JS 分配内存",
+      "stale": "禁用残留",
+      "staleDetected": "检测到已禁用但未释放",
+      "staleClean": "无残留"
+    },
+    "status": {
+      "enabled": "已启用",
+      "disabled": "已禁用",
+      "running": "运行中",
+      "cached": "已缓存",
+      "stale": "未释放"
+    },
+    "actions": {
+      "enable": "启用",
+      "disable": "禁用",
+      "unload": "停止并卸载"
+    }
   },
   "common": {
     "back": "返回",

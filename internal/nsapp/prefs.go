@@ -47,10 +47,9 @@ const (
 	ShellLayoutInset  = "inset"
 	ShellLayoutFramed = "framed"
 
-	RailItemAll      = "all"
-	RailItemCanvases = "canvases"
-	RailItemTags     = "tags"
-	RailItemLogs     = "logs"
+	RailItemAll  = "all"
+	RailItemTags = "tags"
+	RailItemLogs = "logs"
 )
 
 var (

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"image"
@@ -315,24 +316,6 @@ func (q *ThumbBackfillQueue) CanGenerate(item core.Item) bool {
 	if core.IsImageExtension(ext) {
 		return true
 	}
-	featureOn := func(id string) bool {
-		return q.cfg.PluginHost == nil || q.cfg.PluginHost.IsEnabled(id)
-	}
-	nativePreviewOn := func(renderer string) bool {
-		return q.cfg.PluginHost == nil || q.cfg.PluginHost.HasNativePreview(renderer, ext, item.MimeType)
-	}
-	switch {
-	case (ext == "psd" || ext == "psb") && nativePreviewOn("psd"):
-		return true
-	case ext == "hsj" && nativePreviewOn("hsj"):
-		return true
-	case ext == "ipv" && nativePreviewOn("ipv"):
-		return true
-	case ext == "pntr" && nativePreviewOn("pntr"):
-		return true
-	case MediaCategory(item) == "video" && featureOn("builtin.video"):
-		return true
-	}
 	return q.cfg.PluginHost != nil && q.cfg.PluginHost.CanGenerateThumbnail(item.Extension, item.MimeType)
 }
 
@@ -537,9 +520,6 @@ func (q *ThumbBackfillQueue) generate(ctx context.Context, task thumbTask) (*cor
 	}
 	start := time.Now()
 	ext := strings.ToLower(item.Extension)
-	featureOn := func(id string) bool {
-		return q.cfg.PluginHost == nil || q.cfg.PluginHost.IsEnabled(id)
-	}
 	pluginFallback := q.cfg.PluginHost != nil && q.cfg.PluginHost.CanGenerateThumbnail(item.Extension, item.MimeType)
 
 	if core.IsImageExtension(ext) || (!force && item.HasThumbnail && item.DominantColor == "") {
@@ -574,98 +554,6 @@ func (q *ThumbBackfillQueue) generate(ctx context.Context, task thumbTask) (*cor
 		return updated, err
 	}
 
-	nativePreviewOn := func(renderer string) bool {
-		return q.cfg.PluginHost == nil || q.cfg.PluginHost.HasNativePreview(renderer, ext, item.MimeType)
-	}
-
-	if (ext == "psd" || ext == "psb") && nativePreviewOn("psd") {
-		if err := checkAlive(); err != nil {
-			return nil, err
-		}
-		if info, img, err := core.ReadPSD(item.FilePath); err == nil && img != nil {
-			if err := checkAlive(); err != nil {
-				return nil, err
-			}
-			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, info.Width, info.Height); err == nil {
-				logThumbSuccess(item, "psd", start)
-				return updated, nil
-			}
-		} else if err != nil && !pluginFallback {
-			return nil, err
-		}
-	}
-	if ext == "hsj" && nativePreviewOn("hsj") {
-		if err := checkAlive(); err != nil {
-			return nil, err
-		}
-		if img, w, h, err := core.ReadHSJ(item.FilePath); err == nil && img != nil {
-			if err := checkAlive(); err != nil {
-				return nil, err
-			}
-			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h); err == nil {
-				logThumbSuccess(item, "hsj", start)
-				return updated, nil
-			}
-		} else if err != nil && !pluginFallback {
-			return nil, err
-		}
-	}
-	if ext == "ipv" && nativePreviewOn("ipv") {
-		if err := checkAlive(); err != nil {
-			return nil, err
-		}
-		if img, w, h, err := core.ReadIPV(item.FilePath); err == nil && img != nil {
-			if err := checkAlive(); err != nil {
-				return nil, err
-			}
-			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h); err == nil {
-				logThumbSuccess(item, "ipv", start)
-				return updated, nil
-			}
-		} else if err != nil && !pluginFallback {
-			return nil, err
-		}
-	}
-	if ext == "pntr" && nativePreviewOn("pntr") {
-		if err := checkAlive(); err != nil {
-			return nil, err
-		}
-		if img, w, h, err := core.ReadPNTR(item.FilePath); err == nil && img != nil {
-			if err := checkAlive(); err != nil {
-				return nil, err
-			}
-			if updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h); err == nil {
-				logThumbSuccess(item, "pntr", start)
-				return updated, nil
-			}
-		} else if err != nil && !pluginFallback {
-			return nil, err
-		}
-	}
-	if MediaCategory(item) == "video" && featureOn("builtin.video") {
-		if err := checkAlive(); err != nil {
-			return nil, err
-		}
-		img, w, h := core.ExtractNativeVideoFrame(item.FilePath)
-		var err error
-		if img == nil && q.cfg.ExtractVideo != nil {
-			if err := checkAlive(); err != nil {
-				return nil, err
-			}
-			img, w, h, err = q.cfg.ExtractVideo(item.FilePath, item.Width, item.Height)
-		}
-		if err == nil && img != nil {
-			if err := checkAlive(); err != nil {
-				return nil, err
-			}
-			if updated, saveErr := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h); saveErr == nil {
-				logThumbSuccess(item, "video", start)
-				return updated, nil
-			}
-		} else if err != nil && !pluginFallback {
-			return nil, err
-		}
-	}
 	if pluginFallback {
 		if err := checkAlive(); err != nil {
 			return nil, err
@@ -674,19 +562,29 @@ func (q *ThumbBackfillQueue) generate(ctx context.Context, task thumbTask) (*cor
 		if err != nil {
 			return nil, err
 		}
-		imagePath, _ := out["imagePath"].(string)
-		if imagePath == "" {
-			return nil, errors.New("plugin returned no imagePath")
-		}
-		if cleanup, _ := out["cleanup"].(bool); cleanup {
-			defer os.Remove(imagePath)
-		}
-		if err := checkAlive(); err != nil {
-			return nil, err
-		}
-		data, err := os.ReadFile(imagePath)
-		if err != nil {
-			return nil, err
+		var data []byte
+		if b64, _ := out["imageBase64"].(string); strings.TrimSpace(b64) != "" {
+			decoded, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+			if decErr != nil {
+				return nil, decErr
+			}
+			data = decoded
+		} else {
+			imagePath, _ := out["imagePath"].(string)
+			if imagePath == "" {
+				return nil, errors.New("plugin returned no imagePath or imageBase64")
+			}
+			if cleanup, _ := out["cleanup"].(bool); cleanup {
+				defer os.Remove(imagePath)
+			}
+			if err := checkAlive(); err != nil {
+				return nil, err
+			}
+			fileData, readErr := os.ReadFile(imagePath)
+			if readErr != nil {
+				return nil, readErr
+			}
+			data = fileData
 		}
 		if err := checkAlive(); err != nil {
 			return nil, err

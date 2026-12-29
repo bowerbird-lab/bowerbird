@@ -1,0 +1,49 @@
+{
+  "id": "official.image-preview",
+  "name": "Image Preview",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "preview",
+  "platforms": [
+    "desktop",
+    "mobile"
+  ],
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "native.js"
+  },
+  "description": "Native raster image preview with hardware-accelerated zoom, pan, rotation and thumbnail placeholder.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 40,
+  "extensions": [
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "webp",
+    "bmp",
+    "ico",
+    "tiff",
+    "tif",
+    "avif",
+    "heic",
+    "heif",
+    "jxl",
+    "icns"
+  ],
+  "mimePrefixes": [],
+  "supportsZoom": true,
+  "capabilities": [
+    "preview"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ],
+    "network": [],
+    "process": []
+  },
+  "settings": []
+}

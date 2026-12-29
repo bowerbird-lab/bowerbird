@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -16,14 +17,30 @@ import (
 )
 
 type sqlitePool struct {
-	mu  sync.Mutex
-	dbs map[string]*sql.DB
+	mu     sync.Mutex
+	dbs    map[string]*sql.DB
+	owners map[string]string
 }
 
 func newSQLitePool() *sqlitePool {
 	return &sqlitePool{
-		dbs: make(map[string]*sql.DB),
+		dbs:    make(map[string]*sql.DB),
+		owners: make(map[string]string),
 	}
+}
+
+func (p *sqlitePool) openFor(pluginID, dbPath string) (*sql.DB, error) {
+	db, err := p.open(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(pluginID) != "" {
+		clean := filepath.Clean(dbPath)
+		p.mu.Lock()
+		p.owners[clean] = pluginID
+		p.mu.Unlock()
+	}
+	return db, nil
 }
 
 func (p *sqlitePool) open(dbPath string) (*sql.DB, error) {
@@ -65,7 +82,44 @@ func (p *sqlitePool) closePath(dbPath string) {
 	if db, ok := p.dbs[clean]; ok {
 		_ = db.Close()
 		delete(p.dbs, clean)
+		delete(p.owners, clean)
 	}
+}
+
+func (p *sqlitePool) closePlugin(pluginID string) int {
+	if p == nil || strings.TrimSpace(pluginID) == "" {
+		return 0
+	}
+	p.mu.Lock()
+	var toClose []*sql.DB
+	for k, db := range p.dbs {
+		if p.owners[k] == pluginID {
+			toClose = append(toClose, db)
+			delete(p.dbs, k)
+			delete(p.owners, k)
+		}
+	}
+	p.mu.Unlock()
+	for _, db := range toClose {
+		_ = db.Close()
+	}
+	return len(toClose)
+}
+
+func (p *sqlitePool) dbsForPlugin(pluginID string) []string {
+	if p == nil || strings.TrimSpace(pluginID) == "" {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []string
+	for k := range p.dbs {
+		if p.owners[k] == pluginID {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (p *sqlitePool) closeAll() {
@@ -74,6 +128,7 @@ func (p *sqlitePool) closeAll() {
 	for k, db := range p.dbs {
 		_ = db.Close()
 		delete(p.dbs, k)
+		delete(p.owners, k)
 	}
 }
 
@@ -147,7 +202,7 @@ func (h *Host) buildSQLiteBinding(rt *moejs.Runtime, pl *Plugin) map[string]any 
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		db, err := h.sqlitePool.open(dbPath)
+		db, err := h.sqlitePool.openFor(pl.Manifest.ID, dbPath)
 		if err != nil {
 			return moejs.Undefined(), err
 		}

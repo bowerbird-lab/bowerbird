@@ -876,14 +876,6 @@ func (pm *PluginManager) downloadAssetToStaging(baseURL *url.URL, relativePath s
 	resp, err := pm.httpClient.Do(req)
 	dlDuration := time.Since(dlStart).Milliseconds()
 	if err != nil {
-		if strings.HasPrefix(pluginID, "official.") {
-			fallbackURL := fmt.Sprintf("https://raw.githubusercontent.com/bowerbird-lab/plugins/repo/repo/%s/%s", pluginID, relativePath)
-			RecordLog("info", "plugin", fmt.Sprintf("Asset download failed, trying official GitHub fallback: %s", fallbackURL), "", 0)
-			if fbErr := pm.downloadDirectFile(fallbackURL, destPath); fbErr == nil {
-				RecordLog("info", "plugin", fmt.Sprintf("Downloaded %s successfully from GitHub fallback", relativePath), "", 0)
-				return nil
-			}
-		}
 		RecordLog("error", "plugin", fmt.Sprintf("Failed downloading plugin asset %s: %v", assetURL.String(), err),
 			fmt.Sprintf("proxy=%s, duration=%dms", proxyDesc, dlDuration), dlDuration)
 		return fmt.Errorf("%w (proxy: %s)", err, proxyDesc)
@@ -891,14 +883,6 @@ func (pm *PluginManager) downloadAssetToStaging(baseURL *url.URL, relativePath s
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if strings.HasPrefix(pluginID, "official.") {
-			fallbackURL := fmt.Sprintf("https://raw.githubusercontent.com/bowerbird-lab/plugins/repo/repo/%s/%s", pluginID, relativePath)
-			RecordLog("info", "plugin", fmt.Sprintf("Asset HTTP %d, trying official GitHub fallback: %s", resp.StatusCode, fallbackURL), "", 0)
-			if fbErr := pm.downloadDirectFile(fallbackURL, destPath); fbErr == nil {
-				RecordLog("info", "plugin", fmt.Sprintf("Downloaded %s successfully from GitHub fallback", relativePath), "", 0)
-				return nil
-			}
-		}
 		RecordLog("error", "plugin", fmt.Sprintf("HTTP %d error downloading plugin asset %s", resp.StatusCode, assetURL.String()),
 			fmt.Sprintf("status=%s, proxy=%s, duration=%dms", resp.Status, proxyDesc, dlDuration), dlDuration)
 		return fmt.Errorf("HTTP error %d downloading %s", resp.StatusCode, assetURL.String())
@@ -917,43 +901,20 @@ func (pm *PluginManager) downloadAssetToStaging(baseURL *url.URL, relativePath s
 	return err
 }
 
-func (pm *PluginManager) downloadDirectFile(rawURL string, destPath string) error {
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", "Bowerbird-Plugin-Installer/1.0")
-
-	resp, err := pm.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP error %d from %s", resp.StatusCode, rawURL)
-	}
-
-	outFile, err := os.Create(destPath)
-	if err != nil {
-		return err
-	}
-	defer outFile.Close()
-
-	_, err = io.Copy(outFile, resp.Body)
-	return err
-}
-
 func extractPluginIDFromURL(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return ""
 	}
-	parts := strings.Split(parsed.Path, "/")
-	for _, p := range parts {
-		if strings.HasPrefix(p, "official.") {
-			name := strings.TrimSuffix(p, ".zip")
-			name = strings.TrimSuffix(name, ".json")
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	for i := len(parts) - 1; i >= 0; i-- {
+		name := strings.TrimSpace(parts[i])
+		if name == "" || name == "plugin.json" || name == "manifest.json" {
+			continue
+		}
+		name = strings.TrimSuffix(name, ".zip")
+		name = strings.TrimSuffix(name, ".json")
+		if validPluginIDRegex.MatchString(name) && strings.Contains(name, ".") {
 			return name
 		}
 	}

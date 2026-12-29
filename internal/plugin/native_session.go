@@ -170,6 +170,7 @@ func (h *Host) StartNativeSession(opts NativeSessionOptions) (*NativeSession, er
 		sess.Close()
 		return nil, err
 	}
+	h.monitor.registerJS(sess, opts.Plugin.Manifest.ID, cleanEntry)
 	return sess, nil
 }
 
@@ -215,6 +216,9 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 	})
 
 	itemSnapshot := pluginItemSnapshot(opts.Item)
+	if tp := strings.TrimSpace(opts.ThumbPath); tp != "" {
+		itemSnapshot["thumbPath"] = tp
+	}
 	canReadAsset := hasAssetPermission(opts.Plugin.Manifest, "read")
 	currentAsset := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
 		return s.rt.FromGo(itemSnapshot)
@@ -251,6 +255,34 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 		}()
 		return p, nil
 	})
+	readText := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		p, settle := s.loop.NewPromise()
+		if !canReadAsset {
+			settle(func(*moejs.Runtime) (moejs.Value, error) {
+				return moejs.Undefined(), errors.New("asset read permission denied")
+			})
+			return p, nil
+		}
+		var maxBytes int64 = 16 << 20
+		if len(args) > 0 && args[0].IsNumber() {
+			if raw, err := s.rt.ToGo(args[0]); err == nil {
+				if v := toInt64(raw); v > 0 {
+					maxBytes = v
+				}
+			}
+		}
+		filePath := opts.Item.FilePath
+		go func() {
+			data, err := readFileSlice(filePath, 0, maxBytes, maxNativeAssetReadBytes)
+			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+				if err != nil {
+					return moejs.Undefined(), err
+				}
+				return moejs.String(string(data)), nil
+			})
+		}()
+		return p, nil
+	})
 	readThumbBytes := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
 		p, settle := s.loop.NewPromise()
 		if !canReadAsset {
@@ -283,6 +315,7 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 		"assets": map[string]any{
 			"current":        currentAsset,
 			"readBytes":      readBytes,
+			"readText":       readText,
 			"readThumbBytes": readThumbBytes,
 		},
 		"settings": map[string]any{
@@ -429,12 +462,34 @@ func (s *NativeSession) DispatchFrame(dt float64, width, height float64) {
 	})
 }
 
+func (s *NativeSession) StatsSnapshot() moejs.Stats {
+	if s == nil || s.closed.Load() || s.loop == nil || s.rt == nil {
+		return moejs.Stats{}
+	}
+	ch := make(chan moejs.Stats, 1)
+	posted := s.loop.RunOnLoop(func(rt *moejs.Runtime) {
+		ch <- rt.Stats()
+	})
+	if !posted {
+		return moejs.Stats{}
+	}
+	select {
+	case st := <-ch:
+		return st
+	case <-time.After(30 * time.Millisecond):
+		return moejs.Stats{}
+	}
+}
+
 func (s *NativeSession) Close() {
 	if s == nil {
 		return
 	}
 	s.closeOnce.Do(func() {
 		s.closed.Store(true)
+		if s.host != nil {
+			s.host.monitor.unregisterJS(s)
+		}
 		if s.loop != nil {
 			done := make(chan struct{})
 			posted := s.loop.RunOnLoop(func(rt *moejs.Runtime) {

@@ -1,9 +1,14 @@
 {
   "id": "official.hsj-preview",
   "name": "HSJ Preview",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "minAppVersion": "1.0.0",
   "kind": "preview",
+  "runtime": "wasm",
+  "main": "plugin.wasm",
+  "hooks": [
+    "thumbnail"
+  ],
   "description": "Native Huashijie (.hsj) artwork preview with zoom, pan and thumbnail generation.",
   "author": "Bowerbird Team",
   "license": "MIT",
@@ -16,7 +21,8 @@
   ],
   "supportsZoom": true,
   "capabilities": [
-    "preview"
+    "preview",
+    "thumbnail"
   ],
   "builtin": false,
   "permissions": {
@@ -33,7 +39,7 @@
   ],
   "preview": {
     "mode": "native",
-    "nativeEntry": "native.js"
+    "nativeEntry": "plugin.wasm"
   },
   "cover": "cover.webp"
 }

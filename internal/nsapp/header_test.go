@@ -24,6 +24,7 @@ func TestMainHeaderModes_MinimalGalleryAndPreview(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
@@ -110,6 +111,7 @@ func TestFreeformModeHidesFilterBarAndSearchesCanvasItems(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))

@@ -64,8 +64,6 @@ func settingsCategoryColor(id string) nsgocore.Color {
 		return nsgocore.RGB(0x7C5CFA)
 	case "mobile":
 		return nsgocore.RGB(0x16A36A)
-	case "ai-image":
-		return nsgocore.RGB(0xE85D04)
 	case "mcp":
 		return nsgocore.RGB(0x2596D9)
 	case "data":

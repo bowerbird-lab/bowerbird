@@ -30,6 +30,7 @@ func setupShortcutTestWorkspace(t *testing.T) (*Host, *Workspace, *core.Service,
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 	return host, ws, svc, imported
@@ -188,69 +189,6 @@ func TestTagsViewBlocksGalleryShortcuts(t *testing.T) {
 	}
 }
 
-func TestCanvasAndDrawModalShortcutIsolation(t *testing.T) {
-	host, ws, _, items := setupShortcutTestWorkspace(t)
-	app := nsgotest.Start(
-		t,
-		MainView(host, ws),
-		nsgotest.Size(1280, 820),
-		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
-	)
-	ws.RefreshAll()
-	app.Settle()
-
-	ws.SelectItem(items[0].ID, false)
-	app.Press("id:rail-nav-canvases")
-	app.Press("id:canvas-empty-create")
-	app.Type("id:create-canvas-name", "Shortcut Board")
-	app.Press("id:create-canvas-submit")
-	app.Find("id:canvas-stage")
-
-	cur := ws.activeCanvas.Get()
-	if cur == nil {
-		t.Fatal("expected active canvas")
-	}
-	ws.AddItemsToCanvasAt(cur.ID, []string{items[0].ID}, 300, 240)
-	cur = ws.activeCanvas.Get()
-	nodeID := cur.Data.Nodes[0].ID
-	eng := ws.activeCanvasEngine
-	eng.SyncFromActiveCanvas(cur, ws.canvasRev.Get())
-
-	app.Focus("id:canvas-surface")
-	app.Key("b")
-	app.Settle()
-	if got := eng.HUD().Tool.Get(); got != canvasToolBrush {
-		t.Fatalf("expected b key on canvas to select brush, got %q", got)
-	}
-
-	app.Key("space")
-	app.Settle()
-	if ws.previewOpen.GetUntracked() {
-		t.Fatal("expected Space on canvas not to open gallery preview")
-	}
-
-	eng.OpenDrawEditor(nodeID)
-	app.Settle()
-	if ws.canvasDrawNodeID.Get() != nodeID {
-		t.Fatalf("expected canvasDrawNodeID=%q, got %q", nodeID, ws.canvasDrawNodeID.Get())
-	}
-
-	app.Key("h")
-	app.Settle()
-	if got := eng.HUD().Tool.Get(); got != canvasToolBrush {
-		t.Fatalf("expected draw modal h key not to change underlying canvas tool, got %q", got)
-	}
-
-	app.Key("Escape")
-	app.Settle()
-	if eng.HUD().EditingDrawNodeID.Get() != "" {
-		t.Fatalf("expected Escape to close draw modal, still editing %q", eng.HUD().EditingDrawNodeID.Get())
-	}
-	if ws.canvasDrawNodeID.Get() != "" {
-		t.Fatalf("expected canvasDrawNodeID cleared after Escape, got %q", ws.canvasDrawNodeID.Get())
-	}
-}
-
 func TestWorkspaceShortcutsReloadLiveOnSettingsChange(t *testing.T) {
 	host, ws, svc, _ := setupShortcutTestWorkspace(t)
 	app := nsgotest.Start(
@@ -303,86 +241,6 @@ func TestGalleryUnselectedSpaceDoesNotOpenPreview(t *testing.T) {
 	app.Settle()
 	if !ws.previewOpen.GetUntracked() {
 		t.Fatal("expected Space with an item selected to open preview")
-	}
-}
-
-func TestCanvasSpaceHoldDragsAndTapPreviewsSelectedItemNode(t *testing.T) {
-	host, ws, _, items := setupShortcutTestWorkspace(t)
-	app := nsgotest.Start(
-		t,
-		MainView(host, ws),
-		nsgotest.Size(1280, 820),
-		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
-	)
-	ws.RefreshAll()
-	app.Settle()
-
-	app.Press("id:rail-nav-canvases")
-	app.Press("id:canvas-empty-create")
-	app.Type("id:create-canvas-name", "Space Unified Board")
-	app.Press("id:create-canvas-submit")
-	app.Find("id:canvas-stage")
-
-	cur := ws.activeCanvas.Get()
-	if cur == nil {
-		t.Fatal("expected active canvas")
-	}
-	ws.AddItemsToCanvasAt(cur.ID, []string{items[0].ID}, 300, 240)
-	cur = ws.activeCanvas.Get()
-	nodeID := cur.Data.Nodes[0].ID
-	eng := ws.activeCanvasEngine
-	eng.SyncFromActiveCanvas(cur, ws.canvasRev.Get())
-
-	eng.setSelectedIDs([]string{nodeID})
-	startCam := eng.Camera()
-
-	app.Focus("id:canvas-surface")
-	app.KeyDown("space")
-	app.Settle()
-	if !eng.spaceHeld {
-		t.Fatal("expected Space KeyDown on canvas to set spaceHeld")
-	}
-	if got := eng.HUD().Cursor.Get(); got != nsgocore.CursorGrab {
-		t.Fatalf("expected CursorGrab while holding Space, got %v", got)
-	}
-	eng.HandleMouseDown(nsgocore.MouseButtonEvent{
-		Button:   nsgocore.MouseButtonLeft,
-		Position: nsgocore.Point{X: 200, Y: 200},
-	})
-	eng.HandleMouseMove(nsgocore.MouseEvent{
-		Position:      nsgocore.Point{X: 300, Y: 250},
-		PressedButton: nsgocore.MouseButtonLeft,
-	})
-	eng.HandleMouseUp(nsgocore.MouseButtonEvent{
-		Button:   nsgocore.MouseButtonLeft,
-		Position: nsgocore.Point{X: 300, Y: 250},
-	})
-	app.KeyUp("space")
-	app.Settle()
-	if ws.previewOpen.GetUntracked() {
-		t.Fatal("expected Space+drag on canvas to pan without opening preview")
-	}
-	if eng.Camera().X == startCam.X && eng.Camera().Y == startCam.Y {
-		t.Fatalf("expected canvas camera to move after Space+drag: start=%+v end=%+v", startCam, eng.Camera())
-	}
-
-	app.Key("space")
-	app.Settle()
-	if !ws.previewOpen.GetUntracked() {
-		t.Fatal("expected Space tap with selected canvas item node to open preview")
-	}
-	app.Key("space")
-	app.Settle()
-	if ws.previewOpen.GetUntracked() {
-		t.Fatal("expected second Space tap to close preview opened from canvas")
-	}
-
-	eng.setSelectedIDs(nil)
-	app.Focus("id:canvas-surface")
-	app.Key("space")
-	app.Settle()
-	if ws.previewOpen.GetUntracked() {
-		t.Fatal("expected Space tap with no canvas node selected not to open preview")
 	}
 }
 

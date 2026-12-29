@@ -100,18 +100,9 @@ var pluginIconPalettes = []pluginIconPalette{
 }
 
 func paletteForPlugin(id string) pluginIconPalette {
-	switch id {
-	case "builtin.video":
-		return pluginIconPalettes[0]
-	case "official.audio-player":
-		return pluginIconPalettes[1]
-	case core.AISearchPluginID:
-		return pluginIconPalettes[3]
-	default:
-		h := fnv.New32a()
-		_, _ = h.Write([]byte(id))
-		return pluginIconPalettes[int(h.Sum32())%len(pluginIconPalettes)]
-	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(id))
+	return pluginIconPalettes[int(h.Sum32())%len(pluginIconPalettes)]
 }
 
 func pluginDeclaredGrants(m core.PluginManifest) []string {
@@ -325,11 +316,27 @@ func renderPluginConfigPanel(
 	}
 }
 
-func isBuiltinPlugin(p core.InstalledPlugin, runtimePl *plugin.Plugin) bool {
-	if strings.HasPrefix(p.ID, "builtin.") || p.ID == "official.audio-player" {
+func isBuiltinPlugin(_ core.InstalledPlugin, runtimePl *plugin.Plugin) bool {
+	return runtimePl != nil && runtimePl.Manifest.Builtin
+}
+
+func pluginUsesML(host *Host, pluginID string) bool {
+	if host == nil || host.pluginHost == nil {
+		return false
+	}
+	pl, ok := host.pluginHost.Get(pluginID)
+	if !ok || pl == nil {
+		return false
+	}
+	if pl.Manifest.Permissions.ML {
 		return true
 	}
-	return runtimePl != nil && runtimePl.Manifest.Builtin
+	for _, c := range pl.Manifest.Capabilities {
+		if strings.EqualFold(strings.TrimSpace(c), "search") {
+			return true
+		}
+	}
+	return false
 }
 
 func canUninstallPlugin(_ core.InstalledPlugin, _ *plugin.Plugin) bool {
@@ -435,7 +442,7 @@ func togglePluginEnabled(
 		if err := svc.SetPluginEnabled(pluginID, enabled); err != nil && host != nil && host.pluginHost != nil {
 			host.pluginHost.SetEnabled(pluginID, enabled)
 		}
-		if pluginID == core.AISearchPluginID && !enabled {
+		if !enabled && pluginUsesML(host, pluginID) {
 			_ = svc.UnloadAIModel()
 		}
 	} else if host != nil && host.pluginHost != nil {
@@ -460,17 +467,7 @@ func performPluginUninstall(
 	selectedPluginID *nsgocore.Signal[string],
 	stateTick *nsgocore.Signal[int],
 ) {
-	shouldUnloadAI := pluginID == core.AISearchPluginID
-	if !shouldUnloadAI && host != nil && host.pluginHost != nil {
-		if pl, ok := host.pluginHost.Get(pluginID); ok && pl != nil {
-			for _, c := range pl.Manifest.Capabilities {
-				if strings.EqualFold(strings.TrimSpace(c), "search") {
-					shouldUnloadAI = true
-					break
-				}
-			}
-		}
-	}
+	shouldUnloadAI := pluginUsesML(host, pluginID)
 	if svc != nil {
 		_ = svc.UninstallPlugin(pluginID)
 		if shouldUnloadAI {
@@ -503,12 +500,19 @@ func renderPluginIcon(cx *nsgocore.Scope, host *Host, pluginID string, runtimePl
 		}
 	}
 	if svgFn == nil {
-		switch pluginID {
-		case "builtin.video":
-			svgFn = icons.Film
-		case "official.audio-player":
-			svgFn = icons.Music
-		default:
+		if runtimePl != nil {
+			for _, pref := range runtimePl.Manifest.MimePrefixes {
+				if strings.HasPrefix(pref, "video/") {
+					svgFn = icons.Film
+					break
+				}
+				if strings.HasPrefix(pref, "audio/") {
+					svgFn = icons.Music
+					break
+				}
+			}
+		}
+		if svgFn == nil {
 			svgFn = icons.Sparkles
 		}
 	}
@@ -802,6 +806,36 @@ func renderPluginsSectionWithState(
 			},
 		}
 
+		monitorBtn := nsgocore.View{
+			TestID: "plugins-monitor-btn",
+			Label:  tr.T("pluginMonitor.title"),
+			Role:   nsgocore.RoleButton,
+			OnPress: func(nsgocore.PressEvent) {
+				if svc != nil {
+					_ = svc.OpenPluginMonitorWindow()
+				}
+			},
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pt(34),
+				Height:         nsgocore.Pt(34),
+				CornerRadius:   999,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				FlexShrink:     nsgocore.NoShrink,
+				Cursor:         nsgocore.CursorPointer,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Background: ui.Alpha(colors.Text(), 0.065),
+					Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.11)},
+					Pressed:    &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.15)},
+				}
+			},
+			Children: []nsgocore.Node{
+				icons.Node(icons.Gauge, 14, colors.Text),
+			},
+		}
+
 		headerActions := nsgocore.View{
 			Style: nsgocore.Style{
 				Direction:  nsgocore.Row,
@@ -811,6 +845,10 @@ func renderPluginsSectionWithState(
 			},
 			Children: []nsgocore.Node{
 				searchPill,
+				ui.Tooltip{
+					Text:    tr.T("pluginMonitor.title"),
+					Trigger: monitorBtn,
+				},
 				ui.Tooltip{
 					Text:    tr.T("settings.plugins.refresh"),
 					Trigger: refreshBtn,
@@ -1542,11 +1580,7 @@ func renderPluginDetail(
 		})
 	}
 	sections = append(sections, heroRow)
-	if p.ID == core.AISearchPluginID {
-		if aiCard := renderAISearchPluginCard(cx, host, svc, tr); aiCard != nil {
-			sections = append(sections, aiCard)
-		}
-	} else if runtimePl != nil && runtimePl.Manifest.UI.Settings != nil {
+	if runtimePl != nil && runtimePl.Manifest.UI.Settings != nil {
 		if nativeSettingsCard := renderNativePluginSettingsCard(cx, host, runtimePl); nativeSettingsCard != nil {
 			sections = append(sections, nativeSettingsCard)
 		}

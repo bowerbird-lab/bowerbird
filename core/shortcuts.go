@@ -24,8 +24,6 @@ const (
 	ShortcutContextGallery      ShortcutContext = "gallery"
 	ShortcutContextGalleryPages ShortcutContext = "gallery-pages"
 	ShortcutContextPreview      ShortcutContext = "preview"
-	ShortcutContextCanvas       ShortcutContext = "canvas"
-	ShortcutContextCanvasDraw   ShortcutContext = "canvas-draw"
 )
 
 const (
@@ -89,34 +87,6 @@ const (
 	ShortcutPreviewDeleteBackspace = "preview-delete-backspace"
 )
 
-const (
-	ShortcutCanvasToolSelect      = "canvas-tool-select"
-	ShortcutCanvasToolPan         = "canvas-tool-pan"
-	ShortcutCanvasToolBrush       = "canvas-tool-brush"
-	ShortcutCanvasToolEraser      = "canvas-tool-eraser"
-	ShortcutCanvasUndo            = "canvas-undo"
-	ShortcutCanvasRedo            = "canvas-redo"
-	ShortcutCanvasGroup           = "canvas-group"
-	ShortcutCanvasUngroup         = "canvas-ungroup"
-	ShortcutCanvasDelete          = "canvas-delete"
-	ShortcutCanvasDeleteBackspace = "canvas-delete-backspace"
-	ShortcutCanvasDismiss         = "canvas-dismiss"
-	ShortcutCanvasHoldPan         = "canvas-hold-pan"
-)
-
-const (
-	ShortcutCanvasDrawToolPin    = "canvas-draw-tool-pin"
-	ShortcutCanvasDrawToolBrush  = "canvas-draw-tool-brush"
-	ShortcutCanvasDrawToolArrow  = "canvas-draw-tool-arrow"
-	ShortcutCanvasDrawToolText   = "canvas-draw-tool-text"
-	ShortcutCanvasDrawToolEraser = "canvas-draw-tool-eraser"
-	ShortcutCanvasDrawToolPan    = "canvas-draw-tool-pan"
-	ShortcutCanvasDrawUndo       = "canvas-draw-undo"
-	ShortcutCanvasDrawRedo       = "canvas-draw-redo"
-	ShortcutCanvasDrawDismiss    = "canvas-draw-dismiss"
-	ShortcutCanvasDrawHoldPan    = "canvas-draw-hold-pan"
-)
-
 type ShortcutDef struct {
 	ID      string
 	Scope   ShortcutScope
@@ -178,30 +148,6 @@ func ShortcutCatalog() []ShortcutDef {
 		{ID: ShortcutPreviewNextPage, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true, Repeat: true},
 		{ID: ShortcutPreviewDelete, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true},
 		{ID: ShortcutPreviewDeleteBackspace, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true},
-
-		{ID: ShortcutCanvasToolSelect, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-		{ID: ShortcutCanvasToolPan, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-		{ID: ShortcutCanvasToolBrush, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-		{ID: ShortcutCanvasToolEraser, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-		{ID: ShortcutCanvasUndo, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-		{ID: ShortcutCanvasRedo, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-		{ID: ShortcutCanvasGroup, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-		{ID: ShortcutCanvasUngroup, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-		{ID: ShortcutCanvasDelete, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-		{ID: ShortcutCanvasDeleteBackspace, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-		{ID: ShortcutCanvasDismiss, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-		{ID: ShortcutCanvasHoldPan, Scope: ShortcutScopeApp, Context: ShortcutContextCanvas, Fixed: true},
-
-		{ID: ShortcutCanvasDrawToolPin, Scope: ShortcutScopeApp, Context: ShortcutContextCanvasDraw, Fixed: true},
-		{ID: ShortcutCanvasDrawToolBrush, Scope: ShortcutScopeApp, Context: ShortcutContextCanvasDraw, Fixed: true},
-		{ID: ShortcutCanvasDrawToolArrow, Scope: ShortcutScopeApp, Context: ShortcutContextCanvasDraw, Fixed: true},
-		{ID: ShortcutCanvasDrawToolText, Scope: ShortcutScopeApp, Context: ShortcutContextCanvasDraw, Fixed: true},
-		{ID: ShortcutCanvasDrawToolEraser, Scope: ShortcutScopeApp, Context: ShortcutContextCanvasDraw, Fixed: true},
-		{ID: ShortcutCanvasDrawToolPan, Scope: ShortcutScopeApp, Context: ShortcutContextCanvasDraw, Fixed: true},
-		{ID: ShortcutCanvasDrawUndo, Scope: ShortcutScopeApp, Context: ShortcutContextCanvasDraw, Fixed: true},
-		{ID: ShortcutCanvasDrawRedo, Scope: ShortcutScopeApp, Context: ShortcutContextCanvasDraw, Fixed: true},
-		{ID: ShortcutCanvasDrawDismiss, Scope: ShortcutScopeApp, Context: ShortcutContextCanvasDraw, Fixed: true},
-		{ID: ShortcutCanvasDrawHoldPan, Scope: ShortcutScopeApp, Context: ShortcutContextCanvasDraw, Fixed: true},
 	}
 }
 
@@ -216,8 +162,6 @@ var shortcutSectionOrder = []ShortcutContext{
 	ShortcutContextGallery,
 	ShortcutContextGalleryPages,
 	ShortcutContextPreview,
-	ShortcutContextCanvas,
-	ShortcutContextCanvasDraw,
 }
 
 func ShortcutSections() []ShortcutSection {
@@ -351,30 +295,6 @@ var defaultShortcutBindings = func() map[string]string {
 		ShortcutPreviewNextPage:        "Down",
 		ShortcutPreviewDelete:          "Delete",
 		ShortcutPreviewDeleteBackspace: "Backspace",
-
-		ShortcutCanvasToolSelect:      "V",
-		ShortcutCanvasToolPan:         "H",
-		ShortcutCanvasToolBrush:       "B",
-		ShortcutCanvasToolEraser:      "E",
-		ShortcutCanvasUndo:            "CmdOrCtrl+Z",
-		ShortcutCanvasRedo:            "CmdOrCtrl+Shift+Z",
-		ShortcutCanvasGroup:           "CmdOrCtrl+G",
-		ShortcutCanvasUngroup:         "CmdOrCtrl+Shift+G",
-		ShortcutCanvasDelete:          "Delete",
-		ShortcutCanvasDeleteBackspace: "Backspace",
-		ShortcutCanvasDismiss:         "Escape",
-		ShortcutCanvasHoldPan:         "Space",
-
-		ShortcutCanvasDrawToolPin:    "M",
-		ShortcutCanvasDrawToolBrush:  "B",
-		ShortcutCanvasDrawToolArrow:  "A",
-		ShortcutCanvasDrawToolText:   "T",
-		ShortcutCanvasDrawToolEraser: "E",
-		ShortcutCanvasDrawToolPan:    "H",
-		ShortcutCanvasDrawUndo:       "CmdOrCtrl+Z",
-		ShortcutCanvasDrawRedo:       "CmdOrCtrl+Shift+Z",
-		ShortcutCanvasDrawDismiss:    "Escape",
-		ShortcutCanvasDrawHoldPan:    "Space",
 	}
 }()
 

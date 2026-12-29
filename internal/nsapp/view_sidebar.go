@@ -42,17 +42,9 @@ func railActionDefs(host *Host, ws *Workspace, tr *i18n.Bundle) (map[string]rail
 			icon:   icons.LayoutGrid,
 			active: func() bool {
 				nav := ws.nav.Get()
-				return nav != NavTags && nav != NavCanvases && !isPluginPageNav(nav)
+				return nav != NavTags && !isPluginPageNav(nav)
 			},
 			run: func() { ws.Navigate(NavAll, "") },
-		},
-		RailItemCanvases: {
-			id:     RailItemCanvases,
-			testID: "rail-nav-canvases",
-			label:  tr.T("canvas.nav"),
-			icon:   icons.Infinity,
-			active: func() bool { return ws.nav.Get() == NavCanvases },
-			run:    func() { ws.Navigate(NavCanvases, "") },
 		},
 		RailItemTags: {
 			id:     RailItemTags,
@@ -715,9 +707,6 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 						return renderPluginPageSidebar(cx, host, ws)
 					}
 				}
-				if ws.nav.Get() == NavCanvases {
-					return renderCanvasSidebar(cx, host, ws, tr)
-				}
 			}
 			topNode := nsgocore.View{
 				TestID: "sidebar-lib-header",
@@ -766,7 +755,6 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 						Children: []nsgocore.Node{
 							renderSmartNavSection(cx, ws, tr),
 							renderFolderTreeSection(cx, ws, tr),
-							renderLibraryCanvasSection(cx, ws, tr),
 						},
 					},
 				},

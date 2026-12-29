@@ -218,18 +218,24 @@ func ViewportImage(
 }
 
 type ImageFrameHost struct {
-	ctrl    *Controller
-	srcSig  *nsgocore.Signal[nsgocore.ImageSource]
-	verSig  *nsgocore.Signal[uint64]
-	hasSig  *nsgocore.Signal[bool]
+	ctrl           *Controller
+	srcSig         *nsgocore.Signal[nsgocore.ImageSource]
+	placeholderSig *nsgocore.Signal[nsgocore.ImageSource]
+	fallbackPath   *nsgocore.Signal[string]
+	useFallback    *nsgocore.Signal[bool]
+	verSig         *nsgocore.Signal[uint64]
+	hasSig         *nsgocore.Signal[bool]
 }
 
 func NewImageFrameHost(cx *nsgocore.Scope, ctrl *Controller) *ImageFrameHost {
 	return &ImageFrameHost{
-		ctrl:   ctrl,
-		srcSig: nsgocore.NewSignalFunc(cx, nsgocore.ImageSource{}, nil),
-		verSig: nsgocore.NewSignal[uint64](cx, 0),
-		hasSig: nsgocore.NewSignal(cx, false),
+		ctrl:           ctrl,
+		srcSig:         nsgocore.NewSignalFunc(cx, nsgocore.ImageSource{}, nil),
+		placeholderSig: nsgocore.NewSignalFunc(cx, nsgocore.ImageSource{}, nil),
+		fallbackPath:   nsgocore.NewSignal(cx, ""),
+		useFallback:    nsgocore.NewSignal(cx, false),
+		verSig:         nsgocore.NewSignal[uint64](cx, 0),
+		hasSig:         nsgocore.NewSignal(cx, false),
 	}
 }
 
@@ -244,10 +250,45 @@ func (h *ImageFrameHost) SetRGBA(rgba *image.RGBA) {
 	}
 	nextVer := h.verSig.Get() + 1
 	h.verSig.Set(nextVer)
+	h.placeholderSig.Set(nsgocore.ImageSource{})
+	h.fallbackPath.Set("")
+	h.useFallback.Set(false)
 	h.srcSig.Set(nsgocore.ImageSource{
 		Pixels:  rgba,
 		Version: nextVer,
 	})
+	h.hasSig.Set(true)
+}
+
+func (h *ImageFrameHost) SetFile(path, placeholderPath string, natW, natH int) {
+	if h == nil {
+		return
+	}
+	path = strings.TrimSpace(path)
+	placeholderPath = strings.TrimSpace(placeholderPath)
+	if path == "" {
+		path = placeholderPath
+	}
+	if path == "" {
+		return
+	}
+	if h.ctrl != nil && natW > 0 && natH > 0 {
+		h.ctrl.SetNaturalSize(float64(natW), float64(natH))
+	}
+	nextVer := h.verSig.Get() + 1
+	h.verSig.Set(nextVer)
+	var ph nsgocore.ImageSource
+	if placeholderPath != "" && placeholderPath != path {
+		ph = nsgocore.Src(placeholderPath)
+		h.fallbackPath.Set(placeholderPath)
+	} else {
+		h.fallbackPath.Set("")
+	}
+	h.placeholderSig.Set(ph)
+	h.useFallback.Set(false)
+	src := nsgocore.Src(path)
+	src.Version = nextVer
+	h.srcSig.Set(src)
 	h.hasSig.Set(true)
 }
 
@@ -260,6 +301,9 @@ func (h *ImageFrameHost) SetSource(src nsgocore.ImageSource, natW, natH int) {
 	}
 	nextVer := h.verSig.Get() + 1
 	h.verSig.Set(nextVer)
+	h.placeholderSig.Set(nsgocore.ImageSource{})
+	h.fallbackPath.Set("")
+	h.useFallback.Set(false)
 	src.Version = nextVer
 	h.srcSig.Set(src)
 	h.hasSig.Set(true)
@@ -270,6 +314,9 @@ func (h *ImageFrameHost) Clear() {
 		return
 	}
 	h.hasSig.Set(false)
+	h.useFallback.Set(false)
+	h.fallbackPath.Set("")
+	h.placeholderSig.Set(nsgocore.ImageSource{})
 	h.srcSig.Set(nsgocore.ImageSource{})
 }
 
@@ -284,13 +331,27 @@ func (h *ImageFrameHost) Render(onError func(error)) nsgocore.Node {
 	if h == nil {
 		return nil
 	}
-	return ViewportImage(
+	return renderViewportImage(
 		h.ctrl,
 		func() nsgocore.ImageSource {
 			_ = h.verSig.Get()
+			if h.useFallback.Get() {
+				if fb := h.fallbackPath.Get(); fb != "" {
+					return nsgocore.Src(fb)
+				}
+			}
 			return h.srcSig.Get()
 		},
-		onError,
+		h.placeholderSig.GetUntracked(),
+		func(err error) {
+			if !h.useFallback.Get() && h.fallbackPath.Get() != "" {
+				h.useFallback.Set(true)
+				return
+			}
+			if onError != nil {
+				onError(err)
+			}
+		},
 	)
 }
 

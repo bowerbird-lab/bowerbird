@@ -2,12 +2,10 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 
 	"bowerbird/core"
-	"bowerbird/pkg/mcpserver"
 
 	"github.com/MoeForge/moejs"
 )
@@ -18,6 +16,7 @@ type LibraryImportRequest struct {
 	Name     string
 	Prompt   string
 	Note     string
+	Source   string
 	Tags     []string
 }
 
@@ -26,13 +25,7 @@ type LibraryBridge interface {
 	ListItems(limit, offset int, query string) ([]core.Item, int, error)
 	GetItem(id string) (*core.Item, error)
 	ImportItem(req LibraryImportRequest) (*core.Item, error)
-	ListCanvases() ([]core.CanvasSummary, error)
-	GetCanvas(id string) (*core.Canvas, error)
-	CreateCanvas(name string, itemIDs []string) (*core.Canvas, error)
-	SaveCanvasData(id string, data core.CanvasData) (*core.Canvas, error)
-	DeleteCanvas(id string) error
-	RenderCanvasHeadless(ctx context.Context, args map[string]any) (*mcpserver.DynamicToolResult, error)
-	GetLegacyAIImageSettings() core.AIImageSettings
+	CreateItemVersion(itemID string, req LibraryImportRequest) (*core.Item, error)
 }
 
 type MLBridge interface {
@@ -139,48 +132,7 @@ func (h *Host) buildLibraryBinding(callCtx context.Context, rt *moejs.Runtime, p
 		}
 		return rt.FromGo(pluginItemSnapshot(*it))
 	})
-	renderCanvasFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return moejs.Undefined(), errors.New("library bridge unavailable")
-		}
-		params := map[string]any{}
-		if len(args) > 0 && args[0].IsObject() {
-			if raw, err := rt.ToGo(args[0]); err == nil {
-				if m, ok := raw.(map[string]any); ok {
-					params = m
-				}
-			}
-		}
-		res, err := b.RenderCanvasHeadless(callCtx, params)
-		if err != nil {
-			return moejs.Undefined(), err
-		}
-		return rt.FromGo(res)
-	})
-	listCanvasesFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return rt.FromGo([]any{})
-		}
-		list, err := b.ListCanvases()
-		if err != nil {
-			return moejs.Undefined(), err
-		}
-		return rt.FromGo(list)
-	})
-	getCanvasFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return moejs.Null(), nil
-		}
-		c, err := b.GetCanvas(strings.TrimSpace(moejs.Arg(args, 0).String()))
-		if err != nil || c == nil {
-			return moejs.Null(), nil
-		}
-		return rt.FromGo(c)
-	})
-	createCanvasFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+	createItemVersionFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		if !canWrite {
 			return moejs.Undefined(), errors.New("asset write permission denied")
 		}
@@ -188,68 +140,30 @@ func (h *Host) buildLibraryBinding(callCtx context.Context, rt *moejs.Runtime, p
 		if b == nil {
 			return moejs.Undefined(), errors.New("library bridge unavailable")
 		}
-		name := strings.TrimSpace(moejs.Arg(args, 0).String())
-		var itemIDs []string
-		if len(args) > 1 && args[1].IsObject() {
-			if raw, err := rt.ToGo(args[1]); err == nil {
-				if list, ok := raw.([]any); ok {
-					for _, x := range list {
-						if s, ok := x.(string); ok && strings.TrimSpace(s) != "" {
-							itemIDs = append(itemIDs, strings.TrimSpace(s))
-						}
-					}
-				}
-			}
+		if len(args) == 0 || !args[0].IsObject() {
+			return moejs.Undefined(), errors.New("createItemVersion requires an options object")
 		}
-		c, err := b.CreateCanvas(name, itemIDs)
+		raw, err := rt.ToGo(args[0])
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		return rt.FromGo(c)
-	})
-
-	saveCanvasFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
-		if !canWrite {
-			return moejs.Undefined(), errors.New("asset write permission denied")
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return moejs.Undefined(), errors.New("createItemVersion requires an options object")
 		}
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return moejs.Undefined(), errors.New("library bridge unavailable")
-		}
-		id := strings.TrimSpace(moejs.Arg(args, 0).String())
-		if id == "" || len(args) < 2 || !args[1].IsObject() {
-			return moejs.Undefined(), errors.New("canvas id and data are required")
-		}
-		raw, err := rt.ToGo(args[1])
+		itemID, _ := m["itemId"].(string)
+		req := LibraryImportRequest{}
+		req.Base64, _ = m["base64"].(string)
+		req.Filename, _ = m["filename"].(string)
+		req.Name, _ = m["name"].(string)
+		req.Prompt, _ = m["prompt"].(string)
+		req.Note, _ = m["note"].(string)
+		req.Source, _ = m["source"].(string)
+		it, err := b.CreateItemVersion(strings.TrimSpace(itemID), req)
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		encoded, err := json.Marshal(raw)
-		if err != nil {
-			return moejs.Undefined(), err
-		}
-		var data core.CanvasData
-		if err := json.Unmarshal(encoded, &data); err != nil {
-			return moejs.Undefined(), err
-		}
-		c, err := b.SaveCanvasData(id, data)
-		if err != nil {
-			return moejs.Undefined(), err
-		}
-		return rt.FromGo(c)
-	})
-	deleteCanvasFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
-		if !canWrite {
-			return moejs.Undefined(), errors.New("asset write permission denied")
-		}
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return moejs.Undefined(), errors.New("library bridge unavailable")
-		}
-		if err := b.DeleteCanvas(strings.TrimSpace(moejs.Arg(args, 0).String())); err != nil {
-			return moejs.Undefined(), err
-		}
-		return moejs.Bool(true), nil
+		return rt.FromGo(pluginItemSnapshot(*it))
 	})
 	importItemFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		if !canWrite {
@@ -289,26 +203,12 @@ func (h *Host) buildLibraryBinding(callCtx context.Context, rt *moejs.Runtime, p
 		}
 		return rt.FromGo(pluginItemSnapshot(*it))
 	})
-	legacyAISettingsFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return rt.FromGo(map[string]any{})
-		}
-		return rt.FromGo(b.GetLegacyAIImageSettings())
-	})
-
 	return map[string]any{
-		"activePath":               activePathFn,
-		"listItems":                listItemsFn,
-		"getItem":                  getItemFn,
-		"importItem":               importItemFn,
-		"listCanvases":             listCanvasesFn,
-		"getCanvas":                getCanvasFn,
-		"createCanvas":             createCanvasFn,
-		"saveCanvasData":           saveCanvasFn,
-		"deleteCanvas":             deleteCanvasFn,
-		"renderCanvasHeadless":     renderCanvasFn,
-		"getLegacyAIImageSettings": legacyAISettingsFn,
+		"activePath":        activePathFn,
+		"listItems":         listItemsFn,
+		"getItem":           getItemFn,
+		"importItem":        importItemFn,
+		"createItemVersion": createItemVersionFn,
 	}
 }
 

@@ -3,6 +3,7 @@
 package wasmplugin
 
 import (
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,9 @@ func rawGPUSetCardRects(ptr, byteLen uint32) int32
 
 //go:wasmimport bowerbird input_set_coalesce
 func rawInputSetCoalesce(enabled uint32) int32
+
+//go:wasmimport bowerbird gpu_set_rgba
+func rawGPUSetRGBA(ptr, byteLen, width, height uint32) int32
 
 const (
 	PointerDown  uint32 = 0
@@ -564,6 +568,159 @@ func Render2D(spec map[string]any) (map[string]any, error) {
 
 func LibraryImportItem(req map[string]any) (any, error) {
 	return CallHost("library.importItem", req)
+}
+
+func LibraryCreateItemVersion(itemID string, req map[string]any) (any, error) {
+	payload := map[string]any{"itemId": itemID}
+	for k, v := range req {
+		payload[k] = v
+	}
+	return CallHost("library.createItemVersion", payload)
+}
+
+func SQLiteExec(db, scope, query string, params ...any) (map[string]any, error) {
+	res, err := CallHost("sqlite.exec", map[string]any{
+		"db":     db,
+		"scope":  scope,
+		"sql":    query,
+		"params": params,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if m, ok := res.(map[string]any); ok {
+		return m, nil
+	}
+	return map[string]any{}, nil
+}
+
+func SQLiteQuery(db, scope, query string, params ...any) ([]map[string]any, error) {
+	res, err := CallHost("sqlite.query", map[string]any{
+		"db":     db,
+		"scope":  scope,
+		"sql":    query,
+		"params": params,
+	})
+	if err != nil {
+		return nil, err
+	}
+	rawList, _ := res.([]any)
+	out := make([]map[string]any, 0, len(rawList))
+	for _, row := range rawList {
+		if m, ok := row.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func FSReadFileBytes(path string) ([]byte, error) {
+	res, err := CallHost("fs.readFile", map[string]any{"path": path})
+	if err != nil {
+		return nil, err
+	}
+	b64, _ := res.(string)
+	if b64 == "" {
+		return nil, nil
+	}
+	return base64.StdEncoding.DecodeString(b64)
+}
+
+func AssetsReadBytes() ([]byte, error) {
+	res, err := CallHost("assets.readBytes", nil)
+	if err != nil {
+		return nil, err
+	}
+	b64, _ := res.(string)
+	if b64 == "" {
+		return nil, nil
+	}
+	return base64.StdEncoding.DecodeString(b64)
+}
+
+func AssetsReadThumbBytes() ([]byte, error) {
+	res, err := CallHost("assets.readThumbBytes", nil)
+	if err != nil {
+		return nil, err
+	}
+	b64, _ := res.(string)
+	if b64 == "" {
+		return nil, nil
+	}
+	return base64.StdEncoding.DecodeString(b64)
+}
+
+func ViewportSetRGBA(width, height int, rgba []byte) error {
+	if width <= 0 || height <= 0 || len(rgba) < width*height*4 {
+		return errors.New("invalid rgba buffer dimensions")
+	}
+	ptr := uint32(uintptr(unsafe.Pointer(&rgba[0])))
+	if rawGPUSetRGBA(ptr, uint32(width*height*4), uint32(width), uint32(height)) != 0 {
+		return errors.New("gpu_set_rgba failed")
+	}
+	return nil
+}
+
+func ViewportSetImage(encoded []byte) error {
+	_, err := CallHost("viewport.setImage", map[string]any{
+		"base64": base64.StdEncoding.EncodeToString(encoded),
+	})
+	return err
+}
+
+func ViewportSetFile(path, thumbPath string, width, height int) error {
+	_, err := CallHost("viewport.setFile", map[string]any{
+		"path":      path,
+		"thumbPath": thumbPath,
+		"width":     width,
+		"height":    height,
+	})
+	return err
+}
+
+func ViewportClear() error {
+	_, err := CallHost("viewport.clear", nil)
+	return err
+}
+
+func UIRenderStage(node map[string]any) error {
+	_, err := CallHost("ui.renderStage", node)
+	return err
+}
+
+func StatusSet(text string) error {
+	_, err := CallHost("status.set", map[string]any{"text": text})
+	return err
+}
+
+func Scene3DSetScene(scene map[string]any) error {
+	_, err := CallHost("scene3d.setScene", scene)
+	return err
+}
+
+func Scene3DSetOptions(opts map[string]any) error {
+	_, err := CallHost("scene3d.setOptions", opts)
+	return err
+}
+
+func Scene3DResetCamera() error {
+	_, err := CallHost("scene3d.resetCamera", nil)
+	return err
+}
+
+func Render3DScene(scene map[string]any, opts map[string]any) (map[string]any, error) {
+	payload := map[string]any{"scene": scene}
+	for k, v := range opts {
+		payload[k] = v
+	}
+	res, err := CallHost("render.render3DScene", payload)
+	if err != nil {
+		return nil, err
+	}
+	if m, ok := res.(map[string]any); ok {
+		return m, nil
+	}
+	return nil, errors.New("render.render3DScene returned unexpected response")
 }
 
 func TasksStart(req map[string]any) (map[string]any, error) {

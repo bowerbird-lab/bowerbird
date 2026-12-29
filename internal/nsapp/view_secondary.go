@@ -922,6 +922,12 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Title:   tr.T("logs.title"),
 									Control: appui.OutlineButton("settings-open-logs", tr.T("settings.storage.open"), icons.Terminal, func() { _ = svc.OpenLogsWindow() }),
 								},
+								{
+									ID:       "open-plugin-monitor-window",
+									Title:    tr.T("pluginMonitor.title"),
+									Keywords: []string{"plugin", "monitor", "memory", "devtools", "wasm", "插件", "监控", "内存", "调试"},
+									Control:  appui.OutlineButton("settings-open-plugin-monitor", tr.T("settings.storage.open"), icons.Gauge, func() { _ = svc.OpenPluginMonitorWindow() }),
+								},
 							},
 						},
 					},
@@ -1331,6 +1337,11 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 									appui.SmallButton(ui.ButtonGhost, "logs-reveal", tr.T("logs.revealFile"), icons.FolderOpen, func() {
 										if svc != nil {
 											_ = svc.RevealLogFile()
+										}
+									}),
+									appui.SmallButton(ui.ButtonOutline, "logs-plugin-monitor", tr.T("pluginMonitor.title"), icons.Gauge, func() {
+										if svc != nil {
+											_ = svc.OpenPluginMonitorWindow()
 										}
 									}),
 								},

@@ -3,9 +3,9 @@ package plugin
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -160,18 +160,7 @@ func TestInfiniteCanvasWasm_HeadlessTaskCompletedWritesNodeToCanvas(t *testing.T
 		t.Skipf("infinite-canvas plugin.wasm not present: %v", err)
 	}
 
-	var mu sync.Mutex
-	bridge := &noLegacyRenderLibraryBridge{
-		canvas: &core.Canvas{
-			ID:   "c1",
-			Name: "Background Gen Canvas",
-			Data: core.CanvasData{
-				Nodes: []core.CanvasNode{
-					{ID: "n_src", Kind: "item", ItemID: "item-ref-1", X: 20, Y: 40, W: 200, H: 200},
-				},
-			},
-		},
-	}
+	bridge := &noLegacyRenderLibraryBridge{libPath: t.TempDir()}
 
 	gate := make(chan struct{})
 	h := NewHost(t.TempDir())
@@ -185,6 +174,26 @@ func TestInfiniteCanvasWasm_HeadlessTaskCompletedWritesNodeToCanvas(t *testing.T
 		t.Fatal("official.infinite-canvas not loaded")
 	}
 
+	createRes, err := h.CallMCPTool(context.Background(), "official.infinite-canvas", "canvas_create", map[string]any{
+		"name":     "Background Gen Canvas",
+		"item_ids": []any{"item-ref-1"},
+	})
+	if err != nil || createRes == nil || createRes.IsError || len(createRes.Content) == 0 {
+		t.Fatalf("canvas_create failed: err=%v res=%+v", err, createRes)
+	}
+	var created struct {
+		ID   string `json:"id"`
+		Data struct {
+			Nodes []struct {
+				ID string `json:"id"`
+			} `json:"nodes"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(createRes.Content[0].Text), &created); err != nil || created.ID == "" || len(created.Data.Nodes) == 0 {
+		t.Fatalf("unexpected canvas_create output: %s", createRes.Content[0].Text)
+	}
+	srcNodeID := created.Data.Nodes[0].ID
+
 	task, err := h.StartPluginTask(pl, TaskStartRequest{
 		Kind:           "ai.generateImage",
 		Label:          "Generating · Image",
@@ -194,14 +203,14 @@ func TestInfiniteCanvasWasm_HeadlessTaskCompletedWritesNodeToCanvas(t *testing.T
 			"saveToLibrary": true,
 		},
 		Meta: map[string]any{
-			"canvasId":     "c1",
+			"canvasId":     created.ID,
 			"nodeId":       "gen_bg_1",
 			"x":            280.0,
 			"y":            40.0,
 			"w":            320.0,
 			"h":            240.0,
 			"prompt":       "cyberpunk garden",
-			"sourceNodeId": "n_src",
+			"sourceNodeId": srcNodeID,
 		},
 	})
 	if err != nil {
@@ -219,30 +228,52 @@ func TestInfiniteCanvasWasm_HeadlessTaskCompletedWritesNodeToCanvas(t *testing.T
 		time.Sleep(30 * time.Millisecond)
 	}
 
-	mu.Lock()
-	defer mu.Unlock()
 	tk, _ := h.GetPluginTask("official.infinite-canvas", task.ID)
 	if tk.Status != TaskStatusCompleted || !tk.Applied {
 		t.Fatalf("expected infinite-canvas headless taskCompleted to apply, got %+v", tk)
 	}
+	getRes, err := h.CallMCPTool(context.Background(), "official.infinite-canvas", "canvas_get", map[string]any{
+		"canvas_id": created.ID,
+	})
+	if err != nil || getRes == nil || getRes.IsError || len(getRes.Content) == 0 {
+		t.Fatalf("canvas_get failed: err=%v res=%+v", err, getRes)
+	}
+	var got struct {
+		Data struct {
+			Nodes []struct {
+				ID     string  `json:"id"`
+				Kind   string  `json:"kind"`
+				ItemID string  `json:"itemId"`
+				X      float64 `json:"x"`
+				W      float64 `json:"w"`
+			} `json:"nodes"`
+			Edges []struct {
+				FromNodeID string `json:"fromNodeId"`
+				ToNodeID   string `json:"toNodeId"`
+			} `json:"edges"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(getRes.Content[0].Text), &got); err != nil {
+		t.Fatalf("unmarshal canvas_get: %v", err)
+	}
 	foundNode := false
-	for _, n := range bridge.canvas.Data.Nodes {
+	for _, n := range got.Data.Nodes {
 		if n.ID == "gen_bg_1" && n.Kind == "item" && n.ItemID == "item-gen-42" && n.X == 280 && n.W == 320 {
 			foundNode = true
 			break
 		}
 	}
 	if !foundNode {
-		t.Fatalf("expected generated item node persisted to canvas data headlessly, got nodes=%+v", bridge.canvas.Data.Nodes)
+		t.Fatalf("expected generated item node persisted to canvas data headlessly, got nodes=%+v", got.Data.Nodes)
 	}
 	foundEdge := false
-	for _, e := range bridge.canvas.Data.Edges {
-		if e.FromNodeID == "n_src" && e.ToNodeID == "gen_bg_1" {
+	for _, e := range got.Data.Edges {
+		if e.FromNodeID == srcNodeID && e.ToNodeID == "gen_bg_1" {
 			foundEdge = true
 			break
 		}
 	}
 	if !foundEdge {
-		t.Fatalf("expected connecting edge n_src -> gen_bg_1 persisted headlessly, got edges=%+v", bridge.canvas.Data.Edges)
+		t.Fatalf("expected connecting edge %s -> gen_bg_1 persisted headlessly, got edges=%+v", srcNodeID, got.Data.Edges)
 	}
 }

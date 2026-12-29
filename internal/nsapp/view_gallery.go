@@ -10,6 +10,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	"bowerbird/internal/plugin"
 	"bowerbird/pkg/gallery"
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/thumb"
@@ -1522,28 +1523,34 @@ func itemContextMenu(ws *Workspace, tr *i18n.Bundle, item core.Item) []desktop.M
 		items = append(items, desktop.MenuItem{Label: tr.T("contextMenu.addToFolder"), Items: sub})
 	}
 
-	canvasSub := make([]desktop.MenuItem, 0, len(ws.canvases.Get())+2)
-	for _, cv := range ws.canvases.Get() {
-		c := cv
-		canvasSub = append(canvasSub, desktop.MenuItem{
-			Label: c.Name,
-			OnSelect: func() {
-				ws.AddItemsToCanvasByID(c.ID, sel)
-			},
-		})
+	if ws.host != nil && ws.host.pluginHost != nil {
+		actCtx := ws.BuildPluginItemContext(sel, &item)
+		pluginActs := ws.host.pluginHost.Actions(actCtx)
+		if len(pluginActs) > 0 {
+			var buildMenuItems func(list []plugin.Action) []desktop.MenuItem
+			buildMenuItems = func(list []plugin.Action) []desktop.MenuItem {
+				out := make([]desktop.MenuItem, 0, len(list))
+				for _, pa := range list {
+					act := pa
+					if len(act.Items) > 0 {
+						out = append(out, desktop.MenuItem{
+							Label: act.Title,
+							Items: buildMenuItems(act.Items),
+						})
+					} else {
+						out = append(out, desktop.MenuItem{
+							Label: act.Title,
+							OnSelect: func() {
+								ws.ExecutePluginAction(act.ID, actCtx)
+							},
+						})
+					}
+				}
+				return out
+			}
+			items = append(items, buildMenuItems(pluginActs)...)
+		}
 	}
-	if len(canvasSub) > 0 {
-		canvasSub = append(canvasSub, desktop.MenuItem{Separator: true})
-	}
-	canvasSub = append(canvasSub, desktop.MenuItem{
-		Label: tr.T("canvas.createFromSelection"),
-		OnSelect: func() {
-			ws.createCanvasItemIDs.Set(slices.Clone(sel))
-			ws.canvasNameDraft.Set("")
-			ws.createCanvasOpen.Set(true)
-		},
-	})
-	items = append(items, desktop.MenuItem{Label: tr.T("canvas.sendToCanvas"), Items: canvasSub})
 
 	if ws.nav.Get() == NavFolder && ws.folderID.Get() != "" {
 		curFolder := ws.folderID.Get()

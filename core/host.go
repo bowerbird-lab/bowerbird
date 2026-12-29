@@ -7,8 +7,6 @@ type WorkspaceStateProvider interface {
 	GetWorkspaceContext(includeItems bool) (*mcpserver.WorkspaceContext, error)
 	GetWindowContext(windowKey string, includeItems bool) (*mcpserver.WorkspaceContext, error)
 	SetWorkspaceView(update mcpserver.WorkspaceViewUpdate) (*mcpserver.WorkspaceContext, error)
-	GetCanvasState(windowKey string) (*mcpserver.CanvasState, error)
-	RefreshActiveCanvas(canvasID string)
 }
 
 type WindowSpec struct {

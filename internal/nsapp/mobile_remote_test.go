@@ -12,6 +12,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/pkg/connect"
+	"bowerbird/pkg/preview"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -98,6 +99,8 @@ func TestMobileRemoteGalleryScrollLoadMore(t *testing.T) {
 
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	host.pluginHost.SetLocalDirs(filepath.Join("..", "..", "plugins"))
+	host.SyncPlugins()
 	host.peerEnv = connect.Env{HasHost: true}
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
@@ -161,6 +164,8 @@ func TestMobileBuiltInImagePreviewAndOverlays(t *testing.T) {
 
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	host.pluginHost.SetLocalDirs(filepath.Join("..", "..", "plugins"))
+	host.SyncPlugins()
 	host.peerEnv = connect.Env{HasHost: true}
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
@@ -201,13 +206,15 @@ func TestMobileBuiltInImagePreviewAndOverlays(t *testing.T) {
 		t.Fatalf("expected remote preview FilePath to use remote original URL, got %q", built.FilePath)
 	}
 
-	rgba, w, h, err := decodeRasterPreview("svg")(svgItem.FilePath)
-	if err != nil || rgba == nil || w <= 0 || h <= 0 {
-		t.Fatalf("expected remote SVG decodeRasterPreview to succeed, got rgba=%v %dx%d err=%v", rgba != nil, w, h, err)
+	builtSVG := buildPreviewItem(host, ws, nil, svgItem, MediaKind(svgItem))
+	if builtSVG.Kind != preview.KindCustom || !builtSVG.AllowZoom {
+		t.Fatalf("expected remote SVG to match svg-preview plugin, got kind=%q allowZoom=%v", builtSVG.Kind, builtSVG.AllowZoom)
 	}
 
 	ws.OpenPreview(pngItem.ID)
-	app.Settle()
+	app.WaitUntil(3*time.Second, func() bool {
+		return app.Exists("id:preview-image")
+	})
 	app.Find("id:preview-overlay")
 	app.Find("id:preview-stage")
 	app.Find("id:preview-image")
@@ -274,6 +281,8 @@ func TestMobileLibrarySwitcherGroupsByComputerAndSwitchesAllLibs(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	host.pluginHost.SetLocalDirs(filepath.Join("..", "..", "plugins"))
+	host.SyncPlugins()
 	host.peerEnv = connect.Env{HasHost: true}
 	core.AttachHost(svc, host)
 	recA := connect.PeerRecord{

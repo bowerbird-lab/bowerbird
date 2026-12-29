@@ -24,10 +24,11 @@ import (
 type wasmStateKey struct{}
 
 type wasmHostCallState struct {
-	host            *Host
-	plugin          *Plugin
-	hook            string
-	extraCall       func(method string, args map[string]any) (any, error)
+	host             *Host
+	plugin           *Plugin
+	hook             string
+	allowedAssetPath string
+	extraCall        func(method string, args map[string]any) (any, error)
 	onCapsules      func(raw []byte) error
 	onAppendBaked   func(raw []byte) error
 	onLiveReset     func() error
@@ -37,6 +38,7 @@ type wasmHostCallState struct {
 	onSetMarquee    func(active bool, x0, y0, x1, y1 float32) error
 	onSetCardRects  func(raw []byte) error
 	onSetCoalesce   func(enabled bool)
+	onSetRGBA       func(raw []byte, width, height int) error
 }
 
 type cachedWasmModule struct {
@@ -115,6 +117,9 @@ func (wp *wasmPool) ensureRuntime(ctx context.Context) (wazero.Runtime, error) {
 		NewFunctionBuilder().
 		WithFunc(wasmInputSetCoalesceTrampoline).
 		Export("input_set_coalesce").
+		NewFunctionBuilder().
+		WithFunc(wasmGPUSetRGBATrampoline).
+		Export("gpu_set_rgba").
 		Instantiate(ctx)
 	if err != nil {
 		_ = r.Close(ctx)
@@ -159,6 +164,44 @@ func (wp *wasmPool) compileFile(ctx context.Context, absPath string) (wazero.Run
 	}
 	wp.mu.Unlock()
 	return r, compiled, nil
+}
+
+func (wp *wasmPool) evictDir(dir string) int {
+	if wp == nil || strings.TrimSpace(dir) == "" {
+		return 0
+	}
+	wp.mu.Lock()
+	var toClose []wazero.CompiledModule
+	for p, entry := range wp.modules {
+		if isPathWithinRoot(p, dir) {
+			if entry.compiled != nil {
+				toClose = append(toClose, entry.compiled)
+			}
+			delete(wp.modules, p)
+		}
+	}
+	wp.mu.Unlock()
+	for _, mod := range toClose {
+		_ = mod.Close(context.Background())
+	}
+	return len(toClose)
+}
+
+func (wp *wasmPool) snapshotForDir(dir string) (int, int64) {
+	if wp == nil || strings.TrimSpace(dir) == "" {
+		return 0, 0
+	}
+	wp.mu.Lock()
+	defer wp.mu.Unlock()
+	var count int
+	var total int64
+	for p, entry := range wp.modules {
+		if isPathWithinRoot(p, dir) {
+			count++
+			total += entry.size
+		}
+	}
+	return count, total
 }
 
 func (wp *wasmPool) closeAll() {
@@ -408,6 +451,27 @@ func wasmInputSetCoalesceTrampoline(ctx context.Context, _ api.Module, enabled u
 	return 0
 }
 
+func wasmGPUSetRGBATrampoline(ctx context.Context, mod api.Module, ptr, byteLen, width, height uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onSetRGBA == nil || width == 0 || height == 0 {
+		return -1
+	}
+	want := uint64(width) * uint64(height) * 4
+	if uint64(byteLen) < want {
+		return -1
+	}
+	raw, ok := mod.Memory().Read(ptr, uint32(want))
+	if !ok {
+		return -1
+	}
+	copied := make([]byte, len(raw))
+	copy(copied, raw)
+	if err := state.onSetRGBA(copied, int(width), int(height)); err != nil {
+		return -1
+	}
+	return 0
+}
+
 func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method string, args map[string]any) (any, error) {
 	h := state.host
 	p := state.plugin
@@ -443,7 +507,7 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 		if err != nil {
 			return nil, err
 		}
-		db, err := h.sqlitePool.open(dbPath)
+		db, err := h.sqlitePool.openFor(p.Manifest.ID, dbPath)
 		if err != nil {
 			return nil, err
 		}
@@ -467,7 +531,7 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 		if err != nil {
 			return nil, err
 		}
-		db, err := h.sqlitePool.open(dbPath)
+		db, err := h.sqlitePool.openFor(p.Manifest.ID, dbPath)
 		if err != nil {
 			return nil, err
 		}
@@ -483,9 +547,27 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 			return nil, errors.New("fs read permission not granted")
 		}
 		target, _ := args["path"].(string)
-		resolved, err := h.resolvePluginFSPath(p, target, false)
-		if err != nil {
-			return nil, err
+		resolved := ""
+		if hasAssetPermission(p.Manifest, "read") && state.allowedAssetPath != "" {
+			cleanTarget, err1 := filepath.Abs(filepath.Clean(strings.TrimSpace(target)))
+			cleanAllowed, err2 := filepath.Abs(filepath.Clean(state.allowedAssetPath))
+			if err1 == nil && err2 == nil && (cleanTarget == cleanAllowed || isPathWithinRoot(cleanTarget, filepath.Dir(cleanAllowed))) {
+				resolved = cleanTarget
+			}
+		}
+		if resolved == "" && hasAssetPermission(p.Manifest, "read") {
+			if libPath := h.activeLibraryPath(); libPath != "" {
+				if cleanTarget, err := filepath.Abs(filepath.Clean(strings.TrimSpace(target))); err == nil && isPathWithinRoot(cleanTarget, libPath) {
+					resolved = cleanTarget
+				}
+			}
+		}
+		if resolved == "" {
+			var err error
+			resolved, err = h.resolvePluginFSPath(p, target, false)
+			if err != nil {
+				return nil, err
+			}
 		}
 		raw, err := os.ReadFile(resolved)
 		if err != nil {
@@ -524,71 +606,6 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 			return nil, err
 		}
 		return map[string]any{"ok": true, "bytes": len(data)}, nil
-
-	case "library.listCanvases":
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return []any{}, nil
-		}
-		return b.ListCanvases()
-
-	case "library.getCanvas":
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return nil, errors.New("library bridge unavailable")
-		}
-		id, _ := args["id"].(string)
-		return b.GetCanvas(id)
-
-	case "library.createCanvas":
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return nil, errors.New("library bridge unavailable")
-		}
-		name, _ := args["name"].(string)
-		var itemIDs []string
-		if rawIDs, ok := args["itemIds"].([]any); ok {
-			for _, v := range rawIDs {
-				if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
-					itemIDs = append(itemIDs, s)
-				}
-			}
-		}
-		return b.CreateCanvas(name, itemIDs)
-
-	case "library.saveCanvasData":
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return nil, errors.New("library bridge unavailable")
-		}
-		id, _ := args["id"].(string)
-		rawData, err := json.Marshal(args["data"])
-		if err != nil {
-			return nil, err
-		}
-		var data core.CanvasData
-		if err := json.Unmarshal(rawData, &data); err != nil {
-			return nil, err
-		}
-		return b.SaveCanvasData(id, data)
-
-	case "library.deleteCanvas":
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return nil, errors.New("library bridge unavailable")
-		}
-		id, _ := args["id"].(string)
-		if err := b.DeleteCanvas(id); err != nil {
-			return nil, err
-		}
-		return map[string]any{"ok": true}, nil
-
-	case "library.renderCanvasHeadless":
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return nil, errors.New("library bridge unavailable")
-		}
-		return b.RenderCanvasHeadless(ctx, args)
 
 	case "library.listItems":
 		b := h.currentLibraryBridge()
@@ -641,10 +658,28 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 		}
 		return b.ImportItem(req)
 
+	case "library.createItemVersion":
+		if !hasAssetPermission(p.Manifest, "write") {
+			return nil, errors.New("asset write permission denied")
+		}
+		b := h.currentLibraryBridge()
+		if b == nil {
+			return nil, errors.New("library bridge unavailable")
+		}
+		itemID, _ := args["itemId"].(string)
+		req := LibraryImportRequest{}
+		req.Base64, _ = args["base64"].(string)
+		req.Filename, _ = args["filename"].(string)
+		req.Name, _ = args["name"].(string)
+		req.Prompt, _ = args["prompt"].(string)
+		req.Note, _ = args["note"].(string)
+		req.Source, _ = args["source"].(string)
+		return b.CreateItemVersion(strings.TrimSpace(itemID), req)
+
 	case "ai.listProviders", "ai.listModels", "ai.chat", "ai.generateImage", "ai.generateVideo", "ai.request":
 		return h.handleAIHostCall(ctx, p, method, args)
 
-	case "render.render2D", "render.render3D":
+	case "render.render2D", "render.render3D", "render.render3DScene", "media.extractVideoFrame":
 		return h.handleRenderHostCall(ctx, p, method, args)
 
 	case "tasks.start", "tasks.list", "tasks.get", "tasks.updateMeta", "tasks.ack", "tasks.cancel":
@@ -731,6 +766,8 @@ func (h *Host) callWasmContext(ctx context.Context, p *Plugin, hook string, args
 	if p == nil || !hasHook(p.Manifest, hook) {
 		return ErrHookNotDeclared
 	}
+	doneHook := h.monitor.beginHook(p.Manifest.ID, hook)
+	defer doneHook()
 	started := time.Now()
 	argsJSON, err := json.Marshal(args)
 	if err != nil {
@@ -740,10 +777,21 @@ func (h *Host) callWasmContext(ctx context.Context, p *Plugin, hook string, args
 
 	callCtx, cancel := context.WithTimeout(ctx, h.timeout)
 	defer cancel()
+	allowedAssetPath := ""
+	if m, ok := args.(map[string]any); ok {
+		if fp, ok := m["filePath"].(string); ok && strings.TrimSpace(fp) != "" {
+			allowedAssetPath = strings.TrimSpace(fp)
+		} else if it, ok := m["item"].(map[string]any); ok {
+			if fp, ok := it["filePath"].(string); ok && strings.TrimSpace(fp) != "" {
+				allowedAssetPath = strings.TrimSpace(fp)
+			}
+		}
+	}
 	callCtx = context.WithValue(callCtx, wasmStateKey{}, &wasmHostCallState{
-		host:   h,
-		plugin: p,
-		hook:   hook,
+		host:             h,
+		plugin:           p,
+		hook:             hook,
+		allowedAssetPath: allowedAssetPath,
 	})
 
 	mod, err := h.instantiateWasm(callCtx, p, p.Manifest.Main)
@@ -818,6 +866,7 @@ type WasmNativeSessionOptions struct {
 	OnAnimateCamera func(x, y, zoom, durationMs float64) error
 	OnSetMarquee    func(active bool, x0, y0, x1, y1 float32) error
 	OnSetCardRects  func(raw []byte) error
+	OnSetRGBA       func(raw []byte, width, height int) error
 	OnError         func(error)
 	OnClose         func()
 }
@@ -879,10 +928,11 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 	}
 	s.coalesceMove.Store(true)
 	ctx = context.WithValue(ctx, wasmStateKey{}, &wasmHostCallState{
-		host:            h,
-		plugin:          opts.Plugin,
-		hook:            "native",
-		extraCall:       opts.ExtraHostCall,
+		host:             h,
+		plugin:           opts.Plugin,
+		hook:             "native",
+		allowedAssetPath: strings.TrimSpace(opts.Item.FilePath),
+		extraCall:        opts.ExtraHostCall,
 		onCapsules:      opts.OnCapsules,
 		onAppendBaked:   opts.OnAppendBaked,
 		onLiveReset:     opts.OnLiveReset,
@@ -891,6 +941,7 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		onAnimateCamera: opts.OnAnimateCamera,
 		onSetMarquee:    opts.OnSetMarquee,
 		onSetCardRects:  opts.OnSetCardRects,
+		onSetRGBA:       opts.OnSetRGBA,
 		onSetCoalesce: func(enabled bool) {
 			s.coalesceMove.Store(enabled)
 		},
@@ -955,8 +1006,11 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		}
 	}
 
+	h.monitor.registerWasm(s, opts.Plugin.Manifest.ID, entry)
+
 	go func() {
 		defer close(s.done)
+		defer h.monitor.unregisterWasm(s)
 		defer func() {
 			if r := recover(); r != nil {
 				err := fmt.Errorf("wasm native panic: %v", r)
@@ -1017,6 +1071,13 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 				if s.unmountFn != nil {
 					_, _ = s.unmountFn.Call(context.Background())
 				}
+				s.mu.Lock()
+				s.mod = nil
+				s.onEventFn = nil
+				s.onPointerFn = nil
+				s.onFrameFn = nil
+				s.unmountFn = nil
+				s.mu.Unlock()
 				_ = mod.Close(context.Background())
 				h.logPlugin("info", opts.Plugin, "wasm native closed", "entry="+entry, 0)
 				if s.onClose != nil {
@@ -1171,11 +1232,31 @@ func (s *WasmNativeSession) DispatchFrame(dt float32, width, height uint32) {
 	}
 }
 
+func (s *WasmNativeSession) MemoryBytes() uint64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.RLock()
+	mod := s.mod
+	s.mu.RUnlock()
+	if mod == nil {
+		return 0
+	}
+	mem := mod.Memory()
+	if mem == nil {
+		return 0
+	}
+	return uint64(mem.Size())
+}
+
 func (s *WasmNativeSession) Close() {
 	if s == nil {
 		return
 	}
 	s.closeOnce.Do(func() {
+		if s.host != nil {
+			s.host.monitor.unregisterWasm(s)
+		}
 		s.cancel()
 	})
 }

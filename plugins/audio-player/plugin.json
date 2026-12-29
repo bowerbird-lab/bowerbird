@@ -1,11 +1,14 @@
 {
   "id": "official.audio-player",
   "name": "Audio Player",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "minAppVersion": "1.0.0",
   "kind": "preview",
-  "native": "audio",
-  "description": "Native audio playback with spectrum bars, scrubber and technical metadata.",
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "native.js"
+  },
+  "description": "Native audio playback with scrubber, duration and playback controls.",
   "author": "Bowerbird Team",
   "license": "MIT",
   "priority": 60,
@@ -25,8 +28,11 @@
   "capabilities": [
     "preview"
   ],
-  "builtin": true,
+  "builtin": false,
   "permissions": {
+    "assets": [
+      "read"
+    ],
     "network": [],
     "process": []
   },

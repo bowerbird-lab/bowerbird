@@ -1,10 +1,15 @@
 {
   "id": "official.psd-preview",
   "name": "PSD Preview",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "minAppVersion": "1.0.0",
   "kind": "preview",
-  "description": "Native Photoshop composite preview with layer tree, zoom and document properties.",
+  "runtime": "wasm",
+  "main": "plugin.wasm",
+  "hooks": [
+    "thumbnail"
+  ],
+  "description": "Native Photoshop composite preview with layer tree, zoom, document properties and thumbnail generation.",
   "author": "Bowerbird Team",
   "license": "MIT",
   "priority": 95,
@@ -21,7 +26,8 @@
   ],
   "supportsZoom": true,
   "capabilities": [
-    "preview"
+    "preview",
+    "thumbnail"
   ],
   "builtin": false,
   "permissions": {
@@ -38,7 +44,7 @@
   ],
   "preview": {
     "mode": "native",
-    "nativeEntry": "native.js"
+    "nativeEntry": "plugin.wasm"
   },
   "cover": "cover.webp"
 }

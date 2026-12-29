@@ -55,28 +55,45 @@ function indexSingleItem(db, item, modelId) {
   return true;
 }
 
+function strictnessMinScore(strictness, isImageMode) {
+  const s = String(strictness || "").toLowerCase();
+  if (s === "strict") return isImageMode ? 0.72 : 0.30;
+  if (s === "balanced") return isImageMode ? 0.55 : 0.22;
+  if (s === "relaxed") return isImageMode ? 0.35 : 0.14;
+  return 0;
+}
+
 function runVectorSearch(args) {
   const status = host.ml.status();
   const dim = Number(status.modelDim || 512);
   const db = openVectorDB(dim);
   const text = String(args.text || "").trim();
   const refId = String(args.reference_item_id || args.referenceItemId || "").trim();
-  const limit = Math.min(Math.max(Number(args.limit || 20), 1), 100);
-  const minScore = Number(args.min_score ?? args.minScore ?? 0);
+  const refPath = String(args.reference_image_path || args.referenceImagePath || "").trim();
+  const limit = Math.min(Math.max(Number(args.limit || 20), 1), 200);
+  const hasExplicitMin = args.min_score !== undefined || args.minScore !== undefined;
+  let minScore = Number(args.min_score ?? args.minScore ?? 0);
+  if (!hasExplicitMin && args.strictness) {
+    minScore = strictnessMinScore(args.strictness, Boolean(refId || refPath));
+  }
 
-  if (!text && !refId) {
-    return { error: "Provide text or reference_item_id" };
+  if (!text && !refId && !refPath) {
+    return { error: "Provide text, reference_item_id, or referenceImagePath" };
   }
 
   let queryVec = null;
-  if (refId) {
+  let resolvedRefPath = refPath;
+  if (!resolvedRefPath && refId) {
     const refItem = host.library.getItem(refId);
     if (!refItem || !refItem.filePath) {
       return { error: "Reference item not found: " + refId };
     }
+    resolvedRefPath = refItem.filePath;
+  }
+  if (resolvedRefPath) {
     queryVec = text
-      ? host.ml.embedComposed(refItem.filePath, text)
-      : host.ml.embedImage(refItem.filePath);
+      ? host.ml.embedComposed(resolvedRefPath, text)
+      : host.ml.embedImage(resolvedRefPath);
   } else {
     queryVec = host.ml.embedText(text);
   }
@@ -92,9 +109,11 @@ function runVectorSearch(args) {
   );
 
   const results = [];
+  let topScore = 0;
   for (const row of rows) {
     const dist = Number(row.distance || 0);
     const score = Math.max(0, 1 - (dist * dist) / 2);
+    if (score > topScore) topScore = score;
     if (score < minScore) continue;
     const item = host.library.getItem(String(row.item_id));
     if (!item) continue;
@@ -113,6 +132,7 @@ function runVectorSearch(args) {
   return {
     items: results,
     total: results.length,
+    topScore: Number(topScore.toFixed(4)),
     indexedCount: getIndexedCount(db),
     modelId: status.modelId || "",
     vectorDbPath: db.path(),

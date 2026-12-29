@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"image/png"
 	"math"
@@ -67,13 +68,13 @@ func TestPluginScene3DSoftwareRender(t *testing.T) {
 	cx := nsgocore.NewRoot(nsgocore.RootOptions{})
 	defer cx.Dispose()
 
-	scene := &core.GLTFScene{
+	scene := &plugin.Scene3DData{
 		MeshCount:     1,
 		VertexCount:   3,
 		TriangleCount: 1,
 		BoundsMin:     [3]float32{-1, 0, -1},
 		BoundsMax:     [3]float32{1, 2, 1},
-		Primitives: []core.GLTFPrimitive{{
+		Primitives: []plugin.Scene3DPrimitive{{
 			Vertices: []float32{
 				-1, 0, 0, 0, 0, 1, 0, 0,
 				1, 0, 0, 0, 0, 1, 1, 0,
@@ -166,20 +167,32 @@ func buildTestTriangleGLB(t *testing.T) []byte {
 	return out.Bytes()
 }
 
-func TestRenderGLTFThumbnailAndPluginHook(t *testing.T) {
-	dir := t.TempDir()
-	glbPath := filepath.Join(dir, "sample.glb")
-	if err := os.WriteFile(glbPath, buildTestTriangleGLB(t), 0o644); err != nil {
-		t.Fatalf("write glb: %v", err)
+func TestRenderScene3DThumbnailAndPluginHook(t *testing.T) {
+	scene := &plugin.Scene3DData{
+		MeshCount:     1,
+		VertexCount:   3,
+		TriangleCount: 1,
+		BoundsMin:     [3]float32{-1, 0, -1},
+		BoundsMax:     [3]float32{1, 2, 1},
+		Primitives: []plugin.Scene3DPrimitive{{
+			Vertices: []float32{
+				-1, 0, 0, 0, 0, 1, 0, 0,
+				1, 0, 0, 0, 0, 1, 1, 0,
+				0, 2, 0, 0, 0, 1, 0.5, 1,
+			},
+			Indices:      []uint32{0, 1, 2},
+			BaseColor:    [4]float32{0.9, 0.35, 0.2, 1.0},
+			TextureIndex: -1,
+		}},
 	}
 
-	img, err := RenderGLTFThumbnail(glbPath, plugin.Render3DThumbnailOptions{
+	img, err := RenderScene3DThumbnail(scene, plugin.Render3DThumbnailOptions{
 		Width:      128,
 		Height:     128,
 		Background: "#262930",
 	})
 	if err != nil {
-		t.Fatalf("RenderGLTFThumbnail: %v", err)
+		t.Fatalf("RenderScene3DThumbnail: %v", err)
 	}
 	if img.Bounds().Dx() != 128 || img.Bounds().Dy() != 128 {
 		t.Fatalf("unexpected thumbnail size: %v", img.Bounds())
@@ -201,22 +214,39 @@ func TestRenderGLTFThumbnailAndPluginHook(t *testing.T) {
 		t.Fatalf("expected rendered 3D model pixels, got only %d non-background pixels", nonBg)
 	}
 
+	dir := t.TempDir()
+	glbPath := filepath.Join(dir, "sample.glb")
+	if err := os.WriteFile(glbPath, buildTestTriangleGLB(t), 0o644); err != nil {
+		t.Fatalf("write glb: %v", err)
+	}
 	pluginsDir := filepath.Join(dir, "plugins")
-	plDir := filepath.Join(pluginsDir, "test.glb-thumb")
+	plDir := filepath.Join(pluginsDir, "test.scene3d-thumb")
 	if err := os.MkdirAll(plDir, 0o755); err != nil {
 		t.Fatalf("mkdir plugin: %v", err)
 	}
-	manifest := `{"id":"test.glb-thumb","name":"GLB Thumb","version":"1.0.0","kind":"preview","main":"index.js","hooks":["thumbnail"],"extensions":["glb"],"permissions":{"assets":["read"]}}`
+	manifest := `{"id":"test.scene3d-thumb","name":"Scene3D Thumb","version":"1.0.0","kind":"preview","main":"index.js","hooks":["thumbnail"],"extensions":["glb"],"permissions":{"assets":["read"]}}`
 	if err := os.WriteFile(filepath.Join(plDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatalf("write manifest: %v", err)
 	}
-	script := `export async function thumbnail(ctx) { return host.scene3d.renderThumbnail(ctx.filePath, { width: 96, height: 96 }); }`
+	script := `export async function thumbnail() {
+		const res = host.render.render3DScene({
+			meshCount: 1, vertexCount: 3, triangleCount: 1,
+			boundsMin: [-1, 0, -1], boundsMax: [1, 2, 1],
+			primitives: [{
+				vertices: [-1,0,0, 0,0,1, 0,0, 1,0,0, 0,0,1, 1,0, 0,2,0, 0,0,1, 0.5,1],
+				indices: [0, 1, 2],
+				baseColor: [0.9, 0.35, 0.2, 1.0],
+				textureIndex: -1
+			}]
+		}, { width: 96, height: 96 });
+		return { imageBase64: res.base64, width: res.width, height: res.height };
+	}`
 	if err := os.WriteFile(filepath.Join(plDir, "index.js"), []byte(script), 0o644); err != nil {
 		t.Fatalf("write index.js: %v", err)
 	}
 
 	ph := plugin.NewHost(pluginsDir)
-	ph.SetRender3DThumbnailFunc(RenderGLTFThumbnail)
+	ph.SetRender3DSceneFunc(RenderScene3DThumbnail)
 	if !ph.CanGenerateThumbnail("glb", "model/gltf-binary") {
 		t.Fatal("expected CanGenerateThumbnail to return true for glb")
 	}
@@ -224,14 +254,13 @@ func TestRenderGLTFThumbnailAndPluginHook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Host.Thumbnail: %v", err)
 	}
-	imgPath, _ := out["imagePath"].(string)
-	if imgPath == "" {
-		t.Fatalf("expected non-empty imagePath, got %+v", out)
+	b64, _ := out["imageBase64"].(string)
+	if b64 == "" {
+		t.Fatalf("expected non-empty imageBase64, got %+v", out)
 	}
-	defer os.Remove(imgPath)
-	raw, err := os.ReadFile(imgPath)
+	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
-		t.Fatalf("read generated thumbnail: %v", err)
+		t.Fatalf("decode base64 thumbnail: %v", err)
 	}
 	decoded, err := png.Decode(bytes.NewReader(raw))
 	if err != nil {

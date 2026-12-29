@@ -181,6 +181,7 @@ func TestPrefsRoundTrip(t *testing.T) {
 func TestSetupView_NoLibrary(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -213,6 +214,7 @@ func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -318,6 +320,7 @@ func TestWorkspace_FiltersTagsHistoryFilmstripAndI18n(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -431,6 +434,7 @@ func TestWorkspace_FolderDeletePlanAndVariants(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -527,6 +531,7 @@ func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -600,6 +605,7 @@ func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
 func TestSettingsAndLogsViews(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -693,6 +699,7 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview", "markdown-preview")
 	host.pluginHost.SetEnabled("test.svg-preview", true)
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
@@ -746,7 +753,9 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 	}
 
 	ws.OpenPreview(pngID)
-	app.Settle()
+	app.WaitUntil(3*time.Second, func() bool {
+		return app.Exists("id:preview-image")
+	})
 	stage := app.Find("id:preview-stage")
 	stageSize := stage.Bounds().Size
 	if stageSize.Width <= 100 || stageSize.Height <= 100 {
@@ -783,7 +792,9 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 	}
 
 	ws.OpenPreview(mdID)
-	app.Settle()
+	app.WaitUntil(3*time.Second, func() bool {
+		return app.Exists("id:preview-document")
+	})
 	docView := app.Find("id:preview-document")
 	if docView.Bounds().Size.Width <= 100 || docView.Bounds().Size.Height <= 100 {
 		t.Fatalf("expected non-collapsed preview-document bounds, got %+v", docView.Bounds().Size)
@@ -830,6 +841,7 @@ func TestLibrarySwitcher_StableOrderAndDragReorder(t *testing.T) {
 	_ = gamma
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -954,6 +966,7 @@ func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -1007,6 +1020,7 @@ func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
 func TestHostWindowMaterialScopeAndLiquidGlassIsolation(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 
 	nsgotest.Start(
@@ -1048,6 +1062,7 @@ func TestHostWindowMaterialScopeAndLiquidGlassIsolation(t *testing.T) {
 func TestUpdatePrefsSkipsThemeBumpForLayoutPrefs(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 
 	nsgotest.Start(
@@ -1364,6 +1379,7 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -1421,6 +1437,7 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 func TestWorkspace_SidebarToggleButtonTogglesSidebarOpen(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 
 	libParent := filepath.Join(t.TempDir(), "Libs")
@@ -1449,6 +1466,7 @@ func TestWorkspace_SidebarToggleButtonTogglesSidebarOpen(t *testing.T) {
 func TestWorkspace_GalleryVirtualizationAndLiveZoom(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 
 	libParent := filepath.Join(t.TempDir(), "Libs")
@@ -1531,6 +1549,7 @@ func TestWorkspace_GalleryVirtualizationAndLiveZoom(t *testing.T) {
 func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 
 	libParent := filepath.Join(t.TempDir(), "Libs")
@@ -1622,6 +1641,7 @@ func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 func TestSettingsWindow_UnifiedInsetLayout(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -1756,6 +1776,7 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -1899,6 +1920,7 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2062,6 +2084,7 @@ func TestSidebarHeaderOmittedOnLinuxAndWindows(t *testing.T) {
 func TestInspectorPanelSlideAnimation(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	host.UpdatePrefs(func(p *Prefs) {
 		p.InspectorOpen = false
@@ -2115,6 +2138,7 @@ func TestInspectorPanelSlideAnimation(t *testing.T) {
 func TestGalleryContextMenuIncludesRefresh(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2250,6 +2274,7 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 func TestSettingsThemesMenuAndEditor(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2342,6 +2367,7 @@ func TestWorkspace_PagesOverlayLeftRightAndDragIDs(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2429,6 +2455,7 @@ func TestWorkspace_PreviewFilmstripScopedToCollection(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2624,6 +2651,7 @@ func TestInspectorHeaderHiddenWhenNoSelection(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2651,6 +2679,7 @@ func TestSelectedTotalSizeAndInspectorMultiGating(t *testing.T) {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 

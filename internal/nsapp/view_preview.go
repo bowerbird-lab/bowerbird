@@ -63,7 +63,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 	})
 
 	deletePreviewItem := func() {
-		if !ws.isCanvasViewActive() {
+		if !isPluginPageNav(ws.nav.Get()) {
 			ws.RequestDeleteSelected()
 		}
 	}
@@ -150,6 +150,9 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 				Style: ui.FillRest,
 				Children: []nsgocore.Node{
 					langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+						if host != nil {
+							_ = host.PluginVersion()
+						}
 						if ws.previewVariantID != nil {
 							_ = ws.previewVariantID.Get()
 						}
@@ -237,7 +240,6 @@ func renderPreviewStage(
 			OpenWithDefault: tr.T("contextMenu.openWithDefaultApp"),
 			ImageLoadFailed: tr.T("preview.imageLoadFailed"),
 		},
-		DecodePixels: decodeRasterPreview(itemExtension(item)),
 		ResolveFileIcon: func(ext, mediaKind string) thumb.FileIconStyle {
 			return host.ResolveFileIcon(ext, mediaKind)
 		},
@@ -305,8 +307,15 @@ func buildPreviewItem(host *Host, ws *Workspace, ctrl *preview.Controller, item 
 		}
 	}
 
-	if pl := host.MatchPreviewNative(item); pl != nil {
-		matched := pl
+	nativePl := host.MatchPreviewNative(item)
+	webPl := host.MatchPreviewWebView(item)
+	if webPl != nil && (nativePl == nil || webPl.Manifest.Priority > nativePl.Manifest.Priority) {
+		out.Kind = preview.KindWebView
+		out.WebView = buildPluginWebViewConfig(host, webPl, item)
+		return out
+	}
+	if nativePl != nil {
+		matched := nativePl
 		out.Kind = preview.KindCustom
 		out.AllowZoom = matched.Manifest.SupportsZoom
 		out.CustomRender = func(cx *nsgocore.Scope, _ func() preview.ViewportState) nsgocore.Node {
@@ -314,34 +323,13 @@ func buildPreviewItem(host *Host, ws *Workspace, ctrl *preview.Controller, item 
 		}
 		return out
 	}
-
-	if pl := host.MatchPreviewWebView(item); pl != nil {
+	if webPl != nil {
 		out.Kind = preview.KindWebView
-		out.WebView = buildPluginWebViewConfig(host, pl, item)
+		out.WebView = buildPluginWebViewConfig(host, webPl, item)
 		return out
 	}
 
-	if _, enabled := nativeRasterDecoder(host, ext); enabled {
-		out.Kind = preview.KindRaster
-		out.FilePath = item.FilePath
-		return out
-	}
-
-	switch {
-	case kind == "image":
-		out.Kind = preview.KindImage
-	case kind == "video" && host.NativeFeature("builtin.video"):
-		out.Kind = preview.KindVideo
-	case kind == "audio" && host.NativeFeature("official.audio-player"):
-		out.Kind = preview.KindAudio
-	case isDocumentPreviewExt(ext):
-		out.Kind = preview.KindDocument
-		if ext == "prompt" && strings.TrimSpace(item.Prompt) != "" {
-			out.InlineText = item.Prompt
-		}
-	default:
-		out.Kind = preview.KindFallback
-	}
+	out.Kind = preview.KindFallback
 	return out
 }
 
@@ -354,43 +342,6 @@ func buildPluginWebViewConfig(host *Host, pl *plugin.Plugin, item core.Item) *pr
 		SchemeHandler: func(r *nsgocore.WebSchemeRequest) *nsgocore.WebSchemeResponse {
 			return servePluginSchemeRequest(host, pl, item, r)
 		},
-	}
-}
-
-func decodeRasterPreview(ext string) preview.PixelDecoder {
-	return func(path string) (*image.RGBA, int, int, error) {
-		localPath, cleanup, err := materializeAssetFile(path, ext)
-		if err != nil {
-			return nil, 0, 0, err
-		}
-		if cleanup != nil {
-			defer cleanup()
-		}
-		var img image.Image
-		var w, h int
-		switch ext {
-		case "psd", "psb":
-			var info *core.PSDInfo
-			info, img, err = core.ReadPSD(localPath)
-			if info != nil {
-				w, h = info.Width, info.Height
-			}
-		case "hsj":
-			img, w, h, err = core.ReadHSJ(localPath)
-		case "ipv":
-			img, w, h, err = core.ReadIPV(localPath)
-		case "pntr":
-			img, w, h, err = core.ReadPNTR(localPath)
-		case "svg":
-			return decodeSVGAssetToRGBA(localPath)
-		default:
-			return nil, 0, 0, fmt.Errorf("unsupported raster extension: %s", ext)
-		}
-		rgba := imageToRGBA(img)
-		if rgba != nil && (w <= 0 || h <= 0) {
-			w, h = rgba.Bounds().Dx(), rgba.Bounds().Dy()
-		}
-		return rgba, w, h, err
 	}
 }
 
@@ -466,58 +417,14 @@ func itemExtension(item core.Item) string {
 	return ext
 }
 
-func nativeRasterDecoder(host *Host, ext string) (string, bool) {
-	var renderer string
-	switch ext {
-	case "psd", "psb":
-		renderer = "psd"
-	case "hsj":
-		renderer = "hsj"
-	case "ipv":
-		renderer = "ipv"
-	case "pntr":
-		renderer = "pntr"
-	case "svg":
-		if host != nil && host.IsMobile() {
-			return "svg", true
-		}
-		return "", false
-	default:
-		return "", false
-	}
-	if host == nil || host.pluginHost == nil {
-		return renderer, true
-	}
-	if host.pluginHost.HasNativePreview(renderer, ext, "") {
-		return renderer, true
-	}
-	if host.IsMobile() {
-		return renderer, true
-	}
-	return renderer, false
-}
-
-func isDocumentPreviewExt(ext string) bool {
-	switch ext {
-	case "md", "markdown", "mdown", "mkd", "mdwn", "mdt", "txt", "json", "js", "ts", "go", "py", "prompt":
-		return true
-	default:
-		return false
-	}
-}
-
-func previewSupportsZoom(host *Host, item core.Item, kind string) bool {
+func previewSupportsZoom(host *Host, item core.Item, _ string) bool {
 	if pl := host.MatchPreviewNative(item); pl != nil {
 		return pl.Manifest.SupportsZoom
 	}
-	if host.MatchPreviewWebView(item) != nil {
-		return false
+	if pl := host.MatchPreviewWebView(item); pl != nil {
+		return pl.Manifest.SupportsZoom
 	}
-	if kind == "image" {
-		return true
-	}
-	_, ok := nativeRasterDecoder(host, itemExtension(item))
-	return ok
+	return false
 }
 
 func filmstripBounceScale(p float64) float32 {

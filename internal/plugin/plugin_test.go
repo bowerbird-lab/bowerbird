@@ -95,22 +95,34 @@ func TestNativePluginWithoutEntryModule(t *testing.T) {
 }
 
 func TestRegisterBuiltinPersistsEnabledState(t *testing.T) {
+	if got := OfficialManifests(); len(got) != 0 {
+		t.Fatalf("expected zero hardcoded official manifests, got %d", len(got))
+	}
+	sample := Manifest{
+		ID:         "test.sample-preview",
+		Name:       "Sample Preview",
+		Version:    "1.0.0",
+		Kind:       "preview",
+		Native:     "audio",
+		Extensions: []string{"mp3"},
+		Builtin:    true,
+	}
 	dir := t.TempDir()
 	h := NewHost(dir)
-	h.RegisterBuiltin(OfficialManifests()...)
-	if !h.IsEnabled("official.audio-player") {
-		t.Fatal("builtin should start enabled")
+	h.RegisterBuiltin(sample)
+	if !h.IsEnabled(sample.ID) {
+		t.Fatal("registered manifest should start enabled")
 	}
-	h.SetEnabled("official.audio-player", false)
+	h.SetEnabled(sample.ID, false)
 
 	for i := 0; i < 2; i++ {
 		reloaded := NewHost(dir)
-		reloaded.RegisterBuiltin(OfficialManifests()...)
-		if reloaded.IsEnabled("official.audio-player") {
+		reloaded.RegisterBuiltin(sample)
+		if reloaded.IsEnabled(sample.ID) {
 			t.Fatalf("disabled state was not persisted on restart %d", i+1)
 		}
 		if got := reloaded.MatchPreview("mp3", "audio/mpeg"); got != nil {
-			t.Fatalf("disabled builtin still matched: %+v", got)
+			t.Fatalf("disabled plugin still matched: %+v", got)
 		}
 	}
 }
@@ -550,5 +562,50 @@ func TestThumbnailContextCancellation(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("expected quick cancellation, took %v", elapsed)
+	}
+}
+
+func TestScanRootPrefersNewerVersionAndFreshBuild(t *testing.T) {
+	localRoot := t.TempDir()
+	baseRoot := t.TempDir()
+	writePlugin := func(root, id, version string, mtime time.Time) string {
+		t.Helper()
+		dir := filepath.Join(root, id)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		manifestPath := filepath.Join(dir, "plugin.json")
+		manifest := `{"id":"` + id + `","name":"` + id + `","version":"` + version + `","kind":"preview","native":"image","extensions":["png"]}`
+		if err := os.WriteFile(manifestPath, []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(manifestPath, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	older := time.Now().Add(-2 * time.Hour)
+	newer := time.Now().Add(-1 * time.Minute)
+	localNewerVer := writePlugin(localRoot, "test.local-newer-ver", "2.0.0", older)
+	writePlugin(baseRoot, "test.local-newer-ver", "1.1.0", newer)
+
+	writePlugin(localRoot, "test.base-newer-ver", "1.0.0", newer)
+	baseNewerVer := writePlugin(baseRoot, "test.base-newer-ver", "2.1.0", older)
+
+	localFresher := writePlugin(localRoot, "test.same-ver-fresh", "2.0.0", newer)
+	writePlugin(baseRoot, "test.same-ver-fresh", "2.0.0", older)
+
+	h := NewHost(baseRoot)
+	h.SetLocalDirs(localRoot)
+
+	if p, ok := h.Get("test.local-newer-ver"); !ok || p.Dir != localNewerVer || p.Manifest.Version != "2.0.0" {
+		t.Fatalf("local newer version overwritten: ok=%v p=%+v", ok, p)
+	}
+	if p, ok := h.Get("test.base-newer-ver"); !ok || p.Dir != baseNewerVer || p.Manifest.Version != "2.1.0" {
+		t.Fatalf("base newer version not chosen: ok=%v p=%+v", ok, p)
+	}
+	if p, ok := h.Get("test.same-ver-fresh"); !ok || p.Dir != localFresher {
+		t.Fatalf("fresher same-version local build overwritten: ok=%v p=%+v", ok, p)
 	}
 }

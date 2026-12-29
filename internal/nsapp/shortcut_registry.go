@@ -148,21 +148,9 @@ func (w *Workspace) setPagesOverlayCoverID(id string) {
 	}
 }
 
-func (w *Workspace) setCanvasDrawNodeID(id string) {
-	if w == nil {
-		return
-	}
-	if w.canvasDrawNodeID != nil && w.canvasDrawNodeID.GetUntracked() != id {
-		w.canvasDrawNodeID.Set(id)
-	}
-}
-
 func activeShortcutContexts(ws *Workspace) []core.ShortcutContext {
 	if ws == nil {
 		return nil
-	}
-	if ws.canvasDrawNodeID != nil && ws.canvasDrawNodeID.Get() != "" {
-		return []core.ShortcutContext{core.ShortcutContextCanvasDraw, core.ShortcutContextApp}
 	}
 	if ws.previewOpen != nil && ws.previewOpen.Get() {
 		return []core.ShortcutContext{core.ShortcutContextPreview, core.ShortcutContextApp}
@@ -170,12 +158,6 @@ func activeShortcutContexts(ws *Workspace) []core.ShortcutContext {
 	nav := NavAll
 	if ws.nav != nil {
 		nav = ws.nav.Get()
-	}
-	if nav == NavCanvases || (isPluginPageNav(nav) && ws.activeCanvasEngine != nil) {
-		if ws.activeCanvas != nil && ws.activeCanvas.Get() != nil {
-			return []core.ShortcutContext{core.ShortcutContextCanvas, core.ShortcutContextApp}
-		}
-		return []core.ShortcutContext{core.ShortcutContextApp}
 	}
 	if isGalleryBrowseNav(nav) {
 		if ws.pagesOverlayCoverIDSig != nil && ws.pagesOverlayCoverIDSig.Get() != "" {
@@ -241,34 +223,6 @@ func shortcutSpecsForContext(ctx core.ShortcutContext) []shortcutKeySpec {
 			{id: core.ShortcutPreviewDelete, when: nsgocore.KeyNotEditing},
 			{id: core.ShortcutPreviewDeleteBackspace, when: nsgocore.KeyNotEditing},
 		}
-	case core.ShortcutContextCanvas:
-		return []shortcutKeySpec{
-			{id: core.ShortcutCanvasHoldPan, passthrough: true},
-			{id: core.ShortcutCanvasDismiss, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasToolSelect, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasToolPan, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasToolBrush, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasToolEraser, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasUndo, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasRedo, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasGroup, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasUngroup, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasDelete, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasDeleteBackspace, when: nsgocore.KeyNotEditing},
-		}
-	case core.ShortcutContextCanvasDraw:
-		return []shortcutKeySpec{
-			{id: core.ShortcutCanvasDrawHoldPan, passthrough: true},
-			{id: core.ShortcutCanvasDrawDismiss, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasDrawToolPin, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasDrawToolBrush, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasDrawToolArrow, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasDrawToolText, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasDrawToolEraser, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasDrawToolPan, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasDrawUndo, when: nsgocore.KeyNotEditing},
-			{id: core.ShortcutCanvasDrawRedo, when: nsgocore.KeyNotEditing},
-		}
 	default:
 		return nil
 	}
@@ -285,20 +239,16 @@ func renderShortcutHost(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.
 		if ws.pluginShortcutsRev != nil {
 			_ = ws.pluginShortcutsRev.Get()
 		}
-		if ws.canvasEngineRev != nil {
-			_ = ws.canvasEngineRev.Get()
-		}
 		isFreeform := ws.prefs != nil && ws.prefs.Get().LayoutMode == gallery.ModeFreeform
 		hasGallerySel := ws.selectedIDs != nil && len(ws.selectedIDs.Get()) > 0
 		stack := activeShortcutContexts(ws)
 		claimed := make(map[string]bool, 32)
 		previewOpen := ws.previewOpen != nil && ws.previewOpen.Get()
-		drawOpen := ws.canvasDrawNodeID != nil && ws.canvasDrawNodeID.Get() != ""
 		nav := ""
 		if ws.nav != nil {
 			nav = ws.nav.Get()
 		}
-		if !previewOpen && !drawOpen && isPluginPageNav(nav) && ws.pluginShortcuts != nil {
+		if !previewOpen && isPluginPageNav(nav) && ws.pluginShortcuts != nil {
 			for _, entry := range ws.pluginShortcuts.activeEntriesForNav(nav) {
 				b := entry.Binding
 				key := ""

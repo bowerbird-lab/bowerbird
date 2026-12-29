@@ -86,7 +86,7 @@ func renderFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Nod
 
 	return nsgocore.Show{
 		When: func() bool {
-			return ws.nav.Get() != NavTags && ws.nav.Get() != NavCanvases && !isPluginPageNav(ws.nav.Get()) && ws.prefs.Get().LayoutMode != gallery.ModeFreeform && layoutFor(host).ShowFilterBar(ws)
+			return ws.nav.Get() != NavTags && !isPluginPageNav(ws.nav.Get()) && ws.prefs.Get().LayoutMode != gallery.ModeFreeform && layoutFor(host).ShowFilterBar(ws)
 		},
 		Then: func(cx *nsgocore.Scope) nsgocore.Node {
 			if host == nil || !host.IsMobile() {
@@ -1466,19 +1466,21 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 			case st.Downloading:
 				msg = tr.Tf("aiSearch.bannerDownloading", map[string]any{
 					"percent": int(st.DownloadProgress * 100),
-					"done":    formatAISizeMB(st.DownloadBytes),
-					"total":   formatAISizeMB(st.DownloadTotal),
+					"done":    appui.FormatBytes(st.DownloadBytes),
+					"total":   appui.FormatBytes(st.DownloadTotal),
 				})
 				actions = append(actions, appui.SmallButton(ui.ButtonOutline, "ai-strip-cancel-dl", tr.T("common.cancel"), icons.X, func() {
 					ws.svc.CancelAIModelDownload()
 				}))
 			case !st.Downloaded:
-				msg = tr.Tf("aiSearch.bannerNotDownloaded", map[string]any{"size": formatAISizeMB(st.ExpectedBytes)})
+				msg = tr.Tf("aiSearch.bannerNotDownloaded", map[string]any{"size": appui.FormatBytes(st.ExpectedBytes)})
 				actions = append(actions, appui.SmallButton(ui.ButtonPrimary, "ai-strip-download", tr.T("aiSearch.downloadShortBtn"), icons.Download, func() {
 					mirror := aisearch.DefaultMirrorBaseURL
 					if host != nil && host.pluginHost != nil {
-						if saved := host.pluginHost.GetSetting(core.AISearchPluginID, "mirror"); saved != "" {
-							mirror = saved
+						if pid := host.pluginHost.SearchProviderID(); pid != "" {
+							if saved := host.pluginHost.GetSetting(pid, "mirror"); saved != "" {
+								mirror = saved
+							}
 						}
 					}
 					_ = ws.svc.DownloadAIModel(mirror)
@@ -1530,10 +1532,12 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 			default:
 				msg = st.LastError
 			}
-			if host != nil {
-				actions = append(actions, appui.SmallButton(ui.ButtonGhost, "ai-strip-settings", tr.T("aiSearch.managePluginBtn"), icons.Settings, func() {
-					host.OpenPluginSettings(core.AISearchPluginID)
-				}))
+			if host != nil && host.pluginHost != nil {
+				if pid := host.pluginHost.SearchProviderID(); pid != "" {
+					actions = append(actions, appui.SmallButton(ui.ButtonGhost, "ai-strip-settings", tr.T("aiSearch.managePluginBtn"), icons.Settings, func() {
+						host.OpenPluginSettings(pid)
+					}))
+				}
 			}
 			return nsgocore.View{
 				TestID: "ai-search-status-strip",

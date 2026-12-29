@@ -120,20 +120,6 @@ export function createVectorStore(dim: number, dbName = "vectors.db", source?: R
   };
 }
 
-export function createCanvasStore(source?: RuntimeSource) {
-  const rt = resolveRuntime(source);
-  if (!rt.library) throw new Error("assets read/write permission is required");
-  const lib = rt.library;
-  return {
-    list: () => lib.listCanvases(),
-    get: (id: string) => lib.getCanvas(id),
-    create: (name: string, itemIds?: string[]) => lib.createCanvas(name, itemIds),
-    saveData: (id: string, data: unknown) => lib.saveCanvasData(id, data),
-    remove: (id: string) => lib.deleteCanvas(id),
-    renderHeadless: (args?: Record<string, unknown>) => lib.renderCanvasHeadless(args),
-  };
-}
-
 export function importGeneratedAsset(req: HostLibraryImportRequest, source?: RuntimeSource): PluginItem {
   const rt = resolveRuntime(source);
   if (!rt.library) throw new Error("assets write permission is required");

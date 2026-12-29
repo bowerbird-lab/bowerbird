@@ -1,18 +1,22 @@
 {
-  "id": "builtin.video",
+  "id": "official.video-player",
   "name": "Video Player",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "minAppVersion": "1.0.0",
   "kind": "preview",
-  "native": "video",
+  "main": "index.js",
+  "hooks": [
+    "thumbnail"
+  ],
   "platforms": [
     "desktop",
     "mobile"
   ],
   "preview": {
-    "renderer": "video"
+    "mode": "native",
+    "nativeEntry": "native.js"
   },
-  "description": "Native video playback rendered by NSGo with ffmpeg frame decoding and native audio output.",
+  "description": "Native video playback and automatic video frame thumbnail extraction.",
   "author": "Bowerbird Team",
   "license": "MIT",
   "priority": 90,
@@ -52,10 +56,14 @@
   ],
   "supportsZoom": false,
   "capabilities": [
-    "preview"
+    "preview",
+    "thumbnail"
   ],
-  "builtin": true,
+  "builtin": false,
   "permissions": {
+    "assets": [
+      "read"
+    ],
     "network": [],
     "process": []
   },

@@ -39,7 +39,6 @@ type UserData struct {
 	DropZone               *DropZoneSettings   `json:"dropZone,omitempty"`
 	AIImage                *AIImageSettings     `json:"aiImage,omitempty"`
 	AIProviders            *AIProviderRegistry  `json:"aiProviders,omitempty"`
-	CanvasBrush            *CanvasBrushSettings `json:"canvasBrush,omitempty"`
 	UpdatedAt              int64                `json:"updatedAt"`
 }
 
@@ -770,24 +769,6 @@ func (s *UserDataStore) SetAIProviderRegistry(reg AIProviderRegistry) error {
 	defer s.mu.Unlock()
 	norm := NormalizeAIProviderRegistry(reg)
 	s.data.AIProviders = &norm
-	s.data.UpdatedAt = time.Now().Unix()
-	return s.saveLocked()
-}
-
-func (s *UserDataStore) GetCanvasBrushSettings() CanvasBrushSettings {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.data.CanvasBrush == nil {
-		return DefaultCanvasBrushSettings()
-	}
-	return NormalizeCanvasBrushSettings(*s.data.CanvasBrush)
-}
-
-func (s *UserDataStore) SetCanvasBrushSettings(settings CanvasBrushSettings) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	norm := NormalizeCanvasBrushSettings(settings)
-	s.data.CanvasBrush = &norm
 	s.data.UpdatedAt = time.Now().Unix()
 	return s.saveLocked()
 }

@@ -40,12 +40,6 @@ func (f *fakeBridge) GetWorkspaceContext(includeItems bool) (*WorkspaceContext, 
 	return f.GetWindowContext("", includeItems)
 }
 
-func (f *fakeBridge) GetCanvasState(string) (*CanvasState, error) {
-	return f.ctx.CanvasState, nil
-}
-
-func (f *fakeBridge) RefreshActiveCanvas(string) {}
-
 func (f *fakeBridge) GetWindowContext(windowKey string, includeItems bool) (*WorkspaceContext, error) {
 	if windowKey != "" && windowKey != f.ctx.WindowKey {
 		for _, w := range f.windows {
@@ -309,78 +303,6 @@ func (f *fakeBackend) RestoreItems(_ context.Context, _ string, ids []string) (i
 	return len(ids), nil
 }
 
-func (f *fakeBackend) ListCanvases(_ context.Context, _ string) ([]CanvasSummary, error) {
-	return []CanvasSummary{{ID: "cv1", Name: "Board", ItemCount: 1}}, nil
-}
-
-func (f *fakeBackend) CreateCanvas(_ context.Context, _ string, name string, itemIDs []string) (*CanvasState, error) {
-	return &CanvasState{CanvasID: "cv-new", CanvasName: name, NodeCount: len(itemIDs)}, nil
-}
-
-func (f *fakeBackend) GetCanvas(_ context.Context, _ string, canvasID string) (*CanvasState, error) {
-	return &CanvasState{CanvasID: canvasID, CanvasName: "Board", NodeCount: 1}, nil
-}
-
-func (f *fakeBackend) AddItemsToCanvas(_ context.Context, _ string, canvasID string, itemIDs []string) (*CanvasAddResult, error) {
-	return &CanvasAddResult{Canvas: &CanvasState{CanvasID: canvasID, CanvasName: "Board", NodeCount: len(itemIDs)}}, nil
-}
-
-func (f *fakeBackend) ImportItemToCanvas(_ context.Context, params CanvasImportParams) (*CanvasAddResult, error) {
-	return &CanvasAddResult{
-		Canvas:     &CanvasState{CanvasID: params.CanvasID, CanvasName: "Board", NodeCount: 1},
-		AddedItems: []ItemDetail{{ID: "imp1", Name: params.Name}},
-	}, nil
-}
-
-func (f *fakeBackend) CreateCanvasItemVersion(_ context.Context, params CanvasVersionParams) (*CanvasVersionResult, error) {
-	return &CanvasVersionResult{
-		PrimaryItem: &ItemDetail{ID: params.TargetID},
-		NewItem:     &ItemDetail{ID: "ver2", Name: params.Name},
-	}, nil
-}
-
-func (f *fakeBackend) GetAnnotatedNodeImage(_ context.Context, _ string, _ string, _ string) (*ItemImage, error) {
-	return &ItemImage{MimeType: "image/png", Data: []byte("png"), Kind: "annotated"}, nil
-}
-
-func (f *fakeBackend) RenderCanvas(_ context.Context, params RenderCanvasParams) (*RenderCanvasResult, error) {
-	return &RenderCanvasResult{
-		Data:     []byte("fake-png"),
-		MimeType: "image/png",
-		Manifest: RenderCanvasManifest{
-			Target:            params.Target,
-			CanvasID:          params.CanvasID,
-			ImageWidth:        640,
-			ImageHeight:       480,
-			MimeType:          "image/png",
-			Bytes:             8,
-			Scale:             1.0,
-			TotalNodes:        2,
-			RenderedNodeCount: 1,
-		},
-	}, nil
-}
-
-func (f *fakeBackend) CreateCollage(_ context.Context, params CreateCollageParams) (*CreateCollageResult, error) {
-	layout := params.Layout
-	if layout == "" || layout == "auto" {
-		layout = "horizontal"
-	}
-	return &CreateCollageResult{
-		Data:     []byte("fake-collage-png"),
-		MimeType: "image/png",
-		Manifest: CreateCollageManifest{
-			CanvasID:    params.CanvasID,
-			Layout:      layout,
-			ImageWidth:  800,
-			ImageHeight: 400,
-			MimeType:    "image/png",
-			Bytes:       16,
-			Saved:       params.SaveToLibrary,
-		},
-	}, nil
-}
-
 func (f *fakeBackend) WorkspaceBridge() WorkspaceBridge { return f.bridge }
 
 func connectHTTPTestClient(t *testing.T, url string, token string) *mcp.ClientSession {
@@ -556,24 +478,6 @@ func TestMCPServerSkillToolsAndAuth(t *testing.T) {
 	if err != nil || !delFolderBlocked.IsError {
 		t.Fatalf("expected delete_folder to be blocked when AllowTrash=false, err=%v res=%+v", err, delFolderBlocked)
 	}
-	listCanvasRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_canvases"})
-	if err != nil || listCanvasRes.IsError {
-		t.Fatalf("list_canvases failed: err=%v res=%+v", err, listCanvasRes)
-	}
-	impCanvasRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "import_to_canvas",
-		Arguments: map[string]any{"canvas_id": "cv1", "base64": "AAAA", "name": "New Art"},
-	})
-	if err != nil || impCanvasRes.IsError {
-		t.Fatalf("import_to_canvas failed: err=%v res=%+v", err, impCanvasRes)
-	}
-	verCanvasRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "create_canvas_item_version",
-		Arguments: map[string]any{"canvas_id": "cv1", "target_item_id": "item1", "base64": "BBBB", "name": "Art v2"},
-	})
-	if err != nil || verCanvasRes.IsError {
-		t.Fatalf("create_canvas_item_version failed: err=%v res=%+v", err, verCanvasRes)
-	}
 
 	backend.settings.AllowTrash = true
 	trashOK, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -742,72 +646,5 @@ func TestQualifiedIDHelpers(t *testing.T) {
 	}
 	if _, _, err := ResolveItemRef("lib_other", "lib_123:abc456"); err == nil {
 		t.Fatalf("expected mismatch error when explicit library conflicts with qualified ID")
-	}
-}
-
-func TestRenderCanvasMCPToolAndPrompt(t *testing.T) {
-	if Version != "1.3.0" {
-		t.Fatalf("Version = %q, want 1.3.0", Version)
-	}
-	backend := &fakeBackend{settings: Settings{Enabled: true, AllowWrite: true}}
-	srv := New(backend)
-	ts := httptest.NewServer(srv.HTTPHandler())
-	defer ts.Close()
-
-	session := connectHTTPTestClient(t, ts.URL, "")
-	defer session.Close()
-
-	ctx := context.Background()
-	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "render_canvas",
-		Arguments: map[string]any{
-			"canvas_id": "cv1",
-			"target":    "all",
-		},
-	})
-	if err != nil || res.IsError {
-		t.Fatalf("render_canvas failed: err=%v res=%+v", err, res)
-	}
-	if len(res.Content) != 2 {
-		t.Fatalf("expected 2 content parts (manifest text + image), got %d", len(res.Content))
-	}
-	textPart, ok := res.Content[0].(*mcp.TextContent)
-	if !ok || !strings.Contains(textPart.Text, `"canvasId":"cv1"`) {
-		t.Fatalf("unexpected manifest part: %#v", res.Content[0])
-	}
-	imgPart, ok := res.Content[1].(*mcp.ImageContent)
-	if !ok || imgPart.MIMEType != "image/png" || len(imgPart.Data) == 0 {
-		t.Fatalf("unexpected image part: %#v", res.Content[1])
-	}
-
-	promptRes, err := session.GetPrompt(ctx, &mcp.GetPromptParams{
-		Name:      "inspect-canvas",
-		Arguments: map[string]string{"target": "selection"},
-	})
-	if err != nil || len(promptRes.Messages) == 0 {
-		t.Fatalf("GetPrompt inspect-canvas failed: err=%v res=%+v", err, promptRes)
-	}
-
-	collageRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "create_collage",
-		Arguments: map[string]any{
-			"item_ids":        []string{"i1", "i2"},
-			"layout":          "horizontal",
-			"save_to_library": true,
-		},
-	})
-	if err != nil || collageRes.IsError {
-		t.Fatalf("create_collage failed: err=%v res=%+v", err, collageRes)
-	}
-	if len(collageRes.Content) != 2 {
-		t.Fatalf("expected 2 content parts for create_collage, got %d", len(collageRes.Content))
-	}
-	cText, ok := collageRes.Content[0].(*mcp.TextContent)
-	if !ok || !strings.Contains(cText.Text, `"layout":"horizontal"`) || !strings.Contains(cText.Text, `"saved":true`) {
-		t.Fatalf("unexpected collage manifest part: %#v", collageRes.Content[0])
-	}
-	cImg, ok := collageRes.Content[1].(*mcp.ImageContent)
-	if !ok || cImg.MIMEType != "image/png" || len(cImg.Data) == 0 {
-		t.Fatalf("unexpected collage image part: %#v", collageRes.Content[1])
 	}
 }

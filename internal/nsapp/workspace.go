@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -37,7 +38,6 @@ const (
 	NavTags          = "tags"
 	NavTrash         = "trash"
 	NavFolder        = "folder"
-	NavCanvases      = "canvases"
 )
 
 type PreviewExtension interface {
@@ -195,12 +195,10 @@ type Workspace struct {
 	variantGroupSort    map[string]variantGroupSortState
 	pagesOverlayCoverID    string
 	pagesOverlayCoverIDSig *nsgocore.Signal[string]
-	canvasDrawNodeID       *nsgocore.Signal[string]
 	shortcutSettings       *nsgocore.Signal[core.ShortcutSettings]
 	shortcuts              *ShortcutRegistry
 	pluginShortcuts        *pluginShortcutStore
 	pluginShortcutsRev     *nsgocore.Signal[uint64]
-	canvasEngineRev        *nsgocore.Signal[uint64]
 
 	previewOpen             *nsgocore.Signal[bool]
 	previewIndex            *nsgocore.Signal[int]
@@ -232,28 +230,6 @@ type Workspace struct {
 	folderDeletePending    *nsgocore.Signal[*applogic.PendingFolderDelete]
 	expandedFolders        *nsgocore.Signal[map[string]bool]
 	subfoldersCollapsed    *nsgocore.Signal[bool]
-
-	canvasID              *nsgocore.Signal[string]
-	canvases              *nsgocore.Signal[[]core.CanvasSummary]
-	activeCanvas          *nsgocore.Signal[*core.Canvas]
-	activeCanvasEngine    *CanvasEngine
-	canvasRev             *nsgocore.Signal[int]
-	canvasSelectedNodeIDs *nsgocore.Signal[[]string]
-	canvasSearchQuery     *nsgocore.Signal[string]
-	createCanvasOpen      *nsgocore.Signal[bool]
-	createCanvasItemIDs   *nsgocore.Signal[[]string]
-	renameCanvasOpen      *nsgocore.Signal[bool]
-	renameCanvasID        *nsgocore.Signal[string]
-	canvasNameDraft       *nsgocore.Signal[string]
-	deleteCanvasTarget    *nsgocore.Signal[*core.CanvasSummary]
-	aiSettingsOpen        *nsgocore.Signal[bool]
-	canvasSaveMu          sync.Mutex
-	canvasSaveTimer       *time.Timer
-	canvasPendingSaveID   string
-	canvasPendingSaveData *core.CanvasData
-	canvasItemCacheMu     sync.RWMutex
-	canvasItemCache       map[string]core.Item
-	canvasEditMu          sync.Mutex
 
 	dragPreviewCache *drag.PreviewCache
 }
@@ -443,7 +419,6 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.variantPrimary = nsgocore.NewSignal[*core.Item](cx, nil)
 	w.variantItems = nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil)
 	w.pagesOverlayCoverIDSig = nsgocore.NewSignal(cx, w.pagesOverlayCoverID)
-	w.canvasDrawNodeID = nsgocore.NewSignal(cx, "")
 	initialShortcuts := core.DefaultShortcutSettings()
 	if w.svc != nil {
 		initialShortcuts = w.svc.GetShortcutSettings()
@@ -480,23 +455,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.folderDeletePending = nsgocore.NewSignal[*applogic.PendingFolderDelete](cx, nil)
 	w.expandedFolders = nsgocore.NewSignalFunc(cx, map[string]bool{}, nil)
 	w.subfoldersCollapsed = nsgocore.NewSignal(cx, false)
-
-	w.canvasID = nsgocore.NewSignal(cx, "")
-	w.canvases = nsgocore.NewSignalFunc[[]core.CanvasSummary](cx, nil, nil)
-	w.activeCanvas = nsgocore.NewSignal[*core.Canvas](cx, nil)
-	w.canvasRev = nsgocore.NewSignal(cx, 0)
 	w.pluginShortcutsRev = nsgocore.NewSignal(cx, uint64(0))
-	w.canvasEngineRev = nsgocore.NewSignal(cx, uint64(0))
-	w.canvasSelectedNodeIDs = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
-	w.canvasSearchQuery = nsgocore.NewSignal(cx, "")
-	w.createCanvasOpen = nsgocore.NewSignal(cx, false)
-	w.createCanvasItemIDs = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
-	w.renameCanvasOpen = nsgocore.NewSignal(cx, false)
-	w.renameCanvasID = nsgocore.NewSignal(cx, "")
-	w.canvasNameDraft = nsgocore.NewSignal(cx, "")
-	w.deleteCanvasTarget = nsgocore.NewSignal[*core.CanvasSummary](cx, nil)
-	w.aiSettingsOpen = nsgocore.NewSignal(cx, false)
-	cx.Cleanup(w.FlushCanvasSave)
 
 	var pluginHost *plugin.Host
 	if w.host != nil {
@@ -683,16 +642,6 @@ func (w *Workspace) Dispose() {
 	w.canvasPos = nil
 	w.canvasPosMu.Unlock()
 	w.itemsCount.Store(0)
-	w.InvalidateCanvasItemCache()
-	w.canvasSaveMu.Lock()
-	if w.canvasSaveTimer != nil {
-		w.canvasSaveTimer.Stop()
-		w.canvasSaveTimer = nil
-	}
-	w.canvasPendingSaveID = ""
-	w.canvasPendingSaveData = nil
-	w.canvasSaveMu.Unlock()
-	w.activeCanvasEngine = nil
 	w.shortcuts = nil
 	w.itemIndexMu.Lock()
 	w.itemIndexByID = nil
@@ -731,18 +680,6 @@ func (w *Workspace) Dispose() {
 		}
 		if w.aiScores != nil {
 			w.aiScores.Set(nil)
-		}
-		if w.canvases != nil {
-			w.canvases.Set(nil)
-		}
-		if w.activeCanvas != nil {
-			w.activeCanvas.Set(nil)
-		}
-		if w.canvasID != nil {
-			w.canvasID.Set("")
-		}
-		if w.canvasSelectedNodeIDs != nil {
-			w.canvasSelectedNodeIDs.Set(nil)
 		}
 		if w.library != nil {
 			w.library.Set(nil)
@@ -889,28 +826,9 @@ func (w *Workspace) Navigate(nav, folderID string) {
 		w.RefreshTags()
 		return
 	}
-	if nav == NavCanvases {
-		w.folderPreviews.Set(nil)
-		w.ReleaseCanvasPositions()
-		w.ClearEphemeralCaches()
-		if w.host != nil {
-			w.host.MarkActivity()
-			w.host.ScheduleMemoryReclaimAfter(idleSwitchReclaimDelay, w.host.PrefsSnapshot().PerfIdleCacheTrim)
-		}
-		w.RefreshCanvases()
-		if w.canvasID != nil && w.canvasID.Get() == "" {
-			if list := w.canvases.Get(); len(list) > 0 {
-				w.OpenCanvas(list[0].ID)
-			}
-		} else if w.canvasID != nil && w.canvasID.Get() != "" {
-			w.OpenCanvas(w.canvasID.Get())
-		}
-		return
-	}
 	if w.host != nil {
 		w.host.MarkActivity()
 	}
-	w.FlushCanvasSave()
 	w.RefreshWorkspace()
 }
 
@@ -918,17 +836,6 @@ func (w *Workspace) OpenTagFilter(tagName string) {
 	w.restoring = true
 	w.nav.Set(NavAll)
 	w.folderID.Set("")
-	w.FlushCanvasSave()
-	if w.canvasID != nil {
-		w.canvasID.Set("")
-	}
-	if w.canvases != nil {
-		w.canvases.Set(nil)
-	}
-	if w.activeCanvas != nil {
-		w.activeCanvas.Set(nil)
-	}
-	w.InvalidateCanvasItemCache()
 	w.searchQuery.Set(quoteFilterToken("tag", tagName))
 	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
@@ -955,17 +862,11 @@ func (w *Workspace) SetNav(target string) {
 }
 
 func (w *Workspace) AISearchAvailable() bool {
-	if w == nil || w.remoteClient != nil {
+	if w == nil || w.remoteClient != nil || w.host == nil || w.host.pluginHost == nil {
 		return false
 	}
-	if w.host != nil {
-		_ = w.host.PluginVersion()
-		if w.host.NativeFeature(core.AISearchPluginID) {
-			return true
-		}
-		return w.host.pluginHost != nil && w.host.pluginHost.HasEnabledCapability("search")
-	}
-	return true
+	_ = w.host.PluginVersion()
+	return w.host.pluginHost.SearchProviderID() != ""
 }
 
 func (w *Workspace) AISearchActive() bool {
@@ -1214,8 +1115,6 @@ func (w *Workspace) GoHistory(delta int) {
 	}
 	if entry.Nav == NavTags {
 		w.RefreshTags()
-	} else if entry.Nav == NavCanvases {
-		w.RefreshCanvases()
 	} else {
 		w.RefreshWorkspace()
 	}
@@ -1543,8 +1442,6 @@ func (w *Workspace) RefreshAll() {
 			}
 			w.setItemsResult(items, total, totalSize)
 			w.loading.Set(false)
-			w.InvalidateCanvasItemCache()
-			w.RefreshCanvases()
 			if !libChanged && active != nil {
 				w.activeItem.Set(active)
 				w.LoadVariantGroup(active.ID)
@@ -1639,7 +1536,60 @@ func (w *Workspace) RefreshWorkspace() {
 			canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
 		}
 		if runAI {
-			aiRes, aiErr := w.svc.AISearchWorkspace(aiReq)
+			var aiRes *core.AISearchResult
+			var aiErr error
+			if w.host != nil && w.host.pluginHost != nil && w.host.pluginHost.SearchProviderID() != "" {
+				searchArgs := map[string]any{
+					"text":       aiReq.Text,
+					"strictness": aiReq.Strictness,
+					"limit":      200,
+				}
+				if aiReq.ReferenceItemID != "" {
+					searchArgs["referenceItemId"] = aiReq.ReferenceItemID
+				}
+				if aiReq.ReferenceImagePath != "" {
+					searchArgs["referenceImagePath"] = aiReq.ReferenceImagePath
+				}
+				rawOut, err := w.host.pluginHost.RunSearch(context.Background(), searchArgs)
+				if err != nil {
+					aiErr = err
+				} else if errMsg, _ := rawOut["error"].(string); errMsg != "" {
+					aiErr = errors.New(errMsg)
+				} else {
+					res := &core.AISearchResult{
+						Scores: make(map[string]float32),
+					}
+					if ts, ok := rawOut["topScore"].(float64); ok {
+						res.TopScore = float32(ts)
+					}
+					if rawItems, ok := rawOut["items"].([]any); ok {
+						for _, entry := range rawItems {
+							m, ok := entry.(map[string]any)
+							if !ok {
+								continue
+							}
+							id, _ := m["id"].(string)
+							if id == "" {
+								id, _ = m["itemId"].(string)
+							}
+							if id == "" {
+								continue
+							}
+							it, err := w.svc.GetItem(id)
+							if err != nil || it == nil || it.InTrash {
+								continue
+							}
+							res.Items = append(res.Items, *it)
+							if sc, ok := m["score"].(float64); ok {
+								res.Scores[id] = float32(sc)
+							}
+						}
+					}
+					aiRes = res
+				}
+			} else {
+				aiErr = errors.New("no enabled search provider plugin")
+			}
 			st := w.svc.GetAISearchStatus()
 			apply := func() {
 				if w.isDisposed() || seq != w.loadSeq {
@@ -1696,8 +1646,6 @@ func (w *Workspace) RefreshWorkspace() {
 				w.ClearEphemeralCaches()
 				w.host.ScheduleMemoryReclaimAfter(idleSwitchReclaimDelay, w.host.PrefsSnapshot().PerfIdleCacheTrim)
 			}
-			w.InvalidateCanvasItemCache()
-			w.RefreshCanvases()
 			if active != nil {
 				w.activeItem.Set(active)
 				w.LoadVariantGroup(active.ID)
@@ -1751,17 +1699,6 @@ func (w *Workspace) clearLibraryState() {
 	}
 	w.nav.Set(NavAll)
 	w.folderID.Set("")
-	w.FlushCanvasSave()
-	if w.canvasID != nil {
-		w.canvasID.Set("")
-	}
-	if w.canvases != nil {
-		w.canvases.Set(nil)
-	}
-	if w.activeCanvas != nil {
-		w.activeCanvas.Set(nil)
-	}
-	w.InvalidateCanvasItemCache()
 	w.history.Clear()
 	w.history.Record(applogic.HistoryEntry{Nav: NavAll, SortOrder: w.sortOrder.Get()})
 	if w.historyVer != nil {
@@ -1863,7 +1800,7 @@ func (w *Workspace) CanvasPositions() map[string]core.CanvasItemPosition {
 }
 
 func (w *Workspace) needsCanvasPositions(curNav string) bool {
-	if w == nil || curNav == NavCanvases || curNav == NavTags {
+	if w == nil || curNav == NavTags || isPluginPageNav(curNav) {
 		return false
 	}
 	if w.host != nil {
@@ -2301,16 +2238,6 @@ func (w *Workspace) applyThumbnailUpdate(updated *core.Item) {
 		w.thumbPathMu.Lock()
 		delete(w.thumbPathCache, updated.ItemPath)
 		w.thumbPathMu.Unlock()
-	}
-	w.canvasItemCacheMu.Lock()
-	if w.canvasItemCache != nil {
-		if _, ok := w.canvasItemCache[updated.ID]; ok {
-			w.canvasItemCache[updated.ID] = *updated
-		}
-	}
-	w.canvasItemCacheMu.Unlock()
-	if w.canvasRev != nil && w.isCanvasViewActive() {
-		w.canvasRev.Set(w.canvasRev.Get() + 1)
 	}
 	items := w.items.Get()
 	idx := -1
@@ -2976,25 +2903,56 @@ func (w *Workspace) GroupSelectedAsVariants(primaryID string) {
 	w.RefreshAll()
 }
 
-func (w *Workspace) CreateCollageFromSelected(layout string, successToast string) {
-	if w == nil || w.svc == nil {
-		return
+func (w *Workspace) BuildPluginItemContext(itemIDs []string, primary *core.Item) plugin.ItemContext {
+	folder := ""
+	if w != nil && w.nav != nil && w.nav.Get() == NavFolder {
+		folder = strings.TrimSpace(w.folderID.Get())
 	}
-	sel := slices.Clone(w.selectedIDs.Get())
-	if len(sel) < 2 {
-		return
+	items := make([]map[string]any, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		if w != nil && w.svc != nil {
+			if it, err := w.svc.GetItem(id); err == nil && it != nil {
+				items = append(items, map[string]any{
+					"id":        it.ID,
+					"name":      it.Name,
+					"filename":  it.Filename,
+					"extension": it.Extension,
+					"mimeType":  it.MimeType,
+					"filePath":  it.FilePath,
+					"width":     it.Width,
+					"height":    it.Height,
+				})
+			}
+		}
 	}
-	folderID := ""
-	if w.nav.Get() == NavFolder {
-		folderID = strings.TrimSpace(w.folderID.Get())
+	var primaryMap map[string]any
+	if primary != nil {
+		primaryMap = map[string]any{
+			"id":        primary.ID,
+			"name":      primary.Name,
+			"filename":  primary.Filename,
+			"extension": primary.Extension,
+			"mimeType":  primary.MimeType,
+			"filePath":  primary.FilePath,
+			"width":     primary.Width,
+			"height":    primary.Height,
+		}
+	} else if len(items) > 0 {
+		primaryMap = items[0]
+	}
+	return plugin.ItemContext{
+		Item:   primaryMap,
+		Items:  items,
+		Folder: folder,
+	}
+}
+
+func (w *Workspace) ExecutePluginAction(actionID string, ctx plugin.ItemContext) {
+	if w == nil || w.host == nil || w.host.pluginHost == nil || strings.TrimSpace(actionID) == "" {
+		return
 	}
 	run := func() {
-		resp, err := w.svc.CreateCollage(core.CollageRequest{
-			ItemIDs:       sel,
-			Layout:        layout,
-			SaveToLibrary: true,
-			FolderID:      folderID,
-		})
+		res, err := w.host.pluginHost.RunActionWithResult(actionID, ctx)
 		w.postUI(func() {
 			if w.isDisposed() {
 				return
@@ -3003,12 +2961,25 @@ func (w *Workspace) CreateCollageFromSelected(layout string, successToast string
 				w.Toast(ui.ToastError, err.Error())
 				return
 			}
-			w.RefreshAll()
-			if resp != nil && resp.Item != nil {
-				w.SelectItem(resp.Item.ID, false)
+			if res == nil {
+				return
 			}
-			if successToast != "" {
-				w.Toast(ui.ToastSuccess, successToast)
+			if res.Refresh {
+				w.RefreshAll()
+			}
+			if len(res.SelectItems) > 0 {
+				w.SelectItem(res.SelectItems[0], false)
+			}
+			if res.Navigate != "" {
+				w.Navigate(res.Navigate, "")
+			}
+			if res.ReferenceItemID != "" && w.svc != nil {
+				if it, gErr := w.svc.GetItem(res.ReferenceItemID); gErr == nil && it != nil {
+					w.StartAIComposedSearch(*it)
+				}
+			}
+			if res.Toast != "" {
+				w.Toast(ui.ToastSuccess, res.Toast)
 			}
 		})
 	}
@@ -3297,8 +3268,7 @@ func (w *Workspace) PreviewSetZoom(zoom float64) {
 
 func (w *Workspace) MoveSelectionDir(dir gallery.Direction) {
 	if w.nav != nil {
-		switch w.nav.Get() {
-		case NavTags, NavCanvases:
+		if w.nav.Get() == NavTags || isPluginPageNav(w.nav.Get()) {
 			return
 		}
 	}

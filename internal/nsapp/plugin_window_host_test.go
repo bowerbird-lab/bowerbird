@@ -313,6 +313,14 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 
 	host := NewTestHost(svc, dataDir)
 	mgr.SetHost(host)
+	host.pluginHost.RegisterBuiltin(plugin.Manifest{
+		ID:      "builtin.video",
+		Name:    "Video Player",
+		Version: "2.0.0",
+		Kind:    "preview",
+		Native:  "video",
+		Builtin: true,
+	})
 	tr := i18n.New("en")
 
 	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
@@ -469,6 +477,14 @@ func TestDropFolderInstallsPlugin(t *testing.T) {
 
 	host := NewTestHost(svc, dataDir)
 	mgr.SetHost(host)
+	host.pluginHost.RegisterBuiltin(plugin.Manifest{
+		ID:      "builtin.video",
+		Name:    "Video Player",
+		Version: "2.0.0",
+		Kind:    "preview",
+		Native:  "video",
+		Builtin: true,
+	})
 	tr := i18n.New("en")
 
 	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
@@ -1356,9 +1372,6 @@ func TestInfiniteCanvasWasmPlugin_MountsHeaderSidebarAndHUD(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasWasmMountLib"); err != nil {
 		t.Fatalf("CreateLibrary: %v", err)
-	}
-	if _, err := svc.CreateCanvas("Board One", ""); err != nil {
-		t.Fatalf("CreateCanvas: %v", err)
 	}
 
 	host := NewTestHost(svc, dataDir)

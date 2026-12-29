@@ -51,7 +51,7 @@ type Render3DThumbnailOptions struct {
 	Background string
 }
 
-type Render3DThumbnailFunc func(filePath string, opts Render3DThumbnailOptions) (*image.RGBA, error)
+type Render3DSceneFunc func(scene *Scene3DData, opts Render3DThumbnailOptions) (*image.RGBA, error)
 
 type Host struct {
 	mu            sync.RWMutex
@@ -68,7 +68,7 @@ type Host struct {
 	modules       map[string]cachedModule
 	httpMu        sync.RWMutex
 	render3DMu    sync.RWMutex
-	render3DThumb Render3DThumbnailFunc
+	render3DScene Render3DSceneFunc
 	bridgeMu      sync.RWMutex
 	libraryBridge LibraryBridge
 	mlBridge      MLBridge
@@ -76,6 +76,7 @@ type Host struct {
 	sqlitePool    *sqlitePool
 	wasmPool      *wasmPool
 	taskMgr       *taskManager
+	monitor       *runtimeMonitor
 }
 
 type pluginState struct {
@@ -104,6 +105,7 @@ func NewHost(baseDir string) *Host {
 		modules:    map[string]cachedModule{},
 		sqlitePool: newSQLitePool(),
 		wasmPool:   newWasmPool(filepath.Join(baseDir, ".wasm-cache")),
+		monitor:    newRuntimeMonitor(),
 	}
 	h.taskMgr = newTaskManager(h)
 	_ = os.MkdirAll(baseDir, 0o755)
@@ -127,15 +129,15 @@ func (h *Host) SetHTTPClient(client *http.Client) {
 	h.httpMu.Unlock()
 }
 
-func (h *Host) SetRender3DThumbnailFunc(fn Render3DThumbnailFunc) {
+func (h *Host) SetRender3DSceneFunc(fn Render3DSceneFunc) {
 	h.render3DMu.Lock()
-	h.render3DThumb = fn
+	h.render3DScene = fn
 	h.render3DMu.Unlock()
 }
 
-func (h *Host) currentRender3DThumbnailFunc() Render3DThumbnailFunc {
+func (h *Host) currentRender3DSceneFunc() Render3DSceneFunc {
 	h.render3DMu.RLock()
-	fn := h.render3DThumb
+	fn := h.render3DScene
 	h.render3DMu.RUnlock()
 	return fn
 }
@@ -163,6 +165,13 @@ func (h *Host) Scan() {
 	for _, root := range local {
 		scanRoot(root, found, false)
 	}
+	h.mu.RLock()
+	for id := range found {
+		if h.states[id].Uninstalled {
+			delete(found, id)
+		}
+	}
+	h.mu.RUnlock()
 	scanRoot(base, found, true)
 	for id, p := range builtins {
 		if _, exists := found[id]; !exists {
@@ -231,17 +240,25 @@ func (h *Host) SyncEnabledStates(states map[string]bool) {
 	if h == nil {
 		return
 	}
+	var newlyDisabled []string
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	for id, p := range h.plugins {
+		wasEnabled := p.Enabled
 		if enabled, ok := states[id]; ok {
 			p.Enabled = enabled
 		} else if !p.Manifest.Builtin && !h.isLocalDirPluginLocked(p) {
 			p.Enabled = false
 		}
+		if wasEnabled && !p.Enabled {
+			newlyDisabled = append(newlyDisabled, id)
+		}
 	}
 	h.rebuildURLIndexLocked()
 	h.saveIndexLocked()
+	h.mu.Unlock()
+	for _, id := range newlyDisabled {
+		h.StopPlugin(id)
+	}
 }
 
 func loadInstalledEnabled(baseDir string) (map[string]bool, bool) {
@@ -351,13 +368,44 @@ func scanRoot(root string, out map[string]*Plugin, installed bool) {
 		if err != nil {
 			continue
 		}
-		if !installed {
-			if _, exists := out[p.Manifest.ID]; exists {
-				continue
-			}
+		if existing, exists := out[p.Manifest.ID]; exists && !shouldReplacePlugin(existing, p, installed) {
+			continue
 		}
 		out[p.Manifest.ID] = p
 	}
+}
+
+func shouldReplacePlugin(existing, candidate *Plugin, candidateInstalled bool) bool {
+	if existing == nil {
+		return true
+	}
+	if cmp := core.CompareSemVer(candidate.Manifest.Version, existing.Manifest.Version); cmp != 0 {
+		return cmp > 0
+	}
+	existingTime := pluginFreshnessTime(existing)
+	candidateTime := pluginFreshnessTime(candidate)
+	if !candidateTime.Equal(existingTime) {
+		return candidateTime.After(existingTime)
+	}
+	return candidateInstalled
+}
+
+func pluginFreshnessTime(p *Plugin) time.Time {
+	if p == nil || strings.TrimSpace(p.Dir) == "" {
+		return time.Time{}
+	}
+	candidates := []string{"plugin.json", "manifest.json", p.Manifest.Main, p.Manifest.Preview.Entry}
+	var latest time.Time
+	for _, rel := range candidates {
+		rel = strings.TrimSpace(rel)
+		if rel == "" {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(p.Dir, rel)); err == nil && info.ModTime().After(latest) {
+			latest = info.ModTime()
+		}
+	}
+	return latest
 }
 
 func loadPlugin(dir string) (*Plugin, error) {
@@ -630,27 +678,26 @@ func (h *Host) Get(id string) (*Plugin, bool) {
 
 func (h *Host) SetEnabled(id string, enabled bool) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	var changedToDisabled bool
 	if p, ok := h.plugins[id]; ok {
+		if p.Enabled && !enabled {
+			changedToDisabled = true
+		}
 		p.Enabled = enabled
 		h.saveIndexLocked()
 		h.logPlugin("info", p, "api.setEnabled", fmt.Sprintf("enabled=%t", enabled), 0)
+	}
+	h.mu.Unlock()
+	if changedToDisabled || !enabled {
+		h.StopPlugin(id)
 	}
 }
 
 func (h *Host) CanUninstall(id string) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	p, ok := h.plugins[id]
-	if !ok {
-		return false
-	}
-	if p.Manifest.Builtin || p.Dir == "" {
-		return true
-	}
-	base := filepath.Clean(h.baseDir)
-	dir := filepath.Clean(p.Dir)
-	return strings.HasPrefix(dir, base+string(os.PathSeparator))
+	_, ok := h.plugins[id]
+	return ok
 }
 
 func (h *Host) GetSetting(id, key string) string {
@@ -806,17 +853,15 @@ func (h *Host) Uninstall(id string) error {
 	if !ok {
 		return fmt.Errorf("plugin %s is not installed", id)
 	}
-	if p.Dir != "" {
-		if !strings.HasPrefix(filepath.Clean(p.Dir), filepath.Clean(base)+string(os.PathSeparator)) {
-			return errors.New("refusing to remove a local plugin")
-		}
+	isInstalledInBase := p.Dir != "" && strings.HasPrefix(filepath.Clean(p.Dir), filepath.Clean(base)+string(os.PathSeparator))
+	if isInstalledInBase {
 		if err := os.RemoveAll(p.Dir); err != nil {
 			h.logPlugin("error", p, "api.uninstall", err.Error(), 0)
 			return err
 		}
 	}
 	h.mu.Lock()
-	if p.Manifest.Builtin || p.Dir == "" {
+	if !isInstalledInBase {
 		h.states[id] = pluginState{Enabled: false, Uninstalled: true}
 		delete(h.builtins, id)
 	} else {
@@ -872,9 +917,19 @@ type InspectResult struct {
 }
 
 type Action struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Icon  string `json:"icon"`
+	ID     string   `json:"id"`
+	Title  string   `json:"title"`
+	Icon   string   `json:"icon,omitempty"`
+	Target string   `json:"target,omitempty"`
+	Items  []Action `json:"items,omitempty"`
+}
+
+type ActionResult struct {
+	Toast           string   `json:"toast,omitempty"`
+	Navigate        string   `json:"navigate,omitempty"`
+	Refresh         bool     `json:"refresh,omitempty"`
+	SelectItems     []string `json:"selectItems,omitempty"`
+	ReferenceItemID string   `json:"referenceItemId,omitempty"`
 }
 
 type ItemContext struct {
@@ -1090,6 +1145,15 @@ func (h *Host) Inspect(item map[string]any) []InspectSection {
 	return out
 }
 
+func prefixActionIDs(pluginID string, list []Action) {
+	for i := range list {
+		list[i].ID = pluginID + ":" + list[i].ID
+		if len(list[i].Items) > 0 {
+			prefixActionIDs(pluginID, list[i].Items)
+		}
+	}
+}
+
 func (h *Host) Actions(ctx ItemContext) []Action {
 	var out []Action
 	for _, p := range h.Plugins() {
@@ -1098,9 +1162,7 @@ func (h *Host) Actions(ctx ItemContext) []Action {
 		}
 		var actions []Action
 		if err := h.call(p, "actions", ctx, &actions); err == nil {
-			for i := range actions {
-				actions[i].ID = p.Manifest.ID + ":" + actions[i].ID
-			}
+			prefixActionIDs(p.Manifest.ID, actions)
 			out = append(out, actions...)
 		}
 	}
@@ -1108,15 +1170,24 @@ func (h *Host) Actions(ctx ItemContext) []Action {
 }
 
 func (h *Host) RunAction(id string, ctx ItemContext) error {
+	_, err := h.RunActionWithResult(id, ctx)
+	return err
+}
+
+func (h *Host) RunActionWithResult(id string, ctx ItemContext) (*ActionResult, error) {
 	pluginID, actionID, ok := strings.Cut(id, ":")
 	if !ok {
-		return errors.New("invalid action id")
+		return nil, errors.New("invalid action id")
 	}
-	return h.CallAction(pluginID, actionID, map[string]any{
+	var res ActionResult
+	if err := h.CallAction(pluginID, actionID, map[string]any{
 		"items":  ctx.Items,
 		"item":   ctx.Item,
 		"folder": ctx.Folder,
-	}, nil)
+	}, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (h *Host) CallAction(pluginID, actionID string, params map[string]any, out any) error {
@@ -1200,6 +1271,54 @@ func (h *Host) ThumbnailContext(ctx context.Context, filePath, extension, mimeTy
 		}
 	}
 	return nil, errors.New("no plugin produced a thumbnail")
+}
+
+func (h *Host) SearchProviderID() string {
+	for _, p := range h.Plugins() {
+		if p == nil || !p.Enabled {
+			continue
+		}
+		if p.Manifest.Main != "" && hasHook(p.Manifest, "search") {
+			return p.Manifest.ID
+		}
+		for _, c := range p.Manifest.Capabilities {
+			if strings.EqualFold(strings.TrimSpace(c), "search") {
+				return p.Manifest.ID
+			}
+		}
+	}
+	return ""
+}
+
+func (h *Host) RunSearch(ctx context.Context, req map[string]any) (map[string]any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for _, p := range h.Plugins() {
+		if p == nil || !p.Enabled || p.Manifest.Main == "" || !hasHook(p.Manifest, "search") {
+			continue
+		}
+		var out map[string]any
+		if err := h.callContext(ctx, p, "search", req, &out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	return nil, errors.New("no enabled search provider plugin")
+}
+
+func (h *Host) RunIndexItem(ctx context.Context, item core.Item) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for _, p := range h.Plugins() {
+		if p == nil || !p.Enabled || p.Manifest.Main == "" || !hasHook(p.Manifest, "indexItem") {
+			continue
+		}
+		var out map[string]any
+		_ = h.callContext(ctx, p, "indexItem", map[string]any{"item": pluginItemSnapshot(item)}, &out)
+	}
+	return nil
 }
 
 func (h *Host) loadIndex() {

@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,11 +17,13 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/plugin"
+	"bowerbird/pkg/preview"
 	appui "bowerbird/pkg/ui"
 
 	"github.com/owocc/bowerbird/shared/icons"
 
 	"github.com/MoeForge/moejs"
+	"github.com/nsgo-dev/nsgo/audio"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
@@ -40,9 +43,12 @@ type pluginCameraState struct {
 
 type pluginUINode struct {
 	Type            string
+	TestID          string
 	Title           string
 	Text            string
 	Subtext         string
+	PlayLabel       string
+	PauseLabel      string
 	Icon            string
 	ActionIcon      string
 	Count           string
@@ -55,6 +61,8 @@ type pluginUINode struct {
 	NodeW           float64
 	NodeH           float64
 	Clip            bool
+	Controls        bool
+	HasControls     bool
 	Placeholder     string
 	TextValue       string
 	HasTextVal      bool
@@ -109,7 +117,9 @@ type pluginUIHost struct {
 	cx               *nsgocore.Scope
 	host             *Host
 	ws               *Workspace
+	ctrl             *preview.Controller
 	rootSig          *nsgocore.Signal[*pluginUINode]
+	stageSig         *nsgocore.Signal[*pluginUINode]
 	sidebarSig       *nsgocore.Signal[*pluginUINode]
 	inspectorSig     *nsgocore.Signal[*pluginUINode]
 	headerContentSig *nsgocore.Signal[*pluginUINode]
@@ -245,6 +255,7 @@ func newPluginUIHost(cx *nsgocore.Scope, postUI func(func()), onAct func(actionI
 	return &pluginUIHost{
 		cx:               cx,
 		rootSig:          nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
+		stageSig:         nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
 		sidebarSig:       nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
 		inspectorSig:     nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
 		headerContentSig: nsgocore.NewSignalFunc[*pluginUINode](cx, nil, nil),
@@ -287,6 +298,34 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 	clearFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
 		u.postUI(func() {
 			u.rootSig.Set(nil)
+		})
+		return moejs.Undefined(), nil
+	})
+
+	renderStageFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if len(args) == 0 || args[0].IsNull() || args[0].IsUndefined() {
+			u.postUI(func() {
+				u.stageSig.Set(nil)
+			})
+			return moejs.Undefined(), nil
+		}
+		raw, err := rt.ToGo(args[0])
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		node, ok := parsePluginUINode(raw)
+		if !ok {
+			return moejs.Undefined(), errors.New("ui.renderStage requires a valid node object")
+		}
+		u.postUI(func() {
+			u.stageSig.Set(&node)
+		})
+		return moejs.Undefined(), nil
+	})
+
+	clearStageFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		u.postUI(func() {
+			u.stageSig.Set(nil)
 		})
 		return moejs.Undefined(), nil
 	})
@@ -503,6 +542,8 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 	return map[string]any{
 		"render":               renderFn,
 		"clear":                clearFn,
+		"renderStage":          renderStageFn,
+		"clearStage":           clearStageFn,
 		"renderSidebar":        renderSidebarFn,
 		"clearSidebar":         clearSidebarFn,
 		"renderInspector":      renderInspectorFn,
@@ -543,11 +584,6 @@ func extractJSBytes(rt *moejs.Runtime, v moejs.Value) ([]byte, error) {
 }
 
 func decodePluginUIImageBytes(data []byte) (*image.RGBA, error) {
-	trimmed := bytes.TrimSpace(data)
-	if bytes.HasPrefix(trimmed, []byte("<svg")) || (bytes.HasPrefix(trimmed, []byte("<?xml")) && bytes.Contains(trimmed, []byte("<svg"))) {
-		rgba, _, _, err := rasterizeSVGBytes(data)
-		return rgba, err
-	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -603,6 +639,23 @@ func (u *pluginUIHost) RenderEmbedded(cx *nsgocore.Scope) nsgocore.Node {
 func (u *pluginUIHost) RenderWindow(cx *nsgocore.Scope) nsgocore.Node {
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		root := u.rootSig.Get()
+		if root == nil {
+			return nil
+		}
+		return u.renderNode(cx, *root, false)
+	})
+}
+
+func (u *pluginUIHost) HasStage() bool {
+	if u == nil || u.stageSig == nil {
+		return false
+	}
+	return u.stageSig.Get() != nil
+}
+
+func (u *pluginUIHost) RenderStage(cx *nsgocore.Scope) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		root := u.stageSig.Get()
 		if root == nil {
 			return nil
 		}
@@ -716,24 +769,34 @@ func applyBoxSizing(st *nsgocore.Style, n pluginUINode) {
 	}
 }
 
+func parsePluginHexColor(hexStr string, opacity float64) nsgocore.Color {
+	s := strings.TrimPrefix(strings.TrimSpace(hexStr), "#")
+	if len(s) == 3 {
+		s = string([]byte{s[0], s[0], s[1], s[1], s[2], s[2]})
+	}
+	if opacity <= 0 {
+		opacity = 1
+	}
+	if len(s) == 8 {
+		v, err := strconv.ParseUint(s, 16, 32)
+		if err == nil {
+			rgb := uint32(v >> 8)
+			a := (float64(v&0xff) / 255.0) * opacity
+			return nsgocore.RGBA(rgb, float32(a))
+		}
+	}
+	if len(s) == 6 {
+		v, err := strconv.ParseUint(s, 16, 32)
+		if err == nil {
+			return nsgocore.RGBA(uint32(v), float32(opacity))
+		}
+	}
+	return nsgocore.Transparent
+}
+
 func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded bool) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	switch strings.ToLower(strings.TrimSpace(n.Type)) {
-	case "canvassurface":
-		return renderPluginCanvasSurface(cx, u.host, u.ws)
-
-	case "canvassidebar":
-		return renderPluginCanvasSidebar(cx, u.host, u.ws)
-
-	case "canvasheader":
-		return renderPluginCanvasHeaderContent(cx, u.host, u.ws)
-
-	case "canvasheaderactions":
-		return renderPluginCanvasHeaderActions(cx, u.host, u.ws)
-
-	case "canvassettings":
-		return renderPluginCanvasSettings(cx, u.host, u.ws)
-
 	case "window", "root":
 		pad := n.Padding
 		if pad <= 0 {
@@ -1011,6 +1074,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 	case "scroll":
 		if embedded && n.FlexGrow <= 0 {
 			return nsgocore.View{
+				TestID: n.TestID,
 				Style: nsgocore.Style{
 					Direction: nsgocore.Column,
 					Width:     nsgocore.Pct(100),
@@ -1022,17 +1086,200 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		style := nsgocore.Style{
 			Direction: nsgocore.Column,
 			FlexGrow:  1,
+			Width:     nsgocore.Pct(100),
+			Height:    nsgocore.Pct(100),
 			MinHeight: nsgocore.Pt(0),
 			Gap:       nsgocore.Points(n.Gap),
 		}
 		applyBoxSizing(&style, n)
+		contentStyle := nsgocore.Style{
+			Width:   nsgocore.Pct(100),
+			Gap:     nsgocore.Points(n.Gap),
+			Padding: nsgocore.Symmetric(4, 8),
+		}
+		if n.Padding > 0 {
+			contentStyle.Padding = nsgocore.All(nsgocore.Points(n.Padding))
+		}
+		if strings.EqualFold(strings.TrimSpace(n.Align), "center") {
+			contentStyle.AlignItems = nsgocore.AlignCenter
+		}
 		return ui.ScrollView{
-			Style: style,
-			ContentStyle: nsgocore.Style{
-				Gap:     nsgocore.Points(n.Gap),
-				Padding: nsgocore.Symmetric(4, 8),
+			TestID:       n.TestID,
+			Style:        style,
+			ContentStyle: contentStyle,
+			Children:     u.renderChildren(cx, n.Children, embedded),
+		}
+
+	case "video":
+		testID := strings.TrimSpace(n.TestID)
+		if testID == "" {
+			testID = "preview-video"
+		}
+		controls := true
+		if n.HasControls {
+			controls = n.Controls
+		}
+		ctrl := u.ctrl
+		vid := nsgocore.Video{
+			TestID:     testID,
+			Source:     n.Src,
+			Controls:   controls,
+			ResizeMode: nsgocore.Contain,
+			OnLoad: func(info nsgocore.VideoInfo) {
+				if ctrl != nil && info.Size.Width > 0 && info.Size.Height > 0 {
+					ctrl.SetNaturalSize(float64(info.Size.Width), float64(info.Size.Height))
+				}
 			},
-			Children: u.renderChildren(cx, n.Children, embedded),
+			Style: nsgocore.Style{
+				Width:      nsgocore.Pct(100),
+				Height:     nsgocore.Pct(100),
+				Background: nsgocore.Transparent,
+			},
+		}
+		if ctrl != nil {
+			vid.StyleFunc = func() nsgocore.Style {
+				st := ctrl.State()
+				rect := st.ImageRect()
+				return nsgocore.Style{
+					Position:   nsgocore.Absolute,
+					Left:       nsgocore.Pt(rect.Origin.X),
+					Top:        nsgocore.Pt(rect.Origin.Y),
+					Width:      nsgocore.Pt(rect.Size.Width),
+					Height:     nsgocore.Pt(rect.Size.Height),
+					Background: nsgocore.Transparent,
+				}
+			}
+		}
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Width:      nsgocore.Pct(100),
+				Height:     nsgocore.Pct(100),
+				Background: nsgocore.Transparent,
+				Overflow:   nsgocore.Hidden,
+			},
+			Children: []nsgocore.Node{vid},
+		}
+
+	case "audio":
+		testID := strings.TrimSpace(n.TestID)
+		if testID == "" {
+			testID = "preview-audio"
+		}
+		playLabel := strings.TrimSpace(n.PlayLabel)
+		if playLabel == "" {
+			playLabel = "Play"
+		}
+		pauseLabel := strings.TrimSpace(n.PauseLabel)
+		if pauseLabel == "" {
+			pauseLabel = "Pause"
+		}
+		sub := strings.TrimSpace(n.Subtext)
+		if sub == "" {
+			sub = "Audio"
+		}
+		pos := nsgocore.NewSignal(cx, time.Duration(0))
+		dur := nsgocore.NewSignal(cx, time.Duration(0))
+		playing := nsgocore.NewSignal(cx, false)
+		player := audio.NewPlayer(cx, audio.Source{URI: n.Src}, audio.PlayerOptions{
+			OnLoad: func(d time.Duration) { dur.Set(d) },
+			OnProgress: func(p, d time.Duration) {
+				pos.Set(p)
+				if d > 0 {
+					dur.Set(d)
+				}
+			},
+			OnEnd: func() { playing.Set(false) },
+		})
+		cx.Cleanup(player.Close)
+		formatDur := func(d time.Duration) string {
+			if d < 0 {
+				d = 0
+			}
+			secs := int(d.Seconds())
+			return fmt.Sprintf("%d:%02d", secs/60, secs%60)
+		}
+		card := appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
+			TestID: testID,
+			Style: nsgocore.Style{
+				Width:        nsgocore.Pt(420),
+				Padding:      nsgocore.All(24),
+				CornerRadius: 14,
+				Gap:          14,
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 10},
+					Children: []nsgocore.Node{
+						icons.Node(icons.Music, 24, colors.Accent),
+						nsgocore.View{
+							Style: nsgocore.Style{Gap: 2},
+							Children: []nsgocore.Node{
+								ui.Text(n.Title, 14, ui.Semibold, colors.Text),
+								ui.Text(sub, 11, ui.Regular, colors.Muted),
+							},
+						},
+					},
+				},
+				appui.Slider(appui.SliderSpec{
+					Label: sub,
+					Min:   0,
+					MaxFunc: func() float64 {
+						d := dur.Get().Seconds()
+						if d <= 0 {
+							return 1
+						}
+						return d
+					},
+					Value: func() float64 { return pos.Get().Seconds() },
+					OnChange: func(sec float64) {
+						player.Seek(time.Duration(sec * float64(time.Second)))
+					},
+				}),
+				nsgocore.View{
+					Style: nsgocore.Style{
+						Direction:      nsgocore.Row,
+						AlignItems:     nsgocore.AlignCenter,
+						JustifyContent: nsgocore.JustifySpaceBetween,
+					},
+					Children: []nsgocore.Node{
+						ui.Textf(func() string {
+							return formatDur(pos.Get()) + " / " + formatDur(dur.Get())
+						}, 12, ui.Regular, colors.Muted),
+						appui.Button(appui.ButtonSpec{
+							TestID: "preview-audio-toggle",
+							TextFunc: func() string {
+								if playing.Get() {
+									return pauseLabel
+								}
+								return playLabel
+							},
+							Variant: ui.ButtonPrimary,
+							OnPress: func() {
+								if playing.Get() {
+									player.Pause()
+									playing.Set(false)
+									return
+								}
+								player.Play(func(err error) {
+									if err == nil {
+										playing.Set(true)
+									}
+								})
+							},
+						}),
+					},
+				},
+			},
+		})
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pct(100),
+				Height:         nsgocore.Pct(100),
+				Padding:        nsgocore.All(16),
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+			},
+			Children: []nsgocore.Node{card},
 		}
 
 	case "spacer":
@@ -1121,12 +1368,12 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			st.Background = colors.Inset()
 		default:
 			if strings.HasPrefix(strings.TrimSpace(n.Background), "#") {
-				st.Background = parseCanvasColor(n.Background, 1)
+				st.Background = parsePluginHexColor(n.Background, 1)
 			}
 		}
 		if strings.HasPrefix(strings.TrimSpace(n.BorderColor), "#") {
 			st.BorderWidth = 1
-			st.BorderColor = parseCanvasColor(n.BorderColor, 1)
+			st.BorderColor = parsePluginHexColor(n.BorderColor, 1)
 		}
 		applyBoxSizing(&st, n)
 		if n.HasWorldPos && u.cameraSig != nil {
@@ -1258,7 +1505,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 		if colHex == "" {
 			colHex = "#EF4444"
 		}
-		swatchCol := parseCanvasColor(colHex, 1)
+		swatchCol := parsePluginHexColor(colHex, 1)
 		outer := sz + 6
 		return nsgocore.View{
 			Role:  nsgocore.RoleButton,
@@ -1963,9 +2210,12 @@ func parsePluginUINode(raw any) (pluginUINode, bool) {
 	}
 	n := pluginUINode{
 		Type:            strVal(m["type"]),
+		TestID:          strVal(m["testId"]),
 		Title:           strVal(m["title"]),
 		Text:            strVal(m["text"]),
 		Subtext:         strVal(m["subtext"]),
+		PlayLabel:       strVal(m["playLabel"]),
+		PauseLabel:      strVal(m["pauseLabel"]),
 		Icon:            strVal(m["icon"]),
 		ActionIcon:      strVal(m["actionIcon"]),
 		Count:           strVal(m["count"]),
@@ -2024,6 +2274,10 @@ func parsePluginUINode(raw any) (pluginUINode, bool) {
 	n.Active, _ = m["active"].(bool)
 	n.Wrap, _ = m["wrap"].(bool)
 	n.Selectable, _ = m["selectable"].(bool)
+	if v, ok := m["controls"].(bool); ok {
+		n.Controls = v
+		n.HasControls = true
+	}
 	n.ClampViewport, _ = m["clampViewport"].(bool)
 	n.Clip, _ = m["clip"].(bool)
 	if ov := strings.ToLower(strings.TrimSpace(strVal(m["overflow"]))); ov == "hidden" {

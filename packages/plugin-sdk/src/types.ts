@@ -249,7 +249,7 @@ export interface PluginFolder {
   itemCount?: number;
 }
 
-export type PluginActionTarget = "file" | "folder" | "general";
+export type PluginActionTarget = "file" | "folder" | "general" | "multi";
 
 export interface PluginActionContext {
   target?: PluginActionTarget;
@@ -264,6 +264,8 @@ export interface PluginAction {
   icon?: string;
   extensions?: string[];
   disabled?: boolean;
+  target?: PluginActionTarget;
+  items?: PluginAction[];
 }
 
 export interface ResolveUrlInput {
@@ -321,7 +323,8 @@ export interface ThumbnailInput {
 }
 
 export interface ThumbnailResult {
-  imagePath: string;
+  imagePath?: string;
+  imageBase64?: string;
   width?: number;
   height?: number;
   cleanup?: boolean;
@@ -337,8 +340,33 @@ export interface HostScene3DThumbnailOptions {
   background?: string;
 }
 
-export interface HostScene3DAPI {
-  renderThumbnail(filePath: string, options?: HostScene3DThumbnailOptions): ThumbnailResult | null;
+export interface Scene3DTexture {
+  width: number;
+  height: number;
+  rgba?: string;
+  image?: string;
+}
+
+export interface Scene3DPrimitive {
+  vertices: number[];
+  indices: number[];
+  baseColor: [number, number, number, number];
+  textureIndex: number;
+}
+
+export interface Scene3DData {
+  primitives: Scene3DPrimitive[];
+  textures?: Scene3DTexture[];
+  meshCount: number;
+  vertexCount: number;
+  triangleCount: number;
+  materialCount: number;
+  boundsMin: [number, number, number];
+  boundsMax: [number, number, number];
+}
+
+export interface HostMediaAPI {
+  extractVideoFrame(filePath: string): { imageBase64: string; base64: string; mimeType: string; width: number; height: number } | null;
 }
 
 export interface HostFetchInit {
@@ -407,13 +435,7 @@ export interface HostLibraryAPI {
   listItems(opts?: { limit?: number; offset?: number; query?: string }): { items: PluginItem[]; total: number };
   getItem(id: string): PluginItem | null;
   importItem(req: HostLibraryImportRequest): PluginItem;
-  listCanvases(): unknown[];
-  getCanvas(id: string): unknown | null;
-  createCanvas(name: string, itemIds?: string[]): unknown;
-  saveCanvasData(id: string, data: unknown): unknown;
-  deleteCanvas(id: string): boolean;
-  renderCanvasHeadless(args?: Record<string, unknown>): PluginMCPToolResult;
-  getLegacyAIImageSettings(): Record<string, unknown>;
+  createItemVersion?(req: { parentId: string; base64: string; filename?: string; name?: string; prompt?: string; note?: string }): PluginItem;
 }
 
 export interface PluginServiceInfo {
@@ -659,7 +681,11 @@ export interface HostTasksAPI {
 export interface HostRenderAPI {
   render2D(spec: Headless2DSceneSpec): Headless2DRenderResult;
   render3D(
-    filePathOrOptions: string | (HostScene3DThumbnailOptions & { filePath?: string; itemId?: string }),
+    scene: Scene3DData,
+    options?: HostScene3DThumbnailOptions
+  ): { base64: string; mimeType: string; width: number; height: number };
+  render3DScene(
+    scene: Scene3DData,
     options?: HostScene3DThumbnailOptions
   ): { base64: string; mimeType: string; width: number; height: number };
 }
@@ -682,7 +708,7 @@ export interface PluginHost {
   settings: HostSettings;
   spawn(command: string, args?: string[]): string;
   platformOpen?(url: string): void;
-  scene3d?: HostScene3DAPI;
+  media?: HostMediaAPI;
   sqlite?: HostSQLiteAPI;
   fs?: HostFSAPI;
   library?: HostLibraryAPI;
@@ -874,40 +900,8 @@ export interface NativeDecodedTexture {
   texture: GpuHandle;
 }
 
-export interface NativeLayeredDocumentLayer {
-  index: number;
-  name: string;
-  visible: boolean;
-  opacity: number;
-  blendMode: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  hasPixels: boolean;
-}
-
-export interface NativeLayeredDocument {
-  handle: GpuHandle;
-  width: number;
-  height: number;
-  depth: number;
-  colorMode: string;
-  hasPixelLayers: boolean;
-  layers: NativeLayeredDocumentLayer[];
-}
-
-export interface NativeLayerOverride {
-  index: number;
-  visible?: boolean;
-  opacity?: number;
-}
-
 export interface NativeCodecAPI {
   decodeImage(bytes: ArrayBuffer | ArrayBufferView): Promise<NativeDecodedTexture>;
-  decodeCurrentAsset(): Promise<NativeDecodedTexture>;
-  openLayeredDocument(): Promise<NativeLayeredDocument>;
-  compositeDocument(handle: GpuHandle, overrides?: NativeLayerOverride[]): Promise<boolean>;
 }
 
 export interface NativeUIOption {
@@ -921,11 +915,6 @@ export interface NativeUINode {
     | "root"
     | "hud"
     | "panel"
-    | "canvasSurface"
-    | "canvasSidebar"
-    | "canvasHeader"
-    | "canvasHeaderActions"
-    | "canvasSettings"
     | "capsule"
     | "sidebarHeader"
     | "navItem"
@@ -945,11 +934,17 @@ export interface NativeUINode {
     | "textarea"
     | "select"
     | "image"
+    | "video"
+    | "audio"
     | "overlay"
     | "asciiRipple";
+  testId?: string;
   title?: string;
   text?: string;
   subtext?: string;
+  playLabel?: string;
+  pauseLabel?: string;
+  controls?: boolean;
   icon?: string;
   actionIcon?: string;
   count?: string;
@@ -1034,6 +1029,8 @@ export interface NativeAppAPI {
 export interface NativeUIAPI {
   render(node: NativeUINode | null): void;
   clear(): void;
+  renderStage?(node: NativeUINode | null): void;
+  clearStage?(): void;
   renderSidebar?(node: NativeUINode | null): void;
   clearSidebar?(): void;
   renderInspector?(node: NativeUINode | null): void;
@@ -1062,6 +1059,7 @@ export interface NativeAssetSaveRequest {
 export interface NativeAssetsAPI {
   current(): PluginItem;
   readBytes(offset?: number, length?: number): Promise<ArrayBuffer>;
+  readText?(maxBytes?: number): Promise<string>;
   readThumbBytes(): Promise<ArrayBuffer | null>;
   save?(req: NativeAssetSaveRequest): Promise<PluginUISaveAssetResponse>;
 }
@@ -1091,7 +1089,7 @@ export interface NativeViewportState {
 export interface NativeViewportAPI {
   setImage(bytes: ArrayBuffer | ArrayBufferView): Promise<NativeViewportDimensions>;
   setRGBA(width: number, height: number, rgba: ArrayBuffer | ArrayBufferView): void;
-  setCurrentAsset(): Promise<NativeViewportDimensions>;
+  setFile(path: string, thumbPath?: string, width?: number, height?: number): void;
   clear(): void;
   setNaturalSize(width: number, height: number): void;
   reset(): void;
@@ -1164,7 +1162,7 @@ export interface NativeScene3DOptions {
 }
 
 export interface NativeScene3DAPI {
-  loadCurrentAsset(): Promise<NativeScene3DInfo>;
+  setScene(scene: Scene3DData): NativeScene3DInfo;
   setOptions(options: NativeScene3DOptions): void;
   resetCamera(): void;
 }
@@ -1179,97 +1177,6 @@ export interface NativeGesturesAPI {
   applyWheel(camera: NativeCameraState, event: NativeViewportEvent): NativeCameraState;
   applyPinch(camera: NativeCameraState, event: NativeViewportEvent): NativeCameraState;
   zoomAround(camera: NativeCameraState, sx: number, sy: number, factor: number): NativeCameraState;
-}
-
-export interface NativeCanvasBrushState {
-  color: string;
-  width: number;
-  stabilizationEnabled: boolean;
-  stabilizationStrength: number;
-  preserveCorners: boolean;
-}
-
-export interface NativeCanvasStrokeInput {
-  id?: string;
-  tool?: string;
-  color?: string;
-  width?: number;
-  opacity?: number;
-  targetItemId?: string;
-  text?: string;
-  index?: number;
-  points: Array<{ x: number; y: number; p?: number; pressure?: number }>;
-}
-
-export interface NativeCanvasState {
-  activeId: string;
-  tool: string;
-  brushColor: string;
-  brushWidth: number;
-  zoom: number;
-  camera: NativeCameraState;
-  selectedIds: string[];
-  selectedEdgeId: string;
-  nodeCount: number;
-  edgeCount: number;
-  groupCount: number;
-  strokeCount: number;
-  drawEditorNodeId: string;
-  aiBarOpen: boolean;
-}
-
-export interface NativeCanvasAPI {
-  list(): Array<{
-    id: string;
-    name: string;
-    itemCount: number;
-    strokeCount: number;
-    createdAt: number;
-    updatedAt: number;
-  }>;
-  active(): {
-    id: string;
-    name: string;
-    itemCount: number;
-    strokeCount: number;
-    createdAt: number;
-    updatedAt: number;
-  } | null;
-  refresh(): void;
-  open(id: string): void;
-  create(name?: string, itemIds?: string[]): void;
-  rename(id: string, name: string): void;
-  duplicate(id: string): void;
-  delete(id: string): void;
-  getState(): NativeCanvasState;
-  getTool(): string;
-  setTool(tool: string): void;
-  getBrush(): NativeCanvasBrushState;
-  setBrush(patch: Partial<NativeCanvasBrushState>): void;
-  addStroke(stroke: NativeCanvasStrokeInput): string;
-  replaceNodeStrokes(nodeId: string, strokes: NativeCanvasStrokeInput[]): void;
-  clearStrokes(nodeId?: string): void;
-  openDrawEditor(nodeId: string): void;
-  closeDrawEditor(): void;
-  addTextNode(title?: string, text?: string, fromNodeId?: string): void;
-  addBoardNode(title?: string, fromNodeId?: string): void;
-  addSubjectNode(title?: string, fromNodeId?: string): void;
-  addItems(itemIds: string[], worldX?: number, worldY?: number): void;
-  removeNodes(ids: string[]): void;
-  addEdge(fromId: string, toId: string): void;
-  removeEdge(edgeId: string): void;
-  groupSelected(label?: string): void;
-  ungroupSelected(): void;
-  stackSelected(): void;
-  arrange(mode: string): void;
-  getCamera(): NativeCameraState;
-  zoomAround(sx: number, sy: number, factor: number, persist?: boolean): void;
-  fitToView(): void;
-  screenToWorld(sx: number, sy: number): { x: number; y: number };
-  worldToScreen(wx: number, wy: number): { x: number; y: number };
-  undo(): void;
-  redo(): void;
-  openCreateDialog(itemIds?: string[]): void;
 }
 
 export interface NativeShortcutBinding {
@@ -1315,7 +1222,6 @@ export interface NativePluginContext {
   scene3d: NativeScene3DAPI;
   viewport: NativeViewportAPI;
   gestures?: NativeGesturesAPI;
-  canvas?: NativeCanvasAPI;
   shortcuts?: NativeShortcutsAPI;
   preview?: NativePreviewAPI;
   app?: NativeAppAPI;

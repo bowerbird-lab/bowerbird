@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"bowerbird/core"
-	"bowerbird/pkg/mcpserver"
 )
 
 type stubAIBridge struct {
@@ -130,10 +129,10 @@ export async function service({ method }) {
 }
 
 type noLegacyRenderLibraryBridge struct {
-	canvas *core.Canvas
+	libPath string
 }
 
-func (b *noLegacyRenderLibraryBridge) ActiveLibraryPath() string { return "" }
+func (b *noLegacyRenderLibraryBridge) ActiveLibraryPath() string { return b.libPath }
 func (b *noLegacyRenderLibraryBridge) ListItems(limit, offset int, query string) ([]core.Item, int, error) {
 	return nil, 0, nil
 }
@@ -141,25 +140,8 @@ func (b *noLegacyRenderLibraryBridge) GetItem(id string) (*core.Item, error) { r
 func (b *noLegacyRenderLibraryBridge) ImportItem(req LibraryImportRequest) (*core.Item, error) {
 	return nil, errors.New("not implemented")
 }
-func (b *noLegacyRenderLibraryBridge) ListCanvases() ([]core.CanvasSummary, error) {
-	return []core.CanvasSummary{{ID: b.canvas.ID, Name: b.canvas.Name}}, nil
-}
-func (b *noLegacyRenderLibraryBridge) GetCanvas(id string) (*core.Canvas, error) {
-	return b.canvas, nil
-}
-func (b *noLegacyRenderLibraryBridge) CreateCanvas(name string, itemIDs []string) (*core.Canvas, error) {
-	return b.canvas, nil
-}
-func (b *noLegacyRenderLibraryBridge) SaveCanvasData(id string, data core.CanvasData) (*core.Canvas, error) {
-	b.canvas.Data = data
-	return b.canvas, nil
-}
-func (b *noLegacyRenderLibraryBridge) DeleteCanvas(id string) error { return nil }
-func (b *noLegacyRenderLibraryBridge) RenderCanvasHeadless(ctx context.Context, args map[string]any) (*mcpserver.DynamicToolResult, error) {
-	return nil, errors.New("legacy host RenderCanvasHeadless must NOT be called")
-}
-func (b *noLegacyRenderLibraryBridge) GetLegacyAIImageSettings() core.AIImageSettings {
-	return core.DefaultAIImageSettings()
+func (b *noLegacyRenderLibraryBridge) CreateItemVersion(itemID string, req LibraryImportRequest) (*core.Item, error) {
+	return nil, errors.New("not implemented")
 }
 
 func TestInfiniteCanvasSelfOwnedHeadlessRender(t *testing.T) {
@@ -171,31 +153,30 @@ func TestInfiniteCanvasSelfOwnedHeadlessRender(t *testing.T) {
 
 	h := NewHost(t.TempDir())
 	h.SetLocalDirs(pluginsRoot)
-	h.SetLibraryBridge(&noLegacyRenderLibraryBridge{
-		canvas: &core.Canvas{
-			ID:   "c1",
-			Name: "Plugin Headless Demo",
-			Data: core.CanvasData{
-				Nodes: []core.CanvasNode{
-					{ID: "n1", Kind: "text", Label: "Idea", Text: "Hello from Wasm Render2D", X: 20, Y: 20, W: 220, H: 140},
-					{ID: "n2", Kind: "board", Label: "Sketch Board", X: 300, Y: 40, W: 240, H: 180},
-				},
-				Edges: []core.CanvasEdge{
-					{ID: "e1", FromNodeID: "n1", ToNodeID: "n2"},
-				},
-				Strokes: []core.CanvasStroke{
-					{
-						ID: "s1", Tool: "brush", Color: "#ef4444", Width: 6, Opacity: 1,
-						Points: []core.CanvasStrokePoint{{X: 40, Y: 200, P: 0.7}, {X: 260, Y: 250, P: 1.0}},
-					},
-				},
-			},
-		},
-	})
+	h.SetLibraryBridge(&noLegacyRenderLibraryBridge{libPath: t.TempDir()})
 	h.SetEnabled("official.infinite-canvas", true)
 
+	createRes, err := h.CallMCPTool(context.Background(), "official.infinite-canvas", "canvas_create", map[string]any{
+		"name": "Plugin Headless Demo",
+	})
+	if err != nil || createRes == nil || createRes.IsError || len(createRes.Content) == 0 {
+		t.Fatalf("canvas_create failed: err=%v res=%+v", err, createRes)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(createRes.Content[0].Text), &created); err != nil || created.ID == "" {
+		t.Fatalf("unexpected canvas_create result: %s", createRes.Content[0].Text)
+	}
+	if _, err := h.CallMCPTool(context.Background(), "official.infinite-canvas", "canvas_add_nodes", map[string]any{
+		"canvas_id": created.ID,
+		"text":      "Hello from Wasm Render2D",
+	}); err != nil {
+		t.Fatalf("canvas_add_nodes failed: %v", err)
+	}
+
 	res, err := h.CallMCPTool(context.Background(), "official.infinite-canvas", "canvas_render", map[string]any{
-		"canvas_id": "c1",
+		"canvas_id": created.ID,
 		"target":    "all",
 		"max_width": 640,
 		"theme":     "dark",

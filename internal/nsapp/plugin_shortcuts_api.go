@@ -81,16 +81,6 @@ func (w *Workspace) bumpPluginShortcutsRev() {
 	})
 }
 
-func (w *Workspace) setActiveCanvasEngine(eng *CanvasEngine) {
-	if w == nil {
-		return
-	}
-	w.activeCanvasEngine = eng
-	if w.canvasEngineRev != nil {
-		w.canvasEngineRev.Set(w.canvasEngineRev.GetUntracked() + 1)
-	}
-}
-
 func (s *pluginShortcutStore) openSession(nav string, dispatch func(actionID, key, scope string)) uint64 {
 	if s == nil {
 		return 0
@@ -443,8 +433,10 @@ func makePluginPreviewBinding(rt *moejs.Runtime, _ *eventloop.Loop, host *Host, 
 				return moejs.Undefined(), nil
 			}
 			runUI(func() {
-				if it, ok := ws.CanvasItemByID(itemID); ok {
-					ws.activeItem.Set(&it)
+				if ws.svc != nil {
+					if it, err := ws.svc.GetItem(itemID); err == nil && it != nil {
+						ws.activeItem.Set(it)
+					}
 				}
 				ws.OpenPreview(itemID)
 			})

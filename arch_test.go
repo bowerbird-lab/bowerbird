@@ -238,13 +238,20 @@ func TestArchNSAppNoLegacyMyGo(t *testing.T) {
 func TestArchNoHardcodedExternalPlugins(t *testing.T) {
 	forbiddenTokens := []string{
 		"mage.space",
-		"official.mage",
+		"official.",
+		"builtin.",
 		"mage ai",
 		"ai-image-edit",
-		"official.psd-preview",
-		"official.hsj-preview",
-		"official.ipv-preview",
-		"official.pntr-preview",
+		"aisearchpluginid",
+		"openlayereddocument",
+		"scene3dloadcurrentasset",
+		"nativecanvasapi",
+		"canvassurface",
+		"readpsd",
+		"readgltf",
+		"readhsj",
+		"readipv",
+		"readpntr",
 	}
 	dirs := []string{
 		"core",
@@ -280,6 +287,32 @@ func TestArchNoHardcodedExternalPlugins(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatalf("walk %s: %v", dir, err)
+		}
+	}
+}
+
+func TestArchMicrokernelBoundaries(t *testing.T) {
+	forbiddenPaths := []string{
+		filepath.Join("core", "canvas.go"),
+		filepath.Join("core", "collage.go"),
+		filepath.Join("core", "mcp_canvas.go"),
+		filepath.Join("core", "psd.go"),
+		filepath.Join("core", "psd_layers.go"),
+		filepath.Join("core", "gltf.go"),
+		filepath.Join("core", "hsj.go"),
+		filepath.Join("core", "ipv.go"),
+		filepath.Join("core", "pntr.go"),
+		filepath.Join("pkg", "canvas"),
+		filepath.Join("pkg", "mcpserver", "tools_canvas.go"),
+		filepath.Join("internal", "nsapp", "ai_search_ui.go"),
+		filepath.Join("internal", "nsapp", "view_canvas.go"),
+		filepath.Join("internal", "nsapp", "canvas_engine.go"),
+		filepath.Join("internal", "nsapp", "canvas_renderer.go"),
+		filepath.Join("internal", "nsapp", "plugin_canvas_api.go"),
+	}
+	for _, p := range forbiddenPaths {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("forbidden built-in feature path %s must remain outside host microkernel", p)
 		}
 	}
 }
@@ -387,25 +420,6 @@ func TestArchMCPServerDecoupled(t *testing.T) {
 			for _, bad := range forbidden {
 				if imp == bad || strings.HasPrefix(imp, bad+"/") {
 					t.Errorf("pkg/mcpserver package %s must stay decoupled and not import %s", pkg.ImportPath, imp)
-				}
-			}
-		}
-	}
-}
-
-func TestArchCanvasDecoupled(t *testing.T) {
-	forbidden := []string{
-		"bowerbird/core",
-		"bowerbird/internal",
-		"github.com/nsgo-dev/nsgo",
-		"modernc.org/sqlite",
-	}
-	pkgs := listGoPackages(t, ".", "./pkg/canvas/...")
-	for _, pkg := range pkgs {
-		for _, imp := range pkg.Imports {
-			for _, bad := range forbidden {
-				if imp == bad || strings.HasPrefix(imp, bad+"/") {
-					t.Errorf("pkg/canvas package %s must stay decoupled and not import %s", pkg.ImportPath, imp)
 				}
 			}
 		}

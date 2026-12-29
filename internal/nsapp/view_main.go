@@ -32,9 +32,14 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 		return appui.ResolveShellLayout(appui.ShellLayout(p.ShellLayout), p.ExperimentalInsetUI)
 	})
 	pluginPageNavMemo := nsgocore.NewMemo(cx, func() string {
+		if host != nil {
+			_ = host.PluginVersion()
+		}
 		nav := ws.nav.Get()
-		if isPluginPageNav(nav) {
-			return nav
+		if pid, _, ok := parsePluginPageNav(nav); ok {
+			if host == nil || host.pluginHost == nil || host.pluginHost.IsEnabled(pid) {
+				return nav
+			}
 		}
 		return ""
 	})
@@ -91,27 +96,19 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 							},
 							Else: func(cx *nsgocore.Scope) nsgocore.Node {
 								return nsgocore.Show{
-									When: func() bool { return ws.nav.Get() == NavCanvases },
+									When: func() bool { return pluginPageNavMemo.Get() != "" },
 									Then: func(cx *nsgocore.Scope) nsgocore.Node {
-										return renderCanvasView(cx, host, ws)
+										return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+											nav := pluginPageNavMemo.Get()
+											var node nsgocore.Node
+											cx.Untrack(func() {
+												node = renderPluginWorkspacePage(cx, host, ws, nav)
+											})
+											return node
+										})
 									},
 									Else: func(cx *nsgocore.Scope) nsgocore.Node {
-										return nsgocore.Show{
-											When: func() bool { return pluginPageNavMemo.Get() != "" },
-											Then: func(cx *nsgocore.Scope) nsgocore.Node {
-												return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
-													nav := pluginPageNavMemo.Get()
-													var node nsgocore.Node
-													cx.Untrack(func() {
-														node = renderPluginWorkspacePage(cx, host, ws, nav)
-													})
-													return node
-												})
-											},
-											Else: func(cx *nsgocore.Scope) nsgocore.Node {
-												return renderGallery(cx, host, ws)
-											},
-										}
+										return renderGallery(cx, host, ws)
 									},
 								}
 							},
@@ -145,6 +142,9 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			Content:       []nsgocore.Node{contentPane},
 			Right: []nsgocore.Node{
 				nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+					if host != nil {
+						_ = host.PluginVersion()
+					}
 					if _, entry, ok := activePluginPageEntry(host, ws); ok {
 						if slot := ws.PluginPageUI(); slot != nil && slot.Host != nil && slot.Host.HasInspector() {
 							return renderPluginPageInspector(cx, host, ws)
@@ -172,7 +172,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				return host != nil && host.IsMobile() && ws.IsMobileSelectMode()
 			},
 			FloatingPanels: func() bool {
-				return ws.nav.Get() == NavCanvases || isActivePluginPageFloating(host, ws) || ws.prefs.Get().LayoutMode == gallery.ModeFreeform
+				return isActivePluginPageFloating(host, ws) || ws.prefs.Get().LayoutMode == gallery.ModeFreeform
 			},
 			ToggleLabel: tr.T("common.toggleSidebar"),
 			RightLabel:  tr.T("inspector.title"),
@@ -394,7 +394,6 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 				},
 			}),
 			renderPeersModal(cx, host, ws),
-			renderCanvasModals(cx, host, ws, tr),
 		}
 	})
 }

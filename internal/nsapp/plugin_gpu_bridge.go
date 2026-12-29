@@ -2,16 +2,14 @@ package nsapp
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
 	"image/draw"
-	"io"
 	"math"
 	"os"
-	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -255,7 +253,6 @@ type pluginGPUBridge struct {
 	pipelines       map[uint32]*gpu.Pipeline
 	pipeLayouts     map[uint32][]*gpu.BindGroupLayout
 	bindGroups      map[uint32]*gpu.BindGroup
-	docs            map[uint32]*core.PSDDocument
 	camAnim         pluginCameraAnim
 	reducedMotionFn func() bool
 	nextEdgesGen    uint64
@@ -289,8 +286,9 @@ type pluginGPUBridge struct {
 	physW          int
 	physH          int
 
-	sessionMu sync.RWMutex
-	session   *plugin.NativeSession
+	sessionMu   sync.RWMutex
+	session     *plugin.NativeSession
+	wasmSession *plugin.WasmNativeSession
 }
 
 func newPluginGPUBridge(cx *nsgocore.Scope, ctrl *preview.Controller, postUI func(func()), item core.Item) *pluginGPUBridge {
@@ -318,13 +316,17 @@ func newPluginGPUBridge(cx *nsgocore.Scope, ctrl *preview.Controller, postUI fun
 		pipelines:    map[uint32]*gpu.Pipeline{},
 		pipeLayouts:  map[uint32][]*gpu.BindGroupLayout{},
 		bindGroups:   map[uint32]*gpu.BindGroup{},
-		docs:         map[uint32]*core.PSDDocument{},
 		itemTexCache: map[string]pluginCachedTex{},
 		texSem:       make(chan struct{}, 6),
 	}
 	b.uiHost = newPluginUIHost(cx, postUI, func(actionID string, value any) {
-		dispatchPluginUIAction(b.getSession(), actionID, value)
+		b.dispatchEvent(map[string]any{
+			"type":     "action",
+			"actionId": actionID,
+			"value":    value,
+		})
 	})
+	b.uiHost.ctrl = ctrl
 	return b
 }
 
@@ -334,11 +336,30 @@ func (b *pluginGPUBridge) setSession(s *plugin.NativeSession) {
 	b.sessionMu.Unlock()
 }
 
+func (b *pluginGPUBridge) setWasmSession(s *plugin.WasmNativeSession) {
+	b.sessionMu.Lock()
+	b.wasmSession = s
+	b.sessionMu.Unlock()
+}
+
 func (b *pluginGPUBridge) getSession() *plugin.NativeSession {
 	b.sessionMu.RLock()
 	s := b.session
 	b.sessionMu.RUnlock()
 	return s
+}
+
+func (b *pluginGPUBridge) dispatchEvent(ev map[string]any) {
+	b.sessionMu.RLock()
+	s := b.session
+	ws := b.wasmSession
+	b.sessionMu.RUnlock()
+	if s != nil {
+		s.DispatchEvent(ev)
+	}
+	if ws != nil {
+		ws.DispatchEvent(ev)
+	}
 }
 
 func (b *pluginGPUBridge) allocHandle() uint32 {
@@ -363,7 +384,6 @@ func (b *pluginGPUBridge) closeResources() {
 	clear(b.pipelines)
 	clear(b.pipeLayouts)
 	clear(b.bindGroups)
-	clear(b.docs)
 	b.stage = nil
 	b.commands = nil
 	b.canvas2D = nil
@@ -815,29 +835,6 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 		return p, nil
 	})
 
-	decodeCurrentAsset := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
-		p, settle := loop.NewPromise()
-		item := b.item
-		go func() {
-			rgba, w, h, err := decodeAssetToRGBA(item)
-			if err != nil {
-				settle(func(*moejs.Runtime) (moejs.Value, error) {
-					return moejs.Undefined(), err
-				})
-				return
-			}
-			handle := b.queueTextureFromRGBA(rgba, true)
-			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
-				return rt.FromGo(map[string]any{
-					"width":   w,
-					"height":  h,
-					"texture": int64(handle),
-				})
-			})
-		}()
-		return p, nil
-	})
-
 	viewportSetImage := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		p, settle := loop.NewPromise()
 		raw, err := rt.ToGo(moejs.Arg(args, 0))
@@ -907,28 +904,20 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 		return moejs.Undefined(), nil
 	})
 
-	viewportSetCurrentAsset := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
-		p, settle := loop.NewPromise()
-		item := b.item
-		go func() {
-			rgba, w, h, err := decodeAssetToRGBA(item)
-			if err != nil {
-				settle(func(*moejs.Runtime) (moejs.Value, error) {
-					return moejs.Undefined(), err
-				})
-				return
-			}
-			b.postUI(func() {
-				b.frameHost.SetRGBA(rgba)
-			})
-			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
-				return rt.FromGo(map[string]any{
-					"width":  w,
-					"height": h,
-				})
-			})
-		}()
-		return p, nil
+	viewportSetFile := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		path := strings.TrimSpace(moejs.Arg(args, 0).String())
+		var thumbPath string
+		if len(args) > 1 && !args[1].IsUndefined() && !args[1].IsNull() {
+			thumbPath = strings.TrimSpace(args[1].String())
+		}
+		w := int(argInt64(rt, args, 2))
+		h := int(argInt64(rt, args, 3))
+		b.postUI(func() {
+			b.scene3DActive.Set(false)
+			b.uiHost.stageSig.Set(nil)
+			b.frameHost.SetFile(path, thumbPath, w, h)
+		})
+		return moejs.Undefined(), nil
 	})
 
 	viewportClear := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
@@ -988,151 +977,30 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 		})
 	})
 
-	openLayeredDocument := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
-		p, settle := loop.NewPromise()
-		item := b.item
-		go func() {
-			localPath, cleanup, err := materializeAssetFile(item.FilePath, itemExtension(item))
-			if err != nil {
-				settle(func(*moejs.Runtime) (moejs.Value, error) {
-					return moejs.Undefined(), err
-				})
-				return
-			}
-			if cleanup != nil {
-				defer cleanup()
-			}
-			doc, err := core.ReadPSDDocument(localPath)
-			if err != nil {
-				settle(func(*moejs.Runtime) (moejs.Value, error) {
-					return moejs.Undefined(), err
-				})
-				return
-			}
-			handle := b.allocHandle()
-			b.mu.Lock()
-			if !b.closed {
-				b.docs[handle] = doc
-			}
-			b.mu.Unlock()
-
-			initial := doc.Composite
-			if initial == nil {
-				initial = doc.CompositeLayers(nil)
-			}
-			if initial != nil {
-				b.postUI(func() {
-					b.frameHost.SetRGBA(initial)
-				})
-			}
-
-			layers := make([]any, 0, len(doc.Layers))
-			for _, l := range doc.Layers {
-				layers = append(layers, map[string]any{
-					"index":     l.Index,
-					"name":      l.Name,
-					"visible":   l.Visible,
-					"opacity":   l.Opacity,
-					"blendMode": l.BlendMode,
-					"x":         l.Left,
-					"y":         l.Top,
-					"width":     l.Width,
-					"height":    l.Height,
-					"hasPixels": l.Pixels != nil,
-				})
-			}
-			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
-				return rt.FromGo(map[string]any{
-					"handle":         int64(handle),
-					"width":          doc.Info.Width,
-					"height":         doc.Info.Height,
-					"depth":          doc.Info.Depth,
-					"colorMode":      doc.Info.ColorMode,
-					"hasPixelLayers": doc.HasPixelLayers(),
-					"layers":         layers,
-				})
-			})
-		}()
-		return p, nil
-	})
-
-	compositeDocument := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
-		p, settle := loop.NewPromise()
-		handle := uint32(argInt64(rt, args, 0))
-		var overrides []core.PSDLayerOverride
-		if len(args) > 1 && !args[1].IsUndefined() && !args[1].IsNull() {
-			if raw, err := rt.ToGo(args[1]); err == nil {
-				if list, ok := raw.([]any); ok {
-					for _, item := range list {
-						m, ok := item.(map[string]any)
-						if !ok {
-							continue
-						}
-						ov := core.PSDLayerOverride{
-							Index: int(numVal(m["index"])),
-						}
-						if v, ok := m["visible"].(bool); ok {
-							vb := v
-							ov.Visible = &vb
-						}
-						if _, hasOp := m["opacity"]; hasOp {
-							op := int(numVal(m["opacity"]))
-							ov.Opacity = &op
-						}
-						overrides = append(overrides, ov)
-					}
-				}
-			}
+	scene3DSetScene := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if len(args) == 0 || !args[0].IsObject() {
+			return moejs.Undefined(), errors.New("scene3d.setScene requires a scene object")
 		}
-		go func() {
-			b.mu.Lock()
-			doc := b.docs[handle]
-			b.mu.Unlock()
-			if doc == nil {
-				settle(func(*moejs.Runtime) (moejs.Value, error) {
-					return moejs.Undefined(), errors.New("layered document handle not found")
-				})
-				return
-			}
-			rgba := doc.CompositeLayers(overrides)
-			if rgba != nil {
-				b.postUI(func() {
-					b.frameHost.SetRGBA(rgba)
-				})
-			}
-			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
-				return rt.FromGo(true)
-			})
-		}()
-		return p, nil
-	})
-
-	scene3DLoadCurrentAsset := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
-		p, settle := loop.NewPromise()
-		item := b.item
-		go func() {
-			scene, err := core.ReadGLTFScene(item.FilePath)
-			if err != nil {
-				settle(func(*moejs.Runtime) (moejs.Value, error) {
-					return moejs.Undefined(), err
-				})
-				return
-			}
-			b.scene3d.SetScene(scene)
-			b.postUI(func() {
-				b.frameHost.Clear()
-				b.scene3DActive.Set(true)
-			})
-			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
-				return rt.FromGo(map[string]any{
-					"meshCount":     scene.MeshCount,
-					"vertexCount":   scene.VertexCount,
-					"triangleCount": scene.TriangleCount,
-					"materialCount": scene.MaterialCount,
-				})
-			})
-		}()
-		return p, nil
+		raw, err := rt.ToGo(args[0])
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		scene, err := plugin.DecodeScene3DData(raw)
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		b.scene3d.SetScene(scene)
+		b.postUI(func() {
+			b.uiHost.stageSig.Set(nil)
+			b.frameHost.Clear()
+			b.scene3DActive.Set(true)
+		})
+		return rt.FromGo(map[string]any{
+			"meshCount":     scene.MeshCount,
+			"vertexCount":   scene.VertexCount,
+			"triangleCount": scene.TriangleCount,
+			"materialCount": scene.MaterialCount,
+		})
 	})
 
 	scene3DSetOptions := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
@@ -1186,25 +1054,22 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 			"requestRender":   requestRender,
 		},
 		"codec": map[string]any{
-			"decodeImage":         decodeImage,
-			"decodeCurrentAsset":  decodeCurrentAsset,
-			"openLayeredDocument": openLayeredDocument,
-			"compositeDocument":   compositeDocument,
+			"decodeImage": decodeImage,
 		},
 		"scene3d": map[string]any{
-			"loadCurrentAsset": scene3DLoadCurrentAsset,
-			"setOptions":       scene3DSetOptions,
-			"resetCamera":      scene3DResetCamera,
+			"setScene":    scene3DSetScene,
+			"setOptions":  scene3DSetOptions,
+			"resetCamera": scene3DResetCamera,
 		},
 		"viewport": map[string]any{
-			"setImage":        viewportSetImage,
-			"setRGBA":         viewportSetRGBA,
-			"setCurrentAsset": viewportSetCurrentAsset,
-			"clear":           viewportClear,
-			"setNaturalSize":  viewportSetNaturalSize,
-			"reset":           viewportReset,
-			"zoomTo":          viewportZoomTo,
-			"state":           viewportState,
+			"setImage":       viewportSetImage,
+			"setRGBA":        viewportSetRGBA,
+			"setFile":        viewportSetFile,
+			"clear":          viewportClear,
+			"setNaturalSize": viewportSetNaturalSize,
+			"reset":          viewportReset,
+			"zoomTo":         viewportZoomTo,
+			"state":          viewportState,
 		},
 		"ui": b.uiHost.installBinding(rt),
 	}, nil
@@ -1441,13 +1306,11 @@ func (b *pluginGPUBridge) OnResize(width, height int) {
 	b.physH = height
 	b.dirty = true
 	b.mu.Unlock()
-	if s := b.getSession(); s != nil {
-		s.DispatchEvent(map[string]any{
-			"type":   "resize",
-			"width":  width,
-			"height": height,
-		})
-	}
+	b.dispatchEvent(map[string]any{
+		"type":   "resize",
+		"width":  width,
+		"height": height,
+	})
 }
 
 func (b *pluginGPUBridge) OnDeviceLost(_ gpu.DeviceLostEvent) {
@@ -1904,14 +1767,12 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, ws *Workspace, ct
 	if ctrl != nil {
 		unsub := ctrl.Subscribe(func(st preview.ViewportState) {
 			bridge.markDirty()
-			if s := bridge.getSession(); s != nil {
-				s.DispatchEvent(map[string]any{
-					"type":   "viewport",
-					"width":  st.StageWidth,
-					"height": st.StageHeight,
-					"zoom":   st.Zoom,
-				})
-			}
+			bridge.dispatchEvent(map[string]any{
+				"type":   "viewport",
+				"width":  st.StageWidth,
+				"height": st.StageHeight,
+				"zoom":   st.Zoom,
+			})
 		})
 		unsubInput := ctrl.SetInputHandler(bridge.buildInputHandler())
 		cx.Cleanup(func() {
@@ -1920,39 +1781,96 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, ws *Workspace, ct
 		})
 	}
 
-	sess, err := host.pluginHost.StartNativeSession(plugin.NativeSessionOptions{
-		Plugin:    pl,
-		Entry:     pl.Manifest.Preview.NativeEntry,
-		Item:      item,
-		ThumbPath: thumbPath,
-		Bindings:  bridge.installBindings,
-		OnStatus: func(text string) {
-			bridge.postUI(func() {
-				statusText.Set(text)
-			})
-		},
-		OnError: func(err error) {
-			if err != nil {
-				msg := err.Error()
+	if plugin.IsWasmEntry(pl, pl.Manifest.Preview.NativeEntry) {
+		wasmSess, err := host.pluginHost.StartWasmNativeSession(plugin.WasmNativeSessionOptions{
+			Plugin: pl,
+			Entry:  pl.Manifest.Preview.NativeEntry,
+			Item:   item,
+			OnSetRGBA: func(raw []byte, width, height int) error {
+				if width <= 0 || height <= 0 || len(raw) < width*height*4 {
+					return errors.New("invalid rgba buffer")
+				}
+				rgba := &image.RGBA{
+					Pix:    raw[:width*height*4],
+					Stride: width * 4,
+					Rect:   image.Rect(0, 0, width, height),
+				}
 				bridge.postUI(func() {
-					statusText.Set(msg)
+					bridge.scene3DActive.Set(false)
+					bridge.uiHost.stageSig.Set(nil)
+					bridge.frameHost.SetRGBA(rgba)
 				})
-			}
-		},
-		OnClose: func() {
-			bridge.closeResources()
-		},
-	})
-	if err != nil {
-		statusText.Set(err.Error())
-	} else {
-		bridge.setSession(sess)
-		cx.Cleanup(func() {
-			sess.Close()
+				return nil
+			},
+			ExtraHostCall: makePreviewWasmHostCall(bridge, item, thumbPath, statusText),
+			OnError: func(err error) {
+				if err != nil {
+					msg := err.Error()
+					bridge.postUI(func() {
+						statusText.Set(msg)
+					})
+				}
+			},
+			OnClose: func() {
+				bridge.closeResources()
+			},
 		})
+		if err != nil {
+			statusText.Set(err.Error())
+		} else {
+			bridge.setWasmSession(wasmSess)
+			cx.Cleanup(func() {
+				wasmSess.Close()
+			})
+		}
+	} else {
+		sess, err := host.pluginHost.StartNativeSession(plugin.NativeSessionOptions{
+			Plugin:    pl,
+			Entry:     pl.Manifest.Preview.NativeEntry,
+			Item:      item,
+			ThumbPath: thumbPath,
+			Bindings:  bridge.installBindings,
+			OnStatus: func(text string) {
+				bridge.postUI(func() {
+					statusText.Set(text)
+				})
+			},
+			OnError: func(err error) {
+				if err != nil {
+					msg := err.Error()
+					bridge.postUI(func() {
+						statusText.Set(msg)
+					})
+				}
+			},
+			OnClose: func() {
+				bridge.closeResources()
+			},
+		})
+		if err != nil {
+			statusText.Set(err.Error())
+		} else {
+			bridge.setSession(sess)
+			cx.Cleanup(func() {
+				sess.Close()
+			})
+		}
 	}
 
 	contentLayer := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		if bridge.uiHost.HasStage() {
+			return nsgocore.View{
+				Style: nsgocore.Style{
+					Position:      nsgocore.Absolute,
+					Left:          nsgocore.Pt(0),
+					Top:           nsgocore.Pt(0),
+					Right:         nsgocore.Pt(0),
+					Bottom:        nsgocore.Pt(0),
+					PointerEvents: nsgocore.PointerEventsAuto,
+				},
+				Children: []nsgocore.Node{bridge.uiHost.RenderStage(cx)},
+			}
+		}
 		if bridge.scene3DActive.Get() {
 			return gpu.View(cx, gpu.ViewProps{
 				TestID:          "preview-plugin-gpu-3d",
@@ -2024,13 +1942,18 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, ws *Workspace, ct
 	})
 
 	return nsgocore.View{
-		TestID:        "preview-plugin-native",
-		PointerEvents: nsgocore.PointerEventsNone,
+		TestID: "preview-plugin-native",
 		Style: nsgocore.Style{
 			Position: nsgocore.Relative,
 			FlexGrow: 1,
 			Width:    nsgocore.Pct(100),
 			Height:   nsgocore.Pct(100),
+		},
+		StyleFunc: func() nsgocore.Style {
+			if bridge.uiHost.HasStage() {
+				return nsgocore.Style{PointerEvents: nsgocore.PointerEventsAuto}
+			}
+			return nsgocore.Style{PointerEvents: nsgocore.PointerEventsNone}
 		},
 		Children: []nsgocore.Node{
 			contentLayer,
@@ -2039,125 +1962,263 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, ws *Workspace, ct
 	}
 }
 
-func decodeAssetToRGBA(item core.Item) (*image.RGBA, int, int, error) {
-	ext := itemExtension(item)
-	path := strings.TrimSpace(item.FilePath)
-	if path == "" {
-		return nil, 0, 0, errors.New("asset file path is empty")
-	}
-	switch ext {
-	case "psd", "psb", "hsj", "ipv", "pntr":
-		return decodeRasterPreview(ext)(path)
-	case "svg":
-		return decodeSVGAssetToRGBA(path)
-	}
-	localPath, cleanup, err := materializeAssetFile(path, ext)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	if cleanup != nil {
-		defer cleanup()
-	}
-	f, err := os.Open(localPath)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	defer f.Close()
-	img, _, err := image.Decode(f)
-	if err != nil {
-		return nil, 0, 0, fmt.Errorf("decode image %s: %w", ext, err)
-	}
-	rgba := imageToRGBA(img)
-	if rgba == nil {
-		return nil, 0, 0, errors.New("decoded image is nil")
-	}
-	return rgba, rgba.Bounds().Dx(), rgba.Bounds().Dy(), nil
-}
+func makePreviewWasmHostCall(
+	bridge *pluginGPUBridge,
+	item core.Item,
+	thumbPath string,
+	statusText *nsgocore.Signal[string],
+) func(method string, args map[string]any) (any, error) {
+	return func(method string, args map[string]any) (any, error) {
+		switch method {
+		case "assets.readBytes":
+			localPath, cleanup, err := materializeAssetFile(item.FilePath, itemExtension(item))
+			if err != nil {
+				return nil, err
+			}
+			if cleanup != nil {
+				defer cleanup()
+			}
+			raw, err := os.ReadFile(localPath)
+			if err != nil {
+				return nil, err
+			}
+			return base64.StdEncoding.EncodeToString(raw), nil
 
-const maxSVGAssetBytes = 16 << 20
+		case "assets.readText":
+			localPath, cleanup, err := materializeAssetFile(item.FilePath, itemExtension(item))
+			if err != nil {
+				return nil, err
+			}
+			if cleanup != nil {
+				defer cleanup()
+			}
+			raw, err := os.ReadFile(localPath)
+			if err != nil {
+				return nil, err
+			}
+			return string(raw), nil
 
-var (
-	svgTagRe     = regexp.MustCompile(`(?is)<svg\b[^>]*>`)
-	svgViewBoxRe = regexp.MustCompile(`(?i)\bviewBox\s*=\s*["']\s*[-+0-9.eE]+[,\s]+[-+0-9.eE]+[,\s]+([+0-9.eE]+)[,\s]+([+0-9.eE]+)\s*["']`)
-	svgWidthRe   = regexp.MustCompile(`(?i)\bwidth\s*=\s*["']\s*([0-9.]+)\s*(?:px)?\s*["']`)
-	svgHeightRe  = regexp.MustCompile(`(?i)\bheight\s*=\s*["']\s*([0-9.]+)\s*(?:px)?\s*["']`)
-)
+		case "assets.readThumbBytes":
+			tp := strings.TrimSpace(thumbPath)
+			if tp == "" {
+				return "", nil
+			}
+			raw, err := os.ReadFile(tp)
+			if err != nil {
+				return "", nil
+			}
+			return base64.StdEncoding.EncodeToString(raw), nil
 
-func decodeSVGAssetToRGBA(path string) (*image.RGBA, int, int, error) {
-	localPath, cleanup, err := materializeAssetFile(path, "svg")
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	if cleanup != nil {
-		defer cleanup()
-	}
-	f, err := os.Open(localPath)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxSVGAssetBytes+1))
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	if len(data) > maxSVGAssetBytes {
-		return nil, 0, 0, errors.New("svg asset exceeds max size")
-	}
-	return rasterizeSVGBytes(data)
-}
+		case "viewport.setRGBA":
+			w := int(numVal(args["width"]))
+			h := int(numVal(args["height"]))
+			b64 := strVal(args["rgba"])
+			if w <= 0 || h <= 0 || b64 == "" {
+				return nil, errors.New("viewport.setRGBA requires width, height, and rgba")
+			}
+			pix, err := base64.StdEncoding.DecodeString(b64)
+			if err != nil || len(pix) < w*h*4 {
+				return nil, errors.New("invalid rgba bytes")
+			}
+			rgba := &image.RGBA{
+				Pix:    pix[:w*h*4],
+				Stride: w * 4,
+				Rect:   image.Rect(0, 0, w, h),
+			}
+			bridge.postUI(func() {
+				bridge.scene3DActive.Set(false)
+				bridge.uiHost.stageSig.Set(nil)
+				bridge.frameHost.SetRGBA(rgba)
+			})
+			return map[string]any{"width": w, "height": h}, nil
 
-func rasterizeSVGBytes(data []byte) (*image.RGBA, int, int, error) {
-	svg, err := nsgocore.ParseSVG(data)
-	if err != nil {
-		return nil, 0, 0, fmt.Errorf("parse svg: %w", err)
-	}
-	w, h := inferSVGRasterSize(data, 1600)
-	rgba, err := nsgocore.RasterizeSVG(svg, w, h, nsgocore.RGB(0x111111))
-	if err != nil {
-		return nil, 0, 0, fmt.Errorf("rasterize svg: %w", err)
-	}
-	return rgba, rgba.Bounds().Dx(), rgba.Bounds().Dy(), nil
-}
+		case "viewport.setImage":
+			b64 := strVal(args["base64"])
+			if b64 == "" {
+				b64 = strVal(args["data"])
+			}
+			if b64 == "" {
+				return nil, errors.New("viewport.setImage requires base64 data")
+			}
+			raw, err := base64.StdEncoding.DecodeString(b64)
+			if err != nil {
+				return nil, err
+			}
+			img, _, err := image.Decode(bytes.NewReader(raw))
+			if err != nil {
+				return nil, err
+			}
+			rgba := imageToRGBA(img)
+			if rgba == nil {
+				return nil, errors.New("decoded image is empty")
+			}
+			w, h := rgba.Bounds().Dx(), rgba.Bounds().Dy()
+			bridge.postUI(func() {
+				bridge.scene3DActive.Set(false)
+				bridge.uiHost.stageSig.Set(nil)
+				bridge.frameHost.SetRGBA(rgba)
+			})
+			return map[string]any{"width": w, "height": h}, nil
 
-func inferSVGRasterSize(data []byte, targetMax int) (int, int) {
-	header := data
-	if len(header) > 4096 {
-		header = header[:4096]
-	}
-	var vw, vh float64
-	if tag := svgTagRe.Find(header); len(tag) > 0 {
-		if m := svgViewBoxRe.FindSubmatch(tag); len(m) == 3 {
-			vw, _ = strconv.ParseFloat(string(m[1]), 64)
-			vh, _ = strconv.ParseFloat(string(m[2]), 64)
-		}
-		if vw <= 0 || vh <= 0 {
-			if mw := svgWidthRe.FindSubmatch(tag); len(mw) == 2 {
-				if mh := svgHeightRe.FindSubmatch(tag); len(mh) == 2 {
-					vw, _ = strconv.ParseFloat(string(mw[1]), 64)
-					vh, _ = strconv.ParseFloat(string(mh[1]), 64)
+		case "viewport.setFile":
+			path := strings.TrimSpace(strVal(args["path"]))
+			tp := strings.TrimSpace(strVal(args["thumbPath"]))
+			w := int(numVal(args["width"]))
+			h := int(numVal(args["height"]))
+			bridge.postUI(func() {
+				bridge.scene3DActive.Set(false)
+				bridge.uiHost.stageSig.Set(nil)
+				bridge.frameHost.SetFile(path, tp, w, h)
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "viewport.clear":
+			bridge.postUI(func() {
+				bridge.frameHost.Clear()
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "viewport.setNaturalSize":
+			w := numVal(args["width"])
+			h := numVal(args["height"])
+			if bridge.ctrl != nil && w > 0 && h > 0 {
+				bridge.postUI(func() {
+					bridge.ctrl.SetNaturalSize(w, h)
+				})
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "viewport.reset":
+			bridge.ResetViewport()
+			return map[string]any{"ok": true}, nil
+
+		case "viewport.zoomTo":
+			z := numVal(args["zoom"])
+			if bridge.ctrl != nil && z > 0 {
+				bridge.postUI(func() {
+					bridge.ctrl.SetZoom(z)
+				})
+			}
+			return map[string]any{"ok": true}, nil
+
+		case "viewport.state":
+			var st preview.ViewportState
+			if bridge.ctrl != nil {
+				st = bridge.ctrl.StateUntracked()
+			}
+			return map[string]any{
+				"stageWidth":    st.StageWidth,
+				"stageHeight":   st.StageHeight,
+				"naturalWidth":  st.NaturalWidth,
+				"naturalHeight": st.NaturalHeight,
+				"zoom":          st.Zoom,
+				"offsetX":       st.OffsetX,
+				"offsetY":       st.OffsetY,
+				"rotation":      st.Rotation,
+			}, nil
+
+		case "scene3d.setScene":
+			sceneRaw := args["scene"]
+			if sceneRaw == nil {
+				sceneRaw = args
+			}
+			scene, err := plugin.DecodeScene3DData(sceneRaw)
+			if err != nil {
+				return nil, err
+			}
+			bridge.scene3d.SetScene(scene)
+			bridge.postUI(func() {
+				bridge.uiHost.stageSig.Set(nil)
+				bridge.frameHost.Clear()
+				bridge.scene3DActive.Set(true)
+			})
+			return map[string]any{
+				"meshCount":     scene.MeshCount,
+				"vertexCount":   scene.VertexCount,
+				"triangleCount": scene.TriangleCount,
+				"materialCount": scene.MaterialCount,
+			}, nil
+
+		case "scene3d.setOptions":
+			var grid, wire, auto *bool
+			if v, ok := args["grid"].(bool); ok {
+				vb := v
+				grid = &vb
+			}
+			if v, ok := args["wireframe"].(bool); ok {
+				vb := v
+				wire = &vb
+			}
+			if v, ok := args["autoRotate"].(bool); ok {
+				vb := v
+				auto = &vb
+			}
+			bridge.scene3d.SetOptions(grid, wire, auto)
+			return map[string]any{"ok": true}, nil
+
+		case "scene3d.resetCamera":
+			bridge.scene3d.ResetCamera()
+			return map[string]any{"ok": true}, nil
+
+		case "ui.render":
+			nodeRaw := args["node"]
+			if nodeRaw == nil && strVal(args["type"]) != "" {
+				nodeRaw = args
+			}
+			if nodeRaw != nil {
+				if parsed, ok := parsePluginUINode(nodeRaw); ok {
+					bridge.postUI(func() {
+						bridge.uiHost.rootSig.Set(&parsed)
+					})
+					return map[string]any{"ok": true}, nil
 				}
 			}
+			bridge.postUI(func() {
+				bridge.uiHost.rootSig.Set(nil)
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "ui.clear":
+			bridge.postUI(func() {
+				bridge.uiHost.rootSig.Set(nil)
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "ui.renderStage":
+			nodeRaw := args["node"]
+			if nodeRaw == nil && strVal(args["type"]) != "" {
+				nodeRaw = args
+			}
+			if nodeRaw != nil {
+				if parsed, ok := parsePluginUINode(nodeRaw); ok {
+					bridge.postUI(func() {
+						bridge.scene3DActive.Set(false)
+						bridge.frameHost.Clear()
+						bridge.uiHost.stageSig.Set(&parsed)
+					})
+					return map[string]any{"ok": true}, nil
+				}
+			}
+			bridge.postUI(func() {
+				bridge.uiHost.stageSig.Set(nil)
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "ui.clearStage":
+			bridge.postUI(func() {
+				bridge.uiHost.stageSig.Set(nil)
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "status.set":
+			text := strVal(args["text"])
+			bridge.postUI(func() {
+				statusText.Set(text)
+			})
+			return map[string]any{"ok": true}, nil
 		}
+		return nil, fmt.Errorf("unknown preview wasm host_call method %q", method)
 	}
-	if vw <= 0 || vh <= 0 {
-		return 1024, 1024
-	}
-	scale := float64(targetMax) / math.Max(vw, vh)
-	w := int(math.Round(vw * scale))
-	h := int(math.Round(vh * scale))
-	if w < 64 {
-		w = 64
-	}
-	if h < 64 {
-		h = 64
-	}
-	if w > 2048 {
-		w = 2048
-	}
-	if h > 2048 {
-		h = 2048
-	}
-	return w, h
 }
 
 func stageClearColor(stage *pluginGPUStage) nsgocore.Color {

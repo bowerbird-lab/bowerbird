@@ -123,7 +123,7 @@ func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, a
 	h.app = app
 	h.systemAccentReader = platformSystemAccent
 	ph := plugin.NewHost(filepath.Join(userDataDir, "plugins"))
-	ph.SetRender3DThumbnailFunc(RenderGLTFThumbnail)
+	ph.SetRender3DSceneFunc(RenderScene3DThumbnail)
 	ph.SetLibraryBridge(&nsappLibraryBridge{host: h, svc: svc})
 	ph.SetMLBridge(&nsappMLBridge{svc: svc})
 	ph.SetAIBridge(&nsappAIBridge{svc: svc})
@@ -183,7 +183,7 @@ func NewTestHost(svc *core.Service, userDataDir string) *Host {
 	}
 	h := newHostBase(mgr, svc, userDataDir, HostAssets{}, true)
 	ph := plugin.NewHost(filepath.Join(userDataDir, "plugins"))
-	ph.SetRender3DThumbnailFunc(RenderGLTFThumbnail)
+	ph.SetRender3DSceneFunc(RenderScene3DThumbnail)
 	ph.SetLibraryBridge(&nsappLibraryBridge{host: h, svc: svc})
 	ph.SetMLBridge(&nsappMLBridge{svc: svc})
 	ph.SetAIBridge(&nsappAIBridge{svc: svc})
@@ -231,6 +231,7 @@ func (h *Host) SyncPlugins() {
 		}
 	}
 	h.closeDisabledPluginWindows()
+	h.exitDisabledPluginPages()
 	h.syncPluginMCP()
 	h.BumpPluginVersion()
 }
@@ -279,6 +280,42 @@ func (h *Host) closeDisabledPluginWindows() {
 		for _, w := range toClose {
 			if w != nil && !w.Closed() {
 				w.Close()
+			}
+		}
+	})
+}
+
+func (h *Host) exitDisabledPluginPages() {
+	if h == nil || h.pluginHost == nil {
+		return
+	}
+	h.mu.RLock()
+	seen := map[*Workspace]struct{}{}
+	var list []*Workspace
+	if h.mainWS != nil {
+		seen[h.mainWS] = struct{}{}
+		list = append(list, h.mainWS)
+	}
+	for _, ws := range h.workspaces {
+		if ws != nil {
+			if _, ok := seen[ws]; !ok {
+				seen[ws] = struct{}{}
+				list = append(list, ws)
+			}
+		}
+	}
+	h.mu.RUnlock()
+	if len(list) == 0 {
+		return
+	}
+	h.RunOnMain(func() {
+		for _, ws := range list {
+			if ws == nil || ws.nav == nil {
+				continue
+			}
+			pid, _, ok := parsePluginPageNav(ws.nav.Get())
+			if ok && !h.pluginHost.IsEnabled(pid) {
+				ws.Navigate(NavAll, "")
 			}
 		}
 	})
@@ -966,6 +1003,11 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 				opts.Title = h.Translator().T("logs.title")
 			}
 			content = h.wrapWindow(spec.Name, LogsView(h, h.svc))
+		case "plugin-monitor":
+			if opts.Title == "" {
+				opts.Title = h.Translator().T("pluginMonitor.title")
+			}
+			content = h.wrapWindow(spec.Name, PluginMonitorView(h, h.svc))
 		case "setup":
 			if opts.Title == "" {
 				opts.Title = "Set up your library"
@@ -2143,6 +2185,7 @@ func (h *Host) buildAppMenu(cx *nsgocore.Scope) {
 				{Separator: true},
 				{Label: tr.T("appMenu.settings"), Shortcut: settingsKey, OnSelect: func() { _ = h.svc.OpenSettingsWindow() }},
 				{Label: tr.T("appMenu.logs"), Shortcut: logsKey, OnSelect: func() { _ = h.svc.OpenLogsWindow() }},
+				{Label: tr.T("appMenu.pluginMonitor"), OnSelect: func() { _ = h.svc.OpenPluginMonitorWindow() }},
 				{Separator: true},
 				{Label: "Hide Bowerbird", Role: desktop.MenuHide},
 				{Label: "Hide Others", Role: desktop.MenuHideOthers},

@@ -92,6 +92,7 @@
     "fullscreen": "Toggle Full Screen",
     "label": "Application menu",
     "logs": "Logs…",
+    "pluginMonitor": "Plugin Monitor…",
     "openMainWindow": "Show Main Window",
     "quit": "Quit Bowerbird",
     "enterLightweight": "Enter Lightweight Mode",
@@ -121,6 +122,44 @@
     "statusLive": "Live stream active",
     "statusPaused": "Stream paused",
     "title": "Diagnostic Logs"
+  },
+  "pluginMonitor": {
+    "title": "Plugin Monitor",
+    "searchPlaceholder": "Filter plugins by name or ID…",
+    "autoLive": "Live (1s)",
+    "autoPaused": "Paused",
+    "purgeDisabled": "Purge Disabled",
+    "forceGC": "Force GC",
+    "empty": "No matching plugins",
+    "filters": {
+      "all": "All plugins",
+      "running": "Running",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "stale": "Stale / Leaked"
+    },
+    "metrics": {
+      "processHeap": "Process Heap",
+      "plugins": "Enabled / Total",
+      "windows": "UI",
+      "wasmMem": "Wasm Linear Mem",
+      "jsMem": "JS Allocated",
+      "stale": "Stale Disabled",
+      "staleDetected": "Disabled plugin still active",
+      "staleClean": "Clean"
+    },
+    "status": {
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "running": "Running",
+      "cached": "Cached",
+      "stale": "Stale"
+    },
+    "actions": {
+      "enable": "Enable",
+      "disable": "Disable",
+      "unload": "Stop & Unload"
+    }
   },
   "common": {
     "back": "Back",

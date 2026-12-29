@@ -419,7 +419,6 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 					out := map[string]any{
 						"storage":   storage.installBinding(rt, loop),
 						"gestures":  makePluginGesturesBinding(rt),
-						"canvas":    makePluginCanvasBinding(rt, loop, host, ws),
 						"shortcuts": makePluginShortcutsBinding(rt, loop, ws, shortcutToken),
 						"preview":   makePluginPreviewBinding(rt, loop, host, ws),
 						"app": map[string]any{
@@ -1430,8 +1429,10 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 			itemID := strings.TrimSpace(pluginStringArg(args["itemId"]))
 			if itemID != "" {
 				runUI(func() {
-					if it, ok := ws.CanvasItemByID(itemID); ok {
-						ws.activeItem.Set(&it)
+					if ws.svc != nil {
+						if it, err := ws.svc.GetItem(itemID); err == nil && it != nil {
+							ws.activeItem.Set(it)
+						}
 					}
 					ws.OpenPreview(itemID)
 				})
@@ -1473,47 +1474,6 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 		case "nav.forward":
 			if ws != nil {
 				runUI(func() { ws.GoHistory(1) })
-			}
-			return map[string]any{"ok": true}, nil
-
-		case "library.renameCanvas":
-			if host == nil || host.svc == nil {
-				return nil, errors.New("service unavailable")
-			}
-			id := strings.TrimSpace(pluginStringArg(args["id"]))
-			name := strings.TrimSpace(pluginStringArg(args["name"]))
-			if err := host.svc.RenameCanvas(id, name); err != nil {
-				return nil, err
-			}
-			if ws != nil {
-				runUI(func() { ws.RefreshCanvases() })
-			}
-			return map[string]any{"ok": true}, nil
-
-		case "library.duplicateCanvas":
-			if host == nil || host.svc == nil {
-				return nil, errors.New("service unavailable")
-			}
-			id := strings.TrimSpace(pluginStringArg(args["id"]))
-			dup, err := host.svc.DuplicateCanvas(id, "")
-			if err != nil {
-				return nil, err
-			}
-			if ws != nil {
-				runUI(func() { ws.RefreshCanvases() })
-			}
-			return dup, nil
-
-		case "library.deleteCanvas":
-			if host == nil || host.svc == nil {
-				return nil, errors.New("service unavailable")
-			}
-			id := strings.TrimSpace(pluginStringArg(args["id"]))
-			if err := host.svc.DeleteCanvas(id); err != nil {
-				return nil, err
-			}
-			if ws != nil {
-				runUI(func() { ws.RefreshCanvases() })
 			}
 			return map[string]any{"ok": true}, nil
 
@@ -1597,5 +1557,27 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 			return map[string]any{"jobId": jobID, "kind": kind}, nil
 		}
 		return nil, fmt.Errorf("unknown native wasm host_call method %q", method)
+	}
+}
+
+func pluginStringArg(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+func pluginFloatArg(v any, fallback float64) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case float32:
+		return float64(n)
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	default:
+		return fallback
 	}
 }
