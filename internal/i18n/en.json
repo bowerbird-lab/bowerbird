@@ -186,6 +186,7 @@
   "contextMenu": {
     "addToFavorites": "Add to favorites",
     "addToFolder": "Add to folder",
+    "plugins": "Plugins",
     "copyFilePath": "Copy file path",
     "copyId": "Copy ID",
     "copyIds": "Copy {{count}} IDs",
@@ -554,6 +555,10 @@
     "pluginPanelsFloating": {
       "title": "Floating plugin panels",
       "description": "Display plugin sidebars and inspectors as floating overlays instead of docked panes."
+    },
+    "previewShowFilmstrip": {
+      "title": "Show filmstrip in preview",
+      "description": "Display the thumbnail filmstrip bar at the bottom when previewing items."
     },
     "shellLayout": {
       "title": "Layout",

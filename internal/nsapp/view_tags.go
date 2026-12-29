@@ -92,9 +92,6 @@ func renderTagsView(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node
 										FontSize:    13,
 									},
 									StyleFunc: func() nsgocore.Style {
-										if liquidGlassEnabled(cx, host, ws) {
-											return appui.GlassCapsuleStyle(cx, 14, false)
-										}
 										return nsgocore.Style{
 											Color:            colors.Text(),
 											Background:       nsgocore.Transparent,

@@ -506,6 +506,23 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 										})
 									}),
 								},
+								{
+									ID:          "preview-show-filmstrip",
+									Title:       tr.T("settings.previewShowFilmstrip.title"),
+									Description: tr.T("settings.previewShowFilmstrip.description"),
+									Keywords:    []string{"preview", "filmstrip", "thumbnail", "strip", "预览", "胶卷", "缩略图"},
+									Control: appSwitch(cx, host, ws, "settings-preview-show-filmstrip", func() bool {
+										if pref := host.prefs.Get().PreviewShowFilmstrip; pref != nil {
+											return *pref
+										}
+										return true
+									}, func(v bool) {
+										val := v
+										updateSettingsPrefs(host, ws, func(p *Prefs) {
+											p.PreviewShowFilmstrip = &val
+										})
+									}),
+								},
 							},
 						},
 						{

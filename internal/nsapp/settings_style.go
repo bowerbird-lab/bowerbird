@@ -1,6 +1,8 @@
 package nsapp
 
 import (
+	appui "bowerbird/pkg/ui"
+
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -430,7 +432,7 @@ func settingsHistoryPill(
 	}
 }
 
-func settingsNavSearch(cx *nsgocore.Scope, testID, placeholder string, value func() string, onChange func(string)) nsgocore.Node {
+func settingsNavSearch(cx *nsgocore.Scope, glass func() bool, testID, placeholder string, value func() string, onChange func(string)) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	return nsgocore.View{
 		Style: nsgocore.Style{
@@ -443,6 +445,9 @@ func settingsNavSearch(cx *nsgocore.Scope, testID, placeholder string, value fun
 			BorderWidth:  1,
 		},
 		StyleFunc: func() nsgocore.Style {
+			if glass != nil && glass() {
+				return appui.GlassCapsuleStyle(cx, 9999, false)
+			}
 			bg := ui.Alpha(colors.Surface(), 0.78)
 			if cx != nil && cx.Dark() {
 				bg = ui.Alpha(colors.Text(), 0.06)

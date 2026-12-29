@@ -156,6 +156,7 @@ type workspaceFrameSpec struct {
 	Rail                []nsgocore.Node
 	Sidebar             []nsgocore.Node
 	SidebarFooter       []nsgocore.Node
+	HeaderLeading       []nsgocore.Node
 	Header              []nsgocore.Node
 	Actions             []nsgocore.Node
 	Content             []nsgocore.Node
@@ -167,6 +168,7 @@ type workspaceFrameSpec struct {
 	HideInspectorHeader func() bool
 	HideSidebarToggle   func() bool
 	FloatingPanels      func() bool
+	Glass               func() bool
 	ToggleLabel         string
 	RightLabel          string
 }
@@ -181,6 +183,7 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 		Sidebar:       spec.Sidebar,
 		SidebarFooter: spec.SidebarFooter,
 		Header: appui.HeaderSlot{
+			Leading: spec.HeaderLeading,
 			Content: spec.Header,
 			Actions: spec.Actions,
 		},
@@ -217,6 +220,7 @@ func workspaceFrame(cx *nsgocore.Scope, ws *Workspace, spec workspaceFrameSpec) 
 		ToggleLabel:    spec.ToggleLabel,
 		RightLabel:     spec.RightLabel,
 		FloatingPanels: spec.FloatingPanels,
+		Glass:          spec.Glass,
 		MotionMode:     ws.MotionMode,
 	})
 }

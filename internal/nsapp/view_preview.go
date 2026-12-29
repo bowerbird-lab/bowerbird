@@ -189,8 +189,14 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 					}),
 					nsgocore.Show{
 						When: func() bool {
-							if ws.prefs != nil && ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
-								return false
+							if ws.prefs != nil {
+								p := ws.prefs.Get()
+								if p.LayoutMode == gallery.ModeFreeform {
+									return false
+								}
+								if p.PreviewShowFilmstrip != nil && !*p.PreviewShowFilmstrip {
+									return false
+								}
 							}
 							if len(ws.items.Get()) > 1 {
 								return true

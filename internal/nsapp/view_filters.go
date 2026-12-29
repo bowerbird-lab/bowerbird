@@ -1125,11 +1125,11 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 					return appui.GlassCapsuleStyle(cx, 8, true)
 				}
 				if count > 0 || open.Get() {
-					return nsgocore.Style{Background: colors.Inset(), BorderColor: colors.Border()}
+					return nsgocore.Style{Background: colors.Hover(), BorderColor: nsgocore.Transparent}
 				}
 				return nsgocore.Style{
 					Background:  nsgocore.Transparent,
-					BorderColor: colors.Border(),
+					BorderColor: nsgocore.Transparent,
 					Hover:       &nsgocore.Style{Background: colors.Hover()},
 				}
 			},
@@ -1317,45 +1317,42 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 						Direction:      nsgocore.Row,
 						AlignItems:     nsgocore.AlignCenter,
 						JustifyContent: nsgocore.JustifyCenter,
-						Height:         nsgocore.Pt(26),
-						Padding:        nsgocore.Symmetric(0, 8),
-						CornerRadius:   7,
+						Width:          nsgocore.Pt(30),
+						Height:         nsgocore.Pt(30),
+						CornerRadius:   8,
 						BorderWidth:    1,
-						Gap:            4,
 						FlexShrink:     nsgocore.NoShrink,
 						Cursor:         nsgocore.CursorPointer,
 					},
 					StyleFunc: func() nsgocore.Style {
 						if isActive != nil && isActive() {
-							return nsgocore.Style{
-								Background:  colors.Accent().Faded(0.16),
-								BorderColor: colors.Accent().Faded(0.45),
+							if liquidGlassEnabled(cx, host, ws) {
+								return appui.GlassCapsuleStyle(cx, 8, true).Merge(nsgocore.Style{
+									Background:  ui.Alpha(colors.Text(), 0.14),
+									BorderColor: nsgocore.Transparent,
+								})
 							}
+							return nsgocore.Style{
+								Background:  colors.Hover(),
+								BorderColor: nsgocore.Transparent,
+							}
+						}
+						if liquidGlassEnabled(cx, host, ws) {
+							return appui.GlassCapsuleStyle(cx, 8, true)
 						}
 						return nsgocore.Style{
 							Background:  nsgocore.Transparent,
-							BorderColor: colors.Border(),
+							BorderColor: nsgocore.Transparent,
 							Hover:       &nsgocore.Style{Background: colors.Hover()},
 						}
 					},
 					Children: []nsgocore.Node{
-						icons.Node(iconFn, 13, func() nsgocore.Color {
+						icons.Node(iconFn, 14, func() nsgocore.Color {
 							if isActive != nil && isActive() {
-								return colors.Accent()
+								return colors.Text()
 							}
 							return colors.Muted()
 						}),
-						nsgocore.Text{
-							Content:  label,
-							MaxLines: 1,
-							Style:    nsgocore.Style{FontSize: 11.5, FontWeight: ui.Semibold},
-							StyleFunc: func() nsgocore.Style {
-								if isActive != nil && isActive() {
-									return nsgocore.Style{Color: colors.Accent()}
-								}
-								return nsgocore.Style{Color: colors.Muted()}
-							},
-						},
 					},
 				}
 			}
@@ -1431,7 +1428,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 				colFn := colors.Muted
 				if ws.AISearchActive() {
 					iconFn = icons.Sparkles
-					colFn = colors.Accent
+					colFn = colors.Text
 				}
 				return nsgocore.View{
 					Style:    nsgocore.Style{FlexShrink: nsgocore.NoShrink},
@@ -1467,9 +1464,6 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 								FontSize:    13,
 							},
 							StyleFunc: func() nsgocore.Style {
-								if liquidGlassEnabled(cx, host, ws) {
-									return appui.GlassCapsuleStyle(cx, 14, false)
-								}
 								return nsgocore.Style{
 									Color:            colors.Text(),
 									Background:       nsgocore.Transparent,
@@ -1495,7 +1489,7 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 		},
 	}
 
-	bar := chromeBar(cx, host, ws, appui.ChromeBarSpec{
+	bar := nsgocore.View{
 		TestID: "filter-bar",
 		Style: nsgocore.Style{
 			Direction:  nsgocore.Row,
@@ -1505,12 +1499,15 @@ func renderDesktopSearchFilterBar(cx *nsgocore.Scope, host *Host, ws *Workspace,
 			Gap:        8,
 			FlexShrink: nsgocore.NoShrink,
 		},
-		GlassRadius:   10,
-		GlassMargin:   nsgocore.Edges{Left: 10, Right: 10, Top: 4, Bottom: 4},
-		StandardBg:    colors.Background,
-		StandardEdges: nsgocore.Edges{Bottom: 1},
-		Children:      []nsgocore.Node{searchSlot, filterButtonSlot},
-	})
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{
+				Background:  colors.Background(),
+				Borders:     nsgocore.Edges{Bottom: 1},
+				BorderColor: colors.Border(),
+			}
+		},
+		Children: []nsgocore.Node{searchSlot, filterButtonSlot},
+	}
 
 	return nsgocore.View{
 		Style:    nsgocore.Style{Direction: nsgocore.Column, FlexShrink: nsgocore.NoShrink},

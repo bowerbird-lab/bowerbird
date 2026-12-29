@@ -164,6 +164,7 @@ type Prefs struct {
 	InspectorWidth       float64  `json:"inspectorWidth"`
 	PluginInspectorOpen  bool     `json:"pluginInspectorOpen"`
 	PluginPanelsFloating *bool    `json:"pluginPanelsFloating,omitempty"`
+	PreviewShowFilmstrip *bool    `json:"previewShowFilmstrip,omitempty"`
 	ShowNames            bool     `json:"showNames"`
 	ShowExt              bool     `json:"showExt"`
 	LayoutMode           string   `json:"layoutMode"`

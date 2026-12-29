@@ -704,13 +704,41 @@ func (u *pluginUIHost) HasHeaderContent() bool {
 	return u.headerContentSig.Get() != nil
 }
 
+func stripHeaderIcons(n pluginUINode) (pluginUINode, bool) {
+	if strings.EqualFold(n.Type, "icon") {
+		return pluginUINode{}, false
+	}
+	if len(n.Children) > 0 {
+		out := make([]pluginUINode, 0, len(n.Children))
+		for _, ch := range n.Children {
+			if cleaned, ok := stripHeaderIcons(ch); ok {
+				out = append(out, cleaned)
+			}
+		}
+		n.Children = out
+	}
+	return n, true
+}
+
 func (u *pluginUIHost) RenderHeaderContent(cx *nsgocore.Scope) nsgocore.Node {
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		root := u.headerContentSig.Get()
 		if root == nil {
 			return nil
 		}
-		return u.renderNode(cx, *root, true)
+		cleaned, ok := stripHeaderIcons(*root)
+		if !ok {
+			return nil
+		}
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:  nsgocore.Row,
+				AlignItems: nsgocore.AlignCenter,
+				Height:     nsgocore.Pt(34),
+				FlexGrow:   1,
+			},
+			Children: []nsgocore.Node{u.renderNode(cx, cleaned, true)},
+		}
 	})
 }
 
@@ -853,9 +881,6 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				BorderWidth:   1,
 				BorderColor:   colors.Border(),
 				PointerEvents: nsgocore.PointerEventsAuto,
-				Shadows: []nsgocore.BoxShadow{
-					{Offset: nsgocore.Point{Y: 6}, Blur: 18, Color: ui.Black(0.20)},
-				},
 			}
 			applyBoxSizing(&capsule, n)
 			anchor := nsgocore.Style{
@@ -912,9 +937,6 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				BorderWidth:   1,
 				BorderColor:   colors.Border(),
 				PointerEvents: nsgocore.PointerEventsAuto,
-				Shadows: []nsgocore.BoxShadow{
-					{Offset: nsgocore.Point{Y: 6}, Blur: 18, Color: ui.Black(0.22)},
-				},
 			}
 			applyBoxSizing(&capsule, n)
 			anchor := nsgocore.Style{
@@ -1732,8 +1754,28 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				h = 84
 			}
 			style.Height = nsgocore.Pt(nsgocore.Points(h))
+		} else if n.Height <= 0 {
+			style.Height = nsgocore.Pt(34)
 		}
 		applyBoxSizing(&style, n)
+		colors := ui.ColorsOf(cx)
+		var styleFunc func() nsgocore.Style
+		if !multiline {
+			styleFunc = func() nsgocore.Style {
+				if liquidGlassEnabled(cx, u.host, u.ws) {
+					return appui.GlassCapsuleStyle(cx, 9999, false).Merge(nsgocore.Style{
+						Height:           nsgocore.Pt(34),
+						Padding:          nsgocore.Symmetric(0, 12),
+						Color:            colors.Text(),
+						PlaceholderColor: colors.Faint(),
+					})
+				}
+				return nsgocore.Style{
+					Height:  nsgocore.Pt(34),
+					Padding: nsgocore.Symmetric(0, 10),
+				}
+			}
+		}
 		return appui.Input(appui.InputSpec{
 			TestID:      "plugin-native-input-" + actionID,
 			Placeholder: n.Placeholder,
@@ -1742,6 +1784,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			FullWidth:   n.Width <= 0,
 			Width:       nsgocore.Points(n.Width),
 			Style:       style,
+			StyleFunc:   styleFunc,
 			OnChange: func(v string) {
 				u.inputsMu.Lock()
 				u.inputSynced[actionID] = v

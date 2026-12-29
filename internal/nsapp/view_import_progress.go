@@ -350,7 +350,7 @@ func aiSearchBottomProgressProvider(host *Host, ws *Workspace, tr *i18n.Bundle) 
 		TestIDPrefix: "ai-progress",
 		Active:       true,
 		Icon:         icons.Sparkles,
-		IconColor:    func(c ui.Colors) nsgocore.Color { return c.Accent() },
+		IconColor:    func(c ui.Colors) nsgocore.Color { return c.Text() },
 	}
 	switch {
 	case st.Downloading:

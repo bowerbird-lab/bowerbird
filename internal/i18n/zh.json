@@ -186,6 +186,7 @@
   "contextMenu": {
     "addToFavorites": "添加到收藏",
     "addToFolder": "添加到文件夹",
+    "plugins": "插件",
     "copyFilePath": "复制文件路径",
     "copyId": "复制 ID",
     "copyIds": "复制 {{count}} 个 ID",
@@ -554,6 +555,10 @@
     "pluginPanelsFloating": {
       "title": "浮动插件面板",
       "description": "在插件页面将侧边栏和检查器显示为浮动面板，而不是固定分栏。"
+    },
+    "previewShowFilmstrip": {
+      "title": "预览时显示胶卷条",
+      "description": "在预览素材时，于底部显示缩略图胶卷条。"
     },
     "shellLayout": {
       "title": "布局",

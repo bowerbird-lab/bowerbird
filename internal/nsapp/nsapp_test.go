@@ -981,6 +981,12 @@ func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
 		}),
 	)
 
+	if v := mainApp.Find("id:header-leading-group"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("initial header-leading-group Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:header-actions-group"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("initial header-actions-group Glass = %v, want GlassNone", v.Style.Glass)
+	}
 	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
 		t.Fatalf("initial header-search Glass = %v, want GlassNone", v.Style.Glass)
 	}
@@ -993,15 +999,33 @@ func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
 	})
 	mainApp.Settle()
 
-	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("native UIStyleMode header-search Glass = %v, want GlassRegular", v.Style.Glass)
+	if v := mainApp.Find("id:header-leading-group"); v.Style.Glass != nsgocore.GlassRegular {
+		t.Fatalf("native UIStyleMode header-leading-group Glass = %v, want GlassRegular", v.Style.Glass)
+	} else if v.Style.CornerRadius < 999 {
+		t.Fatalf("native UIStyleMode header-leading-group CornerRadius = %v, want full pill radius", v.Style.CornerRadius)
 	}
-	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("native UIStyleMode filter-bar Glass = %v, want GlassRegular", v.Style.Glass)
+	if v := mainApp.Find("id:header-actions-group"); v.Style.Glass != nsgocore.GlassRegular {
+		t.Fatalf("native UIStyleMode header-actions-group Glass = %v, want GlassRegular", v.Style.Glass)
+	} else if v.Style.CornerRadius < 999 {
+		t.Fatalf("native UIStyleMode header-actions-group CornerRadius = %v, want full pill radius", v.Style.CornerRadius)
+	}
+	if v := mainApp.Find("id:header-layout-btn"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("native UIStyleMode header-layout-btn Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("native UIStyleMode header-search Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("native UIStyleMode filter-bar Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:filter-manage"); v.Style.Glass != nsgocore.GlassRegular {
+		t.Fatalf("native UIStyleMode filter-manage Glass = %v, want GlassRegular", v.Style.Glass)
+	} else if v.Style.CornerRadius < 999 {
+		t.Fatalf("native UIStyleMode filter-manage CornerRadius = %v, want full pill radius", v.Style.CornerRadius)
 	}
 	mainApp.Press("id:sidebar-library-switcher")
-	if v := mainApp.Find("id:sidebar-library-switcher"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("native UIStyleMode sidebar-library-switcher Glass = %v, want GlassRegular", v.Style.Glass)
+	if v := mainApp.Find("id:sidebar-library-switcher"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("native UIStyleMode sidebar-library-switcher Glass = %v, want GlassNone", v.Style.Glass)
 	}
 
 	mainApp.Post(func() {
@@ -1009,6 +1033,12 @@ func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
 	})
 	mainApp.Settle()
 
+	if v := mainApp.Find("id:header-leading-group"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("default UIStyleMode header-leading-group Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:header-actions-group"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("default UIStyleMode header-actions-group Glass = %v, want GlassNone", v.Style.Glass)
+	}
 	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
 		t.Fatalf("default UIStyleMode header-search Glass = %v, want GlassNone", v.Style.Glass)
 	}

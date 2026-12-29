@@ -137,6 +137,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			Rail:          renderSideRail(cx, host, ws),
 			Sidebar:       renderSidebar(cx, host, ws),
 			SidebarFooter: sidebarFooter,
+			HeaderLeading: headerSlot.Leading,
 			Header:        headerSlot.Content,
 			Actions:       headerSlot.Actions,
 			Content:       []nsgocore.Node{contentPane},
@@ -180,6 +181,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				}
 				return ws.prefs.Get().LayoutMode == gallery.ModeFreeform
 			},
+			Glass:       glassFlag(cx, host, ws),
 			ToggleLabel: tr.T("common.toggleSidebar"),
 			RightLabel:  tr.T("inspector.title"),
 		})

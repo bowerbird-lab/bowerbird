@@ -1053,13 +1053,6 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				},
 				Style: popStyle,
 				StyleFunc: func() nsgocore.Style {
-					if liquidGlassEnabled(cx, host, ws) {
-						st := appui.GlassCapsuleStyle(cx, 10, true)
-						if open.Get() {
-							st.Background = ui.Alpha(colors.Surface(), 0.42)
-						}
-						return st
-					}
 					if open.Get() {
 						return nsgocore.Style{Background: colors.Pressed()}
 					}
@@ -1566,15 +1559,32 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 		resetFolderDrag()
 	}
 
-	addBtn := appui.GhostIconButton("sidebar-new-folder", icons.FolderPlus, tr.T("sidebar.newFolder"), 22, func() {
-		parent := ""
-		if ws.nav.Get() == NavFolder {
-			parent = ws.folderID.Get()
-		}
-		ws.createFolderParent.Set(parent)
-		ws.folderNameDraft.Set("")
-		ws.createFolderOpen.Set(true)
-	})
+	foldersCollapsed := nsgocore.NewSignal(cx, false)
+	hoverHeader := nsgocore.NewSignal(cx, false)
+
+	addBtn := nsgocore.View{
+		Style: nsgocore.Style{
+			Opacity:    nsgocore.Alpha(1),
+			FlexShrink: nsgocore.NoShrink,
+		},
+		StyleFunc: func() nsgocore.Style {
+			if hoverHeader.Get() {
+				return nsgocore.Style{Opacity: nsgocore.Alpha(1)}
+			}
+			return nsgocore.Style{Opacity: nsgocore.Alpha(0)}
+		},
+		Children: []nsgocore.Node{
+			appui.GhostIconButton("sidebar-new-folder", icons.FolderPlus, tr.T("sidebar.newFolder"), 22, func() {
+				parent := ""
+				if ws.nav.Get() == NavFolder {
+					parent = ws.folderID.Get()
+				}
+				ws.createFolderParent.Set(parent)
+				ws.folderNameDraft.Set("")
+				ws.createFolderOpen.Set(true)
+			}),
+		},
+	}
 
 	return nsgocore.View{
 		Style: nsgocore.Style{Gap: 4},
@@ -1604,15 +1614,36 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 		Children: []nsgocore.Node{
 			nsgocore.View{
 				TestID: "sidebar-folders-header",
-				Style:  nsgocore.Style{CornerRadius: 6},
+				Role:   nsgocore.RoleButton,
+				OnPress: func(nsgocore.PressEvent) {
+					if dragFolderID.Get() != "" {
+						return
+					}
+					foldersCollapsed.Set(!foldersCollapsed.Get())
+				},
+				Style: nsgocore.Style{
+					Direction:      nsgocore.Row,
+					AlignItems:     nsgocore.AlignCenter,
+					JustifyContent: nsgocore.JustifySpaceBetween,
+					Padding:        nsgocore.Edges{Left: 4, Right: 4, Top: 4, Bottom: 4},
+					CornerRadius:   6,
+					Cursor:         nsgocore.CursorPointer,
+				},
 				StyleFunc: func() nsgocore.Style {
+					colors := ui.ColorsOf(cx)
 					if hoverRootHeader.Get() && dragFolderID.Get() != "" && dragFolderParentID.Get() != "" {
-						colors := ui.ColorsOf(cx)
 						return nsgocore.Style{Background: colors.Accent().Faded(0.16)}
 					}
-					return nsgocore.Style{Background: nsgocore.Transparent}
+					return nsgocore.Style{
+						Background: nsgocore.Transparent,
+						Hover:      &nsgocore.Style{Background: colors.Hover()},
+					}
+				},
+				OnMouseEnter: func(nsgocore.MouseEvent) {
+					hoverHeader.Set(true)
 				},
 				OnMouseMove: func(ev nsgocore.MouseEvent) {
+					hoverHeader.Set(true)
 					if ev.PressedButton != nsgocore.MouseButtonLeft {
 						if folderPointerDown || dragFolderID.Get() != "" {
 							resetFolderDrag()
@@ -1625,13 +1656,35 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 					}
 				},
 				OnMouseLeave: func(nsgocore.MouseEvent) {
+					hoverHeader.Set(false)
 					hoverRootHeader.Set(false)
 				},
 				Children: []nsgocore.Node{
-					appui.SectionHeader(cx, tr.T("sidebar.folders"), addBtn),
+					nsgocore.View{
+						Style: nsgocore.Style{
+							Direction:  nsgocore.Row,
+							AlignItems: nsgocore.AlignCenter,
+							Gap:        4,
+						},
+						Children: []nsgocore.Node{
+							nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+								colors := ui.ColorsOf(cx)
+								ic := icons.ChevronDown
+								if foldersCollapsed.Get() {
+									ic = icons.ChevronRight
+								}
+								return icons.Node(ic, 12, colors.Muted)
+							}),
+							ui.Text(tr.T("sidebar.folders"), 11.5, ui.Semibold, ui.ColorsOf(cx).Muted),
+						},
+					},
+					addBtn,
 				},
 			},
-			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+			nsgocore.Show{
+				When: func() bool { return !foldersCollapsed.Get() },
+				Then: func(cx *nsgocore.Scope) nsgocore.Node {
+					return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 				colors := ui.ColorsOf(cx)
 				allFolders := ws.folders.Get()
 				if len(allFolders) == 0 {
@@ -1798,7 +1851,9 @@ func renderFolderTreeSection(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle)
 					appendFolder(root, 0)
 				}
 				return nsgocore.View{Style: nsgocore.Style{Gap: 2}, Children: rows}
-			}),
+			})
+				},
+			},
 		},
 	}
 }

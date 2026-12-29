@@ -64,7 +64,19 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 	}
 
 	layout := layoutFor(host)
+	var leading []nsgocore.Node
+	if !layout.IsMobile() {
+		leading = []nsgocore.Node{
+			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+				if ws.previewOpen != nil && ws.previewOpen.Get() {
+					return nil
+				}
+				return renderDesktopHeaderLeading(cx, host, ws, tr)
+			}),
+		}
+	}
 	return appui.HeaderSlot{
+		Leading: leading,
 		Content: []nsgocore.Node{
 			langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 				if ws.previewOpen != nil && ws.previewOpen.Get() {

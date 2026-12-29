@@ -146,14 +146,23 @@ func segmentedControlStyled(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Nod
 				if isActive() {
 					if glass != nil && glass() {
 						return nsgocore.Style{
-							Background:  nsui.Alpha(colors.Surface(), 0.72),
-							BorderColor: nsgocore.Transparent,
+							CornerRadius: macOSGlassFullRadius,
+							Background:   nsui.Alpha(colors.Surface(), 0.72),
+							BorderColor:  nsgocore.Transparent,
 						}
 					}
 					return nsgocore.Style{
 						BorderWidth: 1,
 						Background:  colors.Surface(),
 						BorderColor: colors.Border(),
+					}
+				}
+				if glass != nil && glass() {
+					return nsgocore.Style{
+						CornerRadius: macOSGlassFullRadius,
+						Background:   nsgocore.Transparent,
+						BorderColor:  nsgocore.Transparent,
+						Hover:        UnifiedHover(cx, spec.MotionMode, spec.ReducedMotion, nsui.Alpha(colors.Text(), 0.10)),
 					}
 				}
 				return nsgocore.Style{
@@ -177,7 +186,9 @@ func segmentedControlStyled(cx *nsgocore.Scope, spec SegmentedSpec) nsgocore.Nod
 		}.Merge(spec.Style),
 		StyleFunc: func() nsgocore.Style {
 			if glass != nil && glass() {
-				return GlassCapsuleStyle(cx, 12, true)
+				return GlassCapsuleStyle(cx, 12, true).Merge(nsgocore.Style{
+					Padding: nsgocore.All(3),
+				})
 			}
 			return nsgocore.Style{
 				Background:  colors.Inset(),

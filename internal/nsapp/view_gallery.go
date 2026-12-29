@@ -1548,7 +1548,10 @@ func itemContextMenu(ws *Workspace, tr *i18n.Bundle, item core.Item) []desktop.M
 				}
 				return out
 			}
-			items = append(items, buildMenuItems(pluginActs)...)
+			items = append(items, desktop.MenuItem{
+				Label: tr.T("contextMenu.plugins"),
+				Items: buildMenuItems(pluginActs),
+			})
 		}
 	}
 

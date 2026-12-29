@@ -694,7 +694,8 @@ func renderPluginsSectionWithState(
 	}
 
 	if body == nil {
-		tabSwitcher := renderPluginsFloatingTabs(cx, tr, uiState)
+		glass := glassFlag(cx, host, nil)
+		tabSwitcher := renderPluginsFloatingTabs(cx, glass, tr, uiState)
 
 		searchPill := nsgocore.View{
 			Style: nsgocore.Style{
@@ -709,6 +710,9 @@ func renderPluginsSectionWithState(
 				FlexShrink:   nsgocore.Shrink(1),
 			},
 			StyleFunc: func() nsgocore.Style {
+				if glass() {
+					return appui.GlassCapsuleStyle(cx, 9999, false)
+				}
 				bg := colors.Background()
 				if cx != nil && cx.Dark() {
 					bg = ui.Mix(colors.Background(), colors.Text(), 0.04)
@@ -764,6 +768,9 @@ func renderPluginsSectionWithState(
 				Cursor:         nsgocore.CursorPointer,
 			},
 			StyleFunc: func() nsgocore.Style {
+				if glass() {
+					return appui.GlassCapsuleStyle(cx, 9999, true)
+				}
 				return nsgocore.Style{
 					Background: ui.Alpha(colors.Text(), 0.065),
 					Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.11)},
@@ -794,6 +801,9 @@ func renderPluginsSectionWithState(
 				Cursor:         nsgocore.CursorPointer,
 			},
 			StyleFunc: func() nsgocore.Style {
+				if glass() {
+					return appui.GlassCapsuleStyle(cx, 9999, true)
+				}
 				return nsgocore.Style{
 					Background: ui.Alpha(colors.Text(), 0.065),
 					Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.11)},
@@ -825,6 +835,9 @@ func renderPluginsSectionWithState(
 				Cursor:         nsgocore.CursorPointer,
 			},
 			StyleFunc: func() nsgocore.Style {
+				if glass() {
+					return appui.GlassCapsuleStyle(cx, 9999, true)
+				}
 				return nsgocore.Style{
 					Background: ui.Alpha(colors.Text(), 0.065),
 					Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.11)},
@@ -1018,7 +1031,7 @@ func renderPluginsSectionWithState(
 	}
 }
 
-func renderPluginsFloatingTabs(cx *nsgocore.Scope, tr *i18n.Bundle, uiState *pluginUIState) nsgocore.Node {
+func renderPluginsFloatingTabs(cx *nsgocore.Scope, glass func() bool, tr *i18n.Bundle, uiState *pluginUIState) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	tabBtn := func(id, label string) nsgocore.Node {
 		isActive := func() bool { return uiState.tabSig.Get() == id }
@@ -1084,6 +1097,9 @@ func renderPluginsFloatingTabs(cx *nsgocore.Scope, tr *i18n.Bundle, uiState *plu
 					BorderWidth:  1,
 				},
 				StyleFunc: func() nsgocore.Style {
+					if glass != nil && glass() {
+						return appui.GlassCapsuleStyle(cx, 9999, true)
+					}
 					st := nsgocore.Style{
 						Background:  settingsCardBg(cx),
 						BorderColor: settingsBorderColor(cx),
