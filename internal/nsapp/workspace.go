@@ -160,6 +160,7 @@ type Workspace struct {
 	totalCount            *nsgocore.Signal[int]
 	totalSize             *nsgocore.Signal[int64]
 	loading               *nsgocore.Signal[bool]
+	itemsLoaded           *nsgocore.Signal[bool]
 	importProgress        *nsgocore.Signal[ImportProgressState]
 	importSeq             atomic.Uint64
 	activeImportID        atomic.Uint64
@@ -403,6 +404,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.totalCount = nsgocore.NewSignal(cx, 0)
 	w.totalSize = nsgocore.NewSignal(cx, int64(0))
 	w.loading = nsgocore.NewSignal(cx, false)
+	w.itemsLoaded = nsgocore.NewSignal(cx, false)
 	w.importProgress = nsgocore.NewSignal(cx, ImportProgressState{})
 	w.progressRev = nsgocore.NewSignal(cx, 0)
 	w.customProgress = nsgocore.NewSignalFunc[[]BottomProgressItem](cx, nil, nil)
@@ -1449,6 +1451,9 @@ func (w *Workspace) RefreshAll() {
 				w.setCanvasPositions(scopeKey, nil)
 			}
 			w.setItemsResult(items, total, totalSize)
+			if w.itemsLoaded != nil {
+				w.itemsLoaded.Set(true)
+			}
 			w.loading.Set(false)
 			if !libChanged && active != nil {
 				w.activeItem.Set(active)
@@ -1623,6 +1628,9 @@ func (w *Workspace) RefreshWorkspace() {
 					w.setCanvasPositions(scopeKey, nil)
 				}
 				w.setItemsResult(grouped, len(grouped), totalSize)
+				if w.itemsLoaded != nil {
+					w.itemsLoaded.Set(true)
+				}
 				w.loading.Set(false)
 				if prevItemsCount > 1000 && len(grouped)*4 < prevItemsCount && w.host != nil {
 					w.ClearEphemeralCaches()
@@ -1649,6 +1657,9 @@ func (w *Workspace) RefreshWorkspace() {
 				w.setCanvasPositions(scopeKey, nil)
 			}
 			w.setItemsResult(items, total, totalSize)
+			if w.itemsLoaded != nil {
+				w.itemsLoaded.Set(true)
+			}
 			w.loading.Set(false)
 			if prevItemsCount > 1000 && len(items)*4 < prevItemsCount && w.host != nil {
 				w.ClearEphemeralCaches()

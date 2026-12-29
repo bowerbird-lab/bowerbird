@@ -522,8 +522,13 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			}
 		},
 		Empty: func(*nsgocore.Scope) nsgocore.Node {
-			return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-				return renderGalleryEmptyState(cx, ws, tr)
+			return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				if (ws.itemsLoaded != nil && !ws.itemsLoaded.Get()) || (ws.loading != nil && ws.loading.Get()) {
+					return nil
+				}
+				return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+					return renderGalleryEmptyState(cx, ws, tr)
+				})
 			})
 		},
 		PostUI:   ws.postUI,
