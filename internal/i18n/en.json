@@ -1385,6 +1385,8 @@
     "dropToAll": "Drop to import into “All items”",
     "dropToFolder": "Drop to import into “{{folder}}”",
     "emptyTrash": "Empty trash",
+    "switchToFloatingPanel": "Switch to floating panels",
+    "switchToDockedPanel": "Switch to docked panels",
     "emptyTrashConfirmMessage_one": "Permanently delete the {{count}} item in the trash? This erases the file on disk and its record and cannot be undone.",
     "emptyTrashConfirmMessage_other": "Permanently delete all {{count}} items in the trash? This erases the files on disk and their records and cannot be undone.",
     "emptyTrashConfirmTitle": "Empty trash?",

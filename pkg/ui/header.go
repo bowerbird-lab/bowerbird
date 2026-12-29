@@ -11,6 +11,7 @@ type HeaderSlot struct {
 
 type HeaderSpec struct {
 	ToggleLabel       string
+	HideSidebarToggle func() bool
 	OnToggleSidebar   func()
 	RightLabel        string
 	HasRightPanel     bool
@@ -21,7 +22,16 @@ type HeaderSpec struct {
 func ComposeHeader(spec HeaderSpec) (header []nsgocore.Node, actions []nsgocore.Node) {
 	header = make([]nsgocore.Node, 0, 1+len(spec.Slot.Content))
 	if spec.OnToggleSidebar != nil {
-		header = append(header, SidebarToggle(spec.ToggleLabel, spec.OnToggleSidebar))
+		if spec.HideSidebarToggle != nil {
+			header = append(header, nsgocore.Show{
+				When: func() bool { return !spec.HideSidebarToggle() },
+				Then: func(*nsgocore.Scope) nsgocore.Node {
+					return SidebarToggle(spec.ToggleLabel, spec.OnToggleSidebar)
+				},
+			})
+		} else {
+			header = append(header, SidebarToggle(spec.ToggleLabel, spec.OnToggleSidebar))
+		}
 	}
 	header = append(header, spec.Slot.Content...)
 

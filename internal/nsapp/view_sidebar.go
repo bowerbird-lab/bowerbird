@@ -700,13 +700,11 @@ func renderSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Nod
 					},
 				}
 			}
-			if !isMobile {
-				if _, entry, ok := activePluginPageEntry(host, ws); ok {
-					sb := strings.ToLower(strings.TrimSpace(entry.Sidebar))
-					if sb == "left" || sb == "both" {
-						return renderPluginPageSidebar(cx, host, ws)
-					}
+			if !isMobile && isPluginPageNav(ws.nav.Get()) {
+				if hasActivePluginLeftSidebar(host, ws) {
+					return renderPluginPageSidebar(cx, host, ws)
 				}
+				return nil
 			}
 			topNode := nsgocore.View{
 				TestID: "sidebar-lib-header",

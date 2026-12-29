@@ -86,6 +86,15 @@ func isActivePluginPageFloating(host *Host, ws *Workspace) bool {
 	return ok && entry.Floating
 }
 
+func hasActivePluginLeftSidebar(host *Host, ws *Workspace) bool {
+	_, entry, ok := activePluginPageEntry(host, ws)
+	if !ok {
+		return false
+	}
+	sb := strings.ToLower(strings.TrimSpace(entry.Sidebar))
+	return sb == "left" || sb == "both"
+}
+
 func renderPluginPageSidebar(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		slot := ws.PluginPageUI()

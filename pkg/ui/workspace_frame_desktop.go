@@ -37,6 +37,7 @@ type DesktopShellSpec struct {
 	Content              []nsgocore.Node
 	Right                []nsgocore.Node
 	SidebarOpen          func() bool
+	HideSidebarToggle    func() bool
 	OnToggleSidebar      func()
 	SidebarWidth         func() nsgocore.Points
 	OnSidebarWidthChange func(nsgocore.Points)
@@ -93,6 +94,7 @@ func DesktopWindowLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgocore.Nod
 
 	header, actions := ComposeHeader(HeaderSpec{
 		ToggleLabel:       spec.ToggleLabel,
+		HideSidebarToggle: spec.HideSidebarToggle,
 		OnToggleSidebar:   spec.OnToggleSidebar,
 		RightLabel:        spec.RightLabel,
 		HasRightPanel:     len(spec.Right) > 0,
@@ -203,6 +205,7 @@ func renderDesktopWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.No
 		Content:              spec.Content,
 		Right:                spec.Right,
 		SidebarOpen:          spec.SidebarOpen,
+		HideSidebarToggle:    spec.HideSidebarToggle,
 		OnToggleSidebar:      spec.OnToggleSidebar,
 		SidebarWidth:         spec.SidebarWidth,
 		OnSidebarWidthChange: spec.OnSidebarWidthChange,
@@ -228,6 +231,7 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 	colors := ui.ColorsOf(cx)
 	header, actions := ComposeHeader(HeaderSpec{
 		ToggleLabel:       spec.ToggleLabel,
+		HideSidebarToggle: spec.HideSidebarToggle,
 		OnToggleSidebar:   spec.OnToggleSidebar,
 		RightLabel:        spec.RightLabel,
 		HasRightPanel:     len(spec.Right) > 0,
@@ -646,6 +650,7 @@ func renderFramedDesktopLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoco
 	colors := ui.ColorsOf(cx)
 	header, actions := ComposeHeader(HeaderSpec{
 		ToggleLabel:       spec.ToggleLabel,
+		HideSidebarToggle: spec.HideSidebarToggle,
 		OnToggleSidebar:   spec.OnToggleSidebar,
 		RightLabel:        spec.RightLabel,
 		HasRightPanel:     len(spec.Right) > 0,

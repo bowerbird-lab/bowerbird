@@ -168,6 +168,8 @@ type Prefs struct {
 	SidebarWidth         float64  `json:"sidebarWidth"`
 	PluginSidebarWidth   float64  `json:"pluginSidebarWidth,omitempty"`
 	InspectorWidth       float64  `json:"inspectorWidth"`
+	PluginInspectorOpen  bool     `json:"pluginInspectorOpen"`
+	PluginPanelsFloating *bool    `json:"pluginPanelsFloating,omitempty"`
 	ShowNames            bool     `json:"showNames"`
 	ShowExt              bool     `json:"showExt"`
 	LayoutMode           string   `json:"layoutMode"`

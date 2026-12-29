@@ -90,10 +90,15 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 					return renderPreviewHeaderActions(cx, host, ws, tr)
 				}
 				if isPluginPageNav(ws.nav.Get()) {
+					var nodes []nsgocore.Node
 					if slot := ws.PluginPageUI(); slot != nil && slot.Host != nil && slot.Host.HasHeaderActions() {
-						return slot.Host.RenderHeaderActions(cx)
+						nodes = append(nodes, slot.Host.RenderHeaderActions(cx))
 					}
-					return nil
+					nodes = append(nodes, renderPluginFloatingToggle(cx, ws, tr))
+					return nsgocore.View{
+						Style:    nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},
+						Children: nodes,
+					}
 				}
 				if !isGalleryBrowseNav(ws.nav.Get()) {
 					return nil
@@ -113,4 +118,28 @@ func renderGalleryHeaderActions(ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
 			})
 		},
 	}
+}
+
+func renderPluginFloatingToggle(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		floating := ws.IsPluginPanelsFloating()
+		tip := tr.T("workspace.switchToFloatingPanel")
+		ic := icons.Layers
+		if floating {
+			tip = tr.T("workspace.switchToDockedPanel")
+			ic = icons.Pin
+		}
+		return ui.Tooltip{
+			Text: tip,
+			Trigger: appui.IconButton(appui.IconButtonSpec{
+				TestID:   "header-plugin-floating-toggle",
+				Icon:     ic,
+				Label:    tip,
+				Variant:  ui.IconButtonGhost,
+				Size:     28,
+				Selected: func() bool { return ws.IsPluginPanelsFloating() },
+				OnPress:  ws.TogglePluginPanelsFloating,
+			}),
+		}
+	})
 }

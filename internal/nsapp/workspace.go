@@ -3538,6 +3538,9 @@ func (w *Workspace) IsSidebarOpen() bool {
 	if w.host != nil && w.host.IsMobile() {
 		return w.mobileSidebarOpen != nil && w.mobileSidebarOpen.Get()
 	}
+	if w.nav != nil && isPluginPageNav(w.nav.Get()) && !hasActivePluginLeftSidebar(w.host, w) {
+		return false
+	}
 	return w.prefs != nil && w.prefs.Get().SidebarOpen
 }
 
@@ -3551,6 +3554,9 @@ func (w *Workspace) ToggleSidebar() {
 		}
 		return
 	}
+	if w.nav != nil && isPluginPageNav(w.nav.Get()) && !hasActivePluginLeftSidebar(w.host, w) {
+		return
+	}
 	w.SavePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen })
 }
 
@@ -3561,7 +3567,13 @@ func (w *Workspace) IsInspectorOpen() bool {
 	if w.host != nil && w.host.IsMobile() {
 		return w.mobileInspectorOpen != nil && w.mobileInspectorOpen.Get()
 	}
-	return w.prefs != nil && w.prefs.Get().InspectorOpen
+	if w.prefs == nil {
+		return false
+	}
+	if w.nav != nil && isPluginPageNav(w.nav.Get()) {
+		return w.prefs.Get().PluginInspectorOpen
+	}
+	return w.prefs.Get().InspectorOpen
 }
 
 func (w *Workspace) ToggleInspector() {
@@ -3574,7 +3586,34 @@ func (w *Workspace) ToggleInspector() {
 		}
 		return
 	}
+	if w.nav != nil && isPluginPageNav(w.nav.Get()) {
+		w.SavePrefs(func(p *Prefs) { p.PluginInspectorOpen = !p.PluginInspectorOpen })
+		return
+	}
 	w.SavePrefs(func(p *Prefs) { p.InspectorOpen = !p.InspectorOpen })
+}
+
+func (w *Workspace) IsPluginPanelsFloating() bool {
+	if w == nil {
+		return false
+	}
+	if w.prefs != nil {
+		if pref := w.prefs.Get().PluginPanelsFloating; pref != nil {
+			return *pref
+		}
+	}
+	return isActivePluginPageFloating(w.host, w)
+}
+
+func (w *Workspace) TogglePluginPanelsFloating() {
+	if w == nil {
+		return
+	}
+	next := !w.IsPluginPanelsFloating()
+	w.SavePrefs(func(p *Prefs) {
+		v := next
+		p.PluginPanelsFloating = &v
+	})
 }
 
 func (w *Workspace) InspectorTab() string {

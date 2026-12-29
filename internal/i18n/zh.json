@@ -1385,6 +1385,8 @@
     "dropToAll": "松开即可导入至“全部素材”",
     "dropToFolder": "松开即可导入至“{{folder}}”",
     "emptyTrash": "清空废纸篓",
+    "switchToFloatingPanel": "切换为浮动面板",
+    "switchToDockedPanel": "切换为固定分栏",
     "emptyTrashConfirmMessage_one": "确定永久删除废纸篓中的这 {{count}} 个项目吗？文件将从磁盘永久删除且无法撤销。",
     "emptyTrashConfirmMessage_other": "确定永久删除废纸篓中的所有 {{count}} 个项目吗？文件将从磁盘永久删除且无法撤销。",
     "emptyTrashConfirmTitle": "清空废纸篓？",

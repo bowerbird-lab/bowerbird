@@ -169,10 +169,16 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				return host != nil && host.IsMobile()
 			},
 			HideSidebarToggle: func() bool {
-				return host != nil && host.IsMobile() && ws.IsMobileSelectMode()
+				if host != nil && host.IsMobile() {
+					return ws.IsMobileSelectMode()
+				}
+				return isPluginPageNav(ws.nav.Get()) && !hasActivePluginLeftSidebar(host, ws)
 			},
 			FloatingPanels: func() bool {
-				return isActivePluginPageFloating(host, ws) || ws.prefs.Get().LayoutMode == gallery.ModeFreeform
+				if isPluginPageNav(ws.nav.Get()) {
+					return ws.IsPluginPanelsFloating()
+				}
+				return ws.prefs.Get().LayoutMode == gallery.ModeFreeform
 			},
 			ToggleLabel: tr.T("common.toggleSidebar"),
 			RightLabel:  tr.T("inspector.title"),
