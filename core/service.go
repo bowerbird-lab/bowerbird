@@ -1525,3 +1525,52 @@ func (s *Service) OpenSkillsFolder() error {
 	_, _ = SyncBundledSkill()
 	return s.OpenFolder(BundledSkillDir())
 }
+
+func (s *Service) GetCrossLibrarySettings() CrossLibrarySettings {
+	root := s.root()
+	if root == nil || root.userData == nil {
+		return DefaultCrossLibrarySettings()
+	}
+	return root.userData.GetCrossLibrarySettings()
+}
+
+func (s *Service) SetCrossLibrarySettings(settings CrossLibrarySettings) error {
+	root := s.root()
+	if root == nil || root.userData == nil {
+		return ErrCoreNotInitialized
+	}
+	return root.userData.SetCrossLibrarySettings(settings)
+}
+
+func (s *Service) GetLibraryRegistry() map[string]LibraryRegistryEntry {
+	root := s.root()
+	if root == nil || root.userData == nil {
+		return map[string]LibraryRegistryEntry{}
+	}
+	return root.userData.GetLibraryRegistry()
+}
+
+func (s *Service) TransferItemsBetweenLibraries(req CrossLibraryTransferRequest) (*CrossLibraryTransferResult, error) {
+	mgr := s.mgr
+	if mgr == nil {
+		mgr = s.root()
+	}
+	if mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return mgr.TransferItemsBetweenLibraries(req)
+}
+
+func (s *Service) MaterializeLinkedItem(id string) (*Item, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.MaterializeLinkedItem(id)
+}
+
+func (s *Service) SetItemLinkSyncMode(id string, mode string) (*Item, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.SetItemLinkSyncMode(id, mode)
+}

@@ -442,6 +442,7 @@ func (m *LibraryManager) CreateLibrary(parentDir string, libName string) (*Libra
 	m.mu.Unlock()
 	if m.userData != nil {
 		_ = m.userData.SetActiveLibraryPath(fullLibPath)
+		_ = m.userData.RegisterLibrary(m.activeLib.ID, m.activeLib.Name, fullLibPath)
 	}
 
 	return m.activeLib, nil
@@ -512,8 +513,11 @@ func (m *LibraryManager) openLibraryInternal(libraryPath string, persistUserData
 	}
 	m.invalidateCache()
 	m.mu.Unlock()
-	if persistUserData && m.userData != nil {
-		_ = m.userData.SetActiveLibraryPath(libraryPath)
+	if m.userData != nil {
+		if persistUserData {
+			_ = m.userData.SetActiveLibraryPath(libraryPath)
+		}
+		_ = m.userData.RegisterLibrary(meta.ID, meta.Name, libraryPath)
 	}
 
 	RecordLog("info", "core", "Opened library", fmt.Sprintf("name=%s items=%d path=%s", meta.Name, count, libraryPath), time.Since(start).Milliseconds())
@@ -559,6 +563,9 @@ func (m *LibraryManager) SaveLibraryIcon(png []byte) (*LibraryInfo, error) {
 	m.activeLib = &updated
 	m.mu.Unlock()
 
+	if m.userData != nil {
+		_ = m.userData.RegisterLibrary(updated.ID, updated.Name, updated.Path)
+	}
 	m.broadcastLibrary(&updated)
 	return &updated, nil
 }
@@ -587,6 +594,9 @@ func (m *LibraryManager) updateLibrary(mutate func(*LibraryInfo)) (*LibraryInfo,
 	m.activeLib = &updated
 	m.mu.Unlock()
 
+	if m.userData != nil {
+		_ = m.userData.RegisterLibrary(updated.ID, updated.Name, updated.Path)
+	}
 	m.broadcastLibrary(&updated)
 	return &updated, nil
 }
@@ -776,7 +786,7 @@ func (m *LibraryManager) ensureCacheLoaded() error {
 		fRows.Close()
 	}
 
-	rows, err := db.Query("SELECT id, COALESCE(hex, ''), name, extension, filename, size, mime_type, width, height, has_thumbnail, tags, created_at, imported_at, COALESCE(updated_at, 0), COALESCE(note, ''), COALESCE(url, ''), COALESCE(rating, 0), COALESCE(prompt, ''), COALESCE(in_trash, 0), COALESCE(trashed_at, 0), COALESCE(trashed_folders, ''), COALESCE(dominant_color, ''), COALESCE(palette, ''), COALESCE(meta_json, ''), COALESCE(variants_json, ''), COALESCE(variant_of, '') FROM items ORDER BY imported_at DESC")
+	rows, err := db.Query("SELECT id, COALESCE(hex, ''), name, extension, filename, size, mime_type, width, height, has_thumbnail, tags, created_at, imported_at, COALESCE(updated_at, 0), COALESCE(note, ''), COALESCE(url, ''), COALESCE(rating, 0), COALESCE(prompt, ''), COALESCE(in_trash, 0), COALESCE(trashed_at, 0), COALESCE(trashed_folders, ''), COALESCE(dominant_color, ''), COALESCE(palette, ''), COALESCE(meta_json, ''), COALESCE(variants_json, ''), COALESCE(variant_of, ''), COALESCE(link_type, ''), COALESCE(source_library_id, ''), COALESCE(source_item_id, ''), COALESCE(source_library_name, ''), COALESCE(link_sync_mode, '') FROM items ORDER BY imported_at DESC")
 	if err != nil {
 		RecordLog("error", "core", "Failed to load item cache", err.Error(), time.Since(start).Milliseconds())
 		return fmt.Errorf("failed to query items: %w", err)
@@ -825,9 +835,15 @@ func (m *LibraryManager) ensureCacheLoaded() error {
 			&metaJSONStr,
 			&variantsJSONStr,
 			&item.VariantOf,
+			&item.LinkType,
+			&item.SourceLibraryID,
+			&item.SourceItemID,
+			&item.SourceLibraryName,
+			&item.LinkSyncMode,
 		); err != nil {
 			continue
 		}
+		item.IsLinked = item.LinkType == LinkTypeLibrary
 		if variantsJSONStr != "" {
 			_ = json.Unmarshal([]byte(variantsJSONStr), &item.Variants)
 		}
@@ -1106,9 +1122,15 @@ func (m *LibraryManager) initSchema(db *sql.DB) error {
 	_, _ = db.Exec("ALTER TABLE items ADD COLUMN updated_at INTEGER DEFAULT 0")
 	_, _ = db.Exec("ALTER TABLE items ADD COLUMN variants_json TEXT DEFAULT ''")
 	_, _ = db.Exec("ALTER TABLE items ADD COLUMN variant_of TEXT DEFAULT ''")
+	_, _ = db.Exec("ALTER TABLE items ADD COLUMN link_type TEXT DEFAULT ''")
+	_, _ = db.Exec("ALTER TABLE items ADD COLUMN source_library_id TEXT DEFAULT ''")
+	_, _ = db.Exec("ALTER TABLE items ADD COLUMN source_item_id TEXT DEFAULT ''")
+	_, _ = db.Exec("ALTER TABLE items ADD COLUMN source_library_name TEXT DEFAULT ''")
+	_, _ = db.Exec("ALTER TABLE items ADD COLUMN link_sync_mode TEXT DEFAULT ''")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_in_trash ON items(in_trash)")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_dominant_color ON items(dominant_color)")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_variant_of ON items(variant_of)")
+	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_source_link ON items(source_library_id, source_item_id) WHERE link_type = 'library_link'")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_active_order ON items(COALESCE(in_trash, 0), imported_at DESC, id DESC, dominant_color)")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_trash_order ON items(in_trash, trashed_at DESC, imported_at DESC, id DESC) WHERE in_trash = 1")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_rating ON items(COALESCE(in_trash, 0), COALESCE(rating, 0))")
@@ -1226,7 +1248,7 @@ func (m *LibraryManager) GetItem(id string) (*Item, error) {
 	}
 	m.cacheMu.RUnlock()
 
-	row := db.QueryRow("SELECT id, COALESCE(hex, ''), name, extension, filename, size, mime_type, width, height, has_thumbnail, tags, created_at, imported_at, COALESCE(updated_at, 0), COALESCE(note, ''), COALESCE(url, ''), COALESCE(rating, 0), COALESCE(prompt, ''), COALESCE(in_trash, 0), COALESCE(trashed_at, 0), COALESCE(dominant_color, ''), COALESCE(palette, ''), COALESCE(meta_json, ''), COALESCE(variants_json, ''), COALESCE(variant_of, '') FROM items WHERE id = ?", id)
+	row := db.QueryRow("SELECT id, COALESCE(hex, ''), name, extension, filename, size, mime_type, width, height, has_thumbnail, tags, created_at, imported_at, COALESCE(updated_at, 0), COALESCE(note, ''), COALESCE(url, ''), COALESCE(rating, 0), COALESCE(prompt, ''), COALESCE(in_trash, 0), COALESCE(trashed_at, 0), COALESCE(dominant_color, ''), COALESCE(palette, ''), COALESCE(meta_json, ''), COALESCE(variants_json, ''), COALESCE(variant_of, ''), COALESCE(link_type, ''), COALESCE(source_library_id, ''), COALESCE(source_item_id, ''), COALESCE(source_library_name, ''), COALESCE(link_sync_mode, '') FROM items WHERE id = ?", id)
 	var item Item
 	var tagsStr string
 	var hasThumbInt int
@@ -1261,9 +1283,15 @@ func (m *LibraryManager) GetItem(id string) (*Item, error) {
 		&metaJSONStr,
 		&variantsJSONStr,
 		&item.VariantOf,
+		&item.LinkType,
+		&item.SourceLibraryID,
+		&item.SourceItemID,
+		&item.SourceLibraryName,
+		&item.LinkSyncMode,
 	); err != nil {
 		return nil, err
 	}
+	item.IsLinked = item.LinkType == LinkTypeLibrary
 	if variantsJSONStr != "" {
 		_ = json.Unmarshal([]byte(variantsJSONStr), &item.Variants)
 	}
@@ -1804,7 +1832,7 @@ func (m *LibraryManager) ensureHexIndexInitialized(db *sql.DB, libraryPath strin
 		filename string
 		size     int64
 	}
-	rows, err := db.Query("SELECT id, COALESCE(hex, ''), filename, size FROM items")
+	rows, err := db.Query("SELECT id, COALESCE(hex, ''), filename, size FROM items WHERE COALESCE(link_type, '') = ''")
 	if err != nil {
 		return err
 	}
@@ -3304,10 +3332,16 @@ func (m *LibraryManager) DeleteItem(id string) error {
 		return errors.New("no active library")
 	}
 
+	var linkType string
+	_ = db.QueryRow("SELECT COALESCE(link_type, '') FROM items WHERE id = ?", id).Scan(&linkType)
+	isLinked := linkType == LinkTypeLibrary
+
 	m.cleanupItemVariantLinks(id)
 
-	itemDir := filepath.Join(active.Path, "items", id)
-	_ = os.RemoveAll(itemDir)
+	if !isLinked {
+		itemDir := filepath.Join(active.Path, "items", id)
+		_ = os.RemoveAll(itemDir)
+	}
 
 	_, _ = db.Exec("DELETE FROM item_folders WHERE item_id = ?", id)
 	_, _ = db.Exec("DELETE FROM canvas_positions WHERE item_id = ?", id)
@@ -3315,6 +3349,9 @@ func (m *LibraryManager) DeleteItem(id string) error {
 	m.deleteItemEmbeddingsIfPresent(id)
 	m.removeCachedItem(id)
 	m.notifyItemsUpdated()
+	if !isLinked && err == nil {
+		m.propagateSourceItemStatusChange(active.ID, id, LinkStatusMissingItem)
+	}
 	return err
 }
 
@@ -3336,6 +3373,13 @@ func (m *LibraryManager) RevealInFinder(id string) error {
 }
 
 func (m *LibraryManager) populateItemPaths(item *Item, activePath string, port int) {
+	if item.LinkType == LinkTypeLibrary {
+		item.IsLinked = true
+		m.resolveLinkedItemPaths(item, port)
+		return
+	}
+	item.IsLinked = false
+	item.LinkStatus = ""
 	item.ItemPath = filepath.Join(activePath, "items", item.ID)
 	item.FilePath = filepath.Join(item.ItemPath, item.Filename)
 	item.ShellPath = EscapeShellPath(item.FilePath)
@@ -4179,9 +4223,11 @@ func (m *LibraryManager) MoveToTrash(id string) error {
 		return errors.New("no active library")
 	}
 
-	if existing, getErr := m.GetItem(id); getErr == nil && existing != nil && existing.InTrash {
+	existing, getErr := m.GetItem(id)
+	if getErr == nil && existing != nil && existing.InTrash {
 		return nil
 	}
+	isLinked := existing != nil && existing.IsLinked
 
 	var currentFolders []string
 	rows, err := db.Query("SELECT folder_id FROM item_folders WHERE item_id = ?", id)
@@ -4209,16 +4255,18 @@ func (m *LibraryManager) MoveToTrash(id string) error {
 	}
 
 	_, _ = db.Exec("DELETE FROM item_folders WHERE item_id = ?", id)
-	activePath := active.Path
-	metaPath := filepath.Join(activePath, "items", id, "metadata.json")
-	if data, readErr := os.ReadFile(metaPath); readErr == nil {
-		var meta ItemMetadata
-		if json.Unmarshal(data, &meta) == nil {
-			meta.InTrash = true
-			meta.TrashedAt = now
-			meta.TrashedFolders = currentFolders
-			if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
-				_ = os.WriteFile(metaPath, updated, 0644)
+	if !isLinked {
+		activePath := active.Path
+		metaPath := filepath.Join(activePath, "items", id, "metadata.json")
+		if data, readErr := os.ReadFile(metaPath); readErr == nil {
+			var meta ItemMetadata
+			if json.Unmarshal(data, &meta) == nil {
+				meta.InTrash = true
+				meta.TrashedAt = now
+				meta.TrashedFolders = currentFolders
+				if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
+					_ = os.WriteFile(metaPath, updated, 0644)
+				}
 			}
 		}
 	}
@@ -4229,6 +4277,9 @@ func (m *LibraryManager) MoveToTrash(id string) error {
 	})
 	RecordLog("perf", "core", "Backend MoveToTrash executed", fmt.Sprintf("id=%s", id), time.Since(tMoveStart).Milliseconds())
 	m.notifyItemsUpdated()
+	if !isLinked {
+		m.propagateSourceItemStatusChange(active.ID, id, LinkStatusTrashedInSource)
+	}
 	return nil
 }
 
@@ -4449,15 +4500,19 @@ func (m *LibraryManager) EmptyTrash() error {
 		return errors.New("no active library")
 	}
 
-	rows, err := db.Query("SELECT id FROM items WHERE in_trash = 1")
+	rows, err := db.Query("SELECT id, COALESCE(link_type, '') FROM items WHERE in_trash = 1")
 	if err != nil {
 		return err
 	}
 	var ids []string
+	var physicalIDs []string
 	for rows.Next() {
-		var itID string
-		if rows.Scan(&itID) == nil {
+		var itID, linkType string
+		if rows.Scan(&itID, &linkType) == nil {
 			ids = append(ids, itID)
+			if linkType != LinkTypeLibrary {
+				physicalIDs = append(physicalIDs, itID)
+			}
 		}
 	}
 	rows.Close()
@@ -4494,10 +4549,10 @@ func (m *LibraryManager) EmptyTrash() error {
 	}
 	m.cacheMu.Unlock()
 
-	if active != nil {
+	if active != nil && len(physicalIDs) > 0 {
 		activePath := active.Path
 		go func() {
-			for _, itID := range ids {
+			for _, itID := range physicalIDs {
 				_ = os.RemoveAll(filepath.Join(activePath, "items", itID))
 			}
 		}()
@@ -5024,16 +5079,20 @@ func (m *LibraryManager) AddTagToItem(itemID string, tag string) error {
 
 	_, _ = db.Exec("INSERT OR IGNORE INTO tags (name, created_at, color) VALUES (?, ?, '')", cleanTag, now)
 
-	activePath := active.Path
-	tagsCopy := append([]string{}, existingTags...)
-	metaPath := filepath.Join(activePath, "items", itemID, "metadata.json")
-	if data, readErr := os.ReadFile(metaPath); readErr == nil {
-		var meta ItemMetadata
-		if json.Unmarshal(data, &meta) == nil {
-			meta.Tags = tagsCopy
-			meta.UpdatedAt = now
-			if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
-				_ = os.WriteFile(metaPath, updated, 0644)
+	existingItem, _ := m.GetItem(itemID)
+	isLinked := existingItem != nil && existingItem.IsLinked
+	if !isLinked {
+		activePath := active.Path
+		tagsCopy := append([]string{}, existingTags...)
+		metaPath := filepath.Join(activePath, "items", itemID, "metadata.json")
+		if data, readErr := os.ReadFile(metaPath); readErr == nil {
+			var meta ItemMetadata
+			if json.Unmarshal(data, &meta) == nil {
+				meta.Tags = tagsCopy
+				meta.UpdatedAt = now
+				if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
+					_ = os.WriteFile(metaPath, updated, 0644)
+				}
 			}
 		}
 	}
@@ -5042,6 +5101,11 @@ func (m *LibraryManager) AddTagToItem(itemID string, tag string) error {
 		it.UpdatedAt = now
 	})
 	m.notifyItemsUpdated()
+	if isLinked {
+		m.syncLinkedTagsToSource(existingItem, existingTags, now)
+	} else {
+		m.propagateSourceTagsChange(active.ID, itemID, existingTags, now)
+	}
 	return nil
 }
 
@@ -5079,16 +5143,20 @@ func (m *LibraryManager) RemoveTagFromItem(itemID string, tag string) error {
 		return err
 	}
 
-	activePath := active.Path
-	tagsCopy := append([]string{}, newTags...)
-	metaPath := filepath.Join(activePath, "items", itemID, "metadata.json")
-	if data, readErr := os.ReadFile(metaPath); readErr == nil {
-		var meta ItemMetadata
-		if json.Unmarshal(data, &meta) == nil {
-			meta.Tags = tagsCopy
-			meta.UpdatedAt = now
-			if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
-				_ = os.WriteFile(metaPath, updated, 0644)
+	existingItem, _ := m.GetItem(itemID)
+	isLinked := existingItem != nil && existingItem.IsLinked
+	if !isLinked {
+		activePath := active.Path
+		tagsCopy := append([]string{}, newTags...)
+		metaPath := filepath.Join(activePath, "items", itemID, "metadata.json")
+		if data, readErr := os.ReadFile(metaPath); readErr == nil {
+			var meta ItemMetadata
+			if json.Unmarshal(data, &meta) == nil {
+				meta.Tags = tagsCopy
+				meta.UpdatedAt = now
+				if updated, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
+					_ = os.WriteFile(metaPath, updated, 0644)
+				}
 			}
 		}
 	}
@@ -5101,6 +5169,11 @@ func (m *LibraryManager) RemoveTagFromItem(itemID string, tag string) error {
 		it.UpdatedAt = now
 	})
 	m.notifyItemsUpdated()
+	if isLinked {
+		m.syncLinkedTagsToSource(existingItem, newTags, now)
+	} else {
+		m.propagateSourceTagsChange(active.ID, itemID, newTags, now)
+	}
 	return nil
 }
 
@@ -5217,6 +5290,27 @@ func (m *LibraryManager) RenameItem(id string, newName string) (*Item, error) {
 	oldPhysicalPath := filepath.Join(item.ItemPath, item.Filename)
 	newPhysicalPath := filepath.Join(item.ItemPath, newFilename)
 
+	if item.IsLinked {
+		if m.effectiveLinkSyncMode(item) == LinkSyncModeBidirectional {
+			return m.renameLinkedItemBidirectional(item, cleanName)
+		}
+		now := time.Now().Unix()
+		_, err = db.Exec("UPDATE items SET name = ?, updated_at = ? WHERE id = ?", displayName, now, id)
+		if err != nil {
+			return nil, fmt.Errorf("failed to update item in database: %w", err)
+		}
+		item.Name = displayName
+		item.UpdatedAt = now
+		m.populateItemPaths(item, active.Path, port)
+		m.mutateCachedItem(id, func(it *Item) {
+			it.Name = displayName
+			it.UpdatedAt = now
+			m.populateItemPaths(it, active.Path, port)
+		})
+		m.notifyItemsUpdated()
+		return item, nil
+	}
+
 	if oldPhysicalPath != newPhysicalPath {
 		if _, statErr := os.Stat(oldPhysicalPath); statErr == nil {
 			if err := os.Rename(oldPhysicalPath, newPhysicalPath); err != nil {
@@ -5254,6 +5348,7 @@ func (m *LibraryManager) RenameItem(id string, newName string) (*Item, error) {
 		m.populateItemPaths(it, active.Path, port)
 	})
 	m.notifyItemsUpdated()
+	m.propagateSourceRenameChange(active.ID, id, displayName, newFilename, now)
 	return item, nil
 }
 
@@ -5289,17 +5384,19 @@ func (m *LibraryManager) UpdateItemDetails(id string, note string, rawURL string
 		return nil, fmt.Errorf("failed to update item details: %w", err)
 	}
 
-	metaPath := filepath.Join(item.ItemPath, "metadata.json")
-	if data, readErr := os.ReadFile(metaPath); readErr == nil {
-		var meta ItemMetadata
-		if json.Unmarshal(data, &meta) == nil {
-			meta.Note = note
-			meta.URL = cleanURL
-			meta.Rating = rating
-			meta.Prompt = prompt
-			meta.UpdatedAt = now
-			updated, _ := json.MarshalIndent(meta, "", "  ")
-			_ = os.WriteFile(metaPath, updated, 0644)
+	if !item.IsLinked {
+		metaPath := filepath.Join(item.ItemPath, "metadata.json")
+		if data, readErr := os.ReadFile(metaPath); readErr == nil {
+			var meta ItemMetadata
+			if json.Unmarshal(data, &meta) == nil {
+				meta.Note = note
+				meta.URL = cleanURL
+				meta.Rating = rating
+				meta.Prompt = prompt
+				meta.UpdatedAt = now
+				updated, _ := json.MarshalIndent(meta, "", "  ")
+				_ = os.WriteFile(metaPath, updated, 0644)
+			}
 		}
 	}
 
@@ -5317,6 +5414,11 @@ func (m *LibraryManager) UpdateItemDetails(id string, note string, rawURL string
 		it.UpdatedAt = now
 	})
 	m.notifyItemsUpdated()
+	if item.IsLinked {
+		m.syncLinkedDetailsToSource(item, note, cleanURL, rating, prompt, now)
+	} else {
+		m.propagateSourceDetailsChange(active.ID, item.ID, note, cleanURL, rating, prompt, now)
+	}
 	return item, nil
 }
 

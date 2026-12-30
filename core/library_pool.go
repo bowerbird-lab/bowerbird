@@ -245,3 +245,35 @@ func (p *LibraryPool) ActiveLibraries() []*LibraryInfo {
 	}
 	return out
 }
+
+func (p *LibraryPool) ActiveManagers() []*LibraryManager {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]*LibraryManager, 0, len(p.entries))
+	for _, entry := range p.entries {
+		if entry != nil && entry.mgr != nil && entry.mgr.GetActiveLibrary() != nil {
+			out = append(out, entry.mgr)
+		}
+	}
+	return out
+}
+
+func (p *LibraryPool) FindByID(libraryID string) *LibraryManager {
+	if p == nil || libraryID == "" {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, entry := range p.entries {
+		if entry == nil || entry.mgr == nil {
+			continue
+		}
+		if info := entry.mgr.GetActiveLibrary(); info != nil && info.ID == libraryID {
+			return entry.mgr
+		}
+	}
+	return nil
+}

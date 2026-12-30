@@ -14,7 +14,9 @@ const storedItemColumns = `i.id, COALESCE(i.hex,''), i.name, i.extension, i.file
 	COALESCE(i.trashed_at,0), COALESCE(i.dominant_color,''), COALESCE(i.palette,''),
 	COALESCE(i.meta_json,''), CASE WHEN i.in_trash=1 THEN COALESCE(NULLIF(i.trashed_folders,''),'[]')
 	ELSE (SELECT json_group_array(folder_id) FROM item_folders WHERE item_id=i.id) END,
-	COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')`
+	COALESCE(i.variants_json,''), COALESCE(i.variant_of,''),
+	COALESCE(i.link_type,''), COALESCE(i.source_library_id,''), COALESCE(i.source_item_id,''),
+	COALESCE(i.source_library_name,''), COALESCE(i.link_sync_mode,'')`
 
 func scanStoredItem(row interface{ Scan(...any) error }) (Item, error) {
 	item := Item{Tags: []string{}, Palette: []string{}, Folders: []string{}}
@@ -26,10 +28,13 @@ func scanStoredItem(row interface{ Scan(...any) error }) (Item, error) {
 		&item.ImportedAt, &item.UpdatedAt, &item.Note, &item.URL, &item.Rating,
 		&item.Prompt, &trash, &item.TrashedAt, &item.DominantColor, &palette, &metadata, &folders,
 		&variantsJSON, &item.VariantOf,
+		&item.LinkType, &item.SourceLibraryID, &item.SourceItemID,
+		&item.SourceLibraryName, &item.LinkSyncMode,
 	)
 	if err != nil {
 		return item, err
 	}
+	item.IsLinked = item.LinkType == LinkTypeLibrary
 	item.HasThumbnail = thumbnail != 0
 	item.InTrash = trash != 0
 	if item.UpdatedAt <= 0 {
@@ -293,7 +298,7 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 
 	if compact && !needTrashFolders {
 		if simple {
-			columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.dominant_color,''), COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
+			columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.dominant_color,''), COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,''), COALESCE(i.link_type,''), COALESCE(i.source_library_id,''), COALESCE(i.source_library_name,'')"
 			rows, err := m.db.QueryContext(ctx, "SELECT "+columns+" FROM items i WHERE "+where+" ORDER BY "+diskItemOrder(sortOrder, trash), args...)
 			if err != nil {
 				return err
@@ -303,9 +308,10 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 				var item Item
 				var thumbnail int
 				var variantsJSON string
-				if err := rows.Scan(&item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &item.DominantColor, &item.Rating, &variantsJSON, &item.VariantOf); err != nil {
+				if err := rows.Scan(&item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &item.DominantColor, &item.Rating, &variantsJSON, &item.VariantOf, &item.LinkType, &item.SourceLibraryID, &item.SourceLibraryName); err != nil {
 					return err
 				}
+				item.IsLinked = item.LinkType == LinkTypeLibrary
 				item.HasThumbnail = thumbnail != 0
 				item.InTrash = trash
 				if variantsJSON != "" {
@@ -517,6 +523,8 @@ func compactWorkspaceItem(item Item) Item {
 		Width: item.Width, Height: item.Height, Size: item.Size, Rating: item.Rating,
 		HasThumbnail: item.HasThumbnail, DominantColor: item.DominantColor, InTrash: item.InTrash,
 		Variants: item.Variants, VariantOf: item.VariantOf,
+		IsLinked: item.IsLinked, LinkType: item.LinkType,
+		SourceLibraryID: item.SourceLibraryID, SourceLibraryName: item.SourceLibraryName,
 	}
 }
 
@@ -579,7 +587,9 @@ func (m *LibraryManager) workspaceItems(ids []string, cards bool) ([]Item, error
 			i.imported_at, COALESCE(i.updated_at,0), '', '', COALESCE(i.rating,0),
 			'', COALESCE(i.in_trash,0), COALESCE(i.trashed_at,0),
 			COALESCE(i.dominant_color,''), '', '', '[]',
-			COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')`
+			COALESCE(i.variants_json,''), COALESCE(i.variant_of,''),
+			COALESCE(i.link_type,''), COALESCE(i.source_library_id,''), COALESCE(i.source_item_id,''),
+			COALESCE(i.source_library_name,''), COALESCE(i.link_sync_mode,'')`
 	}
 	rows, err := m.db.Query("SELECT "+columns+" FROM items i WHERE i.id IN ("+strings.Join(placeholders, ",")+")", args...)
 	if err != nil {
