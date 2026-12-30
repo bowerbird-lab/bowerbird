@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/base64"
 	"encoding/binary"
 	"math"
 	"strconv"
@@ -79,20 +78,20 @@ func (m *meshBuilder) addBox(x0, y0, z0, x1, y1, z1 float32) {
 	)
 }
 
-func (m *meshBuilder) encodeVerticesBase64() string {
+func (m *meshBuilder) encodeVerticesLE() []byte {
 	buf := make([]byte, len(m.verts)*4)
 	for i, v := range m.verts {
 		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
 	}
-	return base64.StdEncoding.EncodeToString(buf)
+	return buf
 }
 
-func (m *meshBuilder) encodeIndicesBase64() string {
-	buf := make([]byte, len(m.idxs)*4)
+func (m *meshBuilder) encodeIndicesU16LE() []byte {
+	buf := make([]byte, len(m.idxs)*2)
 	for i, v := range m.idxs {
-		binary.LittleEndian.PutUint32(buf[i*4:], v)
+		binary.LittleEndian.PutUint16(buf[i*2:], uint16(v))
 	}
-	return base64.StdEncoding.EncodeToString(buf)
+	return buf
 }
 
 func computeCoverUV(srcW, srcH int, dstAspect float32) (u0, v0, u1, v1 float32) {
@@ -132,7 +131,7 @@ func parseHexColorRGB(raw string, fallback [3]float32) [3]float32 {
 	}
 }
 
-func buildAcrylicFrameGeometry() (vertsB64, idxsB64 string, vertCount, triCount int) {
+func buildAcrylicFrameGeometry() (vertsLE, idxsU16 []byte, vertCount, triCount int) {
 	var m meshBuilder
 	m.addBox(-caseHalfW, caseHalfH-0.009, 0.032, caseHalfW, caseHalfH, frameFront-0.002)
 	m.addBox(-caseHalfW, -caseHalfH, 0.032, caseHalfW, -caseHalfH+0.009, frameFront-0.002)
@@ -147,29 +146,29 @@ func buildAcrylicFrameGeometry() (vertsB64, idxsB64 string, vertCount, triCount 
 	m.addBox(0.24, 0.468, 0.024, 0.32, 0.482, 0.036)
 	m.addBox(-0.18, -0.482, 0.024, -0.10, -0.468, 0.036)
 	m.addBox(0.24, -0.482, 0.024, 0.32, -0.468, 0.036)
-	return m.encodeVerticesBase64(), m.encodeIndicesBase64(), len(m.verts) / 8, len(m.idxs) / 3
+	return m.encodeVerticesLE(), m.encodeIndicesU16LE(), len(m.verts) / 8, len(m.idxs) / 3
 }
 
-func buildTrayShellGeometry() (vertsB64, idxsB64 string, vertCount, triCount int) {
+func buildTrayShellGeometry() (vertsLE, idxsU16 []byte, vertCount, triCount int) {
 	var m meshBuilder
 	m.addBox(-0.450, -0.482, -0.028, 0.544, 0.482, 0.014)
 	for i := 0; i < 10; i++ {
 		y := -0.42 + float32(i)*0.093
 		m.addBox(-0.538, y-0.0035, 0.010, -0.456, y+0.0035, 0.022)
 	}
-	return m.encodeVerticesBase64(), m.encodeIndicesBase64(), len(m.verts) / 8, len(m.idxs) / 3
+	return m.encodeVerticesLE(), m.encodeIndicesU16LE(), len(m.verts) / 8, len(m.idxs) / 3
 }
 
-func buildEdgeAccentGeometry() (vertsB64, idxsB64 string, vertCount, triCount int) {
+func buildEdgeAccentGeometry() (vertsLE, idxsU16 []byte, vertCount, triCount int) {
 	var m meshBuilder
 	m.addBox(0.540, -0.478, -0.030, 0.556, 0.478, 0.018)
 	m.addBox(-0.440, 0.476, -0.030, 0.552, 0.492, 0.018)
 	m.addBox(-0.440, -0.492, -0.030, 0.552, -0.476, 0.018)
 	m.addBox(-0.552, -0.476, -0.030, -0.452, 0.476, 0.008)
-	return m.encodeVerticesBase64(), m.encodeIndicesBase64(), len(m.verts) / 8, len(m.idxs) / 3
+	return m.encodeVerticesLE(), m.encodeIndicesU16LE(), len(m.verts) / 8, len(m.idxs) / 3
 }
 
-func buildCoverArtworkGeometryMode(srcW, srcH int, autoCrop bool) (vertsB64, idxsB64 string, vertCount, triCount int) {
+func buildCoverArtworkGeometryMode(srcW, srcH int, autoCrop bool) (vertsLE, idxsU16 []byte, vertCount, triCount int) {
 	var m meshBuilder
 	dstAspect := (artMaxX - artMinX) / (artMaxY - artMinY)
 	if autoCrop || srcW <= 0 || srcH <= 0 {
@@ -203,10 +202,10 @@ func buildCoverArtworkGeometryMode(srcW, srcH int, autoCrop bool) (vertsB64, idx
 			0, 0, 1, 1,
 		)
 	}
-	return m.encodeVerticesBase64(), m.encodeIndicesBase64(), len(m.verts) / 8, len(m.idxs) / 3
+	return m.encodeVerticesLE(), m.encodeIndicesU16LE(), len(m.verts) / 8, len(m.idxs) / 3
 }
 
-func buildGlassShellGeometry() (vertsB64, idxsB64 string, vertCount, triCount int) {
+func buildGlassShellGeometry() (vertsLE, idxsU16 []byte, vertCount, triCount int) {
 	var m meshBuilder
 	pad := float32(0.014)
 	gzFront := frameFront + 0.010
@@ -215,5 +214,5 @@ func buildGlassShellGeometry() (vertsB64, idxsB64 string, vertCount, triCount in
 	m.addBox(-caseHalfW-pad, artMaxY+0.002, 0.018, caseHalfW+pad, caseHalfH+pad, gzFront)
 	m.addBox(artMaxX+0.002, -caseHalfH-pad, 0.018, caseHalfW+pad, caseHalfH+pad, gzFront)
 	m.addBox(-caseHalfW-pad, -caseHalfH-pad, 0.012, -0.448, caseHalfH+pad, gzFront)
-	return m.encodeVerticesBase64(), m.encodeIndicesBase64(), len(m.verts) / 8, len(m.idxs) / 3
+	return m.encodeVerticesLE(), m.encodeIndicesU16LE(), len(m.verts) / 8, len(m.idxs) / 3
 }

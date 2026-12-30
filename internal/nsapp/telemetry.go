@@ -52,6 +52,7 @@ type AppMemoryBreakdown struct {
 	TotalAllocBytes   uint64          `json:"totalAllocBytes"`
 	RSSBytes          uint64          `json:"rssBytes"`
 	HWMBytes          uint64          `json:"hwmBytes"`
+	NativeBytes       uint64          `json:"nativeBytes"`
 	MemoryLimitBytes  uint64          `json:"memoryLimitBytes"`
 	NumGC             uint32          `json:"numGC"`
 	PauseTotalMs      float64         `json:"pauseTotalMs"`
@@ -234,7 +235,7 @@ func (r *TelemetryRecorder) RecordSnapshot(snap *PluginMonitorSnapshot) {
 			HeapInuseBytes: snap.HeapInuseBytes,
 			RSSBytes:       snap.App.RSSBytes,
 			SysBytes:       snap.SysBytes,
-			AtlasBytes:     safeUint64(snap.App.Canvas.AtlasUploadBytes),
+			AtlasBytes:     safeUint64(snap.App.Canvas.AtlasTextureBytes) + safeUint64(snap.App.Canvas.AtlasUploadBytes),
 			PluginJSBytes:  safeUint64(snap.TotalJSAllocated),
 			PluginWasm:     snap.TotalWasmLinear,
 			PluginGPUBytes: safeUint64(snap.TotalGPUVRAMBytes),
@@ -481,7 +482,7 @@ func (h *Host) collectAppMemory(ms *runtime.MemStats, pluginJS, pluginWasm, plug
 	if ms.HeapIdle > ms.HeapReleased {
 		heapIdleActive = ms.HeapIdle - ms.HeapReleased
 	}
-	atlasBytes := safeUint64(canvasSnap.AtlasUploadBytes)
+	atlasBytes := safeUint64(canvasSnap.AtlasTextureBytes) + safeUint64(canvasSnap.AtlasUploadBytes)
 	stackBytes := ms.StackInuse + osStacks
 	metaBytes := ms.MSpanInuse + ms.MCacheInuse + ms.BuckHashSys + metaOther
 	gcSys := ms.GCSys
@@ -497,7 +498,13 @@ func (h *Host) collectAppMemory(ms *runtime.MemStats, pluginJS, pluginWasm, plug
 	} else {
 		appCore = 0
 	}
-	used := ms.HeapAlloc + stackBytes + metaBytes + gcSys + otherSys + atlasBytes + pluginGPU
+	goRuntimeAccounted := ms.HeapInuse + stackBytes + metaBytes + gcSys + otherSys
+	accountedWithGPU := goRuntimeAccounted + atlasBytes + pluginGPU
+	var nativeBytes uint64
+	if rss > accountedWithGPU {
+		nativeBytes = rss - accountedWithGPU
+	}
+	used := ms.HeapAlloc + stackBytes + metaBytes + gcSys + otherSys + atlasBytes + pluginGPU + nativeBytes
 	capBytes := limitBytes
 	if capBytes == 0 {
 		capBytes = max(rss, ms.Sys+atlasBytes+pluginGPU, used)
@@ -519,6 +526,7 @@ func (h *Host) collectAppMemory(ms *runtime.MemStats, pluginJS, pluginWasm, plug
 		{ID: "plugin_js", LabelKey: "pluginMonitor.segments.pluginJS", Fallback: "Plugin JS Alloc", Category: "plugin", Bytes: pluginJS, ColorHex: 0x4D8EFF},
 		{ID: "plugin_gpu", LabelKey: "pluginMonitor.segments.pluginGPU", Fallback: "Plugin GPU VRAM", Category: "gpu", Bytes: pluginGPU, ColorHex: 0xF472B6},
 		{ID: "canvas_atlas", LabelKey: "pluginMonitor.segments.canvasAtlas", Fallback: "Canvas Atlas", Category: "gpu", Bytes: atlasBytes, ColorHex: 0xF59E0B, Detail: fmt.Sprintf("hi %d/%d lo %d/%d", canvasSnap.AtlasHiUsed, canvasSnap.AtlasHiCap, canvasSnap.AtlasLoUsed, canvasSnap.AtlasLoCap)},
+		{ID: "native_rss", LabelKey: "pluginMonitor.segments.native", Fallback: "Native & Graphics", Category: "os", Bytes: nativeBytes, ColorHex: 0xFB7185},
 		{ID: "stacks", LabelKey: "pluginMonitor.segments.stacks", Fallback: "Go Stacks", Category: "go", Bytes: stackBytes, ColorHex: 0x60A5FA, Detail: fmt.Sprintf("%d goroutines", runtime.NumGoroutine())},
 		{ID: "metadata", LabelKey: "pluginMonitor.segments.metadata", Fallback: "Metadata", Category: "go", Bytes: metaBytes, ColorHex: 0x818CF8},
 		{ID: "gc_sys", LabelKey: "pluginMonitor.segments.gcSys", Fallback: "GC Runtime", Category: "go", Bytes: gcSys, ColorHex: 0x38BDF8, Detail: fmt.Sprintf("%d cycles", ms.NumGC)},
@@ -555,6 +563,7 @@ func (h *Host) collectAppMemory(ms *runtime.MemStats, pluginJS, pluginWasm, plug
 		TotalAllocBytes:   ms.TotalAlloc,
 		RSSBytes:          rss,
 		HWMBytes:          hwm,
+		NativeBytes:       nativeBytes,
 		MemoryLimitBytes:  limitBytes,
 		NumGC:             ms.NumGC,
 		PauseTotalMs:      float64(ms.PauseTotalNs) / 1e6,
@@ -599,6 +608,21 @@ func (p *PluginMonitorEntry) TotalCPUMs() float64 {
 
 func (snap PluginMonitorSnapshot) ExportJSON() string {
 	data, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		return fmt.Sprintf(`{"error": %q}`, err.Error())
+	}
+	return string(data)
+}
+
+func (snap PluginMonitorSnapshot) ExportPreviewJSON() string {
+	compact := snap
+	if len(compact.History) > 12 {
+		compact.History = compact.History[len(compact.History)-12:]
+	}
+	if len(compact.TimelineSpans) > 24 {
+		compact.TimelineSpans = compact.TimelineSpans[len(compact.TimelineSpans)-24:]
+	}
+	data, err := json.MarshalIndent(compact, "", "  ")
 	if err != nil {
 		return fmt.Sprintf(`{"error": %q}`, err.Error())
 	}

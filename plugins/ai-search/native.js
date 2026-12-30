@@ -164,10 +164,16 @@ export function mount(ctx) {
         [blob]
       );
       const out = [];
+      const rowIds = rows.map((r) => String(r.item_id));
+      const itemsById =
+        rowIds.length > 0 && typeof ctx.library.getItems === "function"
+          ? ctx.library.getItems(rowIds) || {}
+          : null;
       for (const row of rows) {
         const dist = Number(row.distance || 0);
         const score = Math.max(0, 1 - (dist * dist) / 2);
-        const item = ctx.library.getItem(String(row.item_id));
+        const id = String(row.item_id);
+        const item = itemsById ? itemsById[id] : ctx.library.getItem(id);
         if (item) {
           out.push({ ...item, score });
         }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"os"
 	"path/filepath"
@@ -24,30 +25,48 @@ import (
 
 type wasmStateKey struct{}
 
+type cachedOpenFile struct {
+	file *os.File
+	size int64
+}
+
+type WasmThumbnailResult struct {
+	Image   *image.RGBA
+	Encoded []byte
+	Width   int
+	Height  int
+}
+
 type wasmHostCallState struct {
-	host             *Host
-	plugin           *Plugin
-	hook             string
-	allowedAssetPath string
-	extraCall        func(method string, args map[string]any) (any, error)
-	onCapsules      func(raw []byte) error
-	onAppendBaked   func(raw []byte) error
-	onLiveReset     func() error
-	onLiveAppend    func(raw []byte) error
-	onSetCamera     func(x, y, zoom float64) error
-	onAnimateCamera func(x, y, zoom, durationMs float64) error
-	onSetMarquee    func(active bool, x0, y0, x1, y1 float32) error
+	host                *Host
+	plugin              *Plugin
+	hook                string
+	allowedAssetPath    string
+	extraCall           func(method string, args map[string]any) (any, error)
+	onCapsules          func(raw []byte) error
+	onAppendBaked       func(raw []byte) error
+	onLiveReset         func() error
+	onLiveAppend        func(raw []byte) error
+	onSetCamera         func(x, y, zoom float64) error
+	onAnimateCamera     func(x, y, zoom, durationMs float64) error
+	onSetMarquee        func(active bool, x0, y0, x1, y1 float32) error
 	onSetCardRects      func(raw []byte) error
 	onSetCoalesce       func(enabled bool)
 	onSetRGBA           func(raw []byte, width, height int) error
+	onSetImage          func(raw []byte) error
+	onSetThumbFallback  func() error
 	onScene3DTransforms func(raw []byte) error
+	onScene3DCamera     func(pos, target [3]float64, fov float64) error
+	onScene3DColors     func(raw []byte) error
 	onScene3DScene      func(scene *Scene3DData) error
 	dispatchEvent       func(ev map[string]any)
 	assetMu             sync.Mutex
 	assetFile           *os.File
 	assetSize           int64
 	assetOpened         bool
+	openFiles           map[string]*cachedOpenFile
 	sceneStream         *Scene3DData
+	thumbResult         *WasmThumbnailResult
 }
 
 func (st *wasmHostCallState) ensureAssetFile() (*os.File, int64, error) {
@@ -81,16 +100,67 @@ func (st *wasmHostCallState) ensureAssetFile() (*os.File, int64, error) {
 	return f, st.assetSize, nil
 }
 
+func (st *wasmHostCallState) ensureOpenFile(rawPath string) (*os.File, int64, error) {
+	if st == nil || st.host == nil || st.plugin == nil {
+		return nil, 0, errors.New("host state unavailable")
+	}
+	resolved, err := st.host.resolveAllowedReadPath(st, rawPath)
+	if err != nil {
+		return nil, 0, err
+	}
+	st.assetMu.Lock()
+	defer st.assetMu.Unlock()
+	if st.assetFile != nil && st.allowedAssetPath != "" {
+		if cleanAllowed, err := filepath.Abs(filepath.Clean(st.allowedAssetPath)); err == nil && cleanAllowed == resolved {
+			return st.assetFile, st.assetSize, nil
+		}
+	}
+	if cached, ok := st.openFiles[resolved]; ok && cached != nil && cached.file != nil {
+		return cached.file, cached.size, nil
+	}
+	f, err := os.Open(resolved)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, 0, err
+	}
+	if st.openFiles == nil {
+		st.openFiles = make(map[string]*cachedOpenFile, 4)
+	}
+	if len(st.openFiles) >= 8 {
+		for k, old := range st.openFiles {
+			if old != nil && old.file != nil {
+				_ = old.file.Close()
+			}
+			delete(st.openFiles, k)
+			break
+		}
+	}
+	st.openFiles[resolved] = &cachedOpenFile{file: f, size: info.Size()}
+	return f, info.Size(), nil
+}
+
 func (st *wasmHostCallState) closeAssetFile() {
 	st.assetMu.Lock()
 	f := st.assetFile
 	st.assetFile = nil
 	st.assetSize = 0
 	st.assetOpened = false
+	openMap := st.openFiles
+	st.openFiles = nil
 	st.sceneStream = nil
+	st.thumbResult = nil
 	st.assetMu.Unlock()
 	if f != nil {
 		_ = f.Close()
+	}
+	for _, entry := range openMap {
+		if entry != nil && entry.file != nil {
+			_ = entry.file.Close()
+		}
 	}
 }
 
@@ -177,14 +247,35 @@ func (wp *wasmPool) ensureRuntime(ctx context.Context) (wazero.Runtime, error) {
 		WithFunc(wasmGPUSetRGBATrampoline).
 		Export("gpu_set_rgba").
 		NewFunctionBuilder().
+		WithFunc(wasmGPUSetImageTrampoline).
+		Export("gpu_set_image").
+		NewFunctionBuilder().
+		WithFunc(wasmGPUSetImageFromAssetTrampoline).
+		Export("gpu_set_image_from_asset").
+		NewFunctionBuilder().
+		WithFunc(wasmGPUSetThumbFallbackTrampoline).
+		Export("gpu_set_thumb_fallback").
+		NewFunctionBuilder().
 		WithFunc(wasmAssetSizeTrampoline).
 		Export("asset_size").
 		NewFunctionBuilder().
 		WithFunc(wasmAssetReadTrampoline).
 		Export("asset_read").
 		NewFunctionBuilder().
+		WithFunc(wasmFSSizeTrampoline).
+		Export("fs_size").
+		NewFunctionBuilder().
 		WithFunc(wasmFSReadRangeTrampoline).
 		Export("fs_read_range").
+		NewFunctionBuilder().
+		WithFunc(wasmThumbSetRGBATrampoline).
+		Export("thumb_set_rgba").
+		NewFunctionBuilder().
+		WithFunc(wasmThumbSetEncodedTrampoline).
+		Export("thumb_set_encoded").
+		NewFunctionBuilder().
+		WithFunc(wasmThumbSetEncodedFromFileTrampoline).
+		Export("thumb_set_encoded_from_file").
 		NewFunctionBuilder().
 		WithFunc(wasmScene3DBeginTrampoline).
 		Export("scene3d_begin").
@@ -195,14 +286,29 @@ func (wp *wasmPool) ensureRuntime(ctx context.Context) (wazero.Runtime, error) {
 		WithFunc(wasmScene3DUploadTextureFromAssetTrampoline).
 		Export("scene3d_upload_texture_from_asset").
 		NewFunctionBuilder().
+		WithFunc(wasmScene3DUploadTextureFromFileTrampoline).
+		Export("scene3d_upload_texture_from_file").
+		NewFunctionBuilder().
 		WithFunc(wasmScene3DUploadTextureTrampoline).
 		Export("scene3d_upload_texture").
+		NewFunctionBuilder().
+		WithFunc(wasmScene3DUploadItemTextureTrampoline).
+		Export("scene3d_upload_item_texture").
 		NewFunctionBuilder().
 		WithFunc(wasmScene3DAddPrimTrampoline).
 		Export("scene3d_add_prim").
 		NewFunctionBuilder().
 		WithFunc(wasmScene3DCommitTrampoline).
 		Export("scene3d_commit").
+		NewFunctionBuilder().
+		WithFunc(wasmScene3DRenderThumbTrampoline).
+		Export("scene3d_render_thumb").
+		NewFunctionBuilder().
+		WithFunc(wasmScene3DSetCameraBinTrampoline).
+		Export("scene3d_set_camera_bin").
+		NewFunctionBuilder().
+		WithFunc(wasmScene3DSetColorsBinTrampoline).
+		Export("scene3d_set_colors_bin").
 		Instantiate(ctx)
 	if err != nil {
 		_ = r.Close(ctx)
@@ -600,33 +706,40 @@ func (h *Host) resolveAllowedReadPath(state *wasmHostCallState, target string) (
 	return h.resolvePluginFSPath(p, target, false)
 }
 
+func wasmFSSizeTrampoline(ctx context.Context, mod api.Module, pathPtr, pathLen uint32) uint64 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || pathLen == 0 {
+		return 0
+	}
+	pathBytes, ok := mod.Memory().Read(pathPtr, pathLen)
+	if !ok {
+		return 0
+	}
+	_, sz, err := state.ensureOpenFile(string(pathBytes))
+	if err != nil || sz < 0 {
+		return 0
+	}
+	return uint64(sz)
+}
+
 func wasmFSReadRangeTrampoline(ctx context.Context, mod api.Module, pathPtr, pathLen uint32, offset uint64, dstPtr, dstLen uint32) int32 {
 	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
-	if state == nil || state.host == nil || state.plugin == nil || pathLen == 0 {
+	if state == nil || pathLen == 0 {
 		return -1
 	}
 	pathBytes, ok := mod.Memory().Read(pathPtr, pathLen)
 	if !ok {
 		return -1
 	}
-	resolved, err := state.host.resolveAllowedReadPath(state, string(pathBytes))
+	f, sz, err := state.ensureOpenFile(string(pathBytes))
 	if err != nil {
 		return -1
 	}
-	f, err := os.Open(resolved)
-	if err != nil {
-		return -1
-	}
-	defer f.Close()
 	if dstLen == 0 {
-		info, err := f.Stat()
-		if err != nil {
-			return -1
-		}
-		if info.Size() > math.MaxInt32 {
+		if sz > math.MaxInt32 {
 			return math.MaxInt32
 		}
-		return int32(info.Size())
+		return int32(sz)
 	}
 	dst, ok := mod.Memory().Read(dstPtr, dstLen)
 	if !ok {
@@ -639,9 +752,147 @@ func wasmFSReadRangeTrampoline(ctx context.Context, mod api.Module, pathPtr, pat
 	return int32(n)
 }
 
+func wasmGPUSetImageTrampoline(ctx context.Context, mod api.Module, ptr, byteLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onSetImage == nil || byteLen == 0 || byteLen > maxStreamTextureBytes {
+		return -1
+	}
+	raw, ok := mod.Memory().Read(ptr, byteLen)
+	if !ok {
+		return -1
+	}
+	cp := make([]byte, len(raw))
+	copy(cp, raw)
+	if err := state.onSetImage(cp); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmGPUSetImageFromAssetTrampoline(ctx context.Context, _ api.Module, offset, length uint64) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onSetImage == nil || length == 0 || length > maxStreamTextureBytes {
+		return -1
+	}
+	f, sz, err := state.ensureAssetFile()
+	if err != nil || int64(offset) < 0 || int64(offset) >= sz {
+		return -1
+	}
+	readLen := int64(length)
+	if int64(offset)+readLen > sz {
+		readLen = sz - int64(offset)
+	}
+	if readLen <= 0 {
+		return -1
+	}
+	buf := make([]byte, readLen)
+	n, err := f.ReadAt(buf, int64(offset))
+	if n <= 0 && err != nil {
+		return -1
+	}
+	if err := state.onSetImage(buf[:n]); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmGPUSetThumbFallbackTrampoline(ctx context.Context, _ api.Module) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onSetThumbFallback == nil {
+		return -1
+	}
+	if err := state.onSetThumbFallback(); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmThumbSetRGBATrampoline(ctx context.Context, mod api.Module, ptr, byteLen, w, h, origW, origH uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || w == 0 || h == 0 {
+		return -1
+	}
+	want := uint64(w) * uint64(h) * 4
+	if want == 0 || want > maxStreamTextureBytes || uint64(byteLen) < want {
+		return -1
+	}
+	raw, ok := mod.Memory().Read(ptr, uint32(want))
+	if !ok {
+		return -1
+	}
+	cp := make([]byte, len(raw))
+	copy(cp, raw)
+	ow, oh := int(origW), int(origH)
+	if ow <= 0 || oh <= 0 {
+		ow, oh = int(w), int(h)
+	}
+	state.thumbResult = &WasmThumbnailResult{
+		Image: &image.RGBA{
+			Pix:    cp,
+			Stride: int(w) * 4,
+			Rect:   image.Rect(0, 0, int(w), int(h)),
+		},
+		Width:  ow,
+		Height: oh,
+	}
+	return 0
+}
+
+func wasmThumbSetEncodedTrampoline(ctx context.Context, mod api.Module, ptr, byteLen, origW, origH uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || byteLen == 0 || byteLen > maxStreamTextureBytes {
+		return -1
+	}
+	raw, ok := mod.Memory().Read(ptr, byteLen)
+	if !ok {
+		return -1
+	}
+	cp := make([]byte, len(raw))
+	copy(cp, raw)
+	state.thumbResult = &WasmThumbnailResult{
+		Encoded: cp,
+		Width:   int(origW),
+		Height:  int(origH),
+	}
+	return 0
+}
+
+func wasmThumbSetEncodedFromFileTrampoline(ctx context.Context, mod api.Module, pathPtr, pathLen uint32, offset, length uint64, origW, origH uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || pathLen == 0 || length == 0 || length > maxStreamTextureBytes {
+		return -1
+	}
+	pathBytes, ok := mod.Memory().Read(pathPtr, pathLen)
+	if !ok {
+		return -1
+	}
+	f, sz, err := state.ensureOpenFile(string(pathBytes))
+	if err != nil || int64(offset) < 0 || int64(offset) >= sz {
+		return -1
+	}
+	readLen := int64(length)
+	if int64(offset)+readLen > sz {
+		readLen = sz - int64(offset)
+	}
+	if readLen <= 0 {
+		return -1
+	}
+	buf := make([]byte, readLen)
+	n, err := f.ReadAt(buf, int64(offset))
+	if n <= 0 && err != nil {
+		return -1
+	}
+	state.thumbResult = &WasmThumbnailResult{
+		Encoded: buf[:n],
+		Width:   int(origW),
+		Height:  int(origH),
+	}
+	return 0
+}
+
 func wasmScene3DBeginTrampoline(ctx context.Context, _ api.Module, meshCount, primCount, texCount, flags uint32) int32 {
 	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
-	if state == nil || state.onScene3DScene == nil {
+	if state == nil || (state.onScene3DScene == nil && state.hook != "thumbnail") {
 		return -1
 	}
 	s := &Scene3DData{
@@ -727,6 +978,101 @@ func wasmScene3DUploadTextureFromAssetTrampoline(ctx context.Context, _ api.Modu
 	return 0
 }
 
+func wasmScene3DUploadTextureFromFileTrampoline(ctx context.Context, mod api.Module, texIdx, pathPtr, pathLen uint32, offset, length uint64) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.sceneStream == nil || pathLen == 0 {
+		return -1
+	}
+	if int(texIdx) >= len(state.sceneStream.Textures) || length == 0 || length > maxStreamTextureBytes {
+		return -1
+	}
+	pathBytes, ok := mod.Memory().Read(pathPtr, pathLen)
+	if !ok {
+		return -1
+	}
+	f, sz, err := state.ensureOpenFile(string(pathBytes))
+	if err != nil || int64(offset) < 0 || int64(offset) >= sz {
+		return -1
+	}
+	readLen := int64(length)
+	if int64(offset)+readLen > sz {
+		readLen = sz - int64(offset)
+	}
+	if readLen <= 0 {
+		return -1
+	}
+	buf := make([]byte, readLen)
+	n, err := f.ReadAt(buf, int64(offset))
+	if n <= 0 && err != nil {
+		return -1
+	}
+	state.sceneStream.Textures[texIdx] = Scene3DTexture{
+		RawImage: buf[:n],
+	}
+	return 0
+}
+
+func wasmScene3DUploadItemTextureTrampoline(ctx context.Context, mod api.Module, texIdx, itemIDPtr, itemIDLen, kindPtr, kindLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.sceneStream == nil || itemIDLen == 0 {
+		return -1
+	}
+	if int(texIdx) >= len(state.sceneStream.Textures) {
+		return -1
+	}
+	idBytes, ok := mod.Memory().Read(itemIDPtr, itemIDLen)
+	if !ok {
+		return -1
+	}
+	kind := "thumbnail"
+	if kindLen > 0 {
+		kb, ok := mod.Memory().Read(kindPtr, kindLen)
+		if !ok {
+			return -1
+		}
+		if s := strings.TrimSpace(string(kb)); s != "" {
+			kind = strings.Clone(s)
+		}
+	}
+	state.sceneStream.Textures[texIdx] = Scene3DTexture{
+		ItemID: strings.Clone(string(idBytes)),
+		Kind:   kind,
+	}
+	return 0
+}
+
+func wasmScene3DSetCameraBinTrampoline(ctx context.Context, _ api.Module, pxBits, pyBits, pzBits, txBits, tyBits, tzBits, fovBits uint64) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onScene3DCamera == nil {
+		return -1
+	}
+	pos := [3]float64{math.Float64frombits(pxBits), math.Float64frombits(pyBits), math.Float64frombits(pzBits)}
+	target := [3]float64{math.Float64frombits(txBits), math.Float64frombits(tyBits), math.Float64frombits(tzBits)}
+	fov := math.Float64frombits(fovBits)
+	if err := state.onScene3DCamera(pos, target, fov); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmScene3DSetColorsBinTrampoline(ctx context.Context, mod api.Module, ptr, byteLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onScene3DColors == nil {
+		return -1
+	}
+	if byteLen == 0 {
+		return 0
+	}
+	raw, ok := mod.Memory().Read(ptr, byteLen)
+	if !ok {
+		return -1
+	}
+	if err := state.onScene3DColors(raw); err != nil {
+		return -1
+	}
+	return 0
+}
+
 func wasmScene3DUploadTextureTrampoline(ctx context.Context, mod api.Module, texIdx, dataPtr, dataLen, width, height, format uint32) int32 {
 	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
 	if state == nil || state.sceneStream == nil {
@@ -802,6 +1148,37 @@ func wasmScene3DAddPrimTrampoline(ctx context.Context, mod api.Module, idPtr, id
 	return 0
 }
 
+func applyScene3DMeta(scene *Scene3DData, mod api.Module, metaPtr, metaLen uint32) bool {
+	if metaLen < 48 || metaPtr == 0 {
+		return true
+	}
+	meta, ok := mod.Memory().Read(metaPtr, metaLen)
+	if !ok {
+		return false
+	}
+	readF32 := func(off int) float32 {
+		return math.Float32frombits(binary.LittleEndian.Uint32(meta[off : off+4]))
+	}
+	readU32 := func(off int) uint32 {
+		return binary.LittleEndian.Uint32(meta[off : off+4])
+	}
+	scene.BoundsMin = [3]float32{readF32(0), readF32(4), readF32(8)}
+	scene.BoundsMax = [3]float32{readF32(12), readF32(16), readF32(20)}
+	scene.MeshCount = int(readU32(24))
+	scene.VertexCount = int(readU32(28))
+	scene.TriangleCount = int(readU32(32))
+	scene.MaterialCount = int(readU32(36))
+	scene.FarPlane = float64(readF32(40))
+	if readU32(44) != 0 && len(meta) >= 76 {
+		scene.Camera = &Scene3DCamera{
+			Pos:    [3]float64{float64(readF32(48)), float64(readF32(52)), float64(readF32(56))},
+			Target: [3]float64{float64(readF32(60)), float64(readF32(64)), float64(readF32(68))},
+			FOV:    float64(readF32(72)),
+		}
+	}
+	return true
+}
+
 func wasmScene3DCommitTrampoline(ctx context.Context, mod api.Module, metaPtr, metaLen uint32) int32 {
 	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
 	if state == nil || state.sceneStream == nil || state.onScene3DScene == nil {
@@ -809,37 +1186,49 @@ func wasmScene3DCommitTrampoline(ctx context.Context, mod api.Module, metaPtr, m
 	}
 	scene := state.sceneStream
 	state.sceneStream = nil
-	if metaLen >= 48 && metaPtr != 0 {
-		meta, ok := mod.Memory().Read(metaPtr, metaLen)
-		if !ok {
-			return -1
-		}
-		readF32 := func(off int) float32 {
-			return math.Float32frombits(binary.LittleEndian.Uint32(meta[off : off+4]))
-		}
-		readU32 := func(off int) uint32 {
-			return binary.LittleEndian.Uint32(meta[off : off+4])
-		}
-		scene.BoundsMin = [3]float32{readF32(0), readF32(4), readF32(8)}
-		scene.BoundsMax = [3]float32{readF32(12), readF32(16), readF32(20)}
-		scene.MeshCount = int(readU32(24))
-		scene.VertexCount = int(readU32(28))
-		scene.TriangleCount = int(readU32(32))
-		scene.MaterialCount = int(readU32(36))
-		scene.FarPlane = float64(readF32(40))
-		if readU32(44) != 0 && len(meta) >= 76 {
-			scene.Camera = &Scene3DCamera{
-				Pos:    [3]float64{float64(readF32(48)), float64(readF32(52)), float64(readF32(56))},
-				Target: [3]float64{float64(readF32(60)), float64(readF32(64)), float64(readF32(68))},
-				FOV:    float64(readF32(72)),
-			}
-		}
+	if !applyScene3DMeta(scene, mod, metaPtr, metaLen) {
+		return -1
 	}
 	if len(scene.Primitives) == 0 {
 		return -1
 	}
 	if err := state.onScene3DScene(scene); err != nil {
 		return -1
+	}
+	return 0
+}
+
+func wasmScene3DRenderThumbTrampoline(ctx context.Context, mod api.Module, width, height, flags, metaPtr, metaLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.host == nil || state.sceneStream == nil {
+		return -1
+	}
+	render3D := state.host.currentRender3DSceneFunc()
+	if render3D == nil {
+		return -1
+	}
+	scene := state.sceneStream
+	state.sceneStream = nil
+	if !applyScene3DMeta(scene, mod, metaPtr, metaLen) || len(scene.Primitives) == 0 {
+		return -1
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return -1
+	}
+	showGrid := (flags & 1) != 0
+	img, err := render3D(scene, Render3DThumbnailOptions{
+		Width:    int(width),
+		Height:   int(height),
+		ShowGrid: &showGrid,
+	})
+	if err != nil || img == nil {
+		return -1
+	}
+	b := img.Bounds()
+	state.thumbResult = &WasmThumbnailResult{
+		Image:  img,
+		Width:  b.Dx(),
+		Height: b.Dy(),
 	}
 	return 0
 }
@@ -1085,6 +1474,30 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 		id, _ := args["id"].(string)
 		return b.GetItem(id)
 
+	case "library.getItems":
+		b := h.currentLibraryBridge()
+		if b == nil {
+			return nil, errors.New("library bridge unavailable")
+		}
+		ids := parseStringSlice(args["ids"])
+		fields := parseStringSlice(args["fields"])
+		out := make(map[string]any, len(ids))
+		for _, id := range ids {
+			if _, seen := out[id]; seen {
+				continue
+			}
+			it, err := b.GetItem(id)
+			if err != nil || it == nil {
+				continue
+			}
+			if len(fields) > 0 {
+				out[id] = projectItemFields(*it, fields)
+			} else {
+				out[id] = it
+			}
+		}
+		return out, nil
+
 	case "library.importItem":
 		if !hasAssetPermission(p.Manifest, "write") {
 			return nil, errors.New("asset write permission denied")
@@ -1237,12 +1650,14 @@ func (h *Host) callWasmContext(ctx context.Context, p *Plugin, hook string, args
 			}
 		}
 	}
-	callCtx = context.WithValue(callCtx, wasmStateKey{}, &wasmHostCallState{
+	callState := &wasmHostCallState{
 		host:             h,
 		plugin:           p,
 		hook:             hook,
 		allowedAssetPath: allowedAssetPath,
-	})
+	}
+	defer callState.closeAssetFile()
+	callCtx = context.WithValue(callCtx, wasmStateKey{}, callState)
 
 	mod, err := h.instantiateWasm(callCtx, p, p.Manifest.Main)
 	if err != nil {
@@ -1272,33 +1687,47 @@ func (h *Host) callWasmContext(ctx context.Context, p *Plugin, hook string, args
 		h.logPlugin("error", p, "wasm hook "+hook, err.Error(), time.Since(started).Milliseconds())
 		return err
 	}
-	if len(resVals) == 0 || resVals[0] == 0 {
-		return nil
-	}
-	resPtr, resLen := unpackWasmPtrLen(resVals[0])
-	raw, err := readFromWasmGuest(mod, resPtr, resLen)
-	if err != nil {
-		return err
-	}
-	var envelope struct {
-		OK     bool            `json:"ok"`
-		Result json.RawMessage `json:"result"`
-		Error  string          `json:"error"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return fmt.Errorf("invalid wasm response json: %w", err)
-	}
-	if !envelope.OK {
-		msg := strings.TrimSpace(envelope.Error)
-		if msg == "" {
-			msg = "wasm hook failed"
-		}
-		h.logPlugin("error", p, "wasm hook "+hook, msg, time.Since(started).Milliseconds())
-		return errors.New(msg)
-	}
-	if out != nil && len(envelope.Result) > 0 && string(envelope.Result) != "null" {
-		if err := json.Unmarshal(envelope.Result, out); err != nil {
+	if len(resVals) > 0 && resVals[0] != 0 {
+		resPtr, resLen := unpackWasmPtrLen(resVals[0])
+		raw, err := readFromWasmGuest(mod, resPtr, resLen)
+		if err != nil {
 			return err
+		}
+		var envelope struct {
+			OK     bool            `json:"ok"`
+			Result json.RawMessage `json:"result"`
+			Error  string          `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &envelope); err != nil {
+			return fmt.Errorf("invalid wasm response json: %w", err)
+		}
+		if !envelope.OK {
+			msg := strings.TrimSpace(envelope.Error)
+			if msg == "" {
+				msg = "wasm hook failed"
+			}
+			h.logPlugin("error", p, "wasm hook "+hook, msg, time.Since(started).Milliseconds())
+			return errors.New(msg)
+		}
+		if callState.thumbResult == nil && out != nil && len(envelope.Result) > 0 && string(envelope.Result) != "null" {
+			if err := json.Unmarshal(envelope.Result, out); err != nil {
+				return err
+			}
+		}
+	}
+	if callState.thumbResult != nil {
+		if outMap, ok := out.(*map[string]any); ok {
+			res := map[string]any{
+				"width":  callState.thumbResult.Width,
+				"height": callState.thumbResult.Height,
+			}
+			if callState.thumbResult.Image != nil {
+				res["image"] = callState.thumbResult.Image
+			}
+			if len(callState.thumbResult.Encoded) > 0 {
+				res["imageBytes"] = callState.thumbResult.Encoded
+			}
+			*outMap = res
 		}
 	}
 	h.logPlugin("info", p, "wasm hook "+hook, "ok", time.Since(started).Milliseconds())
@@ -1306,23 +1735,27 @@ func (h *Host) callWasmContext(ctx context.Context, p *Plugin, hook string, args
 }
 
 type WasmNativeSessionOptions struct {
-	Plugin          *Plugin
-	Entry           string
-	Item            core.Item
-	ExtraHostCall   func(method string, args map[string]any) (any, error)
-	OnCapsules      func(raw []byte) error
-	OnAppendBaked   func(raw []byte) error
-	OnLiveReset     func() error
-	OnLiveAppend    func(raw []byte) error
-	OnSetCamera     func(x, y, zoom float64) error
-	OnAnimateCamera func(x, y, zoom, durationMs float64) error
-	OnSetMarquee    func(active bool, x0, y0, x1, y1 float32) error
+	Plugin              *Plugin
+	Entry               string
+	Item                core.Item
+	ExtraHostCall       func(method string, args map[string]any) (any, error)
+	OnCapsules          func(raw []byte) error
+	OnAppendBaked       func(raw []byte) error
+	OnLiveReset         func() error
+	OnLiveAppend        func(raw []byte) error
+	OnSetCamera         func(x, y, zoom float64) error
+	OnAnimateCamera     func(x, y, zoom, durationMs float64) error
+	OnSetMarquee        func(active bool, x0, y0, x1, y1 float32) error
 	OnSetCardRects      func(raw []byte) error
 	OnSetRGBA           func(raw []byte, width, height int) error
+	OnSetImage          func(raw []byte) error
+	OnSetThumbFallback  func() error
 	OnScene3DTransforms func(raw []byte) error
+	OnScene3DCamera     func(pos, target [3]float64, fov float64) error
+	OnScene3DColors     func(raw []byte) error
 	OnScene3DScene      func(scene *Scene3DData) error
 	OnError             func(error)
-	OnClose         func()
+	OnClose             func()
 }
 
 type pendingWasmMove struct {
@@ -1401,7 +1834,11 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		onSetMarquee:    opts.OnSetMarquee,
 		onSetCardRects:      opts.OnSetCardRects,
 		onSetRGBA:           opts.OnSetRGBA,
+		onSetImage:          opts.OnSetImage,
+		onSetThumbFallback:  opts.OnSetThumbFallback,
 		onScene3DTransforms: opts.OnScene3DTransforms,
+		onScene3DCamera:     opts.OnScene3DCamera,
+		onScene3DColors:     opts.OnScene3DColors,
 		onScene3DScene:      opts.OnScene3DScene,
 		onSetCoalesce: func(enabled bool) {
 			s.coalesceMove.Store(enabled)

@@ -1426,7 +1426,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 										nsgocore.Show{
 											When: func() bool { return e.Detail != "" },
 											Then: func(*nsgocore.Scope) nsgocore.Node {
-												return appui.Text(e.Detail, 11, ui.Regular, colors.Muted)
+												return appui.Text(clampDisplayText(e.Detail, 600), 11, ui.Regular, colors.Muted)
 											},
 										},
 									},

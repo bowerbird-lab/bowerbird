@@ -651,7 +651,6 @@ func buildMemoryMatrix(segs []MemorySegment, totalCap uint64, limitRatio float64
 		totalCap = 1
 	}
 	cellColors := make([]nsgocore.Color, 0, totalCells)
-	cellTips := make([]string, 0, totalCells)
 	nonFreeCount := 0
 	for _, seg := range segs {
 		if seg.Category == "free" || seg.Bytes == 0 {
@@ -662,19 +661,16 @@ func buildMemoryMatrix(segs []MemorySegment, totalCap uint64, limitRatio float64
 			n = 1
 		}
 		col := nsgocore.RGB(seg.ColorHex)
-		tip := fmt.Sprintf("%s · %s (%.1f%%)", segmentLabel(tr, seg), formatMonitorBytes(seg.Bytes), seg.Percent)
 		for range n {
 			if len(cellColors) >= totalCells {
 				break
 			}
 			cellColors = append(cellColors, col)
-			cellTips = append(cellTips, tip)
 			nonFreeCount++
 		}
 	}
 	for len(cellColors) < totalCells {
 		cellColors = append(cellColors, p.cellEmpty)
-		cellTips = append(cellTips, tr.T("pluginMonitor.segments.free"))
 	}
 
 	thresholdRow := int(math.Round(limitRatio * float64(rows)))
@@ -708,20 +704,7 @@ func buildMemoryMatrix(segs []MemorySegment, totalCap uint64, limitRatio float64
 				borderCol = p.cellBorder
 				borderW = 0.75
 			}
-			tip := cellTips[idx]
 			rowCells = append(rowCells, nsgocore.View{
-				Tooltip: nsgocore.View{
-					Style: nsgocore.Style{
-						Padding:      nsgocore.Symmetric(4, 8),
-						CornerRadius: 6,
-						Background:   p.panelSub,
-						BorderWidth:  1,
-						BorderColor:  p.borderStrong,
-					},
-					Children: []nsgocore.Node{
-						pmText(tip, 10.5, ui.Medium, p.text),
-					},
-				},
 				Style: nsgocore.Style{
 					Width:        nsgocore.Pt(11),
 					Height:       nsgocore.Pt(11),
@@ -1063,7 +1046,7 @@ func buildTimelinePanel(
 			if sp.Failed {
 				labelText = "× " + labelText
 			}
-			tipDetail := sp.Detail
+			tipDetail := clampDisplayText(sp.Detail, 200)
 			if tipDetail == "" {
 				tipDetail = sp.Kind
 			}
@@ -1199,6 +1182,31 @@ func buildTimelinePanel(
 	}
 }
 
+func clampDisplayText(s string, maxRunes int) string {
+	if maxRunes <= 0 || len(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes]) + "…"
+}
+
+func splitMonitorRawLines(raw string, maxLineRunes int) []string {
+	if raw == "" {
+		return nil
+	}
+	lines := strings.Split(raw, "\n")
+	if maxLineRunes <= 0 {
+		return lines
+	}
+	for i, line := range lines {
+		lines[i] = clampDisplayText(line, maxLineRunes)
+	}
+	return lines
+}
+
 func PluginMonitorView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.Node {
 	return func(cx *nsgocore.Scope) nsgocore.Node {
 		bindHostTheme(cx, host)
@@ -1213,6 +1221,43 @@ func PluginMonitorView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) n
 		autoRefreshSig := nsgocore.NewSignal(cx, true)
 		recordingSig := nsgocore.NewSignal(cx, host == nil || host.ensureTelemetry().IsRecording())
 		copiedSig := nsgocore.NewSignal(cx, false)
+		rawLinesSig := nsgocore.NewSignalFunc(cx, []string(nil), nil)
+		rawMetaSig := nsgocore.NewSignal(cx, "")
+
+		captureRawSnapshot := func() {
+			s := snapSig.GetUntracked()
+			selID := selectedID.GetUntracked()
+			raw := ""
+			if selID != "" {
+				for _, pl := range s.Plugins {
+					if pl.ID == selID {
+						raw = pl.ExportJSON()
+						break
+					}
+				}
+			}
+			if raw == "" {
+				raw = s.ExportPreviewJSON()
+			}
+			lines := splitMonitorRawLines(raw, 240)
+			rawLinesSig.Set(lines)
+			ts := s.CapturedAt
+			if ts.IsZero() {
+				ts = time.Now()
+			}
+			rawMetaSig.Set(fmt.Sprintf("%s · %d lines", ts.Format("15:04:05"), len(lines)))
+		}
+
+		cx.Effect(func() {
+			tab := tabSig.Get()
+			_ = selectedID.Get()
+			if tab == "raw" {
+				captureRawSnapshot()
+			} else if len(rawLinesSig.GetUntracked()) > 0 {
+				rawLinesSig.Set(nil)
+				rawMetaSig.Set("")
+			}
+		})
 
 		refreshSample := func(record bool) {
 			if host == nil {
@@ -1654,95 +1699,143 @@ func PluginMonitorView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) n
 							}
 
 						case "spans":
-							s := snapSig.Get()
-							sel := selectedID.Get()
-							spans := make([]plugin.ExecutionSpan, 0, len(s.TimelineSpans))
-							for i := len(s.TimelineSpans) - 1; i >= 0; i-- {
-								sp := s.TimelineSpans[i]
-								if sel != "" && sp.PluginID != sel && sp.Lane != sel {
-									continue
+							spansMemo := nsgocore.NewMemoFunc(cx, func() []plugin.ExecutionSpan {
+								s := snapSig.Get()
+								sel := selectedID.Get()
+								out := make([]plugin.ExecutionSpan, 0, len(s.TimelineSpans))
+								for i := len(s.TimelineSpans) - 1; i >= 0; i-- {
+									sp := s.TimelineSpans[i]
+									if sel != "" && sp.PluginID != sel && sp.Lane != sel {
+										continue
+									}
+									out = append(out, sp)
 								}
-								spans = append(spans, sp)
-							}
-							if len(spans) == 0 {
-								return appui.EmptyState(cx, icons.Clock, tr.T("pluginMonitor.emptySpans"), "", "", nil, "plugin-monitor-spans-empty")
-							}
-							rows := make([]nsgocore.Node, 0, len(spans))
-							for _, sp := range spans {
-								col := spanColorForKind(p, sp.Kind)
-								lane := sp.Lane
-								if lane == "" {
-									lane = "app"
-								}
-								rows = append(rows, nsgocore.View{
-									Style: nsgocore.Style{
-										Padding:      nsgocore.Symmetric(6, 9),
-										CornerRadius: 7,
-										Background:   p.panelSub,
-										BorderWidth:  1,
-										BorderColor:  p.border,
-										Gap:          2,
-									},
-									Children: []nsgocore.Node{
-										nsgocore.View{
-											Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifySpaceBetween, Gap: 8},
+								return out
+							}, nil)
+							return nsgocore.List{
+								TestID:        "pm-spans-list",
+								Style:         ui.FillRest,
+								Gap:           5,
+								EstimatedSize: 52,
+								Count:         func() int { return len(spansMemo.Get()) },
+								Key: func(i int) any {
+									list := spansMemo.Get()
+									if i >= 0 && i < len(list) {
+										return list[i].ID
+									}
+									return i
+								},
+								Empty: appui.EmptyState(cx, icons.Clock, tr.T("pluginMonitor.emptySpans"), "", "", nil, "plugin-monitor-spans-empty"),
+								Row: func(cx *nsgocore.Scope, row nsgocore.ListRow) nsgocore.Node {
+									return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+										list := spansMemo.Get()
+										idx := row.Index()
+										if idx < 0 || idx >= len(list) {
+											return nil
+										}
+										sp := list[idx]
+										col := spanColorForKind(p, sp.Kind)
+										lane := sp.Lane
+										if lane == "" {
+											lane = "app"
+										}
+										return nsgocore.View{
+											Style: nsgocore.Style{
+												Padding:      nsgocore.Symmetric(6, 9),
+												CornerRadius: 7,
+												Background:   p.panelSub,
+												BorderWidth:  1,
+												BorderColor:  p.border,
+												Gap:          2,
+											},
 											Children: []nsgocore.Node{
 												nsgocore.View{
-													Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+													Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, JustifyContent: nsgocore.JustifySpaceBetween, Gap: 8},
 													Children: []nsgocore.Node{
-														nsgocore.View{Style: nsgocore.Style{Width: nsgocore.Pt(7), Height: nsgocore.Pt(7), CornerRadius: 999, Background: col}},
-														pmText(sp.Label, 11.5, ui.Semibold, p.text),
-														pillNode(strings.ToUpper(sp.Kind), col, nsgocore.RGBA(uint32(col)>>8, 0.14), nsgocore.RGBA(uint32(col)>>8, 0.3)),
-														pmText(lane, 10.5, ui.Regular, p.dim),
+														nsgocore.View{
+															Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+															Children: []nsgocore.Node{
+																nsgocore.View{Style: nsgocore.Style{Width: nsgocore.Pt(7), Height: nsgocore.Pt(7), CornerRadius: 999, Background: col}},
+																pmText(sp.Label, 11.5, ui.Semibold, p.text),
+																pillNode(strings.ToUpper(sp.Kind), col, nsgocore.RGBA(uint32(col)>>8, 0.14), nsgocore.RGBA(uint32(col)>>8, 0.3)),
+																pmText(lane, 10.5, ui.Regular, p.dim),
+															},
+														},
+														pmText(formatCompactDuration(sp.DurationMs), 10.5, ui.Semibold, func() nsgocore.Color {
+															if sp.Failed {
+																return p.red
+															}
+															if sp.DurationMs >= 50 {
+																return p.amber
+															}
+															return p.muted
+														}()),
 													},
 												},
-												pmText(formatCompactDuration(sp.DurationMs), 10.5, ui.Semibold, func() nsgocore.Color {
-													if sp.Failed {
-														return p.red
-													}
-													if sp.DurationMs >= 50 {
-														return p.amber
-													}
-													return p.muted
-												}()),
+												nsgocore.View{
+													Style: nsgocore.Style{Direction: nsgocore.Row, JustifyContent: nsgocore.JustifySpaceBetween},
+													Children: []nsgocore.Node{
+														pmText(clampDisplayText(sp.Detail, 240), 10.5, ui.Regular, p.muted),
+														pmText(sp.StartedAt.Format("15:04:05.000"), 10, ui.Regular, p.dim),
+													},
+												},
 											},
-										},
-										nsgocore.View{
-											Style: nsgocore.Style{Direction: nsgocore.Row, JustifyContent: nsgocore.JustifySpaceBetween},
-											Children: []nsgocore.Node{
-												pmText(sp.Detail, 10.5, ui.Regular, p.muted),
-												pmText(sp.StartedAt.Format("15:04:05.000"), 10, ui.Regular, p.dim),
-											},
-										},
-									},
-								})
-							}
-							return nsgocore.Scroll{
-								Style:    ui.FillRest,
-								Children: []nsgocore.Node{nsgocore.View{Style: nsgocore.Style{Gap: 5}, Children: rows}},
+										}
+									})
+								},
 							}
 
 						case "raw":
-							s := snapSig.Get()
-							sel, hasSel := findSelected(s)
-							raw := s.ExportJSON()
-							if hasSel {
-								raw = sel.ExportJSON()
-							}
-							return nsgocore.Scroll{
+							return nsgocore.View{
+								TestID: "pm-raw-panel",
 								Style: ui.FillRest.Merge(nsgocore.Style{
 									Background:   p.panelSub,
 									CornerRadius: 8,
 									BorderWidth:  1,
 									BorderColor:  p.border,
-									Padding:      nsgocore.All(10),
+									Padding:      nsgocore.All(8),
+									Gap:          6,
 								}),
 								Children: []nsgocore.Node{
-									nsgocore.Text{
-										Content: raw,
+									nsgocore.View{
 										Style: nsgocore.Style{
-											FontSize: 10.5,
-											Color:    p.muted,
+											Direction:      nsgocore.Row,
+											AlignItems:     nsgocore.AlignCenter,
+											JustifyContent: nsgocore.JustifySpaceBetween,
+											Gap:            8,
+											FlexShrink:     nsgocore.NoShrink,
+										},
+										Children: []nsgocore.Node{
+											nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+												return pmText(rawMetaSig.Get(), 10, ui.Medium, p.dim)
+											}),
+											monitorActionBtn("pm-raw-refresh", tr.T("logs.refresh"), p.muted, p.chip, p.border, captureRawSnapshot),
+										},
+									},
+									nsgocore.List{
+										TestID:        "pm-raw-list",
+										Style:         ui.FillRest,
+										Gap:           1,
+										EstimatedSize: 15,
+										Count:         func() int { return len(rawLinesSig.Get()) },
+										Key:           func(i int) any { return i },
+										Row: func(cx *nsgocore.Scope, row nsgocore.ListRow) nsgocore.Node {
+											return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+												lines := rawLinesSig.Get()
+												idx := row.Index()
+												if idx < 0 || idx >= len(lines) {
+													return nil
+												}
+												return nsgocore.Text{
+													Content:  lines[idx],
+													MaxLines: 1,
+													Style: nsgocore.Style{
+														FontSize:   10.5,
+														FontFamily: ui.Mono,
+														Color:      p.muted,
+													},
+												}
+											})
 										},
 									},
 								},
@@ -2006,7 +2099,7 @@ func PluginMonitorView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) n
 						kpiBlock(tr.T("pluginMonitor.metrics.processHeap"), formatMonitorBytes(s.HeapAllocBytes), fmt.Sprintf("%d gr · %d obj", s.NumGoroutine, s.App.HeapObjects), p.text),
 						kpiBlock(tr.T("pluginMonitor.metrics.rss"), rssText, "peak "+formatMonitorBytes(max(s.PeakRSSBytes, s.PeakHeapBytes)), p.text),
 						kpiBlock(tr.T("pluginMonitor.metrics.cpu"), cpuText, fmt.Sprintf("GC #%d · %.1fms", s.NumGC, s.App.LastPauseMs), p.blue),
-						kpiBlock(tr.T("pluginMonitor.metrics.gpuVram"), formatSignedMonitorBytes(s.TotalGPUVRAMBytes+s.App.Canvas.AtlasUploadBytes), fmt.Sprintf("%d draw · atlas %d/%d", s.TotalGPUDrawCalls, s.App.Canvas.AtlasHiUsed, s.App.Canvas.AtlasHiCap), p.pink),
+						kpiBlock(tr.T("pluginMonitor.metrics.gpuVram"), formatSignedMonitorBytes(s.TotalGPUVRAMBytes+s.App.Canvas.AtlasTextureBytes+s.App.Canvas.AtlasUploadBytes), fmt.Sprintf("%d draw · atlas %d/%d", s.TotalGPUDrawCalls, s.App.Canvas.AtlasHiUsed, s.App.Canvas.AtlasHiCap), p.pink),
 					}
 					if s.App.MemoryLimitBytes > 0 {
 						footerNote = "ⓘ " + strings.ReplaceAll(strings.ReplaceAll(tr.T("pluginMonitor.limitAt"), "{{limit}}", formatMonitorBytes(s.App.MemoryLimitBytes)), "{{count}}", fmt.Sprintf("%d", s.LeakSuspectCount))

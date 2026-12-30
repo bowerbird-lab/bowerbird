@@ -54,12 +54,21 @@ func (b *nsappLibraryBridge) ImportItem(req plugin.LibraryImportRequest) (*core.
 	if filename == "" {
 		filename = "generated.png"
 	}
-	item, err := b.svc.ImportFromBase64WithOptions(filename, strings.TrimSpace(req.Base64), core.ImportItemOptions{
+	opts := core.ImportItemOptions{
 		Name:   strings.TrimSpace(req.Name),
 		Note:   strings.TrimSpace(req.Note),
 		Prompt: strings.TrimSpace(req.Prompt),
 		Tags:   req.Tags,
-	})
+	}
+	var (
+		item *core.Item
+		err  error
+	)
+	if len(req.Bytes) > 0 {
+		item, err = b.svc.ImportFromBytesWithOptions(filename, req.Bytes, opts)
+	} else {
+		item, err = b.svc.ImportFromBase64WithOptions(filename, strings.TrimSpace(req.Base64), opts)
+	}
 	if err != nil || item == nil {
 		return nil, err
 	}
@@ -70,13 +79,19 @@ func (b *nsappLibraryBridge) CreateItemVersion(itemID string, req plugin.Library
 	if b.svc == nil {
 		return nil, errors.New("service unavailable")
 	}
-	raw := strings.TrimSpace(req.Base64)
-	if idx := strings.Index(raw, ","); strings.HasPrefix(raw, "data:") && idx >= 0 {
-		raw = raw[idx+1:]
-	}
-	data, err := base64.StdEncoding.DecodeString(raw)
-	if err != nil {
-		return nil, err
+	var data []byte
+	if len(req.Bytes) > 0 {
+		data = req.Bytes
+	} else {
+		raw := strings.TrimSpace(req.Base64)
+		if idx := strings.Index(raw, ","); strings.HasPrefix(raw, "data:") && idx >= 0 {
+			raw = raw[idx+1:]
+		}
+		var err error
+		data, err = base64.StdEncoding.DecodeString(raw)
+		if err != nil {
+			return nil, err
+		}
 	}
 	ext := ""
 	if dot := strings.LastIndex(req.Filename, "."); dot >= 0 {

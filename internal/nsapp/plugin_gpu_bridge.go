@@ -1966,9 +1966,55 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, ws *Workspace, ct
 				})
 				return nil
 			},
+			OnSetImage: func(raw []byte) error {
+				if len(raw) == 0 {
+					return errors.New("empty image bytes")
+				}
+				img, _, err := image.Decode(bytes.NewReader(raw))
+				if err != nil {
+					return err
+				}
+				rgba := imageToRGBA(img)
+				if rgba == nil {
+					return errors.New("decoded image is empty")
+				}
+				bridge.postUI(func() {
+					bridge.scene3DActive.Set(false)
+					bridge.uiHost.stageSig.Set(nil)
+					bridge.frameHost.SetRGBA(rgba)
+				})
+				return nil
+			},
+			OnSetThumbFallback: func() error {
+				tp := strings.TrimSpace(thumbPath)
+				if tp == "" {
+					return errors.New("thumbnail unavailable")
+				}
+				if _, err := os.Stat(tp); err != nil {
+					return err
+				}
+				bridge.postUI(func() {
+					bridge.scene3DActive.Set(false)
+					bridge.uiHost.stageSig.Set(nil)
+					bridge.frameHost.SetFile(tp, "", item.Width, item.Height)
+				})
+				return nil
+			},
 			OnScene3DTransforms: func(raw []byte) error {
 				if bridge != nil && bridge.scene3d != nil {
 					return bridge.scene3d.SetNodeTransformsBinary(raw)
+				}
+				return nil
+			},
+			OnScene3DCamera: func(pos, target [3]float64, fov float64) error {
+				if bridge != nil && bridge.scene3d != nil {
+					bridge.scene3d.SetCamera(pos, target, fov)
+				}
+				return nil
+			},
+			OnScene3DColors: func(raw []byte) error {
+				if bridge != nil && bridge.scene3d != nil {
+					return bridge.scene3d.SetNodeColorsBinary(raw)
 				}
 				return nil
 			},
@@ -2251,6 +2297,18 @@ func makePreviewWasmHostCall(
 				bridge.scene3DActive.Set(false)
 				bridge.uiHost.stageSig.Set(nil)
 				bridge.frameHost.SetFile(path, tp, w, h)
+			})
+			return map[string]any{"ok": true}, nil
+
+		case "viewport.setThumb":
+			tp := strings.TrimSpace(thumbPath)
+			if tp == "" {
+				return nil, errors.New("thumbnail unavailable")
+			}
+			bridge.postUI(func() {
+				bridge.scene3DActive.Set(false)
+				bridge.uiHost.stageSig.Set(nil)
+				bridge.frameHost.SetFile(tp, "", item.Width, item.Height)
 			})
 			return map[string]any{"ok": true}, nil
 

@@ -202,6 +202,7 @@
       "pluginJS": "插件 JS 堆",
       "pluginGPU": "插件 GPU 显存",
       "canvasAtlas": "画布图集 Atlas",
+      "native": "原生 / 图形内存",
       "stacks": "Goroutine 栈",
       "metadata": "运行时元数据",
       "gcSys": "GC 系统开销",

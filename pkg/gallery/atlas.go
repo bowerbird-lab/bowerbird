@@ -132,20 +132,21 @@ type decodeJob struct {
 }
 
 type atlasStats struct {
-	stopped     bool
-	gen         uint64
-	hiUsed      int
-	hiCap       int
-	loUsed      int
-	loCap       int
-	pending     int
-	inFlight    int
-	uploads     int
-	uploadBytes int64
-	failed      int
-	decoded     uint64
-	decodeFails uint64
-	evictions   uint64
+	stopped      bool
+	gen          uint64
+	hiUsed       int
+	hiCap        int
+	loUsed       int
+	loCap        int
+	pending      int
+	inFlight     int
+	uploads      int
+	uploadBytes  int64
+	textureBytes int64
+	failed       int
+	decoded      uint64
+	decodeFails  uint64
+	evictions    uint64
 }
 
 type canvasAtlas struct {
@@ -250,21 +251,27 @@ func (a *canvasAtlas) Stats() atlasStats {
 			uploadBytes += int64(len(u.rgba.Pix))
 		}
 	}
+	var texBytes int64
+	if !a.stopped {
+		texBytes = int64(len(a.hiSlots))*int64(a.hiTile)*int64(a.hiTile)*4 +
+			int64(len(a.loSlots))*int64(a.loTile)*int64(a.loTile)*4
+	}
 	return atlasStats{
-		stopped:     a.stopped,
-		gen:         a.gen,
-		hiUsed:      len(a.hiByP),
-		hiCap:       len(a.hiSlots),
-		loUsed:      len(a.loByP),
-		loCap:       len(a.loSlots),
-		pending:     len(a.pending),
-		inFlight:    len(a.inFlight),
-		uploads:     len(activeUploads),
-		uploadBytes: uploadBytes,
-		failed:      len(a.failed),
-		decoded:     a.decodedCount,
-		decodeFails: a.failedCount,
-		evictions:   a.evictCount,
+		stopped:      a.stopped,
+		gen:          a.gen,
+		hiUsed:       len(a.hiByP),
+		hiCap:        len(a.hiSlots),
+		loUsed:       len(a.loByP),
+		loCap:        len(a.loSlots),
+		pending:      len(a.pending),
+		inFlight:     len(a.inFlight),
+		uploads:      len(activeUploads),
+		uploadBytes:  uploadBytes,
+		textureBytes: texBytes,
+		failed:       len(a.failed),
+		decoded:      a.decodedCount,
+		decodeFails:  a.failedCount,
+		evictions:    a.evictCount,
 	}
 }
 

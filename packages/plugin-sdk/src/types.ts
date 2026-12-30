@@ -368,6 +368,7 @@ export interface Scene3DData {
 
 export interface HostMediaAPI {
   extractVideoFrame(filePath: string): { imageBase64: string; base64: string; mimeType: string; width: number; height: number } | null;
+  extractVideoThumbnail?(filePath: string): { ok?: boolean; width: number; height: number } | null;
 }
 
 export interface HostFetchInit {
@@ -412,6 +413,7 @@ export interface HostFSAPI {
   dataDir(): string;
   libraryDataDir(): string;
   readFile(path: string): Uint8Array;
+  readRange?(path: string, offset: number, length: number): ArrayBuffer;
   readText(path: string): string;
   writeFile(path: string, data: Uint8Array | ArrayBuffer | string): void;
   writeText(path: string, text: string): void;
@@ -423,7 +425,8 @@ export interface HostFSAPI {
 }
 
 export interface HostLibraryImportRequest {
-  base64: string;
+  base64?: string;
+  bytes?: ArrayBuffer | ArrayBufferView;
   filename?: string;
   name?: string;
   prompt?: string;
@@ -435,8 +438,9 @@ export interface HostLibraryAPI {
   activePath(): string;
   listItems(opts?: { limit?: number; offset?: number; query?: string }): { items: PluginItem[]; total: number };
   getItem(id: string): PluginItem | null;
+  getItems?(ids: string[]): Record<string, PluginItem>;
   importItem(req: HostLibraryImportRequest): PluginItem;
-  createItemVersion?(req: { parentId: string; base64: string; filename?: string; name?: string; prompt?: string; note?: string }): PluginItem;
+  createItemVersion?(req: { parentId: string; base64?: string; bytes?: ArrayBuffer | ArrayBufferView; filename?: string; name?: string; prompt?: string; note?: string }): PluginItem;
 }
 
 export interface PluginServiceInfo {
@@ -1059,6 +1063,7 @@ export interface NativeAssetSaveRequest {
 
 export interface NativeAssetsAPI {
   current(): PluginItem;
+  size?(): number;
   readBytes(offset?: number, length?: number): Promise<ArrayBuffer>;
   readText?(maxBytes?: number): Promise<string>;
   readThumbBytes(): Promise<ArrayBuffer | null>;

@@ -369,3 +369,17 @@ func TestAtlasViewportPriorityPauseAndCancel(t *testing.T) {
 		t.Fatalf("expected cancelled offscreen decode dropped cleanly without failure, stats=%+v", a.Stats())
 	}
 }
+
+func TestAtlasStatsReportsTextureBytes(t *testing.T) {
+	a := newCanvasAtlas()
+	st := a.Stats()
+	want := int64(atlasHiGrid*atlasHiGrid*atlasHiTileBig*atlasHiTileBig*4) +
+		int64(atlasLoGridBig*atlasLoGridBig*atlasLoTile*atlasLoTile*4)
+	if st.textureBytes != want {
+		t.Fatalf("textureBytes=%d want %d", st.textureBytes, want)
+	}
+	a.Close()
+	if got := a.Stats().textureBytes; got != 0 {
+		t.Fatalf("textureBytes after Close = %d, want 0", got)
+	}
+}

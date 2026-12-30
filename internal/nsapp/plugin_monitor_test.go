@@ -176,8 +176,34 @@ func TestPluginMonitorDashboardSegmentsHistoryAndStopOnly(t *testing.T) {
 	app.Settle()
 	app.Press("id:pm-tab-raw")
 	app.Settle()
+	if !app.Exists("id:pm-raw-panel") || !app.Exists("id:pm-raw-list") || !app.Exists("id:pm-raw-refresh") {
+		t.Fatal("expected virtualized raw panel, list, and refresh button")
+	}
+	app.Press("id:pm-raw-refresh")
+	app.Settle()
 	app.Press("id:pm-tab-plugins")
 	app.Settle()
+	assertNoRawI18nKeys(t, "PluginMonitorView", app.Texts())
+
+	lines := splitMonitorRawLines(sample.ExportPreviewJSON(), 240)
+	if len(lines) < 5 {
+		t.Fatalf("expected multi-line raw preview, got %d lines", len(lines))
+	}
+	for i, line := range lines {
+		if len([]rune(line)) > 241 {
+			t.Fatalf("raw line %d exceeded clamp: len=%d", i, len([]rune(line)))
+		}
+	}
+	foundNativeSeg := false
+	for _, seg := range sample.App.Segments {
+		if seg.ID == "native_rss" {
+			foundNativeSeg = true
+			break
+		}
+	}
+	if !foundNativeSeg {
+		t.Fatal("expected native_rss segment in AppMemoryBreakdown.Segments")
+	}
 
 	res := host.StopPluginSessionsOnly("test.demo-mem")
 	if res.ClosedJSSessions != 1 || res.EvictedJSModules != 0 {

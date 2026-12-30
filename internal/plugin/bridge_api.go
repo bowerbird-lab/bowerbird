@@ -13,6 +13,7 @@ import (
 
 type LibraryImportRequest struct {
 	Base64   string
+	Bytes    []byte
 	Filename string
 	Name     string
 	Prompt   string
@@ -133,6 +134,29 @@ func (h *Host) buildLibraryBinding(callCtx context.Context, rt *moejs.Runtime, l
 		}
 		return rt.FromGo(pluginItemSnapshot(*it))
 	})
+	getItemsFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		b := h.currentLibraryBridge()
+		if b == nil {
+			return rt.FromGo(map[string]any{})
+		}
+		raw, err := rt.ToGo(moejs.Arg(args, 0))
+		if err != nil {
+			return rt.FromGo(map[string]any{})
+		}
+		ids := parseStringSlice(raw)
+		out := make(map[string]any, len(ids))
+		for _, id := range ids {
+			if _, seen := out[id]; seen {
+				continue
+			}
+			it, err := b.GetItem(id)
+			if err != nil || it == nil {
+				continue
+			}
+			out[id] = pluginItemSnapshot(*it)
+		}
+		return rt.FromGo(out)
+	})
 	createItemVersionFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		if !canWrite {
 			return moejs.Undefined(), errors.New("asset write permission denied")
@@ -155,6 +179,9 @@ func (h *Host) buildLibraryBinding(callCtx context.Context, rt *moejs.Runtime, l
 		itemID, _ := m["itemId"].(string)
 		req := LibraryImportRequest{}
 		req.Base64, _ = m["base64"].(string)
+		if rawBytes, ok := m["bytes"].([]byte); ok && len(rawBytes) > 0 {
+			req.Bytes = rawBytes
+		}
 		req.Filename, _ = m["filename"].(string)
 		req.Name, _ = m["name"].(string)
 		req.Prompt, _ = m["prompt"].(string)
@@ -187,6 +214,9 @@ func (h *Host) buildLibraryBinding(callCtx context.Context, rt *moejs.Runtime, l
 		}
 		req := LibraryImportRequest{}
 		req.Base64, _ = m["base64"].(string)
+		if rawBytes, ok := m["bytes"].([]byte); ok && len(rawBytes) > 0 {
+			req.Bytes = rawBytes
+		}
 		req.Filename, _ = m["filename"].(string)
 		req.Name, _ = m["name"].(string)
 		req.Prompt, _ = m["prompt"].(string)
@@ -208,6 +238,7 @@ func (h *Host) buildLibraryBinding(callCtx context.Context, rt *moejs.Runtime, l
 		"activePath":        activePathFn,
 		"listItems":         listItemsFn,
 		"getItem":           getItemFn,
+		"getItems":          getItemsFn,
 		"importItem":        importItemFn,
 		"createItemVersion": createItemVersionFn,
 	}

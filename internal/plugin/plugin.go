@@ -4,10 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
+	_ "image/gif"
 	"io"
 	"net/http"
 	"net/url"
@@ -21,6 +23,8 @@ import (
 	"time"
 
 	"bowerbird/core"
+
+	_ "golang.org/x/image/webp"
 )
 
 type Manifest = core.PluginManifest
@@ -1255,6 +1259,53 @@ func hasHook(m Manifest, hook string) bool {
 
 func (h *Host) Thumbnail(filePath, extension, mimeType string) (map[string]any, error) {
 	return h.ThumbnailContext(context.Background(), filePath, extension, mimeType)
+}
+
+func DecodeThumbnailResult(out map[string]any) (image.Image, int, int, error) {
+	if out == nil {
+		return nil, 0, 0, errors.New("thumbnail result is empty")
+	}
+	w, _ := toIntOpt(out["width"])
+	h, _ := toIntOpt(out["height"])
+	if img, ok := out["image"].(image.Image); ok && img != nil {
+		if w <= 0 || h <= 0 {
+			b := img.Bounds()
+			w, h = b.Dx(), b.Dy()
+		}
+		return img, w, h, nil
+	}
+	var data []byte
+	if rawBytes, ok := out["imageBytes"].([]byte); ok && len(rawBytes) > 0 {
+		data = rawBytes
+	} else if b64, _ := out["imageBase64"].(string); strings.TrimSpace(b64) != "" {
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		data = decoded
+	} else {
+		imagePath, _ := out["imagePath"].(string)
+		if imagePath == "" {
+			return nil, 0, 0, errors.New("plugin returned no thumbnail image")
+		}
+		if cleanup, _ := out["cleanup"].(bool); cleanup {
+			defer os.Remove(imagePath)
+		}
+		fileData, err := os.ReadFile(imagePath)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		data = fileData
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if w <= 0 || h <= 0 {
+		b := img.Bounds()
+		w, h = b.Dx(), b.Dy()
+	}
+	return img, w, h, nil
 }
 
 func (h *Host) ThumbnailContext(ctx context.Context, filePath, extension, mimeType string) (map[string]any, error) {

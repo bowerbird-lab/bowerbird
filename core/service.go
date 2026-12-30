@@ -473,6 +473,13 @@ func (s *Service) ImportFromBase64WithOptions(filename string, base64Data string
 	return s.mgr.ImportFromBase64WithOptions(filename, base64Data, opts)
 }
 
+func (s *Service) ImportFromBytesWithOptions(filename string, data []byte, opts ImportItemOptions) (*Item, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.ImportFromBytesWithOptions(filename, data, opts)
+}
+
 func (s *Service) ImportFromURLWithOptions(rawURL string, opts ImportItemOptions) (*Item, error) {
 	if s.mgr == nil {
 		return nil, ErrCoreNotInitialized

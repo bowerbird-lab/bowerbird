@@ -37,6 +37,12 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 	return h.callContext(context.Background(), p, hook, args, out)
 }
 
+type jsHookThumbKey struct{}
+
+type jsHookThumbBox struct {
+	result *WasmThumbnailResult
+}
+
 func (h *Host) callContext(ctx context.Context, p *Plugin, hook string, args any, out any) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -101,7 +107,9 @@ func (h *Host) callContext(ctx context.Context, p *Plugin, hook string, args any
 	}
 	defer api.Close()
 
-	if err := h.installGlobalsContext(ctx, rt, loop, p, hook); err != nil {
+	thumbBox := &jsHookThumbBox{}
+	hookCtx := context.WithValue(ctx, jsHookThumbKey{}, thumbBox)
+	if err := h.installGlobalsContext(hookCtx, rt, loop, p, hook); err != nil {
 		h.logPlugin("error", p, "hook "+hook, "globals: "+err.Error(), time.Since(started).Milliseconds())
 		return err
 	}
@@ -168,6 +176,24 @@ func (h *Host) callContext(ctx context.Context, p *Plugin, hook string, args any
 			err := errors.New("plugin hook promise did not settle")
 			h.logPlugin("error", p, "hook "+hook, err.Error(), time.Since(started).Milliseconds())
 			return err
+		}
+	}
+
+	if thumbBox.result != nil {
+		if outMap, ok := out.(*map[string]any); ok {
+			res := map[string]any{
+				"width":  thumbBox.result.Width,
+				"height": thumbBox.result.Height,
+			}
+			if thumbBox.result.Image != nil {
+				res["image"] = thumbBox.result.Image
+			}
+			if len(thumbBox.result.Encoded) > 0 {
+				res["imageBytes"] = thumbBox.result.Encoded
+			}
+			*outMap = res
+			h.logPlugin("info", p, "hook "+hook, "done binary-thumb", time.Since(started).Milliseconds())
+			return nil
 		}
 	}
 
@@ -392,6 +418,36 @@ func (h *Host) installGlobalsContext(callCtx context.Context, rt *moejs.Runtime,
 					return moejs.Null(), err
 				}
 				return rt.FromGo(res)
+			}),
+			"extractVideoThumbnail": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+				filePath := strings.TrimSpace(moejs.Arg(args, 0).String())
+				if filePath == "" {
+					return moejs.Null(), errors.New("filePath is required")
+				}
+				if callCtx != nil && callCtx.Err() != nil {
+					return moejs.Null(), callCtx.Err()
+				}
+				img, vw, vh := core.ExtractNativeVideoFrame(filePath)
+				if img == nil {
+					return moejs.Null(), nil
+				}
+				rgba := imageToRGBA(img)
+				if vw <= 0 || vh <= 0 {
+					b := rgba.Bounds()
+					vw, vh = b.Dx(), b.Dy()
+				}
+				if box, _ := callCtx.Value(jsHookThumbKey{}).(*jsHookThumbBox); box != nil {
+					box.result = &WasmThumbnailResult{
+						Image:  rgba,
+						Width:  vw,
+						Height: vh,
+					}
+				}
+				return rt.FromGo(map[string]any{
+					"ok":     true,
+					"width":  vw,
+					"height": vh,
+				})
 			}),
 		}
 	}

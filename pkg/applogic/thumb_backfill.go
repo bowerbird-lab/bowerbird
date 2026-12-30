@@ -1,10 +1,8 @@
 package applogic
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"image"
@@ -593,41 +591,16 @@ func (q *ThumbBackfillQueue) generate(ctx context.Context, task thumbTask) (*cor
 		if err != nil {
 			return nil, err
 		}
-		var data []byte
-		if b64, _ := out["imageBase64"].(string); strings.TrimSpace(b64) != "" {
-			decoded, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
-			if decErr != nil {
-				return nil, decErr
-			}
-			data = decoded
-		} else {
-			imagePath, _ := out["imagePath"].(string)
-			if imagePath == "" {
-				return nil, errors.New("plugin returned no imagePath or imageBase64")
-			}
-			if cleanup, _ := out["cleanup"].(bool); cleanup {
-				defer os.Remove(imagePath)
-			}
-			if err := checkAlive(); err != nil {
-				return nil, err
-			}
-			fileData, readErr := os.ReadFile(imagePath)
-			if readErr != nil {
-				return nil, readErr
-			}
-			data = fileData
-		}
 		if err := checkAlive(); err != nil {
 			return nil, err
 		}
-		img, _, err := image.Decode(bytes.NewReader(data))
+		img, w, h, err := plugin.DecodeThumbnailResult(out)
 		if err != nil {
 			return nil, err
 		}
 		if err := checkAlive(); err != nil {
 			return nil, err
 		}
-		w, h := anyInt(out["width"]), anyInt(out["height"])
 		updated, err := q.cfg.Service.SaveItemThumbnailImage(item.ID, img, w, h)
 		if err == nil {
 			logThumbSuccess(item, "plugin", start)
@@ -643,19 +616,4 @@ func logThumbSuccess(item core.Item, provider string, start time.Time) {
 		fmt.Sprintf("Cover thumbnail generated: %s", item.ID),
 		fmt.Sprintf("provider=%s ext=%s bytes=%d durationMs=%d", provider, item.Extension, item.Size, ms),
 		ms)
-}
-
-func anyInt(v any) int {
-	switch n := v.(type) {
-	case int:
-		return n
-	case int64:
-		return int(n)
-	case float64:
-		return int(n)
-	case float32:
-		return int(n)
-	default:
-		return 0
-	}
 }

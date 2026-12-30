@@ -64,10 +64,11 @@ type CanvasMonitorSnapshot struct {
 	AtlasLoCap       int
 	AtlasPending     int
 	AtlasInFlight    int
-	AtlasUploads     int
-	AtlasFailed      int
-	AtlasUploadBytes int64
-	AtlasDecoded     uint64
+	AtlasUploads      int
+	AtlasFailed       int
+	AtlasUploadBytes  int64
+	AtlasTextureBytes int64
+	AtlasDecoded      uint64
 	AtlasDecodeFails uint64
 	AtlasEvictions   uint64
 	Zoom             float64

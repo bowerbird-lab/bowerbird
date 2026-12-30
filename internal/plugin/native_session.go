@@ -249,6 +249,22 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 	currentAsset := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
 		return s.rt.FromGo(itemSnapshot)
 	})
+	assetSize := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		if !canReadAsset {
+			return s.rt.FromGo(int64(0))
+		}
+		if opts.Item.Size > 0 {
+			return s.rt.FromGo(opts.Item.Size)
+		}
+		fp := strings.TrimSpace(opts.Item.FilePath)
+		if fp == "" || strings.HasPrefix(fp, "http://") || strings.HasPrefix(fp, "https://") {
+			return s.rt.FromGo(int64(0))
+		}
+		if info, err := os.Stat(fp); err == nil {
+			return s.rt.FromGo(info.Size())
+		}
+		return s.rt.FromGo(int64(0))
+	})
 	readBytes := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		p, settle := s.loop.NewPromise()
 		if !canReadAsset {
@@ -340,6 +356,7 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 		"item": itemSnapshot,
 		"assets": map[string]any{
 			"current":        currentAsset,
+			"size":           assetSize,
 			"readBytes":      readBytes,
 			"readText":       readText,
 			"readThumbBytes": readThumbBytes,

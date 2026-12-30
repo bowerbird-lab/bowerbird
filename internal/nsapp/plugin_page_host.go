@@ -565,9 +565,37 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 					}
 					return nil
 				},
+				OnScene3DCamera: func(pos, target [3]float64, fov float64) error {
+					if bridge != nil && bridge.scene3d != nil {
+						bridge.scene3d.SetCamera(pos, target, fov)
+					}
+					return nil
+				},
+				OnScene3DColors: func(raw []byte) error {
+					if bridge != nil && bridge.scene3d != nil {
+						return bridge.scene3d.SetNodeColorsBinary(raw)
+					}
+					return nil
+				},
 				OnScene3DScene: func(scene *plugin.Scene3DData) error {
 					if bridge != nil && bridge.scene3d != nil {
+						ensureScene3DItemTextureLoader(bridge, host)
 						bridge.scene3d.SetScene(scene)
+						var postPageUI func(func())
+						if ws != nil {
+							postPageUI = ws.postUI
+						} else if uiHost != nil && uiHost.postUI != nil {
+							postPageUI = uiHost.postUI
+						} else if host != nil {
+							postPageUI = host.Post
+						}
+						if postPageUI != nil {
+							postPageUI(func() {
+								if !bridge.scene3DActive.GetUntracked() {
+									bridge.scene3DActive.Set(true)
+								}
+							})
+						}
 					}
 					return nil
 				},
@@ -1359,6 +1387,10 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 		case "ui.render":
 			if uiHost == nil {
 				return nil, errors.New("ui host unavailable")
+			}
+			if len(args) == 0 {
+				uiHost.postUI(func() { uiHost.rootSig.Set(nil) })
+				return map[string]any{"ok": true}, nil
 			}
 			node, ok := parsePluginUINode(args)
 			if !ok {

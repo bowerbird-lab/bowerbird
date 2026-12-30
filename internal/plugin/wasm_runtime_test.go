@@ -287,7 +287,15 @@ func (b *panicListLibraryBridge) ListItems(limit, offset int, _ string) ([]core.
 	}
 	return b.items[offset:end], len(b.items), nil
 }
-func (b *panicListLibraryBridge) GetItem(_ string) (*core.Item, error) { return nil, nil }
+func (b *panicListLibraryBridge) GetItem(id string) (*core.Item, error) {
+	for i := range b.items {
+		if b.items[i].ID == id {
+			cp := b.items[i]
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
 func (b *panicListLibraryBridge) ImportItem(_ LibraryImportRequest) (*core.Item, error) {
 	return nil, nil
 }
@@ -369,5 +377,75 @@ func TestWasmLibraryListItemsAsyncAndPanicIsolation(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for panic error event")
+	}
+}
+
+func TestBinaryExchange_CachedOpenFile_FSReadRange_And_GetItems(t *testing.T) {
+	baseDir := t.TempDir()
+	plDir := filepath.Join(baseDir, "test.bin-js")
+	if err := os.MkdirAll(plDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	samplePath := filepath.Join(plDir, "sample.bin")
+	payload := []byte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	if err := os.WriteFile(samplePath, payload, 0o644); err != nil {
+		t.Fatalf("write sample: %v", err)
+	}
+	manifest := `{"id":"test.bin-js","name":"BinJS","version":"1.0.0","kind":"action","main":"index.js","hooks":["runAction"],"permissions":{"fs":["read"],"assets":["read"]}}`
+	if err := os.WriteFile(filepath.Join(plDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	script := `export function runAction(req) {
+		const slice = new Uint8Array(host.fs.readRange(req.path, 10, 6));
+		let text = "";
+		for (let i = 0; i < slice.length; i++) text += String.fromCharCode(slice[i]);
+		const items = host.library.getItems(["1", "3", "missing"]);
+		return { slice: text, count: Object.keys(items).length, firstName: items["1"]?.name || "", thirdName: items["3"]?.name || "" };
+	}`
+	if err := os.WriteFile(filepath.Join(plDir, "index.js"), []byte(script), 0o644); err != nil {
+		t.Fatalf("write index.js: %v", err)
+	}
+
+	h := NewHost(baseDir)
+	bridge := &panicListLibraryBridge{
+		items: []core.Item{
+			{ID: "1", Name: "One", Extension: "png", MimeType: "image/png"},
+			{ID: "3", Name: "Three", Extension: "jpg", MimeType: "image/jpeg"},
+		},
+	}
+	h.SetLibraryBridge(bridge)
+
+	var out map[string]any
+	if err := h.CallAction("test.bin-js", "probe", map[string]any{"path": samplePath}, &out); err != nil {
+		t.Fatalf("CallAction: %v", err)
+	}
+	if out["slice"] != "ABCDEF" {
+		t.Fatalf("fs.readRange slice = %#v, want ABCDEF", out["slice"])
+	}
+	if out["count"] != float64(2) || out["firstName"] != "One" || out["thirdName"] != "Three" {
+		t.Fatalf("library.getItems result = %#v", out)
+	}
+
+	pl, _ := h.Get("test.bin-js")
+	st := &wasmHostCallState{host: h, plugin: pl, hook: "thumbnail"}
+	defer st.closeAssetFile()
+	f1, sz1, err := st.ensureOpenFile(samplePath)
+	if err != nil || sz1 != int64(len(payload)) {
+		t.Fatalf("ensureOpenFile #1: %v sz=%d", err, sz1)
+	}
+	f2, sz2, err := st.ensureOpenFile(samplePath)
+	if err != nil || f1 != f2 || sz2 != sz1 {
+		t.Fatalf("expected cached open file reuse: f1=%v f2=%v err=%v", f1, f2, err)
+	}
+	gotBatch, err := dispatchWasmHostCall(context.Background(), st, "library.getItems", map[string]any{
+		"ids":    []any{"1", "3"},
+		"fields": []any{"id", "name"},
+	})
+	if err != nil {
+		t.Fatalf("wasm library.getItems: %v", err)
+	}
+	batchMap, _ := gotBatch.(map[string]any)
+	if len(batchMap) != 2 {
+		t.Fatalf("expected 2 batched items, got %#v", gotBatch)
 	}
 }

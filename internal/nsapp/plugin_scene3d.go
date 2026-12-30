@@ -721,6 +721,39 @@ func (s *pluginScene3D) SetNodeTransformsBinary(raw []byte) error {
 	return nil
 }
 
+func (s *pluginScene3D) SetNodeColorsBinary(raw []byte) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	if s.nodeUpdates == nil {
+		s.nodeUpdates = make(map[string]scene3DNodeUpdate, len(raw)/24)
+	}
+	off := 0
+	for off+20 <= len(raw) {
+		idLen := int(binary.LittleEndian.Uint32(raw[off:]))
+		padded := (idLen + 3) &^ 3
+		if idLen < 0 || off+20+padded > len(raw) {
+			break
+		}
+		u := scene3DNodeUpdate{
+			ID:       string(raw[off+20 : off+20+idLen]),
+			HasColor: true,
+			Color: [4]float32{
+				math.Float32frombits(binary.LittleEndian.Uint32(raw[off+4:])),
+				math.Float32frombits(binary.LittleEndian.Uint32(raw[off+8:])),
+				math.Float32frombits(binary.LittleEndian.Uint32(raw[off+12:])),
+				math.Float32frombits(binary.LittleEndian.Uint32(raw[off+16:])),
+			},
+		}
+		s.applyNodeUpdateLocked(u)
+		off += 20 + padded
+	}
+	s.dirty = true
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *pluginScene3D) SetOptions(showGrid, wireframe, autoRotate *bool) {
 	s.mu.Lock()
 	if showGrid != nil {

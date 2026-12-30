@@ -58,20 +58,20 @@ var (
 	windowStart       int
 	windowEnd         int
 	sceneBuilt        bool
-	sharedFrameV      string
-	sharedFrameI      string
+	sharedFrameV      []byte
+	sharedFrameI      []byte
 	sharedFrameVC     int
 	sharedFrameTC     int
-	sharedTrayV       string
-	sharedTrayI       string
+	sharedTrayV       []byte
+	sharedTrayI       []byte
 	sharedTrayVC      int
 	sharedTrayTC      int
-	sharedAccentV     string
-	sharedAccentI     string
+	sharedAccentV     []byte
+	sharedAccentI     []byte
 	sharedAccentVC    int
 	sharedAccentTC    int
-	sharedGlassV      string
-	sharedGlassI      string
+	sharedGlassV      []byte
+	sharedGlassI      []byte
 	sharedGlassVC     int
 	sharedGlassTC     int
 
@@ -788,8 +788,6 @@ func rebuildSceneWindowReason(force bool, reason string) {
 	if showGlass {
 		mult = 5
 	}
-	prims := make([]map[string]any, 0, count*mult)
-	textures := make([]map[string]any, 0, count)
 
 	frameCol := [4]float32{0.96, 0.97, 0.99, 1.0}
 	trayCol := [4]float32{0.34, 0.35, 0.39, 1.0}
@@ -798,107 +796,69 @@ func rebuildSceneWindowReason(force bool, reason string) {
 		trayCol = [4]float32{0.18, 0.19, 0.23, 1.0}
 	}
 	glassCol := glassBaseColor()
+	whiteCol := [4]float32{1.0, 1.0, 1.0, 1.0}
 
-	meshes := map[string]any{
-		"tray": map[string]any{
-			"verticesBase64": sharedTrayV,
-			"indicesBase64":  sharedTrayI,
-		},
-		"accent": map[string]any{
-			"verticesBase64": sharedAccentV,
-			"indicesBase64":  sharedAccentI,
-		},
-		"frame": map[string]any{
-			"verticesBase64": sharedFrameV,
-			"indicesBase64":  sharedFrameI,
-		},
+	meshCap := uint32(count + 4)
+	primCap := uint32(count * mult)
+	if err := wasmplugin.Scene3DBegin(meshCap, primCap, uint32(count), true); err != nil {
+		return
 	}
+	_ = wasmplugin.Scene3DUploadMeshRaw("tray", sharedTrayV, sharedTrayI, true)
+	_ = wasmplugin.Scene3DUploadMeshRaw("accent", sharedAccentV, sharedAccentI, true)
+	_ = wasmplugin.Scene3DUploadMeshRaw("frame", sharedFrameV, sharedFrameI, true)
 	if showGlass {
-		meshes["glass"] = map[string]any{
-			"verticesBase64": sharedGlassV,
-			"indicesBase64":  sharedGlassI,
-		}
+		_ = wasmplugin.Scene3DUploadMeshRaw("glass", sharedGlassV, sharedGlassI, true)
 	}
 
 	totalVerts := 0
 	totalTris := 0
+	primCount := 0
 	for i := ns; i < ne; i++ {
 		it := items[i]
-		texIdx := len(textures)
-		textures = append(textures, map[string]any{
-			"itemId": it.ID,
-			"kind":   "thumbnail",
-		})
+		texIdx := int32(i - ns)
+		_ = wasmplugin.Scene3DUploadItemTexture(uint32(texIdx), it.ID, "thumbnail")
 		artV, artI, artVC, artTC := buildCoverArtworkGeometryMode(it.Width, it.Height, autoCrop)
+		artMeshID := fmt.Sprintf("artmesh_%d", i)
+		_ = wasmplugin.Scene3DUploadMeshRaw(artMeshID, artV, artI, true)
+
 		caseID := fmt.Sprintf("case:album_%d", i)
 		accentID := fmt.Sprintf("accent:album_%d", i)
 		frameID := fmt.Sprintf("reflect:album_%d", i)
 		artID := fmt.Sprintf("art:album_%d", i)
+		edgeCol := albumEdgeColor(it.DominantColor)
 
-		prims = append(prims,
-			map[string]any{
-				"id":           caseID,
-				"meshId":       "tray",
-				"baseColor":    []float32{trayCol[0], trayCol[1], trayCol[2], trayCol[3]},
-				"textureIndex": -1,
-			},
-			map[string]any{
-				"id":           accentID,
-				"meshId":       "accent",
-				"baseColor":    albumEdgeColor(it.DominantColor),
-				"textureIndex": -1,
-			},
-			map[string]any{
-				"id":           frameID,
-				"meshId":       "frame",
-				"baseColor":    []float32{frameCol[0], frameCol[1], frameCol[2], frameCol[3]},
-				"textureIndex": -1,
-			},
-			map[string]any{
-				"id":             artID,
-				"verticesBase64": artV,
-				"indicesBase64":  artI,
-				"baseColor":      []float32{1.0, 1.0, 1.0, 1.0},
-				"textureIndex":   texIdx,
-			},
-		)
+		_ = wasmplugin.Scene3DAddPrim(caseID, "tray", nil, &trayCol, -1)
+		_ = wasmplugin.Scene3DAddPrim(accentID, "accent", nil, &edgeCol, -1)
+		_ = wasmplugin.Scene3DAddPrim(frameID, "frame", nil, &frameCol, -1)
+		_ = wasmplugin.Scene3DAddPrim(artID, artMeshID, nil, &whiteCol, texIdx)
+		primCount += 4
 		totalVerts += sharedTrayVC + sharedAccentVC + sharedFrameVC + artVC
 		totalTris += sharedTrayTC + sharedAccentTC + sharedFrameTC + artTC
 		if showGlass {
 			glassID := fmt.Sprintf("glass:album_%d", i)
-			prims = append(prims, map[string]any{
-				"id":           glassID,
-				"meshId":       "glass",
-				"baseColor":    []float32{glassCol[0], glassCol[1], glassCol[2], glassCol[3]},
-				"textureIndex": -1,
-			})
+			_ = wasmplugin.Scene3DAddPrim(glassID, "glass", nil, &glassCol, -1)
+			primCount++
 			totalVerts += sharedGlassVC
 			totalTris += sharedGlassTC
 		}
 	}
 
-	scene := map[string]any{
-		"meshes":        meshes,
-		"primitives":    prims,
-		"textures":      textures,
-		"meshCount":     len(prims),
-		"vertexCount":   totalVerts,
-		"triangleCount": totalTris,
-		"materialCount": count,
-		"worldSpace":    true,
-		"farPlane":      80.0,
-		"boundsMin":     []float32{-8, -8, -16},
-		"boundsMax":     []float32{8, 8, 8},
-		"camera": map[string]any{
-			"pos":    []float64{camPos[0], camPos[1], camPos[2]},
-			"target": []float64{camTarget[0], camTarget[1], camTarget[2]},
-			"fov":    defaultCamFOV,
-		},
-	}
 	clear(lastPoses)
 	buildElapsed := time.Since(started)
 	callStart := time.Now()
-	_ = wasmplugin.Scene3DSetScene(scene)
+	_ = wasmplugin.Scene3DCommit(wasmplugin.Scene3DCommitMeta{
+		BoundsMin:     [3]float32{-8, -8, -16},
+		BoundsMax:     [3]float32{8, 8, 8},
+		MeshCount:     uint32(primCount),
+		VertexCount:   uint32(totalVerts),
+		TriangleCount: uint32(totalTris),
+		MaterialCount: uint32(count),
+		FarPlane:      80.0,
+		HasCamera:     true,
+		CamPos:        [3]float32{float32(camPos[0]), float32(camPos[1]), float32(camPos[2])},
+		CamTarget:     [3]float32{float32(camTarget[0]), float32(camTarget[1]), float32(camTarget[2])},
+		CamFOV:        defaultCamFOV,
+	})
 	_ = wasmplugin.Scene3DSetCamera(camPos, camTarget, defaultCamFOV)
 	callElapsed := time.Since(callStart)
 	sceneBuilt = true
@@ -909,7 +869,7 @@ func rebuildSceneWindowReason(force bool, reason string) {
 	if totalElapsed >= 16*time.Millisecond {
 		level = "warn"
 	}
-	wasmplugin.Log(level, "album.rebuildWindow", fmt.Sprintf("reason=%s win=[%d..%d]->[%d..%d] center=%d loaded=%d prims=%d tex=%d build=%.1fms setScene=%.1fms total=%.1fms", reason, prevStart, prevEnd, ns, ne, center, len(items), len(prims), len(textures), float64(buildElapsed.Microseconds())/1000.0, float64(callElapsed.Microseconds())/1000.0, float64(totalElapsed.Microseconds())/1000.0))
+	wasmplugin.Log(level, "album.rebuildWindow", fmt.Sprintf("reason=%s win=[%d..%d]->[%d..%d] center=%d loaded=%d prims=%d tex=%d build=%.1fms setScene=%.1fms total=%.1fms", reason, prevStart, prevEnd, ns, ne, center, len(items), primCount, count, float64(buildElapsed.Microseconds())/1000.0, float64(callElapsed.Microseconds())/1000.0, float64(totalElapsed.Microseconds())/1000.0))
 }
 
 func poseDiffers(a, b nodePose) bool {

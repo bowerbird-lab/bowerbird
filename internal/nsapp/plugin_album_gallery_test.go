@@ -206,6 +206,20 @@ func TestAlbumGalleryWasmLifecycleAndRender(t *testing.T) {
 			mu.Unlock()
 			return nil
 		},
+		OnScene3DCamera: func(pos, target [3]float64, fov float64) error {
+			s3d.SetCamera(pos, target, fov)
+			return nil
+		},
+		OnScene3DScene: func(scene *plugin.Scene3DData) error {
+			if len(scene.Textures) != 18 {
+				t.Errorf("expected 18 image textures (markdown excluded), got %d", len(scene.Textures))
+			}
+			s3d.SetScene(scene)
+			mu.Lock()
+			sceneSetCount++
+			mu.Unlock()
+			return nil
+		},
 		OnError: func(err error) {
 			t.Logf("wasm error: %v", err)
 		},

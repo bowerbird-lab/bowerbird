@@ -19,26 +19,27 @@ const RATIO_OPTIONS = [
   { value: "2:3", label: "2:3" },
 ];
 
-const MAX_HISTORY = 12;
+const MAX_HISTORY = 8;
+const MAX_INLINE_DATA_URI_BYTES = 256 * 1024;
+const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /** @param {Uint8Array} bytes */
 function bytesToBase64(bytes) {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  const parts = [];
+  const n = bytes.length;
+  for (let i = 0; i < n; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < n ? bytes[i + 1] : 0;
+    const b2 = i + 2 < n ? bytes[i + 2] : 0;
+    const trip = (b0 << 16) | (b1 << 8) | b2;
+    parts.push(
+      B64_CHARS[(trip >> 18) & 63],
+      B64_CHARS[(trip >> 12) & 63],
+      i + 1 < n ? B64_CHARS[(trip >> 6) & 63] : "=",
+      i + 2 < n ? B64_CHARS[trip & 63] : "=",
+    );
   }
-  return btoa(binary);
-}
-
-/** @param {string} b64 */
-function base64ToBytes(b64) {
-  const raw = atob(b64);
-  const out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) {
-    out[i] = raw.charCodeAt(i);
-  }
-  return out;
+  return parts.join("");
 }
 
 /** @param {number} ms */
@@ -132,7 +133,17 @@ export async function mount(ctx) {
     const key = historyKey();
     if (!key || !ctx.storage) return;
     try {
-      await ctx.storage.set(key, JSON.stringify(state.history.slice(0, MAX_HISTORY)));
+      const serializable = state.history.slice(0, MAX_HISTORY).map((/** @type {any} */ entry) => ({
+        id: entry.id,
+        prompt: entry.prompt,
+        architecture: entry.architecture,
+        modelId: entry.modelId,
+        ratio: entry.ratio,
+        seed: entry.seed,
+        contentType: entry.contentType,
+        createdAt: entry.createdAt,
+      }));
+      await ctx.storage.set(key, JSON.stringify(serializable));
     } catch {}
   }
 
@@ -443,7 +454,7 @@ export async function mount(ctx) {
     const raw = await ctx.assets.readBytes();
     const bytes = new Uint8Array(raw);
     const mime = item?.mimeType || "image/png";
-    if (bytes.length <= 2 * 1024 * 1024) {
+    if (bytes.length <= MAX_INLINE_DATA_URI_BYTES) {
       return `data:${mime};base64,${bytesToBase64(bytes)}`;
     }
     state.status = "正在申请上传地址…";
@@ -554,7 +565,7 @@ export async function mount(ctx) {
         ratio: state.ratio,
         seed: state.seed.trim(),
         contentType: result.contentType || "image/png",
-        bodyBase64: bytesToBase64(result.bytes),
+        bytes: result.bytes,
         createdAt: Date.now(),
       };
       state.activeHistoryId = entry.id;
@@ -655,9 +666,7 @@ export async function mount(ctx) {
       if (id.startsWith("history:")) {
         const hid = id.slice(8);
         const found = state.history.find((/** @type {any} */ h) => h.id === hid);
-        if (!found || !found.bodyBase64) return;
-        const bytes = base64ToBytes(found.bodyBase64);
-        state.result = { bytes, contentType: found.contentType || "image/png" };
+        if (!found) return;
         state.activeHistoryId = found.id;
         if (found.prompt) state.prompt = found.prompt;
         if (found.architecture) {
@@ -668,12 +677,19 @@ export async function mount(ctx) {
             state.architecture = found.architecture;
           }
         }
-        ctx.ui.setImage("result", bytes);
+        if (found.bytes instanceof Uint8Array && found.bytes.length > 0) {
+          state.result = { bytes: found.bytes, contentType: found.contentType || "image/png" };
+          ctx.ui.setImage("result", found.bytes);
+        }
         renderUI();
       }
     },
     onUnmount() {
       state.cancelled = true;
+      state.result = null;
+      for (const h of state.history) {
+        h.bytes = null;
+      }
       ctx.ui.clear();
     },
   };

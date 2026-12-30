@@ -44,8 +44,23 @@ func rawInputSetCoalesce(enabled uint32) int32
 //go:wasmimport bowerbird gpu_set_rgba
 func rawGPUSetRGBA(ptr, byteLen, width, height uint32) int32
 
+//go:wasmimport bowerbird gpu_set_image
+func rawGPUSetImage(ptr, byteLen uint32) int32
+
+//go:wasmimport bowerbird gpu_set_image_from_asset
+func rawGPUSetImageFromAsset(offset, length uint64) int32
+
+//go:wasmimport bowerbird gpu_set_thumb_fallback
+func rawGPUSetThumbFallback() int32
+
 //go:wasmimport bowerbird scene3d_set_transforms_bin
 func rawScene3DSetTransformsBin(ptr, byteLen uint32) int32
+
+//go:wasmimport bowerbird scene3d_set_camera_bin
+func rawScene3DSetCameraBin(pxBits, pyBits, pzBits, txBits, tyBits, tzBits, fovBits uint64) int32
+
+//go:wasmimport bowerbird scene3d_set_colors_bin
+func rawScene3DSetColorsBin(ptr, byteLen uint32) int32
 
 //go:wasmimport bowerbird asset_size
 func rawAssetSize() uint64
@@ -53,8 +68,20 @@ func rawAssetSize() uint64
 //go:wasmimport bowerbird asset_read
 func rawAssetRead(offset uint64, dstPtr, dstLen uint32) int32
 
+//go:wasmimport bowerbird fs_size
+func rawFSSize(pathPtr, pathLen uint32) uint64
+
 //go:wasmimport bowerbird fs_read_range
 func rawFSReadRange(pathPtr, pathLen uint32, offset uint64, dstPtr, dstLen uint32) int32
+
+//go:wasmimport bowerbird thumb_set_rgba
+func rawThumbSetRGBA(ptr, byteLen, w, h, origW, origH uint32) int32
+
+//go:wasmimport bowerbird thumb_set_encoded
+func rawThumbSetEncoded(ptr, byteLen, origW, origH uint32) int32
+
+//go:wasmimport bowerbird thumb_set_encoded_from_file
+func rawThumbSetEncodedFromFile(pathPtr, pathLen uint32, offset, length uint64, origW, origH uint32) int32
 
 //go:wasmimport bowerbird scene3d_begin
 func rawScene3DBegin(meshCount, primCount, texCount, flags uint32) int32
@@ -65,14 +92,23 @@ func rawScene3DUploadMesh(idPtr, idLen, vertsPtr, vertsBytes, indicesPtr, indice
 //go:wasmimport bowerbird scene3d_upload_texture_from_asset
 func rawScene3DUploadTextureFromAsset(texIdx uint32, offset, length uint64) int32
 
+//go:wasmimport bowerbird scene3d_upload_texture_from_file
+func rawScene3DUploadTextureFromFile(texIdx, pathPtr, pathLen uint32, offset, length uint64) int32
+
 //go:wasmimport bowerbird scene3d_upload_texture
 func rawScene3DUploadTexture(texIdx, dataPtr, dataLen, width, height, format uint32) int32
+
+//go:wasmimport bowerbird scene3d_upload_item_texture
+func rawScene3DUploadItemTexture(texIdx, itemIDPtr, itemIDLen, kindPtr, kindLen uint32) int32
 
 //go:wasmimport bowerbird scene3d_add_prim
 func rawScene3DAddPrim(idPtr, idLen, meshIDPtr, meshIDLen, matPtr, colorPtr, texIdx uint32) int32
 
 //go:wasmimport bowerbird scene3d_commit
 func rawScene3DCommit(metaPtr, metaLen uint32) int32
+
+//go:wasmimport bowerbird scene3d_render_thumb
+func rawScene3DRenderThumb(width, height, flags, metaPtr, metaLen uint32) int32
 
 const (
 	PointerDown  uint32 = 0
@@ -613,6 +649,29 @@ func Render2D(spec map[string]any) (map[string]any, error) {
 	return nil, errors.New("render.render2D returned unexpected response")
 }
 
+func LibraryGetItems(ids []string, fields ...string) (map[string]map[string]any, error) {
+	out := make(map[string]map[string]any, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := map[string]any{"ids": ids}
+	if len(fields) > 0 {
+		args["fields"] = fields
+	}
+	res, err := CallHost("library.getItems", args)
+	if err != nil {
+		return nil, err
+	}
+	if m, ok := res.(map[string]any); ok {
+		for k, v := range m {
+			if im, ok := v.(map[string]any); ok {
+				out[k] = im
+			}
+		}
+	}
+	return out, nil
+}
+
 func LibraryImportItem(req map[string]any) (any, error) {
 	return CallHost("library.importItem", req)
 }
@@ -662,6 +721,23 @@ func SQLiteQuery(db, scope, query string, params ...any) ([]map[string]any, erro
 }
 
 func FSReadFileBytes(path string) ([]byte, error) {
+	if size, err := FSSize(path); err == nil && size > 0 && size <= 512<<20 {
+		nSize := int(size)
+		out := make([]byte, nSize)
+		var read int
+		for read < nSize {
+			chunk := min(4<<20, nSize-read)
+			n, rErr := FSReadRange(path, uint64(read), out[read:read+chunk])
+			if rErr != nil {
+				return nil, rErr
+			}
+			if n <= 0 {
+				break
+			}
+			read += n
+		}
+		return out[:read], nil
+	}
 	res, err := CallHost("fs.readFile", map[string]any{"path": path})
 	if err != nil {
 		return nil, err
@@ -674,6 +750,23 @@ func FSReadFileBytes(path string) ([]byte, error) {
 }
 
 func AssetsReadBytes() ([]byte, error) {
+	if size := AssetSize(); size > 0 && size <= 512<<20 {
+		nSize := int(size)
+		out := make([]byte, nSize)
+		var read int
+		for read < nSize {
+			chunk := min(4<<20, nSize-read)
+			n, rErr := AssetReadAt(uint64(read), out[read:read+chunk])
+			if rErr != nil {
+				return nil, rErr
+			}
+			if n <= 0 {
+				break
+			}
+			read += n
+		}
+		return out[:read], nil
+	}
 	res, err := CallHost("assets.readBytes", nil)
 	if err != nil {
 		return nil, err
@@ -709,10 +802,74 @@ func ViewportSetRGBA(width, height int, rgba []byte) error {
 }
 
 func ViewportSetImage(encoded []byte) error {
+	if len(encoded) == 0 {
+		return errors.New("empty image bytes")
+	}
+	ptr := uint32(uintptr(unsafe.Pointer(&encoded[0])))
+	if rawGPUSetImage(ptr, uint32(len(encoded))) == 0 {
+		return nil
+	}
 	_, err := CallHost("viewport.setImage", map[string]any{
 		"base64": base64.StdEncoding.EncodeToString(encoded),
 	})
 	return err
+}
+
+func ViewportSetImageFromAsset(offset, length uint64) error {
+	if length == 0 {
+		return errors.New("empty asset image slice")
+	}
+	if rawGPUSetImageFromAsset(offset, length) != 0 {
+		return errors.New("gpu_set_image_from_asset failed")
+	}
+	return nil
+}
+
+func ViewportSetThumb() error {
+	if rawGPUSetThumbFallback() == 0 {
+		return nil
+	}
+	if _, err := CallHost("viewport.setThumb", nil); err == nil {
+		return nil
+	}
+	thumb, err := AssetsReadThumbBytes()
+	if err != nil || len(thumb) == 0 {
+		return errors.New("thumbnail unavailable")
+	}
+	return ViewportSetImage(thumb)
+}
+
+func ThumbSetRGBA(width, height, origW, origH int, rgba []byte) error {
+	if width <= 0 || height <= 0 || len(rgba) < width*height*4 {
+		return errors.New("invalid thumbnail rgba buffer")
+	}
+	ptr := uint32(uintptr(unsafe.Pointer(&rgba[0])))
+	if rawThumbSetRGBA(ptr, uint32(width*height*4), uint32(width), uint32(height), uint32(origW), uint32(origH)) != 0 {
+		return errors.New("thumb_set_rgba failed")
+	}
+	return nil
+}
+
+func ThumbSetEncoded(encoded []byte, origW, origH int) error {
+	if len(encoded) == 0 {
+		return errors.New("empty thumbnail bytes")
+	}
+	ptr := uint32(uintptr(unsafe.Pointer(&encoded[0])))
+	if rawThumbSetEncoded(ptr, uint32(len(encoded)), uint32(origW), uint32(origH)) != 0 {
+		return errors.New("thumb_set_encoded failed")
+	}
+	return nil
+}
+
+func ThumbSetEncodedFromFile(path string, offset, length uint64, origW, origH int) error {
+	if path == "" || length == 0 {
+		return errors.New("invalid thumbnail file slice")
+	}
+	pb := []byte(path)
+	if rawThumbSetEncodedFromFile(uint32(uintptr(unsafe.Pointer(&pb[0]))), uint32(len(pb)), offset, length, uint32(origW), uint32(origH)) != 0 {
+		return errors.New("thumb_set_encoded_from_file failed")
+	}
+	return nil
 }
 
 func ViewportSetFile(path, thumbPath string, width, height int) error {
@@ -787,6 +944,18 @@ func AssetReadAt(offset uint64, dst []byte) (int, error) {
 	return int(n), nil
 }
 
+func FSSize(path string) (uint64, error) {
+	if path == "" {
+		return 0, errors.New("path is required")
+	}
+	pb := []byte(path)
+	sz := rawFSSize(uint32(uintptr(unsafe.Pointer(&pb[0]))), uint32(len(pb)))
+	if sz == 0 {
+		return 0, errors.New("fs_size failed")
+	}
+	return sz, nil
+}
+
 func FSReadRange(path string, offset uint64, dst []byte) (int, error) {
 	if path == "" {
 		return 0, errors.New("path is required")
@@ -846,6 +1015,35 @@ func Scene3DUploadTextureFromAsset(texIdx uint32, offset, length uint64) error {
 	return nil
 }
 
+func Scene3DUploadTextureFromFile(texIdx uint32, path string, offset, length uint64) error {
+	if path == "" || length == 0 {
+		return errors.New("invalid file texture range")
+	}
+	pb := []byte(path)
+	if rawScene3DUploadTextureFromFile(texIdx, uint32(uintptr(unsafe.Pointer(&pb[0]))), uint32(len(pb)), offset, length) != 0 {
+		return errors.New("scene3d_upload_texture_from_file failed")
+	}
+	return nil
+}
+
+func Scene3DUploadItemTexture(texIdx uint32, itemID, kind string) error {
+	if itemID == "" {
+		return errors.New("itemID is required")
+	}
+	idb := []byte(itemID)
+	var kp, kl uint32
+	var kb []byte
+	if kind != "" {
+		kb = []byte(kind)
+		kp = uint32(uintptr(unsafe.Pointer(&kb[0])))
+		kl = uint32(len(kb))
+	}
+	if rawScene3DUploadItemTexture(texIdx, uint32(uintptr(unsafe.Pointer(&idb[0]))), uint32(len(idb)), kp, kl) != 0 {
+		return errors.New("scene3d_upload_item_texture failed")
+	}
+	return nil
+}
+
 func Scene3DUploadTexture(texIdx uint32, data []byte, width, height uint32, rawRGBA bool) error {
 	if len(data) == 0 {
 		return errors.New("empty texture data")
@@ -886,7 +1084,7 @@ func Scene3DAddPrim(id, meshID string, mat4 *[16]float32, color *[4]float32, tex
 	return nil
 }
 
-func Scene3DCommit(meta Scene3DCommitMeta) error {
+func encodeScene3DCommitMeta(meta Scene3DCommitMeta) [76]byte {
 	var buf [76]byte
 	binary.LittleEndian.PutUint32(buf[0:], math.Float32bits(meta.BoundsMin[0]))
 	binary.LittleEndian.PutUint32(buf[4:], math.Float32bits(meta.BoundsMin[1]))
@@ -909,8 +1107,25 @@ func Scene3DCommit(meta Scene3DCommitMeta) error {
 		binary.LittleEndian.PutUint32(buf[68:], math.Float32bits(meta.CamTarget[2]))
 		binary.LittleEndian.PutUint32(buf[72:], math.Float32bits(meta.CamFOV))
 	}
+	return buf
+}
+
+func Scene3DCommit(meta Scene3DCommitMeta) error {
+	buf := encodeScene3DCommitMeta(meta)
 	if rawScene3DCommit(uint32(uintptr(unsafe.Pointer(&buf[0]))), uint32(len(buf))) != 0 {
 		return errors.New("scene3d_commit failed")
+	}
+	return nil
+}
+
+func Scene3DRenderThumb(width, height int, showGrid bool, meta Scene3DCommitMeta) error {
+	buf := encodeScene3DCommitMeta(meta)
+	var flags uint32
+	if showGrid {
+		flags = 1
+	}
+	if rawScene3DRenderThumb(uint32(width), uint32(height), flags, uint32(uintptr(unsafe.Pointer(&buf[0]))), uint32(len(buf))) != 0 {
+		return errors.New("scene3d_render_thumb failed")
 	}
 	return nil
 }
@@ -925,13 +1140,52 @@ func Scene3DResetCamera() error {
 	return err
 }
 
+func Scene3DSetCameraBin(pos, target [3]float64, fov float64) error {
+	if rawScene3DSetCameraBin(
+		math.Float64bits(pos[0]), math.Float64bits(pos[1]), math.Float64bits(pos[2]),
+		math.Float64bits(target[0]), math.Float64bits(target[1]), math.Float64bits(target[2]),
+		math.Float64bits(fov),
+	) != 0 {
+		return errors.New("scene3d_set_camera_bin failed")
+	}
+	return nil
+}
+
 func Scene3DSetCamera(pos, target [3]float64, fov float64) error {
+	if Scene3DSetCameraBin(pos, target, fov) == nil {
+		return nil
+	}
 	_, err := CallHost("scene3d.setCamera", map[string]any{
 		"pos":    []float64{pos[0], pos[1], pos[2]},
 		"target": []float64{target[0], target[1], target[2]},
 		"fov":    fov,
 	})
 	return err
+}
+
+func AppendScene3DColor(dst []byte, id string, color [4]float32) []byte {
+	idLen := len(id)
+	padded := (idLen + 3) &^ 3
+	off := len(dst)
+	dst = append(dst, make([]byte, 20+padded)...)
+	binary.LittleEndian.PutUint32(dst[off:], uint32(idLen))
+	binary.LittleEndian.PutUint32(dst[off+4:], math.Float32bits(color[0]))
+	binary.LittleEndian.PutUint32(dst[off+8:], math.Float32bits(color[1]))
+	binary.LittleEndian.PutUint32(dst[off+12:], math.Float32bits(color[2]))
+	binary.LittleEndian.PutUint32(dst[off+16:], math.Float32bits(color[3]))
+	copy(dst[off+20:], id)
+	return dst
+}
+
+func Scene3DSetColorsBin(buf []byte) error {
+	if len(buf) == 0 {
+		return nil
+	}
+	ptr := uint32(uintptr(unsafe.Pointer(&buf[0])))
+	if rawScene3DSetColorsBin(ptr, uint32(len(buf))) != 0 {
+		return errors.New("scene3d_set_colors_bin failed")
+	}
+	return nil
 }
 
 func Scene3DSetTransforms(updates []map[string]any) error {

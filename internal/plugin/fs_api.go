@@ -116,6 +116,44 @@ func (h *Host) buildFSBinding(rt *moejs.Runtime, pl *Plugin) map[string]any {
 		}
 		return rt.FromGo(data)
 	})
+	readRangeFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		p, err := h.resolvePluginFSPath(pl, moejs.Arg(args, 0).String(), false)
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		var offset int64
+		var length int64 = 64 << 10
+		if len(args) > 1 && args[1].IsNumber() {
+			if raw, err := rt.ToGo(args[1]); err == nil {
+				offset = toInt64(raw)
+			}
+		}
+		if len(args) > 2 && args[2].IsNumber() {
+			if raw, err := rt.ToGo(args[2]); err == nil {
+				length = toInt64(raw)
+			}
+		}
+		if offset < 0 {
+			offset = 0
+		}
+		if length <= 0 {
+			return rt.FromGo([]byte{})
+		}
+		if length > maxStreamTextureBytes {
+			length = maxStreamTextureBytes
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		defer f.Close()
+		buf := make([]byte, length)
+		n, err := f.ReadAt(buf, offset)
+		if err != nil && n == 0 {
+			return rt.FromGo([]byte{})
+		}
+		return rt.FromGo(buf[:n])
+	})
 	readTextFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		p, err := h.resolvePluginFSPath(pl, moejs.Arg(args, 0).String(), false)
 		if err != nil {
@@ -220,6 +258,7 @@ func (h *Host) buildFSBinding(rt *moejs.Runtime, pl *Plugin) map[string]any {
 		"dataDir":        dataDirFn,
 		"libraryDataDir": libraryDataDirFn,
 		"readFile":       readFileFn,
+		"readRange":      readRangeFn,
 		"readText":       readTextFn,
 		"writeFile":      writeFileFn,
 		"writeText":      writeTextFn,

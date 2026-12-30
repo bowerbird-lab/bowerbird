@@ -202,6 +202,7 @@
       "pluginJS": "Plugin JS Alloc",
       "pluginGPU": "Plugin GPU VRAM",
       "canvasAtlas": "Canvas Atlas",
+      "native": "Native & Graphics",
       "stacks": "Go Stacks",
       "metadata": "Metadata",
       "gcSys": "GC Runtime",

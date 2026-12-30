@@ -110,12 +110,20 @@ function runVectorSearch(args) {
 
   const results = [];
   let topScore = 0;
+  const matchedRows = [];
   for (const row of rows) {
     const dist = Number(row.distance || 0);
     const score = Math.max(0, 1 - (dist * dist) / 2);
     if (score > topScore) topScore = score;
     if (score < minScore) continue;
-    const item = host.library.getItem(String(row.item_id));
+    matchedRows.push({ id: String(row.item_id), score, dist });
+  }
+  const itemsById =
+    matchedRows.length > 0 && typeof host.library.getItems === "function"
+      ? host.library.getItems(matchedRows.map((r) => r.id)) || {}
+      : null;
+  for (const entry of matchedRows) {
+    const item = itemsById ? itemsById[entry.id] : host.library.getItem(entry.id);
     if (!item) continue;
     results.push({
       id: item.id,
@@ -124,8 +132,8 @@ function runVectorSearch(args) {
       extension: item.extension,
       width: item.width,
       height: item.height,
-      score: Number(score.toFixed(4)),
-      distance: Number(dist.toFixed(4)),
+      score: Number(entry.score.toFixed(4)),
+      distance: Number(entry.dist.toFixed(4)),
     });
   }
 
