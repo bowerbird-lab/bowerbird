@@ -108,38 +108,58 @@ func (w *Workspace) DeclareDropTarget(cx *nsgocore.Scope, spec DropTargetSpec) a
 		}
 		w.HandleDropWithOrigin(uris, nil, dest, "", spec.AfterCommit)
 	}
-	var canItemDrop func([]string) bool
-	var onItemDrop func([]string)
-	if !spec.IgnoreInternalSelf {
-		canItemDrop = func(ids []string) bool {
-			if !canDrop() || len(ids) == 0 {
-				return false
-			}
-			dest := resolveDest()
-			if dest.Kind == ingest.DestPages && dest.ParentItemID != "" && slices.Contains(ids, dest.ParentItemID) {
-				return false
-			}
-			return true
+	canItemDrop := func(p appui.ItemDragPayload) bool {
+		if !canDrop() || len(p.ItemIDs) == 0 {
+			return false
 		}
-		onItemDrop = func(ids []string) {
-			if w == nil || len(ids) == 0 {
-				return
-			}
-			dest := resolveDest()
-			if dest.Kind == ingest.DestReject {
-				return
-			}
-			if dest.Kind == ingest.DestPages && dest.ParentItemID != "" && slices.Contains(ids, dest.ParentItemID) {
-				return
-			}
-			fromFolderID := ""
-			if w.nav != nil && w.nav.Get() == NavFolder && w.folderID != nil {
-				fromFolderID = w.folderID.Get()
-			}
-			w.HandleDropWithOrigin(nil, ids, dest, fromFolderID, spec.AfterCommit)
+		if spec.IgnoreInternalSelf && !w.isCrossLibraryPayload(p) {
+			return false
 		}
+		dest := resolveDest()
+		if dest.Kind == ingest.DestPages && dest.ParentItemID != "" && slices.Contains(p.ItemIDs, dest.ParentItemID) {
+			return false
+		}
+		return true
 	}
-	return appui.BindUnifiedDropTarget(cx, canDrop, onFileDrop, canItemDrop, onItemDrop)
+	onItemDrop := func(p appui.ItemDragPayload) {
+		if w == nil || len(p.ItemIDs) == 0 {
+			return
+		}
+		dest := resolveDest()
+		if dest.Kind == ingest.DestReject {
+			return
+		}
+		if w.isCrossLibraryPayload(p) {
+			targetLib := w.library.Get()
+			targetPath := ""
+			targetName := ""
+			if targetLib != nil {
+				targetPath = targetLib.Path
+				targetName = targetLib.Name
+			}
+			if targetPath == "" && w.svc != nil {
+				targetPath = w.svc.ActiveLibraryPath()
+			}
+			folderID := ""
+			if dest.Kind == ingest.DestFolder {
+				folderID = dest.FolderID
+			}
+			w.RequestCrossLibraryTransfer(p, targetPath, targetName, folderID)
+			return
+		}
+		if spec.IgnoreInternalSelf {
+			return
+		}
+		if dest.Kind == ingest.DestPages && dest.ParentItemID != "" && slices.Contains(p.ItemIDs, dest.ParentItemID) {
+			return
+		}
+		fromFolderID := ""
+		if w.nav != nil && w.nav.Get() == NavFolder && w.folderID != nil {
+			fromFolderID = w.folderID.Get()
+		}
+		w.HandleDropWithOrigin(nil, p.ItemIDs, dest, fromFolderID, spec.AfterCommit)
+	}
+	return appui.BindUnifiedDropTargetWithPayload(cx, canDrop, onFileDrop, canItemDrop, onItemDrop)
 }
 
 func (w *Workspace) HandleDrop(uris []string, internalIDs []string, dest ingest.Destination, after ...func(core.CommitIngestResult)) {

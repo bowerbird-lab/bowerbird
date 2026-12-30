@@ -1194,10 +1194,23 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 								},
 							}
 
+							rowDrop := appui.BindUnifiedDropTargetWithPayload(cx, nil, nil,
+								func(p appui.ItemDragPayload) bool {
+									return !isActive && len(p.ItemIDs) > 0
+								},
+								func(p appui.ItemDragPayload) {
+									if isActive || len(p.ItemIDs) == 0 {
+										return
+									}
+									closePopover()
+									ws.RequestCrossLibraryTransfer(p, r.Path, title, "")
+								},
+							)
 							rowNode := nsgocore.View{
-								TestID: "switcher-lib-" + r.ID,
-								Label:  title,
-								Role:   nsgocore.RoleButton,
+								TestID:  "switcher-lib-" + r.ID,
+								Label:   title,
+								Role:    nsgocore.RoleButton,
+								Desktop: rowDrop.DesktopProps(),
 								Style: nsgocore.Style{
 									Direction:    nsgocore.Row,
 									AlignItems:   nsgocore.AlignCenter,
@@ -1211,7 +1224,13 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 										Background: nsgocore.Transparent,
 										Hover:      &nsgocore.Style{Background: colors.Hover()},
 									}
-									if isActive {
+									if rowDrop.Highlighted != nil && rowDrop.Highlighted() {
+										baseStyle = nsgocore.Style{
+											Background:  colors.Hover(),
+											BorderWidth: 1,
+											BorderColor: colors.Accent(),
+										}
+									} else if isActive {
 										baseStyle = nsgocore.Style{Background: colors.Pressed()}
 									}
 									if canReorder {

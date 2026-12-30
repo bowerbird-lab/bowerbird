@@ -89,8 +89,11 @@ type Item struct {
 	Rating          int
 	VariantCount    int
 	VariantOf       string
-	VariantsPinned  bool
-	VariantExpanded bool
+	VariantsPinned    bool
+	VariantExpanded   bool
+	IsLinked          bool
+	SourceLibraryName string
+	LinkBroken        bool
 }
 
 type ZoomBounds struct {

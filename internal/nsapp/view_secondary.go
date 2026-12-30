@@ -167,6 +167,20 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		themeModeSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetTheme(), core.ThemeSystem))
 		langSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetLanguage(), "system"))
 		importModeSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetImportMode(), core.ImportModeCopy))
+		crossLibCfg := svc.GetCrossLibrarySettings()
+		crossLibPromptSig := nsgocore.NewSignal(cx, crossLibCfg.AlwaysPrompt == nil || *crossLibCfg.AlwaysPrompt)
+		crossLibActionSig := nsgocore.NewSignal(cx, crossLibCfg.DefaultAction)
+		crossLibSyncSig := nsgocore.NewSignal(cx, crossLibCfg.DefaultLinkSync)
+		crossLibMoveSig := nsgocore.NewSignal(cx, crossLibCfg.MoveSourceBehavior)
+		saveCrossLibCfg := func() {
+			p := crossLibPromptSig.Get()
+			_ = svc.SetCrossLibrarySettings(core.CrossLibrarySettings{
+				DefaultAction:      crossLibActionSig.Get(),
+				DefaultLinkSync:    crossLibSyncSig.Get(),
+				MoveSourceBehavior: crossLibMoveSig.Get(),
+				AlwaysPrompt:       &p,
+			})
+		}
 		vibrancySig := nsgocore.NewSignal(cx, svc.GetVibrancyEnabled())
 		lightweightSig := nsgocore.NewSignal(cx, svc.GetLightweightModeEnabled())
 		restoreLastWindowsSig := nsgocore.NewSignal(cx, svc.GetRestoreLastWindows())
@@ -579,6 +593,64 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Description: tr.T("settings.recordURL.description"),
 									Control: appSwitch(cx, host, ws, "settings-record-url", func() bool { return host.prefs.Get().RecordImportURL }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.RecordImportURL = v })
+									}),
+								},
+								{
+									ID:          "cross-lib-always-prompt",
+									Title:       tr.T("crossLibrary.settingsAlwaysPrompt"),
+									Description: tr.T("crossLibrary.settingsDesc"),
+									Control: appSwitch(cx, host, ws, "settings-cross-lib-prompt", crossLibPromptSig.Get, func(v bool) {
+										crossLibPromptSig.Set(v)
+										saveCrossLibCfg()
+									}),
+								},
+								{
+									ID:    "cross-lib-default-action",
+									Title: tr.T("crossLibrary.settingsDefaultAction"),
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+										TestID: "settings-cross-lib-action",
+										Value:  crossLibActionSig.Get,
+										Options: []ui.Option[string]{
+											{Value: core.CrossLibraryActionMove, Label: tr.T("crossLibrary.actionMove")},
+											{Value: core.CrossLibraryActionCopy, Label: tr.T("crossLibrary.actionCopy")},
+											{Value: core.CrossLibraryActionLink, Label: tr.T("crossLibrary.actionLink")},
+										},
+										OnChange: func(v string) {
+											crossLibActionSig.Set(v)
+											saveCrossLibCfg()
+										},
+									}),
+								},
+								{
+									ID:    "cross-lib-default-sync",
+									Title: tr.T("crossLibrary.settingsDefaultSync"),
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+										TestID: "settings-cross-lib-sync",
+										Value:  crossLibSyncSig.Get,
+										Options: []ui.Option[string]{
+											{Value: core.LinkSyncModeBidirectional, Label: tr.T("crossLibrary.syncBidirectional")},
+											{Value: core.LinkSyncModeLocal, Label: tr.T("crossLibrary.syncLocal")},
+										},
+										OnChange: func(v string) {
+											crossLibSyncSig.Set(v)
+											saveCrossLibCfg()
+										},
+									}),
+								},
+								{
+									ID:    "cross-lib-move-source",
+									Title: tr.T("crossLibrary.settingsMoveSource"),
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+										TestID: "settings-cross-lib-move-source",
+										Value:  crossLibMoveSig.Get,
+										Options: []ui.Option[string]{
+											{Value: core.MoveSourceBehaviorTrash, Label: tr.T("crossLibrary.moveToTrash")},
+											{Value: core.MoveSourceBehaviorDelete, Label: tr.T("crossLibrary.moveDeletePermanent")},
+										},
+										OnChange: func(v string) {
+											crossLibMoveSig.Set(v)
+											saveCrossLibCfg()
+										},
 									}),
 								},
 								{

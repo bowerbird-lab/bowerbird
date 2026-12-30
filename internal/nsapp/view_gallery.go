@@ -125,9 +125,12 @@ func toGalleryItem(ws *Workspace, it core.Item) gallery.Item {
 		DominantColor:   it.DominantColor,
 		HasThumbnail:    it.HasThumbnail,
 		Rating:          it.Rating,
-		VariantCount:    len(it.Variants),
-		VariantOf:       it.VariantOf,
-		VariantExpanded: expanded,
+		VariantCount:      len(it.Variants),
+		VariantOf:         it.VariantOf,
+		VariantExpanded:   expanded,
+		IsLinked:          it.IsLinked,
+		SourceLibraryName: it.SourceLibraryName,
+		LinkBroken:        it.IsLinked && it.LinkStatus != "" && it.LinkStatus != core.LinkStatusOK,
 	}
 }
 

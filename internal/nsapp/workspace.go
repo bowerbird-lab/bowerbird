@@ -233,6 +233,7 @@ type Workspace struct {
 	welcomeDismissedPre    bool
 	peerRev                *nsgocore.Signal[int]
 	folderDeletePending    *nsgocore.Signal[*applogic.PendingFolderDelete]
+	crossLibPending        *nsgocore.Signal[*pendingCrossLibraryTransfer]
 	expandedFolders        *nsgocore.Signal[map[string]bool]
 	subfoldersCollapsed    *nsgocore.Signal[bool]
 
@@ -463,6 +464,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.welcomeDismissed = nsgocore.NewSignal(cx, w.welcomeDismissedPre)
 	w.peerRev = nsgocore.NewSignal(cx, 1)
 	w.folderDeletePending = nsgocore.NewSignal[*applogic.PendingFolderDelete](cx, nil)
+	w.crossLibPending = nsgocore.NewSignal[*pendingCrossLibraryTransfer](cx, nil)
 	w.expandedFolders = nsgocore.NewSignalFunc(cx, map[string]bool{}, nil)
 	w.subfoldersCollapsed = nsgocore.NewSignal(cx, false)
 	w.pluginShortcutsRev = nsgocore.NewSignal(cx, uint64(0))
@@ -2617,10 +2619,17 @@ func (w *Workspace) StartSingleItemDrag(cx *nsgocore.Scope, item core.Item, onEn
 	}
 	preview := w.dragPreviewFor([]core.Item{item}, false)
 	imgSrc, hotspot := dragPreviewImageSource(preview)
+	libID, libPath, libName := w.activeLibraryDragMeta()
+	payload := appui.ItemDragPayload{
+		ItemIDs:           ids,
+		SourceLibraryID:   libID,
+		SourceLibraryPath: libPath,
+		SourceLibraryName: libName,
+	}
 	_, err := desktop.StartDrag(cx, desktop.DragOptions{
 		Type:    appui.DragTypeItems,
-		Data:    appui.EncodeItemDragPayload(ids),
-		Value:   appui.ItemDragPayload{ItemIDs: ids},
+		Data:    appui.EncodeItemDragPayloadWithLibrary(ids, libID, libPath, libName),
+		Value:   payload,
 		Actions: desktop.DragActionCopy,
 		Image:   imgSrc,
 		Hotspot: hotspot,
@@ -2697,10 +2706,17 @@ func (w *Workspace) StartItemDrag(cx *nsgocore.Scope, anchorID string, onEnd fun
 	preview := w.dragPreviewFor(dragItems, showCountBadge)
 	imgSrc, hotspot := dragPreviewImageSource(preview)
 	core.LogDragTrace("nsapp-start-drag", fmt.Sprintf("ids=%v paths=%d hasImage=%t size=%vx%v", copied, len(paths), !imgSrc.Empty(), imgSrc.Size.Width, imgSrc.Size.Height))
+	libID, libPath, libName := w.activeLibraryDragMeta()
+	payload := appui.ItemDragPayload{
+		ItemIDs:           copied,
+		SourceLibraryID:   libID,
+		SourceLibraryPath: libPath,
+		SourceLibraryName: libName,
+	}
 	_, err := desktop.StartDrag(cx, desktop.DragOptions{
 		Type:    appui.DragTypeItems,
-		Data:    appui.EncodeItemDragPayload(copied),
-		Value:   appui.ItemDragPayload{ItemIDs: copied},
+		Data:    appui.EncodeItemDragPayloadWithLibrary(copied, libID, libPath, libName),
+		Value:   payload,
 		Actions: desktop.DragActionCopy,
 		Image:   imgSrc,
 		Hotspot: hotspot,

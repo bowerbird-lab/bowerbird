@@ -531,6 +531,44 @@ func renderVirtualSlot(
 			OnMouseLeave: func(nsgocore.MouseEvent) { hovered.Set(false) },
 			Children: []nsgocore.Node{
 				nsgocore.Show{
+					When: func() bool { return itemMemo.Get().IsLinked },
+					Then: func(cx *nsgocore.Scope) nsgocore.Node {
+						return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+							it := itemMemo.Get()
+							if !it.IsLinked {
+								return nil
+							}
+							iconFn := icons.ExternalLink
+							bg := nsgocore.RGBA(0x000000, 0.58)
+							if it.LinkBroken {
+								iconFn = icons.Unlink
+								bg = nsgocore.RGBA(0xDC2626, 0.85)
+							}
+							return nsgocore.View{
+								TestID:        "gallery-item-link-badge-" + itemID,
+								PointerEvents: nsgocore.PointerEventsNone,
+								Style: nsgocore.Style{
+									Position:       nsgocore.Absolute,
+									Bottom:         nsgocore.Pt(6),
+									Left:           nsgocore.Pt(6),
+									Direction:      nsgocore.Row,
+									AlignItems:     nsgocore.AlignCenter,
+									JustifyContent: nsgocore.JustifyCenter,
+									Height:         nsgocore.Pt(20),
+									MinWidth:       nsgocore.Pt(20),
+									Padding:        nsgocore.Symmetric(0, 5),
+									CornerRadius:   10,
+									Background:     bg,
+									Gap:            3,
+								},
+								Children: []nsgocore.Node{
+									icons.Node(iconFn, 11, func() nsgocore.Color { return nsgocore.RGB(0xFFFFFF) }),
+								},
+							}
+						})
+					},
+				},
+				nsgocore.Show{
 					When: func() bool { return !isCollageActive() },
 					Then: func(cx *nsgocore.Scope) nsgocore.Node { return dropHalo },
 				},
@@ -670,6 +708,44 @@ func renderVirtualSlot(
 								EnableTransitions: transitionsEnabled,
 								OnToggle:          togglePages,
 							})
+						})
+					},
+				},
+				nsgocore.Show{
+					When: func() bool { return itemMemo.Get().IsLinked },
+					Then: func(cx *nsgocore.Scope) nsgocore.Node {
+						return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+							it := itemMemo.Get()
+							if !it.IsLinked {
+								return nil
+							}
+							iconFn := icons.ExternalLink
+							bg := nsgocore.RGBA(0x000000, 0.58)
+							if it.LinkBroken {
+								iconFn = icons.Unlink
+								bg = nsgocore.RGBA(0xDC2626, 0.85)
+							}
+							return nsgocore.View{
+								TestID:        "gallery-item-link-badge-" + itemID,
+								PointerEvents: nsgocore.PointerEventsNone,
+								Style: nsgocore.Style{
+									Position:       nsgocore.Absolute,
+									Bottom:         nsgocore.Pt(6),
+									Left:           nsgocore.Pt(6),
+									Direction:      nsgocore.Row,
+									AlignItems:     nsgocore.AlignCenter,
+									JustifyContent: nsgocore.JustifyCenter,
+									Height:         nsgocore.Pt(20),
+									MinWidth:       nsgocore.Pt(20),
+									Padding:        nsgocore.Symmetric(0, 5),
+									CornerRadius:   10,
+									Background:     bg,
+									Gap:            3,
+								},
+								Children: []nsgocore.Node{
+									icons.Node(iconFn, 11, func() nsgocore.Color { return nsgocore.RGB(0xFFFFFF) }),
+								},
+							}
 						})
 					},
 				},
@@ -1587,5 +1663,8 @@ func equalItemDisplay(a, b Item) bool {
 		a.Rating == b.Rating &&
 		a.VariantCount == b.VariantCount &&
 		a.VariantOf == b.VariantOf &&
-		a.VariantExpanded == b.VariantExpanded
+		a.VariantExpanded == b.VariantExpanded &&
+		a.IsLinked == b.IsLinked &&
+		a.SourceLibraryName == b.SourceLibraryName &&
+		a.LinkBroken == b.LinkBroken
 }

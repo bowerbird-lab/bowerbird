@@ -84,6 +84,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			OnFileDragEnter: contentDrop.OnFileDragEnter,
 			OnFileDragLeave: contentDrop.OnFileDragLeave,
 			OnFileDrop:      contentDrop.OnFileDrop,
+			Desktop:         contentDrop.DesktopProps(),
 			Children: []nsgocore.Node{
 				renderFilterBar(cx, host, ws),
 				nsgocore.View{
@@ -401,6 +402,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 					}),
 				},
 			}),
+			renderCrossLibraryTransferModal(cx, host, ws, tr),
 			renderPeersModal(cx, host, ws),
 		}
 	})

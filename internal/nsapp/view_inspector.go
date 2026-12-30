@@ -1596,6 +1596,77 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			},
 			Children: []nsgocore.Node{thumbNode},
 		},
+	}
+
+	if item.IsLinked {
+		linkedCopy := *item
+		isBroken := linkedCopy.LinkStatus != "" && linkedCopy.LinkStatus != core.LinkStatusOK
+		badgeIcon := icons.ExternalLink
+		accentColor := colors.Accent
+		if isBroken {
+			badgeIcon = icons.Unlink
+			accentColor = colors.Danger
+		}
+		curSyncMode := linkedCopy.LinkSyncMode
+		if curSyncMode == "" {
+			curSyncMode = ws.svc.GetCrossLibrarySettings().DefaultLinkSync
+		}
+		syncOpts := []appui.SegmentedOption{
+			{Value: core.LinkSyncModeBidirectional, TestID: "inspector-link-sync-bidirectional", Label: tr.T("crossLibrary.syncBidirectional")},
+			{Value: core.LinkSyncModeLocal, TestID: "inspector-link-sync-local", Label: tr.T("crossLibrary.syncLocal")},
+		}
+		children = append(children, nsgocore.View{
+			TestID: "inspector-cross-library-card",
+			Style: nsgocore.Style{
+				Width:        nsgocore.Pct(100),
+				Padding:      nsgocore.All(10),
+				CornerRadius: 8,
+				BorderWidth:  1,
+				Gap:          8,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Background:  colors.Surface(),
+					BorderColor: colors.Border(),
+				}
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+					Children: []nsgocore.Node{
+						icons.Node(badgeIcon, 14, accentColor),
+						appui.Text(formatCrossLibraryLinkStatus(tr, linkedCopy), 12, ui.Medium, accentColor),
+					},
+				},
+				segmentedControl(cx, host, ws, "inspector-link-sync-mode", syncOpts, func() string { return curSyncMode }, func(v string) {
+					if _, err := ws.svc.SetItemLinkSyncMode(linkedCopy.ID, v); err != nil {
+						ws.Toast(ui.ToastError, err.Error())
+						return
+					}
+					ws.Toast(ui.ToastSuccess, tr.T("crossLibrary.syncModeUpdated"))
+					ws.RefreshAll()
+				}),
+				nsgocore.View{
+					Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
+					Children: []nsgocore.Node{
+						appui.OutlineButton("inspector-link-jump-source", tr.T("crossLibrary.jumpToSource"), nil, func() {
+							ws.JumpToLinkedSource(linkedCopy)
+						}),
+						appui.SecondaryButton("inspector-link-materialize", tr.T("crossLibrary.materialize"), nil, func() {
+							if _, err := ws.svc.MaterializeLinkedItem(linkedCopy.ID); err != nil {
+								ws.Toast(ui.ToastError, err.Error())
+								return
+							}
+							ws.Toast(ui.ToastSuccess, tr.T("crossLibrary.materializedToast"))
+							ws.RefreshAll()
+						}),
+					},
+				},
+			},
+		})
+	}
+
+	children = append(children,
 		appui.Input(appui.InputSpec{
 			TestID:      "inspector-rename",
 			Placeholder: tr.T("inspector.filename"),
@@ -1693,7 +1764,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				}),
 			},
 		},
-	}
+	)
 
 	if len(item.Palette) > 0 {
 		paletteHex := strings.Join(item.Palette, ", ")
