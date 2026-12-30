@@ -68,7 +68,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	}
 	let camDist = length(in.worldPos - u.camPos.xyz);
 	var lit = albedo;
-	if (mode > 4.5) {
+	if (mode > 4.5 && mode < 5.5) {
 		let t = u.anim.x;
 		let centered = in.uv - vec2<f32>(0.5, 0.5);
 		let r = length(centered);
@@ -97,6 +97,51 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		let baseCol = mix(cA, cB, mixVal) * u.baseColor.rgb;
 		let hotCol = mix(baseCol * 1.25, vec3<f32>(1.0, 0.94, 1.0), clamp(core * 1.15, 0.0, 1.0));
 		return vec4<f32>(hotCol, clamp(ringAlpha, 0.0, 1.0));
+	}
+	if (mode > 5.5) {
+		let n = normalize(in.normal);
+		let v = normalize(u.camPos.xyz - in.worldPos);
+		let ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
+		let fresnel = pow(1.0 - ndv, 2.2);
+		let l1 = normalize(vec3<f32>(0.55, 0.90, 0.65));
+		let l2 = normalize(vec3<f32>(-0.78, 0.42, 0.35));
+		let l3 = normalize(vec3<f32>(0.15, 0.95, -0.35));
+		let h1 = normalize(l1 + v);
+		let h2 = normalize(l2 + v);
+		let h3 = normalize(l3 + v);
+		let spec1 = pow(max(abs(dot(n, h1)), 0.0), 140.0) * 1.15;
+		let spec2 = pow(max(abs(dot(n, h2)), 0.0), 64.0) * 0.42;
+		let spec3 = pow(max(abs(dot(n, h3)), 0.0), 90.0) * 0.35;
+		let isEdgeFace = smoothstep(0.45, 0.75, max(abs(n.x), abs(n.y)));
+		let diag = in.uv.x * 0.78 + in.uv.y * 0.62;
+		let band1 = exp(-pow((diag - 0.38) * 11.5, 2.0)) * 0.22;
+		let band2 = exp(-pow((diag - 0.78) * 18.0, 2.0)) * 0.12;
+		let edgeDist = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
+		let outerRim = 1.0 - smoothstep(0.0, 0.022, edgeDist);
+		let innerLine = exp(-pow((edgeDist - 0.036) * 110.0, 2.0));
+		let refractDark = exp(-pow((edgeDist - 0.016) * 95.0, 2.0)) * 0.35;
+		let brightCol = vec3<f32>(0.95, 0.98, 1.0);
+		let darkRefract = vec3<f32>(0.08, 0.10, 0.14);
+		let specTotal = spec1 + spec2 + spec3 + band1 + band2;
+		var glassCol = mix(u.baseColor.rgb, brightCol, 0.55 + fresnel * 0.40);
+		glassCol = mix(glassCol, darkRefract, refractDark * (0.45 + 0.35 * isEdgeFace));
+		glassCol = glassCol + brightCol * (specTotal * 0.92 + outerRim * 0.62 + innerLine * 0.30 + fresnel * 0.38 + isEdgeFace * 0.24);
+		let baseAlpha = u.baseColor.a * (1.0 + isEdgeFace * 1.45);
+		let outAlpha = clamp(
+			baseAlpha +
+			fresnel * 0.26 +
+			outerRim * 0.52 +
+			innerLine * 0.24 +
+			refractDark * 0.36 +
+			band1 * 0.68 +
+			band2 * 0.52 +
+			spec1 * 0.72 +
+			spec2 * 0.45 +
+			isEdgeFace * 0.18,
+			0.0,
+			0.88
+		);
+		return vec4<f32>(glassCol, outAlpha);
 	}
 	if (mode > 1.5 && mode < 2.5) {
 		lit = albedo * 1.45;
@@ -269,7 +314,10 @@ type scene3DNodeUpdate struct {
 	ID       string
 	HasPos   bool
 	Pos      [3]float64
+	HasRot   bool
+	RotX     float64
 	RotY     float64
+	RotZ     float64
 	HasScale bool
 	Scale    [3]float64
 	HasColor bool
@@ -361,6 +409,7 @@ type pluginScene3D struct {
 	dev          *gpu.Device
 	uniformRing  *gpu.RingBuffer
 	meshPipe     *gpu.Pipeline
+	glassPipe    *gpu.Pipeline
 	wirePipe     *gpu.Pipeline
 	gridPipe     *gpu.Pipeline
 	meshUBG      *gpu.BindGroup
@@ -468,7 +517,7 @@ func (s *pluginScene3D) SetCamera(pos, target [3]float64, fov float64) {
 	s.mu.Unlock()
 }
 
-func buildNodeModelMatrix(pos [3]float64, rotY float64, scale [3]float64) [16]float64 {
+func buildNodeModelMatrix(pos [3]float64, rotX, rotY, rotZ float64, scale [3]float64) [16]float64 {
 	if scale[0] == 0 {
 		scale[0] = 1
 	}
@@ -478,12 +527,22 @@ func buildNodeModelMatrix(pos [3]float64, rotY float64, scale [3]float64) [16]fl
 	if scale[2] == 0 {
 		scale[2] = 1
 	}
-	c := math.Cos(rotY)
-	sn := math.Sin(rotY)
+	cy, sy := math.Cos(rotY), math.Sin(rotY)
+	cx, sx := math.Cos(rotX), math.Sin(rotX)
+	cz, sz := math.Cos(rotZ), math.Sin(rotZ)
+	r00 := cy*cz + sy*sx*sz
+	r01 := -cy*sz + sy*sx*cz
+	r02 := sy * cx
+	r10 := cx * sz
+	r11 := cx * cz
+	r12 := -sx
+	r20 := -sy*cz + cy*sx*sz
+	r21 := sy*sz + cy*sx*cz
+	r22 := cy * cx
 	return [16]float64{
-		c * scale[0], 0, -sn * scale[0], 0,
-		0, scale[1], 0, 0,
-		sn * scale[2], 0, c * scale[2], 0,
+		r00 * scale[0], r10 * scale[0], r20 * scale[0], 0,
+		r01 * scale[1], r11 * scale[1], r21 * scale[1], 0,
+		r02 * scale[2], r12 * scale[2], r22 * scale[2], 0,
 		pos[0], pos[1], pos[2], 1,
 	}
 }
@@ -506,13 +565,26 @@ func (s *pluginScene3D) SetNodeTransforms(updates []scene3DNodeUpdate) {
 			prev.HasPos = true
 			prev.Pos = u.Pos
 			prev.RotY = u.RotY
+			if u.HasRot {
+				prev.HasRot = true
+				prev.RotX = u.RotX
+				prev.RotZ = u.RotZ
+			}
 			if u.HasScale {
 				prev.HasScale = true
 				prev.Scale = u.Scale
 			}
-		} else if u.HasScale {
-			prev.HasScale = true
-			prev.Scale = u.Scale
+		} else {
+			if u.HasRot {
+				prev.HasRot = true
+				prev.RotX = u.RotX
+				prev.RotY = u.RotY
+				prev.RotZ = u.RotZ
+			}
+			if u.HasScale {
+				prev.HasScale = true
+				prev.Scale = u.Scale
+			}
 		}
 		if u.HasColor {
 			prev.HasColor = true
@@ -521,8 +593,8 @@ func (s *pluginScene3D) SetNodeTransforms(updates []scene3DNodeUpdate) {
 		s.nodeUpdates[u.ID] = prev
 		for i := range s.prims {
 			if s.prims[i].id == u.ID {
-				if prev.HasPos {
-					s.prims[i].model = buildNodeModelMatrix(prev.Pos, prev.RotY, prev.Scale)
+				if prev.HasPos || prev.HasRot || prev.HasScale {
+					s.prims[i].model = buildNodeModelMatrix(prev.Pos, prev.RotX, prev.RotY, prev.RotZ, prev.Scale)
 				}
 				if prev.HasColor {
 					s.prims[i].baseColor = prev.Color
@@ -920,6 +992,26 @@ func (s *pluginScene3D) OnReady(dev *gpu.Device) {
 	if err != nil {
 		return
 	}
+	glassDepthState := &gpu.DepthStencilState{
+		Format:       gpu.FormatDepth24Plus,
+		DepthWrite:   false,
+		DepthCompare: gpu.CompareLessEqual,
+	}
+	glassPipe, err := dev.CreatePipeline(s.cx, gpu.PipelineDesc{
+		Label:         "scene3d-glass",
+		Vertex:        gpu.ShaderStage{Module: meshMod, EntryPoint: "vs_main"},
+		Fragment:      gpu.ShaderStage{Module: meshMod, EntryPoint: "fs_main"},
+		Layouts:       []*gpu.BindGroupLayout{dynUBGL, texBGL},
+		VertexBuffers: vertexLayout,
+		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, CullMode: gpu.CullNone},
+		DepthStencil:  glassDepthState,
+		Targets:       []gpu.ColorTargetState{{Format: fmtColor, Blend: gpu.BlendAlpha(), WriteMask: gpu.ColorWriteAll}},
+		SampleCount:   sampleCount,
+		Retained:      true,
+	})
+	if err != nil {
+		return
+	}
 	wirePipe, err := dev.CreatePipeline(s.cx, gpu.PipelineDesc{
 		Label:         "scene3d-wire",
 		Vertex:        gpu.ShaderStage{Module: meshMod, EntryPoint: "vs_main"},
@@ -970,6 +1062,7 @@ func (s *pluginScene3D) OnReady(dev *gpu.Device) {
 	s.dev = dev
 	s.uniformRing = ring
 	s.meshPipe = meshPipe
+	s.glassPipe = glassPipe
 	s.wirePipe = wirePipe
 	s.gridPipe = gridPipe
 	s.meshUBG = meshUBG
@@ -1128,8 +1221,8 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 		bc := p.BaseColor
 		if p.ID != "" && s.nodeUpdates != nil {
 			if u, ok := s.nodeUpdates[p.ID]; ok {
-				if u.HasPos {
-					m = buildNodeModelMatrix(u.Pos, u.RotY, u.Scale)
+				if u.HasPos || u.HasRot || u.HasScale {
+					m = buildNodeModelMatrix(u.Pos, u.RotX, u.RotY, u.RotZ, u.Scale)
 				}
 				if u.HasColor {
 					bc = u.Color
@@ -1198,6 +1291,7 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 	texBGs := s.texBGs
 	whiteBG := s.whiteBG
 	meshPipe := s.meshPipe
+	glassPipe := s.glassPipe
 	wirePipe := s.wirePipe
 	gridPipe := s.gridPipe
 	meshUBG := s.meshUBG
@@ -1307,10 +1401,23 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 		activePipe = wirePipe
 	}
 	pass.SetPipeline(activePipe)
+	type glassDraw struct {
+		p     gpuPrimBuffers
+		model [16]float64
+		dist2 float64
+	}
+	var glassPrims []glassDraw
 	for _, p := range prims {
 		model := baseModel
 		if p.id != "" {
 			model = mat4MulF64(baseModel, p.model)
+		}
+		if !wireframe && strings.HasPrefix(p.id, "glass:") {
+			dx := model[12] - camX
+			dy := model[13] - camY
+			dz := model[14] - camZ
+			glassPrims = append(glassPrims, glassDraw{p: p, model: model, dist2: dx*dx + dy*dy + dz*dz})
+			continue
 		}
 		mvp := mat4MulF64(vp, model)
 		mode := wireFlag
@@ -1354,6 +1461,45 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 			pass.SetIndexBuffer(p.wireIB, gpu.IndexUint32, 0)
 			pass.DrawIndexed(p.wireCount, 0, 0)
 		} else {
+			pass.SetIndexBuffer(p.ib, gpu.IndexUint32, 0)
+			pass.DrawIndexed(p.indexCount, 0, 0)
+		}
+	}
+	if len(glassPrims) > 0 && glassPipe != nil {
+		for i := 1; i < len(glassPrims); i++ {
+			cur := glassPrims[i]
+			j := i - 1
+			for j >= 0 && glassPrims[j].dist2 < cur.dist2 {
+				glassPrims[j+1] = glassPrims[j]
+				j--
+			}
+			glassPrims[j+1] = cur
+		}
+		pass.SetPipeline(glassPipe)
+		for _, gd := range glassPrims {
+			p := gd.p
+			mvp := mat4MulF64(vp, gd.model)
+			var mbuf [240]byte
+			putMat4F32(mbuf[0:64], mvp)
+			putMat4F32(mbuf[64:128], gd.model)
+			putFloat32s(mbuf[128:144], p.baseColor[0], p.baseColor[1], p.baseColor[2], p.baseColor[3])
+			putFloat32s(mbuf[144:160], float32(camX), float32(camY), float32(camZ), 6.0)
+			putFloat32s(mbuf[160:176], atmo.FogColor[0], atmo.FogColor[1], atmo.FogColor[2], atmo.FogDensity)
+			putFloat32s(mbuf[176:192], atmo.FogStart, atmo.LightSpacing, atmo.LightPhase, atmo.LightIntensity)
+			putFloat32s(mbuf[192:208], atmo.SconceColor[0], atmo.SconceColor[1], atmo.SconceColor[2], atmo.SconceIntensity)
+			putFloat32s(mbuf[208:224], atmo.SconceSpacing, atmo.SconcePhase, atmo.HalfW, atmo.LightHeight)
+			putFloat32s(mbuf[224:240], float32(time.Since(s.startAt).Seconds()), atmo.PortalFX, 0, 0)
+			_, off, err := ring.Write(mbuf[:])
+			if err != nil {
+				continue
+			}
+			texBG := whiteBG
+			if p.textureIndex >= 0 && p.textureIndex < len(texBGs) && texBGs[p.textureIndex] != nil {
+				texBG = texBGs[p.textureIndex]
+			}
+			pass.SetBindGroup(0, meshUBG, off)
+			pass.SetBindGroup(1, texBG)
+			pass.SetVertexBuffer(0, p.vb, 0)
 			pass.SetIndexBuffer(p.ib, gpu.IndexUint32, 0)
 			pass.DrawIndexed(p.indexCount, 0, 0)
 		}

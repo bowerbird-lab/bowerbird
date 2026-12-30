@@ -1117,7 +1117,12 @@ export interface NativeViewportEvent {
     | "resourcePicked"
     | "dropItems"
     | "dropFiles"
-    | "contextMenu";
+    | "contextMenu"
+    | "previewOpened"
+    | "previewClosed"
+    | "previewStateChanged";
+  itemId?: string;
+  open?: boolean;
   width?: number;
   height?: number;
   x?: number;

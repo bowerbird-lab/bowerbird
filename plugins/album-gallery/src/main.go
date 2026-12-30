@@ -1,0 +1,1333 @@
+//go:build wasip1 && wasm
+
+package main
+
+import (
+	"fmt"
+	"math"
+	"path/filepath"
+	"strings"
+
+	"bowerbird/pkg/wasmplugin"
+)
+
+type albumItem struct {
+	ID            string
+	Name          string
+	Filename      string
+	Extension     string
+	MimeType      string
+	Width         int
+	Height        int
+	DominantColor string
+	AspectLabel   string
+}
+
+type viewPhase int
+
+const (
+	phaseIdle viewPhase = iota
+	phaseExpanding
+	phasePreviewing
+	phaseReturning
+)
+
+const (
+	windowRadius       = 16
+	rebuildMargin      = 6
+	defaultCamFOV      = 27.0
+	baseRotX           = -0.02
+	maxTextureBudget   = 128
+	actionOpenSelected = "album-gallery.open"
+)
+
+var (
+	items             []albumItem
+	rawOffset         int
+	totalLibraryItems int
+	hasMoreItems      bool
+	loadingMore       bool
+	windowStart       int
+	windowEnd         int
+	sceneBuilt        bool
+	sharedFrameV      string
+	sharedFrameI      string
+	sharedFrameVC     int
+	sharedFrameTC     int
+	sharedTrayV       string
+	sharedTrayI       string
+	sharedTrayVC      int
+	sharedTrayTC      int
+	sharedAccentV     string
+	sharedAccentI     string
+	sharedAccentVC    int
+	sharedAccentTC    int
+	sharedGlassV      string
+	sharedGlassI      string
+	sharedGlassVC     int
+	sharedGlassTC     int
+
+	scrollPos     float64
+	targetScroll  float64
+	hoveredIdx    = -1
+	hoverAnim     = map[int]float64{}
+	lastPoses     = map[int]nodePose{}
+	camPos        = [3]float64{-0.78, 2.38, 5.55}
+	camTarget     = [3]float64{0.05, 0.08, -0.25}
+	viewportW     = 1200.0
+	viewportH     = 760.0
+	pointerX      = -1.0
+	pointerY      = -1.0
+	pointerDown   bool
+	dragging      bool
+	dragMoved     bool
+	dragStartX    float64
+	dragStartY    float64
+	dragStartPos  float64
+	isDarkTheme   bool
+	reducedMotion bool
+
+	spacingMode    = "studio"
+	angleMode      = "classic"
+	glassMode      = "glossy"
+	hoverLiftMode  = "gentle"
+	transitionMode = "normal"
+	autoCrop       = true
+
+	phase          = phaseIdle
+	transitionIdx  = -1
+	transitionID   string
+	transitionProg float64
+	sidebarDirty   = true
+	lastSidebarKey string
+)
+
+func init() {
+	sharedFrameV, sharedFrameI, sharedFrameVC, sharedFrameTC = buildAcrylicFrameGeometry()
+	sharedTrayV, sharedTrayI, sharedTrayVC, sharedTrayTC = buildTrayShellGeometry()
+	sharedAccentV, sharedAccentI, sharedAccentVC, sharedAccentTC = buildEdgeAccentGeometry()
+	sharedGlassV, sharedGlassI, sharedGlassVC, sharedGlassTC = buildGlassShellGeometry()
+
+	wasmplugin.RegisterHook("actions", handleActions)
+	wasmplugin.RegisterHook("runAction", handleRunAction)
+	wasmplugin.RegisterNative(wasmplugin.NativeHandlers{
+		OnMount:   onMount,
+		OnEvent:   onEvent,
+		OnPointer: onPointer,
+		OnFrame:   onFrame,
+		OnUnmount: onUnmount,
+	})
+}
+
+func main() {}
+
+func handleActions(req map[string]any) (any, error) {
+	return []map[string]any{
+		{
+			"id":     actionOpenSelected,
+			"title":  "View in Album Gallery",
+			"target": "general",
+		},
+	}, nil
+}
+
+func handleRunAction(req map[string]any) (any, error) {
+	return map[string]any{"ok": true}, nil
+}
+
+func onMount(ctx map[string]any) {
+	viewportW, viewportH = wasmplugin.UIGetViewport()
+	applyAppState(wasmplugin.AppGetState())
+	applyAtmosphere()
+	_ = wasmplugin.Scene3DSetOptions(map[string]any{
+		"grid":       false,
+		"wireframe":  false,
+		"autoRotate": false,
+	})
+	_ = wasmplugin.Scene3DSetTextureBudget(maxTextureBudget)
+	_ = wasmplugin.FrameSetContinuous(true)
+	_ = wasmplugin.InputSetRawKeys(true)
+	_ = wasmplugin.UIRender(nil)
+	registerShortcuts()
+	loadLibraryImages()
+	if itemMap, ok := ctx["item"].(map[string]any); ok {
+		if id, ok := itemMap["id"].(string); ok && id != "" {
+			if idx := findItemIndex(id); idx >= 0 {
+				scrollPos = float64(idx)
+				targetScroll = float64(idx)
+			}
+		}
+	}
+	rebuildSceneWindow(true)
+	pushTransforms(true)
+	renderSidebar(true)
+}
+
+func onUnmount() {
+	_ = wasmplugin.FrameSetContinuous(false)
+}
+
+func registerShortcuts() {
+	_ = wasmplugin.ShortcutsRegister("album-gallery", 20, []map[string]any{
+		{"key": "ArrowRight", "actionId": "album.next", "when": "notEditing", "repeat": true},
+		{"key": "ArrowUp", "actionId": "album.next", "when": "notEditing", "repeat": true},
+		{"key": "ArrowLeft", "actionId": "album.prev", "when": "notEditing", "repeat": true},
+		{"key": "ArrowDown", "actionId": "album.prev", "when": "notEditing", "repeat": true},
+		{"key": "Enter", "actionId": "album.open", "when": "notEditing"},
+		{"key": "Space", "actionId": "album.open", "when": "notEditing"},
+		{"key": "Home", "actionId": "album.first", "when": "notEditing"},
+		{"key": "End", "actionId": "album.last", "when": "notEditing"},
+		{"key": "R", "actionId": "album.refresh", "when": "notEditing"},
+	})
+}
+
+func applyAtmosphere() {
+	fogCol := []float64{0.89, 0.90, 0.92}
+	if isDarkTheme {
+		fogCol = []float64{0.20, 0.22, 0.26}
+	}
+	_ = wasmplugin.Scene3DSetAtmosphere(map[string]any{
+		"fogColor":        fogCol,
+		"fogDensity":      0.0,
+		"fogStart":        100.0,
+		"lightSpacing":    0.0,
+		"lightIntensity":  0.0,
+		"sconceColor":     []float64{1.0, 1.0, 1.0},
+		"sconceIntensity": 0.0,
+		"sconceSpacing":   0.0,
+	})
+}
+
+func applyAppState(state map[string]any) {
+	if state == nil {
+		return
+	}
+	if d, ok := state["dark"].(bool); ok {
+		if d != isDarkTheme {
+			isDarkTheme = d
+			applyAtmosphere()
+			if sceneBuilt {
+				rebuildSceneWindow(true)
+			}
+		}
+	}
+	if rm, ok := state["reducedMotion"].(bool); ok {
+		reducedMotion = rm
+	}
+}
+
+func isImageItem(m map[string]any) bool {
+	mime, _ := m["mimeType"].(string)
+	if strings.HasPrefix(strings.ToLower(mime), "image/") {
+		return true
+	}
+	ext, _ := m["extension"].(string)
+	ext = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ext)), ".")
+	if ext == "" {
+		if fn, ok := m["filename"].(string); ok {
+			ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(fn)), ".")
+		}
+	}
+	switch ext {
+	case "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "avif", "heic", "heif", "jxl":
+		return true
+	default:
+		return false
+	}
+}
+
+func aspectRatioLabel(w, h int) string {
+	if w <= 0 || h <= 0 {
+		return "1:1"
+	}
+	r := float64(w) / float64(h)
+	switch {
+	case r > 1.72 && r < 1.85:
+		return "16:9 → 1:1"
+	case r > 1.44 && r < 1.56:
+		return "3:2 → 1:1"
+	case r > 1.28 && r < 1.38:
+		return "4:3 → 1:1"
+	case r > 0.94 && r < 1.06:
+		return "1:1"
+	case r > 0.72 && r < 0.80:
+		return "3:4 → 1:1"
+	case r > 0.62 && r < 0.70:
+		return "2:3 → 1:1"
+	case r > 0.52 && r < 0.60:
+		return "9:16 → 1:1"
+	default:
+		return fmt.Sprintf("%.2f → 1:1", r)
+	}
+}
+
+func loadLibraryImages() {
+	prevID := ""
+	if cur := focusedIndex(); cur >= 0 && cur < len(items) {
+		prevID = items[cur].ID
+	}
+	items = items[:0]
+	rawOffset = 0
+	totalLibraryItems = 0
+	hasMoreItems = false
+	fetchLibraryBatch(120)
+	if len(items) == 0 {
+		scrollPos = 0
+		targetScroll = 0
+		hoveredIdx = -1
+		sidebarDirty = true
+		return
+	}
+	if prevID != "" {
+		if idx := findItemIndex(prevID); idx >= 0 {
+			scrollPos = float64(idx)
+			targetScroll = float64(idx)
+		}
+	}
+	if targetScroll >= float64(len(items)) {
+		targetScroll = float64(len(items) - 1)
+		scrollPos = targetScroll
+	}
+	if targetScroll < 0 {
+		targetScroll = 0
+		scrollPos = 0
+	}
+	sidebarDirty = true
+}
+
+func fetchLibraryBatch(batchSize int) int {
+	if loadingMore || batchSize <= 0 {
+		return 0
+	}
+	loadingMore = true
+	defer func() { loadingMore = false }()
+	added := 0
+	for tries := 0; tries < 4 && added < batchSize; tries++ {
+		res, err := wasmplugin.CallHost("library.listItems", map[string]any{
+			"limit":  batchSize,
+			"offset": rawOffset,
+		})
+		if err != nil {
+			wasmplugin.Log("warn", "album-gallery listItems failed", err.Error())
+			hasMoreItems = false
+			break
+		}
+		m, ok := res.(map[string]any)
+		if !ok {
+			hasMoreItems = false
+			break
+		}
+		rawItems, _ := m["items"].([]any)
+		totalF, _ := m["total"].(float64)
+		totalLibraryItems = int(totalF)
+		if len(rawItems) == 0 {
+			hasMoreItems = false
+			break
+		}
+		for _, entry := range rawItems {
+			im, ok := entry.(map[string]any)
+			if !ok || !isImageItem(im) {
+				continue
+			}
+			id, _ := im["id"].(string)
+			if id == "" {
+				continue
+			}
+			name, _ := im["name"].(string)
+			filename, _ := im["filename"].(string)
+			ext, _ := im["extension"].(string)
+			mime, _ := im["mimeType"].(string)
+			dom, _ := im["dominantColor"].(string)
+			wf, _ := im["width"].(float64)
+			hf, _ := im["height"].(float64)
+			w := int(wf)
+			h := int(hf)
+			if name == "" {
+				name = filename
+			}
+			if ext == "" {
+				ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
+			}
+			items = append(items, albumItem{
+				ID:            id,
+				Name:          name,
+				Filename:      filename,
+				Extension:     strings.ToUpper(ext),
+				MimeType:      mime,
+				Width:         w,
+				Height:        h,
+				DominantColor: dom,
+				AspectLabel:   aspectRatioLabel(w, h),
+			})
+			added++
+		}
+		rawOffset += len(rawItems)
+		hasMoreItems = rawOffset < totalLibraryItems && len(rawItems) >= batchSize
+		if !hasMoreItems {
+			break
+		}
+	}
+	return added
+}
+
+func findItemIndex(id string) int {
+	for i := range items {
+		if items[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func rackStep() (dx, dy, dz float64) {
+	switch spacingMode {
+	case "compact":
+		return 0.19, 0.115, -0.22
+	case "wide":
+		return 0.31, 0.185, -0.36
+	default:
+		return 0.24, 0.145, -0.28
+	}
+}
+
+func rackRotY() float64 {
+	switch angleMode {
+	case "gentle":
+		return -0.30
+	case "steep":
+		return -0.68
+	default:
+		return -0.48
+	}
+}
+
+func transitionDurations() (expand, ret float64) {
+	switch transitionMode {
+	case "snappy":
+		return 0.22, 0.26
+	case "slow":
+		return 0.50, 0.58
+	default:
+		return 0.34, 0.40
+	}
+}
+
+func slotBasePose(idx int) nodePose {
+	d := float64(idx) - scrollPos
+	sx, sy, sz := rackStep()
+	return nodePose{
+		pos:   [3]float64{d * sx, d * sy, d * sz},
+		rotX:  baseRotX,
+		rotY:  rackRotY(),
+		rotZ:  0.0,
+		scale: 1.0,
+	}
+}
+
+func easeOutCubic(t float64) float64 {
+	u := 1.0 - t
+	return 1.0 - u*u*u
+}
+
+func easeInOutCubic(t float64) float64 {
+	if t < 0.5 {
+		return 4.0 * t * t * t
+	}
+	u := -2.0*t + 2.0
+	return 1.0 - u*u*u/2.0
+}
+
+func lerp(a, b, t float64) float64 {
+	return a + (b-a)*t
+}
+
+func computeAlbumPose(idx int) nodePose {
+	p := slotBasePose(idx)
+	h := hoverAnim[idx]
+
+	slideDist := 0.56
+	switch hoverLiftMode {
+	case "off":
+		slideDist = 0.0
+	case "high":
+		slideDist = 0.84
+	}
+
+	if slideDist > 0 && h > 0.001 && !(phase != phaseIdle && idx == transitionIdx) {
+		he := easeOutCubic(clamp01(h))
+		ry := rackRotY()
+		p.pos[0] += math.Cos(ry) * slideDist * he
+		p.pos[2] += -math.Sin(ry) * slideDist * he
+	}
+
+	if phase != phaseIdle && idx == transitionIdx {
+		var t float64
+		if phase == phaseExpanding {
+			t = easeInOutCubic(clamp01(transitionProg))
+		} else if phase == phasePreviewing {
+			t = 1.0
+		} else {
+			t = easeOutCubic(clamp01(transitionProg))
+		}
+		arc := math.Sin(t * math.Pi)
+		expPose := expandedPose()
+		p.pos[0] = lerp(p.pos[0], expPose.pos[0], t)
+		p.pos[1] = lerp(p.pos[1], expPose.pos[1], t) + 0.18*arc
+		p.pos[2] = lerp(p.pos[2], expPose.pos[2], t) + 0.45*arc
+		p.rotX = lerp(p.rotX, expPose.rotX, t)
+		p.rotY = lerp(p.rotY, expPose.rotY, t)
+		p.rotZ = lerp(p.rotZ, expPose.rotZ, t)
+		p.scale = lerp(p.scale, expPose.scale, t)
+	} else if phase != phaseIdle && transitionIdx >= 0 {
+		t := clamp01(transitionProg)
+		if phase == phaseExpanding {
+			t = easeOutCubic(t)
+		} else if phase == phasePreviewing {
+			t = 1.0
+		}
+		p.pos[2] -= 0.42 * t
+	}
+	return p
+}
+
+func expandedPose() nodePose {
+	eye := vec3{camPos[0], camPos[1], camPos[2]}
+	tgt := vec3{camTarget[0], camTarget[1], camTarget[2]}
+	dir := tgt.sub(eye).norm()
+	dist := 2.45
+	pos := eye.add(dir.mul(dist))
+	pitch := math.Asin(-dir.y)
+	yaw := math.Atan2(-dir.x, -dir.z)
+	return nodePose{
+		pos:   [3]float64{pos.x, pos.y, pos.z},
+		rotX:  -pitch,
+		rotY:  yaw,
+		rotZ:  0.0,
+		scale: 1.18,
+	}
+}
+
+func clamp01(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+func albumEdgeColor(dom string) [4]float32 {
+	base := [3]float32{0.82, 0.84, 0.88}
+	if isDarkTheme {
+		base = [3]float32{0.34, 0.36, 0.42}
+	}
+	rgb := parseHexColorRGB(dom, base)
+	mix := float32(0.72)
+	return [4]float32{
+		rgb[0]*mix + base[0]*(1-mix),
+		rgb[1]*mix + base[1]*(1-mix),
+		rgb[2]*mix + base[2]*(1-mix),
+		1.0,
+	}
+}
+
+func glassBaseColor() [4]float32 {
+	switch glassMode {
+	case "subtle":
+		if isDarkTheme {
+			return [4]float32{0.82, 0.88, 0.96, 0.045}
+		}
+		return [4]float32{0.94, 0.97, 1.0, 0.04}
+	default:
+		if isDarkTheme {
+			return [4]float32{0.86, 0.92, 0.98, 0.085}
+		}
+		return [4]float32{0.95, 0.98, 1.0, 0.075}
+	}
+}
+
+func rebuildSceneWindow(force bool) {
+	if len(items) == 0 {
+		sceneBuilt = false
+		return
+	}
+	center := int(math.Round(scrollPos))
+	if center < 0 {
+		center = 0
+	}
+	if center >= len(items) {
+		center = len(items) - 1
+	}
+	ns := center - windowRadius
+	if ns < 0 {
+		ns = 0
+	}
+	ne := center + windowRadius
+	if ne > len(items) {
+		ne = len(items)
+	}
+	if !force && sceneBuilt && ns == windowStart && ne == windowEnd {
+		return
+	}
+	windowStart = ns
+	windowEnd = ne
+	count := ne - ns
+
+	showGlass := glassMode != "off"
+	mult := 4
+	if showGlass {
+		mult = 5
+	}
+	prims := make([]map[string]any, 0, count*mult)
+	textures := make([]map[string]any, 0, count)
+
+	frameCol := [4]float32{0.96, 0.97, 0.99, 1.0}
+	trayCol := [4]float32{0.34, 0.35, 0.39, 1.0}
+	if isDarkTheme {
+		frameCol = [4]float32{0.84, 0.86, 0.90, 1.0}
+		trayCol = [4]float32{0.18, 0.19, 0.23, 1.0}
+	}
+	glassCol := glassBaseColor()
+
+	totalVerts := 0
+	totalTris := 0
+	for i := ns; i < ne; i++ {
+		it := items[i]
+		texIdx := len(textures)
+		textures = append(textures, map[string]any{
+			"itemId": it.ID,
+			"kind":   "thumbnail",
+		})
+		artV, artI, artVC, artTC := buildCoverArtworkGeometryMode(it.Width, it.Height, autoCrop)
+		caseID := fmt.Sprintf("case:album_%d", i)
+		accentID := fmt.Sprintf("accent:album_%d", i)
+		frameID := fmt.Sprintf("reflect:album_%d", i)
+		artID := fmt.Sprintf("art:album_%d", i)
+
+		prims = append(prims,
+			map[string]any{
+				"id":             caseID,
+				"verticesBase64": sharedTrayV,
+				"indicesBase64":  sharedTrayI,
+				"baseColor":      []float32{trayCol[0], trayCol[1], trayCol[2], trayCol[3]},
+				"textureIndex":   -1,
+			},
+			map[string]any{
+				"id":             accentID,
+				"verticesBase64": sharedAccentV,
+				"indicesBase64":  sharedAccentI,
+				"baseColor":      albumEdgeColor(it.DominantColor),
+				"textureIndex":   -1,
+			},
+			map[string]any{
+				"id":             frameID,
+				"verticesBase64": sharedFrameV,
+				"indicesBase64":  sharedFrameI,
+				"baseColor":      []float32{frameCol[0], frameCol[1], frameCol[2], frameCol[3]},
+				"textureIndex":   -1,
+			},
+			map[string]any{
+				"id":             artID,
+				"verticesBase64": artV,
+				"indicesBase64":  artI,
+				"baseColor":      []float32{1.0, 1.0, 1.0, 1.0},
+				"textureIndex":   texIdx,
+			},
+		)
+		totalVerts += sharedTrayVC + sharedAccentVC + sharedFrameVC + artVC
+		totalTris += sharedTrayTC + sharedAccentTC + sharedFrameTC + artTC
+		if showGlass {
+			glassID := fmt.Sprintf("glass:album_%d", i)
+			prims = append(prims, map[string]any{
+				"id":             glassID,
+				"verticesBase64": sharedGlassV,
+				"indicesBase64":  sharedGlassI,
+				"baseColor":      []float32{glassCol[0], glassCol[1], glassCol[2], glassCol[3]},
+				"textureIndex":   -1,
+			})
+			totalVerts += sharedGlassVC
+			totalTris += sharedGlassTC
+		}
+	}
+
+	scene := map[string]any{
+		"primitives":    prims,
+		"textures":      textures,
+		"meshCount":     len(prims),
+		"vertexCount":   totalVerts,
+		"triangleCount": totalTris,
+		"materialCount": count,
+		"worldSpace":    true,
+		"farPlane":      80.0,
+		"boundsMin":     []float32{-8, -8, -16},
+		"boundsMax":     []float32{8, 8, 8},
+		"camera": map[string]any{
+			"pos":    []float64{camPos[0], camPos[1], camPos[2]},
+			"target": []float64{camTarget[0], camTarget[1], camTarget[2]},
+			"fov":    defaultCamFOV,
+		},
+	}
+	clear(lastPoses)
+	_ = wasmplugin.Scene3DSetScene(scene)
+	_ = wasmplugin.Scene3DSetCamera(camPos, camTarget, defaultCamFOV)
+	sceneBuilt = true
+	pushTransforms(true)
+}
+
+func poseDiffers(a, b nodePose) bool {
+	const eps = 1e-4
+	return math.Abs(a.pos[0]-b.pos[0]) > eps ||
+		math.Abs(a.pos[1]-b.pos[1]) > eps ||
+		math.Abs(a.pos[2]-b.pos[2]) > eps ||
+		math.Abs(a.rotX-b.rotX) > eps ||
+		math.Abs(a.rotY-b.rotY) > eps ||
+		math.Abs(a.rotZ-b.rotZ) > eps ||
+		math.Abs(a.scale-b.scale) > eps
+}
+
+func pushTransforms(force bool) {
+	if !sceneBuilt || len(items) == 0 {
+		return
+	}
+	prefixes := []string{"case:", "accent:", "reflect:", "art:"}
+	if glassMode != "off" {
+		prefixes = append(prefixes, "glass:")
+	}
+	updates := make([]map[string]any, 0, (windowEnd-windowStart)*len(prefixes))
+	for i := windowStart; i < windowEnd; i++ {
+		pose := computeAlbumPose(i)
+		prev, ok := lastPoses[i]
+		if !force && ok && !poseDiffers(prev, pose) {
+			continue
+		}
+		lastPoses[i] = pose
+		pos := []float64{pose.pos[0], pose.pos[1], pose.pos[2]}
+		scale := []float64{pose.scale, pose.scale, pose.scale}
+		for _, prefix := range prefixes {
+			updates = append(updates, map[string]any{
+				"id":    fmt.Sprintf("%salbum_%d", prefix, i),
+				"pos":   pos,
+				"rotX":  pose.rotX,
+				"rotY":  pose.rotY,
+				"rotZ":  pose.rotZ,
+				"scale": scale,
+			})
+		}
+	}
+	if len(updates) > 0 {
+		_ = wasmplugin.Scene3DSetTransforms(updates)
+	}
+}
+
+func pickAlbum(px, py float64) int {
+	if !sceneBuilt || len(items) == 0 || px < 0 || py < 0 || phase != phaseIdle {
+		return -1
+	}
+	orig, dir := screenToRay(px, py, viewportW, viewportH, camPos, camTarget, defaultCamFOV)
+	bestIdx := -1
+	bestT := 1e9
+	for i := windowStart; i < windowEnd; i++ {
+		pose := computeAlbumPose(i)
+		if t, hit := intersectCaseOBB(orig, dir, pose); hit && t < bestT {
+			bestT = t
+			bestIdx = i
+		}
+	}
+	return bestIdx
+}
+
+func beginExpandToPreview(idx int) {
+	if idx < 0 || idx >= len(items) || phase != phaseIdle {
+		return
+	}
+	it := items[idx]
+	targetScroll = float64(idx)
+	transitionIdx = idx
+	transitionID = it.ID
+	sidebarDirty = true
+	if reducedMotion {
+		scrollPos = float64(idx)
+		phase = phasePreviewing
+		transitionProg = 1.0
+		pushTransforms(true)
+		_ = wasmplugin.PreviewOpen(it.ID)
+		return
+	}
+	phase = phaseExpanding
+	transitionProg = 0.0
+	renderSidebar(false)
+}
+
+func handlePreviewClosed(itemID string) {
+	if itemID == "" {
+		itemID = transitionID
+	}
+	idx := findItemIndex(itemID)
+	if idx < 0 {
+		idx = transitionIdx
+	}
+	if idx < 0 || idx >= len(items) {
+		phase = phaseIdle
+		transitionIdx = -1
+		transitionID = ""
+		transitionProg = 0.0
+		sidebarDirty = true
+		return
+	}
+	transitionIdx = idx
+	transitionID = items[idx].ID
+	targetScroll = float64(idx)
+	if reducedMotion {
+		scrollPos = float64(idx)
+		rebuildSceneWindow(false)
+		phase = phaseIdle
+		transitionIdx = -1
+		transitionID = ""
+		transitionProg = 0.0
+		pushTransforms(true)
+		sidebarDirty = true
+		return
+	}
+	if idx < windowStart+2 || idx >= windowEnd-2 {
+		scrollPos = float64(idx)
+		rebuildSceneWindow(true)
+	}
+	phase = phaseReturning
+	transitionProg = 1.0
+	sidebarDirty = true
+}
+
+func focusedIndex() int {
+	if len(items) == 0 {
+		return -1
+	}
+	if hoveredIdx >= 0 && hoveredIdx < len(items) {
+		return hoveredIdx
+	}
+	idx := int(math.Round(scrollPos))
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(items) {
+		idx = len(items) - 1
+	}
+	return idx
+}
+
+func clampScroll() {
+	if len(items) == 0 {
+		targetScroll = 0
+		return
+	}
+	if targetScroll < 0 {
+		targetScroll = 0
+	}
+	maxIdx := float64(len(items) - 1)
+	if targetScroll > maxIdx {
+		targetScroll = maxIdx
+	}
+}
+
+func handlePointerMove(x, y float64) {
+	pointerX = x
+	pointerY = y
+	if pointerDown && phase == phaseIdle && len(items) > 0 {
+		dx := x - dragStartX
+		dy := y - dragStartY
+		if math.Abs(dx) > 5 || math.Abs(dy) > 5 {
+			dragging = true
+			dragMoved = true
+		}
+		if dragging {
+			delta := (dx - dy*0.6) * -0.0085
+			targetScroll = dragStartPos + delta
+			clampScroll()
+			hoveredIdx = -1
+			sidebarDirty = true
+			return
+		}
+	}
+	nextHover := pickAlbum(x, y)
+	if nextHover != hoveredIdx {
+		hoveredIdx = nextHover
+		sidebarDirty = true
+	}
+}
+
+func handlePointerDown(x, y float64, isLeft bool) {
+	if !isLeft {
+		return
+	}
+	pointerX = x
+	pointerY = y
+	pointerDown = true
+	dragging = false
+	dragMoved = false
+	dragStartX = x
+	dragStartY = y
+	dragStartPos = targetScroll
+}
+
+func handlePointerUp() {
+	if !pointerDown {
+		return
+	}
+	pointerDown = false
+	if dragMoved {
+		dragging = false
+		dragMoved = false
+		hoveredIdx = pickAlbum(pointerX, pointerY)
+		sidebarDirty = true
+		return
+	}
+	if phase == phaseIdle && len(items) > 0 {
+		hit := pickAlbum(pointerX, pointerY)
+		if hit >= 0 {
+			beginExpandToPreview(hit)
+		}
+	}
+}
+
+func handlePointerLeave() {
+	pointerDown = false
+	dragging = false
+	dragMoved = false
+	pointerX = -1
+	pointerY = -1
+	if hoveredIdx != -1 {
+		hoveredIdx = -1
+		sidebarDirty = true
+	}
+}
+
+func onPointer(ev wasmplugin.PointerEvent) {
+	switch ev.Kind {
+	case wasmplugin.PointerMove:
+		handlePointerMove(float64(ev.X), float64(ev.Y))
+	case wasmplugin.PointerDown:
+		handlePointerDown(float64(ev.X), float64(ev.Y), ev.Button == wasmplugin.MouseLeft)
+	case wasmplugin.PointerUp:
+		handlePointerUp()
+	case wasmplugin.PointerLeave:
+		handlePointerLeave()
+	}
+}
+
+func onEvent(ev map[string]any) {
+	typ, _ := ev["type"].(string)
+	switch typ {
+	case "resize":
+		if w, ok := ev["width"].(float64); ok && w > 0 {
+			viewportW = w
+		}
+		if h, ok := ev["height"].(float64); ok && h > 0 {
+			viewportH = h
+		}
+
+	case "appStateChanged":
+		if st, ok := ev["state"].(map[string]any); ok {
+			applyAppState(st)
+		}
+
+	case "previewOpened":
+		if id, ok := ev["itemId"].(string); ok && id != "" {
+			if phase == phasePreviewing || phase == phaseExpanding {
+				if idx := findItemIndex(id); idx >= 0 {
+					transitionIdx = idx
+					transitionID = id
+					targetScroll = float64(idx)
+					scrollPos = float64(idx)
+					rebuildSceneWindow(false)
+					sidebarDirty = true
+				}
+			}
+		}
+
+	case "previewClosed":
+		id, _ := ev["itemId"].(string)
+		handlePreviewClosed(id)
+
+	case "wheel":
+		if phase != phaseIdle || len(items) == 0 {
+			return
+		}
+		dx, _ := ev["deltaX"].(float64)
+		dy, _ := ev["deltaY"].(float64)
+		delta := dy
+		if math.Abs(dx) > math.Abs(dy) {
+			delta = dx
+		}
+		if math.Abs(delta) < 0.01 {
+			return
+		}
+		step := delta * 0.016
+		if step > 4.0 {
+			step = 4.0
+		}
+		if step < -4.0 {
+			step = -4.0
+		}
+		targetScroll += step
+		clampScroll()
+		hoveredIdx = pickAlbum(pointerX, pointerY)
+		sidebarDirty = true
+
+	case "pointerMove":
+		x, _ := ev["x"].(float64)
+		y, _ := ev["y"].(float64)
+		handlePointerMove(x, y)
+
+	case "pointerDown":
+		btn, _ := ev["button"].(string)
+		x, _ := ev["x"].(float64)
+		y, _ := ev["y"].(float64)
+		handlePointerDown(x, y, btn == "left" || btn == "")
+
+	case "pointerUp":
+		handlePointerUp()
+
+	case "pointerLeave":
+		handlePointerLeave()
+
+	case "shortcut", "action":
+		actionID, _ := ev["actionId"].(string)
+		val, _ := ev["value"].(string)
+		handleUIAction(actionID, val)
+	}
+}
+
+func handleUIAction(actionID, value string) {
+	switch actionID {
+	case "album.next":
+		if phase != phaseIdle || len(items) == 0 {
+			return
+		}
+		targetScroll = math.Round(targetScroll) + 1
+		clampScroll()
+		sidebarDirty = true
+	case "album.prev":
+		if phase != phaseIdle || len(items) == 0 {
+			return
+		}
+		targetScroll = math.Round(targetScroll) - 1
+		clampScroll()
+		sidebarDirty = true
+	case "album.first":
+		if phase != phaseIdle || len(items) == 0 {
+			return
+		}
+		targetScroll = 0
+		sidebarDirty = true
+	case "album.last":
+		if phase != phaseIdle || len(items) == 0 {
+			return
+		}
+		targetScroll = float64(len(items) - 1)
+		sidebarDirty = true
+	case "album.open":
+		if phase == phaseIdle {
+			if idx := focusedIndex(); idx >= 0 {
+				beginExpandToPreview(idx)
+			}
+		}
+	case "album.spacing":
+		if value != "" {
+			spacingMode = value
+			pushTransforms(true)
+			sidebarDirty = true
+		}
+	case "album.angle":
+		if value != "" {
+			angleMode = value
+			pushTransforms(true)
+			sidebarDirty = true
+		}
+	case "album.glass":
+		if value != "" {
+			glassMode = value
+			rebuildSceneWindow(true)
+			pushTransforms(true)
+			sidebarDirty = true
+		}
+	case "album.hover":
+		if value != "" {
+			hoverLiftMode = value
+			pushTransforms(true)
+			sidebarDirty = true
+		}
+	case "album.transition":
+		if value != "" {
+			transitionMode = value
+			sidebarDirty = true
+		}
+	case "album.autoCrop":
+		autoCrop = !autoCrop
+		rebuildSceneWindow(true)
+		pushTransforms(true)
+		sidebarDirty = true
+	case "album.reset":
+		spacingMode = "studio"
+		angleMode = "classic"
+		glassMode = "glossy"
+		hoverLiftMode = "gentle"
+		transitionMode = "normal"
+		autoCrop = true
+		targetScroll = 0
+		rebuildSceneWindow(true)
+		pushTransforms(true)
+		sidebarDirty = true
+	case "album.refresh":
+		loadLibraryImages()
+		rebuildSceneWindow(true)
+		pushTransforms(true)
+		sidebarDirty = true
+	}
+}
+
+func onFrame(dt float32, _, _ uint32) {
+	step := float64(dt)
+	if step <= 0 || step > 0.05 {
+		step = 0.016
+	}
+
+	if len(items) == 0 {
+		if sidebarDirty {
+			renderSidebar(false)
+		}
+		return
+	}
+
+	scrollAlpha := 1.0 - math.Exp(-10.5*step)
+	if reducedMotion {
+		scrollPos = targetScroll
+	} else {
+		scrollPos += (targetScroll - scrollPos) * scrollAlpha
+		if math.Abs(targetScroll-scrollPos) < 0.0008 {
+			scrollPos = targetScroll
+		}
+	}
+
+	center := int(math.Round(scrollPos))
+	if hasMoreItems && !loadingMore && len(items)-center < 24 {
+		if fetchLibraryBatch(120) > 0 {
+			rebuildSceneWindow(true)
+			sidebarDirty = true
+		}
+	}
+	if center-windowStart < rebuildMargin && windowStart > 0 {
+		rebuildSceneWindow(false)
+	} else if windowEnd-center < rebuildMargin && windowEnd < len(items) {
+		rebuildSceneWindow(false)
+	}
+
+	hoverIn := 1.0 - math.Exp(-14.0*step)
+	hoverOut := 1.0 - math.Exp(-10.0*step)
+	for i := windowStart; i < windowEnd; i++ {
+		target := 0.0
+		if i == hoveredIdx && phase == phaseIdle && hoverLiftMode != "off" {
+			target = 1.0
+		}
+		cur := hoverAnim[i]
+		rate := hoverOut
+		if target > cur {
+			rate = hoverIn
+		}
+		if reducedMotion {
+			cur = target
+		} else {
+			cur += (target - cur) * rate
+			if math.Abs(target-cur) < 0.002 {
+				cur = target
+			}
+		}
+		if cur == 0 {
+			delete(hoverAnim, i)
+		} else {
+			hoverAnim[i] = cur
+		}
+	}
+
+	expandDur, returnDur := transitionDurations()
+	switch phase {
+	case phaseExpanding:
+		transitionProg += step / expandDur
+		if transitionProg >= 1.0 {
+			transitionProg = 1.0
+			phase = phasePreviewing
+			pushTransforms(true)
+			if transitionID != "" {
+				_ = wasmplugin.PreviewOpen(transitionID)
+			}
+			sidebarDirty = true
+		}
+	case phaseReturning:
+		transitionProg -= step / returnDur
+		if transitionProg <= 0.0 {
+			transitionProg = 0.0
+			phase = phaseIdle
+			transitionIdx = -1
+			transitionID = ""
+			sidebarDirty = true
+		}
+	}
+
+	pushTransforms(false)
+	if sidebarDirty {
+		renderSidebar(false)
+	}
+}
+
+func renderSidebar(force bool) {
+	idx := focusedIndex()
+	title := "No images"
+	dims := "—"
+	counter := "0 / 0"
+	if idx >= 0 && idx < len(items) {
+		it := items[idx]
+		title = it.Name
+		if len([]rune(title)) > 28 {
+			r := []rune(title)
+			title = string(r[:27]) + "…"
+		}
+		if it.Width > 0 && it.Height > 0 {
+			dims = fmt.Sprintf("%d×%d · %s", it.Width, it.Height, it.Extension)
+		} else {
+			dims = it.Extension
+		}
+		counter = fmt.Sprintf("%d / %d", idx+1, len(items))
+		if hasMoreItems {
+			counter = fmt.Sprintf("%d / %d+", idx+1, len(items))
+		}
+	}
+	key := fmt.Sprintf("%d|%s|%s|%s|%s|%s|%s|%s|%t", idx, title, counter, spacingMode, angleMode, glassMode, hoverLiftMode, transitionMode, autoCrop)
+	if !force && key == lastSidebarKey {
+		sidebarDirty = false
+		return
+	}
+	lastSidebarKey = key
+	sidebarDirty = false
+
+	_ = wasmplugin.UIRenderSidebar(map[string]any{
+		"type":    "panel",
+		"padding": 12,
+		"gap":     12,
+		"children": []map[string]any{
+			{
+				"type":  "sidebarHeader",
+				"title": "Album Gallery",
+			},
+			{
+				"type":    "card",
+				"padding": 10,
+				"gap":     4,
+				"children": []map[string]any{
+					{
+						"type":  "row",
+						"align": "between",
+						"children": []map[string]any{
+							{"type": "text", "text": title, "fontSize": 12, "weight": "semibold"},
+							{"type": "badge", "text": counter},
+						},
+					},
+					{"type": "text", "text": dims, "fontSize": 11, "tone": "muted"},
+				},
+			},
+			{"type": "divider"},
+			{"type": "text", "text": "LAYOUT", "fontSize": 10, "weight": "semibold", "tone": "faint"},
+			{
+				"type": "column",
+				"gap":  6,
+				"children": []map[string]any{
+					{"type": "text", "text": "Spacing", "fontSize": 12, "tone": "muted"},
+					{
+						"type":     "select",
+						"actionId": "album.spacing",
+						"value":    spacingMode,
+						"options": []map[string]any{
+							{"value": "compact", "label": "Compact"},
+							{"value": "studio", "label": "Studio"},
+							{"value": "wide", "label": "Wide"},
+						},
+					},
+					{"type": "text", "text": "Rack Angle", "fontSize": 12, "tone": "muted"},
+					{
+						"type":     "select",
+						"actionId": "album.angle",
+						"value":    angleMode,
+						"options": []map[string]any{
+							{"value": "gentle", "label": "Gentle (-18°)"},
+							{"value": "classic", "label": "Classic (-32°)"},
+							{"value": "steep", "label": "Steep (-42°)"},
+						},
+					},
+				},
+			},
+			{"type": "divider"},
+			{"type": "text", "text": "APPEARANCE", "fontSize": 10, "weight": "semibold", "tone": "faint"},
+			{
+				"type": "column",
+				"gap":  6,
+				"children": []map[string]any{
+					{"type": "text", "text": "Acrylic Case", "fontSize": 12, "tone": "muted"},
+					{
+						"type":     "select",
+						"actionId": "album.glass",
+						"value":    glassMode,
+						"options": []map[string]any{
+							{"value": "glossy", "label": "Crystal Clear"},
+							{"value": "subtle", "label": "Subtle"},
+							{"value": "off", "label": "Off"},
+						},
+					},
+					{
+						"type":     "toggle",
+						"actionId": "album.autoCrop",
+						"text":     "Auto-Crop (1:1)",
+						"subtext":  "Center-crop cover art to square",
+						"checked":  autoCrop,
+					},
+				},
+			},
+			{"type": "divider"},
+			{"type": "text", "text": "MOTION", "fontSize": 10, "weight": "semibold", "tone": "faint"},
+			{
+				"type": "column",
+				"gap":  6,
+				"children": []map[string]any{
+					{"type": "text", "text": "Hover Slide", "fontSize": 12, "tone": "muted"},
+					{
+						"type":     "select",
+						"actionId": "album.hover",
+						"value":    hoverLiftMode,
+						"options": []map[string]any{
+							{"value": "gentle", "label": "Gentle"},
+							{"value": "high", "label": "Wide"},
+							{"value": "off", "label": "Off"},
+						},
+					},
+					{"type": "text", "text": "Transition Speed", "fontSize": 12, "tone": "muted"},
+					{
+						"type":     "select",
+						"actionId": "album.transition",
+						"value":    transitionMode,
+						"options": []map[string]any{
+							{"value": "snappy", "label": "Snappy"},
+							{"value": "normal", "label": "Normal"},
+							{"value": "slow", "label": "Slow"},
+						},
+					},
+				},
+			},
+			{"type": "spacer"},
+			{
+				"type": "row",
+				"gap":  8,
+				"children": []map[string]any{
+					{"type": "button", "text": "Refresh", "actionId": "album.refresh", "variant": "secondary", "flexGrow": 1},
+					{"type": "button", "text": "Reset", "actionId": "album.reset", "variant": "ghost"},
+				},
+			},
+		},
+	})
+}

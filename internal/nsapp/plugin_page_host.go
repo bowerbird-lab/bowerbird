@@ -302,6 +302,9 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 	var previewActiveIDCached atomic.Value
 	previewActiveIDCached.Store("")
 	if ws != nil {
+		var lastPreviewOpen bool
+		var lastPreviewItemID string
+		previewEffectInit := false
 		cx.Effect(func() {
 			isOpen := ws.previewOpen != nil && ws.previewOpen.Get()
 			previewOpenCached.Store(isOpen)
@@ -312,6 +315,33 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				}
 			}
 			previewActiveIDCached.Store(id)
+			if !previewEffectInit {
+				previewEffectInit = true
+				lastPreviewOpen = isOpen
+				lastPreviewItemID = id
+				return
+			}
+			if isOpen != lastPreviewOpen || (isOpen && id != lastPreviewItemID) {
+				prevID := lastPreviewItemID
+				lastPreviewOpen = isOpen
+				lastPreviewItemID = id
+				evType := "previewClosed"
+				evItemID := prevID
+				if isOpen {
+					evType = "previewOpened"
+					evItemID = id
+				}
+				dispatchAny(map[string]any{
+					"type":   evType,
+					"open":   isOpen,
+					"itemId": evItemID,
+				})
+				dispatchAny(map[string]any{
+					"type":   "previewStateChanged",
+					"open":   isOpen,
+					"itemId": evItemID,
+				})
+			}
 		})
 	}
 	cachedAppState := buildPluginAppState(cx, host, ws, false)
@@ -1770,6 +1800,14 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 					u.HasPos = true
 					u.Pos = parseScene3DVec3Arg(um["pos"])
 					u.RotY = pluginFloatArg(um["rotY"], 0)
+				}
+				_, hasRotX := um["rotX"]
+				_, hasRotZ := um["rotZ"]
+				if hasRotX || hasRotZ {
+					u.HasRot = true
+					u.RotX = pluginFloatArg(um["rotX"], 0)
+					u.RotY = pluginFloatArg(um["rotY"], u.RotY)
+					u.RotZ = pluginFloatArg(um["rotZ"], 0)
 				}
 				if _, has := um["scale"]; has {
 					u.HasScale = true
