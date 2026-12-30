@@ -174,14 +174,21 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
       }
     }
     if (Array.isArray(ui.inspector)) {
+      const hasPreview = Boolean(native || previewEntry || previewNativeEntry);
       const seenActionIds = new Set<string>();
       for (const action of ui.inspector) {
         const id = typeof action?.id === "string" ? action.id : "";
         const title = typeof action?.title === "string" ? action.title.trim() : "";
         const type = action?.type;
         const win = typeof action?.window === "string" ? action.window : "";
-        if (!id || /[/\\]/.test(id) || seenActionIds.has(id) || !title || type !== "window" || !windowIds.has(win)) {
+        const icon = typeof action?.icon === "string" ? action.icon : "";
+        const placement = typeof action?.placement === "string" ? action.placement.trim().toLowerCase() : "";
+        const validPlacement = placement === "" || placement === "footer" || placement === "more";
+        const validTarget = (type === "window" && windowIds.has(win)) || (type === "preview" && hasPreview);
+        if (!id || /[/\\]/.test(id) || seenActionIds.has(id) || !title || !validPlacement || !validTarget) {
           errors.push(`Invalid inspector action '${id}'`);
+        } else if (icon && !isSafeRelativePath(icon)) {
+          errors.push(`Plugin inspector icon must stay inside its directory: '${icon}'`);
         } else {
           seenActionIds.add(id);
         }

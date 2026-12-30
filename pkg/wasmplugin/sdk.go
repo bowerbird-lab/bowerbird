@@ -110,6 +110,19 @@ func rawScene3DCommit(metaPtr, metaLen uint32) int32
 //go:wasmimport bowerbird scene3d_render_thumb
 func rawScene3DRenderThumb(width, height, flags, metaPtr, metaLen uint32) int32
 
+//go:wasmimport bowerbird gpu_create_buffer
+func rawGPUCreateBuffer(usage, size, dataPtr, dataLen uint32) uint32
+
+//go:wasmimport bowerbird gpu_write_buffer
+func rawGPUWriteBuffer(handle, offset, dataPtr, dataLen uint32) int32
+
+const (
+	GPUBufferVertex  uint32 = 0
+	GPUBufferIndex   uint32 = 1
+	GPUBufferUniform uint32 = 2
+	GPUBufferStorage uint32 = 3
+)
+
 const (
 	PointerDown  uint32 = 0
 	PointerMove  uint32 = 1
@@ -1303,6 +1316,139 @@ func InputUnlockPointer() error {
 
 func FrameSetContinuous(enabled bool) error {
 	_, err := CallHost("frame.setContinuous", map[string]any{"enabled": enabled})
+	return err
+}
+
+func InputSetInteractive(enabled bool) error {
+	_, err := CallHost("input.setInteractive", map[string]any{"enabled": enabled})
+	return err
+}
+
+func GPUCreateShader(wgsl string) (uint32, error) {
+	res, err := CallHost("gpu.createShader", map[string]any{"wgsl": wgsl})
+	if err != nil {
+		return 0, err
+	}
+	if f, ok := res.(float64); ok && f > 0 {
+		return uint32(f), nil
+	}
+	return 0, errors.New("gpu.createShader returned invalid handle")
+}
+
+func GPUCreateBufferRaw(usage uint32, size uint32, data []byte) (uint32, error) {
+	var ptr, length uint32
+	if len(data) > 0 {
+		ptr = uint32(uintptr(unsafe.Pointer(&data[0])))
+		length = uint32(len(data))
+	}
+	h := rawGPUCreateBuffer(usage, size, ptr, length)
+	if h == 0 {
+		return 0, errors.New("gpu_create_buffer failed")
+	}
+	return h, nil
+}
+
+func GPUWriteBufferRaw(handle, offset uint32, data []byte) error {
+	if handle == 0 || len(data) == 0 {
+		return nil
+	}
+	ptr := uint32(uintptr(unsafe.Pointer(&data[0])))
+	if rawGPUWriteBuffer(handle, offset, ptr, uint32(len(data))) != 0 {
+		return errors.New("gpu_write_buffer failed")
+	}
+	return nil
+}
+
+func GPUCreateTextureRGBA(width, height uint32, mipmaps bool, rgba []byte) (uint32, error) {
+	args := map[string]any{
+		"width":   width,
+		"height":  height,
+		"mipmaps": mipmaps,
+	}
+	if len(rgba) > 0 {
+		args["rgba"] = base64.StdEncoding.EncodeToString(rgba)
+	}
+	res, err := CallHost("gpu.createTexture", args)
+	if err != nil {
+		return 0, err
+	}
+	if f, ok := res.(float64); ok && f > 0 {
+		return uint32(f), nil
+	}
+	return 0, errors.New("gpu.createTexture returned invalid handle")
+}
+
+func GPULoadCurrentItemTexture(mipmaps bool, maxEdge int) (uint32, int, int, error) {
+	args := map[string]any{"mipmaps": mipmaps}
+	if maxEdge > 0 {
+		args["maxEdge"] = maxEdge
+	}
+	res, err := CallHost("gpu.loadCurrentItemTexture", args)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	m, _ := res.(map[string]any)
+	tex, _ := m["texture"].(float64)
+	w, _ := m["width"].(float64)
+	h, _ := m["height"].(float64)
+	if tex <= 0 {
+		return 0, 0, 0, errors.New("gpu.loadCurrentItemTexture returned invalid handle")
+	}
+	return uint32(tex), int(w), int(h), nil
+}
+
+func GPUCreateSampler(filter, address string) (uint32, error) {
+	res, err := CallHost("gpu.createSampler", map[string]any{
+		"filter":  filter,
+		"address": address,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if f, ok := res.(float64); ok && f > 0 {
+		return uint32(f), nil
+	}
+	return 0, errors.New("gpu.createSampler returned invalid handle")
+}
+
+func GPUCreatePipeline(desc map[string]any) (uint32, error) {
+	res, err := CallHost("gpu.createPipeline", desc)
+	if err != nil {
+		return 0, err
+	}
+	if f, ok := res.(float64); ok && f > 0 {
+		return uint32(f), nil
+	}
+	return 0, errors.New("gpu.createPipeline returned invalid handle")
+}
+
+func GPUCreateBindGroup(pipeline, group uint32, entries []map[string]any) (uint32, error) {
+	res, err := CallHost("gpu.createBindGroup", map[string]any{
+		"pipeline": pipeline,
+		"group":    group,
+		"entries":  entries,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if f, ok := res.(float64); ok && f > 0 {
+		return uint32(f), nil
+	}
+	return 0, errors.New("gpu.createBindGroup returned invalid handle")
+}
+
+func GPUSubmit(commands []map[string]any) error {
+	_, err := CallHost("gpu.submit", map[string]any{"commands": commands})
+	return err
+}
+
+func GPURelease(handle uint32) error {
+	_, err := CallHost("gpu.release", map[string]any{"handle": handle})
+	return err
+}
+
+func GPURequestRender() error {
+	_, err := CallHost("gpu.requestRender", nil)
 	return err
 }
 

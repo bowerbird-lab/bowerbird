@@ -72,10 +72,12 @@ type PluginUI struct {
 }
 
 type PluginInspectorAction struct {
-	ID     string `json:"id"`
-	Type   string `json:"type"`
-	Title  string `json:"title"`
-	Window string `json:"window"`
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	Title     string `json:"title"`
+	Window    string `json:"window,omitempty"`
+	Icon      string `json:"icon,omitempty"`
+	Placement string `json:"placement,omitempty"`
 }
 
 type PluginRailAction struct {
@@ -354,10 +356,25 @@ func ValidatePluginManifest(m *PluginManifest) error {
 	for _, page := range m.UI.Pages {
 		pageIDs[page.ID] = true
 	}
+	hasPreview := strings.TrimSpace(m.Native) != "" ||
+		strings.TrimSpace(m.Preview.Renderer) != "" ||
+		strings.TrimSpace(m.Preview.Entry) != "" ||
+		strings.TrimSpace(m.Preview.NativeEntry) != ""
 	actionIDs := map[string]bool{}
-	for _, action := range m.UI.Inspector {
-		if action.ID == "" || strings.ContainsAny(action.ID, "/\\") || actionIDs[action.ID] || strings.TrimSpace(action.Title) == "" || action.Type != "window" || !windowIDs[action.Window] {
+	for i := range m.UI.Inspector {
+		action := &m.UI.Inspector[i]
+		action.Placement = strings.ToLower(strings.TrimSpace(action.Placement))
+		validPlacement := action.Placement == "" || action.Placement == "footer" || action.Placement == "more"
+		validTarget := (action.Type == "window" && windowIDs[action.Window]) || (action.Type == "preview" && hasPreview)
+		if action.ID == "" || strings.ContainsAny(action.ID, "/\\") || actionIDs[action.ID] || strings.TrimSpace(action.Title) == "" || !validPlacement || !validTarget {
 			return fmt.Errorf("invalid inspector action %q", action.ID)
+		}
+		if action.Icon != "" {
+			cleanIcon, err := CleanRelativePluginPath(action.Icon)
+			if err != nil {
+				return fmt.Errorf("plugin inspector icon must stay inside its directory: %q", action.Icon)
+			}
+			action.Icon = cleanIcon
 		}
 		actionIDs[action.ID] = true
 	}

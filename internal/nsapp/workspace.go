@@ -211,6 +211,7 @@ type Workspace struct {
 	previewVariantID        *nsgocore.Signal[string]
 	previewStandaloneItem   *nsgocore.Signal[*core.Item]
 	previewCollectionScoped *nsgocore.Signal[bool]
+	previewPluginOverride   *nsgocore.Signal[string]
 	previewCtrl             *preview.Controller
 	galleryCtrl             *gallery.Controller
 
@@ -448,6 +449,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.previewVariantID = nsgocore.NewSignal(cx, "")
 	w.previewStandaloneItem = nsgocore.NewSignal[*core.Item](cx, nil)
 	w.previewCollectionScoped = nsgocore.NewSignal(cx, false)
+	w.previewPluginOverride = nsgocore.NewSignal(cx, "")
 
 	w.createFolderOpen = nsgocore.NewSignal(cx, false)
 	w.createFolderParent = nsgocore.NewSignal(cx, "")
@@ -892,6 +894,9 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)
+	}
+	if w.previewPluginOverride != nil {
+		w.previewPluginOverride.Set("")
 	}
 	if !w.restoring {
 		w.recordHistory()
@@ -1825,6 +1830,9 @@ func (w *Workspace) clearLibraryState() {
 	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)
+	}
+	if w.previewPluginOverride != nil {
+		w.previewPluginOverride.Set("")
 	}
 	w.filters.Set(applogic.Filters{})
 	w.searchQuery.Set("")
@@ -3169,6 +3177,45 @@ func (w *Workspace) PreviewStandaloneItem() *core.Item {
 	return w.previewStandaloneItem.Get()
 }
 
+func (w *Workspace) PreviewPluginOverride() string {
+	if w == nil || w.previewPluginOverride == nil {
+		return ""
+	}
+	return w.previewPluginOverride.Get()
+}
+
+func (w *Workspace) SetPreviewPluginOverride(pluginID string) {
+	if w == nil || w.previewPluginOverride == nil {
+		return
+	}
+	w.previewPluginOverride.Set(strings.TrimSpace(pluginID))
+}
+
+func (w *Workspace) OpenPreviewWithPlugin(itemID, pluginID string) {
+	if w == nil {
+		return
+	}
+	w.SetPreviewPluginOverride(pluginID)
+	if !w.IsPreviewOpen() {
+		w.OpenPreview(itemID)
+	}
+}
+
+func (w *Workspace) TogglePreviewPlugin(itemID, pluginID string) {
+	if w == nil {
+		return
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" {
+		return
+	}
+	if w.IsPreviewOpen() && w.previewPluginOverride != nil && w.previewPluginOverride.GetUntracked() == pid {
+		w.previewPluginOverride.Set("")
+		return
+	}
+	w.OpenPreviewWithPlugin(itemID, pid)
+}
+
 func (w *Workspace) OpenPreview(id string) {
 	start := time.Now()
 	if w.monitor != nil {
@@ -3302,6 +3349,9 @@ func (w *Workspace) ClosePreview() {
 	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)
+	}
+	if w.previewPluginOverride != nil {
+		w.previewPluginOverride.Set("")
 	}
 	if w.monitor != nil {
 		w.monitor.LogPreviewTiming(w, "close", time.Since(start), fmt.Sprintf("items=%d", w.itemsCount.Load()))

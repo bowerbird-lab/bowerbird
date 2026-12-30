@@ -1,0 +1,61 @@
+{
+  "id": "official.disc-preview",
+  "name": "3D Disc Preview",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "action",
+  "runtime": "wasm",
+  "platforms": [
+    "desktop"
+  ],
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "plugin.wasm",
+    "supportsZoom": false
+  },
+  "description": "Transform any image into an interactive floating 3D iridescent disc with sculpted protrusion waves, magnetic hover lift, click ripples, and custom WGSL shaders.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 10,
+  "icon": "icon.svg",
+  "extensions": [
+    "png",
+    "jpg",
+    "jpeg",
+    "webp",
+    "gif",
+    "bmp",
+    "tif",
+    "tiff",
+    "avif",
+    "heic",
+    "heif",
+    "jxl"
+  ],
+  "mimePrefixes": [
+    "image/"
+  ],
+  "supportsZoom": false,
+  "capabilities": [
+    "preview",
+    "gpu",
+    "wasm"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ]
+  },
+  "ui": {
+    "inspector": [
+      {
+        "id": "disc-mode",
+        "type": "preview",
+        "placement": "more",
+        "title": "3D 碟片预览",
+        "icon": "icon.svg"
+      }
+    ]
+  }
+}

@@ -39,10 +39,14 @@ const (
 )
 
 type InspectorPluginAction struct {
-	PluginID string
-	ActionID string
-	Title    string
-	WindowID string
+	PluginID  string
+	ActionID  string
+	Type      string
+	Title     string
+	WindowID  string
+	IconPath  string
+	Dir       string
+	Placement string
 }
 
 type RailPluginAction struct {
@@ -291,18 +295,58 @@ func (h *Host) InspectorPluginActions(item core.Item) []InspectorPluginAction {
 		if !pluginMatchesItem(pl.Manifest, item) {
 			continue
 		}
+		hasPreview := strings.TrimSpace(pl.Manifest.Preview.NativeEntry) != "" ||
+			strings.TrimSpace(pl.Manifest.Preview.Entry) != "" ||
+			strings.TrimSpace(pl.Manifest.Native) != ""
 		for _, act := range pl.Manifest.UI.Inspector {
-			if act.Type != "window" || act.Window == "" {
-				continue
+			iconPath := strings.TrimSpace(act.Icon)
+			if iconPath == "" {
+				iconPath = strings.TrimSpace(pl.Manifest.Icon)
 			}
-			out = append(out, InspectorPluginAction{
-				PluginID: pl.Manifest.ID,
-				ActionID: act.ID,
-				Title:    act.Title,
-				WindowID: act.Window,
-			})
+			placement := strings.ToLower(strings.TrimSpace(act.Placement))
+			switch act.Type {
+			case "window":
+				if act.Window == "" {
+					continue
+				}
+				if placement == "" {
+					placement = "footer"
+				}
+				out = append(out, InspectorPluginAction{
+					PluginID:  pl.Manifest.ID,
+					ActionID:  act.ID,
+					Type:      "window",
+					Title:     act.Title,
+					WindowID:  act.Window,
+					IconPath:  iconPath,
+					Dir:       pl.Dir,
+					Placement: placement,
+				})
+			case "preview":
+				if !hasPreview {
+					continue
+				}
+				if placement == "" {
+					placement = "more"
+				}
+				out = append(out, InspectorPluginAction{
+					PluginID:  pl.Manifest.ID,
+					ActionID:  act.ID,
+					Type:      "preview",
+					Title:     act.Title,
+					IconPath:  iconPath,
+					Dir:       pl.Dir,
+					Placement: placement,
+				})
+			}
 		}
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PluginID != out[j].PluginID {
+			return out[i].PluginID < out[j].PluginID
+		}
+		return out[i].ActionID < out[j].ActionID
+	})
 	return out
 }
 

@@ -156,6 +156,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 						if ws.previewVariantID != nil {
 							_ = ws.previewVariantID.Get()
 						}
+						_ = ws.PreviewPluginOverride()
 						standalone := ws.PreviewStandaloneItem()
 						total := ws.ItemCount()
 						idx := ws.previewIndex.Get()
@@ -317,6 +318,27 @@ func buildPreviewItem(host *Host, ws *Workspace, ctrl *preview.Controller, item 
 		}
 	}
 
+	if ws != nil {
+		if overrideID := ws.PreviewPluginOverride(); overrideID != "" {
+			if nativePl, webPl := host.MatchPreviewOverride(overrideID, item); nativePl != nil || webPl != nil {
+				if nativePl != nil {
+					matched := nativePl
+					out.Kind = preview.KindCustom
+					out.AllowZoom = matched.Manifest.SupportsZoom
+					out.Detail = "override:" + matched.Manifest.ID
+					out.CustomRender = func(cx *nsgocore.Scope, _ func() preview.ViewportState) nsgocore.Node {
+						return renderNativePluginPreview(cx, host, ws, ctrl, matched, item, thumbPath)
+					}
+					return out
+				}
+				out.Kind = preview.KindWebView
+				out.Detail = "override:" + webPl.Manifest.ID
+				out.WebView = buildPluginWebViewConfig(host, webPl, item)
+				return out
+			}
+		}
+	}
+
 	nativePl := host.MatchPreviewNative(item)
 	webPl := host.MatchPreviewWebView(item)
 	if webPl != nil && (nativePl == nil || webPl.Manifest.Priority > nativePl.Manifest.Priority) {
@@ -427,7 +449,16 @@ func itemExtension(item core.Item) string {
 	return ext
 }
 
-func previewSupportsZoom(host *Host, item core.Item, _ string) bool {
+func previewSupportsZoom(host *Host, ws *Workspace, item core.Item, _ string) bool {
+	if ws != nil {
+		if overrideID := ws.PreviewPluginOverride(); overrideID != "" {
+			if nativePl, webPl := host.MatchPreviewOverride(overrideID, item); nativePl != nil {
+				return nativePl.Manifest.SupportsZoom
+			} else if webPl != nil {
+				return webPl.Manifest.SupportsZoom
+			}
+		}
+	}
 	if pl := host.MatchPreviewNative(item); pl != nil {
 		return pl.Manifest.SupportsZoom
 	}

@@ -132,7 +132,13 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 				}
 			}
 
-			moreItems := make([]nsgocore.Node, 0, 9)
+			if host != nil {
+				_ = host.PluginVersion()
+			}
+			activePreviewPlugin := ws.PreviewPluginOverride()
+			previewIsOpen := ws.IsPreviewOpen()
+
+			moreItems := make([]nsgocore.Node, 0, 12)
 			moreItems = append(moreItems,
 				menuRow("inspector-more-open", tr.T("contextMenu.openWithDefaultApp"), icons.ExternalLink, false, func() {
 					_ = ws.svc.OpenWithDefaultApp(curItem.ID)
@@ -141,9 +147,91 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 					_ = ws.svc.RevealInFinder(curItem.ID)
 				}),
 				menuRow("inspector-more-preview", tr.T("inspector.preview"), icons.Eye, false, func() {
+					ws.SetPreviewPluginOverride("")
 					ws.OpenPreview(curItem.ID)
 				}),
 			)
+			if host != nil {
+				pluginMoreActions := host.InspectorPluginActions(curItem)
+				for _, act := range pluginMoreActions {
+					if act.Placement != "more" {
+						continue
+					}
+					a := act
+					var iconFn func() *icons.Icon
+					if a.IconPath != "" && a.Dir != "" {
+						if loaded := host.loadPluginSVG(a.Dir, a.IconPath); loaded != nil {
+							ic := icons.FromSVG(loaded)
+							iconFn = func() *icons.Icon { return ic }
+						}
+					}
+					if iconFn == nil {
+						if a.Type == "preview" {
+							iconFn = icons.Sparkles
+						} else {
+							iconFn = icons.ExternalLink
+						}
+					}
+					isActive := previewIsOpen && a.Type == "preview" && activePreviewPlugin == a.PluginID
+					label := a.Title
+					if label == "" {
+						label = tr.T("common.openPluginWindow")
+					}
+					rowChildren := []nsgocore.Node{
+						icons.Node(iconFn, 14, func() nsgocore.Color {
+							if isActive {
+								return colors.Accent()
+							}
+							return colors.Muted()
+						}),
+						nsgocore.Text{
+							Content:   label,
+							MaxLines:  1,
+							Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1},
+							StyleFunc: appui.Colored(colors.Text),
+						},
+					}
+					if isActive {
+						rowChildren = append(rowChildren, icons.Node(icons.Check, 13, colors.Accent))
+					}
+					moreItems = append(moreItems, nsgocore.View{
+						TestID: "inspector-more-plugin-" + a.PluginID + "-" + a.ActionID,
+						Label:  label,
+						Role:   nsgocore.RoleButton,
+						Style: nsgocore.Style{
+							Direction:    nsgocore.Row,
+							AlignItems:   nsgocore.AlignCenter,
+							Height:       nsgocore.Pt(30),
+							Padding:      nsgocore.Symmetric(0, 8),
+							CornerRadius: 6,
+							Gap:          8,
+						},
+						StyleFunc: func() nsgocore.Style {
+							if isActive {
+								return nsgocore.Style{
+									Background: colors.Accent().Faded(0.12),
+									Hover:      &nsgocore.Style{Background: colors.Accent().Faded(0.18)},
+								}
+							}
+							return nsgocore.Style{
+								Background: nsgocore.Transparent,
+								Hover:      &nsgocore.Style{Background: colors.Hover()},
+							}
+						},
+						OnPress: func(nsgocore.PressEvent) {
+							moreOpen.Set(false)
+							if a.Type == "preview" {
+								ws.TogglePreviewPlugin(curItem.ID, a.PluginID)
+								return
+							}
+							if err := host.OpenPluginWindow(a.PluginID, a.WindowID, &curItem); err != nil {
+								ws.Toast(ui.ToastError, err.Error())
+							}
+						},
+						Children: rowChildren,
+					})
+				}
+			}
 			if ws.AISearchAvailable() && (curItem.HasThumbnail || MediaKind(curItem) == "image") {
 				moreItems = append(moreItems, menuRow("inspector-more-ai-similar", tr.T("aiSearch.findSimilarMenu"), icons.Sparkles, false, func() {
 					ws.StartAIComposedSearch(curItem)
@@ -1916,22 +2004,36 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		}
 		btns := make([]nsgocore.Node, 0, len(pluginActions))
 		for _, act := range pluginActions {
+			if act.Placement == "more" {
+				continue
+			}
 			a := act
 			label := a.Title
 			if label == "" {
 				label = tr.T("common.openPluginWindow")
 			}
+			iconFn := icons.ExternalLink
+			if a.Type == "preview" {
+				iconFn = icons.Sparkles
+			}
 			btns = append(btns, appui.FullWidthButton(
 				ui.ButtonOutline,
 				"inspector-plugin-"+a.PluginID+"-"+a.ActionID,
 				label,
-				icons.ExternalLink,
+				iconFn,
 				func() {
+					if a.Type == "preview" {
+						ws.TogglePreviewPlugin(selectedItem.ID, a.PluginID)
+						return
+					}
 					if err := host.OpenPluginWindow(a.PluginID, a.WindowID, &selectedItem); err != nil {
 						ws.Toast(ui.ToastError, err.Error())
 					}
 				},
 			))
+		}
+		if len(btns) == 0 {
+			return nil
 		}
 		return nsgocore.View{
 			Style:    nsgocore.Style{Gap: 6},

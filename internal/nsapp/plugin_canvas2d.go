@@ -258,27 +258,30 @@ type pluginCanvas2DResources struct {
 func (b *pluginGPUBridge) initCanvas2DResources(dev *gpu.Device, ring *gpu.RingBuffer, uniformBGL, texBGL *gpu.BindGroupLayout, samp *gpu.Sampler) {
 	gridMod, cardMod, vecMod, capsuleMod := pluginCanvas2DShaders()
 	fmtColor := dev.SurfaceFormat()
+	sampleCount := dev.SurfaceSampleCount()
 
 	gridPipe, err := dev.CreatePipeline(b.cx, gpu.PipelineDesc{
-		Label:     "plugin-canvas2d-grid",
-		Vertex:    gpu.ShaderStage{Module: gridMod, EntryPoint: "vs_main"},
-		Fragment:  gpu.ShaderStage{Module: gridMod, EntryPoint: "fs_main"},
-		Layouts:   []*gpu.BindGroupLayout{uniformBGL},
-		Primitive: gpu.PrimitiveState{Topology: gpu.TopologyTriangleList},
-		Targets:   []gpu.ColorTargetState{{Format: fmtColor, WriteMask: gpu.ColorWriteAll}},
-		Retained:  true,
+		Label:       "plugin-canvas2d-grid",
+		Vertex:      gpu.ShaderStage{Module: gridMod, EntryPoint: "vs_main"},
+		Fragment:    gpu.ShaderStage{Module: gridMod, EntryPoint: "fs_main"},
+		Layouts:     []*gpu.BindGroupLayout{uniformBGL},
+		Primitive:   gpu.PrimitiveState{Topology: gpu.TopologyTriangleList},
+		Targets:     []gpu.ColorTargetState{{Format: fmtColor, WriteMask: gpu.ColorWriteAll}},
+		SampleCount: sampleCount,
+		Retained:    true,
 	})
 	if err != nil {
 		return
 	}
 	cardPipe, err := dev.CreatePipeline(b.cx, gpu.PipelineDesc{
-		Label:     "plugin-canvas2d-card",
-		Vertex:    gpu.ShaderStage{Module: cardMod, EntryPoint: "vs_main"},
-		Fragment:  gpu.ShaderStage{Module: cardMod, EntryPoint: "fs_main"},
-		Layouts:   []*gpu.BindGroupLayout{uniformBGL, texBGL},
-		Primitive: gpu.PrimitiveState{Topology: gpu.TopologyTriangleList},
-		Targets:   []gpu.ColorTargetState{{Format: fmtColor, Blend: gpu.BlendPremultipliedAlpha(), WriteMask: gpu.ColorWriteAll}},
-		Retained:  true,
+		Label:       "plugin-canvas2d-card",
+		Vertex:      gpu.ShaderStage{Module: cardMod, EntryPoint: "vs_main"},
+		Fragment:    gpu.ShaderStage{Module: cardMod, EntryPoint: "fs_main"},
+		Layouts:     []*gpu.BindGroupLayout{uniformBGL, texBGL},
+		Primitive:   gpu.PrimitiveState{Topology: gpu.TopologyTriangleList},
+		Targets:     []gpu.ColorTargetState{{Format: fmtColor, Blend: gpu.BlendPremultipliedAlpha(), WriteMask: gpu.ColorWriteAll}},
+		SampleCount: sampleCount,
+		Retained:    true,
 	})
 	if err != nil {
 		return
@@ -296,8 +299,9 @@ func (b *pluginGPUBridge) initCanvas2DResources(dev *gpu.Device, ring *gpu.RingB
 				{Format: gpu.VertexFloat32x4, Offset: 8, Location: 1},
 			},
 		}},
-		Targets:  []gpu.ColorTargetState{{Format: fmtColor, Blend: gpu.BlendAlpha(), WriteMask: gpu.ColorWriteAll}},
-		Retained: true,
+		Targets:     []gpu.ColorTargetState{{Format: fmtColor, Blend: gpu.BlendAlpha(), WriteMask: gpu.ColorWriteAll}},
+		SampleCount: sampleCount,
+		Retained:    true,
 	})
 	if err != nil {
 		return
@@ -338,9 +342,10 @@ func (b *pluginGPUBridge) initCanvas2DResources(dev *gpu.Device, ring *gpu.RingB
 				},
 			},
 		},
-		Primitive: gpu.PrimitiveState{Topology: gpu.TopologyTriangleList},
-		Targets:   []gpu.ColorTargetState{{Format: fmtColor, Blend: gpu.BlendAlpha(), WriteMask: gpu.ColorWriteAll}},
-		Retained:  true,
+		Primitive:   gpu.PrimitiveState{Topology: gpu.TopologyTriangleList},
+		Targets:     []gpu.ColorTargetState{{Format: fmtColor, Blend: gpu.BlendAlpha(), WriteMask: gpu.ColorWriteAll}},
+		SampleCount: sampleCount,
+		Retained:    true,
 	})
 	if err != nil {
 		return

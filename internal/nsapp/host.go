@@ -399,6 +399,26 @@ func (h *Host) MatchPreviewWebView(item core.Item) *plugin.Plugin {
 	return pl
 }
 
+func (h *Host) MatchPreviewOverride(pluginID string, item core.Item) (*plugin.Plugin, *plugin.Plugin) {
+	if h == nil || h.pluginHost == nil || strings.TrimSpace(pluginID) == "" {
+		return nil, nil
+	}
+	pl, ok := h.pluginHost.Get(pluginID)
+	if !ok || !pl.Enabled || pl.Dir == "" || !pluginMatchesItem(pl.Manifest, item) {
+		return nil, nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(pl.Manifest.Preview.Mode))
+	hasNative := strings.TrimSpace(pl.Manifest.Preview.NativeEntry) != "" && mode != "webview"
+	hasWeb := strings.TrimSpace(pl.Manifest.Preview.Entry) != "" && mode != "native"
+	if hasNative {
+		return pl, nil
+	}
+	if hasWeb {
+		return nil, pl
+	}
+	return nil, nil
+}
+
 func (h *Host) ResolveFileIcon(ext, mediaKind string) thumb.FileIconStyle {
 	style := thumb.DefaultFileIconStyle(ext, mediaKind)
 	if h == nil || h.pluginHost == nil {

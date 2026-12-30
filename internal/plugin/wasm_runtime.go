@@ -59,6 +59,8 @@ type wasmHostCallState struct {
 	onScene3DCamera     func(pos, target [3]float64, fov float64) error
 	onScene3DColors     func(raw []byte) error
 	onScene3DScene      func(scene *Scene3DData) error
+	onGPUCreateBuffer   func(usage uint32, size uint64, data []byte) uint32
+	onGPUWriteBuffer    func(handle uint32, offset uint64, data []byte) error
 	dispatchEvent       func(ev map[string]any)
 	assetMu             sync.Mutex
 	assetFile           *os.File
@@ -309,6 +311,12 @@ func (wp *wasmPool) ensureRuntime(ctx context.Context) (wazero.Runtime, error) {
 		NewFunctionBuilder().
 		WithFunc(wasmScene3DSetColorsBinTrampoline).
 		Export("scene3d_set_colors_bin").
+		NewFunctionBuilder().
+		WithFunc(wasmGPUCreateBufferTrampoline).
+		Export("gpu_create_buffer").
+		NewFunctionBuilder().
+		WithFunc(wasmGPUWriteBufferTrampoline).
+		Export("gpu_write_buffer").
 		Instantiate(ctx)
 	if err != nil {
 		_ = r.Close(ctx)
@@ -645,6 +653,43 @@ func wasmScene3DSetTransformsBinTrampoline(ctx context.Context, mod api.Module, 
 		return -1
 	}
 	if err := state.onScene3DTransforms(raw); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func wasmGPUCreateBufferTrampoline(ctx context.Context, mod api.Module, usage, size, dataPtr, dataLen uint32) uint32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onGPUCreateBuffer == nil {
+		return 0
+	}
+	var data []byte
+	if dataLen > 0 {
+		raw, ok := mod.Memory().Read(dataPtr, dataLen)
+		if !ok {
+			return 0
+		}
+		data = make([]byte, len(raw))
+		copy(data, raw)
+	}
+	return state.onGPUCreateBuffer(usage, uint64(size), data)
+}
+
+func wasmGPUWriteBufferTrampoline(ctx context.Context, mod api.Module, handle, offset, dataPtr, dataLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onGPUWriteBuffer == nil || handle == 0 {
+		return -1
+	}
+	if dataLen == 0 {
+		return 0
+	}
+	raw, ok := mod.Memory().Read(dataPtr, dataLen)
+	if !ok {
+		return -1
+	}
+	cp := make([]byte, len(raw))
+	copy(cp, raw)
+	if err := state.onGPUWriteBuffer(handle, uint64(offset), cp); err != nil {
 		return -1
 	}
 	return 0
@@ -1754,6 +1799,8 @@ type WasmNativeSessionOptions struct {
 	OnScene3DCamera     func(pos, target [3]float64, fov float64) error
 	OnScene3DColors     func(raw []byte) error
 	OnScene3DScene      func(scene *Scene3DData) error
+	OnGPUCreateBuffer   func(usage uint32, size uint64, data []byte) uint32
+	OnGPUWriteBuffer    func(handle uint32, offset uint64, data []byte) error
 	OnError             func(error)
 	OnClose             func()
 }
@@ -1840,6 +1887,8 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		onScene3DCamera:     opts.OnScene3DCamera,
 		onScene3DColors:     opts.OnScene3DColors,
 		onScene3DScene:      opts.OnScene3DScene,
+		onGPUCreateBuffer:   opts.OnGPUCreateBuffer,
+		onGPUWriteBuffer:    opts.OnGPUWriteBuffer,
 		onSetCoalesce: func(enabled bool) {
 			s.coalesceMove.Store(enabled)
 		},

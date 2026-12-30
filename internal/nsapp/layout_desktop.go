@@ -389,7 +389,48 @@ func (desktopLayout) RenderPreviewHeaderActions(
 ) []nsgocore.Node {
 	var actions []nsgocore.Node
 
-	if previewSupportsZoom(host, cur, kind) {
+	if ws != nil {
+		if overrideID := ws.PreviewPluginOverride(); overrideID != "" {
+			if nativePl, webPl := host.MatchPreviewOverride(overrideID, cur); nativePl != nil || webPl != nil {
+				pl := nativePl
+				if pl == nil {
+					pl = webPl
+				}
+				colors := ui.ColorsOf(cx)
+				label := pl.Manifest.Name
+				actions = append(actions, nsgocore.View{
+					TestID: "preview-override-exit",
+					Label:  label,
+					Role:   nsgocore.RoleButton,
+					Style: nsgocore.Style{
+						Direction:    nsgocore.Row,
+						AlignItems:   nsgocore.AlignCenter,
+						Height:       nsgocore.Pt(26),
+						Padding:      nsgocore.Symmetric(0, 9),
+						CornerRadius: 13,
+						BorderWidth:  1,
+						Gap:          6,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Background:  colors.Accent().Faded(0.14),
+							BorderColor: colors.Accent().Faded(0.32),
+							Hover:       &nsgocore.Style{Background: colors.Accent().Faded(0.22)},
+						}
+					},
+					OnPress: func(nsgocore.PressEvent) {
+						ws.SetPreviewPluginOverride("")
+					},
+					Children: []nsgocore.Node{
+						appui.Text(label, 11.5, ui.Medium, colors.Accent),
+						icons.Node(icons.X, 12, colors.Accent),
+					},
+				})
+			}
+		}
+	}
+
+	if previewSupportsZoom(host, ws, cur, kind) {
 		actions = append(actions,
 			appui.IconButton(appui.IconButtonSpec{TestID: "preview-zoom-out", Icon: icons.ZoomOut, Label: tr.T("workspace.zoomOut"), IconSize: 16, OnPress: ws.PreviewZoomOut}),
 			renderPreviewZoomDropdown(cx, host, ws, tr),

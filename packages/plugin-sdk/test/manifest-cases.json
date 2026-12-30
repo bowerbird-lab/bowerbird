@@ -316,5 +316,69 @@
         "rail": [{ "id": "canvas", "type": "page", "title": "Canvas", "page": "missing" }]
       }
     }
+  },
+  {
+    "name": "valid-inspector-more-preview-action",
+    "valid": true,
+    "manifest": {
+      "id": "example.disc-mode",
+      "name": "Disc Mode",
+      "version": "1.0.0",
+      "kind": "action",
+      "runtime": "wasm",
+      "extensions": ["png", "jpg"],
+      "preview": { "mode": "native", "nativeEntry": "plugin.wasm" },
+      "ui": {
+        "inspector": [
+          { "id": "disc-preview", "type": "preview", "placement": "more", "title": "3D Disc Preview", "icon": "icon.svg" }
+        ]
+      }
+    }
+  },
+  {
+    "name": "reject-inspector-preview-without-renderer",
+    "valid": false,
+    "manifest": {
+      "id": "example.disc-missing-preview",
+      "name": "No Preview",
+      "version": "1.0.0",
+      "main": "index.js",
+      "hooks": ["inspect"],
+      "ui": {
+        "inspector": [
+          { "id": "disc-preview", "type": "preview", "placement": "more", "title": "3D Disc Preview" }
+        ]
+      }
+    }
+  },
+  {
+    "name": "reject-inspector-invalid-placement",
+    "valid": false,
+    "manifest": {
+      "id": "example.bad-placement",
+      "name": "Bad Placement",
+      "version": "1.0.0",
+      "preview": { "mode": "native", "nativeEntry": "plugin.wasm" },
+      "ui": {
+        "inspector": [
+          { "id": "disc-preview", "type": "preview", "placement": "sidebar", "title": "3D Disc Preview" }
+        ]
+      }
+    }
+  },
+  {
+    "name": "reject-inspector-icon-traversal",
+    "valid": false,
+    "manifest": {
+      "id": "example.bad-inspector-icon",
+      "name": "Bad Icon",
+      "version": "1.0.0",
+      "preview": { "mode": "native", "nativeEntry": "plugin.wasm" },
+      "ui": {
+        "inspector": [
+          { "id": "disc-preview", "type": "preview", "placement": "more", "title": "3D Disc Preview", "icon": "../icon.svg" }
+        ]
+      }
+    }
   }
 ]

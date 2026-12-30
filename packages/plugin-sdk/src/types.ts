@@ -155,7 +155,7 @@ export interface PluginManifest {
     windows?: PluginUIEntry[];
     pages?: PluginUIEntry[];
     settings?: PluginUIEntry;
-    inspector?: Array<{ id: string; type: "window"; title: string; window: string }>;
+    inspector?: Array<{ id: string; type: "window" | "preview"; title: string; window?: string; icon?: string; placement?: "footer" | "more" }>;
     rail?: Array<{ id: string; type: "window" | "page"; title: string; window?: string; page?: string; icon?: string }>;
     search?: Array<{ id: string; type: "window" | "page" | "aiSearch"; title: string; window?: string; page?: string; icon?: string }>;
   };
