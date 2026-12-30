@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bowerbird/core"
+	"bowerbird/internal/plugin"
 	"bowerbird/pkg/gallery"
 )
 
@@ -64,6 +65,24 @@ func (m *RuntimeMonitor) RecordCanvasSnapshot(ws *Workspace, snap gallery.Canvas
 	peak := m.recordPeakHeap(ms.HeapAlloc)
 	detail := formatMonitorDetail(ws, snap, &ms, peak)
 	core.RecordLog(logLevel, "monitor", logMsg, detail, 0)
+	if ws != nil && ws.host != nil {
+		kind := "gpu"
+		failed := false
+		if logLevel == "warn" || snap.Event == "gpu_device_lost" || snap.Event == "blank_anomaly" {
+			kind = "error"
+			failed = true
+		}
+		ws.host.recordTelemetrySpan(plugin.ExecutionSpan{
+			Lane:       "app",
+			Kind:       kind,
+			Label:      "canvas:" + snap.Event,
+			Detail:     fmt.Sprintf("vis=%d atlas=%.1fMB blank=%d", snap.VisibleNodes, float64(snap.AtlasUploadBytes)/(1024*1024), snap.BlankTexCards),
+			StartedAt:  now,
+			DurationMs: 2,
+			MemBytes:   int64(ms.HeapAlloc),
+			Failed:     failed,
+		})
+	}
 }
 
 func (m *RuntimeMonitor) LogPeriodicSnapshot(ws *Workspace) {
@@ -89,6 +108,11 @@ func (m *RuntimeMonitor) LogPeriodicSnapshot(ws *Workspace) {
 	}
 	detail := formatMonitorDetail(ws, snap, &ms, peak)
 	core.RecordLog(level, "monitor", "Display & memory snapshot", detail, 0)
+	if ws != nil && ws.host != nil {
+		if t := ws.host.ensureTelemetry(); t != nil && t.IsRecording() {
+			ws.host.RecordPluginMonitorSample()
+		}
+	}
 }
 
 func (m *RuntimeMonitor) MarkPreviewOpenStart() time.Time {
@@ -147,6 +171,21 @@ func (m *RuntimeMonitor) LogPreviewTiming(ws *Workspace, phase string, elapsed t
 		detail = extra + " " + base
 	}
 	core.RecordLog(level, "monitor", "Preview "+phase, detail, elapsed.Milliseconds())
+	if ws != nil && ws.host != nil {
+		kind := "cpu"
+		if level == "warn" {
+			kind = "error"
+		}
+		ws.host.recordTelemetrySpan(plugin.ExecutionSpan{
+			Lane:       "app",
+			Kind:       kind,
+			Label:      "preview:" + phase,
+			Detail:     detail,
+			StartedAt:  time.Now().Add(-elapsed),
+			DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+			MemBytes:   int64(ms.HeapAlloc),
+		})
+	}
 }
 
 func (m *RuntimeMonitor) recordPeakHeap(cur uint64) uint64 {

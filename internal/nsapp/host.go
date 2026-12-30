@@ -106,6 +106,10 @@ type Host struct {
 	lastSystemAccent atomic.Uint64
 	appliedThemeMu   sync.Mutex
 	appliedTheme     map[*nsgocore.Scope]appliedThemeState
+
+	gpuBridgesMu sync.RWMutex
+	gpuBridges   map[*pluginGPUBridge]struct{}
+	telemetry    *TelemetryRecorder
 }
 
 type appliedThemeState struct {

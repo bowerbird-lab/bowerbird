@@ -153,3 +153,105 @@ func TestRuntimeMonitorWasmSessionMemoryAndDisableTeardown(t *testing.T) {
 		t.Fatalf("expected clean wasm state after disable, got %+v", after)
 	}
 }
+
+func TestStopPluginSessionsKeepsCachesAndRecordsSpans(t *testing.T) {
+	dir := t.TempDir()
+	pluginDir := filepath.Join(dir, "keep-cache")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{
+		"id": "test.keep-cache",
+		"name": "Keep Cache",
+		"version": "1.0.0",
+		"kind": "preview",
+		"preview": {"mode": "native", "nativeEntry": "native.js"},
+		"extensions": ["png"]
+	}`
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := `export function mount(ctx) {
+		ctx.setStatus("ready");
+		return { onFrame() {}, onUnmount() {} };
+	}`
+	if err := os.WriteFile(filepath.Join(pluginDir, "native.js"), []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := NewHost(filepath.Join(dir, "installed"))
+	h.SetLocalDirs(dir)
+	p, ok := h.Get("test.keep-cache")
+	if !ok {
+		t.Fatal("plugin not found")
+	}
+
+	s1, err := h.StartNativeSession(NativeSessionOptions{
+		Plugin: p,
+		Entry:  "native.js",
+		Item:   core.Item{ID: "i1", Name: "a.png", Extension: "png"},
+	})
+	if err != nil {
+		t.Fatalf("StartNativeSession s1: %v", err)
+	}
+	defer s1.Close()
+
+	s2, err := h.StartNativeSession(NativeSessionOptions{
+		Plugin: p,
+		Entry:  "native.js",
+		Item:   core.Item{ID: "i2", Name: "b.png", Extension: "png"},
+	})
+	if err != nil {
+		t.Fatalf("StartNativeSession s2: %v", err)
+	}
+	defer s2.Close()
+
+	snap := h.RuntimeSnapshot()
+	if snap.TotalJSSessions != 2 {
+		t.Fatalf("expected 2 active sessions, got %d", snap.TotalJSSessions)
+	}
+	if len(snap.RecentSpans) == 0 {
+		t.Fatal("expected execution spans recorded on mount")
+	}
+
+	var firstSessID string
+	for _, pl := range snap.Plugins {
+		if pl.ID == "test.keep-cache" && len(pl.Sessions) > 0 {
+			firstSessID = pl.Sessions[0].ID
+			break
+		}
+	}
+	if firstSessID == "" {
+		t.Fatal("expected non-empty session ID")
+	}
+	if !h.StopSession("test.keep-cache", firstSessID) {
+		t.Fatalf("expected StopSession(%q) to succeed", firstSessID)
+	}
+
+	mid := h.RuntimeSnapshot()
+	if mid.TotalJSSessions != 1 || mid.TotalCachedJS != 1 {
+		t.Fatalf("expected 1 session and 1 cached module after single stop, got sess=%d cache=%d", mid.TotalJSSessions, mid.TotalCachedJS)
+	}
+
+	res := h.StopPluginSessions("test.keep-cache")
+	if res.ClosedJSSessions != 1 || res.EvictedJSModules != 0 {
+		t.Fatalf("expected StopPluginSessions to close 1 session and evict 0 modules, got %+v", res)
+	}
+
+	afterStop := h.RuntimeSnapshot()
+	if afterStop.TotalJSSessions != 0 || afterStop.TotalCachedJS != 1 {
+		t.Fatalf("expected 0 sessions and cache retained after StopPluginSessions, got sess=%d cache=%d", afterStop.TotalJSSessions, afterStop.TotalCachedJS)
+	}
+	if !h.IsEnabled("test.keep-cache") {
+		t.Fatal("StopPluginSessions must not disable the plugin")
+	}
+
+	fullRes := h.StopPlugin("test.keep-cache")
+	if fullRes.EvictedJSModules != 1 {
+		t.Fatalf("expected StopPlugin to evict 1 cached module, got %+v", fullRes)
+	}
+	afterUnload := h.RuntimeSnapshot()
+	if afterUnload.TotalCachedJS != 0 {
+		t.Fatalf("expected 0 cached modules after StopPlugin, got %d", afterUnload.TotalCachedJS)
+	}
+}

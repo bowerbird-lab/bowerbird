@@ -7,6 +7,7 @@ import (
 	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"bowerbird/pkg/wasmplugin"
 )
@@ -37,7 +38,7 @@ const (
 	rebuildMargin      = 6
 	defaultCamFOV      = 27.0
 	baseRotX           = -0.02
-	maxTextureBudget   = 128
+	maxTextureBudget   = 48
 	actionOpenSelected = "album-gallery.open"
 )
 
@@ -100,7 +101,21 @@ var (
 	transitionProg float64
 	sidebarDirty   = true
 	lastSidebarKey string
+	loopActive      bool
+	binTransformBuf []byte
 )
+
+func setLoopActive(active bool) {
+	if loopActive == active {
+		return
+	}
+	loopActive = active
+	_ = wasmplugin.FrameSetContinuous(active)
+}
+
+func wakeLoop() {
+	setLoopActive(true)
+}
 
 func init() {
 	sharedFrameV, sharedFrameI, sharedFrameVC, sharedFrameTC = buildAcrylicFrameGeometry()
@@ -145,7 +160,7 @@ func onMount(ctx map[string]any) {
 		"autoRotate": false,
 	})
 	_ = wasmplugin.Scene3DSetTextureBudget(maxTextureBudget)
-	_ = wasmplugin.FrameSetContinuous(true)
+	setLoopActive(true)
 	_ = wasmplugin.InputSetRawKeys(true)
 	_ = wasmplugin.UIRender(nil)
 	registerShortcuts()
@@ -164,7 +179,7 @@ func onMount(ctx map[string]any) {
 }
 
 func onUnmount() {
-	_ = wasmplugin.FrameSetContinuous(false)
+	setLoopActive(false)
 }
 
 func registerShortcuts() {
@@ -209,6 +224,7 @@ func applyAppState(state map[string]any) {
 			if sceneBuilt {
 				rebuildSceneWindow(true)
 			}
+			wakeLoop()
 		}
 	}
 	if rm, ok := state["reducedMotion"].(bool); ok {
@@ -301,14 +317,22 @@ func fetchLibraryBatch(batchSize int) int {
 	}
 	loadingMore = true
 	defer func() { loadingMore = false }()
+	batchStart := time.Now()
+	startOffset := rawOffset
 	added := 0
+	triesUsed := 0
 	for tries := 0; tries < 4 && added < batchSize; tries++ {
+		triesUsed++
+		callStart := time.Now()
 		res, err := wasmplugin.CallHost("library.listItems", map[string]any{
-			"limit":  batchSize,
-			"offset": rawOffset,
+			"limit":     batchSize,
+			"offset":    rawOffset,
+			"mediaKind": "image",
+			"fields":    []string{"id", "name", "filename", "extension", "mimeType", "width", "height", "dominantColor"},
 		})
+		callMs := float64(time.Since(callStart).Microseconds()) / 1000.0
 		if err != nil {
-			wasmplugin.Log("warn", "album-gallery listItems failed", err.Error())
+			wasmplugin.Log("warn", "album-gallery listItems failed", fmt.Sprintf("offset=%d ms=%.1f err=%s", rawOffset, callMs, err.Error()))
 			hasMoreItems = false
 			break
 		}
@@ -320,7 +344,11 @@ func fetchLibraryBatch(batchSize int) int {
 		rawItems, _ := m["items"].([]any)
 		totalF, _ := m["total"].(float64)
 		totalLibraryItems = int(totalF)
-		if len(rawItems) == 0 {
+		stepCount := len(rawItems)
+		if rc, ok := m["rawCount"].(float64); ok && rc >= 0 {
+			stepCount = int(rc)
+		}
+		if stepCount == 0 {
 			hasMoreItems = false
 			break
 		}
@@ -361,12 +389,18 @@ func fetchLibraryBatch(batchSize int) int {
 			})
 			added++
 		}
-		rawOffset += len(rawItems)
-		hasMoreItems = rawOffset < totalLibraryItems && len(rawItems) >= batchSize
+		rawOffset += stepCount
+		hasMoreItems = rawOffset < totalLibraryItems && stepCount >= batchSize
 		if !hasMoreItems {
 			break
 		}
 	}
+	totalMs := float64(time.Since(batchStart).Microseconds()) / 1000.0
+	level := "perf"
+	if totalMs >= 16 {
+		level = "warn"
+	}
+	wasmplugin.Log(level, "album.fetchBatch", fmt.Sprintf("offset=%d->%d tries=%d added=%d loaded=%d total=%d hasMore=%t total=%.1fms", startOffset, rawOffset, triesUsed, added, len(items), totalLibraryItems, hasMoreItems, totalMs))
 	return added
 }
 
@@ -548,10 +582,20 @@ func glassBaseColor() [4]float32 {
 }
 
 func rebuildSceneWindow(force bool) {
+	reason := "window"
+	if force {
+		reason = "force"
+	}
+	rebuildSceneWindowReason(force, reason)
+}
+
+func rebuildSceneWindowReason(force bool, reason string) {
 	if len(items) == 0 {
 		sceneBuilt = false
 		return
 	}
+	started := time.Now()
+	prevStart, prevEnd := windowStart, windowEnd
 	center := int(math.Round(scrollPos))
 	if center < 0 {
 		center = 0
@@ -669,10 +713,19 @@ func rebuildSceneWindow(force bool) {
 		},
 	}
 	clear(lastPoses)
+	buildElapsed := time.Since(started)
+	callStart := time.Now()
 	_ = wasmplugin.Scene3DSetScene(scene)
 	_ = wasmplugin.Scene3DSetCamera(camPos, camTarget, defaultCamFOV)
+	callElapsed := time.Since(callStart)
 	sceneBuilt = true
 	pushTransforms(true)
+	totalElapsed := time.Since(started)
+	level := "perf"
+	if totalElapsed >= 16*time.Millisecond {
+		level = "warn"
+	}
+	wasmplugin.Log(level, "album.rebuildWindow", fmt.Sprintf("reason=%s win=[%d..%d]->[%d..%d] center=%d loaded=%d prims=%d tex=%d build=%.1fms setScene=%.1fms total=%.1fms", reason, prevStart, prevEnd, ns, ne, center, len(items), len(prims), len(textures), float64(buildElapsed.Microseconds())/1000.0, float64(callElapsed.Microseconds())/1000.0, float64(totalElapsed.Microseconds())/1000.0))
 }
 
 func poseDiffers(a, b nodePose) bool {
@@ -690,11 +743,8 @@ func pushTransforms(force bool) {
 	if !sceneBuilt || len(items) == 0 {
 		return
 	}
-	prefixes := []string{"case:", "accent:", "reflect:", "art:"}
-	if glassMode != "off" {
-		prefixes = append(prefixes, "glass:")
-	}
-	updates := make([]map[string]any, 0, (windowEnd-windowStart)*len(prefixes))
+	buf := binTransformBuf[:0]
+	count := 0
 	for i := windowStart; i < windowEnd; i++ {
 		pose := computeAlbumPose(i)
 		prev, ok := lastPoses[i]
@@ -702,21 +752,16 @@ func pushTransforms(force bool) {
 			continue
 		}
 		lastPoses[i] = pose
-		pos := []float64{pose.pos[0], pose.pos[1], pose.pos[2]}
-		scale := []float64{pose.scale, pose.scale, pose.scale}
-		for _, prefix := range prefixes {
-			updates = append(updates, map[string]any{
-				"id":    fmt.Sprintf("%salbum_%d", prefix, i),
-				"pos":   pos,
-				"rotX":  pose.rotX,
-				"rotY":  pose.rotY,
-				"rotZ":  pose.rotZ,
-				"scale": scale,
-			})
-		}
+		pos := [3]float32{float32(pose.pos[0]), float32(pose.pos[1]), float32(pose.pos[2])}
+		rot := [3]float32{float32(pose.rotX), float32(pose.rotY), float32(pose.rotZ)}
+		sc := float32(pose.scale)
+		scale := [3]float32{sc, sc, sc}
+		buf = wasmplugin.AppendScene3DTransform(buf, fmt.Sprintf("group:album_%d", i), pos, rot, scale)
+		count++
 	}
-	if len(updates) > 0 {
-		_ = wasmplugin.Scene3DSetTransforms(updates)
+	binTransformBuf = buf
+	if count > 0 {
+		_ = wasmplugin.Scene3DSetTransformsBin(buf)
 	}
 }
 
@@ -756,6 +801,7 @@ func beginExpandToPreview(idx int) {
 	}
 	phase = phaseExpanding
 	transitionProg = 0.0
+	wakeLoop()
 	renderSidebar(false)
 }
 
@@ -796,6 +842,7 @@ func handlePreviewClosed(itemID string) {
 	phase = phaseReturning
 	transitionProg = 1.0
 	sidebarDirty = true
+	wakeLoop()
 }
 
 func focusedIndex() int {
@@ -845,6 +892,7 @@ func handlePointerMove(x, y float64) {
 			clampScroll()
 			hoveredIdx = -1
 			sidebarDirty = true
+			wakeLoop()
 			return
 		}
 	}
@@ -852,6 +900,7 @@ func handlePointerMove(x, y float64) {
 	if nextHover != hoveredIdx {
 		hoveredIdx = nextHover
 		sidebarDirty = true
+		wakeLoop()
 	}
 }
 
@@ -879,6 +928,7 @@ func handlePointerUp() {
 		dragMoved = false
 		hoveredIdx = pickAlbum(pointerX, pointerY)
 		sidebarDirty = true
+		wakeLoop()
 		return
 	}
 	if phase == phaseIdle && len(items) > 0 {
@@ -898,6 +948,7 @@ func handlePointerLeave() {
 	if hoveredIdx != -1 {
 		hoveredIdx = -1
 		sidebarDirty = true
+		wakeLoop()
 	}
 }
 
@@ -940,6 +991,7 @@ func onEvent(ev map[string]any) {
 					scrollPos = float64(idx)
 					rebuildSceneWindow(false)
 					sidebarDirty = true
+					wakeLoop()
 				}
 			}
 		}
@@ -972,6 +1024,7 @@ func onEvent(ev map[string]any) {
 		clampScroll()
 		hoveredIdx = pickAlbum(pointerX, pointerY)
 		sidebarDirty = true
+		wakeLoop()
 
 	case "pointerMove":
 		x, _ := ev["x"].(float64)
@@ -998,6 +1051,7 @@ func onEvent(ev map[string]any) {
 }
 
 func handleUIAction(actionID, value string) {
+	defer wakeLoop()
 	switch actionID {
 	case "album.next":
 		if phase != phaseIdle || len(items) == 0 {
@@ -1095,6 +1149,7 @@ func onFrame(dt float32, _, _ uint32) {
 		if sidebarDirty {
 			renderSidebar(false)
 		}
+		setLoopActive(false)
 		return
 	}
 
@@ -1107,18 +1162,36 @@ func onFrame(dt float32, _, _ uint32) {
 			scrollPos = targetScroll
 		}
 	}
+	stillMoving := math.Abs(targetScroll-scrollPos) > 0.0008
+
+	frameStart := time.Now()
+	var fetchMs, rebuildMs, transformMs, sidebarMs float64
+	var didFetch, didRebuild bool
 
 	center := int(math.Round(scrollPos))
 	if hasMoreItems && !loadingMore && len(items)-center < 24 {
-		if fetchLibraryBatch(120) > 0 {
-			rebuildSceneWindow(true)
+		fs := time.Now()
+		added := fetchLibraryBatch(120)
+		fetchMs = float64(time.Since(fs).Microseconds()) / 1000.0
+		if added > 0 {
+			didFetch = true
+			rs := time.Now()
+			rebuildSceneWindowReason(false, "batch-edge")
+			rebuildMs = float64(time.Since(rs).Microseconds()) / 1000.0
+			didRebuild = true
 			sidebarDirty = true
 		}
 	}
 	if center-windowStart < rebuildMargin && windowStart > 0 {
-		rebuildSceneWindow(false)
+		rs := time.Now()
+		rebuildSceneWindowReason(false, "edge-prev")
+		rebuildMs += float64(time.Since(rs).Microseconds()) / 1000.0
+		didRebuild = true
 	} else if windowEnd-center < rebuildMargin && windowEnd < len(items) {
-		rebuildSceneWindow(false)
+		rs := time.Now()
+		rebuildSceneWindowReason(false, "edge-next")
+		rebuildMs += float64(time.Since(rs).Microseconds()) / 1000.0
+		didRebuild = true
 	}
 
 	hoverIn := 1.0 - math.Exp(-14.0*step)
@@ -1145,6 +1218,9 @@ func onFrame(dt float32, _, _ uint32) {
 			delete(hoverAnim, i)
 		} else {
 			hoverAnim[i] = cur
+			if math.Abs(target-cur) > 0.002 {
+				stillMoving = true
+			}
 		}
 	}
 
@@ -1172,9 +1248,27 @@ func onFrame(dt float32, _, _ uint32) {
 		}
 	}
 
+	ts := time.Now()
 	pushTransforms(false)
+	transformMs = float64(time.Since(ts).Microseconds()) / 1000.0
 	if sidebarDirty {
+		ss := time.Now()
 		renderSidebar(false)
+		sidebarMs = float64(time.Since(ss).Microseconds()) / 1000.0
+	}
+	totalMs := float64(time.Since(frameStart).Microseconds()) / 1000.0
+	if didFetch || didRebuild || totalMs >= 8.0 {
+		level := "perf"
+		if totalMs >= 16.0 {
+			level = "warn"
+		}
+		wasmplugin.Log(level, "album.frameHitch", fmt.Sprintf("center=%d scroll=%.2f win=[%d..%d] fetch=%t(%.1fms) rebuild=%t(%.1fms) xform=%.1fms sidebar=%.1fms total=%.1fms", center, scrollPos, windowStart, windowEnd, didFetch, fetchMs, didRebuild, rebuildMs, transformMs, sidebarMs, totalMs))
+	}
+	if phase == phaseExpanding || phase == phaseReturning {
+		stillMoving = true
+	}
+	if !stillMoving && !dragging {
+		setLoopActive(false)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	xdraw "golang.org/x/image/draw"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"bowerbird/core"
 	"bowerbird/internal/plugin"
@@ -26,6 +28,57 @@ import (
 	"github.com/nsgo-dev/nsgo/gpu"
 	"github.com/nsgo-dev/nsgo/ui"
 )
+
+func decodeCappedRGBA(imgPath string, maxEdge int) *image.RGBA {
+	started := time.Now()
+	f, err := os.Open(imgPath)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	src, _, err := image.Decode(f)
+	if err != nil {
+		return nil
+	}
+	decodeDur := time.Since(started)
+	bounds := src.Bounds()
+	w, h := bounds.Dx(), bounds.Dy()
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	var dst *image.RGBA
+	var scaleDur time.Duration
+	if maxEdge > 0 && (w > maxEdge || h > maxEdge) {
+		var nw, nh int
+		if w >= h {
+			nw = maxEdge
+			nh = max(1, int(math.Round(float64(h)*float64(maxEdge)/float64(w))))
+		} else {
+			nh = maxEdge
+			nw = max(1, int(math.Round(float64(w)*float64(maxEdge)/float64(h))))
+		}
+		ss := time.Now()
+		dst = image.NewRGBA(image.Rect(0, 0, nw, nh))
+		xdraw.BiLinear.Scale(dst, dst.Bounds(), src, bounds, xdraw.Src, nil)
+		scaleDur = time.Since(ss)
+	} else {
+		ss := time.Now()
+		dst = image.NewRGBA(image.Rect(0, 0, w, h))
+		draw.Draw(dst, dst.Bounds(), src, bounds.Min, draw.Src)
+		scaleDur = time.Since(ss)
+	}
+	total := time.Since(started)
+	if total >= 8*time.Millisecond {
+		core.RecordLog(
+			"perf",
+			"scene3d",
+			"Slow texture decode",
+			fmt.Sprintf("file=%s src=%dx%d dst=%dx%d maxEdge=%d decode=%.1fms scale=%.1fms total=%.1fms", filepath.Base(imgPath), w, h, dst.Bounds().Dx(), dst.Bounds().Dy(), maxEdge, float64(decodeDur.Microseconds())/1000.0, float64(scaleDur.Microseconds())/1000.0, float64(total.Microseconds())/1000.0),
+			total.Milliseconds(),
+		)
+	}
+	return dst
+}
 
 const NavPluginPagePrefix = "plugin-page:"
 
@@ -227,6 +280,9 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 	if entry.GPU {
 		ensureStylusMonitor()
 		bridge = newPluginGPUBridge(cx, nil, postUI, item)
+		if pl != nil {
+			bridge.setTelemetry(host, pl.Manifest.ID, entry.NativeEntry)
+		}
 		bridge.reducedMotionFn = func() bool {
 			if ws != nil {
 				if ws.MotionMode() == appui.MotionReduced {
@@ -501,6 +557,12 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				OnSetCardRects: func(raw []byte) error {
 					if bridge != nil {
 						bridge.setCardRectsFast(raw)
+					}
+					return nil
+				},
+				OnScene3DTransforms: func(raw []byte) error {
+					if bridge != nil && bridge.scene3d != nil {
+						return bridge.scene3d.SetNodeTransformsBinary(raw)
 					}
 					return nil
 				},
@@ -1708,9 +1770,30 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 			if bridge == nil || bridge.scene3d == nil {
 				return nil, errors.New("3D scene renderer unavailable")
 			}
+			decodeStart := time.Now()
 			scene, err := plugin.DecodeScene3DData(args)
+			decodeElapsed := time.Since(decodeStart)
 			if err != nil {
 				return nil, err
+			}
+			if decodeElapsed >= 4*time.Millisecond {
+				detail := fmt.Sprintf("prims=%d textures=%d decode=%.1fms", len(scene.Primitives), len(scene.Textures), float64(decodeElapsed.Microseconds())/1000.0)
+				level := "perf"
+				if decodeElapsed >= 16*time.Millisecond {
+					level = "warn"
+				}
+				core.RecordLog(level, "scene3d", "Scene3D decode", detail, decodeElapsed.Milliseconds())
+				if host != nil && pl != nil {
+					host.recordTelemetrySpan(plugin.ExecutionSpan{
+						PluginID:   pl.Manifest.ID,
+						Lane:       pl.Manifest.ID,
+						Kind:       "cpu",
+						Label:      "scene3d.decode",
+						Detail:     detail,
+						StartedAt:  decodeStart,
+						DurationMs: float64(decodeElapsed.Microseconds())/1000.0,
+					})
+				}
 			}
 			bridge.scene3d.SetItemTextureLoader(func(itemID, kind string) *image.RGBA {
 				if host == nil || host.svc == nil {
@@ -1721,24 +1804,16 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 					return nil
 				}
 				imgPath := ItemImagePath(*it)
-				if kind == "thumbnail" && it.HasThumbnail && it.ItemPath != "" {
-					if tp := core.ResolveThumbnailPath(it.ItemPath); tp != "" {
-						imgPath = tp
+				maxEdge := 1024
+				if kind == "thumbnail" {
+					maxEdge = 512
+					if it.HasThumbnail && it.ItemPath != "" {
+						if tp := core.ResolveThumbnailPath(it.ItemPath); tp != "" {
+							imgPath = tp
+						}
 					}
 				}
-				f, err := os.Open(imgPath)
-				if err != nil {
-					return nil
-				}
-				defer f.Close()
-				src, _, err := image.Decode(f)
-				if err != nil {
-					return nil
-				}
-				bounds := src.Bounds()
-				rgba := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
-				draw.Draw(rgba, rgba.Bounds(), src, bounds.Min, draw.Src)
-				return rgba
+				return decodeCappedRGBA(imgPath, maxEdge)
 			})
 			bridge.scene3d.SetScene(scene)
 			runUI(func() {

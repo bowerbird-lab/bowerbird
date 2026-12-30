@@ -248,7 +248,9 @@ type pluginGPUBridge struct {
 	pendingOps      []pluginGPUPendingOp
 	shaders         map[uint32]*gpu.ShaderModule
 	buffers         map[uint32]*gpu.Buffer
+	bufferBytes     map[uint32]int64
 	textures        map[uint32]*gpu.Texture
+	textureBytes    map[uint32]int64
 	texBindCache    map[uint32]*gpu.BindGroup
 	samplers        map[uint32]*gpu.Sampler
 	pipelines       map[uint32]*gpu.Pipeline
@@ -257,6 +259,14 @@ type pluginGPUBridge struct {
 	camAnim         pluginCameraAnim
 	reducedMotionFn func() bool
 	nextEdgesGen    uint64
+
+	telemetryHost   *Host
+	pluginID        string
+	entry           string
+	gpuFrames       atomic.Int64
+	gpuFrameNs      atomic.Int64
+	lastGPUFrameNs  atomic.Int64
+	gpuDrawCalls    atomic.Int64
 
 	itemTexMu    sync.Mutex
 	itemTexCache map[string]pluginCachedTex
@@ -311,7 +321,9 @@ func newPluginGPUBridge(cx *nsgocore.Scope, ctrl *preview.Controller, postUI fun
 		dirty:        true,
 		shaders:      map[uint32]*gpu.ShaderModule{},
 		buffers:      map[uint32]*gpu.Buffer{},
+		bufferBytes:  map[uint32]int64{},
 		textures:     map[uint32]*gpu.Texture{},
+		textureBytes: map[uint32]int64{},
 		texBindCache: map[uint32]*gpu.BindGroup{},
 		samplers:     map[uint32]*gpu.Sampler{},
 		pipelines:    map[uint32]*gpu.Pipeline{},
@@ -373,13 +385,119 @@ func (b *pluginGPUBridge) markDirty() {
 	b.mu.Unlock()
 }
 
+func (b *pluginGPUBridge) setTelemetry(host *Host, pluginID, entry string) {
+	b.mu.Lock()
+	b.telemetryHost = host
+	b.pluginID = pluginID
+	b.entry = entry
+	s3d := b.scene3d
+	b.mu.Unlock()
+	if s3d != nil {
+		s3d.mu.Lock()
+		s3d.onFrameStats = func(elapsed time.Duration, draws int64) {
+			ns := elapsed.Nanoseconds()
+			b.gpuFrames.Add(1)
+			b.gpuFrameNs.Add(ns)
+			b.lastGPUFrameNs.Store(ns)
+			if draws > 0 {
+				b.gpuDrawCalls.Add(draws)
+			}
+		}
+		s3d.onUploadStats = func(started time.Time, elapsed time.Duration, detail string) {
+			if host != nil && pluginID != "" {
+				host.recordTelemetrySpan(plugin.ExecutionSpan{
+					PluginID:   pluginID,
+					Lane:       pluginID,
+					Kind:       "gpu",
+					Label:      "scene3d.upload",
+					Detail:     detail,
+					StartedAt:  started,
+					DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+				})
+			}
+		}
+		s3d.mu.Unlock()
+	}
+	if host != nil {
+		host.registerGPUBridge(b)
+	}
+}
+
+type PluginGPUSnapshot struct {
+	ActiveBridges   int     `json:"activeBridges"`
+	Shaders         int     `json:"shaders"`
+	Buffers         int     `json:"buffers"`
+	BufferBytes     int64   `json:"bufferBytes"`
+	Textures        int     `json:"textures"`
+	TextureBytes    int64   `json:"textureBytes"`
+	ItemTexCached   int     `json:"itemTexCached"`
+	Scene3DTexCount int     `json:"scene3dTexCount"`
+	Scene3DTexBytes int64   `json:"scene3dTexBytes"`
+	CapsuleBytes    int64   `json:"capsuleBytes"`
+	Samplers        int     `json:"samplers"`
+	Pipelines       int     `json:"pipelines"`
+	BindGroups      int     `json:"bindGroups"`
+	Frames          int64   `json:"frames"`
+	TotalFrameMs    float64 `json:"totalFrameMs"`
+	LastFrameMs     float64 `json:"lastFrameMs"`
+	AvgFrameMs      float64 `json:"avgFrameMs"`
+	DrawCalls       int64   `json:"drawCalls"`
+	TotalVRAMBytes  int64   `json:"totalVramBytes"`
+}
+
+func (b *pluginGPUBridge) gpuSnapshot() (string, PluginGPUSnapshot) {
+	b.mu.Lock()
+	pid := b.pluginID
+	snap := PluginGPUSnapshot{
+		ActiveBridges: 1,
+		Shaders:       len(b.shaders),
+		Buffers:       len(b.buffers),
+		Textures:      len(b.textures),
+		Samplers:      len(b.samplers),
+		Pipelines:     len(b.pipelines),
+		BindGroups:    len(b.bindGroups),
+		CapsuleBytes:  int64(len(b.rawCapsules) + len(b.liveCapsules)),
+	}
+	for _, n := range b.bufferBytes {
+		snap.BufferBytes += n
+	}
+	for _, n := range b.textureBytes {
+		snap.TextureBytes += n
+	}
+	b.mu.Unlock()
+
+	b.itemTexMu.Lock()
+	snap.ItemTexCached = len(b.itemTexCache)
+	b.itemTexMu.Unlock()
+
+	if b.scene3d != nil {
+		st := b.scene3d.TextureStats()
+		snap.Scene3DTexCount = st.CachedCount
+		snap.Scene3DTexBytes = st.ApproxBytes
+	}
+
+	snap.Frames = b.gpuFrames.Load()
+	totalNs := b.gpuFrameNs.Load()
+	snap.TotalFrameMs = float64(totalNs) / 1e6
+	snap.LastFrameMs = float64(b.lastGPUFrameNs.Load()) / 1e6
+	if snap.Frames > 0 {
+		snap.AvgFrameMs = snap.TotalFrameMs / float64(snap.Frames)
+	}
+	snap.DrawCalls = b.gpuDrawCalls.Load()
+	snap.TotalVRAMBytes = snap.BufferBytes + snap.TextureBytes + snap.Scene3DTexBytes + snap.CapsuleBytes
+	return pid, snap
+}
+
 func (b *pluginGPUBridge) closeResources() {
 	b.mu.Lock()
+	host := b.telemetryHost
 	b.closed = true
 	b.pendingOps = nil
 	clear(b.shaders)
 	clear(b.buffers)
+	clear(b.bufferBytes)
 	clear(b.textures)
+	clear(b.textureBytes)
 	clear(b.texBindCache)
 	clear(b.samplers)
 	clear(b.pipelines)
@@ -394,6 +512,9 @@ func (b *pluginGPUBridge) closeResources() {
 	b.liveCapsGen++
 	b.camAnim.active = false
 	b.mu.Unlock()
+	if host != nil {
+		host.unregisterGPUBridge(b)
+	}
 	b.itemTexMu.Lock()
 	clear(b.itemTexCache)
 	b.itemTexMu.Unlock()
@@ -1388,7 +1509,33 @@ func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
 	layerUniformBG := b.layerUniformBG
 	b.mu.Unlock()
 
+	frameStart := time.Now()
+	defer func() {
+		elapsed := time.Since(frameStart)
+		ns := elapsed.Nanoseconds()
+		count := b.gpuFrames.Add(1)
+		b.gpuFrameNs.Add(ns)
+		b.lastGPUFrameNs.Store(ns)
+		b.mu.Lock()
+		host := b.telemetryHost
+		pid := b.pluginID
+		entry := b.entry
+		b.mu.Unlock()
+		if host != nil && pid != "" && (elapsed >= 4*time.Millisecond || count%60 == 1) {
+			host.recordTelemetrySpan(plugin.ExecutionSpan{
+				PluginID:   pid,
+				Lane:       pid,
+				Kind:       "gpu",
+				Label:      "gpuFrame",
+				Detail:     fmt.Sprintf("%s #%d %dx%d", entry, count, b.physW, b.physH),
+				StartedAt:  frameStart,
+				DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+			})
+		}
+	}()
+
 	if canvas2D != nil && canvas2DRes != nil {
+		b.gpuDrawCalls.Add(1)
 		b.renderCanvas2D(frame, dev, ring, checkerBG, canvas2DRes, canvas2D, rawCapsules, rawCapsGen, liveCapsules, liveCapsGen)
 		return
 	}
@@ -1523,6 +1670,11 @@ func (b *pluginGPUBridge) applyPendingOps(dev *gpu.Device, ops []pluginGPUPendin
 			if err == nil {
 				b.mu.Lock()
 				b.buffers[op.Handle] = buf
+				bufSize := int64(op.Size)
+				if int64(len(op.Bytes)) > bufSize {
+					bufSize = int64(len(op.Bytes))
+				}
+				b.bufferBytes[op.Handle] = bufSize
 				b.mu.Unlock()
 			}
 		case gpuOpWriteBuffer:
@@ -1558,6 +1710,11 @@ func (b *pluginGPUBridge) applyPendingOps(dev *gpu.Device, ops []pluginGPUPendin
 				}
 				b.mu.Lock()
 				b.textures[op.Handle] = tex
+				texSize := int64(op.Width) * int64(op.Height) * 4
+				if len(mips) > 1 {
+					texSize = texSize * 4 / 3
+				}
+				b.textureBytes[op.Handle] = texSize
 				delete(b.texBindCache, op.Handle)
 				b.mu.Unlock()
 			}
@@ -1657,7 +1814,9 @@ func (b *pluginGPUBridge) applyPendingOps(dev *gpu.Device, ops []pluginGPUPendin
 			b.mu.Lock()
 			delete(b.shaders, op.Handle)
 			delete(b.buffers, op.Handle)
+			delete(b.bufferBytes, op.Handle)
 			delete(b.textures, op.Handle)
+			delete(b.textureBytes, op.Handle)
 			delete(b.texBindCache, op.Handle)
 			delete(b.samplers, op.Handle)
 			delete(b.pipelines, op.Handle)
@@ -1741,6 +1900,7 @@ func (b *pluginGPUBridge) executeCommandBatch(frame *gpu.Frame, cmds []pluginGPU
 			} else {
 				pass.DrawIndexed(cmd.IndexCount, cmd.FirstIndex, 0)
 			}
+			b.gpuDrawCalls.Add(1)
 		}
 	}
 	pass.End()
@@ -1754,6 +1914,9 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, ws *Workspace, ct
 		postUI = host.Post
 	}
 	bridge := newPluginGPUBridge(cx, ctrl, postUI, item)
+	if pl != nil {
+		bridge.setTelemetry(host, pl.Manifest.ID, pl.Manifest.Preview.NativeEntry)
+	}
 
 	if ws != nil {
 		ws.SetPreviewPluginUI(&previewPluginInspectorSlot{

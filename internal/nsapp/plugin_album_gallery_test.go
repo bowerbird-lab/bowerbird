@@ -164,6 +164,7 @@ func TestAlbumGalleryWasmLifecycleAndRender(t *testing.T) {
 	cx := nsgocore.NewRoot(nsgocore.RootOptions{})
 	defer cx.Dispose()
 	s3d := newPluginScene3D(cx)
+	s3d.syncTexUpload = true
 	defer s3d.Close()
 	s3d.SetItemTextureLoader(func(itemID, _ string) *image.RGBA {
 		return texMap[itemID]
@@ -196,6 +197,15 @@ func TestAlbumGalleryWasmLifecycleAndRender(t *testing.T) {
 		Plugin: pl,
 		Entry:  "plugin.wasm",
 		Item:   libItems[6],
+		OnScene3DTransforms: func(raw []byte) error {
+			if err := s3d.SetNodeTransformsBinary(raw); err != nil {
+				return err
+			}
+			mu.Lock()
+			transformCalls++
+			mu.Unlock()
+			return nil
+		},
 		OnError: func(err error) {
 			t.Logf("wasm error: %v", err)
 		},

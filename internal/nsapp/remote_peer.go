@@ -174,7 +174,7 @@ func (w *Workspace) ConnectRemotePeer(rec connect.PeerRecord) {
 			_ = w.host.PeerStore().SetActive(rec.ID)
 		}
 	}
-	w.nav.Set(NavAll)
+	w.setNav(NavAll)
 	w.folderID.Set("")
 	w.remoteActiveLibID = ""
 	w.remoteActiveLibPath = ""
@@ -203,7 +203,7 @@ func (w *Workspace) SwitchRemoteLibrary(rec connect.PeerRecord, lib connect.Libr
 		}
 	}
 
-	w.nav.Set(NavAll)
+	w.setNav(NavAll)
 	w.folderID.Set("")
 	w.remoteActiveLibID = strings.TrimSpace(lib.ID)
 	w.remoteActiveLibPath = strings.TrimSpace(lib.Path)

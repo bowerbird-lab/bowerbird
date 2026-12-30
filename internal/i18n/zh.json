@@ -125,41 +125,105 @@
     "title": "诊断日志"
   },
   "pluginMonitor": {
-    "title": "插件监控",
+    "title": "运行时与内存仪表盘",
     "searchPlaceholder": "搜索插件名称或 ID…",
-    "autoLive": "实时 (1s)",
+    "autoLive": "实时",
     "autoPaused": "已暂停",
-    "purgeDisabled": "清理已禁用",
+    "recording": "记录中",
+    "recordPaused": "未记录",
+    "snapshot": "记录快照",
+    "copyReport": "导出 JSON",
+    "copiedReport": "已复制 JSON",
+    "clearHistory": "清空记录",
+    "purgeDisabled": "清理残留",
     "forceGC": "触发 GC",
     "empty": "没有匹配的插件",
+    "emptySpans": "暂无执行时间线记录",
+    "selectTargetHint": "点击插件或泳道查看详情",
+    "appProcess": "主进程 (App)",
+    "healthy": "健康",
+    "warning": "注意",
+    "suspectLeak": "疑似泄漏",
+    "samples": "条采样",
+    "activeSessions": "活跃会话",
+    "pluginsCount": "个插件",
+    "memoryWindow": "内存分布矩阵",
+    "limitAt": "软限制 {{limit}} · {{count}} 个异常",
+    "noLimit": "动态容量 · {{count}} 个疑似异常",
+    "timelineTitle": "执行与渲染时间线",
+    "tabs": {
+      "plugins": "插件",
+      "segments": "内存段落",
+      "spans": "时间线明细",
+      "raw": "原始数据"
+    },
+    "sort": {
+      "status": "状态",
+      "memory": "内存",
+      "cpu": "CPU",
+      "gpu": "GPU"
+    },
+    "legend": {
+      "cpu": "JS / CPU",
+      "gpu": "GPU 渲染",
+      "hook": "Hook",
+      "wasm": "Wasm",
+      "waiting": "GC / 停止",
+      "error": "异常"
+    },
     "filters": {
       "all": "全部插件",
       "running": "运行中",
       "enabled": "已启用",
       "disabled": "已禁用",
-      "stale": "残留异常"
+      "stale": "残留异常",
+      "leak": "内存警告"
     },
     "metrics": {
-      "processHeap": "进程堆内存",
+      "processHeap": "活跃堆内存",
+      "rss": "进程 RSS",
+      "cpu": "CPU / GC",
+      "gpuVram": "GPU 显存",
       "plugins": "已启用 / 总插件",
       "windows": "窗口/页面",
       "wasmMem": "Wasm 线性内存",
       "jsMem": "JS 分配内存",
       "stale": "禁用残留",
       "staleDetected": "检测到已禁用但未释放",
-      "staleClean": "无残留"
+      "staleClean": "无残留",
+      "totalMem": "总占用",
+      "peakDelta": "峰值 / 变化",
+      "cpuTime": "CPU 耗时",
+      "gpuDraws": "GPU 帧 / 绘制"
+    },
+    "segments": {
+      "heapLive": "Go 堆活跃",
+      "wasmLinear": "Wasm 线性",
+      "pluginJS": "插件 JS 堆",
+      "pluginGPU": "插件 GPU 显存",
+      "canvasAtlas": "画布图集 Atlas",
+      "stacks": "Goroutine 栈",
+      "metadata": "运行时元数据",
+      "gcSys": "GC 系统开销",
+      "otherSys": "其他系统内存",
+      "heapIdle": "堆空闲保留",
+      "heapReleased": "已归还 OS",
+      "free": "剩余可用"
     },
     "status": {
       "enabled": "已启用",
       "disabled": "已禁用",
       "running": "运行中",
       "cached": "已缓存",
-      "stale": "未释放"
+      "stale": "未释放",
+      "leak": "疑似泄漏"
     },
     "actions": {
       "enable": "启用",
       "disable": "禁用",
-      "unload": "停止并卸载"
+      "stop": "停止",
+      "unload": "停止并卸载",
+      "stopSession": "停止会话"
     }
   },
   "common": {

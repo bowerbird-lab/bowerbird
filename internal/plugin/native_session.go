@@ -53,6 +53,12 @@ type NativeSession struct {
 	onUnmountFn moejs.Value
 	hasHooks    bool
 
+	frameCount  atomic.Int64
+	frameCPUNs  atomic.Int64
+	lastFrameNs atomic.Int64
+	eventCount  atomic.Int64
+	eventCPUNs  atomic.Int64
+
 	closed    atomic.Bool
 	closeOnce sync.Once
 }
@@ -133,6 +139,7 @@ func (h *Host) StartNativeSession(opts NativeSessionOptions) (*NativeSession, er
 	}
 
 	initDone := make(chan error, 1)
+	mountStarted := time.Now()
 	ok := loop.RunOnLoop(func(rt *moejs.Runtime) {
 		if err := rt.Load(mod); err != nil {
 			initDone <- err
@@ -167,10 +174,29 @@ func (h *Host) StartNativeSession(opts NativeSessionOptions) (*NativeSession, er
 		return nil, errors.New("native plugin loop failed to accept mount task")
 	}
 	if err := <-initDone; err != nil {
+		h.monitor.recordSpan(ExecutionSpan{
+			PluginID:   opts.Plugin.Manifest.ID,
+			Lane:       opts.Plugin.Manifest.ID,
+			Kind:       "error",
+			Label:      "mount",
+			Detail:     cleanEntry + ": " + err.Error(),
+			StartedAt:  mountStarted,
+			DurationMs: float64(time.Since(mountStarted).Microseconds()) / 1000.0,
+			Failed:     true,
+		})
 		sess.Close()
 		return nil, err
 	}
 	h.monitor.registerJS(sess, opts.Plugin.Manifest.ID, cleanEntry)
+	h.monitor.recordSpan(ExecutionSpan{
+		PluginID:   opts.Plugin.Manifest.ID,
+		Lane:       opts.Plugin.Manifest.ID,
+		Kind:       "cpu",
+		Label:      "mount",
+		Detail:     cleanEntry,
+		StartedAt:  mountStarted,
+		DurationMs: float64(time.Since(mountStarted).Microseconds()) / 1000.0,
+	})
 	return sess, nil
 }
 
@@ -434,8 +460,29 @@ func (s *NativeSession) DispatchEvent(event map[string]any) {
 			s.reportError("event encode", err)
 			return
 		}
-		if _, err := rt.CallFunction(fn, hooksObj, arg); err != nil {
+		started := time.Now()
+		_, err = rt.CallFunction(fn, hooksObj, arg)
+		elapsed := time.Since(started)
+		s.eventCount.Add(1)
+		s.eventCPUNs.Add(elapsed.Nanoseconds())
+		if err != nil {
 			s.reportError("onEvent", err)
+		}
+		if s.host != nil && s.plugin != nil && (err != nil || elapsed >= 2*time.Millisecond) {
+			evType, _ := event["type"].(string)
+			kind := "cpu"
+			if err != nil {
+				kind = "error"
+			}
+			s.host.monitor.recordSpan(ExecutionSpan{
+				PluginID:   s.plugin.Manifest.ID,
+				Lane:       s.plugin.Manifest.ID,
+				Kind:       kind,
+				Label:      "onEvent:" + evType,
+				StartedAt:  started,
+				DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+				Failed:     err != nil,
+			})
 		}
 	})
 }
@@ -453,13 +500,43 @@ func (s *NativeSession) DispatchFrame(dt float64, width, height float64) {
 		if !has || !fn.IsObject() {
 			return
 		}
+		started := time.Now()
 		dtVal, _ := rt.FromGo(dt)
 		wVal, _ := rt.FromGo(width)
 		hVal, _ := rt.FromGo(height)
-		if _, err := rt.CallFunction(fn, hooksObj, dtVal, wVal, hVal); err != nil {
+		_, err := rt.CallFunction(fn, hooksObj, dtVal, wVal, hVal)
+		elapsed := time.Since(started)
+		ns := elapsed.Nanoseconds()
+		count := s.frameCount.Add(1)
+		s.frameCPUNs.Add(ns)
+		s.lastFrameNs.Store(ns)
+		if err != nil {
 			s.reportError("onFrame", err)
 		}
+		if s.host != nil && s.plugin != nil && (err != nil || elapsed >= 4*time.Millisecond || count%60 == 1) {
+			kind := "cpu"
+			if err != nil {
+				kind = "error"
+			}
+			s.host.monitor.recordSpan(ExecutionSpan{
+				PluginID:   s.plugin.Manifest.ID,
+				Lane:       s.plugin.Manifest.ID,
+				Kind:       kind,
+				Label:      "onFrame",
+				Detail:     fmt.Sprintf("#%d %.0fx%.0f", count, width, height),
+				StartedAt:  started,
+				DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+				Failed:     err != nil,
+			})
+		}
 	})
+}
+
+func (s *NativeSession) CPUSnapshot() (frameCount int64, frameCPUMs, lastFrameMs float64, eventCount int64, eventCPUMs float64) {
+	if s == nil {
+		return 0, 0, 0, 0, 0
+	}
+	return s.frameCount.Load(), float64(s.frameCPUNs.Load()) / 1e6, float64(s.lastFrameNs.Load()) / 1e6, s.eventCount.Load(), float64(s.eventCPUNs.Load()) / 1e6
 }
 
 func (s *NativeSession) StatsSnapshot() moejs.Stats {

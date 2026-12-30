@@ -44,6 +44,9 @@ func rawInputSetCoalesce(enabled uint32) int32
 //go:wasmimport bowerbird gpu_set_rgba
 func rawGPUSetRGBA(ptr, byteLen, width, height uint32) int32
 
+//go:wasmimport bowerbird scene3d_set_transforms_bin
+func rawScene3DSetTransformsBin(ptr, byteLen uint32) int32
+
 const (
 	PointerDown  uint32 = 0
 	PointerMove  uint32 = 1
@@ -739,6 +742,36 @@ func Scene3DSetTransforms(updates []map[string]any) error {
 		"updates": updates,
 	})
 	return err
+}
+
+func AppendScene3DTransform(dst []byte, id string, pos, rot, scale [3]float32) []byte {
+	idLen := len(id)
+	padded := (idLen + 3) &^ 3
+	off := len(dst)
+	dst = append(dst, make([]byte, 40+padded)...)
+	binary.LittleEndian.PutUint32(dst[off:], uint32(idLen))
+	binary.LittleEndian.PutUint32(dst[off+4:], math.Float32bits(pos[0]))
+	binary.LittleEndian.PutUint32(dst[off+8:], math.Float32bits(pos[1]))
+	binary.LittleEndian.PutUint32(dst[off+12:], math.Float32bits(pos[2]))
+	binary.LittleEndian.PutUint32(dst[off+16:], math.Float32bits(rot[0]))
+	binary.LittleEndian.PutUint32(dst[off+20:], math.Float32bits(rot[1]))
+	binary.LittleEndian.PutUint32(dst[off+24:], math.Float32bits(rot[2]))
+	binary.LittleEndian.PutUint32(dst[off+28:], math.Float32bits(scale[0]))
+	binary.LittleEndian.PutUint32(dst[off+32:], math.Float32bits(scale[1]))
+	binary.LittleEndian.PutUint32(dst[off+36:], math.Float32bits(scale[2]))
+	copy(dst[off+40:], id)
+	return dst
+}
+
+func Scene3DSetTransformsBin(buf []byte) error {
+	if len(buf) == 0 {
+		return nil
+	}
+	ptr := uint32(uintptr(unsafe.Pointer(&buf[0])))
+	if rawScene3DSetTransformsBin(ptr, uint32(len(buf))) != 0 {
+		return errors.New("scene3d_set_transforms_bin failed")
+	}
+	return nil
 }
 
 func Scene3DSetTextureBudget(maxTextures int) error {

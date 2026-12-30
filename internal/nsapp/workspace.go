@@ -182,6 +182,7 @@ type Workspace struct {
 	canvasPosRev          *nsgocore.Signal[int]
 	freeformSearchTrigger *nsgocore.Signal[int]
 	itemsCount            atomic.Int64
+	navCached             atomic.Value
 	monitor               *RuntimeMonitor
 	historyVer            *nsgocore.Signal[int]
 	itemIndexMu           sync.RWMutex
@@ -354,6 +355,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.resourcePicker = newResourcePickerState(cx, w)
 	w.rowHeight = nsgocore.NewSignal(cx, p.RowHeight)
 	w.nav = nsgocore.NewSignal(cx, NavAll)
+	w.navCached.Store(NavAll)
 	w.folderID = nsgocore.NewSignal(cx, "")
 	w.searchQuery = nsgocore.NewSignal(cx, "")
 	w.sortOrder = nsgocore.NewSignal(cx, p.SortOrder)
@@ -808,7 +810,7 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	if nav == NavFolder && folderID == "" {
 		return
 	}
-	w.nav.Set(nav)
+	w.setNav(nav)
 	w.folderID.Set(folderID)
 	w.selectedFolderID.Set("")
 	w.setSelectedIDs(nil)
@@ -850,7 +852,7 @@ func (w *Workspace) Navigate(nav, folderID string) {
 
 func (w *Workspace) OpenTagFilter(tagName string) {
 	w.restoring = true
-	w.nav.Set(NavAll)
+	w.setNav(NavAll)
 	w.folderID.Set("")
 	w.searchQuery.Set(quoteFilterToken("tag", tagName))
 	w.setSelectedIDs(nil)
@@ -1115,7 +1117,7 @@ func (w *Workspace) GoHistory(delta int) {
 		return
 	}
 	w.restoring = true
-	w.nav.Set(entry.Nav)
+	w.setNav(entry.Nav)
 	w.folderID.Set(entry.FolderID)
 	w.searchQuery.Set(entry.Query)
 	w.filters.Set(applogic.CloneFilters(entry.Filters))
@@ -1722,7 +1724,7 @@ func (w *Workspace) clearLibraryState() {
 	if w.aiScores != nil {
 		w.aiScores.Set(nil)
 	}
-	w.nav.Set(NavAll)
+	w.setNav(NavAll)
 	w.folderID.Set("")
 	w.history.Clear()
 	w.history.Record(applogic.HistoryEntry{Nav: NavAll, SortOrder: w.sortOrder.Get()})
@@ -1969,6 +1971,26 @@ func (w *Workspace) RecordCanvasMonitor(snap gallery.CanvasMonitorSnapshot) {
 		return
 	}
 	w.monitor.RecordCanvasSnapshot(w, snap)
+}
+
+func (w *Workspace) setNav(nav string) {
+	if w == nil {
+		return
+	}
+	w.navCached.Store(nav)
+	if w.nav != nil {
+		w.nav.Set(nav)
+	}
+}
+
+func (w *Workspace) cachedNav() string {
+	if w == nil {
+		return ""
+	}
+	if v, ok := w.navCached.Load().(string); ok {
+		return v
+	}
+	return ""
 }
 
 func (w *Workspace) monitorWorkspaceCounts() (items, thumbCache, canvasPos int, nav, scope, mode string) {

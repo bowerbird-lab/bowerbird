@@ -64,6 +64,7 @@ func (h *Host) callContext(ctx context.Context, p *Plugin, hook string, args any
 
 	mod, err := h.compilePluginModule(p)
 	if err != nil {
+		h.monitor.recordHookFailure(p.Manifest.ID, hook, "compile: "+err.Error(), started)
 		h.logPlugin("error", p, "hook "+hook, "compile failed: "+err.Error(), time.Since(started).Milliseconds())
 		return err
 	}
@@ -141,10 +142,12 @@ func (h *Host) callContext(ctx context.Context, p *Plugin, hook string, args any
 		return ctx.Err()
 	}
 	if timedOut.Load() {
+		h.monitor.recordHookFailure(p.Manifest.ID, hook, fmt.Sprintf("timeout %s", h.timeout), started)
 		h.logPlugin("error", p, "hook "+hook, fmt.Sprintf("timed out after %s", h.timeout), time.Since(started).Milliseconds())
 		return fmt.Errorf("plugin timed out after %s", h.timeout)
 	}
 	if runErr != nil {
+		h.monitor.recordHookFailure(p.Manifest.ID, hook, runErr.Error(), started)
 		h.logPlugin("error", p, "hook "+hook, "failed: "+runErr.Error(), time.Since(started).Milliseconds())
 		return runErr
 	}

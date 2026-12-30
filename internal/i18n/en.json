@@ -125,41 +125,105 @@
     "title": "Diagnostic Logs"
   },
   "pluginMonitor": {
-    "title": "Plugin Monitor",
+    "title": "Runtime & Memory Dashboard",
     "searchPlaceholder": "Filter plugins by name or ID…",
-    "autoLive": "Live (1s)",
+    "autoLive": "Live",
     "autoPaused": "Paused",
-    "purgeDisabled": "Purge Disabled",
+    "recording": "Recording",
+    "recordPaused": "Rec paused",
+    "snapshot": "Snapshot",
+    "copyReport": "Export JSON",
+    "copiedReport": "Copied JSON",
+    "clearHistory": "Clear",
+    "purgeDisabled": "Purge Stale",
     "forceGC": "Force GC",
     "empty": "No matching plugins",
+    "emptySpans": "No execution spans captured yet",
+    "selectTargetHint": "Select a plugin or lane to inspect",
+    "appProcess": "App Process",
+    "healthy": "Healthy",
+    "warning": "Warning",
+    "suspectLeak": "Leak Suspect",
+    "samples": "samples",
+    "activeSessions": "active",
+    "pluginsCount": "plugins",
+    "memoryWindow": "Memory window",
+    "limitAt": "Soft limit {{limit}} · {{count}} suspects",
+    "noLimit": "Dynamic ceiling · {{count}} suspects",
+    "timelineTitle": "Execution & GPU Timeline",
+    "tabs": {
+      "plugins": "Plugins",
+      "segments": "Segments",
+      "spans": "Spans",
+      "raw": "Raw"
+    },
+    "sort": {
+      "status": "Status",
+      "memory": "Memory",
+      "cpu": "CPU",
+      "gpu": "GPU"
+    },
+    "legend": {
+      "cpu": "JS / CPU",
+      "gpu": "GPU Render",
+      "hook": "Hook",
+      "wasm": "Wasm",
+      "waiting": "GC / Stop",
+      "error": "Error"
+    },
     "filters": {
       "all": "All plugins",
       "running": "Running",
       "enabled": "Enabled",
       "disabled": "Disabled",
-      "stale": "Stale / Leaked"
+      "stale": "Stale / Leaked",
+      "leak": "Memory Warning"
     },
     "metrics": {
-      "processHeap": "Process Heap",
+      "processHeap": "Live Heap",
+      "rss": "Process RSS",
+      "cpu": "CPU / GC",
+      "gpuVram": "GPU VRAM",
       "plugins": "Enabled / Total",
       "windows": "UI",
       "wasmMem": "Wasm Linear Mem",
       "jsMem": "JS Allocated",
       "stale": "Stale Disabled",
       "staleDetected": "Disabled plugin still active",
-      "staleClean": "Clean"
+      "staleClean": "Clean",
+      "totalMem": "Total Mem",
+      "peakDelta": "Peak / Delta",
+      "cpuTime": "CPU Time",
+      "gpuDraws": "GPU Frames"
+    },
+    "segments": {
+      "heapLive": "Go Heap Live",
+      "wasmLinear": "Wasm Linear",
+      "pluginJS": "Plugin JS Alloc",
+      "pluginGPU": "Plugin GPU VRAM",
+      "canvasAtlas": "Canvas Atlas",
+      "stacks": "Go Stacks",
+      "metadata": "Metadata",
+      "gcSys": "GC Runtime",
+      "otherSys": "Other Sys",
+      "heapIdle": "Heap Idle",
+      "heapReleased": "OS Released",
+      "free": "Headroom"
     },
     "status": {
       "enabled": "Enabled",
       "disabled": "Disabled",
       "running": "Running",
       "cached": "Cached",
-      "stale": "Stale"
+      "stale": "Stale",
+      "leak": "Leak?"
     },
     "actions": {
       "enable": "Enable",
       "disable": "Disable",
-      "unload": "Stop & Unload"
+      "stop": "Stop",
+      "unload": "Stop & Unload",
+      "stopSession": "Stop Session"
     }
   },
   "common": {

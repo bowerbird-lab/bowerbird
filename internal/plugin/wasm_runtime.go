@@ -36,9 +36,10 @@ type wasmHostCallState struct {
 	onSetCamera     func(x, y, zoom float64) error
 	onAnimateCamera func(x, y, zoom, durationMs float64) error
 	onSetMarquee    func(active bool, x0, y0, x1, y1 float32) error
-	onSetCardRects  func(raw []byte) error
-	onSetCoalesce   func(enabled bool)
-	onSetRGBA       func(raw []byte, width, height int) error
+	onSetCardRects      func(raw []byte) error
+	onSetCoalesce       func(enabled bool)
+	onSetRGBA           func(raw []byte, width, height int) error
+	onScene3DTransforms func(raw []byte) error
 }
 
 type cachedWasmModule struct {
@@ -114,6 +115,9 @@ func (wp *wasmPool) ensureRuntime(ctx context.Context) (wazero.Runtime, error) {
 		NewFunctionBuilder().
 		WithFunc(wasmGPUSetCardRectsTrampoline).
 		Export("gpu_set_card_rects").
+		NewFunctionBuilder().
+		WithFunc(wasmScene3DSetTransformsBinTrampoline).
+		Export("scene3d_set_transforms_bin").
 		NewFunctionBuilder().
 		WithFunc(wasmInputSetCoalesceTrampoline).
 		Export("input_set_coalesce").
@@ -443,6 +447,24 @@ func wasmGPUSetCardRectsTrampoline(ctx context.Context, mod api.Module, ptr, byt
 	return 0
 }
 
+func wasmScene3DSetTransformsBinTrampoline(ctx context.Context, mod api.Module, ptr, byteLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onScene3DTransforms == nil {
+		return -1
+	}
+	if byteLen == 0 {
+		return 0
+	}
+	raw, ok := mod.Memory().Read(ptr, byteLen)
+	if !ok {
+		return -1
+	}
+	if err := state.onScene3DTransforms(raw); err != nil {
+		return -1
+	}
+	return 0
+}
+
 func wasmInputSetCoalesceTrampoline(ctx context.Context, _ api.Module, enabled uint32) int32 {
 	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
 	if state != nil && state.onSetCoalesce != nil {
@@ -610,7 +632,7 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 	case "library.listItems":
 		b := h.currentLibraryBridge()
 		if b == nil {
-			return []any{}, nil
+			return map[string]any{"items": []any{}, "total": 0}, nil
 		}
 		limit := 100
 		if v, ok := args["limit"].(float64); ok && v > 0 {
@@ -621,11 +643,62 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 			offset = int(v)
 		}
 		query, _ := args["query"].(string)
+		mediaKind := strings.ToLower(strings.TrimSpace(asString(args["mediaKind"])))
+		extFilter := parseStringSet(args["extensions"])
+		fieldList := parseStringSlice(args["fields"])
+		started := time.Now()
 		items, total, err := b.ListItems(limit, offset, query)
+		elapsed := time.Since(started)
+		durMs := elapsed.Milliseconds()
+		level := "perf"
+		if err != nil {
+			level = "error"
+		} else if durMs >= 16 {
+			level = "warn"
+		}
+		detail := fmt.Sprintf("limit=%d offset=%d got=%d total=%d fields=%d query=%q", limit, offset, len(items), total, len(fieldList), query)
+		if err != nil {
+			detail += " err=" + err.Error()
+		}
+		h.logPlugin(level, p, "library.listItems", detail, durMs)
+		h.monitor.recordSpan(ExecutionSpan{
+			PluginID:   p.Manifest.ID,
+			Lane:       p.Manifest.ID,
+			Kind:       "hook",
+			Label:      "library.listItems",
+			Detail:     detail,
+			StartedAt:  started,
+			DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+			Failed:     err != nil,
+		})
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"items": items, "total": total}, nil
+		rawCount := len(items)
+		if mediaKind != "" || len(extFilter) > 0 {
+			filtered := make([]core.Item, 0, len(items))
+			for _, it := range items {
+				if mediaKind != "" && !itemMatchesMediaKind(it, mediaKind) {
+					continue
+				}
+				if len(extFilter) > 0 {
+					ext := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(it.Extension)), ".")
+					if !extFilter[ext] {
+						continue
+					}
+				}
+				filtered = append(filtered, it)
+			}
+			items = filtered
+		}
+		if len(fieldList) > 0 {
+			projected := make([]map[string]any, 0, len(items))
+			for _, it := range items {
+				projected = append(projected, projectItemFields(it, fieldList))
+			}
+			return map[string]any{"items": projected, "total": total, "rawCount": rawCount}, nil
+		}
+		return map[string]any{"items": items, "total": total, "rawCount": rawCount}, nil
 
 	case "library.getItem":
 		b := h.currentLibraryBridge()
@@ -796,6 +869,7 @@ func (h *Host) callWasmContext(ctx context.Context, p *Plugin, hook string, args
 
 	mod, err := h.instantiateWasm(callCtx, p, p.Manifest.Main)
 	if err != nil {
+		h.monitor.recordHookFailure(p.Manifest.ID, hook, err.Error(), started)
 		h.logPlugin("error", p, "wasm hook "+hook, err.Error(), time.Since(started).Milliseconds())
 		return err
 	}
@@ -817,6 +891,7 @@ func (h *Host) callWasmContext(ctx context.Context, p *Plugin, hook string, args
 	}
 	resVals, err := callFn.Call(callCtx, uint64(hookPtr), uint64(hookLen), uint64(reqPtr), uint64(reqLen))
 	if err != nil {
+		h.monitor.recordHookFailure(p.Manifest.ID, hook, err.Error(), started)
 		h.logPlugin("error", p, "wasm hook "+hook, err.Error(), time.Since(started).Milliseconds())
 		return err
 	}
@@ -865,9 +940,10 @@ type WasmNativeSessionOptions struct {
 	OnSetCamera     func(x, y, zoom float64) error
 	OnAnimateCamera func(x, y, zoom, durationMs float64) error
 	OnSetMarquee    func(active bool, x0, y0, x1, y1 float32) error
-	OnSetCardRects  func(raw []byte) error
-	OnSetRGBA       func(raw []byte, width, height int) error
-	OnError         func(error)
+	OnSetCardRects      func(raw []byte) error
+	OnSetRGBA           func(raw []byte, width, height int) error
+	OnScene3DTransforms func(raw []byte) error
+	OnError             func(error)
 	OnClose         func()
 }
 
@@ -901,6 +977,11 @@ type WasmNativeSession struct {
 	pendingMove  pendingWasmMove
 	wheelMu      sync.Mutex
 	pendingWheel map[string]any
+	frameCount   atomic.Int64
+	frameCPUNs   atomic.Int64
+	lastFrameNs  atomic.Int64
+	eventCount   atomic.Int64
+	eventCPUNs   atomic.Int64
 	done         chan struct{}
 	closeOnce    sync.Once
 }
@@ -940,8 +1021,9 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		onSetCamera:     opts.OnSetCamera,
 		onAnimateCamera: opts.OnAnimateCamera,
 		onSetMarquee:    opts.OnSetMarquee,
-		onSetCardRects:  opts.OnSetCardRects,
-		onSetRGBA:       opts.OnSetRGBA,
+		onSetCardRects:      opts.OnSetCardRects,
+		onSetRGBA:           opts.OnSetRGBA,
+		onScene3DTransforms: opts.OnScene3DTransforms,
 		onSetCoalesce: func(enabled bool) {
 			s.coalesceMove.Store(enabled)
 		},
@@ -1001,8 +1083,30 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 			}
 			return
 		}
-		if _, err := fn.Call(s.ctx, uint64(ptr), uint64(length)); err != nil && s.onError != nil {
+		started := time.Now()
+		_, err = fn.Call(s.ctx, uint64(ptr), uint64(length))
+		elapsed := time.Since(started)
+		s.eventCount.Add(1)
+		s.eventCPUNs.Add(elapsed.Nanoseconds())
+		if err != nil && s.onError != nil {
 			s.onError(err)
+		}
+		if s.host != nil && s.plugin != nil && (err != nil || elapsed >= 2*time.Millisecond) {
+			evType, _ := ev["type"].(string)
+			kind := "wasm"
+			if err != nil {
+				kind = "error"
+			}
+			s.host.monitor.recordSpan(ExecutionSpan{
+				PluginID:   s.plugin.Manifest.ID,
+				Lane:       s.plugin.Manifest.ID,
+				Kind:       kind,
+				Label:      "event:" + evType,
+				StartedAt:  started,
+				DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+				MemBytes:   int64(s.MemoryBytes()),
+				Failed:     err != nil,
+			})
 		}
 	}
 
@@ -1063,6 +1167,16 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 				}
 			} else {
 				h.logPlugin("info", opts.Plugin, "wasm native mounted", "entry="+entry, time.Since(mountStart).Milliseconds())
+				h.monitor.recordSpan(ExecutionSpan{
+					PluginID:   opts.Plugin.Manifest.ID,
+					Lane:       opts.Plugin.Manifest.ID,
+					Kind:       "wasm",
+					Label:      "bb_mount",
+					Detail:     entry,
+					StartedAt:  mountStart,
+					DurationMs: float64(time.Since(mountStart).Microseconds()) / 1000.0,
+					MemBytes:   int64(s.MemoryBytes()),
+				})
 			}
 		}
 		for {
@@ -1152,8 +1266,30 @@ func (s *WasmNativeSession) DispatchEvent(ev map[string]any) {
 			}
 			return
 		}
-		if _, err := fn.Call(s.ctx, uint64(ptr), uint64(length)); err != nil && s.onError != nil {
+		started := time.Now()
+		_, err = fn.Call(s.ctx, uint64(ptr), uint64(length))
+		elapsed := time.Since(started)
+		s.eventCount.Add(1)
+		s.eventCPUNs.Add(elapsed.Nanoseconds())
+		if err != nil && s.onError != nil {
 			s.onError(err)
+		}
+		if s.host != nil && s.plugin != nil && (err != nil || elapsed >= 2*time.Millisecond) {
+			evType, _ := ev["type"].(string)
+			kind := "wasm"
+			if err != nil {
+				kind = "error"
+			}
+			s.host.monitor.recordSpan(ExecutionSpan{
+				PluginID:   s.plugin.Manifest.ID,
+				Lane:       s.plugin.Manifest.ID,
+				Kind:       kind,
+				Label:      "event:" + evType,
+				StartedAt:  started,
+				DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+				MemBytes:   int64(s.MemoryBytes()),
+				Failed:     err != nil,
+			})
 		}
 	}:
 	default:
@@ -1224,12 +1360,43 @@ func (s *WasmNativeSession) DispatchFrame(dt float32, width, height uint32) {
 	dtBits := math.Float32bits(dt)
 	select {
 	case s.events <- func() {
-		if _, err := fn.Call(s.ctx, uint64(dtBits), uint64(width), uint64(height)); err != nil && s.onError != nil {
+		started := time.Now()
+		_, err := fn.Call(s.ctx, uint64(dtBits), uint64(width), uint64(height))
+		elapsed := time.Since(started)
+		ns := elapsed.Nanoseconds()
+		count := s.frameCount.Add(1)
+		s.frameCPUNs.Add(ns)
+		s.lastFrameNs.Store(ns)
+		if err != nil && s.onError != nil {
 			s.onError(err)
+		}
+		if s.host != nil && s.plugin != nil && (err != nil || elapsed >= 4*time.Millisecond || count%60 == 1) {
+			kind := "wasm"
+			if err != nil {
+				kind = "error"
+			}
+			s.host.monitor.recordSpan(ExecutionSpan{
+				PluginID:   s.plugin.Manifest.ID,
+				Lane:       s.plugin.Manifest.ID,
+				Kind:       kind,
+				Label:      "bb_on_frame",
+				Detail:     fmt.Sprintf("#%d %dx%d", count, width, height),
+				StartedAt:  started,
+				DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+				MemBytes:   int64(s.MemoryBytes()),
+				Failed:     err != nil,
+			})
 		}
 	}:
 	default:
 	}
+}
+
+func (s *WasmNativeSession) CPUSnapshot() (frameCount int64, frameCPUMs, lastFrameMs float64, eventCount int64, eventCPUMs float64) {
+	if s == nil {
+		return 0, 0, 0, 0, 0
+	}
+	return s.frameCount.Load(), float64(s.frameCPUNs.Load()) / 1e6, float64(s.lastFrameNs.Load()) / 1e6, s.eventCount.Load(), float64(s.eventCPUNs.Load()) / 1e6
 }
 
 func (s *WasmNativeSession) MemoryBytes() uint64 {
@@ -1259,4 +1426,108 @@ func (s *WasmNativeSession) Close() {
 		}
 		s.cancel()
 	})
+}
+
+func asString(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func parseStringSlice(v any) []string {
+	switch raw := v.(type) {
+	case []string:
+		return raw
+	case []any:
+		out := make([]string, 0, len(raw))
+		for _, el := range raw {
+			if s, ok := el.(string); ok {
+				s = strings.TrimSpace(s)
+				if s != "" {
+					out = append(out, s)
+				}
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func parseStringSet(v any) map[string]bool {
+	list := parseStringSlice(v)
+	if len(list) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(list))
+	for _, s := range list {
+		out[strings.TrimPrefix(strings.ToLower(s), ".")] = true
+	}
+	return out
+}
+
+func itemMatchesMediaKind(it core.Item, kind string) bool {
+	mime := strings.ToLower(it.MimeType)
+	ext := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(it.Extension)), ".")
+	switch kind {
+	case "image":
+		if strings.HasPrefix(mime, "image/") {
+			return true
+		}
+		switch ext {
+		case "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "avif", "heic", "heif", "jxl":
+			return true
+		}
+		return false
+	case "video":
+		return strings.HasPrefix(mime, "video/") || ext == "mp4" || ext == "mov" || ext == "webm" || ext == "mkv"
+	case "audio":
+		return strings.HasPrefix(mime, "audio/") || ext == "mp3" || ext == "wav" || ext == "flac" || ext == "ogg" || ext == "m4a"
+	default:
+		return true
+	}
+}
+
+func projectItemFields(it core.Item, fields []string) map[string]any {
+	out := make(map[string]any, len(fields))
+	for _, f := range fields {
+		switch f {
+		case "id":
+			out["id"] = it.ID
+		case "name":
+			out["name"] = it.Name
+		case "filename":
+			out["filename"] = it.Filename
+		case "extension":
+			out["extension"] = it.Extension
+		case "mimeType":
+			out["mimeType"] = it.MimeType
+		case "size":
+			out["size"] = it.Size
+		case "width":
+			out["width"] = it.Width
+		case "height":
+			out["height"] = it.Height
+		case "dominantColor":
+			out["dominantColor"] = it.DominantColor
+		case "hasThumbnail":
+			out["hasThumbnail"] = it.HasThumbnail
+		case "rating":
+			out["rating"] = it.Rating
+		case "filePath":
+			out["filePath"] = it.FilePath
+		case "itemPath":
+			out["itemPath"] = it.ItemPath
+		case "createdAt":
+			out["createdAt"] = it.CreatedAt
+		case "importedAt":
+			out["importedAt"] = it.ImportedAt
+		case "tags":
+			out["tags"] = it.Tags
+		case "note":
+			out["note"] = it.Note
+		case "prompt":
+			out["prompt"] = it.Prompt
+		}
+	}
+	return out
 }
