@@ -781,6 +781,39 @@ func Scene3DSetTextureBudget(maxTextures int) error {
 	return err
 }
 
+func Scene3DSetTextureBudgetBytes(maxTextures int, maxBytes int64) error {
+	payload := map[string]any{
+		"maxTextures": maxTextures,
+	}
+	if maxBytes > 0 {
+		payload["maxBytes"] = maxBytes
+	}
+	_, err := CallHost("scene3d.setTextureBudget", payload)
+	return err
+}
+
+func Scene3DPreloadTextures(itemIDs []string, kind string) (int, error) {
+	if len(itemIDs) == 0 {
+		return 0, nil
+	}
+	if kind == "" {
+		kind = "thumbnail"
+	}
+	res, err := CallHost("scene3d.preloadTextures", map[string]any{
+		"itemIds": itemIDs,
+		"kind":    kind,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if m, ok := res.(map[string]any); ok {
+		if q, ok := m["queued"].(float64); ok {
+			return int(q), nil
+		}
+	}
+	return 0, nil
+}
+
 func Scene3DEvictTextures() error {
 	_, err := CallHost("scene3d.evictTextures", nil)
 	return err

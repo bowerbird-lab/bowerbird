@@ -310,6 +310,15 @@ type gpuPrimBuffers struct {
 	baseColor    [4]float32
 	textureIndex int
 	model        [16]float64
+	sharedBuf    bool
+}
+
+type gpuSharedMeshBuffers struct {
+	vb         *gpu.Buffer
+	ib         *gpu.Buffer
+	wireIB     *gpu.Buffer
+	indexCount uint32
+	wireCount  uint32
 }
 
 type scene3DNodeUpdate struct {
@@ -329,12 +338,16 @@ type scene3DNodeUpdate struct {
 const (
 	defaultScene3DMaxCachedTextures  = 64
 	defaultScene3DMaxCachedTexBytes  = 36 << 20
+	minScene3DMaxCachedTexBytes      = 8 << 20
+	maxScene3DMaxCachedTexBytes      = 512 << 20
+	maxScene3DPreloadBatch           = 64
 	scene3DMaxUploadsPerFrame        = 3
 	scene3DUploadBudgetPerFrame      = 4 * time.Millisecond
 )
 
 type scene3DReadyTex struct {
 	gen      uint64
+	preload  bool
 	cacheKey string
 	itemID   string
 	mips     []*image.RGBA
@@ -353,9 +366,12 @@ type Scene3DTextureStats struct {
 	CachedCount int   `json:"cachedCount"`
 	MaxCached   int   `json:"maxCached"`
 	ApproxBytes int64 `json:"approxBytes"`
+	MaxBytes    int64 `json:"maxBytes"`
 	Hits        int64 `json:"hits"`
 	Misses      int64 `json:"misses"`
 	Evictions   int64 `json:"evictions"`
+	Inflight    int   `json:"inflight"`
+	Queued      int   `json:"queued"`
 }
 
 type scene3DAtmosphere struct {
@@ -445,9 +461,10 @@ type pluginScene3D struct {
 	texBGL       *gpu.BindGroupLayout
 	sampler      *gpu.Sampler
 	whiteBG      *gpu.BindGroup
-	texBGs       []*gpu.BindGroup
-	prims        []gpuPrimBuffers
-	gridVB       *gpu.Buffer
+	texBGs          []*gpu.BindGroup
+	prims           []gpuPrimBuffers
+	sharedMeshBufs  []gpuSharedMeshBuffers
+	gridVB          *gpu.Buffer
 	gridVerts    uint32
 	physW        int
 	physH        int
@@ -724,16 +741,190 @@ func (s *pluginScene3D) ResetCamera() {
 }
 
 func (s *pluginScene3D) SetTextureBudget(maxTextures int) {
+	s.SetTextureBudgetBytes(maxTextures, 0)
+}
+
+func (s *pluginScene3D) SetTextureBudgetBytes(maxTextures int, maxBytes int64) {
 	if maxTextures < 8 {
 		maxTextures = 8
 	}
 	if maxTextures > 512 {
 		maxTextures = 512
 	}
+	if maxBytes > 0 {
+		if maxBytes < minScene3DMaxCachedTexBytes {
+			maxBytes = minScene3DMaxCachedTexBytes
+		}
+		if maxBytes > maxScene3DMaxCachedTexBytes {
+			maxBytes = maxScene3DMaxCachedTexBytes
+		}
+	}
 	s.mu.Lock()
 	s.maxCachedTex = maxTextures
+	if maxBytes > 0 {
+		s.maxCachedByte = maxBytes
+	}
 	s.evictItemTexturesLocked(nil)
 	s.mu.Unlock()
+}
+
+func (s *pluginScene3D) PreloadItemTextures(itemIDs []string, kind string) int {
+	if len(itemIDs) == 0 {
+		return 0
+	}
+	if kind == "" {
+		kind = "thumbnail"
+	}
+	type preloadJob struct {
+		cacheKey string
+		itemID   string
+		kind     string
+	}
+	s.mu.Lock()
+	if s.closed || s.loadItemTexture == nil {
+		s.mu.Unlock()
+		return 0
+	}
+	if s.itemTexCache == nil {
+		s.itemTexCache = make(map[string]*scene3DItemTexEntry)
+	}
+	if s.inflightTex == nil {
+		s.inflightTex = make(map[string]bool)
+	}
+	curGen := s.texGen
+	loadFn := s.loadItemTexture
+	sem := s.texSem
+	syncUpload := s.syncTexUpload
+	jobs := make([]preloadJob, 0, min(len(itemIDs), maxScene3DPreloadBatch))
+	for _, rawID := range itemIDs {
+		if len(jobs) >= maxScene3DPreloadBatch {
+			break
+		}
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			continue
+		}
+		cacheKey := id + ":" + kind
+		if entry, ok := s.itemTexCache[cacheKey]; ok && entry != nil && entry.bg != nil {
+			s.texUseSeq++
+			entry.lastUsed = s.texUseSeq
+			continue
+		}
+		if s.inflightTex[cacheKey] {
+			continue
+		}
+		s.inflightTex[cacheKey] = true
+		jobs = append(jobs, preloadJob{
+			cacheKey: cacheKey,
+			itemID:   id,
+			kind:     kind,
+		})
+	}
+	if len(jobs) > 0 {
+		s.dirty = true
+	}
+	s.mu.Unlock()
+
+	if len(jobs) == 0 {
+		return 0
+	}
+	if syncUpload {
+		queued := 0
+		for _, j := range jobs {
+			ls := time.Now()
+			img := loadFn(j.itemID, j.kind)
+			lDur := time.Since(ls)
+			if img == nil {
+				s.mu.Lock()
+				delete(s.inflightTex, j.cacheKey)
+				s.mu.Unlock()
+				continue
+			}
+			w := uint32(img.Bounds().Dx())
+			h := uint32(img.Bounds().Dy())
+			if w == 0 || h == 0 {
+				s.mu.Lock()
+				delete(s.inflightTex, j.cacheKey)
+				s.mu.Unlock()
+				continue
+			}
+			ms := time.Now()
+			mips := gpu.GenerateMipChainRGBA(img, gpu.MaxMipLevels(w, h))
+			mDur := time.Since(ms)
+			s.readyTexMu.Lock()
+			s.readyTex = append(s.readyTex, scene3DReadyTex{
+				gen:      curGen,
+				preload:  true,
+				cacheKey: j.cacheKey,
+				itemID:   j.itemID,
+				mips:     mips,
+				loadDur:  lDur,
+				mipDur:   mDur,
+			})
+			s.readyTexMu.Unlock()
+			queued++
+		}
+		return queued
+	}
+	for _, job := range jobs {
+		j := job
+		go func() {
+			if sem != nil {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+			}
+			s.mu.Lock()
+			stale := s.closed
+			s.mu.Unlock()
+			if stale {
+				s.mu.Lock()
+				delete(s.inflightTex, j.cacheKey)
+				s.mu.Unlock()
+				return
+			}
+			ls := time.Now()
+			img := loadFn(j.itemID, j.kind)
+			lDur := time.Since(ls)
+			if img == nil {
+				s.mu.Lock()
+				delete(s.inflightTex, j.cacheKey)
+				s.mu.Unlock()
+				return
+			}
+			w := uint32(img.Bounds().Dx())
+			h := uint32(img.Bounds().Dy())
+			if w == 0 || h == 0 {
+				s.mu.Lock()
+				delete(s.inflightTex, j.cacheKey)
+				s.mu.Unlock()
+				return
+			}
+			ms := time.Now()
+			mips := gpu.GenerateMipChainRGBA(img, gpu.MaxMipLevels(w, h))
+			mDur := time.Since(ms)
+			s.mu.Lock()
+			closed := s.closed
+			if closed {
+				delete(s.inflightTex, j.cacheKey)
+				s.mu.Unlock()
+				return
+			}
+			s.dirty = true
+			s.mu.Unlock()
+			s.readyTexMu.Lock()
+			s.readyTex = append(s.readyTex, scene3DReadyTex{
+				gen:      curGen,
+				preload:  true,
+				cacheKey: j.cacheKey,
+				itemID:   j.itemID,
+				mips:     mips,
+				loadDur:  lDur,
+				mipDur:   mDur,
+			})
+			s.readyTexMu.Unlock()
+		}()
+	}
+	return len(jobs)
 }
 
 func (s *pluginScene3D) EvictTextures(keepAllActive bool) {
@@ -762,18 +953,31 @@ func (s *pluginScene3D) TextureStats() Scene3DTextureStats {
 	for _, e := range s.itemTexCache {
 		approx += e.bytes
 	}
+	byteLimit := s.maxCachedByte
+	if byteLimit <= 0 {
+		byteLimit = defaultScene3DMaxCachedTexBytes
+	}
+	s.readyTexMu.Lock()
+	queued := len(s.readyTex)
+	s.readyTexMu.Unlock()
 	return Scene3DTextureStats{
 		CachedCount: len(s.itemTexCache),
 		MaxCached:   s.maxCachedTex,
 		ApproxBytes: approx,
+		MaxBytes:    byteLimit,
 		Hits:        s.texHits,
 		Misses:      s.texMisses,
 		Evictions:   s.texEvictions,
+		Inflight:    len(s.inflightTex),
+		Queued:      queued,
 	}
 }
 
 func (s *pluginScene3D) releasePrimsLocked() {
 	for i := range s.prims {
+		if s.prims[i].sharedBuf {
+			continue
+		}
 		if s.prims[i].vb != nil {
 			_ = s.prims[i].vb.Close()
 		}
@@ -784,7 +988,19 @@ func (s *pluginScene3D) releasePrimsLocked() {
 			_ = s.prims[i].wireIB.Close()
 		}
 	}
+	for i := range s.sharedMeshBufs {
+		if s.sharedMeshBufs[i].vb != nil {
+			_ = s.sharedMeshBufs[i].vb.Close()
+		}
+		if s.sharedMeshBufs[i].ib != nil {
+			_ = s.sharedMeshBufs[i].ib.Close()
+		}
+		if s.sharedMeshBufs[i].wireIB != nil {
+			_ = s.sharedMeshBufs[i].wireIB.Close()
+		}
+	}
 	s.prims = nil
+	s.sharedMeshBufs = nil
 	clear(s.primIdx)
 	clear(s.groupIdx)
 }
@@ -1228,9 +1444,6 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 	if s.inflightTex == nil {
 		s.inflightTex = make(map[string]bool)
 	}
-	s.readyTexMu.Lock()
-	s.readyTex = s.readyTex[:0]
-	s.readyTexMu.Unlock()
 	activeKeys := make(map[string]bool, len(scene.Textures))
 	type texMissJob struct {
 		idx      int
@@ -1264,16 +1477,17 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 			}
 			s.texMisses++
 			misses++
+			if s.inflightTex[cacheKey] {
+				continue
+			}
 			if !s.syncTexUpload && s.loadItemTexture != nil {
-				if !s.inflightTex[cacheKey] {
-					s.inflightTex[cacheKey] = true
-					asyncJobs = append(asyncJobs, texMissJob{
-						idx:      i,
-						cacheKey: cacheKey,
-						itemID:   t.ItemID,
-						kind:     kind,
-					})
-				}
+				s.inflightTex[cacheKey] = true
+				asyncJobs = append(asyncJobs, texMissJob{
+					idx:      i,
+					cacheKey: cacheKey,
+					itemID:   t.ItemID,
+					kind:     kind,
+				})
 				continue
 			}
 			syncJobs = append(syncJobs, texMissJob{
@@ -1286,6 +1500,17 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 		}
 		syncJobs = append(syncJobs, texMissJob{idx: i})
 	}
+	s.readyTexMu.Lock()
+	kept := s.readyTex[:0]
+	for _, rt := range s.readyTex {
+		if rt.preload || len(s.texSlots[rt.cacheKey]) > 0 {
+			kept = append(kept, rt)
+		} else {
+			delete(s.inflightTex, rt.cacheKey)
+		}
+	}
+	s.readyTex = kept
+	s.readyTexMu.Unlock()
 	if len(asyncJobs) > 0 && s.loadItemTexture != nil {
 		loadFn := s.loadItemTexture
 		sem := s.texSem
@@ -1297,9 +1522,13 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 					defer func() { <-sem }()
 				}
 				s.mu.Lock()
-				stale := s.closed || s.texGen != curGen
+				_, stillWanted := s.texSlots[j.cacheKey]
+				stale := s.closed || (s.texGen != curGen && !stillWanted)
 				s.mu.Unlock()
 				if stale {
+					s.mu.Lock()
+					delete(s.inflightTex, j.cacheKey)
+					s.mu.Unlock()
 					return
 				}
 				ls := time.Now()
@@ -1323,15 +1552,15 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 				mips := gpu.GenerateMipChainRGBA(img, gpu.MaxMipLevels(w, h))
 				mDur := time.Since(ms)
 				s.mu.Lock()
-				stale = s.closed || s.texGen != curGen
-				delete(s.inflightTex, j.cacheKey)
-				if !stale {
-					s.dirty = true
-				}
-				s.mu.Unlock()
+				_, stillWanted = s.texSlots[j.cacheKey]
+				stale = s.closed || (s.texGen != curGen && !stillWanted)
 				if stale {
+					delete(s.inflightTex, j.cacheKey)
+					s.mu.Unlock()
 					return
 				}
+				s.dirty = true
+				s.mu.Unlock()
 				s.readyTexMu.Lock()
 				s.readyTex = append(s.readyTex, scene3DReadyTex{
 					gen:      curGen,
@@ -1442,30 +1671,86 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 	}
 
 	gs := time.Now()
-	for _, p := range scene.Primitives {
-		if len(p.Vertices) == 0 || len(p.Indices) < 3 {
+	sharedByID := make(map[string]gpuSharedMeshBuffers, len(scene.Meshes))
+	for meshID, mesh := range scene.Meshes {
+		if len(mesh.Vertices) == 0 || len(mesh.Indices) < 3 {
 			continue
 		}
-		vBytes := float32SliceBytes(p.Vertices)
-		iBytes := uint32SliceBytes(p.Indices)
-		wireIdx := make([]uint32, 0, len(p.Indices)*2)
-		for i := 0; i+2 < len(p.Indices); i += 3 {
-			a, b, c := p.Indices[i], p.Indices[i+1], p.Indices[i+2]
+		vBytes := float32SliceBytes(mesh.Vertices)
+		iBytes := uint32SliceBytes(mesh.Indices)
+		wireIdx := make([]uint32, 0, len(mesh.Indices)*2)
+		for i := 0; i+2 < len(mesh.Indices); i += 3 {
+			a, b, c := mesh.Indices[i], mesh.Indices[i+1], mesh.Indices[i+2]
 			wireIdx = append(wireIdx, a, b, b, c, c, a)
 		}
 		wBytes := uint32SliceBytes(wireIdx)
-
 		vb, err := dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageVertex, Data: vBytes, Retained: true})
 		if err != nil {
 			continue
 		}
 		ib, err := dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageIndex, Data: iBytes, Retained: true})
 		if err != nil {
+			_ = vb.Close()
 			continue
 		}
 		wib, err := dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageIndex, Data: wBytes, Retained: true})
 		if err != nil {
+			_ = vb.Close()
+			_ = ib.Close()
 			continue
+		}
+		sb := gpuSharedMeshBuffers{
+			vb:         vb,
+			ib:         ib,
+			wireIB:     wib,
+			indexCount: uint32(len(mesh.Indices)),
+			wireCount:  uint32(len(wireIdx)),
+		}
+		sharedByID[meshID] = sb
+		s.sharedMeshBufs = append(s.sharedMeshBufs, sb)
+	}
+	for _, p := range scene.Primitives {
+		var vb, ib, wib *gpu.Buffer
+		var indexCount, wireCount uint32
+		var sharedBuf bool
+		if p.MeshID != "" {
+			sb, ok := sharedByID[p.MeshID]
+			if !ok {
+				continue
+			}
+			vb, ib, wib = sb.vb, sb.ib, sb.wireIB
+			indexCount, wireCount = sb.indexCount, sb.wireCount
+			sharedBuf = true
+		} else {
+			if len(p.Vertices) == 0 || len(p.Indices) < 3 {
+				continue
+			}
+			vBytes := float32SliceBytes(p.Vertices)
+			iBytes := uint32SliceBytes(p.Indices)
+			wireIdx := make([]uint32, 0, len(p.Indices)*2)
+			for i := 0; i+2 < len(p.Indices); i += 3 {
+				a, b, c := p.Indices[i], p.Indices[i+1], p.Indices[i+2]
+				wireIdx = append(wireIdx, a, b, b, c, c, a)
+			}
+			wBytes := uint32SliceBytes(wireIdx)
+			var err error
+			vb, err = dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageVertex, Data: vBytes, Retained: true})
+			if err != nil {
+				continue
+			}
+			ib, err = dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageIndex, Data: iBytes, Retained: true})
+			if err != nil {
+				_ = vb.Close()
+				continue
+			}
+			wib, err = dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageIndex, Data: wBytes, Retained: true})
+			if err != nil {
+				_ = vb.Close()
+				_ = ib.Close()
+				continue
+			}
+			indexCount = uint32(len(p.Indices))
+			wireCount = uint32(len(wireIdx))
 		}
 		m := mat4IdentityF64()
 		bc := p.BaseColor
@@ -1495,11 +1780,12 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 			vb:           vb,
 			ib:           ib,
 			wireIB:       wib,
-			indexCount:   uint32(len(p.Indices)),
-			wireCount:    uint32(len(wireIdx)),
+			indexCount:   indexCount,
+			wireCount:    wireCount,
 			baseColor:    bc,
 			textureIndex: p.TextureIndex,
 			model:        m,
+			sharedBuf:    sharedBuf,
 		})
 		if p.ID != "" {
 			if s.primIdx == nil {
@@ -1515,6 +1801,7 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 		}
 	}
 	geomDur = time.Since(gs)
+	clear(scene.Meshes)
 	for i := range scene.Primitives {
 		scene.Primitives[i].Vertices = nil
 		scene.Primitives[i].VerticesBase64 = ""
@@ -1570,18 +1857,48 @@ func (s *pluginScene3D) drainReadyTexturesLocked(dev *gpu.Device) bool {
 	s.readyTex = nil
 	s.readyTexMu.Unlock()
 
+	activePending := pending[:0]
+	var bgPending []scene3DReadyTex
+	for _, item := range pending {
+		if len(s.texSlots[item.cacheKey]) > 0 {
+			activePending = append(activePending, item)
+		} else {
+			bgPending = append(bgPending, item)
+		}
+	}
+	pending = append(activePending, bgPending...)
+
 	start := time.Now()
 	uploaded := 0
 	var addedBytes int64
 	var loadSum, mipSum time.Duration
 	remainingStart := len(pending)
+	justUploaded := make(map[string]bool, scene3DMaxUploadsPerFrame)
 	for i, item := range pending {
-		if item.gen != s.texGen || s.closed {
+		if s.closed {
+			delete(s.inflightTex, item.cacheKey)
+			continue
+		}
+		if !item.preload && item.gen != s.texGen && len(s.texSlots[item.cacheKey]) == 0 {
+			delete(s.inflightTex, item.cacheKey)
 			continue
 		}
 		if uploaded >= scene3DMaxUploadsPerFrame || (uploaded > 0 && time.Since(start) >= scene3DUploadBudgetPerFrame) {
 			remainingStart = i
 			break
+		}
+		delete(s.inflightTex, item.cacheKey)
+		if entry, ok := s.itemTexCache[item.cacheKey]; ok && entry != nil && entry.bg != nil {
+			s.texUseSeq++
+			entry.lastUsed = s.texUseSeq
+			if slots, ok := s.texSlots[item.cacheKey]; ok {
+				for _, slot := range slots {
+					if slot >= 0 && slot < len(s.texBGs) {
+						s.texBGs[slot] = entry.bg
+					}
+				}
+			}
+			continue
 		}
 		if len(item.mips) == 0 {
 			continue
@@ -1622,6 +1939,7 @@ func (s *pluginScene3D) drainReadyTexturesLocked(dev *gpu.Device) bool {
 			lastUsed: s.texUseSeq,
 			bytes:    approxBytes,
 		}
+		justUploaded[item.cacheKey] = true
 		if slots, ok := s.texSlots[item.cacheKey]; ok {
 			for _, slot := range slots {
 				if slot >= 0 && slot < len(s.texBGs) {
@@ -1641,8 +1959,11 @@ func (s *pluginScene3D) drainReadyTexturesLocked(dev *gpu.Device) bool {
 		s.dirty = true
 	}
 	if uploaded > 0 {
-		active := make(map[string]bool, len(s.texSlots))
+		active := make(map[string]bool, len(s.texSlots)+len(justUploaded))
 		for k := range s.texSlots {
+			active[k] = true
+		}
+		for k := range justUploaded {
 			active[k] = true
 		}
 		s.evictItemTexturesLocked(active)

@@ -815,7 +815,7 @@ func (h *Host) instantiateWasm(ctx context.Context, p *Plugin, relPath string) (
 	if err != nil {
 		return nil, err
 	}
-	cfg := wazero.NewModuleConfig().WithName("")
+	cfg := wazero.NewModuleConfig().WithName("").WithSysWalltime().WithSysNanotime()
 	mod, err := r.InstantiateModule(ctx, compiled, cfg)
 	if err != nil {
 		return nil, err
@@ -1509,8 +1509,12 @@ func projectItemFields(it core.Item, fields []string) map[string]any {
 			out["height"] = it.Height
 		case "dominantColor":
 			out["dominantColor"] = it.DominantColor
+		case "palette":
+			out["palette"] = it.Palette
 		case "hasThumbnail":
 			out["hasThumbnail"] = it.HasThumbnail
+		case "inTrash":
+			out["inTrash"] = it.InTrash
 		case "rating":
 			out["rating"] = it.Rating
 		case "filePath":

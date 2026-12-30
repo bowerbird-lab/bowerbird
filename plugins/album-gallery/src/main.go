@@ -34,11 +34,10 @@ const (
 )
 
 const (
-	windowRadius       = 16
+	windowRadius       = 20
 	rebuildMargin      = 6
 	defaultCamFOV      = 27.0
 	baseRotX           = -0.02
-	maxTextureBudget   = 48
 	actionOpenSelected = "album-gallery.open"
 )
 
@@ -93,17 +92,70 @@ var (
 	glassMode      = "glossy"
 	hoverLiftMode  = "gentle"
 	transitionMode = "normal"
+	preloadMode    = "balanced"
 	autoCrop       = true
 
 	phase          = phaseIdle
 	transitionIdx  = -1
 	transitionID   string
 	transitionProg float64
-	sidebarDirty   = true
-	lastSidebarKey string
+	sidebarDirty    = true
+	lastSidebarKey  string
+	lastSidebarAt   time.Time
+	lastPreloadKey  string
 	loopActive      bool
 	binTransformBuf []byte
 )
+
+func preloadConfig() (preloadRadius, maxTex int, maxBytes int64, fetchThreshold, batchSize int) {
+	switch preloadMode {
+	case "off":
+		return 0, 48, 56 << 20, 24, 120
+	case "high":
+		return 36, 160, 192 << 20, 80, 240
+	default:
+		return 24, 96, 112 << 20, 48, 180
+	}
+}
+
+func applyTextureBudget() {
+	_, maxTex, maxBytes, _, _ := preloadConfig()
+	_ = wasmplugin.Scene3DSetTextureBudgetBytes(maxTex, maxBytes)
+}
+
+func preloadAroundWindow() {
+	preloadRadius, _, _, _, _ := preloadConfig()
+	if preloadRadius <= 0 || len(items) == 0 || !sceneBuilt {
+		return
+	}
+	key := fmt.Sprintf("%s|%d|%d|%d", preloadMode, windowStart, windowEnd, len(items))
+	if key == lastPreloadKey {
+		return
+	}
+	lastPreloadKey = key
+	aheadEnd := windowEnd + preloadRadius
+	if aheadEnd > len(items) {
+		aheadEnd = len(items)
+	}
+	behindRadius := preloadRadius / 2
+	if behindRadius < 6 {
+		behindRadius = 6
+	}
+	behindStart := windowStart - behindRadius
+	if behindStart < 0 {
+		behindStart = 0
+	}
+	ids := make([]string, 0, (aheadEnd-windowEnd)+(windowStart-behindStart))
+	for i := windowEnd; i < aheadEnd; i++ {
+		ids = append(ids, items[i].ID)
+	}
+	for i := windowStart - 1; i >= behindStart; i-- {
+		ids = append(ids, items[i].ID)
+	}
+	if len(ids) > 0 {
+		_, _ = wasmplugin.Scene3DPreloadTextures(ids, "thumbnail")
+	}
+}
 
 func setLoopActive(active bool) {
 	if loopActive == active {
@@ -159,7 +211,7 @@ func onMount(ctx map[string]any) {
 		"wireframe":  false,
 		"autoRotate": false,
 	})
-	_ = wasmplugin.Scene3DSetTextureBudget(maxTextureBudget)
+	applyTextureBudget()
 	setLoopActive(true)
 	_ = wasmplugin.InputSetRawKeys(true)
 	_ = wasmplugin.UIRender(nil)
@@ -286,7 +338,9 @@ func loadLibraryImages() {
 	rawOffset = 0
 	totalLibraryItems = 0
 	hasMoreItems = false
-	fetchLibraryBatch(120)
+	lastPreloadKey = ""
+	_, _, _, _, batchSize := preloadConfig()
+	fetchLibraryBatch(batchSize)
 	if len(items) == 0 {
 		scrollPos = 0
 		targetScroll = 0
@@ -321,7 +375,11 @@ func fetchLibraryBatch(batchSize int) int {
 	startOffset := rawOffset
 	added := 0
 	triesUsed := 0
-	for tries := 0; tries < 4 && added < batchSize; tries++ {
+	minFill := batchSize * 3 / 4
+	if minFill < 1 {
+		minFill = batchSize
+	}
+	for tries := 0; tries < 4 && added < minFill; tries++ {
 		triesUsed++
 		callStart := time.Now()
 		res, err := wasmplugin.CallHost("library.listItems", map[string]any{
@@ -634,6 +692,27 @@ func rebuildSceneWindowReason(force bool, reason string) {
 	}
 	glassCol := glassBaseColor()
 
+	meshes := map[string]any{
+		"tray": map[string]any{
+			"verticesBase64": sharedTrayV,
+			"indicesBase64":  sharedTrayI,
+		},
+		"accent": map[string]any{
+			"verticesBase64": sharedAccentV,
+			"indicesBase64":  sharedAccentI,
+		},
+		"frame": map[string]any{
+			"verticesBase64": sharedFrameV,
+			"indicesBase64":  sharedFrameI,
+		},
+	}
+	if showGlass {
+		meshes["glass"] = map[string]any{
+			"verticesBase64": sharedGlassV,
+			"indicesBase64":  sharedGlassI,
+		}
+	}
+
 	totalVerts := 0
 	totalTris := 0
 	for i := ns; i < ne; i++ {
@@ -651,25 +730,22 @@ func rebuildSceneWindowReason(force bool, reason string) {
 
 		prims = append(prims,
 			map[string]any{
-				"id":             caseID,
-				"verticesBase64": sharedTrayV,
-				"indicesBase64":  sharedTrayI,
-				"baseColor":      []float32{trayCol[0], trayCol[1], trayCol[2], trayCol[3]},
-				"textureIndex":   -1,
+				"id":           caseID,
+				"meshId":       "tray",
+				"baseColor":    []float32{trayCol[0], trayCol[1], trayCol[2], trayCol[3]},
+				"textureIndex": -1,
 			},
 			map[string]any{
-				"id":             accentID,
-				"verticesBase64": sharedAccentV,
-				"indicesBase64":  sharedAccentI,
-				"baseColor":      albumEdgeColor(it.DominantColor),
-				"textureIndex":   -1,
+				"id":           accentID,
+				"meshId":       "accent",
+				"baseColor":    albumEdgeColor(it.DominantColor),
+				"textureIndex": -1,
 			},
 			map[string]any{
-				"id":             frameID,
-				"verticesBase64": sharedFrameV,
-				"indicesBase64":  sharedFrameI,
-				"baseColor":      []float32{frameCol[0], frameCol[1], frameCol[2], frameCol[3]},
-				"textureIndex":   -1,
+				"id":           frameID,
+				"meshId":       "frame",
+				"baseColor":    []float32{frameCol[0], frameCol[1], frameCol[2], frameCol[3]},
+				"textureIndex": -1,
 			},
 			map[string]any{
 				"id":             artID,
@@ -684,11 +760,10 @@ func rebuildSceneWindowReason(force bool, reason string) {
 		if showGlass {
 			glassID := fmt.Sprintf("glass:album_%d", i)
 			prims = append(prims, map[string]any{
-				"id":             glassID,
-				"verticesBase64": sharedGlassV,
-				"indicesBase64":  sharedGlassI,
-				"baseColor":      []float32{glassCol[0], glassCol[1], glassCol[2], glassCol[3]},
-				"textureIndex":   -1,
+				"id":           glassID,
+				"meshId":       "glass",
+				"baseColor":    []float32{glassCol[0], glassCol[1], glassCol[2], glassCol[3]},
+				"textureIndex": -1,
 			})
 			totalVerts += sharedGlassVC
 			totalTris += sharedGlassTC
@@ -696,6 +771,7 @@ func rebuildSceneWindowReason(force bool, reason string) {
 	}
 
 	scene := map[string]any{
+		"meshes":        meshes,
 		"primitives":    prims,
 		"textures":      textures,
 		"meshCount":     len(prims),
@@ -720,6 +796,7 @@ func rebuildSceneWindowReason(force bool, reason string) {
 	callElapsed := time.Since(callStart)
 	sceneBuilt = true
 	pushTransforms(true)
+	preloadAroundWindow()
 	totalElapsed := time.Since(started)
 	level := "perf"
 	if totalElapsed >= 16*time.Millisecond {
@@ -1115,6 +1192,14 @@ func handleUIAction(actionID, value string) {
 			transitionMode = value
 			sidebarDirty = true
 		}
+	case "album.preload":
+		if value != "" && value != preloadMode {
+			preloadMode = value
+			lastPreloadKey = ""
+			applyTextureBudget()
+			preloadAroundWindow()
+			sidebarDirty = true
+		}
 	case "album.autoCrop":
 		autoCrop = !autoCrop
 		rebuildSceneWindow(true)
@@ -1126,7 +1211,10 @@ func handleUIAction(actionID, value string) {
 		glassMode = "glossy"
 		hoverLiftMode = "gentle"
 		transitionMode = "normal"
+		preloadMode = "balanced"
 		autoCrop = true
+		lastPreloadKey = ""
+		applyTextureBudget()
 		targetScroll = 0
 		rebuildSceneWindow(true)
 		pushTransforms(true)
@@ -1169,16 +1257,14 @@ func onFrame(dt float32, _, _ uint32) {
 	var didFetch, didRebuild bool
 
 	center := int(math.Round(scrollPos))
-	if hasMoreItems && !loadingMore && len(items)-center < 24 {
+	_, _, _, fetchThreshold, batchSize := preloadConfig()
+	if hasMoreItems && !loadingMore && len(items)-center < fetchThreshold {
 		fs := time.Now()
-		added := fetchLibraryBatch(120)
+		added := fetchLibraryBatch(batchSize)
 		fetchMs = float64(time.Since(fs).Microseconds()) / 1000.0
 		if added > 0 {
 			didFetch = true
-			rs := time.Now()
-			rebuildSceneWindowReason(false, "batch-edge")
-			rebuildMs = float64(time.Since(rs).Microseconds()) / 1000.0
-			didRebuild = true
+			preloadAroundWindow()
 			sidebarDirty = true
 		}
 	}
@@ -1251,7 +1337,7 @@ func onFrame(dt float32, _, _ uint32) {
 	ts := time.Now()
 	pushTransforms(false)
 	transformMs = float64(time.Since(ts).Microseconds()) / 1000.0
-	if sidebarDirty {
+	if sidebarDirty && (!stillMoving || phase != phaseIdle || time.Since(lastSidebarAt) >= 80*time.Millisecond) {
 		ss := time.Now()
 		renderSidebar(false)
 		sidebarMs = float64(time.Since(ss).Microseconds()) / 1000.0
@@ -1294,12 +1380,13 @@ func renderSidebar(force bool) {
 			counter = fmt.Sprintf("%d / %d+", idx+1, len(items))
 		}
 	}
-	key := fmt.Sprintf("%d|%s|%s|%s|%s|%s|%s|%s|%t", idx, title, counter, spacingMode, angleMode, glassMode, hoverLiftMode, transitionMode, autoCrop)
+	key := fmt.Sprintf("%d|%s|%s|%s|%s|%s|%s|%s|%s|%t", idx, title, counter, spacingMode, angleMode, glassMode, hoverLiftMode, transitionMode, preloadMode, autoCrop)
 	if !force && key == lastSidebarKey {
 		sidebarDirty = false
 		return
 	}
 	lastSidebarKey = key
+	lastSidebarAt = time.Now()
 	sidebarDirty = false
 
 	_ = wasmplugin.UIRenderSidebar(map[string]any{
@@ -1409,6 +1496,17 @@ func renderSidebar(force bool) {
 							{"value": "snappy", "label": "Snappy"},
 							{"value": "normal", "label": "Normal"},
 							{"value": "slow", "label": "Slow"},
+						},
+					},
+					{"type": "text", "text": "Preload", "fontSize": 12, "tone": "muted"},
+					{
+						"type":     "select",
+						"actionId": "album.preload",
+						"value":    preloadMode,
+						"options": []map[string]any{
+							{"value": "off", "label": "Off"},
+							{"value": "balanced", "label": "Balanced"},
+							{"value": "high", "label": "High"},
 						},
 					},
 				},

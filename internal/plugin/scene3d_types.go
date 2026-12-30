@@ -30,8 +30,16 @@ type Scene3DCamera struct {
 	FOV    float64    `json:"fov,omitempty"`
 }
 
+type Scene3DMesh struct {
+	Vertices       []float32 `json:"vertices,omitempty"`
+	VerticesBase64 string    `json:"verticesBase64,omitempty"`
+	Indices        []uint32  `json:"indices,omitempty"`
+	IndicesBase64  string    `json:"indicesBase64,omitempty"`
+}
+
 type Scene3DPrimitive struct {
 	ID             string     `json:"id,omitempty"`
+	MeshID         string     `json:"meshId,omitempty"`
 	Vertices       []float32  `json:"vertices,omitempty"`
 	VerticesBase64 string     `json:"verticesBase64,omitempty"`
 	Indices        []uint32   `json:"indices,omitempty"`
@@ -41,17 +49,18 @@ type Scene3DPrimitive struct {
 }
 
 type Scene3DData struct {
-	Primitives    []Scene3DPrimitive `json:"primitives"`
-	Textures      []Scene3DTexture   `json:"textures,omitempty"`
-	MeshCount     int                `json:"meshCount"`
-	VertexCount   int                `json:"vertexCount"`
-	TriangleCount int                `json:"triangleCount"`
-	MaterialCount int                `json:"materialCount"`
-	BoundsMin     [3]float32         `json:"boundsMin"`
-	BoundsMax     [3]float32         `json:"boundsMax"`
-	WorldSpace    bool               `json:"worldSpace,omitempty"`
-	FarPlane      float64            `json:"farPlane,omitempty"`
-	Camera        *Scene3DCamera     `json:"camera,omitempty"`
+	Meshes        map[string]Scene3DMesh `json:"meshes,omitempty"`
+	Primitives    []Scene3DPrimitive     `json:"primitives"`
+	Textures      []Scene3DTexture       `json:"textures,omitempty"`
+	MeshCount     int                    `json:"meshCount"`
+	VertexCount   int                    `json:"vertexCount"`
+	TriangleCount int                    `json:"triangleCount"`
+	MaterialCount int                    `json:"materialCount"`
+	BoundsMin     [3]float32             `json:"boundsMin"`
+	BoundsMax     [3]float32             `json:"boundsMax"`
+	WorldSpace    bool                   `json:"worldSpace,omitempty"`
+	FarPlane      float64                `json:"farPlane,omitempty"`
+	Camera        *Scene3DCamera         `json:"camera,omitempty"`
 }
 
 func DecodeScene3DData(raw any) (*Scene3DData, error) {
@@ -101,6 +110,46 @@ func decodeScene3DFromMap(m map[string]any) (*Scene3DData, error) {
 		}
 	}
 
+	if rawMeshes, ok := m["meshes"].(map[string]any); ok && len(rawMeshes) > 0 {
+		scene.Meshes = make(map[string]Scene3DMesh, len(rawMeshes))
+		for meshID, rawMesh := range rawMeshes {
+			mm, ok := rawMesh.(map[string]any)
+			if !ok {
+				continue
+			}
+			var mesh Scene3DMesh
+			if vb64, ok := mm["verticesBase64"].(string); ok && vb64 != "" {
+				verts, err := decodeFloat32sBase64(vb64)
+				if err != nil {
+					return nil, err
+				}
+				mesh.Vertices = verts
+			} else if rawVerts, ok := mm["vertices"].([]any); ok {
+				verts := make([]float32, len(rawVerts))
+				for i, v := range rawVerts {
+					verts[i] = float32(scene3DFloat(v))
+				}
+				mesh.Vertices = verts
+			}
+			if ib64, ok := mm["indicesBase64"].(string); ok && ib64 != "" {
+				idxs, err := decodeUint32sBase64(ib64)
+				if err != nil {
+					return nil, err
+				}
+				mesh.Indices = idxs
+			} else if rawIdxs, ok := mm["indices"].([]any); ok {
+				idxs := make([]uint32, len(rawIdxs))
+				for i, v := range rawIdxs {
+					idxs[i] = uint32(scene3DInt(v))
+				}
+				mesh.Indices = idxs
+			}
+			if len(mesh.Vertices) > 0 && len(mesh.Indices) >= 3 {
+				scene.Meshes[meshID] = mesh
+			}
+		}
+	}
+
 	if rawPrims, ok := m["primitives"].([]any); ok {
 		scene.Primitives = make([]Scene3DPrimitive, 0, len(rawPrims))
 		for _, item := range rawPrims {
@@ -112,33 +161,38 @@ func decodeScene3DFromMap(m map[string]any) (*Scene3DData, error) {
 			if id, ok := pm["id"].(string); ok {
 				prim.ID = id
 			}
+			if mid, ok := pm["meshId"].(string); ok {
+				prim.MeshID = mid
+			}
 			prim.BaseColor = scene3DVec4(pm["baseColor"])
 			prim.TextureIndex = scene3DInt(pm["textureIndex"])
-			if vb64, ok := pm["verticesBase64"].(string); ok && vb64 != "" {
-				verts, err := decodeFloat32sBase64(vb64)
-				if err != nil {
-					return nil, err
+			if prim.MeshID == "" {
+				if vb64, ok := pm["verticesBase64"].(string); ok && vb64 != "" {
+					verts, err := decodeFloat32sBase64(vb64)
+					if err != nil {
+						return nil, err
+					}
+					prim.Vertices = verts
+				} else if rawVerts, ok := pm["vertices"].([]any); ok {
+					verts := make([]float32, len(rawVerts))
+					for i, v := range rawVerts {
+						verts[i] = float32(scene3DFloat(v))
+					}
+					prim.Vertices = verts
 				}
-				prim.Vertices = verts
-			} else if rawVerts, ok := pm["vertices"].([]any); ok {
-				verts := make([]float32, len(rawVerts))
-				for i, v := range rawVerts {
-					verts[i] = float32(scene3DFloat(v))
+				if ib64, ok := pm["indicesBase64"].(string); ok && ib64 != "" {
+					idxs, err := decodeUint32sBase64(ib64)
+					if err != nil {
+						return nil, err
+					}
+					prim.Indices = idxs
+				} else if rawIdxs, ok := pm["indices"].([]any); ok {
+					idxs := make([]uint32, len(rawIdxs))
+					for i, v := range rawIdxs {
+						idxs[i] = uint32(scene3DInt(v))
+					}
+					prim.Indices = idxs
 				}
-				prim.Vertices = verts
-			}
-			if ib64, ok := pm["indicesBase64"].(string); ok && ib64 != "" {
-				idxs, err := decodeUint32sBase64(ib64)
-				if err != nil {
-					return nil, err
-				}
-				prim.Indices = idxs
-			} else if rawIdxs, ok := pm["indices"].([]any); ok {
-				idxs := make([]uint32, len(rawIdxs))
-				for i, v := range rawIdxs {
-					idxs[i] = uint32(scene3DInt(v))
-				}
-				prim.Indices = idxs
 			}
 			scene.Primitives = append(scene.Primitives, prim)
 		}
@@ -179,8 +233,30 @@ func decodeScene3DFromMap(m map[string]any) (*Scene3DData, error) {
 }
 
 func (s *Scene3DData) materializeBinaryPrimitives() error {
+	for id, m := range s.Meshes {
+		if len(m.Vertices) == 0 && m.VerticesBase64 != "" {
+			verts, err := decodeFloat32sBase64(m.VerticesBase64)
+			if err != nil {
+				return err
+			}
+			m.Vertices = verts
+			m.VerticesBase64 = ""
+		}
+		if len(m.Indices) == 0 && m.IndicesBase64 != "" {
+			idxs, err := decodeUint32sBase64(m.IndicesBase64)
+			if err != nil {
+				return err
+			}
+			m.Indices = idxs
+			m.IndicesBase64 = ""
+		}
+		s.Meshes[id] = m
+	}
 	for i := range s.Primitives {
 		p := &s.Primitives[i]
+		if p.MeshID != "" {
+			continue
+		}
 		if len(p.Vertices) == 0 && p.VerticesBase64 != "" {
 			verts, err := decodeFloat32sBase64(p.VerticesBase64)
 			if err != nil {

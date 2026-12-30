@@ -1795,26 +1795,7 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 					})
 				}
 			}
-			bridge.scene3d.SetItemTextureLoader(func(itemID, kind string) *image.RGBA {
-				if host == nil || host.svc == nil {
-					return nil
-				}
-				it, err := host.svc.GetItem(itemID)
-				if err != nil || it == nil {
-					return nil
-				}
-				imgPath := ItemImagePath(*it)
-				maxEdge := 1024
-				if kind == "thumbnail" {
-					maxEdge = 512
-					if it.HasThumbnail && it.ItemPath != "" {
-						if tp := core.ResolveThumbnailPath(it.ItemPath); tp != "" {
-							imgPath = tp
-						}
-					}
-				}
-				return decodeCappedRGBA(imgPath, maxEdge)
-			})
+			ensureScene3DItemTextureLoader(bridge, host)
 			bridge.scene3d.SetScene(scene)
 			runUI(func() {
 				if !bridge.scene3DActive.GetUntracked() {
@@ -1907,8 +1888,38 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 				return map[string]any{"ok": false}, nil
 			}
 			maxTex := int(pluginFloatArg(args["maxTextures"], 96))
-			bridge.scene3d.SetTextureBudget(maxTex)
+			maxBytes := int64(pluginFloatArg(args["maxBytes"], 0))
+			if maxBytes <= 0 {
+				if maxMB := pluginFloatArg(args["maxMB"], 0); maxMB > 0 {
+					maxBytes = int64(maxMB * 1024 * 1024)
+				}
+			}
+			bridge.scene3d.SetTextureBudgetBytes(maxTex, maxBytes)
 			return map[string]any{"ok": true}, nil
+
+		case "scene3d.preloadTextures":
+			if bridge == nil || bridge.scene3d == nil {
+				return map[string]any{"queued": 0}, nil
+			}
+			ensureScene3DItemTextureLoader(bridge, host)
+			kind := strings.TrimSpace(pluginStringArg(args["kind"]))
+			if kind == "" {
+				kind = "thumbnail"
+			}
+			var ids []string
+			if rawIDs, ok := args["itemIds"].([]any); ok {
+				ids = make([]string, 0, len(rawIDs))
+				for _, raw := range rawIDs {
+					if id, ok := raw.(string); ok {
+						id = strings.TrimSpace(id)
+						if id != "" {
+							ids = append(ids, id)
+						}
+					}
+				}
+			}
+			queued := bridge.scene3d.PreloadItemTextures(ids, kind)
+			return map[string]any{"queued": queued}, nil
 
 		case "scene3d.evictTextures":
 			if bridge != nil && bridge.scene3d != nil {
@@ -2044,6 +2055,32 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 		}
 		return nil, fmt.Errorf("unknown native wasm host_call method %q", method)
 	}
+}
+
+func ensureScene3DItemTextureLoader(bridge *pluginGPUBridge, host *Host) {
+	if bridge == nil || bridge.scene3d == nil {
+		return
+	}
+	bridge.scene3d.SetItemTextureLoader(func(itemID, kind string) *image.RGBA {
+		if host == nil || host.svc == nil {
+			return nil
+		}
+		it, err := host.svc.GetItem(itemID)
+		if err != nil || it == nil {
+			return nil
+		}
+		imgPath := ItemImagePath(*it)
+		maxEdge := 1024
+		if kind == "thumbnail" {
+			maxEdge = 512
+			if it.HasThumbnail && it.ItemPath != "" {
+				if tp := core.ResolveThumbnailPath(it.ItemPath); tp != "" {
+					imgPath = tp
+				}
+			}
+		}
+		return decodeCappedRGBA(imgPath, maxEdge)
+	})
 }
 
 func parseScene3DVec3Arg(raw any) [3]float64 {

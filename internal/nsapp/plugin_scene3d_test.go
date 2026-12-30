@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"image"
+	"image/color"
 	"image/png"
 	"math"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -268,5 +271,164 @@ func TestRenderScene3DThumbnailAndPluginHook(t *testing.T) {
 	}
 	if decoded.Bounds().Dx() != 96 || decoded.Bounds().Dy() != 96 {
 		t.Fatalf("unexpected decoded png bounds: %v", decoded.Bounds())
+	}
+}
+
+func TestPluginScene3DPreloadTexturesAndByteBudget(t *testing.T) {
+	cx := nsgocore.NewRoot(nsgocore.RootOptions{})
+	defer cx.Dispose()
+
+	s3d := newPluginScene3D(cx)
+	defer s3d.Close()
+	s3d.syncTexUpload = true
+
+	var loadCalls atomic.Int32
+	s3d.SetItemTextureLoader(func(itemID, kind string) *image.RGBA {
+		loadCalls.Add(1)
+		img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+		for y := 0; y < 16; y++ {
+			for x := 0; x < 16; x++ {
+				img.SetRGBA(x, y, color.RGBA{R: 120, G: 180, B: 220, A: 255})
+			}
+		}
+		return img
+	})
+
+	s3d.SetTextureBudgetBytes(128, 64<<20)
+	st := s3d.TextureStats()
+	if st.MaxCached != 128 {
+		t.Fatalf("expected MaxCached 128, got %d", st.MaxCached)
+	}
+	if st.MaxBytes != 64<<20 {
+		t.Fatalf("expected MaxBytes %d, got %d", 64<<20, st.MaxBytes)
+	}
+
+	s3d.SetTextureBudgetBytes(9999, 1<<20)
+	st = s3d.TextureStats()
+	if st.MaxCached != 512 {
+		t.Fatalf("expected MaxCached clamped to 512, got %d", st.MaxCached)
+	}
+	if st.MaxBytes != minScene3DMaxCachedTexBytes {
+		t.Fatalf("expected MaxBytes clamped to %d, got %d", minScene3DMaxCachedTexBytes, st.MaxBytes)
+	}
+	s3d.SetTextureBudgetBytes(64, 64<<20)
+
+	sw := gpu.NewSoftwareRenderer(32, 32, gpu.FormatDepth24Plus)
+	dev := sw.Device()
+	s3d.OnReady(dev)
+	s3d.OnResize(32, 32)
+
+	q1 := s3d.PreloadItemTextures([]string{"p1", "p2", "p3", "p4"}, "thumbnail")
+	if q1 != 4 {
+		t.Fatalf("expected 4 queued textures, got %d", q1)
+	}
+	q2 := s3d.PreloadItemTextures([]string{"p1", "p2"}, "thumbnail")
+	if q2 != 0 {
+		t.Fatalf("expected duplicate preload to queue 0, got %d", q2)
+	}
+
+	st = s3d.TextureStats()
+	if st.Queued != 4 || st.Inflight != 4 {
+		t.Fatalf("expected queued=4 inflight=4, got queued=%d inflight=%d", st.Queued, st.Inflight)
+	}
+
+	s3d.SetScene(&plugin.Scene3DData{
+		BoundsMin: [3]float32{-1, -1, -1},
+		BoundsMax: [3]float32{1, 1, 1},
+		Textures:  []plugin.Scene3DTexture{{ItemID: "p1", Kind: "thumbnail"}},
+		Primitives: []plugin.Scene3DPrimitive{{
+			Vertices: []float32{
+				-1, 0, 0, 0, 0, 1, 0, 0,
+				1, 0, 0, 0, 0, 1, 1, 0,
+				0, 1, 0, 0, 0, 1, 0.5, 1,
+			},
+			Indices:      []uint32{0, 1, 2},
+			BaseColor:    [4]float32{1, 1, 1, 1},
+			TextureIndex: 0,
+		}},
+	})
+
+	for i := 0; i < 3; i++ {
+		frame := dev.BeginFrame(time.Now())
+		s3d.OnFrame(frame)
+		frame.Submit()
+		dev.EndFrame(frame)
+		sw.WaitIdle()
+	}
+
+	st = s3d.TextureStats()
+	if st.CachedCount < 4 {
+		t.Fatalf("expected preloaded textures to survive SetScene and populate cache (>=4), got %+v", st)
+	}
+	if st.Inflight != 0 || st.Queued != 0 {
+		t.Fatalf("expected drained preload queue, got inflight=%d queued=%d", st.Inflight, st.Queued)
+	}
+	if loadCalls.Load() != 4 {
+		t.Fatalf("expected exactly 4 texture decodes without duplication, got %d", loadCalls.Load())
+	}
+}
+
+func TestPluginScene3DSharedMeshReuse(t *testing.T) {
+	cx := nsgocore.NewRoot(nsgocore.RootOptions{})
+	defer cx.Dispose()
+
+	verts := []float32{
+		-1, 0, 0, 0, 0, 1, 0, 0,
+		1, 0, 0, 0, 0, 1, 1, 0,
+		0, 1, 0, 0, 0, 1, 0.5, 1,
+	}
+	idxs := []uint32{0, 1, 2}
+	vBuf := make([]byte, len(verts)*4)
+	for i, v := range verts {
+		binary.LittleEndian.PutUint32(vBuf[i*4:], math.Float32bits(v))
+	}
+	iBuf := make([]byte, len(idxs)*4)
+	for i, v := range idxs {
+		binary.LittleEndian.PutUint32(iBuf[i*4:], v)
+	}
+
+	scene, err := plugin.DecodeScene3DData(map[string]any{
+		"meshes": map[string]any{
+			"tri": map[string]any{
+				"verticesBase64": base64.StdEncoding.EncodeToString(vBuf),
+				"indicesBase64":  base64.StdEncoding.EncodeToString(iBuf),
+			},
+		},
+		"primitives": []any{
+			map[string]any{"id": "a:0", "meshId": "tri", "baseColor": []any{1.0, 0.2, 0.2, 1.0}, "textureIndex": -1},
+			map[string]any{"id": "a:1", "meshId": "tri", "baseColor": []any{0.2, 1.0, 0.2, 1.0}, "textureIndex": -1},
+			map[string]any{"id": "a:2", "meshId": "tri", "baseColor": []any{0.2, 0.2, 1.0, 1.0}, "textureIndex": -1},
+		},
+		"boundsMin": []any{-1.0, -1.0, -1.0},
+		"boundsMax": []any{1.0, 1.0, 1.0},
+	})
+	if err != nil {
+		t.Fatalf("DecodeScene3DData: %v", err)
+	}
+	if len(scene.Meshes) != 1 || len(scene.Primitives) != 3 {
+		t.Fatalf("unexpected decoded counts: meshes=%d prims=%d", len(scene.Meshes), len(scene.Primitives))
+	}
+
+	s3d := newPluginScene3D(cx)
+	defer s3d.Close()
+	s3d.SetScene(scene)
+
+	sw := gpu.NewSoftwareRenderer(32, 32, gpu.FormatDepth24Plus)
+	dev := sw.Device()
+	s3d.OnReady(dev)
+	s3d.OnResize(32, 32)
+	frame := dev.BeginFrame(time.Now())
+	s3d.OnFrame(frame)
+	frame.Submit()
+	dev.EndFrame(frame)
+	sw.WaitIdle()
+
+	s3d.mu.Lock()
+	sharedCount := len(s3d.sharedMeshBufs)
+	primCount := len(s3d.prims)
+	sameVB := primCount == 3 && s3d.prims[0].vb == s3d.prims[1].vb && s3d.prims[1].vb == s3d.prims[2].vb
+	s3d.mu.Unlock()
+	if sharedCount != 1 || primCount != 3 || !sameVB {
+		t.Fatalf("expected 1 shared GPU buffer reused across 3 prims, got shared=%d prims=%d sameVB=%v", sharedCount, primCount, sameVB)
 	}
 }
