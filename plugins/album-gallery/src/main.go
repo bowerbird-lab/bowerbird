@@ -47,6 +47,14 @@ var (
 	totalLibraryItems int
 	hasMoreItems      bool
 	loadingMore       bool
+	fetchGen          int
+	pendingFetchID    string
+	pendingFetchGen   int
+	pendingFetchSize  int
+	pendingFetchAdded int
+	pendingFetchTries int
+	pendingFetchStart int
+	pendingFetchAt    time.Time
 	windowStart       int
 	windowEnd         int
 	sceneBuilt        bool
@@ -338,6 +346,14 @@ func loadLibraryImages() {
 	rawOffset = 0
 	totalLibraryItems = 0
 	hasMoreItems = false
+	loadingMore = false
+	fetchGen++
+	pendingFetchID = ""
+	pendingFetchGen = fetchGen
+	pendingFetchSize = 0
+	pendingFetchAdded = 0
+	pendingFetchTries = 0
+	pendingFetchStart = 0
 	lastPreloadKey = ""
 	_, _, _, _, batchSize := preloadConfig()
 	fetchLibraryBatch(batchSize)
@@ -399,56 +415,11 @@ func fetchLibraryBatch(batchSize int) int {
 			hasMoreItems = false
 			break
 		}
-		rawItems, _ := m["items"].([]any)
-		totalF, _ := m["total"].(float64)
-		totalLibraryItems = int(totalF)
-		stepCount := len(rawItems)
-		if rc, ok := m["rawCount"].(float64); ok && rc >= 0 {
-			stepCount = int(rc)
-		}
+		pageAdded, stepCount := appendLibraryResponse(m, batchSize)
 		if stepCount == 0 {
-			hasMoreItems = false
 			break
 		}
-		for _, entry := range rawItems {
-			im, ok := entry.(map[string]any)
-			if !ok || !isImageItem(im) {
-				continue
-			}
-			id, _ := im["id"].(string)
-			if id == "" {
-				continue
-			}
-			name, _ := im["name"].(string)
-			filename, _ := im["filename"].(string)
-			ext, _ := im["extension"].(string)
-			mime, _ := im["mimeType"].(string)
-			dom, _ := im["dominantColor"].(string)
-			wf, _ := im["width"].(float64)
-			hf, _ := im["height"].(float64)
-			w := int(wf)
-			h := int(hf)
-			if name == "" {
-				name = filename
-			}
-			if ext == "" {
-				ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
-			}
-			items = append(items, albumItem{
-				ID:            id,
-				Name:          name,
-				Filename:      filename,
-				Extension:     strings.ToUpper(ext),
-				MimeType:      mime,
-				Width:         w,
-				Height:        h,
-				DominantColor: dom,
-				AspectLabel:   aspectRatioLabel(w, h),
-			})
-			added++
-		}
-		rawOffset += stepCount
-		hasMoreItems = rawOffset < totalLibraryItems && stepCount >= batchSize
+		added += pageAdded
 		if !hasMoreItems {
 			break
 		}
@@ -460,6 +431,142 @@ func fetchLibraryBatch(batchSize int) int {
 	}
 	wasmplugin.Log(level, "album.fetchBatch", fmt.Sprintf("offset=%d->%d tries=%d added=%d loaded=%d total=%d hasMore=%t total=%.1fms", startOffset, rawOffset, triesUsed, added, len(items), totalLibraryItems, hasMoreItems, totalMs))
 	return added
+}
+
+func appendLibraryResponse(m map[string]any, batchSize int) (int, int) {
+	rawItems, _ := m["items"].([]any)
+	totalF, _ := m["total"].(float64)
+	totalLibraryItems = int(totalF)
+	stepCount := len(rawItems)
+	if rc, ok := m["rawCount"].(float64); ok && rc >= 0 {
+		stepCount = int(rc)
+	}
+	if stepCount == 0 {
+		hasMoreItems = false
+		return 0, 0
+	}
+	added := 0
+	for _, entry := range rawItems {
+		im, ok := entry.(map[string]any)
+		if !ok || !isImageItem(im) {
+			continue
+		}
+		id, _ := im["id"].(string)
+		if id == "" {
+			continue
+		}
+		name, _ := im["name"].(string)
+		filename, _ := im["filename"].(string)
+		ext, _ := im["extension"].(string)
+		mime, _ := im["mimeType"].(string)
+		dom, _ := im["dominantColor"].(string)
+		wf, _ := im["width"].(float64)
+		hf, _ := im["height"].(float64)
+		w := int(wf)
+		h := int(hf)
+		if name == "" {
+			name = filename
+		}
+		if ext == "" {
+			ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
+		}
+		items = append(items, albumItem{
+			ID:            id,
+			Name:          name,
+			Filename:      filename,
+			Extension:     strings.ToUpper(ext),
+			MimeType:      mime,
+			Width:         w,
+			Height:        h,
+			DominantColor: dom,
+			AspectLabel:   aspectRatioLabel(w, h),
+		})
+		added++
+	}
+	rawOffset += stepCount
+	hasMoreItems = rawOffset < totalLibraryItems && stepCount >= batchSize
+	return added, stepCount
+}
+
+func requestNextBatchAsync(batchSize int) {
+	if loadingMore || !hasMoreItems || batchSize <= 0 {
+		return
+	}
+	loadingMore = true
+	pendingFetchGen = fetchGen
+	pendingFetchSize = batchSize
+	pendingFetchAdded = 0
+	pendingFetchTries = 1
+	pendingFetchStart = rawOffset
+	pendingFetchAt = time.Now()
+	reqID, err := wasmplugin.LibraryListItemsAsync(map[string]any{
+		"limit":     batchSize,
+		"offset":    rawOffset,
+		"mediaKind": "image",
+		"fields":    []string{"id", "name", "filename", "extension", "mimeType", "width", "height", "dominantColor"},
+	})
+	if err != nil {
+		loadingMore = false
+		pendingFetchID = ""
+		wasmplugin.Log("warn", "album-gallery listItemsAsync failed", fmt.Sprintf("offset=%d err=%s", rawOffset, err.Error()))
+		return
+	}
+	pendingFetchID = reqID
+}
+
+func handleLibraryItemsLoaded(ev map[string]any) {
+	reqID, _ := ev["requestId"].(string)
+	if !loadingMore || (pendingFetchID != "" && reqID != pendingFetchID) || pendingFetchGen != fetchGen {
+		return
+	}
+	if errMsg, _ := ev["error"].(string); errMsg != "" {
+		loadingMore = false
+		pendingFetchID = ""
+		hasMoreItems = false
+		wasmplugin.Log("warn", "album-gallery listItemsAsync error", fmt.Sprintf("offset=%d err=%s", rawOffset, errMsg))
+		return
+	}
+	added, _ := appendLibraryResponse(ev, pendingFetchSize)
+	pendingFetchAdded += added
+	minFill := pendingFetchSize * 3 / 4
+	if minFill < 1 {
+		minFill = pendingFetchSize
+	}
+	if hasMoreItems && pendingFetchAdded < minFill && pendingFetchTries < 4 {
+		pendingFetchTries++
+		nextID, err := wasmplugin.LibraryListItemsAsync(map[string]any{
+			"limit":     pendingFetchSize,
+			"offset":    rawOffset,
+			"mediaKind": "image",
+			"fields":    []string{"id", "name", "filename", "extension", "mimeType", "width", "height", "dominantColor"},
+		})
+		if err == nil {
+			pendingFetchID = nextID
+			if pendingFetchAdded > 0 {
+				preloadAroundWindow()
+				sidebarDirty = true
+				wakeLoop()
+			}
+			return
+		}
+		wasmplugin.Log("warn", "album-gallery listItemsAsync continuation failed", fmt.Sprintf("offset=%d err=%s", rawOffset, err.Error()))
+	}
+	totalMs := float64(time.Since(pendingFetchAt).Microseconds()) / 1000.0
+	triesUsed := pendingFetchTries
+	totalAdded := pendingFetchAdded
+	startOff := pendingFetchStart
+	loadingMore = false
+	pendingFetchID = ""
+	level := "perf"
+	if totalMs >= 100 {
+		level = "warn"
+	}
+	wasmplugin.Log(level, "album.fetchAsync", fmt.Sprintf("offset=%d->%d tries=%d added=%d loaded=%d total=%d hasMore=%t total=%.1fms", startOff, rawOffset, triesUsed, totalAdded, len(items), totalLibraryItems, hasMoreItems, totalMs))
+	if totalAdded > 0 {
+		preloadAroundWindow()
+		sidebarDirty = true
+		wakeLoop()
+	}
 }
 
 func findItemIndex(id string) int {
@@ -1077,6 +1184,9 @@ func onEvent(ev map[string]any) {
 		id, _ := ev["itemId"].(string)
 		handlePreviewClosed(id)
 
+	case "libraryItemsLoaded":
+		handleLibraryItemsLoaded(ev)
+
 	case "wheel":
 		if phase != phaseIdle || len(items) == 0 {
 			return
@@ -1260,13 +1370,9 @@ func onFrame(dt float32, _, _ uint32) {
 	_, _, _, fetchThreshold, batchSize := preloadConfig()
 	if hasMoreItems && !loadingMore && len(items)-center < fetchThreshold {
 		fs := time.Now()
-		added := fetchLibraryBatch(batchSize)
+		requestNextBatchAsync(batchSize)
 		fetchMs = float64(time.Since(fs).Microseconds()) / 1000.0
-		if added > 0 {
-			didFetch = true
-			preloadAroundWindow()
-			sidebarDirty = true
-		}
+		didFetch = loadingMore
 	}
 	if center-windowStart < rebuildMargin && windowStart > 0 {
 		rs := time.Now()

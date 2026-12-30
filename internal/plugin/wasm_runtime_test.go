@@ -5,8 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"bowerbird/core"
 )
 
 const testGoWasmPluginSource = `package main
@@ -261,5 +265,109 @@ func TestWasmPlugin_GoCompiledMCPServiceSQLiteAndNativeSession(t *testing.T) {
 	}
 	if len(capsuleBytes) != 8 || capsuleBytes[0] != 1 || capsuleBytes[7] != 8 {
 		t.Fatalf("unexpected zero-copy capsule bytes: %v", capsuleBytes)
+	}
+}
+
+type panicListLibraryBridge struct {
+	panicNow bool
+	items    []core.Item
+}
+
+func (b *panicListLibraryBridge) ActiveLibraryPath() string { return "/tmp/test" }
+func (b *panicListLibraryBridge) ListItems(limit, offset int, _ string) ([]core.Item, int, error) {
+	if b.panicNow {
+		panic("boom from bridge")
+	}
+	if offset >= len(b.items) {
+		return nil, len(b.items), nil
+	}
+	end := offset + limit
+	if end > len(b.items) {
+		end = len(b.items)
+	}
+	return b.items[offset:end], len(b.items), nil
+}
+func (b *panicListLibraryBridge) GetItem(_ string) (*core.Item, error) { return nil, nil }
+func (b *panicListLibraryBridge) ImportItem(_ LibraryImportRequest) (*core.Item, error) {
+	return nil, nil
+}
+func (b *panicListLibraryBridge) CreateItemVersion(_ string, _ LibraryImportRequest) (*core.Item, error) {
+	return nil, nil
+}
+
+func TestWasmLibraryListItemsAsyncAndPanicIsolation(t *testing.T) {
+	h := NewHost(t.TempDir())
+	pl := &Plugin{
+		Manifest: core.PluginManifest{
+			ID:          "test.async-lib",
+			Permissions: core.PluginPermissions{Assets: []string{"read"}},
+		},
+	}
+	bridge := &panicListLibraryBridge{
+		items: []core.Item{
+			{ID: "1", Name: "One", Extension: "png", MimeType: "image/png"},
+			{ID: "2", Name: "Two", Extension: "md", MimeType: "text/markdown"},
+			{ID: "3", Name: "Three", Extension: "jpg", MimeType: "image/jpeg"},
+		},
+	}
+	h.SetLibraryBridge(bridge)
+
+	events := make(chan map[string]any, 4)
+	state := &wasmHostCallState{
+		host:   h,
+		plugin: pl,
+		hook:   "native",
+		dispatchEvent: func(ev map[string]any) {
+			events <- ev
+		},
+	}
+
+	res, err := dispatchWasmHostCall(context.Background(), state, "library.listItemsAsync", map[string]any{
+		"requestId": "req-1",
+		"limit":     float64(3),
+		"offset":    float64(0),
+		"mediaKind": "image",
+		"fields":    []any{"id", "name"},
+	})
+	if err != nil {
+		t.Fatalf("listItemsAsync failed: %v", err)
+	}
+	resMap, ok := res.(map[string]any)
+	if !ok || resMap["async"] != true || resMap["requestId"] != "req-1" {
+		t.Fatalf("unexpected async ack: %#v", res)
+	}
+	select {
+	case ev := <-events:
+		if ev["type"] != "libraryItemsLoaded" || ev["requestId"] != "req-1" {
+			t.Fatalf("unexpected event header: %#v", ev)
+		}
+		if ev["rawCount"] != 3 || ev["total"] != 3 {
+			t.Fatalf("unexpected counts: %#v", ev)
+		}
+		got, _ := ev["items"].([]map[string]any)
+		if len(got) != 2 || got[0]["id"] != "1" || got[1]["id"] != "3" {
+			t.Fatalf("unexpected filtered items: %#v", ev["items"])
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for libraryItemsLoaded event")
+	}
+
+	bridge.panicNow = true
+	_, err = dispatchWasmHostCall(context.Background(), state, "library.listItemsAsync", map[string]any{
+		"requestId": "req-panic",
+		"limit":     float64(2),
+		"offset":    float64(0),
+	})
+	if err != nil {
+		t.Fatalf("listItemsAsync panic test failed synchronously: %v", err)
+	}
+	select {
+	case ev := <-events:
+		errMsg, _ := ev["error"].(string)
+		if ev["requestId"] != "req-panic" || !strings.Contains(errMsg, "boom from bridge") {
+			t.Fatalf("expected isolated panic error event, got %#v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for panic error event")
 	}
 }

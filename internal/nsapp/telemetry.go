@@ -492,6 +492,11 @@ func (h *Host) collectAppMemory(ms *runtime.MemStats, pluginJS, pluginWasm, plug
 	}
 
 	appCore := coreHeap
+	if pluginWasm < appCore {
+		appCore -= pluginWasm
+	} else {
+		appCore = 0
+	}
 	used := ms.HeapAlloc + stackBytes + metaBytes + gcSys + otherSys + atlasBytes + pluginGPU
 	capBytes := limitBytes
 	if capBytes == 0 {

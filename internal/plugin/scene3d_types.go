@@ -16,12 +16,14 @@ import (
 const maxScene3DTextureDimension = 2048
 
 type Scene3DTexture struct {
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
-	RGBA   string `json:"rgba,omitempty"`
-	Image  string `json:"image,omitempty"`
-	ItemID string `json:"itemId,omitempty"`
-	Kind   string `json:"kind,omitempty"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	RGBA     string `json:"rgba,omitempty"`
+	Image    string `json:"image,omitempty"`
+	ItemID   string `json:"itemId,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	RawRGBA  []byte `json:"-"`
+	RawImage []byte `json:"-"`
 }
 
 type Scene3DCamera struct {
@@ -30,22 +32,35 @@ type Scene3DCamera struct {
 	FOV    float64    `json:"fov,omitempty"`
 }
 
+const (
+	Scene3DIndexUint32 uint8 = 0
+	Scene3DIndexUint16 uint8 = 1
+)
+
 type Scene3DMesh struct {
 	Vertices       []float32 `json:"vertices,omitempty"`
 	VerticesBase64 string    `json:"verticesBase64,omitempty"`
 	Indices        []uint32  `json:"indices,omitempty"`
 	IndicesBase64  string    `json:"indicesBase64,omitempty"`
+	RawVertices    []byte    `json:"-"`
+	RawIndices     []byte    `json:"-"`
+	IndexFormat    uint8     `json:"-"`
 }
 
 type Scene3DPrimitive struct {
-	ID             string     `json:"id,omitempty"`
-	MeshID         string     `json:"meshId,omitempty"`
-	Vertices       []float32  `json:"vertices,omitempty"`
-	VerticesBase64 string     `json:"verticesBase64,omitempty"`
-	Indices        []uint32   `json:"indices,omitempty"`
-	IndicesBase64  string     `json:"indicesBase64,omitempty"`
-	BaseColor      [4]float32 `json:"baseColor"`
-	TextureIndex   int        `json:"textureIndex"`
+	ID             string      `json:"id,omitempty"`
+	MeshID         string      `json:"meshId,omitempty"`
+	Vertices       []float32   `json:"vertices,omitempty"`
+	VerticesBase64 string      `json:"verticesBase64,omitempty"`
+	Indices        []uint32    `json:"indices,omitempty"`
+	IndicesBase64  string      `json:"indicesBase64,omitempty"`
+	RawVertices    []byte      `json:"-"`
+	RawIndices     []byte      `json:"-"`
+	IndexFormat    uint8       `json:"-"`
+	BaseColor      [4]float32  `json:"baseColor"`
+	TextureIndex   int         `json:"textureIndex"`
+	HasTransform   bool        `json:"-"`
+	Transform      [16]float64 `json:"-"`
 }
 
 type Scene3DData struct {
@@ -366,6 +381,19 @@ func (s *Scene3DData) DecodeTexture(index int) *image.RGBA {
 		return nil
 	}
 	t := s.Textures[index]
+	if len(t.RawRGBA) > 0 && t.Width > 0 && t.Height > 0 && len(t.RawRGBA) >= t.Width*t.Height*4 {
+		img := &image.RGBA{
+			Pix:    t.RawRGBA[:t.Width*t.Height*4],
+			Stride: t.Width * 4,
+			Rect:   image.Rect(0, 0, t.Width, t.Height),
+		}
+		return clampScene3DTexture(img, maxScene3DTextureDimension)
+	}
+	if len(t.RawImage) > 0 {
+		if img, _, err := image.Decode(bytes.NewReader(t.RawImage)); err == nil && img != nil {
+			return clampScene3DTexture(imageToRGBA(img), maxScene3DTextureDimension)
+		}
+	}
 	if t.RGBA != "" && t.Width > 0 && t.Height > 0 {
 		pix, err := base64.StdEncoding.DecodeString(t.RGBA)
 		if err == nil && len(pix) >= t.Width*t.Height*4 {

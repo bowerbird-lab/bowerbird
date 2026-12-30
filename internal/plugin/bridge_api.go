@@ -8,6 +8,7 @@ import (
 	"bowerbird/core"
 
 	"github.com/MoeForge/moejs"
+	"github.com/MoeForge/moejs/eventloop"
 )
 
 type LibraryImportRequest struct {
@@ -73,7 +74,7 @@ func (h *Host) activeLibraryPath() string {
 	return ""
 }
 
-func (h *Host) buildLibraryBinding(callCtx context.Context, rt *moejs.Runtime, pl *Plugin) map[string]any {
+func (h *Host) buildLibraryBinding(callCtx context.Context, rt *moejs.Runtime, loop *eventloop.Loop, pl *Plugin) map[string]any {
 	if pl == nil || !hasAssetPermission(pl.Manifest, "read") {
 		return nil
 	}
@@ -203,13 +204,56 @@ func (h *Host) buildLibraryBinding(callCtx context.Context, rt *moejs.Runtime, p
 		}
 		return rt.FromGo(pluginItemSnapshot(*it))
 	})
-	return map[string]any{
+	out := map[string]any{
 		"activePath":        activePathFn,
 		"listItems":         listItemsFn,
 		"getItem":           getItemFn,
 		"importItem":        importItemFn,
 		"createItemVersion": createItemVersionFn,
 	}
+	if loop != nil {
+		out["listItemsAsync"] = moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			p, settle := loop.NewPromise()
+			opts := map[string]any{}
+			if len(args) > 0 && args[0].IsObject() {
+				if raw, err := rt.ToGo(args[0]); err == nil {
+					if m, ok := raw.(map[string]any); ok {
+						opts = cloneHostArgs(m)
+					}
+				}
+			}
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						err := errors.New("library.listItemsAsync panic")
+						h.logPlugin("error", pl, "library.listItemsAsync", err.Error(), 0)
+						settle(func(*moejs.Runtime) (moejs.Value, error) {
+							return moejs.Undefined(), err
+						})
+					}
+				}()
+				res, err := h.execLibraryListItems(pl, opts, "library.listItemsAsync")
+				if err != nil {
+					settle(func(*moejs.Runtime) (moejs.Value, error) {
+						return moejs.Undefined(), err
+					})
+					return
+				}
+				if rawItems, ok := res["items"].([]core.Item); ok {
+					snaps := make([]map[string]any, 0, len(rawItems))
+					for _, it := range rawItems {
+						snaps = append(snaps, pluginItemSnapshot(it))
+					}
+					res["items"] = snaps
+				}
+				settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+					return rt.FromGo(res)
+				})
+			}()
+			return p, nil
+		})
+	}
+	return out
 }
 
 func (h *Host) buildMLBinding(rt *moejs.Runtime, pl *Plugin) map[string]any {

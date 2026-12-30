@@ -356,7 +356,7 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 	if fsAPI := s.host.buildFSBinding(s.rt, opts.Plugin); fsAPI != nil {
 		ctxObj["fs"] = fsAPI
 	}
-	if libAPI := s.host.buildLibraryBinding(context.Background(), s.rt, opts.Plugin); libAPI != nil {
+	if libAPI := s.host.buildLibraryBinding(context.Background(), s.rt, s.loop, opts.Plugin); libAPI != nil {
 		ctxObj["library"] = libAPI
 	}
 	if mlAPI := s.host.buildMLBinding(s.rt, opts.Plugin); mlAPI != nil {

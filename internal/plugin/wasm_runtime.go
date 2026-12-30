@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,57 @@ type wasmHostCallState struct {
 	onSetCoalesce       func(enabled bool)
 	onSetRGBA           func(raw []byte, width, height int) error
 	onScene3DTransforms func(raw []byte) error
+	onScene3DScene      func(scene *Scene3DData) error
+	dispatchEvent       func(ev map[string]any)
+	assetMu             sync.Mutex
+	assetFile           *os.File
+	assetSize           int64
+	assetOpened         bool
+	sceneStream         *Scene3DData
+}
+
+func (st *wasmHostCallState) ensureAssetFile() (*os.File, int64, error) {
+	st.assetMu.Lock()
+	defer st.assetMu.Unlock()
+	if st.assetOpened {
+		if st.assetFile == nil {
+			return nil, 0, errors.New("asset file unavailable")
+		}
+		return st.assetFile, st.assetSize, nil
+	}
+	st.assetOpened = true
+	if st.plugin == nil || !hasAssetPermission(st.plugin.Manifest, "read") {
+		return nil, 0, errors.New("asset read permission denied")
+	}
+	p := strings.TrimSpace(st.allowedAssetPath)
+	if p == "" {
+		return nil, 0, errors.New("asset path unavailable")
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, 0, err
+	}
+	st.assetFile = f
+	st.assetSize = info.Size()
+	return f, st.assetSize, nil
+}
+
+func (st *wasmHostCallState) closeAssetFile() {
+	st.assetMu.Lock()
+	f := st.assetFile
+	st.assetFile = nil
+	st.assetSize = 0
+	st.assetOpened = false
+	st.sceneStream = nil
+	st.assetMu.Unlock()
+	if f != nil {
+		_ = f.Close()
+	}
 }
 
 type cachedWasmModule struct {
@@ -124,6 +176,33 @@ func (wp *wasmPool) ensureRuntime(ctx context.Context) (wazero.Runtime, error) {
 		NewFunctionBuilder().
 		WithFunc(wasmGPUSetRGBATrampoline).
 		Export("gpu_set_rgba").
+		NewFunctionBuilder().
+		WithFunc(wasmAssetSizeTrampoline).
+		Export("asset_size").
+		NewFunctionBuilder().
+		WithFunc(wasmAssetReadTrampoline).
+		Export("asset_read").
+		NewFunctionBuilder().
+		WithFunc(wasmFSReadRangeTrampoline).
+		Export("fs_read_range").
+		NewFunctionBuilder().
+		WithFunc(wasmScene3DBeginTrampoline).
+		Export("scene3d_begin").
+		NewFunctionBuilder().
+		WithFunc(wasmScene3DUploadMeshTrampoline).
+		Export("scene3d_upload_mesh").
+		NewFunctionBuilder().
+		WithFunc(wasmScene3DUploadTextureFromAssetTrampoline).
+		Export("scene3d_upload_texture_from_asset").
+		NewFunctionBuilder().
+		WithFunc(wasmScene3DUploadTextureTrampoline).
+		Export("scene3d_upload_texture").
+		NewFunctionBuilder().
+		WithFunc(wasmScene3DAddPrimTrampoline).
+		Export("scene3d_add_prim").
+		NewFunctionBuilder().
+		WithFunc(wasmScene3DCommitTrampoline).
+		Export("scene3d_commit").
 		Instantiate(ctx)
 	if err != nil {
 		_ = r.Close(ctx)
@@ -465,6 +544,306 @@ func wasmScene3DSetTransformsBinTrampoline(ctx context.Context, mod api.Module, 
 	return 0
 }
 
+const maxStreamTextureBytes = 64 << 20
+
+func wasmAssetSizeTrampoline(ctx context.Context, _ api.Module) uint64 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil {
+		return 0
+	}
+	_, sz, err := state.ensureAssetFile()
+	if err != nil || sz < 0 {
+		return 0
+	}
+	return uint64(sz)
+}
+
+func wasmAssetReadTrampoline(ctx context.Context, mod api.Module, offset uint64, dstPtr, dstLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || dstLen == 0 {
+		return 0
+	}
+	f, _, err := state.ensureAssetFile()
+	if err != nil {
+		return -1
+	}
+	dst, ok := mod.Memory().Read(dstPtr, dstLen)
+	if !ok {
+		return -1
+	}
+	n, err := f.ReadAt(dst, int64(offset))
+	if err != nil && n == 0 {
+		return 0
+	}
+	return int32(n)
+}
+
+func (h *Host) resolveAllowedReadPath(state *wasmHostCallState, target string) (string, error) {
+	p := state.plugin
+	if !hasFSPermission(p.Manifest, "read") && !hasAssetPermission(p.Manifest, "read") {
+		return "", errors.New("fs read permission not granted")
+	}
+	if hasAssetPermission(p.Manifest, "read") && state.allowedAssetPath != "" {
+		cleanTarget, err1 := filepath.Abs(filepath.Clean(strings.TrimSpace(target)))
+		cleanAllowed, err2 := filepath.Abs(filepath.Clean(state.allowedAssetPath))
+		if err1 == nil && err2 == nil && (cleanTarget == cleanAllowed || isPathWithinRoot(cleanTarget, filepath.Dir(cleanAllowed))) {
+			return cleanTarget, nil
+		}
+	}
+	if hasAssetPermission(p.Manifest, "read") {
+		if libPath := h.activeLibraryPath(); libPath != "" {
+			if cleanTarget, err := filepath.Abs(filepath.Clean(strings.TrimSpace(target))); err == nil && isPathWithinRoot(cleanTarget, libPath) {
+				return cleanTarget, nil
+			}
+		}
+	}
+	return h.resolvePluginFSPath(p, target, false)
+}
+
+func wasmFSReadRangeTrampoline(ctx context.Context, mod api.Module, pathPtr, pathLen uint32, offset uint64, dstPtr, dstLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.host == nil || state.plugin == nil || pathLen == 0 {
+		return -1
+	}
+	pathBytes, ok := mod.Memory().Read(pathPtr, pathLen)
+	if !ok {
+		return -1
+	}
+	resolved, err := state.host.resolveAllowedReadPath(state, string(pathBytes))
+	if err != nil {
+		return -1
+	}
+	f, err := os.Open(resolved)
+	if err != nil {
+		return -1
+	}
+	defer f.Close()
+	if dstLen == 0 {
+		info, err := f.Stat()
+		if err != nil {
+			return -1
+		}
+		if info.Size() > math.MaxInt32 {
+			return math.MaxInt32
+		}
+		return int32(info.Size())
+	}
+	dst, ok := mod.Memory().Read(dstPtr, dstLen)
+	if !ok {
+		return -1
+	}
+	n, err := f.ReadAt(dst, int64(offset))
+	if err != nil && n == 0 {
+		return 0
+	}
+	return int32(n)
+}
+
+func wasmScene3DBeginTrampoline(ctx context.Context, _ api.Module, meshCount, primCount, texCount, flags uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.onScene3DScene == nil {
+		return -1
+	}
+	s := &Scene3DData{
+		Meshes:     make(map[string]Scene3DMesh, int(meshCount)),
+		Primitives: make([]Scene3DPrimitive, 0, int(primCount)),
+		Textures:   make([]Scene3DTexture, int(texCount)),
+		WorldSpace: (flags & 1) != 0,
+	}
+	state.sceneStream = s
+	return 0
+}
+
+func wasmScene3DUploadMeshTrampoline(ctx context.Context, mod api.Module, idPtr, idLen, vertsPtr, vertsBytes, indicesPtr, indicesBytes, indexFmt uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.sceneStream == nil || idLen == 0 || vertsBytes == 0 || indicesBytes == 0 {
+		return -1
+	}
+	if indexFmt != uint32(Scene3DIndexUint32) && indexFmt != uint32(Scene3DIndexUint16) {
+		return -1
+	}
+	if vertsBytes%32 != 0 {
+		return -1
+	}
+	idxStride := uint32(4)
+	if indexFmt == uint32(Scene3DIndexUint16) {
+		idxStride = 2
+	}
+	if indicesBytes%idxStride != 0 || indicesBytes/idxStride < 3 {
+		return -1
+	}
+	idBytes, ok := mod.Memory().Read(idPtr, idLen)
+	if !ok {
+		return -1
+	}
+	meshID := strings.Clone(string(idBytes))
+	vRaw, ok := mod.Memory().Read(vertsPtr, vertsBytes)
+	if !ok {
+		return -1
+	}
+	iRaw, ok := mod.Memory().Read(indicesPtr, indicesBytes)
+	if !ok {
+		return -1
+	}
+	vCopy := make([]byte, len(vRaw))
+	copy(vCopy, vRaw)
+	iCopy := make([]byte, len(iRaw))
+	copy(iCopy, iRaw)
+	state.sceneStream.Meshes[meshID] = Scene3DMesh{
+		RawVertices: vCopy,
+		RawIndices:  iCopy,
+		IndexFormat: uint8(indexFmt),
+	}
+	return 0
+}
+
+func wasmScene3DUploadTextureFromAssetTrampoline(ctx context.Context, _ api.Module, texIdx uint32, offset, length uint64) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.sceneStream == nil {
+		return -1
+	}
+	if int(texIdx) >= len(state.sceneStream.Textures) || length == 0 || length > maxStreamTextureBytes {
+		return -1
+	}
+	f, sz, err := state.ensureAssetFile()
+	if err != nil || int64(offset) < 0 || int64(offset) >= sz {
+		return -1
+	}
+	readLen := int64(length)
+	if int64(offset)+readLen > sz {
+		readLen = sz - int64(offset)
+	}
+	if readLen <= 0 {
+		return -1
+	}
+	buf := make([]byte, readLen)
+	n, err := f.ReadAt(buf, int64(offset))
+	if n <= 0 && err != nil {
+		return -1
+	}
+	state.sceneStream.Textures[texIdx] = Scene3DTexture{
+		RawImage: buf[:n],
+	}
+	return 0
+}
+
+func wasmScene3DUploadTextureTrampoline(ctx context.Context, mod api.Module, texIdx, dataPtr, dataLen, width, height, format uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.sceneStream == nil {
+		return -1
+	}
+	if int(texIdx) >= len(state.sceneStream.Textures) || dataLen == 0 || dataLen > maxStreamTextureBytes {
+		return -1
+	}
+	raw, ok := mod.Memory().Read(dataPtr, dataLen)
+	if !ok {
+		return -1
+	}
+	cp := make([]byte, len(raw))
+	copy(cp, raw)
+	if format == 1 {
+		if width == 0 || height == 0 || uint64(width)*uint64(height)*4 > uint64(len(cp)) {
+			return -1
+		}
+		state.sceneStream.Textures[texIdx] = Scene3DTexture{
+			Width:   int(width),
+			Height:  int(height),
+			RawRGBA: cp,
+		}
+		return 0
+	}
+	state.sceneStream.Textures[texIdx] = Scene3DTexture{
+		RawImage: cp,
+	}
+	return 0
+}
+
+func wasmScene3DAddPrimTrampoline(ctx context.Context, mod api.Module, idPtr, idLen, meshIDPtr, meshIDLen, matPtr, colorPtr, texIdx uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.sceneStream == nil || meshIDLen == 0 {
+		return -1
+	}
+	meshIDBytes, ok := mod.Memory().Read(meshIDPtr, meshIDLen)
+	if !ok {
+		return -1
+	}
+	prim := Scene3DPrimitive{
+		MeshID:       strings.Clone(string(meshIDBytes)),
+		BaseColor:    [4]float32{0.82, 0.84, 0.88, 1.0},
+		TextureIndex: int(int32(texIdx)),
+	}
+	if idLen > 0 {
+		idBytes, ok := mod.Memory().Read(idPtr, idLen)
+		if !ok {
+			return -1
+		}
+		prim.ID = strings.Clone(string(idBytes))
+	}
+	if matPtr != 0 {
+		matBytes, ok := mod.Memory().Read(matPtr, 64)
+		if !ok {
+			return -1
+		}
+		prim.HasTransform = true
+		for i := 0; i < 16; i++ {
+			prim.Transform[i] = float64(math.Float32frombits(binary.LittleEndian.Uint32(matBytes[i*4 : i*4+4])))
+		}
+	}
+	if colorPtr != 0 {
+		colBytes, ok := mod.Memory().Read(colorPtr, 16)
+		if !ok {
+			return -1
+		}
+		for i := 0; i < 4; i++ {
+			prim.BaseColor[i] = math.Float32frombits(binary.LittleEndian.Uint32(colBytes[i*4 : i*4+4]))
+		}
+	}
+	state.sceneStream.Primitives = append(state.sceneStream.Primitives, prim)
+	return 0
+}
+
+func wasmScene3DCommitTrampoline(ctx context.Context, mod api.Module, metaPtr, metaLen uint32) int32 {
+	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
+	if state == nil || state.sceneStream == nil || state.onScene3DScene == nil {
+		return -1
+	}
+	scene := state.sceneStream
+	state.sceneStream = nil
+	if metaLen >= 48 && metaPtr != 0 {
+		meta, ok := mod.Memory().Read(metaPtr, metaLen)
+		if !ok {
+			return -1
+		}
+		readF32 := func(off int) float32 {
+			return math.Float32frombits(binary.LittleEndian.Uint32(meta[off : off+4]))
+		}
+		readU32 := func(off int) uint32 {
+			return binary.LittleEndian.Uint32(meta[off : off+4])
+		}
+		scene.BoundsMin = [3]float32{readF32(0), readF32(4), readF32(8)}
+		scene.BoundsMax = [3]float32{readF32(12), readF32(16), readF32(20)}
+		scene.MeshCount = int(readU32(24))
+		scene.VertexCount = int(readU32(28))
+		scene.TriangleCount = int(readU32(32))
+		scene.MaterialCount = int(readU32(36))
+		scene.FarPlane = float64(readF32(40))
+		if readU32(44) != 0 && len(meta) >= 76 {
+			scene.Camera = &Scene3DCamera{
+				Pos:    [3]float64{float64(readF32(48)), float64(readF32(52)), float64(readF32(56))},
+				Target: [3]float64{float64(readF32(60)), float64(readF32(64)), float64(readF32(68))},
+				FOV:    float64(readF32(72)),
+			}
+		}
+	}
+	if len(scene.Primitives) == 0 {
+		return -1
+	}
+	if err := state.onScene3DScene(scene); err != nil {
+		return -1
+	}
+	return 0
+}
+
 func wasmInputSetCoalesceTrampoline(ctx context.Context, _ api.Module, enabled uint32) int32 {
 	state, _ := ctx.Value(wasmStateKey{}).(*wasmHostCallState)
 	if state != nil && state.onSetCoalesce != nil {
@@ -630,75 +1009,73 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 		return map[string]any{"ok": true, "bytes": len(data)}, nil
 
 	case "library.listItems":
-		b := h.currentLibraryBridge()
-		if b == nil {
-			return map[string]any{"items": []any{}, "total": 0}, nil
+		return h.execLibraryListItems(p, args, "library.listItems")
+
+	case "library.listItemsAsync":
+		if state.dispatchEvent == nil {
+			return nil, errors.New("library.listItemsAsync requires an active native plugin session")
 		}
-		limit := 100
-		if v, ok := args["limit"].(float64); ok && v > 0 {
-			limit = int(v)
+		if h.currentLibraryBridge() == nil {
+			return nil, errors.New("library bridge unavailable")
 		}
+		reqID := strings.TrimSpace(asString(args["requestId"]))
+		if reqID == "" {
+			reqID = fmt.Sprintf("lib-%d", h.asyncSeq.Add(1))
+		}
+		reqArgs := cloneHostArgs(args)
 		offset := 0
-		if v, ok := args["offset"].(float64); ok && v > 0 {
+		if v := toInt64(reqArgs["offset"]); v > 0 {
 			offset = int(v)
 		}
-		query, _ := args["query"].(string)
-		mediaKind := strings.ToLower(strings.TrimSpace(asString(args["mediaKind"])))
-		extFilter := parseStringSet(args["extensions"])
-		fieldList := parseStringSlice(args["fields"])
-		started := time.Now()
-		items, total, err := b.ListItems(limit, offset, query)
-		elapsed := time.Since(started)
-		durMs := elapsed.Milliseconds()
-		level := "perf"
-		if err != nil {
-			level = "error"
-		} else if durMs >= 16 {
-			level = "warn"
+		limit := 100
+		if v := toInt64(reqArgs["limit"]); v > 0 {
+			limit = int(v)
 		}
-		detail := fmt.Sprintf("limit=%d offset=%d got=%d total=%d fields=%d query=%q", limit, offset, len(items), total, len(fieldList), query)
-		if err != nil {
-			detail += " err=" + err.Error()
-		}
-		h.logPlugin(level, p, "library.listItems", detail, durMs)
-		h.monitor.recordSpan(ExecutionSpan{
-			PluginID:   p.Manifest.ID,
-			Lane:       p.Manifest.ID,
-			Kind:       "hook",
-			Label:      "library.listItems",
-			Detail:     detail,
-			StartedAt:  started,
-			DurationMs: float64(elapsed.Microseconds()) / 1000.0,
-			Failed:     err != nil,
-		})
-		if err != nil {
-			return nil, err
-		}
-		rawCount := len(items)
-		if mediaKind != "" || len(extFilter) > 0 {
-			filtered := make([]core.Item, 0, len(items))
-			for _, it := range items {
-				if mediaKind != "" && !itemMatchesMediaKind(it, mediaKind) {
-					continue
-				}
-				if len(extFilter) > 0 {
-					ext := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(it.Extension)), ".")
-					if !extFilter[ext] {
-						continue
+		dispatch := state.dispatchEvent
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					msg := fmt.Sprintf("library.listItemsAsync panic: %v", r)
+					h.logPlugin("error", p, "library.listItemsAsync", msg, 0)
+					if ctx.Err() != nil {
+						return
 					}
+					dispatch(map[string]any{
+						"type":      "libraryItemsLoaded",
+						"requestId": reqID,
+						"offset":    offset,
+						"limit":     limit,
+						"error":     msg,
+					})
 				}
-				filtered = append(filtered, it)
+			}()
+			if ctx.Err() != nil {
+				return
 			}
-			items = filtered
-		}
-		if len(fieldList) > 0 {
-			projected := make([]map[string]any, 0, len(items))
-			for _, it := range items {
-				projected = append(projected, projectItemFields(it, fieldList))
+			res, err := h.execLibraryListItems(p, reqArgs, "library.listItemsAsync")
+			if ctx.Err() != nil {
+				return
 			}
-			return map[string]any{"items": projected, "total": total, "rawCount": rawCount}, nil
-		}
-		return map[string]any{"items": items, "total": total, "rawCount": rawCount}, nil
+			ev := map[string]any{
+				"type":      "libraryItemsLoaded",
+				"requestId": reqID,
+				"offset":    offset,
+				"limit":     limit,
+			}
+			if err != nil {
+				ev["error"] = err.Error()
+			} else {
+				for k, v := range res {
+					ev[k] = v
+				}
+			}
+			dispatch(ev)
+		}()
+		return map[string]any{
+			"ok":        true,
+			"async":     true,
+			"requestId": reqID,
+		}, nil
 
 	case "library.getItem":
 		b := h.currentLibraryBridge()
@@ -943,6 +1320,7 @@ type WasmNativeSessionOptions struct {
 	OnSetCardRects      func(raw []byte) error
 	OnSetRGBA           func(raw []byte, width, height int) error
 	OnScene3DTransforms func(raw []byte) error
+	OnScene3DScene      func(scene *Scene3DData) error
 	OnError             func(error)
 	OnClose         func()
 }
@@ -1008,7 +1386,7 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		done:        make(chan struct{}),
 	}
 	s.coalesceMove.Store(true)
-	ctx = context.WithValue(ctx, wasmStateKey{}, &wasmHostCallState{
+	callState := &wasmHostCallState{
 		host:             h,
 		plugin:           opts.Plugin,
 		hook:             "native",
@@ -1024,10 +1402,13 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		onSetCardRects:      opts.OnSetCardRects,
 		onSetRGBA:           opts.OnSetRGBA,
 		onScene3DTransforms: opts.OnScene3DTransforms,
+		onScene3DScene:      opts.OnScene3DScene,
 		onSetCoalesce: func(enabled bool) {
 			s.coalesceMove.Store(enabled)
 		},
-	})
+		dispatchEvent: s.DispatchPriorityEvent,
+	}
+	ctx = context.WithValue(ctx, wasmStateKey{}, callState)
 	s.ctx = ctx
 
 	flushPendingMove := func() {
@@ -1114,6 +1495,7 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 
 	go func() {
 		defer close(s.done)
+		defer callState.closeAssetFile()
 		defer h.monitor.unregisterWasm(s)
 		defer func() {
 			if r := recover(); r != nil {
@@ -1199,19 +1581,184 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 				}
 				return
 			case fn := <-s.events:
-				flushPendingMove()
+				s.runIsolated(opts.Plugin, "move", flushPendingMove)
 				if fn != nil {
-					fn()
+					s.runIsolated(opts.Plugin, "event", fn)
 				}
 			case <-s.moveNotify:
-				flushPendingMove()
+				s.runIsolated(opts.Plugin, "move", flushPendingMove)
 			case <-s.wheelNotify:
-				flushPendingWheel()
+				s.runIsolated(opts.Plugin, "wheel", flushPendingWheel)
 			}
 		}
 	}()
 
 	return s, nil
+}
+
+func (s *WasmNativeSession) runIsolated(p *Plugin, label string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			err := fmt.Errorf("wasm %s panic: %v", label, r)
+			if s.host != nil && p != nil {
+				s.host.logPlugin("error", p, "wasm native "+label+" panic", err.Error(), 0)
+			}
+			if s.onError != nil && s.ctx.Err() == nil {
+				s.onError(err)
+			}
+		}
+	}()
+	fn()
+}
+
+func (s *WasmNativeSession) DispatchPriorityEvent(ev map[string]any) {
+	if s == nil || s.ctx.Err() != nil {
+		return
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	evType, _ := ev["type"].(string)
+	task := func() {
+		s.mu.RLock()
+		mod := s.mod
+		fn := s.onEventFn
+		s.mu.RUnlock()
+		if mod == nil || fn == nil {
+			return
+		}
+		ptr, length, err := writeToWasmGuest(s.ctx, mod, raw)
+		if err != nil {
+			if s.onError != nil {
+				s.onError(err)
+			}
+			return
+		}
+		started := time.Now()
+		_, err = fn.Call(s.ctx, uint64(ptr), uint64(length))
+		elapsed := time.Since(started)
+		s.eventCount.Add(1)
+		s.eventCPUNs.Add(elapsed.Nanoseconds())
+		if err != nil && s.onError != nil {
+			s.onError(err)
+		}
+		if s.host != nil && s.plugin != nil && (err != nil || elapsed >= 2*time.Millisecond) {
+			kind := "wasm"
+			if err != nil {
+				kind = "error"
+			}
+			s.host.monitor.recordSpan(ExecutionSpan{
+				PluginID:   s.plugin.Manifest.ID,
+				Lane:       s.plugin.Manifest.ID,
+				Kind:       kind,
+				Label:      "event:" + evType,
+				StartedAt:  started,
+				DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+				MemBytes:   int64(s.MemoryBytes()),
+				Failed:     err != nil,
+			})
+		}
+	}
+	select {
+	case s.events <- task:
+	case <-s.ctx.Done():
+	}
+}
+
+func cloneHostArgs(args map[string]any) map[string]any {
+	if len(args) == 0 {
+		return map[string]any{}
+	}
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		if sl, ok := v.([]any); ok {
+			cp := make([]any, len(sl))
+			copy(cp, sl)
+			out[k] = cp
+			continue
+		}
+		if ss, ok := v.([]string); ok {
+			cp := make([]string, len(ss))
+			copy(cp, ss)
+			out[k] = cp
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func (h *Host) execLibraryListItems(p *Plugin, args map[string]any, label string) (map[string]any, error) {
+	b := h.currentLibraryBridge()
+	if b == nil {
+		return map[string]any{"items": []any{}, "total": 0, "rawCount": 0}, nil
+	}
+	limit := 100
+	if v := toInt64(args["limit"]); v > 0 {
+		limit = int(v)
+	}
+	offset := 0
+	if v := toInt64(args["offset"]); v > 0 {
+		offset = int(v)
+	}
+	query, _ := args["query"].(string)
+	mediaKind := strings.ToLower(strings.TrimSpace(asString(args["mediaKind"])))
+	extFilter := parseStringSet(args["extensions"])
+	fieldList := parseStringSlice(args["fields"])
+	started := time.Now()
+	items, total, err := b.ListItems(limit, offset, query)
+	elapsed := time.Since(started)
+	durMs := elapsed.Milliseconds()
+	level := "perf"
+	if err != nil {
+		level = "error"
+	} else if durMs >= 16 {
+		level = "warn"
+	}
+	detail := fmt.Sprintf("limit=%d offset=%d got=%d total=%d fields=%d query=%q", limit, offset, len(items), total, len(fieldList), query)
+	if err != nil {
+		detail += " err=" + err.Error()
+	}
+	h.logPlugin(level, p, label, detail, durMs)
+	h.monitor.recordSpan(ExecutionSpan{
+		PluginID:   p.Manifest.ID,
+		Lane:       p.Manifest.ID,
+		Kind:       "hook",
+		Label:      label,
+		Detail:     detail,
+		StartedAt:  started,
+		DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+		Failed:     err != nil,
+	})
+	if err != nil {
+		return nil, err
+	}
+	rawCount := len(items)
+	if mediaKind != "" || len(extFilter) > 0 {
+		filtered := make([]core.Item, 0, len(items))
+		for _, it := range items {
+			if mediaKind != "" && !itemMatchesMediaKind(it, mediaKind) {
+				continue
+			}
+			if len(extFilter) > 0 {
+				ext := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(it.Extension)), ".")
+				if !extFilter[ext] {
+					continue
+				}
+			}
+			filtered = append(filtered, it)
+		}
+		items = filtered
+	}
+	if len(fieldList) > 0 {
+		projected := make([]map[string]any, 0, len(items))
+		for _, it := range items {
+			projected = append(projected, projectItemFields(it, fieldList))
+		}
+		return map[string]any{"items": projected, "total": total, "rawCount": rawCount}, nil
+	}
+	return map[string]any{"items": items, "total": total, "rawCount": rawCount}, nil
 }
 
 func (s *WasmNativeSession) DispatchEvent(ev map[string]any) {

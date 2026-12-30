@@ -432,3 +432,134 @@ func TestPluginScene3DSharedMeshReuse(t *testing.T) {
 		t.Fatalf("expected 1 shared GPU buffer reused across 3 prims, got shared=%d prims=%d sameVB=%v", sharedCount, primCount, sameVB)
 	}
 }
+
+func TestGLBPreviewBinaryStreamingAndLazyWireframe(t *testing.T) {
+	pluginDir := filepath.Join("..", "..", "plugins", "glb-preview")
+	if _, err := os.Stat(filepath.Join(pluginDir, "plugin.wasm")); err != nil {
+		t.Skipf("glb-preview plugin.wasm not built: %v", err)
+	}
+	tmp := t.TempDir()
+	glbPath := filepath.Join(tmp, "tri.glb")
+	if err := os.WriteFile(glbPath, buildTestTriangleGLB(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ph := plugin.NewHost(tmp)
+	pl := &plugin.Plugin{
+		Dir:     pluginDir,
+		Enabled: true,
+		Manifest: core.PluginManifest{
+			ID:          "official.glb-preview",
+			Name:        "GLB Preview",
+			Version:     "2.0.0",
+			Runtime:     "wasm",
+			Main:        "plugin.wasm",
+			Permissions: core.PluginPermissions{Assets: []string{"read"}},
+		},
+	}
+
+	cx := nsgocore.NewRoot(nsgocore.RootOptions{})
+	defer cx.Dispose()
+	s3d := newPluginScene3D(cx)
+	defer s3d.Close()
+
+	var (
+		streamCalls atomic.Int32
+		jsonCalls   atomic.Int32
+		gotScene    atomic.Pointer[plugin.Scene3DData]
+	)
+	sess, err := ph.StartWasmNativeSession(plugin.WasmNativeSessionOptions{
+		Plugin: pl,
+		Entry:  "plugin.wasm",
+		Item: core.Item{
+			ID:        "glb-test",
+			Filename:  "tri.glb",
+			Extension: "glb",
+			FilePath:  glbPath,
+		},
+		OnScene3DScene: func(scene *plugin.Scene3DData) error {
+			streamCalls.Add(1)
+			gotScene.Store(scene)
+			s3d.SetScene(scene)
+			return nil
+		},
+		ExtraHostCall: func(method string, args map[string]any) (any, error) {
+			if method == "scene3d.setScene" {
+				jsonCalls.Add(1)
+			}
+			return map[string]any{"ok": true}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartWasmNativeSession: %v", err)
+	}
+	defer sess.Close()
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) && streamCalls.Load() == 0 {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if streamCalls.Load() != 1 || jsonCalls.Load() != 0 {
+		t.Fatalf("expected streaming binary upload only, got stream=%d json=%d", streamCalls.Load(), jsonCalls.Load())
+	}
+	sc := gotScene.Load()
+	if sc == nil || len(sc.Meshes) != 1 || len(sc.Primitives) != 1 {
+		t.Fatalf("unexpected streamed scene: %+v", sc)
+	}
+	for _, m := range sc.Meshes {
+		if m.IndexFormat != plugin.Scene3DIndexUint16 {
+			t.Fatalf("expected uint16 index format, got %d", m.IndexFormat)
+		}
+	}
+	if !sc.Primitives[0].HasTransform {
+		t.Fatal("expected primitive mat4 transform from streaming ABI")
+	}
+
+	memMB := float64(sess.MemoryBytes()) / (1024 * 1024)
+	t.Logf("glb-preview wasm linear memory after streaming mount: %.2f MB", memMB)
+
+	sw := gpu.NewSoftwareRenderer(32, 32, gpu.FormatDepth24Plus)
+	defer sw.Close()
+	dev := sw.Device()
+	s3d.OnReady(dev)
+	s3d.OnResize(32, 32)
+	f := dev.BeginFrame(time.Now())
+	s3d.OnFrame(f)
+	f.Submit()
+	dev.EndFrame(f)
+	sw.WaitIdle()
+
+	s3d.mu.Lock()
+	if len(s3d.prims) != 1 {
+		s3d.mu.Unlock()
+		t.Fatalf("expected 1 uploaded prim, got %d", len(s3d.prims))
+	}
+	if s3d.prims[0].indexFmt != gpu.IndexUint16 {
+		s3d.mu.Unlock()
+		t.Fatalf("expected gpu.IndexUint16, got %v", s3d.prims[0].indexFmt)
+	}
+	if s3d.prims[0].wireIB != nil {
+		s3d.mu.Unlock()
+		t.Fatal("expected wireIB to be nil before wireframe is enabled")
+	}
+	if len(s3d.prims[0].rawIdx) == 0 {
+		s3d.mu.Unlock()
+		t.Fatal("expected compact rawIdx retained for lazy wireframe generation")
+	}
+	s3d.mu.Unlock()
+
+	wireOn := true
+	s3d.SetOptions(nil, &wireOn, nil)
+	f = dev.BeginFrame(time.Now())
+	s3d.OnFrame(f)
+	f.Submit()
+	dev.EndFrame(f)
+	sw.WaitIdle()
+
+	s3d.mu.Lock()
+	lazyWireOK := s3d.prims[0].wireIB != nil && s3d.prims[0].wireCount == 6 && len(s3d.prims[0].rawIdx) == 0
+	s3d.mu.Unlock()
+	if !lazyWireOK {
+		t.Fatal("expected wireIB lazily built and rawIdx released when wireframe enabled")
+	}
+}

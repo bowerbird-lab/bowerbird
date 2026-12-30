@@ -507,3 +507,94 @@ func TestDiskStatsFoldersTagsQueryPlansAndTrashedCounts(t *testing.T) {
 		t.Fatalf("diskWorkspaceStats plan unexpected:\n%s", statsPlan)
 	}
 }
+
+func TestDiskQueryPageSimpleUsesCoveringIndexLimitOffset(t *testing.T) {
+	manager := diskWorkspaceSeed(t, 40)
+	svc := &Service{mgr: manager}
+
+	countPlanRows, err := manager.db.Query("EXPLAIN QUERY PLAN SELECT COUNT(*) FROM items i WHERE COALESCE(i.in_trash,0)=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var countPlan []string
+	for countPlanRows.Next() {
+		var id, parent, unused int
+		var detail string
+		if scanErr := countPlanRows.Scan(&id, &parent, &unused, &detail); scanErr != nil {
+			countPlanRows.Close()
+			t.Fatal(scanErr)
+		}
+		countPlan = append(countPlan, detail)
+	}
+	countPlanRows.Close()
+	if !strings.Contains(strings.Join(countPlan, "\n"), "COVERING INDEX") {
+		t.Fatalf("count plan did not use a covering index: %v", countPlan)
+	}
+
+	pagePlanRows, err := manager.db.Query("EXPLAIN QUERY PLAN SELECT i.id FROM items i WHERE COALESCE(i.in_trash,0)=0 ORDER BY i.imported_at DESC, i.id DESC LIMIT 5 OFFSET 10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pagePlan []string
+	for pagePlanRows.Next() {
+		var id, parent, unused int
+		var detail string
+		if scanErr := pagePlanRows.Scan(&id, &parent, &unused, &detail); scanErr != nil {
+			pagePlanRows.Close()
+			t.Fatal(scanErr)
+		}
+		pagePlan = append(pagePlan, detail)
+	}
+	pagePlanRows.Close()
+	joinedPagePlan := strings.Join(pagePlan, "\n")
+	if !strings.Contains(joinedPagePlan, "COVERING INDEX idx_items_active_order") || strings.Contains(joinedPagePlan, "TEMP B-TREE") {
+		t.Fatalf("page plan unexpected: %s", joinedPagePlan)
+	}
+
+	diskDesc, err := manager.QueryPage(QuerySpec{}, "desc", 5, 7, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemsNoSize, totalNoSize, err := svc.ListLibraryItems("", "desc", 5, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if totalNoSize != diskDesc.Total || !equalStrings(itemIDs(itemsNoSize), itemIDs(diskDesc.Items)) {
+		t.Fatalf("ListLibraryItems mismatch: got total=%d ids=%v want total=%d ids=%v",
+			totalNoSize, itemIDs(itemsNoSize), diskDesc.Total, itemIDs(diskDesc.Items))
+	}
+	emptyItems, emptyTotal, err := svc.ListLibraryItems("", "desc", diskDesc.Total+10, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emptyTotal != diskDesc.Total || len(emptyItems) != 0 {
+		t.Fatalf("out-of-range ListLibraryItems = len=%d total=%d want len=0 total=%d", len(emptyItems), emptyTotal, diskDesc.Total)
+	}
+
+	diskAsc, err := manager.QueryPage(QuerySpec{}, "asc", 3, 6, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.ensureCacheLoaded(); err != nil {
+		t.Fatal(err)
+	}
+	cacheDesc, _ := manager.QueryPage(QuerySpec{}, "desc", 5, 7, nil, false)
+	cacheAsc, _ := manager.QueryPage(QuerySpec{}, "asc", 3, 6, nil, false)
+	if diskDesc.Total != cacheDesc.Total || diskDesc.TotalSize != cacheDesc.TotalSize || !equalStrings(itemIDs(diskDesc.Items), itemIDs(cacheDesc.Items)) {
+		t.Fatalf("desc mismatch: disk=%v cached=%v", itemIDs(diskDesc.Items), itemIDs(cacheDesc.Items))
+	}
+	if diskAsc.Total != cacheAsc.Total || diskAsc.TotalSize != cacheAsc.TotalSize || !equalStrings(itemIDs(diskAsc.Items), itemIDs(cacheAsc.Items)) {
+		t.Fatalf("asc mismatch: disk=%v cached=%v", itemIDs(diskAsc.Items), itemIDs(cacheAsc.Items))
+	}
+}
+
+func BenchmarkDiskListItems50000(b *testing.B) {
+	manager := diskWorkspaceSeed(b, 50000)
+	svc := &Service{mgr: manager}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, _, err := svc.ListLibraryItems("", "desc", 1800, 180); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

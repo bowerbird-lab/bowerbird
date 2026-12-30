@@ -47,6 +47,33 @@ func rawGPUSetRGBA(ptr, byteLen, width, height uint32) int32
 //go:wasmimport bowerbird scene3d_set_transforms_bin
 func rawScene3DSetTransformsBin(ptr, byteLen uint32) int32
 
+//go:wasmimport bowerbird asset_size
+func rawAssetSize() uint64
+
+//go:wasmimport bowerbird asset_read
+func rawAssetRead(offset uint64, dstPtr, dstLen uint32) int32
+
+//go:wasmimport bowerbird fs_read_range
+func rawFSReadRange(pathPtr, pathLen uint32, offset uint64, dstPtr, dstLen uint32) int32
+
+//go:wasmimport bowerbird scene3d_begin
+func rawScene3DBegin(meshCount, primCount, texCount, flags uint32) int32
+
+//go:wasmimport bowerbird scene3d_upload_mesh
+func rawScene3DUploadMesh(idPtr, idLen, vertsPtr, vertsBytes, indicesPtr, indicesBytes, indexFmt uint32) int32
+
+//go:wasmimport bowerbird scene3d_upload_texture_from_asset
+func rawScene3DUploadTextureFromAsset(texIdx uint32, offset, length uint64) int32
+
+//go:wasmimport bowerbird scene3d_upload_texture
+func rawScene3DUploadTexture(texIdx, dataPtr, dataLen, width, height, format uint32) int32
+
+//go:wasmimport bowerbird scene3d_add_prim
+func rawScene3DAddPrim(idPtr, idLen, meshIDPtr, meshIDLen, matPtr, colorPtr, texIdx uint32) int32
+
+//go:wasmimport bowerbird scene3d_commit
+func rawScene3DCommit(metaPtr, metaLen uint32) int32
+
 const (
 	PointerDown  uint32 = 0
 	PointerMove  uint32 = 1
@@ -713,9 +740,179 @@ func StatusSet(text string) error {
 	return err
 }
 
+func LibraryListItemsAsync(args map[string]any) (string, error) {
+	res, err := CallHost("library.listItemsAsync", args)
+	if err != nil {
+		return "", err
+	}
+	if m, ok := res.(map[string]any); ok {
+		if id, ok := m["requestId"].(string); ok {
+			return id, nil
+		}
+	}
+	return "", nil
+}
+
 func Scene3DSetScene(scene map[string]any) error {
 	_, err := CallHost("scene3d.setScene", scene)
 	return err
+}
+
+type Scene3DCommitMeta struct {
+	BoundsMin     [3]float32
+	BoundsMax     [3]float32
+	MeshCount     uint32
+	VertexCount   uint32
+	TriangleCount uint32
+	MaterialCount uint32
+	FarPlane      float32
+	HasCamera     bool
+	CamPos        [3]float32
+	CamTarget     [3]float32
+	CamFOV        float32
+}
+
+func AssetSize() uint64 {
+	return rawAssetSize()
+}
+
+func AssetReadAt(offset uint64, dst []byte) (int, error) {
+	if len(dst) == 0 {
+		return 0, nil
+	}
+	n := rawAssetRead(offset, uint32(uintptr(unsafe.Pointer(&dst[0]))), uint32(len(dst)))
+	if n < 0 {
+		return 0, errors.New("asset_read failed")
+	}
+	return int(n), nil
+}
+
+func FSReadRange(path string, offset uint64, dst []byte) (int, error) {
+	if path == "" {
+		return 0, errors.New("path is required")
+	}
+	pb := []byte(path)
+	var dp, dl uint32
+	if len(dst) > 0 {
+		dp = uint32(uintptr(unsafe.Pointer(&dst[0])))
+		dl = uint32(len(dst))
+	}
+	n := rawFSReadRange(uint32(uintptr(unsafe.Pointer(&pb[0]))), uint32(len(pb)), offset, dp, dl)
+	if n < 0 {
+		return 0, errors.New("fs_read_range failed")
+	}
+	return int(n), nil
+}
+
+func Scene3DBegin(meshCount, primCount, texCount uint32, worldSpace bool) error {
+	var flags uint32
+	if worldSpace {
+		flags = 1
+	}
+	if rawScene3DBegin(meshCount, primCount, texCount, flags) != 0 {
+		return errors.New("scene3d_begin failed")
+	}
+	return nil
+}
+
+func Scene3DUploadMeshRaw(id string, verts []byte, indices []byte, indexUint16 bool) error {
+	if id == "" || len(verts) == 0 || len(indices) == 0 {
+		return errors.New("invalid mesh buffer")
+	}
+	idb := []byte(id)
+	var fmtCode uint32
+	if indexUint16 {
+		fmtCode = 1
+	}
+	rc := rawScene3DUploadMesh(
+		uint32(uintptr(unsafe.Pointer(&idb[0]))),
+		uint32(len(idb)),
+		uint32(uintptr(unsafe.Pointer(&verts[0]))),
+		uint32(len(verts)),
+		uint32(uintptr(unsafe.Pointer(&indices[0]))),
+		uint32(len(indices)),
+		fmtCode,
+	)
+	if rc != 0 {
+		return errors.New("scene3d_upload_mesh failed")
+	}
+	return nil
+}
+
+func Scene3DUploadTextureFromAsset(texIdx uint32, offset, length uint64) error {
+	if rawScene3DUploadTextureFromAsset(texIdx, offset, length) != 0 {
+		return errors.New("scene3d_upload_texture_from_asset failed")
+	}
+	return nil
+}
+
+func Scene3DUploadTexture(texIdx uint32, data []byte, width, height uint32, rawRGBA bool) error {
+	if len(data) == 0 {
+		return errors.New("empty texture data")
+	}
+	var fmtCode uint32
+	if rawRGBA {
+		fmtCode = 1
+	}
+	if rawScene3DUploadTexture(texIdx, uint32(uintptr(unsafe.Pointer(&data[0]))), uint32(len(data)), width, height, fmtCode) != 0 {
+		return errors.New("scene3d_upload_texture failed")
+	}
+	return nil
+}
+
+func Scene3DAddPrim(id, meshID string, mat4 *[16]float32, color *[4]float32, texIdx int32) error {
+	if meshID == "" {
+		return errors.New("meshID is required")
+	}
+	var idPtr, idLen uint32
+	var idb []byte
+	if id != "" {
+		idb = []byte(id)
+		idPtr = uint32(uintptr(unsafe.Pointer(&idb[0])))
+		idLen = uint32(len(idb))
+	}
+	mb := []byte(meshID)
+	var matPtr, colPtr uint32
+	if mat4 != nil {
+		matPtr = uint32(uintptr(unsafe.Pointer(&mat4[0])))
+	}
+	if color != nil {
+		colPtr = uint32(uintptr(unsafe.Pointer(&color[0])))
+	}
+	rc := rawScene3DAddPrim(idPtr, idLen, uint32(uintptr(unsafe.Pointer(&mb[0]))), uint32(len(mb)), matPtr, colPtr, uint32(texIdx))
+	if rc != 0 {
+		return errors.New("scene3d_add_prim failed")
+	}
+	return nil
+}
+
+func Scene3DCommit(meta Scene3DCommitMeta) error {
+	var buf [76]byte
+	binary.LittleEndian.PutUint32(buf[0:], math.Float32bits(meta.BoundsMin[0]))
+	binary.LittleEndian.PutUint32(buf[4:], math.Float32bits(meta.BoundsMin[1]))
+	binary.LittleEndian.PutUint32(buf[8:], math.Float32bits(meta.BoundsMin[2]))
+	binary.LittleEndian.PutUint32(buf[12:], math.Float32bits(meta.BoundsMax[0]))
+	binary.LittleEndian.PutUint32(buf[16:], math.Float32bits(meta.BoundsMax[1]))
+	binary.LittleEndian.PutUint32(buf[20:], math.Float32bits(meta.BoundsMax[2]))
+	binary.LittleEndian.PutUint32(buf[24:], meta.MeshCount)
+	binary.LittleEndian.PutUint32(buf[28:], meta.VertexCount)
+	binary.LittleEndian.PutUint32(buf[32:], meta.TriangleCount)
+	binary.LittleEndian.PutUint32(buf[36:], meta.MaterialCount)
+	binary.LittleEndian.PutUint32(buf[40:], math.Float32bits(meta.FarPlane))
+	if meta.HasCamera {
+		binary.LittleEndian.PutUint32(buf[44:], 1)
+		binary.LittleEndian.PutUint32(buf[48:], math.Float32bits(meta.CamPos[0]))
+		binary.LittleEndian.PutUint32(buf[52:], math.Float32bits(meta.CamPos[1]))
+		binary.LittleEndian.PutUint32(buf[56:], math.Float32bits(meta.CamPos[2]))
+		binary.LittleEndian.PutUint32(buf[60:], math.Float32bits(meta.CamTarget[0]))
+		binary.LittleEndian.PutUint32(buf[64:], math.Float32bits(meta.CamTarget[1]))
+		binary.LittleEndian.PutUint32(buf[68:], math.Float32bits(meta.CamTarget[2]))
+		binary.LittleEndian.PutUint32(buf[72:], math.Float32bits(meta.CamFOV))
+	}
+	if rawScene3DCommit(uint32(uintptr(unsafe.Pointer(&buf[0]))), uint32(len(buf))) != 0 {
+		return errors.New("scene3d_commit failed")
+	}
+	return nil
 }
 
 func Scene3DSetOptions(opts map[string]any) error {

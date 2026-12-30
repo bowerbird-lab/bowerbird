@@ -278,7 +278,6 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 		})
 	}
 	if entry.GPU {
-		ensureStylusMonitor()
 		bridge = newPluginGPUBridge(cx, nil, postUI, item)
 		if pl != nil {
 			bridge.setTelemetry(host, pl.Manifest.ID, entry.NativeEntry)
@@ -566,6 +565,12 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 					}
 					return nil
 				},
+				OnScene3DScene: func(scene *plugin.Scene3DData) error {
+					if bridge != nil && bridge.scene3d != nil {
+						bridge.scene3d.SetScene(scene)
+					}
+					return nil
+				},
 				OnError: func(err error) {
 					if err != nil {
 						msg := err.Error()
@@ -794,7 +799,7 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				if rawKeysEnabled.Load() {
 					gpuWrapRef.Focus()
 				}
-				st := currentStylusSnapshot()
+				st := stylusSnapshotFromPointer(e.PointerState)
 				if dispatchPointerFast(0, e.Button, float32(e.Position.X), float32(e.Position.Y), st, e.Modifiers) {
 					return
 				}
@@ -822,7 +827,7 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				})
 			},
 			OnMouseMove: func(e nsgocore.MouseEvent) {
-				st := currentStylusSnapshot()
+				st := stylusSnapshotFromPointer(e.PointerState)
 				if dispatchPointerFast(1, e.PressedButton, float32(e.Position.X), float32(e.Position.Y), st, e.Modifiers) {
 					return
 				}
@@ -841,7 +846,7 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				})
 			},
 			OnMouseUp: func(e nsgocore.MouseButtonEvent) {
-				st := currentStylusSnapshot()
+				st := stylusSnapshotFromPointer(e.PointerState)
 				if dispatchPointerFast(2, e.Button, float32(e.Position.X), float32(e.Position.Y), st, e.Modifiers) {
 					return
 				}

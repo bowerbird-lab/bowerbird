@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bowerbird/core"
@@ -77,6 +78,7 @@ type Host struct {
 	wasmPool      *wasmPool
 	taskMgr       *taskManager
 	monitor       *runtimeMonitor
+	asyncSeq      atomic.Int64
 }
 
 type pluginState struct {

@@ -306,9 +306,13 @@ type gpuPrimBuffers struct {
 	ib           *gpu.Buffer
 	wireIB       *gpu.Buffer
 	indexCount   uint32
+	indexFmt     gpu.IndexFormat
 	wireCount    uint32
+	rawIdx       []byte
 	baseColor    [4]float32
 	textureIndex int
+	baseModel    [16]float64
+	hasBaseModel bool
 	model        [16]float64
 	sharedBuf    bool
 }
@@ -318,7 +322,9 @@ type gpuSharedMeshBuffers struct {
 	ib         *gpu.Buffer
 	wireIB     *gpu.Buffer
 	indexCount uint32
+	indexFmt   gpu.IndexFormat
 	wireCount  uint32
+	rawIdx     []byte
 }
 
 type scene3DNodeUpdate struct {
@@ -970,6 +976,112 @@ func (s *pluginScene3D) TextureStats() Scene3DTextureStats {
 		Evictions:   s.texEvictions,
 		Inflight:    len(s.inflightTex),
 		Queued:      queued,
+	}
+}
+
+func buildWireframeIndexBytes(raw []byte, fmt gpu.IndexFormat) ([]byte, uint32) {
+	if len(raw) == 0 {
+		return nil, 0
+	}
+	if fmt == gpu.IndexUint16 {
+		n := len(raw) / 2
+		tris := n / 3
+		if tris == 0 {
+			return nil, 0
+		}
+		out := make([]byte, tris*6*4)
+		o := 0
+		for i := 0; i+2 < n; i += 3 {
+			a := uint32(binary.LittleEndian.Uint16(raw[i*2 : i*2+2]))
+			b := uint32(binary.LittleEndian.Uint16(raw[(i+1)*2 : (i+1)*2+2]))
+			c := uint32(binary.LittleEndian.Uint16(raw[(i+2)*2 : (i+2)*2+2]))
+			binary.LittleEndian.PutUint32(out[o:], a)
+			binary.LittleEndian.PutUint32(out[o+4:], b)
+			binary.LittleEndian.PutUint32(out[o+8:], b)
+			binary.LittleEndian.PutUint32(out[o+12:], c)
+			binary.LittleEndian.PutUint32(out[o+16:], c)
+			binary.LittleEndian.PutUint32(out[o+20:], a)
+			o += 24
+		}
+		return out, uint32(tris * 6)
+	}
+	n := len(raw) / 4
+	tris := n / 3
+	if tris == 0 {
+		return nil, 0
+	}
+	out := make([]byte, tris*6*4)
+	o := 0
+	for i := 0; i+2 < n; i += 3 {
+		a := binary.LittleEndian.Uint32(raw[i*4 : i*4+4])
+		b := binary.LittleEndian.Uint32(raw[(i+1)*4 : (i+1)*4+4])
+		c := binary.LittleEndian.Uint32(raw[(i+2)*4 : (i+2)*4+4])
+		binary.LittleEndian.PutUint32(out[o:], a)
+		binary.LittleEndian.PutUint32(out[o+4:], b)
+		binary.LittleEndian.PutUint32(out[o+8:], b)
+		binary.LittleEndian.PutUint32(out[o+12:], c)
+		binary.LittleEndian.PutUint32(out[o+16:], c)
+		binary.LittleEndian.PutUint32(out[o+20:], a)
+		o += 24
+	}
+	return out, uint32(tris * 6)
+}
+
+func (s *pluginScene3D) ensureWireBuffersLocked(dev *gpu.Device) {
+	sharedBuilt := make(map[*gpu.Buffer]struct {
+		wb    *gpu.Buffer
+		count uint32
+	})
+	for i := range s.sharedMeshBufs {
+		sb := &s.sharedMeshBufs[i]
+		if sb.wireIB != nil || len(sb.rawIdx) == 0 {
+			continue
+		}
+		wBytes, wc := buildWireframeIndexBytes(sb.rawIdx, sb.indexFmt)
+		if wc == 0 {
+			sb.rawIdx = nil
+			continue
+		}
+		wb, err := dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageIndex, Data: wBytes, Retained: true})
+		if err != nil {
+			continue
+		}
+		sb.wireIB = wb
+		sb.wireCount = wc
+		sb.rawIdx = nil
+		sharedBuilt[sb.ib] = struct {
+			wb    *gpu.Buffer
+			count uint32
+		}{wb: wb, count: wc}
+	}
+	for i := range s.prims {
+		p := &s.prims[i]
+		if p.wireIB != nil {
+			continue
+		}
+		if p.sharedBuf {
+			if built, ok := sharedBuilt[p.ib]; ok {
+				p.wireIB = built.wb
+				p.wireCount = built.count
+				p.rawIdx = nil
+			}
+			continue
+		}
+		if len(p.rawIdx) == 0 {
+			continue
+		}
+		wBytes, wc := buildWireframeIndexBytes(p.rawIdx, p.indexFmt)
+		if wc == 0 {
+			p.rawIdx = nil
+			continue
+		}
+		wb, err := dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageIndex, Data: wBytes, Retained: true})
+		if err != nil {
+			continue
+		}
+		p.wireIB = wb
+		p.wireCount = wc
+		p.rawIdx = nil
 	}
 }
 
@@ -1668,22 +1780,37 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 	for i := range scene.Textures {
 		scene.Textures[i].RGBA = ""
 		scene.Textures[i].Image = ""
+		scene.Textures[i].RawRGBA = nil
+		scene.Textures[i].RawImage = nil
 	}
 
 	gs := time.Now()
+	buildWire := s.wireframe
 	sharedByID := make(map[string]gpuSharedMeshBuffers, len(scene.Meshes))
 	for meshID, mesh := range scene.Meshes {
-		if len(mesh.Vertices) == 0 || len(mesh.Indices) < 3 {
+		var vBytes, iBytes []byte
+		idxFmt := gpu.IndexUint32
+		var indexCount uint32
+		if len(mesh.RawVertices) > 0 && len(mesh.RawIndices) > 0 {
+			vBytes = mesh.RawVertices
+			iBytes = mesh.RawIndices
+			if mesh.IndexFormat == plugin.Scene3DIndexUint16 {
+				idxFmt = gpu.IndexUint16
+				indexCount = uint32(len(iBytes) / 2)
+			} else {
+				indexCount = uint32(len(iBytes) / 4)
+			}
+		} else {
+			if len(mesh.Vertices) == 0 || len(mesh.Indices) < 3 {
+				continue
+			}
+			vBytes = float32SliceBytes(mesh.Vertices)
+			iBytes = uint32SliceBytes(mesh.Indices)
+			indexCount = uint32(len(mesh.Indices))
+		}
+		if len(vBytes) == 0 || indexCount < 3 {
 			continue
 		}
-		vBytes := float32SliceBytes(mesh.Vertices)
-		iBytes := uint32SliceBytes(mesh.Indices)
-		wireIdx := make([]uint32, 0, len(mesh.Indices)*2)
-		for i := 0; i+2 < len(mesh.Indices); i += 3 {
-			a, b, c := mesh.Indices[i], mesh.Indices[i+1], mesh.Indices[i+2]
-			wireIdx = append(wireIdx, a, b, b, c, c, a)
-		}
-		wBytes := uint32SliceBytes(wireIdx)
 		vb, err := dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageVertex, Data: vBytes, Retained: true})
 		if err != nil {
 			continue
@@ -1693,18 +1820,28 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 			_ = vb.Close()
 			continue
 		}
-		wib, err := dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageIndex, Data: wBytes, Retained: true})
-		if err != nil {
-			_ = vb.Close()
-			_ = ib.Close()
-			continue
+		var wib *gpu.Buffer
+		var wireCount uint32
+		var rawIdx []byte
+		if buildWire {
+			wBytes, wc := buildWireframeIndexBytes(iBytes, idxFmt)
+			if wc > 0 {
+				if wb, wErr := dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageIndex, Data: wBytes, Retained: true}); wErr == nil {
+					wib = wb
+					wireCount = wc
+				}
+			}
+		} else {
+			rawIdx = iBytes
 		}
 		sb := gpuSharedMeshBuffers{
 			vb:         vb,
 			ib:         ib,
 			wireIB:     wib,
-			indexCount: uint32(len(mesh.Indices)),
-			wireCount:  uint32(len(wireIdx)),
+			indexCount: indexCount,
+			indexFmt:   idxFmt,
+			wireCount:  wireCount,
+			rawIdx:     rawIdx,
 		}
 		sharedByID[meshID] = sb
 		s.sharedMeshBufs = append(s.sharedMeshBufs, sb)
@@ -1712,6 +1849,8 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 	for _, p := range scene.Primitives {
 		var vb, ib, wib *gpu.Buffer
 		var indexCount, wireCount uint32
+		idxFmt := gpu.IndexUint32
+		var rawIdx []byte
 		var sharedBuf bool
 		if p.MeshID != "" {
 			sb, ok := sharedByID[p.MeshID]
@@ -1719,20 +1858,31 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 				continue
 			}
 			vb, ib, wib = sb.vb, sb.ib, sb.wireIB
-			indexCount, wireCount = sb.indexCount, sb.wireCount
+			indexCount, idxFmt, wireCount = sb.indexCount, sb.indexFmt, sb.wireCount
+			rawIdx = sb.rawIdx
 			sharedBuf = true
 		} else {
-			if len(p.Vertices) == 0 || len(p.Indices) < 3 {
+			var vBytes, iBytes []byte
+			if len(p.RawVertices) > 0 && len(p.RawIndices) > 0 {
+				vBytes = p.RawVertices
+				iBytes = p.RawIndices
+				if p.IndexFormat == plugin.Scene3DIndexUint16 {
+					idxFmt = gpu.IndexUint16
+					indexCount = uint32(len(iBytes) / 2)
+				} else {
+					indexCount = uint32(len(iBytes) / 4)
+				}
+			} else {
+				if len(p.Vertices) == 0 || len(p.Indices) < 3 {
+					continue
+				}
+				vBytes = float32SliceBytes(p.Vertices)
+				iBytes = uint32SliceBytes(p.Indices)
+				indexCount = uint32(len(p.Indices))
+			}
+			if len(vBytes) == 0 || indexCount < 3 {
 				continue
 			}
-			vBytes := float32SliceBytes(p.Vertices)
-			iBytes := uint32SliceBytes(p.Indices)
-			wireIdx := make([]uint32, 0, len(p.Indices)*2)
-			for i := 0; i+2 < len(p.Indices); i += 3 {
-				a, b, c := p.Indices[i], p.Indices[i+1], p.Indices[i+2]
-				wireIdx = append(wireIdx, a, b, b, c, c, a)
-			}
-			wBytes := uint32SliceBytes(wireIdx)
 			var err error
 			vb, err = dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageVertex, Data: vBytes, Retained: true})
 			if err != nil {
@@ -1743,16 +1893,25 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 				_ = vb.Close()
 				continue
 			}
-			wib, err = dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageIndex, Data: wBytes, Retained: true})
-			if err != nil {
-				_ = vb.Close()
-				_ = ib.Close()
-				continue
+			if buildWire {
+				wBytes, wc := buildWireframeIndexBytes(iBytes, idxFmt)
+				if wc > 0 {
+					if wb, wErr := dev.CreateBuffer(s.cx, gpu.BufferDesc{Usage: gpu.UsageIndex, Data: wBytes, Retained: true}); wErr == nil {
+						wib = wb
+						wireCount = wc
+					}
+				}
+			} else {
+				rawIdx = iBytes
 			}
-			indexCount = uint32(len(p.Indices))
-			wireCount = uint32(len(wireIdx))
 		}
 		m := mat4IdentityF64()
+		baseModel := m
+		hasBaseModel := p.HasTransform
+		if hasBaseModel {
+			baseModel = p.Transform
+			m = p.Transform
+		}
 		bc := p.BaseColor
 		if p.ID != "" && s.nodeUpdates != nil {
 			if _, groupKey, hasColon := strings.Cut(p.ID, ":"); hasColon && groupKey != "" {
@@ -1781,9 +1940,13 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 			ib:           ib,
 			wireIB:       wib,
 			indexCount:   indexCount,
+			indexFmt:     idxFmt,
 			wireCount:    wireCount,
+			rawIdx:       rawIdx,
 			baseColor:    bc,
 			textureIndex: p.TextureIndex,
+			baseModel:    baseModel,
+			hasBaseModel: hasBaseModel,
 			model:        m,
 			sharedBuf:    sharedBuf,
 		})
@@ -1807,6 +1970,8 @@ func (s *pluginScene3D) uploadSceneLocked(dev *gpu.Device, scene *plugin.Scene3D
 		scene.Primitives[i].VerticesBase64 = ""
 		scene.Primitives[i].Indices = nil
 		scene.Primitives[i].IndicesBase64 = ""
+		scene.Primitives[i].RawVertices = nil
+		scene.Primitives[i].RawIndices = nil
 	}
 
 	var cacheBytes int64
@@ -1994,6 +2159,9 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 		s.needsUpload = false
 		s.dirty = true
 	}
+	if s.wireframe {
+		s.ensureWireBuffersLocked(dev)
+	}
 	if s.drainReadyTexturesLocked(dev) {
 		s.dirty = true
 	}
@@ -2153,7 +2321,7 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 	var glassPrims []glassDraw
 	for _, p := range prims {
 		model := baseModel
-		if p.id != "" {
+		if p.id != "" || p.hasBaseModel {
 			model = mat4MulF64(baseModel, p.model)
 		}
 		if !wireframe && strings.HasPrefix(p.id, "glass:") {
@@ -2201,11 +2369,11 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 		pass.SetBindGroup(0, meshUBG, off)
 		pass.SetBindGroup(1, texBG)
 		pass.SetVertexBuffer(0, p.vb, 0)
-		if wireframe {
+		if wireframe && p.wireIB != nil {
 			pass.SetIndexBuffer(p.wireIB, gpu.IndexUint32, 0)
 			pass.DrawIndexed(p.wireCount, 0, 0)
 		} else {
-			pass.SetIndexBuffer(p.ib, gpu.IndexUint32, 0)
+			pass.SetIndexBuffer(p.ib, p.indexFmt, 0)
 			pass.DrawIndexed(p.indexCount, 0, 0)
 		}
 		drawCount++
@@ -2245,7 +2413,7 @@ func (s *pluginScene3D) OnFrame(frame *gpu.Frame) {
 			pass.SetBindGroup(0, meshUBG, off)
 			pass.SetBindGroup(1, texBG)
 			pass.SetVertexBuffer(0, p.vb, 0)
-			pass.SetIndexBuffer(p.ib, gpu.IndexUint32, 0)
+			pass.SetIndexBuffer(p.ib, p.indexFmt, 0)
 			pass.DrawIndexed(p.indexCount, 0, 0)
 			drawCount++
 		}

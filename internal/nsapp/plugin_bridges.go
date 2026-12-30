@@ -36,14 +36,7 @@ func (b *nsappLibraryBridge) ListItems(limit, offset int, query string) ([]core.
 	if offset < 0 {
 		offset = 0
 	}
-	page, err := b.svc.QueryWorkspace(strings.TrimSpace(query), "desc", offset, limit, nil, false)
-	if err != nil {
-		return nil, 0, err
-	}
-	if page == nil {
-		return []core.Item{}, 0, nil
-	}
-	return page.Items, page.Total, nil
+	return b.svc.ListLibraryItems(strings.TrimSpace(query), "desc", offset, limit)
 }
 
 func (b *nsappLibraryBridge) GetItem(id string) (*core.Item, error) {

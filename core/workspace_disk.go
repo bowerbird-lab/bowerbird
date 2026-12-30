@@ -615,10 +615,58 @@ func (m *LibraryManager) workspaceItems(ids []string, cards bool) ([]Item, error
 }
 
 func (m *LibraryManager) diskQueryPage(spec QuerySpec, sortOrder string, offset, limit int, scope []string, unrated bool) (QueryPage, error) {
+	return m.diskQueryPageWithOptions(spec, sortOrder, offset, limit, scope, unrated, true)
+}
+
+func (m *LibraryManager) diskQueryPageWithOptions(spec QuerySpec, sortOrder string, offset, limit int, scope []string, unrated, needTotalSize bool) (QueryPage, error) {
 	page := QueryPage{Items: []Item{}, Offset: offset, Limit: limit}
 	var ids []string
 	var err error
-	if isNameSortOrder(sortOrder) {
+	if !isNameSortOrder(sortOrder) && simpleWorkspaceQuery(spec) {
+		m.mu.RLock()
+		db := m.db
+		active := m.activeLib
+		m.mu.RUnlock()
+		if db == nil || active == nil {
+			return page, nil
+		}
+		where, args := diskItemScope(false, scope)
+		if unrated {
+			where += " AND COALESCE(i.rating,0)=0"
+		}
+		if needTotalSize {
+			err = db.QueryRow("SELECT COUNT(*), COALESCE(SUM(i.size),0) FROM items i WHERE "+where, args...).Scan(&page.Total, &page.TotalSize)
+		} else {
+			err = db.QueryRow("SELECT COUNT(*) FROM items i WHERE "+where, args...).Scan(&page.Total)
+		}
+		if err != nil {
+			return page, err
+		}
+		if offset < page.Total && limit > 0 {
+			capHint := min(limit, page.Total-offset)
+			ids = make([]string, 0, capHint)
+			idArgs := make([]any, 0, len(args)+2)
+			idArgs = append(idArgs, args...)
+			idArgs = append(idArgs, limit, offset)
+			rows, qErr := db.Query("SELECT i.id FROM items i WHERE "+where+" ORDER BY "+diskItemOrder(sortOrder, false)+" LIMIT ? OFFSET ?", idArgs...)
+			if qErr != nil {
+				return page, qErr
+			}
+			for rows.Next() {
+				var id string
+				if sErr := rows.Scan(&id); sErr != nil {
+					rows.Close()
+					return page, sErr
+				}
+				ids = append(ids, id)
+			}
+			if rErr := rows.Err(); rErr != nil {
+				rows.Close()
+				return page, rErr
+			}
+			rows.Close()
+		}
+	} else if isNameSortOrder(sortOrder) {
 		var matched []Item
 		err = m.diskQuery(spec, sortOrder, scope, unrated, false, true, func(item Item) {
 			matched = append(matched, item)
@@ -649,17 +697,24 @@ func (m *LibraryManager) diskQueryPage(spec QuerySpec, sortOrder string, offset,
 			return page, err
 		}
 	}
+	if len(ids) == 0 {
+		return page, nil
+	}
 	items, err := m.WorkspaceItems(ids)
+	if err != nil {
+		return page, err
+	}
 	byID := make(map[string]Item, len(items))
 	for _, item := range items {
 		byID[item.ID] = item
 	}
+	page.Items = make([]Item, 0, len(ids))
 	for _, id := range ids {
 		if item, ok := byID[id]; ok {
 			page.Items = append(page.Items, item)
 		}
 	}
-	return page, err
+	return page, nil
 }
 
 func (m *LibraryManager) diskWorkspaceStats(sortOrder string) (WorkspaceStats, error) {

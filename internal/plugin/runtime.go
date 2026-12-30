@@ -360,7 +360,7 @@ func (h *Host) installGlobalsContext(callCtx context.Context, rt *moejs.Runtime,
 	if fsAPI := h.buildFSBinding(rt, p); fsAPI != nil {
 		host["fs"] = fsAPI
 	}
-	if libAPI := h.buildLibraryBinding(callCtx, rt, p); libAPI != nil {
+	if libAPI := h.buildLibraryBinding(callCtx, rt, nil, p); libAPI != nil {
 		host["library"] = libAPI
 	}
 	if mlAPI := h.buildMLBinding(rt, p); mlAPI != nil {

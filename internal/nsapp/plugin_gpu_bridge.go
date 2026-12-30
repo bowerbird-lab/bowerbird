@@ -1966,6 +1966,24 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, ws *Workspace, ct
 				})
 				return nil
 			},
+			OnScene3DTransforms: func(raw []byte) error {
+				if bridge != nil && bridge.scene3d != nil {
+					return bridge.scene3d.SetNodeTransformsBinary(raw)
+				}
+				return nil
+			},
+			OnScene3DScene: func(scene *plugin.Scene3DData) error {
+				if bridge == nil || bridge.scene3d == nil {
+					return errors.New("scene3d unavailable")
+				}
+				bridge.scene3d.SetScene(scene)
+				bridge.postUI(func() {
+					bridge.uiHost.stageSig.Set(nil)
+					bridge.frameHost.Clear()
+					bridge.scene3DActive.Set(true)
+				})
+				return nil
+			},
 			ExtraHostCall: makePreviewWasmHostCall(bridge, item, thumbPath, statusText),
 			OnError: func(err error) {
 				if err != nil {

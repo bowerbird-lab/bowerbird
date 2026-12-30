@@ -309,6 +309,21 @@ func (s *Service) QueryWorkspace(query string, sortOrder string, offset int, lim
 	return &page, nil
 }
 
+func (s *Service) ListLibraryItems(query string, sortOrder string, offset int, limit int) ([]Item, int, error) {
+	if s.mgr == nil {
+		return []Item{}, 0, nil
+	}
+	spec, err := ParseQuery(query)
+	if err != nil {
+		return nil, 0, err
+	}
+	page, err := s.mgr.queryPage(spec, sortOrder, offset, limit, nil, false, false)
+	if err != nil {
+		return nil, 0, err
+	}
+	return page.Items, page.Total, nil
+}
+
 func (s *Service) QueryWorkspaceIndex(query, sortOrder string, folderScope []string, onlyUnrated, trash bool) (*QueryPage, error) {
 	return s.QueryWorkspaceIndexContext(context.Background(), query, sortOrder, folderScope, onlyUnrated, trash)
 }
