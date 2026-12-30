@@ -64,9 +64,10 @@ func renderMobilePreview(
 				if ws.previewVariantID != nil {
 					_ = ws.previewVariantID.Get()
 				}
+				standalone := ws.PreviewStandaloneItem()
 				total := ws.ItemCount()
 				idx := ws.previewIndex.Get()
-				if total == 0 || idx < 0 || idx >= total {
+				if standalone == nil && (total == 0 || idx < 0 || idx >= total) {
 					return nsgocore.View{
 						Style:    ui.FillRest,
 						Children: []nsgocore.Node{appui.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), ws.ClosePreview, "preview-empty")},
@@ -87,7 +88,10 @@ func renderMobilePreview(
 				if title == "" {
 					title = cur.Filename
 				}
-				subParts := []string{fmt.Sprintf("%s / %s", formatMobileCount(idx+1), formatMobileCount(total))}
+				var subParts []string
+				if standalone == nil {
+					subParts = append(subParts, fmt.Sprintf("%s / %s", formatMobileCount(idx+1), formatMobileCount(total)))
+				}
 				if cur.Width > 0 && cur.Height > 0 {
 					subParts = append(subParts, fmt.Sprintf("%d × %d", cur.Width, cur.Height))
 				}
@@ -116,7 +120,7 @@ func renderMobilePreview(
 							moreOpen.Set(false)
 							ws.CopyItemIDs([]string{cur.ID}, tr)
 						}))
-						if total > 1 {
+						if standalone == nil && total > 1 {
 							moreItems = append(moreItems,
 								mobilePreviewMenuRow("preview-more-prev", tr.T("preview.previous"), icons.ChevronLeft, func() {
 									moreOpen.Set(false)
@@ -525,6 +529,9 @@ func renderMobilePreviewFilmstrip(
 				break
 			}
 		}
+	}
+	if !isCollection && ws.PreviewStandaloneItem() != nil {
+		return nil
 	}
 	if total == 0 {
 		return nil

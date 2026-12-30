@@ -263,7 +263,9 @@ func (w *Workspace) snapshotMCPContext(winKey string, includeItems bool) *mcpser
 		if w.previewVariantID != nil {
 			previewVariantID = w.previewVariantID.Get()
 		}
-		if id := w.ItemIDAt(w.previewIndex.Get()); id != "" {
+		if standalone := w.PreviewStandaloneItem(); standalone != nil {
+			previewItemID = standalone.ID
+		} else if id := w.ItemIDAt(w.previewIndex.Get()); id != "" {
 			previewItemID = id
 		} else if activeItemID != "" {
 			previewItemID = activeItemID

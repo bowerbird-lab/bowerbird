@@ -209,6 +209,7 @@ type Workspace struct {
 	previewIndex            *nsgocore.Signal[int]
 	previewZoom             *nsgocore.Signal[float64]
 	previewVariantID        *nsgocore.Signal[string]
+	previewStandaloneItem   *nsgocore.Signal[*core.Item]
 	previewCollectionScoped *nsgocore.Signal[bool]
 	previewCtrl             *preview.Controller
 	galleryCtrl             *gallery.Controller
@@ -445,6 +446,7 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.previewIndex = nsgocore.NewSignal(cx, 0)
 	w.previewZoom = nsgocore.NewSignal(cx, 1.0)
 	w.previewVariantID = nsgocore.NewSignal(cx, "")
+	w.previewStandaloneItem = nsgocore.NewSignal[*core.Item](cx, nil)
 	w.previewCollectionScoped = nsgocore.NewSignal(cx, false)
 
 	w.createFolderOpen = nsgocore.NewSignal(cx, false)
@@ -509,7 +511,8 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 						}
 					})
 				}
-			case "library-updated", "items-updated", "folders-updated", "tags-updated":
+			case "library-updated", "items-updated", "folders-updated", "tags-updated",
+				"library-item-imported", "library-items-updated", "library-items-trashed":
 				w.ScheduleRefreshAll()
 			case "import-started", "import-progress", "import-completed", "import-error":
 				w.handleHostImportEvent(name, payload)
@@ -883,6 +886,9 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
+	}
+	if w.previewStandaloneItem != nil {
+		w.previewStandaloneItem.Set(nil)
 	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)
@@ -1564,10 +1570,16 @@ func (w *Workspace) RefreshAll() {
 				w.itemsLoaded.Set(true)
 			}
 			w.loading.Set(false)
-			if !libChanged && active != nil {
-				w.activeItem.Set(active)
-				w.LoadVariantGroup(active.ID)
-				w.syncPreviewIndexForItem(active, store)
+			if !libChanged {
+				curActive := w.activeItem.Get()
+				switch {
+				case curActive != nil && curActive.ID != req.ActiveID:
+					w.syncPreviewIndexForItem(curActive, store)
+				case active != nil:
+					w.activeItem.Set(active)
+					w.LoadVariantGroup(active.ID)
+					w.syncPreviewIndexForItem(active, store)
+				}
 			}
 			if libChanged && w.host != nil {
 				w.host.ScheduleMemoryReclaim(true)
@@ -1807,6 +1819,9 @@ func (w *Workspace) clearLibraryState() {
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
+	}
+	if w.previewStandaloneItem != nil {
+		w.previewStandaloneItem.Set(nil)
 	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)
@@ -3147,35 +3162,79 @@ func (w *Workspace) RecordUsed(id string) {
 	go func() { _ = w.svc.RecordRecentlyUsed([]string{id}) }()
 }
 
+func (w *Workspace) PreviewStandaloneItem() *core.Item {
+	if w == nil || w.previewStandaloneItem == nil {
+		return nil
+	}
+	return w.previewStandaloneItem.Get()
+}
+
 func (w *Workspace) OpenPreview(id string) {
 	start := time.Now()
 	if w.monitor != nil {
 		w.monitor.MarkPreviewOpenStart()
 	}
 	st := w.Store()
-	if st == nil || st.Len() == 0 {
-		return
-	}
 	findStart := time.Now()
-	idx := st.IndexOf(id)
+	idx := -1
+	if st != nil && st.Len() > 0 {
+		idx = st.IndexOf(id)
+	}
 	variantID := ""
-	if idx < 0 && w.remoteClient == nil && w.svc != nil && id != "" {
-		if loaded, err := w.svc.GetItem(id); err == nil && loaded != nil && loaded.VariantOf != "" {
-			if pIdx := st.IndexOf(loaded.VariantOf); pIdx >= 0 {
-				idx = pIdx
-				variantID = id
+	var standalone *core.Item
+	if idx < 0 && id != "" {
+		var loaded *core.Item
+		if w.remoteClient == nil && w.svc != nil {
+			if it, err := w.svc.GetItem(id); err == nil && it != nil {
+				loaded = it
+			}
+		}
+		if loaded == nil && w.activeItem != nil {
+			if cur := w.activeItem.GetUntracked(); cur != nil && cur.ID == id {
+				cp := *cur
+				loaded = &cp
+			}
+		}
+		if loaded != nil {
+			if loaded.VariantOf != "" && st != nil {
+				if pIdx := st.IndexOf(loaded.VariantOf); pIdx >= 0 {
+					idx = pIdx
+					variantID = id
+					cp := *loaded
+					w.activeItem.Set(&cp)
+				}
+			}
+			if idx < 0 {
 				cp := *loaded
-				w.activeItem.Set(&cp)
+				standalone = &cp
 			}
 		}
 	}
-	if idx < 0 {
+	if idx < 0 && standalone == nil {
+		if id != "" || st == nil || st.Len() == 0 {
+			return
+		}
 		idx = 0
 	}
 	findDur := time.Since(findStart)
-	targetID := st.IDAt(idx)
+	targetID := ""
+	if standalone != nil {
+		targetID = standalone.ID
+	} else {
+		targetID = st.IDAt(idx)
+	}
 	selectStart := time.Now()
-	if variantID == "" {
+	if standalone != nil {
+		cp := *standalone
+		w.setSelectedIDs([]string{cp.ID})
+		w.activeItem.Set(&cp)
+		if cp.VariantOf != "" || len(cp.Variants) > 0 {
+			variantID = cp.ID
+			w.LoadVariantGroup(cp.ID)
+		} else {
+			w.clearVariantState()
+		}
+	} else if variantID == "" {
 		if sel := w.selectedIDs.Get(); len(sel) != 1 || sel[0] != targetID {
 			w.SelectItem(targetID, false)
 		}
@@ -3183,11 +3242,14 @@ func (w *Workspace) OpenPreview(id string) {
 		w.LoadVariantGroup(variantID)
 	}
 	selectDur := time.Since(selectStart)
+	if w.previewStandaloneItem != nil {
+		w.previewStandaloneItem.Set(standalone)
+	}
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set(variantID)
 	}
 	if w.previewCollectionScoped != nil {
-		scoped := variantID != "" || (w.pagesOverlayCoverID != "" && w.pagesOverlayCoverID == targetID)
+		scoped := variantID != "" || (standalone == nil && w.pagesOverlayCoverID != "" && w.pagesOverlayCoverID == targetID)
 		w.previewCollectionScoped.Set(scoped)
 	}
 	w.previewIndex.Set(idx)
@@ -3205,9 +3267,13 @@ func (w *Workspace) OpenPreview(id string) {
 	}
 	openSetDur := time.Since(openSetStart)
 	if w.monitor != nil {
+		total := 0
+		if st != nil {
+			total = st.Len()
+		}
 		w.monitor.LogPreviewTiming(w, "open", time.Since(start), fmt.Sprintf(
 			"id=%s idx=%d/%d findMs=%.2f selectMs=%.2f setOpenMs=%.2f",
-			targetID, idx, st.Len(),
+			targetID, idx, total,
 			float64(findDur.Microseconds())/1000.0,
 			float64(selectDur.Microseconds())/1000.0,
 			float64(openSetDur.Microseconds())/1000.0,
@@ -3231,6 +3297,9 @@ func (w *Workspace) ClosePreview() {
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
 	}
+	if w.previewStandaloneItem != nil {
+		w.previewStandaloneItem.Set(nil)
+	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)
 	}
@@ -3245,6 +3314,9 @@ func (w *Workspace) ClosePreview() {
 
 func (w *Workspace) StepPreview(delta int) {
 	if len(w.CurrentPreviewCollectionPages()) > 1 && w.StepPreviewPage(delta) {
+		return
+	}
+	if w.PreviewStandaloneItem() != nil {
 		return
 	}
 	n := w.ItemCount()
@@ -3268,6 +3340,9 @@ func (w *Workspace) JumpPreview(index int) {
 	it := w.ItemAt(index)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
+	}
+	if w.previewStandaloneItem != nil {
+		w.previewStandaloneItem.Set(nil)
 	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)

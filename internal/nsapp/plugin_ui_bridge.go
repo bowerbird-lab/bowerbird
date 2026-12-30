@@ -1737,6 +1737,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			Style:    style,
 			Disabled: func() bool { return disabled },
 			OnPress: func() {
+				cx.DismissKeyboard()
 				if u.onAct != nil && actionID != "" {
 					u.onAct(actionID, nil)
 				}

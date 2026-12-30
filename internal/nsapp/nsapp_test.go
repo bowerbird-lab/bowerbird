@@ -2754,3 +2754,115 @@ func TestSelectedTotalSizeAndInspectorMultiGating(t *testing.T) {
 		t.Fatalf("expected updated total size in inspector-multi, got %q", texts)
 	}
 }
+
+func TestOpenPreviewStandaloneAndLibraryImportSync(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "StandalonePreviewLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	if err := svc.SetLanguage("en"); err != nil {
+		t.Fatalf("SetLanguage: %v", err)
+	}
+
+	first, err := svc.ImportFromBytesWithOptions("first.png", makeTestPNGBytes(t, 48, 32, color.RGBA{R: 220, G: 60, B: 60, A: 255}), core.ImportItemOptions{Name: "FirstLibraryImage"})
+	if err != nil {
+		t.Fatalf("ImportFromBytesWithOptions(first): %v", err)
+	}
+	second, err := svc.ImportFromBytesWithOptions("second.png", makeTestPNGBytes(t, 64, 48, color.RGBA{R: 60, G: 180, B: 90, A: 255}), core.ImportItemOptions{Name: "SecondCanvasImage"})
+	if err != nil {
+		t.Fatalf("ImportFromBytesWithOptions(second): %v", err)
+	}
+
+	onlyFirstFolder, err := svc.CreateFolder("OnlyFirst", "")
+	if err != nil {
+		t.Fatalf("CreateFolder(OnlyFirst): %v", err)
+	}
+	if err := svc.AddItemToFolder(first.ID, onlyFirstFolder.ID); err != nil {
+		t.Fatalf("AddItemToFolder: %v", err)
+	}
+	emptyFolder, err := svc.CreateFolder("EmptyFolder", "")
+	if err != nil {
+		t.Fatalf("CreateFolder(EmptyFolder): %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+	app.Find("id:workspace-shell")
+
+	ws.Navigate(NavFolder, onlyFirstFolder.ID)
+	app.Settle()
+	if ws.ItemCount() != 1 || ws.ItemIDAt(0) != first.ID {
+		t.Fatalf("filtered store = %d (first=%q), want 1 (%q)", ws.ItemCount(), ws.ItemIDAt(0), first.ID)
+	}
+
+	ws.OpenPreview(second.ID)
+	app.Settle()
+	if !ws.IsPreviewOpen() {
+		t.Fatal("expected preview to open for item outside filtered store")
+	}
+	if got := ws.CurrentPreviewItem().ID; got != second.ID {
+		t.Fatalf("CurrentPreviewItem().ID = %q, want %q (must not fall back to store[0]=%q)", got, second.ID, first.ID)
+	}
+	if st := ws.PreviewStandaloneItem(); st == nil || st.ID != second.ID {
+		t.Fatalf("PreviewStandaloneItem() = %+v, want %q", st, second.ID)
+	}
+	app.Find("id:preview-overlay")
+	if app.Exists("id:preview-filmstrip") {
+		t.Fatal("expected gallery filmstrip hidden during standalone item preview")
+	}
+	ws.StepPreview(1)
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != second.ID {
+		t.Fatalf("StepPreview during standalone preview jumped to %q, want %q", got, second.ID)
+	}
+
+	ws.ClosePreview()
+	app.Settle()
+
+	ws.Navigate(NavFolder, emptyFolder.ID)
+	app.Settle()
+	if ws.ItemCount() != 0 {
+		t.Fatalf("emptyFolder store count = %d, want 0", ws.ItemCount())
+	}
+	ws.OpenPreview(second.ID)
+	app.Settle()
+	if !ws.IsPreviewOpen() || ws.CurrentPreviewItem().ID != second.ID {
+		t.Fatalf("OpenPreview on empty store: open=%v id=%q, want true %q", ws.IsPreviewOpen(), ws.CurrentPreviewItem().ID, second.ID)
+	}
+
+	ws.ClosePreview()
+	app.Settle()
+	ws.Navigate(NavFolder, onlyFirstFolder.ID)
+	app.Settle()
+	ws.OpenPreview("nonexistent-item-id")
+	app.Settle()
+	if ws.IsPreviewOpen() {
+		t.Fatalf("OpenPreview(nonexistent) opened preview for %q instead of staying closed", ws.CurrentPreviewItem().ID)
+	}
+
+	ws.Navigate(NavAll, "")
+	app.Settle()
+	generated, err := svc.ImportFromBytesWithOptions("ai_generated.png", makeTestPNGBytes(t, 80, 60, color.RGBA{R: 40, G: 110, B: 230, A: 255}), core.ImportItemOptions{Name: "AIGeneratedResult"})
+	if err != nil {
+		t.Fatalf("ImportFromBytesWithOptions(generated): %v", err)
+	}
+	app.Settle()
+	if idx := ws.ItemIndexOf(generated.ID); idx < 0 {
+		t.Fatalf("expected library-item-imported event to refresh workspace store and include %q", generated.ID)
+	}
+	ws.OpenPreview(generated.ID)
+	app.Settle()
+	if !ws.IsPreviewOpen() || ws.CurrentPreviewItem().ID != generated.ID {
+		t.Fatalf("OpenPreview(generated): open=%v id=%q, want true %q", ws.IsPreviewOpen(), ws.CurrentPreviewItem().ID, generated.ID)
+	}
+}

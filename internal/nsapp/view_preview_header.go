@@ -15,9 +15,10 @@ func renderPreviewHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 	if ws.previewVariantID != nil {
 		_ = ws.previewVariantID.Get()
 	}
+	standalone := ws.PreviewStandaloneItem()
 	total := ws.ItemCount()
 	idx := ws.previewIndex.Get()
-	if total == 0 || idx < 0 || idx >= total {
+	if standalone == nil && (total == 0 || idx < 0 || idx >= total) {
 		return nsgocore.View{Style: nsgocore.Style{FlexGrow: 1}}
 	}
 
@@ -28,7 +29,7 @@ func renderPreviewHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 	}
 
 	children := make([]nsgocore.Node, 0, 5)
-	if host == nil || !host.IsMobile() {
+	if (host == nil || !host.IsMobile()) && standalone == nil {
 		children = append(children, previewBaseNavActions(cx, ws, tr, idx, total)...)
 	}
 	children = append(children, nsgocore.Text{
@@ -57,9 +58,10 @@ func renderPreviewHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, t
 	if ws.previewVariantID != nil {
 		_ = ws.previewVariantID.Get()
 	}
+	standalone := ws.PreviewStandaloneItem()
 	total := ws.ItemCount()
 	idx := ws.previewIndex.Get()
-	if total == 0 || idx < 0 || idx >= total {
+	if standalone == nil && (total == 0 || idx < 0 || idx >= total) {
 		return nsgocore.View{
 			TestID: "preview-header-actions",
 			Style:  nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4},

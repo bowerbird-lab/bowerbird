@@ -721,7 +721,10 @@ func (mobileLayout) RenderPreviewHeaderActions(
 	_ string,
 	idx, total int,
 ) []nsgocore.Node {
-	actions := previewBaseNavActions(cx, ws, tr, idx, total)
+	var actions []nsgocore.Node
+	if idx >= 0 && total > 0 {
+		actions = previewBaseNavActions(cx, ws, tr, idx, total)
+	}
 	actions = append(actions, appui.GhostIconButton("inspector-toggle", icons.Info, tr.T("inspector.title"), 0, ws.ToggleInspector))
 	return appendPreviewOverlayAndCloseActions(cx, ws, tr, overlayCtx, actions)
 }

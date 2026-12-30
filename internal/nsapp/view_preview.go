@@ -156,9 +156,10 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 						if ws.previewVariantID != nil {
 							_ = ws.previewVariantID.Get()
 						}
+						standalone := ws.PreviewStandaloneItem()
 						total := ws.ItemCount()
 						idx := ws.previewIndex.Get()
-						if total == 0 || idx < 0 || idx >= total {
+						if standalone == nil && (total == 0 || idx < 0 || idx >= total) {
 							return appui.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), ws.ClosePreview, "preview-empty")
 						}
 
@@ -198,10 +199,13 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 									return false
 								}
 							}
-							if ws.ItemCount() > 1 {
+							if len(ws.CurrentPreviewCollectionPages()) > 1 {
 								return true
 							}
-							return len(ws.CurrentPreviewCollectionPages()) > 1
+							if ws.PreviewStandaloneItem() != nil {
+								return false
+							}
+							return ws.ItemCount() > 1
 						},
 						Then: func(cx *nsgocore.Scope) nsgocore.Node {
 							return renderPreviewFilmstrip(cx, host, ws)
@@ -535,6 +539,11 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoc
 				curID = ws.previewVariantID.Get()
 			}
 			if curID == "" {
+				if standalone := ws.PreviewStandaloneItem(); standalone != nil {
+					curID = standalone.ID
+				}
+			}
+			if curID == "" {
 				curID = ws.ItemIDAt(ws.previewIndex.Get())
 			}
 			for i := range colPages {
@@ -544,6 +553,9 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoc
 				}
 			}
 			return colPages, len(colPages), curIdx, curID, true
+		}
+		if ws.PreviewStandaloneItem() != nil {
+			return nil, 0, -1, "", false
 		}
 		st := ws.Store()
 		n := st.Len()

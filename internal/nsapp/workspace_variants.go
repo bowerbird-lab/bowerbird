@@ -24,8 +24,13 @@ func (w *Workspace) syncPreviewIndexForItem(active *core.Item, store *applogic.W
 	if active.VariantOf != "" {
 		coverID = active.VariantOf
 	}
-	if idx := store.IndexOf(coverID); idx >= 0 && w.previewIndex.Get() != idx {
-		w.previewIndex.Set(idx)
+	if idx := store.IndexOf(coverID); idx >= 0 {
+		if w.previewStandaloneItem != nil && w.previewStandaloneItem.Get() != nil {
+			w.previewStandaloneItem.Set(nil)
+		}
+		if w.previewIndex.Get() != idx {
+			w.previewIndex.Set(idx)
+		}
 	}
 }
 
@@ -68,6 +73,14 @@ func (w *Workspace) CurrentPreviewItem() core.Item {
 			}
 		}
 	}
+	if standalone := w.PreviewStandaloneItem(); standalone != nil {
+		if standalone.FilePath == "" && !w.IsRemote() && w.svc != nil && standalone.ID != "" {
+			if loaded, err := w.svc.GetItem(standalone.ID); err == nil && loaded != nil {
+				return *loaded
+			}
+		}
+		return *standalone
+	}
 	return hydratePreviewItem(w, w.previewIndex.Get())
 }
 
@@ -108,6 +121,11 @@ func (w *Workspace) CurrentPreviewCollectionPages() []core.Item {
 	curID := ""
 	if w.previewVariantID != nil {
 		curID = w.previewVariantID.Get()
+	}
+	if curID == "" {
+		if standalone := w.PreviewStandaloneItem(); standalone != nil {
+			curID = standalone.ID
+		}
 	}
 	if curID == "" {
 		curID = w.ItemIDAt(w.previewIndex.Get())
@@ -187,7 +205,7 @@ func (w *Workspace) SelectOrPreviewVariant(v core.Item) {
 }
 
 func (w *Workspace) StepPreviewPage(delta int) bool {
-	if w == nil || w.previewOpen == nil || !w.previewOpen.Get() || w.ItemCount() == 0 {
+	if w == nil || w.previewOpen == nil || !w.previewOpen.Get() || (w.ItemCount() == 0 && w.PreviewStandaloneItem() == nil) {
 		return false
 	}
 	item := w.CurrentPreviewItem()

@@ -826,6 +826,8 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 			OnMouseDown: func(e nsgocore.MouseButtonEvent) {
 				if rawKeysEnabled.Load() {
 					gpuWrapRef.Focus()
+				} else {
+					cx.DismissKeyboard()
 				}
 				st := stylusSnapshotFromPointer(e.PointerState)
 				if dispatchPointerFast(0, e.Button, float32(e.Position.X), float32(e.Position.Y), st, e.Modifiers) {
