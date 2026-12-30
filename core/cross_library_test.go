@@ -378,3 +378,82 @@ func TestCrossLibrarySettingsPersistence(t *testing.T) {
 		t.Fatalf("unexpected reloaded settings: %+v", got)
 	}
 }
+
+func TestCrossLibraryScanRepairAndRemoveBrokenLinks(t *testing.T) {
+	root, libA, libB, libC := setupCrossLibraryTestEnv(t)
+	srcImg := createTestPNGFile(t, t.TempDir(), "repair.png", color.RGBA{R: 120, G: 60, B: 210, A: 255})
+
+	importedList, err := root.ImportFiles([]string{srcImg})
+	if err != nil || len(importedList) != 1 {
+		t.Fatalf("import file: %v", err)
+	}
+	imported := &importedList[0]
+
+	if _, err := root.TransferItemsBetweenLibraries(CrossLibraryTransferRequest{
+		SourceLibraryPath: libA.Path,
+		TargetLibraryPath: libC.Path,
+		ItemIDs:           []string{imported.ID},
+		Action:            CrossLibraryActionCopy,
+	}); err != nil {
+		t.Fatalf("copy A->C: %v", err)
+	}
+
+	linkRes, err := root.TransferItemsBetweenLibraries(CrossLibraryTransferRequest{
+		SourceLibraryPath: libA.Path,
+		TargetLibraryPath: libB.Path,
+		ItemIDs:           []string{imported.ID},
+		Action:            CrossLibraryActionLink,
+	})
+	if err != nil || linkRes.Transferred != 1 {
+		t.Fatalf("link A->B: %+v err=%v", linkRes, err)
+	}
+	linkedID := linkRes.Items[0].TargetItemID
+
+	if err := root.DeleteItem(imported.ID); err != nil {
+		t.Fatalf("delete item in A: %v", err)
+	}
+
+	mgrB, err := root.Pool().Acquire(libB.Path)
+	if err != nil {
+		t.Fatalf("acquire LibB: %v", err)
+	}
+	defer root.Pool().Release(mgrB)
+
+	scan1, err := mgrB.ScanCrossLibraryLinks()
+	if err != nil {
+		t.Fatalf("scan broken links: %v", err)
+	}
+	if scan1.TotalLinks != 1 || scan1.Broken != 1 || scan1.Healthy != 0 {
+		t.Fatalf("expected 1 broken link, got %+v", scan1)
+	}
+
+	repairRes, err := mgrB.RepairCrossLibraryLinks(nil, []string{libC.Path})
+	if err != nil {
+		t.Fatalf("repair links: %v", err)
+	}
+	if repairRes.Repaired != 1 || repairRes.Unresolved != 0 {
+		t.Fatalf("expected link repaired via content hash in LibC, got %+v", repairRes)
+	}
+	repairedItem, err := mgrB.GetItem(linkedID)
+	if err != nil || repairedItem.SourceLibraryID != libC.ID || repairedItem.LinkStatus != LinkStatusOK {
+		t.Fatalf("unexpected repaired item: %+v err=%v", repairedItem, err)
+	}
+
+	mgrC, err := root.Pool().Acquire(libC.Path)
+	if err != nil {
+		t.Fatalf("acquire LibC: %v", err)
+	}
+	defer root.Pool().Release(mgrC)
+	if err := mgrC.DeleteItem(repairedItem.SourceItemID); err != nil {
+		t.Fatalf("delete item in C: %v", err)
+	}
+
+	removed, err := mgrB.RemoveBrokenLibraryLinks(nil)
+	if err != nil || removed != 1 {
+		t.Fatalf("expected 1 broken link removed, got removed=%d err=%v", removed, err)
+	}
+	scanAfter, err := mgrB.ScanCrossLibraryLinks()
+	if err != nil || scanAfter.TotalLinks != 0 {
+		t.Fatalf("expected 0 links after removal, got %+v err=%v", scanAfter, err)
+	}
+}

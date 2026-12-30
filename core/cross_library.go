@@ -721,6 +721,343 @@ func (m *LibraryManager) SetItemLinkSyncMode(id string, mode string) (*Item, err
 	return item, nil
 }
 
+func (m *LibraryManager) BatchMaterializeLinkedItems(ids []string) (int, error) {
+	updated := 0
+	var lastErr error
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, err := m.MaterializeLinkedItem(id); err != nil {
+			lastErr = err
+			continue
+		}
+		updated++
+	}
+	if updated == 0 && lastErr != nil {
+		return 0, lastErr
+	}
+	return updated, nil
+}
+
+func (m *LibraryManager) BatchSetItemLinkSyncMode(ids []string, mode string) (int, error) {
+	if mode != LinkSyncModeBidirectional && mode != LinkSyncModeLocal {
+		return 0, fmt.Errorf("unsupported link sync mode: %s", mode)
+	}
+	updated := 0
+	var lastErr error
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, err := m.SetItemLinkSyncMode(id, mode); err != nil {
+			lastErr = err
+			continue
+		}
+		updated++
+	}
+	if updated == 0 && lastErr != nil {
+		return 0, lastErr
+	}
+	return updated, nil
+}
+
+func (m *LibraryManager) ScanCrossLibraryLinks() (*CrossLibraryLinkScanResult, error) {
+	m.mu.RLock()
+	db := m.db
+	active := m.activeLib
+	port := m.GetAssetServerPort()
+	m.mu.RUnlock()
+
+	if db == nil || active == nil {
+		return nil, errors.New("no active library")
+	}
+
+	rows, err := db.Query(
+		`SELECT id FROM items WHERE link_type = ? AND COALESCE(in_trash, 0) = 0 ORDER BY imported_at DESC`,
+		LinkTypeLibrary,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var linkIDs []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil && id != "" {
+			linkIDs = append(linkIDs, id)
+		}
+	}
+	rows.Close()
+
+	res := &CrossLibraryLinkScanResult{
+		TotalLinks: len(linkIDs),
+		Issues:     []CrossLibraryLinkIssue{},
+	}
+
+	statusChanged := false
+	for _, id := range linkIDs {
+		it, err := m.GetItem(id)
+		if err != nil || it == nil {
+			continue
+		}
+		prevStatus := it.LinkStatus
+		m.populateItemPaths(it, active.Path, port)
+		if it.LinkStatus != prevStatus {
+			statusChanged = true
+			updated := *it
+			m.mutateCachedItem(id, func(cached *Item) {
+				cached.ItemPath = updated.ItemPath
+				cached.FilePath = updated.FilePath
+				cached.ShellPath = updated.ShellPath
+				cached.FileURL = updated.FileURL
+				cached.SourceLibraryName = updated.SourceLibraryName
+				cached.LinkStatus = updated.LinkStatus
+			})
+		}
+		if it.LinkStatus == LinkStatusOK {
+			res.Healthy++
+		} else {
+			res.Broken++
+			res.Issues = append(res.Issues, CrossLibraryLinkIssue{
+				ItemID:            it.ID,
+				ItemName:          it.Name,
+				SourceLibraryID:   it.SourceLibraryID,
+				SourceLibraryName: it.SourceLibraryName,
+				SourceItemID:      it.SourceItemID,
+				Status:            it.LinkStatus,
+			})
+		}
+	}
+
+	if statusChanged {
+		m.notifyItemsUpdated()
+	}
+	return res, nil
+}
+
+func (m *LibraryManager) registerCandidateLibrariesFromDisk(paths []string) []string {
+	seen := make(map[string]bool)
+	candidates := make([]string, 0, len(paths)+8)
+	addPath := func(raw string) {
+		c := filepath.Clean(strings.TrimSpace(raw))
+		if c == "" || c == "." || seen[c] {
+			return
+		}
+		seen[c] = true
+		candidates = append(candidates, c)
+	}
+	for _, p := range paths {
+		addPath(p)
+	}
+	if m.userData != nil {
+		for _, p := range m.userData.GetRecentLibraries() {
+			addPath(p)
+		}
+		for _, entry := range m.userData.GetLibraryRegistry() {
+			addPath(entry.Path)
+		}
+	}
+	if pool := m.Pool(); pool != nil {
+		for _, info := range pool.ActiveLibraries() {
+			if info != nil {
+				addPath(info.Path)
+			}
+		}
+	}
+
+	valid := make([]string, 0, len(candidates))
+	for _, libPath := range candidates {
+		data, err := os.ReadFile(filepath.Join(libPath, libraryManifestName))
+		if err != nil {
+			continue
+		}
+		var meta struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(data, &meta) != nil || strings.TrimSpace(meta.ID) == "" {
+			continue
+		}
+		if m.userData != nil {
+			_ = m.userData.RegisterLibrary(meta.ID, meta.Name, libPath)
+		}
+		valid = append(valid, libPath)
+	}
+	return valid
+}
+
+func (m *LibraryManager) RepairCrossLibraryLinks(itemIDs []string, fallbackLibraryPaths []string) (*CrossLibraryLinkRepairResult, error) {
+	m.mu.RLock()
+	db := m.db
+	active := m.activeLib
+	port := m.GetAssetServerPort()
+	m.mu.RUnlock()
+
+	if db == nil || active == nil {
+		return nil, errors.New("no active library")
+	}
+
+	candidatePaths := m.registerCandidateLibrariesFromDisk(fallbackLibraryPaths)
+
+	filterSet := make(map[string]bool, len(itemIDs))
+	for _, raw := range itemIDs {
+		if id := strings.TrimSpace(raw); id != "" {
+			filterSet[id] = true
+		}
+	}
+
+	scan, err := m.ScanCrossLibraryLinks()
+	if err != nil {
+		return nil, err
+	}
+
+	res := &CrossLibraryLinkRepairResult{
+		Issues: []CrossLibraryLinkIssue{},
+	}
+
+	activeCleanPath := filepath.Clean(active.Path)
+	repairedAny := false
+
+	for _, issue := range scan.Issues {
+		if len(filterSet) > 0 && !filterSet[issue.ItemID] {
+			continue
+		}
+		res.Scanned++
+
+		it, getErr := m.GetItem(issue.ItemID)
+		if getErr != nil || it == nil {
+			res.Unresolved++
+			res.Issues = append(res.Issues, issue)
+			continue
+		}
+
+		m.populateItemPaths(it, active.Path, port)
+		if it.LinkStatus == LinkStatusOK {
+			now := time.Now().Unix()
+			_, _ = db.Exec(`UPDATE items SET source_library_name = ?, updated_at = ? WHERE id = ?`, it.SourceLibraryName, now, it.ID)
+			updated := *it
+			m.mutateCachedItem(it.ID, func(cached *Item) {
+				*cached = updated
+			})
+			issue.Status = LinkStatusOK
+			issue.Repaired = true
+			issue.Detail = "library path recovered"
+			res.Repaired++
+			repairedAny = true
+			res.Issues = append(res.Issues, issue)
+			continue
+		}
+
+		if it.Hex != "" {
+			if foundLibID, foundLibName, foundItem, ok := m.findHealthySourceByHex(it.Hex, activeCleanPath, candidatePaths); ok {
+				now := time.Now().Unix()
+				if _, execErr := db.Exec(
+					`UPDATE items SET source_library_id = ?, source_library_name = ?, source_item_id = ?, filename = ?, updated_at = ? WHERE id = ?`,
+					foundLibID, foundLibName, foundItem.ID, foundItem.Filename, now, it.ID,
+				); execErr == nil {
+					it.SourceLibraryID = foundLibID
+					it.SourceLibraryName = foundLibName
+					it.SourceItemID = foundItem.ID
+					it.Filename = foundItem.Filename
+					it.UpdatedAt = now
+					m.populateItemPaths(it, active.Path, port)
+					updated := *it
+					m.mutateCachedItem(it.ID, func(cached *Item) {
+						*cached = updated
+					})
+					issue.SourceLibraryID = foundLibID
+					issue.SourceLibraryName = foundLibName
+					issue.SourceItemID = foundItem.ID
+					issue.Status = it.LinkStatus
+					issue.Repaired = true
+					issue.Detail = "relinked by content hash"
+					res.Repaired++
+					repairedAny = true
+					res.Issues = append(res.Issues, issue)
+					continue
+				}
+			}
+		}
+
+		res.Unresolved++
+		res.Issues = append(res.Issues, issue)
+	}
+
+	if repairedAny {
+		m.notifyItemsUpdated()
+	}
+	return res, nil
+}
+
+func (m *LibraryManager) findHealthySourceByHex(hexHash string, excludePath string, candidatePaths []string) (string, string, *Item, bool) {
+	hexHash = strings.TrimSpace(hexHash)
+	if hexHash == "" {
+		return "", "", nil, false
+	}
+	for _, libPath := range candidatePaths {
+		if filepath.Clean(libPath) == excludePath {
+			continue
+		}
+		candMgr, release, err := m.acquireLibraryForCrossOp(libPath)
+		if err != nil || candMgr == nil {
+			continue
+		}
+		candLib := candMgr.GetActiveLibrary()
+		if candLib == nil {
+			release()
+			continue
+		}
+		candMgr.mu.RLock()
+		candDB := candMgr.db
+		candMgr.mu.RUnlock()
+		if candDB == nil {
+			release()
+			continue
+		}
+		var matchID string
+		qErr := candDB.QueryRow(
+			`SELECT id FROM items WHERE hex = ? AND COALESCE(link_type, '') = '' AND COALESCE(in_trash, 0) = 0 LIMIT 1`,
+			hexHash,
+		).Scan(&matchID)
+		if qErr == nil && matchID != "" {
+			if matchItem, getErr := candMgr.GetItem(matchID); getErr == nil && matchItem != nil && matchItem.FilePath != "" {
+				if _, statErr := os.Stat(matchItem.FilePath); statErr == nil {
+					libID, libName := candLib.ID, candLib.Name
+					release()
+					return libID, libName, matchItem, true
+				}
+			}
+		}
+		release()
+	}
+	return "", "", nil, false
+}
+
+func (m *LibraryManager) RemoveBrokenLibraryLinks(itemIDs []string) (int, error) {
+	scan, err := m.ScanCrossLibraryLinks()
+	if err != nil {
+		return 0, err
+	}
+	filterSet := make(map[string]bool, len(itemIDs))
+	for _, raw := range itemIDs {
+		if id := strings.TrimSpace(raw); id != "" {
+			filterSet[id] = true
+		}
+	}
+	removed := 0
+	for _, issue := range scan.Issues {
+		if len(filterSet) > 0 && !filterSet[issue.ItemID] {
+			continue
+		}
+		if err := m.DeleteItem(issue.ItemID); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
 func (m *LibraryManager) syncLinkedDetailsToSource(linkedItem *Item, note, cleanURL string, rating int, prompt string, now int64) {
 	if linkedItem == nil || !linkedItem.IsLinked || m.effectiveLinkSyncMode(linkedItem) != LinkSyncModeBidirectional {
 		return

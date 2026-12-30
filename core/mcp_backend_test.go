@@ -138,24 +138,32 @@ func TestMCPHTTPIntegrationAndAtomicTools(t *testing.T) {
 	ctx := context.Background()
 
 	parentRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "create_folder",
-		Arguments: map[string]any{"name": "Design"},
+		Name:      "create_folders",
+		Arguments: map[string]any{"folders": []map[string]any{{"name": "Design"}}},
 	})
 	if err != nil || parentRes.IsError {
-		t.Fatalf("create_folder parent failed: err=%v res=%+v", err, parentRes)
+		t.Fatalf("create_folders parent failed: err=%v res=%+v", err, parentRes)
 	}
-	var parentFolder mcpserver.FolderInfo
-	_ = json.Unmarshal([]byte(parentRes.Content[0].(*mcp.TextContent).Text), &parentFolder)
+	var parentBatch mcpserver.FolderBatchResult
+	_ = json.Unmarshal([]byte(parentRes.Content[0].(*mcp.TextContent).Text), &parentBatch)
+	if parentBatch.Success != 1 || parentBatch.Results[0].Folder == nil {
+		t.Fatalf("unexpected parent folder batch: %+v", parentBatch)
+	}
+	parentFolder := *parentBatch.Results[0].Folder
 
 	childRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "create_folder",
-		Arguments: map[string]any{"name": "Posters", "parent_id": parentFolder.ID},
+		Name:      "create_folders",
+		Arguments: map[string]any{"folders": []map[string]any{{"name": "Posters", "parent_id": parentFolder.ID}}},
 	})
 	if err != nil || childRes.IsError {
-		t.Fatalf("create_folder child failed: err=%v res=%+v", err, childRes)
+		t.Fatalf("create_folders child failed: err=%v res=%+v", err, childRes)
 	}
-	var childFolder mcpserver.FolderInfo
-	_ = json.Unmarshal([]byte(childRes.Content[0].(*mcp.TextContent).Text), &childFolder)
+	var childBatch mcpserver.FolderBatchResult
+	_ = json.Unmarshal([]byte(childRes.Content[0].(*mcp.TextContent).Text), &childBatch)
+	if childBatch.Success != 1 || childBatch.Results[0].Folder == nil {
+		t.Fatalf("unexpected child folder batch: %+v", childBatch)
+	}
+	childFolder := *childBatch.Results[0].Folder
 
 	if _, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "update_item_folders",
@@ -185,14 +193,16 @@ func TestMCPHTTPIntegrationAndAtomicTools(t *testing.T) {
 	}
 
 	if res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "update_item_metadata",
+		Name: "update_items",
 		Arguments: map[string]any{
-			"item_id":  itemA.ID,
-			"rating":   5,
-			"favorite": true,
+			"updates": []map[string]any{{
+				"item_id":  itemA.ID,
+				"rating":   5,
+				"favorite": true,
+			}},
 		},
 	}); err != nil || res.IsError {
-		t.Fatalf("update_item_metadata failed: err=%v res=%+v", err, res)
+		t.Fatalf("update_items failed: err=%v res=%+v", err, res)
 	}
 
 	reloaded, err := svc.GetItem(itemA.ID)
@@ -207,11 +217,11 @@ func TestMCPHTTPIntegrationAndAtomicTools(t *testing.T) {
 	}
 
 	imgRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "get_item_image",
-		Arguments: map[string]any{"item_id": itemA.ID, "kind": "thumbnail"},
+		Name:      "get_item_images",
+		Arguments: map[string]any{"item_ids": []string{itemA.ID, itemB.ID}, "kind": "thumbnail"},
 	})
-	if err != nil || imgRes.IsError || len(imgRes.Content) != 2 {
-		t.Fatalf("get_item_image failed: err=%v res=%+v", err, imgRes)
+	if err != nil || imgRes.IsError || len(imgRes.Content) != 4 {
+		t.Fatalf("get_item_images failed: err=%v res=%+v", err, imgRes)
 	}
 	imgContent, ok := imgRes.Content[1].(*mcp.ImageContent)
 	if !ok || !strings.HasPrefix(imgContent.MIMEType, "image/") || len(imgContent.Data) == 0 {
@@ -219,23 +229,31 @@ func TestMCPHTTPIntegrationAndAtomicTools(t *testing.T) {
 	}
 
 	if res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "link_variants",
-		Arguments: map[string]any{"parent_id": itemA.ID, "variant_ids": []string{itemB.ID}},
+		Name: "update_variant_groups",
+		Arguments: map[string]any{
+			"operations": []map[string]any{{
+				"action":      "link",
+				"parent_id":   itemA.ID,
+				"variant_ids": []string{itemB.ID},
+			}},
+		},
 	}); err != nil || res.IsError {
-		t.Fatalf("link_variants failed: err=%v res=%+v", err, res)
+		t.Fatalf("update_variant_groups(link) failed: err=%v res=%+v", err, res)
 	}
 
 	vgRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "get_variant_group",
-		Arguments: map[string]any{"item_id": itemB.ID},
+		Name:      "get_variant_groups",
+		Arguments: map[string]any{"item_ids": []string{itemB.ID}},
 	})
 	if err != nil || vgRes.IsError {
-		t.Fatalf("get_variant_group failed: err=%v res=%+v", err, vgRes)
+		t.Fatalf("get_variant_groups failed: err=%v res=%+v", err, vgRes)
 	}
-	var vg mcpserver.VariantGroup
-	_ = json.Unmarshal([]byte(vgRes.Content[0].(*mcp.TextContent).Text), &vg)
-	if vg.Primary == nil || vg.Primary.ID != itemA.ID || len(vg.Variants) != 1 || vg.Variants[0].ID != itemB.ID {
-		t.Fatalf("unexpected variant group: %+v", vg)
+	var vgOut struct {
+		Groups []mcpserver.VariantGroupEntry `json:"groups"`
+	}
+	_ = json.Unmarshal([]byte(vgRes.Content[0].(*mcp.TextContent).Text), &vgOut)
+	if len(vgOut.Groups) != 1 || vgOut.Groups[0].Group == nil || vgOut.Groups[0].Group.Primary == nil || vgOut.Groups[0].Group.Primary.ID != itemA.ID || len(vgOut.Groups[0].Group.Variants) != 1 || vgOut.Groups[0].Group.Variants[0].ID != itemB.ID {
+		t.Fatalf("unexpected variant groups: %+v", vgOut)
 	}
 
 	if res, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -337,24 +355,30 @@ func TestMCPImportSourcesCollectionsAndFixedPort(t *testing.T) {
 
 	pngB64 := makeTestPNGBase64(t, 40, 40, color.RGBA{R: 250, G: 180, B: 40, A: 255})
 	b64Res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "import_item",
+		Name: "import_items",
 		Arguments: map[string]any{
-			"base64":     "data:image/png;base64," + pngB64,
-			"filename":   "gemini_cover.png",
-			"name":       "Gemini Cover",
-			"prompt":     "golden sunrise over mountains",
-			"note":       "generated via Gemini",
-			"rating":     4,
-			"favorite":   true,
-			"tags":       []string{"ai", "gemini"},
-			"folder_ids": []string{folder.ID},
+			"items": []map[string]any{{
+				"base64":     "data:image/png;base64," + pngB64,
+				"filename":   "gemini_cover.png",
+				"name":       "Gemini Cover",
+				"prompt":     "golden sunrise over mountains",
+				"note":       "generated via Gemini",
+				"rating":     4,
+				"favorite":   true,
+				"tags":       []string{"ai", "gemini"},
+				"folder_ids": []string{folder.ID},
+			}},
 		},
 	})
 	if err != nil || b64Res.IsError {
-		t.Fatalf("import_item base64 failed: err=%v res=%+v", err, b64Res)
+		t.Fatalf("import_items base64 failed: err=%v res=%+v", err, b64Res)
 	}
-	var item1 mcpserver.ItemDetail
-	_ = json.Unmarshal([]byte(b64Res.Content[0].(*mcp.TextContent).Text), &item1)
+	var b64Batch mcpserver.BatchImportResult
+	_ = json.Unmarshal([]byte(b64Res.Content[0].(*mcp.TextContent).Text), &b64Batch)
+	if b64Batch.Success != 1 || b64Batch.Results[0].Item == nil {
+		t.Fatalf("unexpected base64 batch import result: %+v", b64Batch)
+	}
+	item1 := *b64Batch.Results[0].Item
 	if item1.ID == "" || item1.Name != "Gemini Cover" || item1.Prompt != "golden sunrise over mountains" || item1.Rating != 4 {
 		t.Fatalf("unexpected base64 imported item: %+v", item1)
 	}
@@ -375,22 +399,25 @@ func TestMCPImportSourcesCollectionsAndFixedPort(t *testing.T) {
 	}
 
 	fileRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "import_item",
+		Name: "import_items",
 		Arguments: map[string]any{
-			"file_path": localFile,
-			"name":      "Local Page",
-			"prompt":    "green forest",
-			"parent_id": item1.ID,
+			"items": []map[string]any{{
+				"file_path": localFile,
+				"name":      "Local Page",
+				"prompt":    "green forest",
+				"parent_id": item1.ID,
+			}},
 		},
 	})
 	if err != nil || fileRes.IsError {
-		t.Fatalf("import_item file_path failed: err=%v res=%+v", err, fileRes)
+		t.Fatalf("import_items file_path failed: err=%v res=%+v", err, fileRes)
 	}
 	if _, err := os.Stat(localFile); err != nil {
 		t.Fatalf("expected MCP file import to preserve source file even in move mode: %v", err)
 	}
-	var item2 mcpserver.ItemDetail
-	_ = json.Unmarshal([]byte(fileRes.Content[0].(*mcp.TextContent).Text), &item2)
+	var fileBatch mcpserver.BatchImportResult
+	_ = json.Unmarshal([]byte(fileRes.Content[0].(*mcp.TextContent).Text), &fileBatch)
+	item2 := *fileBatch.Results[0].Item
 	if item2.VariantOf != item1.ID {
 		t.Fatalf("expected item2 linked under item1 (%s), got variantOf=%q", item1.ID, item2.VariantOf)
 	}
@@ -403,68 +430,83 @@ func TestMCPImportSourcesCollectionsAndFixedPort(t *testing.T) {
 	defer imgSrv.Close()
 
 	urlRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "import_item",
+		Name: "import_items",
 		Arguments: map[string]any{
-			"url":  imgSrv.URL + "/remote_page.png",
-			"name": "Remote Page",
+			"items": []map[string]any{{
+				"url":  imgSrv.URL + "/remote_page.png",
+				"name": "Remote Page",
+			}},
 		},
 	})
 	if err != nil || urlRes.IsError {
-		t.Fatalf("import_item url failed: err=%v res=%+v", err, urlRes)
+		t.Fatalf("import_items url failed: err=%v res=%+v", err, urlRes)
 	}
-	var item3 mcpserver.ItemDetail
-	_ = json.Unmarshal([]byte(urlRes.Content[0].(*mcp.TextContent).Text), &item3)
+	var urlBatch mcpserver.BatchImportResult
+	_ = json.Unmarshal([]byte(urlRes.Content[0].(*mcp.TextContent).Text), &urlBatch)
+	item3 := *urlBatch.Results[0].Item
 	if item3.ID == "" || item3.Name != "Remote Page" {
 		t.Fatalf("unexpected url imported item: %+v", item3)
 	}
 
 	setGroupRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "set_variant_group",
+		Name: "update_variant_groups",
 		Arguments: map[string]any{
-			"item_ids": []string{item1.ID, item2.ID, item3.ID},
-			"cover_id": item3.ID,
-			"replace":  true,
+			"operations": []map[string]any{{
+				"action":   "set",
+				"item_ids": []string{item1.ID, item2.ID, item3.ID},
+				"cover_id": item3.ID,
+				"replace":  true,
+			}},
 		},
 	})
 	if err != nil || setGroupRes.IsError {
-		t.Fatalf("set_variant_group failed: err=%v res=%+v", err, setGroupRes)
+		t.Fatalf("update_variant_groups(set) failed: err=%v res=%+v", err, setGroupRes)
 	}
-	var vg mcpserver.VariantGroup
-	_ = json.Unmarshal([]byte(setGroupRes.Content[0].(*mcp.TextContent).Text), &vg)
-	if vg.Primary == nil || vg.Primary.ID != item3.ID || len(vg.Variants) != 2 || vg.Variants[0].ID != item1.ID || vg.Variants[1].ID != item2.ID {
-		t.Fatalf("unexpected variant group after set_variant_group: %+v", vg)
+	var vgBatch mcpserver.BatchVariantResult
+	_ = json.Unmarshal([]byte(setGroupRes.Content[0].(*mcp.TextContent).Text), &vgBatch)
+	vg := vgBatch.Results[0].Group
+	if vg == nil || vg.Primary == nil || vg.Primary.ID != item3.ID || len(vg.Variants) != 2 || vg.Variants[0].ID != item1.ID || vg.Variants[1].ID != item2.ID {
+		t.Fatalf("unexpected variant group after set: %+v", vgBatch)
 	}
 
 	reorderRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "reorder_variants",
+		Name: "update_variant_groups",
 		Arguments: map[string]any{
-			"item_id":     item1.ID,
-			"ordered_ids": []string{item2.ID, item3.ID, item1.ID},
+			"operations": []map[string]any{{
+				"action":      "reorder",
+				"item_id":     item1.ID,
+				"ordered_ids": []string{item2.ID, item3.ID, item1.ID},
+			}},
 		},
 	})
 	if err != nil || reorderRes.IsError {
-		t.Fatalf("reorder_variants failed: err=%v res=%+v", err, reorderRes)
+		t.Fatalf("update_variant_groups(reorder) failed: err=%v res=%+v", err, reorderRes)
 	}
-	var reordered mcpserver.VariantGroup
-	_ = json.Unmarshal([]byte(reorderRes.Content[0].(*mcp.TextContent).Text), &reordered)
-	if reordered.Primary == nil || reordered.Primary.ID != item2.ID || len(reordered.Variants) != 2 || reordered.Variants[0].ID != item3.ID || reordered.Variants[1].ID != item1.ID {
-		t.Fatalf("unexpected variant group after reorder_variants: %+v", reordered)
+	var reorderBatch mcpserver.BatchVariantResult
+	_ = json.Unmarshal([]byte(reorderRes.Content[0].(*mcp.TextContent).Text), &reorderBatch)
+	reordered := reorderBatch.Results[0].Group
+	if reordered == nil || reordered.Primary == nil || reordered.Primary.ID != item2.ID || len(reordered.Variants) != 2 || reordered.Variants[0].ID != item3.ID || reordered.Variants[1].ID != item1.ID {
+		t.Fatalf("unexpected variant group after reorder: %+v", reorderBatch)
 	}
 
 	trimRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "set_variant_group",
+		Name: "update_variant_groups",
 		Arguments: map[string]any{
-			"item_ids": []string{item2.ID, item1.ID},
-			"replace":  true,
+			"operations": []map[string]any{{
+				"action":   "set",
+				"item_ids": []string{item2.ID, item1.ID},
+				"replace":  true,
+			}},
 		},
 	})
 	if err != nil || trimRes.IsError {
-		t.Fatalf("set_variant_group replace failed: err=%v res=%+v", err, trimRes)
+		t.Fatalf("update_variant_groups(set replace) failed: err=%v res=%+v", err, trimRes)
 	}
-	var trimmed mcpserver.VariantGroup
-	_ = json.Unmarshal([]byte(trimRes.Content[0].(*mcp.TextContent).Text), &trimmed)
-	if trimmed.Primary == nil || trimmed.Primary.ID != item2.ID || len(trimmed.Variants) != 1 || trimmed.Variants[0].ID != item1.ID {
-		t.Fatalf("unexpected variant group after replace: %+v", trimmed)
+	var trimBatch mcpserver.BatchVariantResult
+	_ = json.Unmarshal([]byte(trimRes.Content[0].(*mcp.TextContent).Text), &trimBatch)
+	trimmed := trimBatch.Results[0].Group
+	if trimmed == nil || trimmed.Primary == nil || trimmed.Primary.ID != item2.ID || len(trimmed.Variants) != 1 || trimmed.Variants[0].ID != item1.ID {
+		t.Fatalf("unexpected variant group after replace: %+v", trimBatch)
 	}
 	reloadedItem3, err := svc.GetItem(item3.ID)
 	if err != nil || reloadedItem3.VariantOf != "" {
@@ -674,5 +716,39 @@ func TestMCPBatchImportUpdateAndQualifiedIDs(t *testing.T) {
 
 	if _, err := os.Stat(libAPath); err != nil {
 		t.Fatalf("expected LibAlpha path to exist: %v", err)
+	}
+
+	xferRes, err := backend.TransferItems(ctx, mcpserver.CrossLibraryTransferParams{
+		SourceLibrary: libAID,
+		TargetLibrary: libBID,
+		ItemIDs:       []string{alphaItem.ID},
+		Action:        CrossLibraryActionLink,
+		LinkSyncMode:  LinkSyncModeBidirectional,
+	})
+	if err != nil || xferRes.Transferred != 1 {
+		t.Fatalf("MCP TransferItems link failed: res=%+v err=%v", xferRes, err)
+	}
+	linkedIDInBeta := xferRes.Items[0].TargetItemID
+
+	imgs, err := backend.GetItemImages(ctx, libBID, []string{linkedIDInBeta, betaItem.ID}, "thumbnail")
+	if err != nil || len(imgs) != 2 || imgs[0].Image == nil || imgs[1].Image == nil {
+		t.Fatalf("MCP GetItemImages on linked+local items failed: imgs=%+v err=%v", imgs, err)
+	}
+
+	scanRes, err := backend.ManageLibraryLinks(ctx, mcpserver.ManageLibraryLinksParams{
+		Library: libBID,
+		Action:  "scan",
+	})
+	if err != nil || scanRes.TotalLinks != 1 || scanRes.Healthy != 1 || scanRes.Broken != 0 {
+		t.Fatalf("MCP ManageLibraryLinks scan failed: res=%+v err=%v", scanRes, err)
+	}
+
+	matRes, err := backend.ManageLibraryLinks(ctx, mcpserver.ManageLibraryLinksParams{
+		Library: libBID,
+		Action:  "materialize",
+		ItemIDs: []string{linkedIDInBeta},
+	})
+	if err != nil || matRes.Updated != 1 {
+		t.Fatalf("MCP ManageLibraryLinks materialize failed: res=%+v err=%v", matRes, err)
 	}
 }

@@ -422,42 +422,54 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 								BorderColor: p.borderSubtle,
 							}
 						},
-						Children: []nsgocore.Node{
-							batchBtn("mobile-batch-tag", tr.T("mobile.batchTag"), icons.Tag, false, nil, func() {
-								if len(ws.selectedIDs.Get()) > 0 {
-									ws.SetMobileBatchSheet("tag")
-								}
-							}),
-							batchBtn("mobile-batch-folder", tr.T("mobile.batchFolder"), icons.Folder, false, nil, func() {
-								if len(ws.selectedIDs.Get()) > 0 {
-									ws.SetMobileBatchSheet("folder")
-								}
-							}),
-							batchBtn("mobile-batch-favorite", tr.T("mobile.batchFavorite"), icons.Heart, false, nil, func() {
-								sel := ws.selectedIDs.Get()
-								if len(sel) == 0 || ws.svc == nil {
-									return
-								}
-								for _, id := range sel {
-									_, _ = ws.svc.ToggleFavorite(id)
-								}
-								ws.RefreshAll()
-								ws.Toast(ui.ToastSuccess, tr.T("mobile.favorited"))
-							}),
-							batchBtn("mobile-batch-share", tr.T("mobile.batchShare"), icons.Share2, false, shareRef, func() {
-								sel := ws.selectedIDs.Get()
-								if len(sel) == 0 {
-									return
-								}
-								ws.ShareItems(sel, tr, shareRef)
-							}),
-							batchBtn("mobile-batch-delete", tr.T("mobile.batchDelete"), icons.Trash, true, nil, func() {
-								if len(ws.selectedIDs.Get()) > 0 {
-									ws.RequestDeleteSelected()
-									ws.ExitMobileSelectMode()
-								}
-							}),
-						},
+						Children: func() []nsgocore.Node {
+							btns := []nsgocore.Node{
+								batchBtn("mobile-batch-tag", tr.T("mobile.batchTag"), icons.Tag, false, nil, func() {
+									if len(ws.selectedIDs.Get()) > 0 {
+										ws.SetMobileBatchSheet("tag")
+									}
+								}),
+								batchBtn("mobile-batch-folder", tr.T("mobile.batchFolder"), icons.Folder, false, nil, func() {
+									if len(ws.selectedIDs.Get()) > 0 {
+										ws.SetMobileBatchSheet("folder")
+									}
+								}),
+								batchBtn("mobile-batch-favorite", tr.T("mobile.batchFavorite"), icons.Heart, false, nil, func() {
+									sel := ws.selectedIDs.Get()
+									if len(sel) == 0 || ws.svc == nil {
+										return
+									}
+									for _, id := range sel {
+										_, _ = ws.svc.ToggleFavorite(id)
+									}
+									ws.RefreshAll()
+									ws.Toast(ui.ToastSuccess, tr.T("mobile.favorited"))
+								}),
+							}
+							if !ws.IsRemote() && len(ws.OtherLocalLibraries()) > 0 {
+								btns = append(btns, batchBtn("mobile-batch-library", tr.T("crossLibrary.sendToLibrary"), icons.ExternalLink, false, nil, func() {
+									if len(ws.selectedIDs.Get()) > 0 {
+										ws.SetMobileBatchSheet("library")
+									}
+								}))
+							}
+							btns = append(btns,
+								batchBtn("mobile-batch-share", tr.T("mobile.batchShare"), icons.Share2, false, shareRef, func() {
+									sel := ws.selectedIDs.Get()
+									if len(sel) == 0 {
+										return
+									}
+									ws.ShareItems(sel, tr, shareRef)
+								}),
+								batchBtn("mobile-batch-delete", tr.T("mobile.batchDelete"), icons.Trash, true, nil, func() {
+									if len(ws.selectedIDs.Get()) > 0 {
+										ws.RequestDeleteSelected()
+										ws.ExitMobileSelectMode()
+									}
+								}),
+							)
+							return btns
+						}(),
 					}
 				},
 				Else: func(*nsgocore.Scope) nsgocore.Node {

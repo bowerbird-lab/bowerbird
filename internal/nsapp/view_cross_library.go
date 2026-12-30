@@ -104,6 +104,17 @@ func (w *Workspace) RequestCrossLibraryTransfer(p appui.ItemDragPayload, targetP
 	}
 }
 
+func (w *Workspace) runCrossLibraryAsync(fn func()) {
+	if w == nil || fn == nil {
+		return
+	}
+	if w.syncLoad || w.host == nil || w.host.app == nil {
+		fn()
+		return
+	}
+	go fn()
+}
+
 func (w *Workspace) ExecuteCrossLibraryTransfer(pending *pendingCrossLibraryTransfer, action, linkSyncMode, moveBehavior string) {
 	if w == nil || w.svc == nil || pending == nil || len(pending.ItemIDs) == 0 {
 		return
@@ -125,7 +136,7 @@ func (w *Workspace) ExecuteCrossLibraryTransfer(pending *pendingCrossLibraryTran
 		tr = w.host.Translator()
 	}
 
-	go func() {
+	w.runCrossLibraryAsync(func() {
 		res, err := w.svc.TransferItemsBetweenLibraries(req)
 		w.postUI(func() {
 			if err != nil {
@@ -155,7 +166,7 @@ func (w *Workspace) ExecuteCrossLibraryTransfer(pending *pendingCrossLibraryTran
 				"target": pending.TargetLibraryName,
 			}))
 		})
-	}()
+	})
 }
 
 func (w *Workspace) refreshAffectedWorkspaces(paths ...string) {
@@ -216,11 +227,266 @@ func (w *Workspace) JumpToLinkedSource(item core.Item) {
 		w.Toast(ui.ToastError, tr.T("crossLibrary.sourceLibraryUnavailable"))
 		return
 	}
-	if w.host != nil {
+	if w.host != nil && !w.host.IsMobile() {
 		w.host.OpenNewMainWindow(entry.Path)
 		return
 	}
 	w.SwitchLibrary(entry.Path)
+}
+
+func (w *Workspace) OtherLocalLibraries() []core.LibraryRef {
+	if w == nil {
+		return nil
+	}
+	_, activePath, _ := w.activeLibraryDragMeta()
+	cleanActive := filepath.Clean(strings.TrimSpace(activePath))
+	var out []core.LibraryRef
+	seen := map[string]bool{}
+	if w.recentLibs != nil {
+		for _, r := range w.recentLibs.Get() {
+			c := filepath.Clean(strings.TrimSpace(r.Path))
+			if c == "" || c == "." || c == cleanActive || seen[c] {
+				continue
+			}
+			seen[c] = true
+			out = append(out, r)
+		}
+	}
+	if w.svc != nil {
+		for _, entry := range w.svc.GetLibraryRegistry() {
+			c := filepath.Clean(strings.TrimSpace(entry.Path))
+			if c == "" || c == "." || c == cleanActive || seen[c] {
+				continue
+			}
+			seen[c] = true
+			name := strings.TrimSpace(entry.Name)
+			if name == "" {
+				name = strings.TrimSuffix(filepath.Base(c), ".library")
+			}
+			out = append(out, core.LibraryRef{ID: entry.ID, Name: name, Path: c})
+		}
+	}
+	return out
+}
+
+func (w *Workspace) SendItemsToLibrary(ids []string, targetPath, targetName string) {
+	if w == nil || len(ids) == 0 {
+		return
+	}
+	libID, libPath, libName := w.activeLibraryDragMeta()
+	w.RequestCrossLibraryTransfer(appui.ItemDragPayload{
+		ItemIDs:           ids,
+		SourceLibraryID:   libID,
+		SourceLibraryPath: libPath,
+		SourceLibraryName: libName,
+	}, targetPath, targetName, "")
+}
+
+func (w *Workspace) OpenBrokenLinksModal() {
+	if w == nil || w.svc == nil {
+		return
+	}
+	if w.brokenLinksOpen != nil {
+		w.brokenLinksOpen.Set(true)
+	}
+	w.RunBrokenLinksScan()
+}
+
+func (w *Workspace) RunBrokenLinksScan() {
+	if w == nil || w.svc == nil {
+		return
+	}
+	w.runCrossLibraryAsync(func() {
+		scan, err := w.svc.ScanCrossLibraryLinks()
+		w.postUI(func() {
+			if err != nil {
+				w.Toast(ui.ToastError, err.Error())
+				return
+			}
+			if w.linkScanResult != nil {
+				w.linkScanResult.Set(scan)
+			}
+			w.RefreshAll()
+		})
+	})
+}
+
+func (w *Workspace) RunBrokenLinksRepair(fallbackPaths []string) {
+	if w == nil || w.svc == nil {
+		return
+	}
+	tr := i18n.New("")
+	if w.host != nil {
+		tr = w.host.Translator()
+	}
+	w.runCrossLibraryAsync(func() {
+		res, err := w.svc.RepairCrossLibraryLinks(nil, fallbackPaths)
+		scan, _ := w.svc.ScanCrossLibraryLinks()
+		w.postUI(func() {
+			if err != nil {
+				w.Toast(ui.ToastError, err.Error())
+				return
+			}
+			if w.linkScanResult != nil && scan != nil {
+				w.linkScanResult.Set(scan)
+			}
+			w.RefreshAll()
+			if res.Repaired > 0 {
+				w.Toast(ui.ToastSuccess, tr.Tf("crossLibrary.repairResultRepaired", map[string]any{"count": res.Repaired}))
+			} else {
+				w.Toast(ui.ToastInfo, tr.T("crossLibrary.repairResultNone"))
+			}
+		})
+	})
+}
+
+func (w *Workspace) RunBrokenLinksRemoveAll() {
+	if w == nil || w.svc == nil {
+		return
+	}
+	tr := i18n.New("")
+	if w.host != nil {
+		tr = w.host.Translator()
+	}
+	w.runCrossLibraryAsync(func() {
+		removed, err := w.svc.RemoveBrokenLibraryLinks(nil)
+		scan, _ := w.svc.ScanCrossLibraryLinks()
+		w.postUI(func() {
+			if err != nil {
+				w.Toast(ui.ToastError, err.Error())
+				return
+			}
+			if w.linkScanResult != nil && scan != nil {
+				w.linkScanResult.Set(scan)
+			}
+			w.RefreshAll()
+			w.Toast(ui.ToastSuccess, tr.Tf("crossLibrary.brokenRemovedToast", map[string]any{"count": removed}))
+		})
+	})
+}
+
+func renderBrokenLinksModal(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	return appDialog(cx, host, ws, appui.DialogSpec{
+		TestID: "broken-links-dialog",
+		Open: func() bool {
+			return ws.brokenLinksOpen != nil && ws.brokenLinksOpen.Get()
+		},
+		OnOpenChange: func(v bool, _ base.Reason) {
+			if ws.brokenLinksOpen != nil {
+				ws.brokenLinksOpen.Set(v)
+			}
+		},
+		Title: tr.T("crossLibrary.linkHealthTitle"),
+		Children: []nsgocore.Node{
+			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				var scan *core.CrossLibraryLinkScanResult
+				if ws.linkScanResult != nil {
+					scan = ws.linkScanResult.Get()
+				}
+				if scan == nil {
+					return appui.Text(tr.T("crossLibrary.scanningLinks"), 13, ui.Regular, colors.Muted)
+				}
+				nodes := []nsgocore.Node{
+					appui.Text(tr.Tf("crossLibrary.linkHealthSummary", map[string]any{
+						"total":   scan.TotalLinks,
+						"healthy": scan.Healthy,
+						"broken":  scan.Broken,
+					}), 13, ui.Medium, colors.Text),
+				}
+				if scan.Broken == 0 {
+					nodes = append(nodes, appui.Text(tr.T("crossLibrary.allLinksHealthy"), 12, ui.Regular, colors.Muted))
+				} else {
+					rows := make([]nsgocore.Node, 0, len(scan.Issues))
+					for _, raw := range scan.Issues {
+						issue := raw
+						srcLabel := issue.SourceLibraryName
+						if srcLabel == "" {
+							srcLabel = issue.SourceLibraryID
+						}
+						rows = append(rows, nsgocore.View{
+							TestID: "broken-link-row-" + issue.ItemID,
+							Style: nsgocore.Style{
+								Direction:    nsgocore.Row,
+								AlignItems:   nsgocore.AlignCenter,
+								Padding:      nsgocore.Symmetric(6, 8),
+								CornerRadius: 6,
+								BorderWidth:  1,
+								Gap:          8,
+							},
+							StyleFunc: func() nsgocore.Style {
+								return nsgocore.Style{Background: colors.Surface(), BorderColor: colors.Border()}
+							},
+							Children: []nsgocore.Node{
+								icons.Node(icons.Unlink, 14, colors.Danger),
+								nsgocore.View{
+									Style: nsgocore.Style{FlexGrow: 1, Gap: 2},
+									Children: []nsgocore.Node{
+										appui.Text(issue.ItemName, 12, ui.Medium, colors.Text),
+										appui.Text(fmt.Sprintf("%s · %s", srcLabel, issue.Status), 11, ui.Regular, colors.Muted),
+									},
+								},
+								appui.OutlineButton("broken-link-remove-"+issue.ItemID, tr.T("common.delete"), nil, func() {
+									if ws.svc != nil {
+										_ = ws.svc.DeleteItem(issue.ItemID)
+										ws.RunBrokenLinksScan()
+									}
+								}),
+							},
+						})
+					}
+					nodes = append(nodes, ui.ScrollView{
+						Style:        nsgocore.Style{MaxHeight: nsgocore.Pt(240)},
+						ContentStyle: nsgocore.Style{Gap: 6},
+						Children:     rows,
+					})
+				}
+				return nsgocore.View{Style: nsgocore.Style{Gap: 10}, Children: nodes}
+			}),
+		},
+		Footer: []nsgocore.Node{
+			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				var broken int
+				if ws.linkScanResult != nil {
+					if scan := ws.linkScanResult.Get(); scan != nil {
+						broken = scan.Broken
+					}
+				}
+				btns := []nsgocore.Node{
+					appui.OutlineButton("broken-links-close", tr.T("common.close"), nil, func() {
+						if ws.brokenLinksOpen != nil {
+							ws.brokenLinksOpen.Set(false)
+						}
+					}),
+				}
+				if broken > 0 {
+					btns = append(btns,
+						appui.OutlineButton("broken-links-locate", tr.T("crossLibrary.locateAndRepair"), nil, func() {
+							if ws.scope == nil {
+								return
+							}
+							ws.scope.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("crossLibrary.locateAndRepair")}, func(dirs []nsgocore.Directory, err error) {
+								if err != nil || len(dirs) == 0 || dirs[0].Path == "" {
+									return
+								}
+								ws.RunBrokenLinksRepair([]string{dirs[0].Path})
+							})
+						}),
+						appui.DangerButton("broken-links-remove-all", tr.T("crossLibrary.removeBrokenAll"), nil, func() {
+							ws.RunBrokenLinksRemoveAll()
+						}),
+						appui.PrimaryButton("broken-links-auto-repair", tr.T("crossLibrary.autoRepair"), nil, func() {
+							ws.RunBrokenLinksRepair(nil)
+						}),
+					)
+				}
+				return nsgocore.View{
+					Style:    nsgocore.Style{Direction: nsgocore.Row, JustifyContent: nsgocore.JustifyEnd, Gap: 8},
+					Children: btns,
+				}
+			}),
+		},
+	})
 }
 
 func renderCrossLibraryTransferModal(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {

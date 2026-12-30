@@ -1574,3 +1574,38 @@ func (s *Service) SetItemLinkSyncMode(id string, mode string) (*Item, error) {
 	}
 	return s.mgr.SetItemLinkSyncMode(id, mode)
 }
+
+func (s *Service) BatchMaterializeLinkedItems(ids []string) (int, error) {
+	if s.mgr == nil {
+		return 0, ErrCoreNotInitialized
+	}
+	return s.mgr.BatchMaterializeLinkedItems(ids)
+}
+
+func (s *Service) BatchSetItemLinkSyncMode(ids []string, mode string) (int, error) {
+	if s.mgr == nil {
+		return 0, ErrCoreNotInitialized
+	}
+	return s.mgr.BatchSetItemLinkSyncMode(ids, mode)
+}
+
+func (s *Service) ScanCrossLibraryLinks() (*CrossLibraryLinkScanResult, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.ScanCrossLibraryLinks()
+}
+
+func (s *Service) RepairCrossLibraryLinks(itemIDs []string, fallbackLibraryPaths []string) (*CrossLibraryLinkRepairResult, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.RepairCrossLibraryLinks(itemIDs, fallbackLibraryPaths)
+}
+
+func (s *Service) RemoveBrokenLibraryLinks(itemIDs []string) (int, error) {
+	if s.mgr == nil {
+		return 0, ErrCoreNotInitialized
+	}
+	return s.mgr.RemoveBrokenLibraryLinks(itemIDs)
+}

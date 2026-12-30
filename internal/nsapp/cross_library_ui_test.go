@@ -87,3 +87,65 @@ func TestWorkspace_CrossLibraryDropModalLinkAndMaterialize(t *testing.T) {
 		t.Fatalf("expected item to be materialized into local copy, got %+v", after)
 	}
 }
+
+func TestWorkspace_ContextMenuSendToLibraryAndBrokenLinksModal(t *testing.T) {
+	mgr, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+
+	srcLib, err := svc.CreateLibrary(libParent, "MenuSrcLib")
+	if err != nil {
+		t.Fatalf("CreateLibrary MenuSrcLib: %v", err)
+	}
+	imgPath := writeTestPNG(t, t.TempDir(), "menu-asset.png", 24, 24, color.RGBA{R: 50, G: 160, B: 220, A: 255})
+	imported, err := mgr.ImportFiles([]string{imgPath})
+	if err != nil || len(imported) != 1 {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	dstLib, err := svc.CreateLibrary(libParent, "MenuDstLib")
+	if err != nil {
+		t.Fatalf("CreateLibrary MenuDstLib: %v", err)
+	}
+	if _, err := svc.OpenLibrary(srcLib.Path); err != nil {
+		t.Fatalf("OpenLibrary MenuSrcLib: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1200, 760))
+
+	tr := host.Translator()
+	menu := itemContextMenu(ws, tr, imported[0])
+	foundSend := false
+	for _, m := range menu {
+		if m.Label == tr.T("crossLibrary.sendToLibrary") && len(m.Items) > 0 {
+			foundSend = true
+			for _, sub := range m.Items {
+				if sub.Label == dstLib.Name && sub.OnSelect != nil {
+					app.Post(sub.OnSelect)
+				}
+			}
+		}
+	}
+	app.Settle()
+	if !foundSend {
+		t.Fatalf("expected crossLibrary.sendToLibrary submenu in itemContextMenu")
+	}
+	if ws.crossLibPending.Get() == nil || ws.crossLibPending.Get().TargetLibraryPath != dstLib.Path {
+		t.Fatalf("expected Send to Library action to open cross-library modal for %s, got %+v", dstLib.Path, ws.crossLibPending.Get())
+	}
+
+	app.Press("id:cross-lib-cancel")
+	app.Post(func() { ws.OpenBrokenLinksModal() })
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Settle()
+		if ws.linkScanResult.Get() != nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !ws.brokenLinksOpen.Get() || ws.linkScanResult.Get() == nil || ws.linkScanResult.Get().Broken != 0 {
+		t.Fatalf("expected broken links modal open with 0 broken links, got open=%v scan=%+v", ws.brokenLinksOpen.Get(), ws.linkScanResult.Get())
+	}
+}

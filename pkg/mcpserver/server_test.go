@@ -80,17 +80,15 @@ func (f *fakeBridge) SetWorkspaceView(update WorkspaceViewUpdate) (*WorkspaceCon
 }
 
 type fakeBackend struct {
-	settings        Settings
-	bridge          *fakeBridge
-	lastTagMode     string
-	lastPatch       MetadataPatch
-	lastImport      ImportItemParams
-	lastBatchImport BatchImportParams
-	lastBatchUpdate BatchUpdateItemsParams
-	lastReorder     []string
-	lastSetGroup    []string
-	lastSetCover    string
-	lastSetRepl     bool
+	settings           Settings
+	bridge             *fakeBridge
+	lastTagMode        string
+	lastBatchImport    BatchImportParams
+	lastBatchUpdate    BatchUpdateItemsParams
+	lastVariantOps     []VariantOperation
+	lastTransfer       CrossLibraryTransferParams
+	lastManageLinks    ManageLibraryLinksParams
+	lastImageIDs       []string
 }
 
 func (f *fakeBackend) GetSettings() Settings { return f.settings }
@@ -99,8 +97,16 @@ func (f *fakeBackend) ListLibraries(context.Context) ([]LibraryInfo, error) {
 	return []LibraryInfo{{ID: "lib1", Name: "Main", Path: "/tmp/main.library", IsActive: true}}, nil
 }
 
-func (f *fakeBackend) GetLibraryStats(context.Context, string) (*LibraryStats, error) {
-	return &LibraryStats{Total: 12, UntaggedCount: 3, UncategorizedCount: 4, TrashCount: 1, TopColors: []string{"#FF0000"}}, nil
+func (f *fakeBackend) GetLibraryStats(_ context.Context, libraries []string) ([]LibraryStats, error) {
+	n := len(libraries)
+	if n == 0 {
+		n = 1
+	}
+	out := make([]LibraryStats, n)
+	for i := range out {
+		out[i] = LibraryStats{Total: 12, UntaggedCount: 3, UncategorizedCount: 4, TrashCount: 1, TopColors: []string{"#FF0000"}}
+	}
+	return out, nil
 }
 
 func (f *fakeBackend) ListFolders(context.Context, string) ([]FolderInfo, error) {
@@ -151,68 +157,92 @@ func (f *fakeBackend) GetItems(_ context.Context, _ string, ids []string) ([]Ite
 	return items, missing, nil
 }
 
-func (f *fakeBackend) GetItemImage(_ context.Context, _ string, itemID string, kind string) (*ItemImage, error) {
-	return &ItemImage{
-		Data:     []byte{0x89, 0x50, 0x4E, 0x47},
-		MimeType: "image/png",
-		Kind:     kind,
-		Width:    100,
-		Height:   100,
-		Filename: itemID + ".png",
-	}, nil
+func (f *fakeBackend) GetItemImages(_ context.Context, _ string, itemIDs []string, kind string) ([]ItemImageEntry, error) {
+	f.lastImageIDs = itemIDs
+	out := make([]ItemImageEntry, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		out = append(out, ItemImageEntry{
+			ItemID: id,
+			Image: &ItemImage{
+				Data:     []byte{0x89, 0x50, 0x4E, 0x47},
+				MimeType: "image/png",
+				Kind:     kind,
+				Width:    100,
+				Height:   100,
+				Filename: id + ".png",
+			},
+		})
+	}
+	return out, nil
 }
 
-func (f *fakeBackend) GetVariantGroup(_ context.Context, _ string, itemID string) (*VariantGroup, error) {
-	return &VariantGroup{
-		Primary:  &ItemSummary{ID: itemID, Name: "Hero"},
-		Variants: []ItemSummary{{ID: "v1", Name: "Hero Alt"}},
-	}, nil
+func (f *fakeBackend) GetVariantGroups(_ context.Context, _ string, itemIDs []string) ([]VariantGroupEntry, error) {
+	out := make([]VariantGroupEntry, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		out = append(out, VariantGroupEntry{
+			ItemID: id,
+			Group: &VariantGroup{
+				Primary:  &ItemSummary{ID: id, Name: "Hero"},
+				Variants: []ItemSummary{{ID: "v1", Name: "Hero Alt"}},
+			},
+		})
+	}
+	return out, nil
 }
 
-func (f *fakeBackend) CreateTag(_ context.Context, _ string, name string) (*TagInfo, error) {
-	return &TagInfo{Name: name}, nil
+func (f *fakeBackend) CreateTags(_ context.Context, _ string, names []string) (*TagBatchResult, error) {
+	results := make([]TagBatchItemResult, len(names))
+	for i, n := range names {
+		results[i] = TagBatchItemResult{Name: n, OK: true, Tag: &TagInfo{Name: n}}
+	}
+	return &TagBatchResult{Total: len(names), Success: len(names), Results: results}, nil
 }
 
-func (f *fakeBackend) DeleteTag(context.Context, string, string) error { return nil }
+func (f *fakeBackend) DeleteTags(_ context.Context, _ string, names []string) (*TagBatchResult, error) {
+	results := make([]TagBatchItemResult, len(names))
+	for i, n := range names {
+		results[i] = TagBatchItemResult{Name: n, OK: true}
+	}
+	return &TagBatchResult{Total: len(names), Success: len(names), Results: results}, nil
+}
 
 func (f *fakeBackend) UpdateItemTags(_ context.Context, _ string, ids []string, mode string, _ []string) (int, error) {
 	f.lastTagMode = mode
 	return len(ids), nil
 }
 
-func (f *fakeBackend) CreateFolder(_ context.Context, _ string, name, parentID string) (*FolderInfo, error) {
-	return &FolderInfo{ID: "f_new", Name: name, ParentID: parentID}, nil
+func (f *fakeBackend) CreateFolders(_ context.Context, _ string, folders []CreateFolderSpec) (*FolderBatchResult, error) {
+	results := make([]FolderBatchItemResult, len(folders))
+	for i, spec := range folders {
+		results[i] = FolderBatchItemResult{
+			Index:    i,
+			FolderID: "f_new",
+			Name:     spec.Name,
+			OK:       true,
+			Folder:   &FolderInfo{ID: "f_new", Name: spec.Name, ParentID: spec.ParentID},
+		}
+	}
+	return &FolderBatchResult{Total: len(folders), Success: len(folders), Results: results}, nil
 }
 
-func (f *fakeBackend) RenameFolder(context.Context, string, string, string) error { return nil }
-func (f *fakeBackend) MoveFolder(context.Context, string, string, string) error   { return nil }
-func (f *fakeBackend) DeleteFolder(context.Context, string, string) error         { return nil }
+func (f *fakeBackend) UpdateFolders(_ context.Context, _ string, updates []UpdateFolderSpec) (*FolderBatchResult, error) {
+	results := make([]FolderBatchItemResult, len(updates))
+	for i, u := range updates {
+		results[i] = FolderBatchItemResult{Index: i, FolderID: u.FolderID, OK: true}
+	}
+	return &FolderBatchResult{Total: len(updates), Success: len(updates), Results: results}, nil
+}
+
+func (f *fakeBackend) DeleteFolders(_ context.Context, _ string, folderIDs []string) (*FolderBatchResult, error) {
+	results := make([]FolderBatchItemResult, len(folderIDs))
+	for i, fid := range folderIDs {
+		results[i] = FolderBatchItemResult{Index: i, FolderID: fid, OK: true}
+	}
+	return &FolderBatchResult{Total: len(folderIDs), Success: len(folderIDs), Results: results}, nil
+}
 
 func (f *fakeBackend) UpdateItemFolders(_ context.Context, _ string, ids []string, _ string, _ []string, _, _ string) (int, error) {
 	return len(ids), nil
-}
-
-func (f *fakeBackend) RenameItem(_ context.Context, _ string, id, name string) (*ItemSummary, error) {
-	return &ItemSummary{ID: id, Name: name}, nil
-}
-
-func (f *fakeBackend) UpdateItemMetadata(_ context.Context, _ string, id string, patch MetadataPatch) (*ItemDetail, error) {
-	f.lastPatch = patch
-	rating := 0
-	if patch.Rating != nil {
-		rating = *patch.Rating
-	}
-	return &ItemDetail{ID: id, Rating: rating}, nil
-}
-
-func (f *fakeBackend) ImportItem(_ context.Context, params ImportItemParams) (*ItemDetail, error) {
-	f.lastImport = params
-	return &ItemDetail{
-		ID:     "imp1",
-		Name:   params.Name,
-		Prompt: params.Prompt,
-		Tags:   params.Tags,
-	}, nil
 }
 
 func (f *fakeBackend) ImportItems(_ context.Context, params BatchImportParams) (*BatchImportResult, error) {
@@ -255,44 +285,36 @@ func (f *fakeBackend) BatchUpdateItems(_ context.Context, params BatchUpdateItem
 	}, nil
 }
 
-func (f *fakeBackend) LinkVariants(_ context.Context, _ string, parentID string, variants []string) (*ItemDetail, error) {
-	return &ItemDetail{ID: parentID, Variants: variants}, nil
-}
-
-func (f *fakeBackend) UnlinkVariant(_ context.Context, _ string, parentID, _ string) (*ItemDetail, error) {
-	return &ItemDetail{ID: parentID}, nil
-}
-
-func (f *fakeBackend) SetPrimaryVariant(_ context.Context, _ string, _, newPrimaryID string) (*ItemDetail, error) {
-	return &ItemDetail{ID: newPrimaryID}, nil
-}
-
-func (f *fakeBackend) ReorderVariants(_ context.Context, _ string, _ string, orderedIDs []string) (*VariantGroup, error) {
-	f.lastReorder = orderedIDs
-	primary := ItemSummary{ID: orderedIDs[0]}
-	variants := make([]ItemSummary, 0, len(orderedIDs)-1)
-	for _, id := range orderedIDs[1:] {
-		variants = append(variants, ItemSummary{ID: id})
-	}
-	return &VariantGroup{Primary: &primary, Variants: variants}, nil
-}
-
-func (f *fakeBackend) SetVariantGroup(_ context.Context, _ string, itemIDs []string, coverID string, replace bool) (*VariantGroup, error) {
-	f.lastSetGroup = itemIDs
-	f.lastSetCover = coverID
-	f.lastSetRepl = replace
-	cover := itemIDs[0]
-	if coverID != "" {
-		cover = coverID
-	}
-	primary := ItemSummary{ID: cover}
-	var variants []ItemSummary
-	for _, id := range itemIDs {
-		if id != cover {
-			variants = append(variants, ItemSummary{ID: id})
+func (f *fakeBackend) UpdateVariantGroups(_ context.Context, _ string, ops []VariantOperation) (*BatchVariantResult, error) {
+	f.lastVariantOps = ops
+	results := make([]VariantOperationResult, len(ops))
+	for i, op := range ops {
+		results[i] = VariantOperationResult{
+			Index:  i,
+			Action: op.Action,
+			OK:     true,
+			Group:  &VariantGroup{Primary: &ItemSummary{ID: "a"}},
 		}
 	}
-	return &VariantGroup{Primary: &primary, Variants: variants}, nil
+	return &BatchVariantResult{Total: len(ops), Success: len(ops), Results: results}, nil
+}
+
+func (f *fakeBackend) TransferItems(_ context.Context, params CrossLibraryTransferParams) (*CrossLibraryTransferResult, error) {
+	f.lastTransfer = params
+	items := make([]CrossLibraryTransferItemResult, len(params.ItemIDs))
+	for i, id := range params.ItemIDs {
+		items[i] = CrossLibraryTransferItemResult{SourceItemID: id, TargetItemID: "dst_" + id}
+	}
+	return &CrossLibraryTransferResult{
+		Action:      params.Action,
+		Transferred: len(params.ItemIDs),
+		Items:       items,
+	}, nil
+}
+
+func (f *fakeBackend) ManageLibraryLinks(_ context.Context, params ManageLibraryLinksParams) (*ManageLibraryLinksResult, error) {
+	f.lastManageLinks = params
+	return &ManageLibraryLinksResult{Action: params.Action, TotalLinks: 2, Healthy: 2}, nil
 }
 
 func (f *fakeBackend) TrashItems(_ context.Context, _ string, ids []string) (int, error) {
@@ -423,7 +445,7 @@ func TestMCPServerSkillToolsAndAuth(t *testing.T) {
 	}
 
 	batchUpdRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "batch_update_items",
+		Name: "update_items",
 		Arguments: map[string]any{
 			"updates": []map[string]any{
 				{"item_id": "lib1:item1", "name": "Renamed", "add_tags": []string{"hero"}},
@@ -432,18 +454,18 @@ func TestMCPServerSkillToolsAndAuth(t *testing.T) {
 		},
 	})
 	if err != nil || batchUpdRes.IsError || len(backend.lastBatchUpdate.Updates) != 2 || backend.lastBatchUpdate.Updates[0].ItemID != "lib1:item1" {
-		t.Fatalf("batch_update_items failed: err=%v res=%+v last=%+v", err, batchUpdRes, backend.lastBatchUpdate)
+		t.Fatalf("update_items failed: err=%v res=%+v last=%+v", err, batchUpdRes, backend.lastBatchUpdate)
 	}
 
 	imgRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "get_item_image",
-		Arguments: map[string]any{"item_id": "item1"},
+		Name:      "get_item_images",
+		Arguments: map[string]any{"item_ids": []string{"item1", "item2"}},
 	})
 	if err != nil || imgRes.IsError {
-		t.Fatalf("get_item_image failed: err=%v res=%+v", err, imgRes)
+		t.Fatalf("get_item_images failed: err=%v res=%+v", err, imgRes)
 	}
-	if len(imgRes.Content) != 2 {
-		t.Fatalf("expected text + image content, got %d", len(imgRes.Content))
+	if len(imgRes.Content) != 4 {
+		t.Fatalf("expected 2x (text + image) content, got %d", len(imgRes.Content))
 	}
 	if img, ok := imgRes.Content[1].(*mcp.ImageContent); !ok || img.MIMEType != "image/png" || len(img.Data) != 4 {
 		t.Fatalf("unexpected image content: %#v", imgRes.Content[1])
@@ -465,18 +487,18 @@ func TestMCPServerSkillToolsAndAuth(t *testing.T) {
 		t.Fatalf("expected trash_items to be blocked when AllowTrash=false, err=%v res=%+v", err, trashBlocked)
 	}
 	delTagBlocked, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "delete_tag",
-		Arguments: map[string]any{"name": "hero"},
+		Name:      "delete_tags",
+		Arguments: map[string]any{"names": []string{"hero"}},
 	})
 	if err != nil || !delTagBlocked.IsError {
-		t.Fatalf("expected delete_tag to be blocked when AllowTrash=false, err=%v res=%+v", err, delTagBlocked)
+		t.Fatalf("expected delete_tags to be blocked when AllowTrash=false, err=%v res=%+v", err, delTagBlocked)
 	}
 	delFolderBlocked, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "delete_folder",
-		Arguments: map[string]any{"folder_id": "f1"},
+		Name:      "delete_folders",
+		Arguments: map[string]any{"folder_ids": []string{"f1"}},
 	})
 	if err != nil || !delFolderBlocked.IsError {
-		t.Fatalf("expected delete_folder to be blocked when AllowTrash=false, err=%v res=%+v", err, delFolderBlocked)
+		t.Fatalf("expected delete_folders to be blocked when AllowTrash=false, err=%v res=%+v", err, delFolderBlocked)
 	}
 
 	backend.settings.AllowTrash = true
@@ -488,42 +510,54 @@ func TestMCPServerSkillToolsAndAuth(t *testing.T) {
 		t.Fatalf("expected trash_items to succeed when AllowTrash=true, err=%v res=%+v", err, trashOK)
 	}
 
-	badImport, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "import_item",
-		Arguments: map[string]any{"file_path": "/a.png", "url": "https://example.com/a.png"},
-	})
-	if err != nil || !badImport.IsError {
-		t.Fatalf("expected import_item with multiple sources to fail, err=%v res=%+v", err, badImport)
-	}
-
-	impRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "import_item",
+	singleImpRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "import_items",
 		Arguments: map[string]any{
-			"base64":   "data:image/png;base64,iVBORw0KGgo=",
-			"filename": "gemini.png",
-			"name":     "Gemini Output",
-			"prompt":   "minimal poster",
-			"tags":     []string{"ai"},
+			"items": []map[string]any{{
+				"base64":   "data:image/png;base64,iVBORw0KGgo=",
+				"filename": "gemini.png",
+				"name":     "Gemini Output",
+				"prompt":   "minimal poster",
+				"tags":     []string{"ai"},
+			}},
 		},
 	})
-	if err != nil || impRes.IsError || backend.lastImport.Filename != "gemini.png" || backend.lastImport.Prompt != "minimal poster" {
-		t.Fatalf("import_item failed: err=%v res=%+v last=%+v", err, impRes, backend.lastImport)
+	if err != nil || singleImpRes.IsError || len(backend.lastBatchImport.Items) != 1 || backend.lastBatchImport.Items[0].Filename != "gemini.png" {
+		t.Fatalf("single import_items failed: err=%v res=%+v last=%+v", err, singleImpRes, backend.lastBatchImport)
 	}
 
-	reorderRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "reorder_variants",
-		Arguments: map[string]any{"item_id": "item1", "ordered_ids": []string{"v1", "item1"}},
+	varOpsRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "update_variant_groups",
+		Arguments: map[string]any{
+			"operations": []map[string]any{
+				{"action": "set", "item_ids": []string{"a", "b", "c"}, "cover_id": "b", "replace": true},
+				{"action": "reorder", "item_id": "item1", "ordered_ids": []string{"v1", "item1"}},
+			},
+		},
 	})
-	if err != nil || reorderRes.IsError || len(backend.lastReorder) != 2 || backend.lastReorder[0] != "v1" {
-		t.Fatalf("reorder_variants failed: err=%v res=%+v last=%v", err, reorderRes, backend.lastReorder)
+	if err != nil || varOpsRes.IsError || len(backend.lastVariantOps) != 2 || backend.lastVariantOps[0].CoverID != "b" {
+		t.Fatalf("update_variant_groups failed: err=%v res=%+v last=%+v", err, varOpsRes, backend.lastVariantOps)
 	}
 
-	setGroupRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "set_variant_group",
-		Arguments: map[string]any{"item_ids": []string{"a", "b", "c"}, "cover_id": "b", "replace": true},
+	xferRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "transfer_items",
+		Arguments: map[string]any{
+			"target_library": "lib2",
+			"item_ids":       []string{"item1"},
+			"action":         "link",
+			"link_sync_mode": "bidirectional",
+		},
 	})
-	if err != nil || setGroupRes.IsError || backend.lastSetCover != "b" || !backend.lastSetRepl {
-		t.Fatalf("set_variant_group failed: err=%v res=%+v", err, setGroupRes)
+	if err != nil || xferRes.IsError || backend.lastTransfer.Action != "link" || len(backend.lastTransfer.ItemIDs) != 1 {
+		t.Fatalf("transfer_items failed: err=%v res=%+v last=%+v", err, xferRes, backend.lastTransfer)
+	}
+
+	scanRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "manage_library_links",
+		Arguments: map[string]any{"action": "scan"},
+	})
+	if err != nil || scanRes.IsError || backend.lastManageLinks.Action != "scan" {
+		t.Fatalf("manage_library_links(scan) failed: err=%v res=%+v", err, scanRes)
 	}
 
 	backend.settings.AllowWrite = false

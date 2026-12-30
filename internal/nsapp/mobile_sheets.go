@@ -740,8 +740,11 @@ func renderMobileBatchActionSheet(cx *nsgocore.Scope, host *Host, ws *Workspace)
 				sel := ws.selectedIDs.Get()
 
 				title := tr.T("mobile.batchTagsTitle")
-				if kind == "folder" {
+				switch kind {
+				case "folder":
 					title = tr.T("mobile.batchFolderTitle")
+				case "library":
+					title = tr.T("crossLibrary.sendToLibrary")
 				}
 
 				var bodyNodes []nsgocore.Node
@@ -807,6 +810,43 @@ func renderMobileBatchActionSheet(cx *nsgocore.Scope, host *Host, ws *Workspace)
 							Style:    nsgocore.Style{Direction: nsgocore.Row, Wrap: nsgocore.Wrap, Gap: 8, Margin: nsgocore.Edges{Top: 6}},
 							Children: chipNodes,
 						})
+					}
+				} else if kind == "library" {
+					otherLibs := ws.OtherLocalLibraries()
+					if len(otherLibs) == 0 {
+						bodyNodes = append(bodyNodes, nsgocore.Text{
+							Content: tr.T("crossLibrary.sourceLibraryUnavailable"),
+							Style:   nsgocore.Style{FontSize: 13, Color: p.fg3},
+						})
+					} else {
+						for _, rawLib := range otherLibs {
+							lib := rawLib
+							bodyNodes = append(bodyNodes, nsgocore.View{
+								TestID: "mobile-batch-library-" + lib.ID,
+								Role:   nsgocore.RoleButton,
+								Style: nsgocore.Style{
+									Direction:    nsgocore.Row,
+									AlignItems:   nsgocore.AlignCenter,
+									Gap:          10,
+									Height:       nsgocore.Pt(44),
+									Padding:      nsgocore.Symmetric(0, 12),
+									CornerRadius: 12,
+									Background:   p.cardBg,
+									Pressed:      &nsgocore.Style{Opacity: nsgocore.Alpha(0.75)},
+								},
+								OnPress: func(nsgocore.PressEvent) {
+									if len(sel) == 0 {
+										return
+									}
+									closeSheet()
+									ws.SendItemsToLibrary(sel, lib.Path, lib.Name)
+								},
+								Children: []nsgocore.Node{
+									icons.Static(icons.ExternalLink(), 16, p.fg2),
+									nsgocore.Text{Content: lib.Name, MaxLines: 1, Style: nsgocore.Style{FontSize: 14, FontWeight: ui.Medium, Color: p.fg1, FlexGrow: 1}},
+								},
+							})
+						}
 					}
 				} else {
 					idx := ws.FolderIndex()

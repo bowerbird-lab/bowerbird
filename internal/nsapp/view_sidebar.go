@@ -1295,6 +1295,13 @@ func renderLibrarySwitcher(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 													}
 												},
 											},
+											desktop.MenuItem{
+												Label: tr.T("crossLibrary.checkLinksMenu"),
+												OnSelect: func() {
+													open.Set(false)
+													ws.OpenBrokenLinksModal()
+												},
+											},
 										)
 									}
 									menuItems = append(menuItems,

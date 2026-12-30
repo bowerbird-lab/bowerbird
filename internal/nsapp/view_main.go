@@ -403,6 +403,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 				},
 			}),
 			renderCrossLibraryTransferModal(cx, host, ws, tr),
+			renderBrokenLinksModal(cx, host, ws, tr),
 			renderPeersModal(cx, host, ws),
 		}
 	})

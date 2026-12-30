@@ -158,9 +158,13 @@ func TestMCPConcurrentImportMemoryAndResourceBounds(t *testing.T) {
 			default:
 				params.URL = fmt.Sprintf("%s/img_%02d.jpg", imgSrv.URL, idx)
 			}
-			_, err := backend.ImportItem(context.Background(), params)
+			res, err := backend.ImportItems(context.Background(), mcpserver.BatchImportParams{
+				Items: []mcpserver.ImportItemParams{params},
+			})
 			if err != nil {
 				errCh <- err
+			} else if res.Failed > 0 {
+				errCh <- fmt.Errorf("import failed: %+v", res.Results)
 			}
 		}(i)
 	}

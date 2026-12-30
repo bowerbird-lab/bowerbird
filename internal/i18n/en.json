@@ -2166,6 +2166,18 @@
     "settingsAlwaysPrompt": "Ask every time on cross-library drop",
     "settingsDefaultAction": "Default Action",
     "settingsDefaultSync": "Default Link Sync Mode",
-    "settingsMoveSource": "When Moving"
+    "settingsMoveSource": "When Moving",
+    "sendToLibrary": "Send to Library",
+    "checkLinksMenu": "Check & Repair Cross-Library Links…",
+    "linkHealthTitle": "Cross-Library Links",
+    "scanningLinks": "Scanning cross-library links…",
+    "linkHealthSummary": "Total links: {{total}} · Healthy: {{healthy}} · Broken: {{broken}}",
+    "allLinksHealthy": "All cross-library links in this library are healthy.",
+    "autoRepair": "Auto Repair",
+    "locateAndRepair": "Locate Library…",
+    "removeBrokenAll": "Remove Broken Links",
+    "repairResultRepaired": "Repaired {{count}} broken link(s)",
+    "repairResultNone": "No additional broken links could be repaired automatically",
+    "brokenRemovedToast": "Removed {{count}} broken link(s)"
   }
 }

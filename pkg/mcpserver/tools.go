@@ -55,7 +55,15 @@ func jsonToolResult(v any) (*mcp.CallToolResult, any, error) {
 type emptyInput struct{}
 
 type libraryInput struct {
-	Library string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path. Defaults to the active library."`
+	Library string `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path. Defaults to the active library."`
+}
+
+type getLibraryStatsInput struct {
+	Libraries []string `json:"libraries,omitempty" jsonschema:"Optional list of library IDs, names, or directory paths to inspect in one call. Omit to inspect the active library."`
+}
+
+type getLibraryStatsOutput struct {
+	Stats []LibraryStats `json:"stats"`
 }
 
 type getSkillOutput struct {
@@ -83,7 +91,7 @@ type listFoldersOutput struct {
 }
 
 type listTagsInput struct {
-	Library string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path. Defaults to the active library."`
+	Library string `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path. Defaults to the active library."`
 	Query   string `json:"query,omitempty" jsonschema:"Optional case-insensitive substring filter for tag names."`
 }
 
@@ -92,7 +100,7 @@ type listTagsOutput struct {
 }
 
 type searchItemsInput struct {
-	Library           string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path. Defaults to the active library."`
+	Library           string   `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path. Defaults to the active library."`
 	Query             string   `json:"query,omitempty" jsonschema:"Optional raw Bowerbird search query (supports operators like tag:, folder:, type:, color:#RRGGBB, orientation:, size:, rating:, has:, no:, is:untagged, is:uncategorized)."`
 	Text              string   `json:"text,omitempty" jsonschema:"Optional free-text search matching name, filename, note, URL, prompt, and tags."`
 	Tags              []string `json:"tags,omitempty" jsonschema:"Filter items that have all specified tag names."`
@@ -117,15 +125,15 @@ type searchItemsInput struct {
 type getRandomItemsInput struct {
 	Library           string   `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path. Defaults to the active library."`
 	Count             int      `json:"count,omitempty" jsonschema:"Number of distinct random items to draw (default 1, max 20)."`
-	Query             string   `json:"query,omitempty" jsonschema:"Optional raw Bowerbird search query (tag:, folder:, type:, color:#RRGGBB, orientation:, size:, rating:, has:, no:, is:untagged, is:uncategorized)."`
+	Query             string   `json:"query,omitempty" jsonschema:"Optional raw Bowerbird search query."`
 	Text              string   `json:"text,omitempty" jsonschema:"Optional free-text filter matching name, filename, note, URL, prompt, and tags."`
 	Tags              []string `json:"tags,omitempty" jsonschema:"Filter items that have all specified tag names."`
 	FolderID          string   `json:"folder_id,omitempty" jsonschema:"Filter items belonging to this folder ID."`
 	IncludeSubfolders bool     `json:"include_subfolders,omitempty" jsonschema:"When folder_id is set, include items in descendant folders as well."`
-	Types             []string `json:"types,omitempty" jsonschema:"Filter by media category (e.g. image, video, audio, document, archive) or file extension (png, jpg, webp, ...)."`
+	Types             []string `json:"types,omitempty" jsonschema:"Filter by media category or file extension."`
 	Color             string   `json:"color,omitempty" jsonschema:"Filter by perceptual color similarity using a #RRGGBB hex value."`
 	Orientation       string   `json:"orientation,omitempty" jsonschema:"Filter by aspect orientation: landscape, portrait, or square."`
-	Size              string   `json:"size,omitempty" jsonschema:"Filter by file size bucket: small (<1MB), medium (1-10MB), or large (>10MB)."`
+	Size              string   `json:"size,omitempty" jsonschema:"Filter by file size bucket: small, medium, or large."`
 	Rating            *int     `json:"rating,omitempty" jsonschema:"Filter by exact star rating (1 to 5)."`
 	Unrated           bool     `json:"unrated,omitempty" jsonschema:"Filter items with no star rating (rating == 0)."`
 	Untagged          bool     `json:"untagged,omitempty" jsonschema:"Filter items with no tags."`
@@ -137,8 +145,8 @@ type getRandomItemsInput struct {
 }
 
 type getItemsInput struct {
-	Library string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path. Defaults to the active library."`
-	ItemIDs []string `json:"item_ids" jsonschema:"List of item IDs to fetch full metadata for (1 to 100)."`
+	Library string   `json:"library,omitempty" jsonschema:"Optional default library ID, name, or directory path. Qualified IDs (<libraryId>:<itemId>) route automatically."`
+	ItemIDs []string `json:"item_ids" jsonschema:"List of item IDs to fetch full metadata for (1 to 100). Pass a single-element list for one item."`
 }
 
 type getItemsOutput struct {
@@ -146,25 +154,24 @@ type getItemsOutput struct {
 	MissingIDs []string     `json:"missingIds,omitempty"`
 }
 
-type getItemImageInput struct {
-	Library string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path. Defaults to the active library."`
-	ItemID  string `json:"item_id" jsonschema:"Target item ID."`
-	Kind    string `json:"kind,omitempty" jsonschema:"Image resolution to load: thumbnail (default, compact) or original."`
+type getItemImagesInput struct {
+	Library string   `json:"library,omitempty" jsonschema:"Optional default library ID, name, or directory path. Qualified IDs (<libraryId>:<itemId>) route automatically."`
+	ItemIDs []string `json:"item_ids" jsonschema:"One or more item IDs to load images for (1 to 10). Pass a single-element list for one image."`
+	Kind    string   `json:"kind,omitempty" jsonschema:"Image resolution to load: thumbnail (default, compact) or original."`
 }
 
-type getVariantGroupInput struct {
-	Library string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path. Defaults to the active library."`
-	ItemID  string `json:"item_id" jsonschema:"Any item ID belonging to a variant stack."`
+type getVariantGroupsInput struct {
+	Library string   `json:"library,omitempty" jsonschema:"Optional default library ID, name, or directory path."`
+	ItemIDs []string `json:"item_ids" jsonschema:"One or more item IDs (raw or <libraryId>:<itemId>) belonging to collections / variant stacks. Pass a single-element list for one group."`
 }
 
-type createTagInput struct {
-	Library string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	Name    string `json:"name" jsonschema:"Tag name to create."`
+type getVariantGroupsOutput struct {
+	Groups []VariantGroupEntry `json:"groups"`
 }
 
-type deleteTagInput struct {
-	Library string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	Name    string `json:"name" jsonschema:"Tag name to delete globally from the library."`
+type tagNamesInput struct {
+	Library string   `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path."`
+	Names   []string `json:"names" jsonschema:"One or more tag names. Pass a single-element list for one tag."`
 }
 
 type statusOutput struct {
@@ -174,66 +181,53 @@ type statusOutput struct {
 }
 
 type updateItemTagsInput struct {
-	Library string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ItemIDs []string `json:"item_ids" jsonschema:"One or more item IDs to update."`
+	Library string   `json:"library,omitempty" jsonschema:"Optional default library ID, name, or directory path."`
+	ItemIDs []string `json:"item_ids" jsonschema:"One or more item IDs (raw or <libraryId>:<itemId>) to update."`
 	Mode    string   `json:"mode" jsonschema:"Operation mode: add, remove, or set (replaces all tags on each item)."`
 	Tags    []string `json:"tags" jsonschema:"Tag names to add, remove, or set."`
 }
 
-type createFolderInput struct {
-	Library  string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
+type createFolderEntry struct {
 	Name     string `json:"name" jsonschema:"Name of the new folder."`
 	ParentID string `json:"parent_id,omitempty" jsonschema:"Optional parent folder ID. Omit to create at the library root."`
 }
 
-type renameFolderInput struct {
-	Library  string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	FolderID string `json:"folder_id" jsonschema:"ID of the folder to rename."`
-	Name     string `json:"name" jsonschema:"New folder name."`
+type createFoldersInput struct {
+	Library string              `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path."`
+	Folders []createFolderEntry `json:"folders" jsonschema:"One or more folders to create. Pass a single-element list for one folder."`
 }
 
-type moveFolderInput struct {
-	Library  string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	FolderID string `json:"folder_id" jsonschema:"ID of the folder to move."`
-	ParentID string `json:"parent_id,omitempty" jsonschema:"New parent folder ID. Leave empty to move to root."`
+type updateFolderEntry struct {
+	FolderID string  `json:"folder_id" jsonschema:"ID of the folder to rename and/or move."`
+	Name     *string `json:"name,omitempty" jsonschema:"Optional new folder name."`
+	ParentID *string `json:"parent_id,omitempty" jsonschema:"Optional new parent folder ID. Pass empty string to move to library root."`
 }
 
-type deleteFolderInput struct {
-	Library  string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	FolderID string `json:"folder_id" jsonschema:"ID of the folder to delete (items remain in the library)."`
+type updateFoldersInput struct {
+	Library string              `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path."`
+	Updates []updateFolderEntry `json:"updates" jsonschema:"One or more folder rename/move updates. Pass a single-element list for one folder."`
+}
+
+type deleteFoldersInput struct {
+	Library   string   `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path."`
+	FolderIDs []string `json:"folder_ids" jsonschema:"One or more folder IDs to delete (items remain in the library). Pass a single-element list for one folder."`
 }
 
 type updateItemFoldersInput struct {
-	Library      string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ItemIDs      []string `json:"item_ids" jsonschema:"One or more item IDs to update."`
+	Library      string   `json:"library,omitempty" jsonschema:"Optional default library ID, name, or directory path."`
+	ItemIDs      []string `json:"item_ids" jsonschema:"One or more item IDs (raw or <libraryId>:<itemId>) to update."`
 	Mode         string   `json:"mode" jsonschema:"Operation mode: add, remove, set (replaces all folders), or move (from_folder_id to to_folder_id)."`
 	FolderIDs    []string `json:"folder_ids,omitempty" jsonschema:"Target folder IDs for add, remove, or set modes."`
 	FromFolderID string   `json:"from_folder_id,omitempty" jsonschema:"Source folder ID when mode is move."`
 	ToFolderID   string   `json:"to_folder_id,omitempty" jsonschema:"Destination folder ID when mode is move."`
 }
 
-type renameItemInput struct {
-	Library string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ItemID  string `json:"item_id" jsonschema:"Item ID to rename."`
-	Name    string `json:"name" jsonschema:"New display name for the item."`
-}
-
-type updateItemMetadataInput struct {
-	Library  string  `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ItemID   string  `json:"item_id" jsonschema:"Item ID to update."`
-	Note     *string `json:"note,omitempty" jsonschema:"Optional note text. Omit to keep existing note."`
-	URL      *string `json:"url,omitempty" jsonschema:"Optional source URL. Omit to keep existing URL."`
-	Rating   *int    `json:"rating,omitempty" jsonschema:"Optional star rating from 0 (unrated) to 5. Omit to keep existing rating."`
-	Prompt   *string `json:"prompt,omitempty" jsonschema:"Optional AI generation prompt. Omit to keep existing prompt."`
-	Favorite *bool   `json:"favorite,omitempty" jsonschema:"Optional favorite state (toggles the built-in favorite tag). Omit to leave unchanged."`
-}
-
 type importItemInput struct {
-	Library   string            `json:"library,omitempty" jsonschema:"Optional target library ID or directory path. Defaults to the active library."`
+	Library   string            `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path. Defaults to top-level library or active library."`
 	FilePath  string            `json:"file_path,omitempty" jsonschema:"Absolute path to a local image or media file to copy into the library. Provide exactly one of file_path, url, or base64."`
 	URL       string            `json:"url,omitempty" jsonschema:"Remote http/https media URL (or data: URI) to download and save into the library. Provide exactly one of file_path, url, or base64."`
-	Base64    string            `json:"base64,omitempty" jsonschema:"Base64-encoded image/media bytes or data:<mime>;base64,... URI (ideal for AI-generated images). Provide exactly one of file_path, url, or base64."`
-	Filename  string            `json:"filename,omitempty" jsonschema:"Optional filename with extension (recommended when using base64, e.g. hero.png). Auto-detected from bytes/URL if omitted."`
+	Base64    string            `json:"base64,omitempty" jsonschema:"Base64-encoded image/media bytes or data:<mime>;base64,... URI. Provide exactly one of file_path, url, or base64."`
+	Filename  string            `json:"filename,omitempty" jsonschema:"Optional filename with extension (recommended when using base64, e.g. hero.png)."`
 	Name      string            `json:"name,omitempty" jsonschema:"Optional display name for the saved item."`
 	Note      string            `json:"note,omitempty" jsonschema:"Optional note or description."`
 	SourceURL string            `json:"source_url,omitempty" jsonschema:"Optional source webpage/reference URL to attach as metadata."`
@@ -243,11 +237,11 @@ type importItemInput struct {
 	Tags      []string          `json:"tags,omitempty" jsonschema:"Optional tags to attach to the imported item."`
 	FolderIDs []string          `json:"folder_ids,omitempty" jsonschema:"Optional folder IDs to place the imported item into."`
 	Headers   map[string]string `json:"headers,omitempty" jsonschema:"Optional HTTP request headers when importing from url."`
-	ParentID  string            `json:"parent_id,omitempty" jsonschema:"Optional existing item ID (raw or <libraryId>:<itemId>) to attach this imported item to as a page in its collection / page group."`
+	ParentID  string            `json:"parent_id,omitempty" jsonschema:"Optional existing item ID (raw or <libraryId>:<itemId>) to attach this imported item to as a page in its collection."`
 }
 
 type importItemsInput struct {
-	Library           string            `json:"library,omitempty" jsonschema:"Optional default target library ID or directory path for all items in the batch."`
+	Library           string            `json:"library,omitempty" jsonschema:"Optional default target library ID, name, or directory path for all items in the batch."`
 	Tags              []string          `json:"tags,omitempty" jsonschema:"Optional default tags merged onto every imported item."`
 	FolderIDs         []string          `json:"folder_ids,omitempty" jsonschema:"Optional default folder IDs merged onto every imported item."`
 	SourceURL         string            `json:"source_url,omitempty" jsonschema:"Optional default source URL used when an item omits source_url."`
@@ -257,10 +251,10 @@ type importItemsInput struct {
 	Favorite          bool              `json:"favorite,omitempty" jsonschema:"When true, mark imported items as favorite unless overridden."`
 	ParentID          string            `json:"parent_id,omitempty" jsonschema:"Optional existing item ID (raw or <libraryId>:<itemId>) to attach all imported items to as pages."`
 	GroupAsCollection bool              `json:"group_as_collection,omitempty" jsonschema:"When true and at least 2 items succeed in the same library (with no parent_id), link them into a collection / page group with the first succeeded item as cover."`
-	Items             []importItemInput `json:"items" jsonschema:"List of assets to import (1 to 50). Each item must specify exactly one of file_path, url, or base64."`
+	Items             []importItemInput `json:"items" jsonschema:"List of assets to import (1 to 50). Pass a single-element list to import one item."`
 }
 
-type batchUpdateItemEntry struct {
+type updateItemEntry struct {
 	ItemID          string   `json:"item_id" jsonschema:"Target item ID (raw or library-qualified <libraryId>:<itemId>)."`
 	Name            *string  `json:"name,omitempty" jsonschema:"Optional new display name."`
 	Note            *string  `json:"note,omitempty" jsonschema:"Optional note text. Omit to keep existing note."`
@@ -274,47 +268,52 @@ type batchUpdateItemEntry struct {
 	AddFolderIDs    []string `json:"add_folder_ids,omitempty" jsonschema:"Optional folder IDs to add."`
 	RemoveFolderIDs []string `json:"remove_folder_ids,omitempty" jsonschema:"Optional folder IDs to remove."`
 	SetFolderIDs    []string `json:"set_folder_ids,omitempty" jsonschema:"Optional full replacement folder ID list (ignored if omitted)."`
+	LinkSyncMode    *string  `json:"link_sync_mode,omitempty" jsonschema:"For cross-library linked items only: bidirectional or local."`
 }
 
-type batchUpdateItemsInput struct {
-	Library string                 `json:"library,omitempty" jsonschema:"Optional default library ID or directory path. Qualified item IDs (<libraryId>:<itemId>) automatically route to their library."`
-	Updates []batchUpdateItemEntry `json:"updates" jsonschema:"List of per-item update patches (1 to 200)."`
+type updateItemsInput struct {
+	Library string            `json:"library,omitempty" jsonschema:"Optional default library ID, name, or directory path. Qualified item IDs (<libraryId>:<itemId>) automatically route to their library."`
+	Updates []updateItemEntry `json:"updates" jsonschema:"List of per-item update patches (1 to 200). Pass a single-element list to update one item."`
 }
 
-type linkVariantsInput struct {
-	Library    string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ParentID   string   `json:"parent_id" jsonschema:"Cover / primary item ID of the collection (page group / variant stack)."`
-	VariantIDs []string `json:"variant_ids" jsonschema:"One or more item IDs to attach as pages/variants."`
+type variantOperationEntry struct {
+	Action       string   `json:"action" jsonschema:"Operation type: set (create/configure group from item_ids), link (attach variant_ids to parent_id), unlink (detach variant_ids from parent_id), set_primary (promote new_primary_id under parent_id), or reorder (set exact ordered_ids for item_id)."`
+	ParentID     string   `json:"parent_id,omitempty" jsonschema:"Cover / primary item ID (for link, unlink, set_primary)."`
+	ItemID       string   `json:"item_id,omitempty" jsonschema:"Any member item ID of the collection (for reorder)."`
+	CoverID      string   `json:"cover_id,omitempty" jsonschema:"Optional cover item ID (for set; defaults to first in item_ids)."`
+	NewPrimaryID string   `json:"new_primary_id,omitempty" jsonschema:"Member item ID to promote as cover (for set_primary)."`
+	ItemIDs      []string `json:"item_ids,omitempty" jsonschema:"Two or more item IDs in desired page order (for set)."`
+	VariantIDs   []string `json:"variant_ids,omitempty" jsonschema:"One or more member item IDs (for link or unlink)."`
+	OrderedIDs   []string `json:"ordered_ids,omitempty" jsonschema:"Desired item IDs in order; first becomes cover (for reorder)."`
+	Replace      bool     `json:"replace,omitempty" jsonschema:"When true with action=set, unlink existing members not listed in item_ids."`
 }
 
-type unlinkVariantInput struct {
-	Library   string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ParentID  string `json:"parent_id" jsonschema:"Cover / primary item ID of the collection (page group / variant stack)."`
-	VariantID string `json:"variant_id" jsonschema:"Member item ID to remove from the collection."`
+type updateVariantGroupsInput struct {
+	Library    string                  `json:"library,omitempty" jsonschema:"Optional default library ID, name, or directory path."`
+	Operations []variantOperationEntry `json:"operations" jsonschema:"One or more collection / variant stack operations. Pass a single-element list for one operation."`
 }
 
-type setPrimaryVariantInput struct {
-	Library      string `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ParentID     string `json:"parent_id" jsonschema:"Current cover / primary item ID of the collection (page group / variant stack)."`
-	NewPrimaryID string `json:"new_primary_id" jsonschema:"Member item ID to promote as the new cover / primary item."`
+type transferItemsInput struct {
+	SourceLibrary      string   `json:"source_library,omitempty" jsonschema:"Optional source library ID, name, or path. Defaults to active library or library embedded in qualified item_ids."`
+	TargetLibrary      string   `json:"target_library" jsonschema:"Target library ID, name, or directory path."`
+	ItemIDs            []string `json:"item_ids" jsonschema:"One or more item IDs (raw or <libraryId>:<itemId>) to transfer. Pass a single-element list for one item."`
+	Action             string   `json:"action" jsonschema:"Transfer action: move, copy, or link (database-driven cross-library link without copying files)."`
+	TargetFolderID     string   `json:"target_folder_id,omitempty" jsonschema:"Optional folder ID in the target library."`
+	LinkSyncMode       string   `json:"link_sync_mode,omitempty" jsonschema:"Optional metadata sync mode for link action: bidirectional (default) or local."`
+	MoveSourceBehavior string   `json:"move_source_behavior,omitempty" jsonschema:"Optional source handling for move action: trash (default, recoverable) or delete."`
 }
 
-type reorderVariantsInput struct {
-	Library    string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ItemID     string   `json:"item_id" jsonschema:"Any item ID belonging to the collection (page group / variant stack)."`
-	OrderedIDs []string `json:"ordered_ids" jsonschema:"Desired item IDs in order. The first ID becomes the cover (primary item); remaining members follow in order."`
-}
-
-type setVariantGroupInput struct {
-	Library string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ItemIDs []string `json:"item_ids" jsonschema:"Two or more item IDs to form or update a collection (page group / variant stack), in desired page order."`
-	CoverID string   `json:"cover_id,omitempty" jsonschema:"Optional item ID to set as the cover (primary item). Defaults to the first item in item_ids."`
-	Replace bool     `json:"replace,omitempty" jsonschema:"When true, unlink any existing members of the cover's collection that are not in item_ids."`
+type manageLibraryLinksInput struct {
+	Library              string   `json:"library,omitempty" jsonschema:"Optional target library ID, name, or directory path. Defaults to the active library."`
+	Action               string   `json:"action" jsonschema:"Link management action: scan (check all links), repair (auto-repair broken links), materialize (convert links to local copies), set_sync_mode (update link sync mode), or remove_broken (delete broken link records only)."`
+	ItemIDs              []string `json:"item_ids,omitempty" jsonschema:"Optional linked item IDs (required for materialize and set_sync_mode; optional filter for repair and remove_broken)."`
+	FallbackLibraryPaths []string `json:"fallback_library_paths,omitempty" jsonschema:"Optional library directories to search when action=repair."`
+	SyncMode             string   `json:"sync_mode,omitempty" jsonschema:"Target sync mode when action=set_sync_mode: bidirectional or local."`
 }
 
 type itemIDsInput struct {
-	Library string   `json:"library,omitempty" jsonschema:"Optional target library ID or directory path."`
-	ItemIDs []string `json:"item_ids" jsonschema:"One or more item IDs."`
+	Library string   `json:"library,omitempty" jsonschema:"Optional default library ID, name, or directory path."`
+	ItemIDs []string `json:"item_ids" jsonschema:"One or more item IDs (raw or <libraryId>:<itemId>). Pass a single-element list for one item."`
 }
 
 type setWorkspaceViewInput struct {
@@ -331,7 +330,7 @@ type setWorkspaceViewInput struct {
 func (s *Server) registerTools() {
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_skill",
-		Description: "Return the bundled Bowerbird MCP skill markdown guide explaining atomic tool composition, search query syntax, and best practices.",
+		Description: "Return the bundled Bowerbird MCP skill markdown guide explaining batch tool composition, cross-library operations, search query syntax, and best practices.",
 		Annotations: readOnlyAnnotations("Get Bowerbird Skill"),
 	}, func(_ context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, getSkillOutput, error) {
 		return nil, getSkillOutput{
@@ -386,7 +385,7 @@ func (s *Server) registerTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "list_libraries",
-		Description: "List the active Bowerbird library and recent libraries available on this computer.",
+		Description: "List the active Bowerbird library and recent/registered libraries available on this computer.",
 		Annotations: readOnlyAnnotations("List Libraries"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, listLibrariesOutput, error) {
 		libs, err := s.backend.ListLibraries(ctx)
@@ -401,14 +400,17 @@ func (s *Server) registerTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_library_stats",
-		Description: "Get overview statistics for a library: total items, untagged count, uncategorized count, trash count, total byte size, and top dominant colors.",
+		Description: "Get overview statistics for one or more libraries (omit libraries for the active library): total items, untagged count, uncategorized count, trash count, total byte size, and top dominant colors.",
 		Annotations: readOnlyAnnotations("Get Library Stats"),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in libraryInput) (*mcp.CallToolResult, *LibraryStats, error) {
-		stats, err := s.backend.GetLibraryStats(ctx, in.Library)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getLibraryStatsInput) (*mcp.CallToolResult, getLibraryStatsOutput, error) {
+		stats, err := s.backend.GetLibraryStats(ctx, cleanNonEmpty(in.Libraries))
 		if err != nil {
-			return toolError(err), nil, nil
+			return toolError(err), getLibraryStatsOutput{}, nil
 		}
-		return nil, stats, nil
+		if stats == nil {
+			stats = []LibraryStats{}
+		}
+		return nil, getLibraryStatsOutput{Stats: stats}, nil
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
@@ -443,7 +445,7 @@ func (s *Server) registerTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "search_items",
-		Description: "Search and filter library items using Bowerbird query syntax and/or structured filters. Returns paginated lightweight summaries.",
+		Description: "Search and filter library items using Bowerbird query syntax and/or structured filters. Returns paginated lightweight summaries including cross-library link status.",
 		Annotations: readOnlyAnnotations("Search Items"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in searchItemsInput) (*mcp.CallToolResult, *SearchResult, error) {
 		limit := in.Limit
@@ -490,7 +492,7 @@ func (s *Server) registerTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_random_items",
-		Description: "Draw one or more distinct random items from a library (optionally filtered by query, tags, folder, types, color, orientation, size, or rating) and return their full metadata. Pass library to pick from a specific library; call get_item_image on a returned ID to view the image.",
+		Description: "Draw one or more distinct random items from a library (optionally filtered) and return their full metadata. Call get_item_images with returned IDs to visually inspect them.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Get Random Items",
 			ReadOnlyHint:    true,
@@ -538,8 +540,8 @@ func (s *Server) registerTools() {
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_items",
-		Description: "Batch-fetch full metadata (note, URL, prompt, palette, EXIF, versions, variants, file path, libraryId, qualifiedId) for one or more item IDs. Supports raw IDs and library-qualified <libraryId>:<itemId> references (even across libraries).",
-		Annotations: readOnlyAnnotations("Get Item Details"),
+		Description: "Batch-fetch full metadata (note, URL, prompt, palette, EXIF, versions, variants, cross-library link fields, file path, libraryId, qualifiedId) for one or more item IDs (pass 1 ID for a single item). Supports raw IDs and <libraryId>:<itemId> across libraries.",
+		Annotations: readOnlyAnnotations("Get Items"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getItemsInput) (*mcp.CallToolResult, getItemsOutput, error) {
 		ids := cleanNonEmpty(in.ItemIDs)
 		if len(ids) == 0 {
@@ -559,13 +561,16 @@ func (s *Server) registerTools() {
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "get_item_image",
-		Description: "Load an item's thumbnail (default) or original image as multimodal ImageContent for visual inspection.",
-		Annotations: readOnlyAnnotations("Get Item Image"),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getItemImageInput) (*mcp.CallToolResult, any, error) {
-		id := strings.TrimSpace(in.ItemID)
-		if id == "" {
-			return toolError(errors.New("item_id is required")), nil, nil
+		Name:        "get_item_images",
+		Description: "Load thumbnails (default) or original images as multimodal ImageContent for one or more items (1 to 10; pass a single ID for one image). Supports raw IDs and <libraryId>:<itemId> across libraries.",
+		Annotations: readOnlyAnnotations("Get Item Images"),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getItemImagesInput) (*mcp.CallToolResult, any, error) {
+		ids := cleanNonEmpty(in.ItemIDs)
+		if len(ids) == 0 {
+			return toolError(errors.New("item_ids must contain at least one ID")), nil, nil
+		}
+		if len(ids) > MaxBatchImageFetch {
+			return toolError(fmt.Errorf("item_ids exceeds maximum batch size of %d", MaxBatchImageFetch)), nil, nil
 		}
 		kind := strings.ToLower(strings.TrimSpace(in.Kind))
 		if kind == "" {
@@ -574,77 +579,104 @@ func (s *Server) registerTools() {
 		if kind != "thumbnail" && kind != "original" {
 			return toolError(errors.New("kind must be thumbnail or original")), nil, nil
 		}
-		img, err := s.backend.GetItemImage(ctx, in.Library, id, kind)
+		entries, err := s.backend.GetItemImages(ctx, in.Library, ids, kind)
 		if err != nil {
 			return toolError(err), nil, nil
 		}
-		if len(img.Data) > MaxImageBytes {
-			return toolError(fmt.Errorf("image size %d bytes exceeds limit of %d bytes; try kind=\"thumbnail\"", len(img.Data), MaxImageBytes)), nil, nil
-		}
-		metaText := fmt.Sprintf("item_id=%s kind=%s filename=%s mime=%s dimensions=%dx%d bytes=%d",
-			id, img.Kind, img.Filename, img.MimeType, img.Width, img.Height, len(img.Data))
-		return &mcp.CallToolResult{
-			Content: []mcp.Content{
+		content := make([]mcp.Content, 0, len(entries)*2)
+		loaded := 0
+		var totalBytes int
+		for _, entry := range entries {
+			if entry.Error != "" || entry.Image == nil {
+				errMsg := entry.Error
+				if errMsg == "" {
+					errMsg = "image unavailable"
+				}
+				content = append(content, &mcp.TextContent{Text: fmt.Sprintf("item_id=%s error=%s", entry.ItemID, errMsg)})
+				continue
+			}
+			img := entry.Image
+			if len(img.Data) > MaxImageBytes {
+				content = append(content, &mcp.TextContent{Text: fmt.Sprintf("item_id=%s error=image size %d bytes exceeds limit of %d bytes; try kind=\"thumbnail\"", entry.ItemID, len(img.Data), MaxImageBytes)})
+				continue
+			}
+			totalBytes += len(img.Data)
+			if totalBytes > MaxImageBytes*4 {
+				content = append(content, &mcp.TextContent{Text: fmt.Sprintf("item_id=%s error=batch payload size limit exceeded; request fewer original images or use kind=\"thumbnail\"", entry.ItemID)})
+				continue
+			}
+			metaText := fmt.Sprintf("item_id=%s kind=%s filename=%s mime=%s dimensions=%dx%d bytes=%d",
+				entry.ItemID, img.Kind, img.Filename, img.MimeType, img.Width, img.Height, len(img.Data))
+			content = append(content,
 				&mcp.TextContent{Text: metaText},
 				&mcp.ImageContent{Data: img.Data, MIMEType: img.MimeType},
-			},
-		}, nil, nil
+			)
+			loaded++
+		}
+		if loaded == 0 && len(entries) == 1 && entries[0].Error != "" {
+			return toolError(errors.New(entries[0].Error)), nil, nil
+		}
+		return &mcp.CallToolResult{Content: content}, nil, nil
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "get_variant_group",
-		Description: "Inspect a collection / page group (variant stack): returns the cover (primary) item and all ordered member pages.",
-		Annotations: readOnlyAnnotations("Get Variant Group"),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getVariantGroupInput) (*mcp.CallToolResult, *VariantGroup, error) {
-		id := strings.TrimSpace(in.ItemID)
-		if id == "" {
-			return toolError(errors.New("item_id is required")), nil, nil
+		Name:        "get_variant_groups",
+		Description: "Batch-inspect one or more collections / page groups (variant stacks): returns cover (primary) and ordered member pages for each requested item_id.",
+		Annotations: readOnlyAnnotations("Get Variant Groups"),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getVariantGroupsInput) (*mcp.CallToolResult, getVariantGroupsOutput, error) {
+		ids := cleanNonEmpty(in.ItemIDs)
+		if len(ids) == 0 {
+			return toolError(errors.New("item_ids must contain at least one ID")), getVariantGroupsOutput{}, nil
 		}
-		group, err := s.backend.GetVariantGroup(ctx, in.Library, id)
+		if len(ids) > MaxBatchItemFetch {
+			return toolError(fmt.Errorf("item_ids exceeds maximum batch size of %d", MaxBatchItemFetch)), getVariantGroupsOutput{}, nil
+		}
+		groups, err := s.backend.GetVariantGroups(ctx, in.Library, ids)
 		if err != nil {
-			return toolError(err), nil, nil
+			return toolError(err), getVariantGroupsOutput{}, nil
 		}
-		if group.Variants == nil {
-			group.Variants = []ItemSummary{}
+		if groups == nil {
+			groups = []VariantGroupEntry{}
 		}
-		return nil, group, nil
+		return nil, getVariantGroupsOutput{Groups: groups}, nil
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "create_tag",
-		Description: "Create a tag in the library if it does not already exist.",
-		Annotations: writeAnnotations("Create Tag", false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createTagInput) (*mcp.CallToolResult, *TagInfo, error) {
+		Name:        "create_tags",
+		Description: "Create one or more tags in the library if they do not already exist (pass 1 name for a single tag).",
+		Annotations: writeAnnotations("Create Tags", false, true),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in tagNamesInput) (*mcp.CallToolResult, *TagBatchResult, error) {
 		if err := s.requireWrite(); err != nil {
 			return toolError(err), nil, nil
 		}
-		name := strings.TrimSpace(in.Name)
-		if name == "" {
-			return toolError(errors.New("name is required")), nil, nil
+		names := cleanNonEmpty(in.Names)
+		if len(names) == 0 {
+			return toolError(errors.New("names must contain at least one tag name")), nil, nil
 		}
-		tag, err := s.backend.CreateTag(ctx, in.Library, name)
+		res, err := s.backend.CreateTags(ctx, in.Library, names)
 		if err != nil {
 			return toolError(err), nil, nil
 		}
-		return nil, tag, nil
+		return nil, res, nil
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "delete_tag",
-		Description: "Delete a tag globally from the library and unlink it from all items. Disabled by default; requires enabling delete/trash permission in Bowerbird Settings -> MCP.",
-		Annotations: writeAnnotations("Delete Tag", true, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteTagInput) (*mcp.CallToolResult, statusOutput, error) {
+		Name:        "delete_tags",
+		Description: "Delete one or more tags globally from the library and unlink them from all items. Requires enabling delete/trash permission in Bowerbird Settings -> MCP.",
+		Annotations: writeAnnotations("Delete Tags", true, true),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in tagNamesInput) (*mcp.CallToolResult, *TagBatchResult, error) {
 		if err := s.requireTrash(); err != nil {
-			return toolError(err), statusOutput{}, nil
+			return toolError(err), nil, nil
 		}
-		name := strings.TrimSpace(in.Name)
-		if name == "" {
-			return toolError(errors.New("name is required")), statusOutput{}, nil
+		names := cleanNonEmpty(in.Names)
+		if len(names) == 0 {
+			return toolError(errors.New("names must contain at least one tag name")), nil, nil
 		}
-		if err := s.backend.DeleteTag(ctx, in.Library, name); err != nil {
-			return toolError(err), statusOutput{}, nil
+		res, err := s.backend.DeleteTags(ctx, in.Library, names)
+		if err != nil {
+			return toolError(err), nil, nil
 		}
-		return nil, statusOutput{OK: true, Message: "tag deleted"}, nil
+		return nil, res, nil
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
@@ -675,73 +707,74 @@ func (s *Server) registerTools() {
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "create_folder",
-		Description: "Create a new folder at the library root or under a parent folder.",
-		Annotations: writeAnnotations("Create Folder", false, false),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createFolderInput) (*mcp.CallToolResult, any, error) {
+		Name:        "create_folders",
+		Description: "Create one or more folders at the library root or under parent folders (pass 1 entry for a single folder).",
+		Annotations: writeAnnotations("Create Folders", false, false),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createFoldersInput) (*mcp.CallToolResult, any, error) {
 		if err := s.requireWrite(); err != nil {
 			return toolError(err), nil, nil
 		}
-		name := strings.TrimSpace(in.Name)
-		if name == "" {
-			return toolError(errors.New("name is required")), nil, nil
+		if len(in.Folders) == 0 {
+			return toolError(errors.New("folders must contain at least one entry")), nil, nil
 		}
-		folder, err := s.backend.CreateFolder(ctx, in.Library, name, strings.TrimSpace(in.ParentID))
+		specs := make([]CreateFolderSpec, len(in.Folders))
+		for i, f := range in.Folders {
+			specs[i] = CreateFolderSpec{
+				Name:     strings.TrimSpace(f.Name),
+				ParentID: strings.TrimSpace(f.ParentID),
+			}
+		}
+		res, err := s.backend.CreateFolders(ctx, in.Library, specs)
 		if err != nil {
 			return toolError(err), nil, nil
 		}
-		return jsonToolResult(folder)
+		return jsonToolResult(res)
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "rename_folder",
-		Description: "Rename an existing folder.",
-		Annotations: writeAnnotations("Rename Folder", false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in renameFolderInput) (*mcp.CallToolResult, statusOutput, error) {
+		Name:        "update_folders",
+		Description: "Batch-rename and/or move one or more folders (pass 1 entry for a single folder; set parent_id=\"\" to move to root).",
+		Annotations: writeAnnotations("Update Folders", false, true),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateFoldersInput) (*mcp.CallToolResult, any, error) {
 		if err := s.requireWrite(); err != nil {
-			return toolError(err), statusOutput{}, nil
+			return toolError(err), nil, nil
 		}
-		if strings.TrimSpace(in.FolderID) == "" || strings.TrimSpace(in.Name) == "" {
-			return toolError(errors.New("folder_id and name are required")), statusOutput{}, nil
+		if len(in.Updates) == 0 {
+			return toolError(errors.New("updates must contain at least one entry")), nil, nil
 		}
-		if err := s.backend.RenameFolder(ctx, in.Library, strings.TrimSpace(in.FolderID), strings.TrimSpace(in.Name)); err != nil {
-			return toolError(err), statusOutput{}, nil
+		specs := make([]UpdateFolderSpec, len(in.Updates))
+		for i, u := range in.Updates {
+			specs[i] = UpdateFolderSpec{
+				FolderID:    strings.TrimSpace(u.FolderID),
+				Name:        u.Name,
+				ParentID:    u.ParentID,
+				HasParentID: u.ParentID != nil,
+			}
 		}
-		return nil, statusOutput{OK: true, Updated: 1}, nil
+		res, err := s.backend.UpdateFolders(ctx, in.Library, specs)
+		if err != nil {
+			return toolError(err), nil, nil
+		}
+		return jsonToolResult(res)
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "move_folder",
-		Description: "Move a folder under another parent folder, or to the root when parent_id is empty.",
-		Annotations: writeAnnotations("Move Folder", false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in moveFolderInput) (*mcp.CallToolResult, statusOutput, error) {
-		if err := s.requireWrite(); err != nil {
-			return toolError(err), statusOutput{}, nil
-		}
-		if strings.TrimSpace(in.FolderID) == "" {
-			return toolError(errors.New("folder_id is required")), statusOutput{}, nil
-		}
-		if err := s.backend.MoveFolder(ctx, in.Library, strings.TrimSpace(in.FolderID), strings.TrimSpace(in.ParentID)); err != nil {
-			return toolError(err), statusOutput{}, nil
-		}
-		return nil, statusOutput{OK: true, Updated: 1}, nil
-	})
-
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "delete_folder",
-		Description: "Delete a folder from the hierarchy. Items inside are not deleted from the library. Disabled by default; requires enabling delete/trash permission in Bowerbird Settings -> MCP.",
-		Annotations: writeAnnotations("Delete Folder", true, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteFolderInput) (*mcp.CallToolResult, statusOutput, error) {
+		Name:        "delete_folders",
+		Description: "Delete one or more folders from the hierarchy without deleting items inside. Requires enabling delete/trash permission in Bowerbird Settings -> MCP.",
+		Annotations: writeAnnotations("Delete Folders", true, true),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteFoldersInput) (*mcp.CallToolResult, any, error) {
 		if err := s.requireTrash(); err != nil {
-			return toolError(err), statusOutput{}, nil
+			return toolError(err), nil, nil
 		}
-		if strings.TrimSpace(in.FolderID) == "" {
-			return toolError(errors.New("folder_id is required")), statusOutput{}, nil
+		ids := cleanNonEmpty(in.FolderIDs)
+		if len(ids) == 0 {
+			return toolError(errors.New("folder_ids must contain at least one ID")), nil, nil
 		}
-		if err := s.backend.DeleteFolder(ctx, in.Library, strings.TrimSpace(in.FolderID)); err != nil {
-			return toolError(err), statusOutput{}, nil
+		res, err := s.backend.DeleteFolders(ctx, in.Library, ids)
+		if err != nil {
+			return toolError(err), nil, nil
 		}
-		return nil, statusOutput{OK: true, Updated: 1}, nil
+		return jsonToolResult(res)
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
@@ -781,119 +814,9 @@ func (s *Server) registerTools() {
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "rename_item",
-		Description: "Rename an item's display name.",
-		Annotations: writeAnnotations("Rename Item", false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in renameItemInput) (*mcp.CallToolResult, *ItemSummary, error) {
-		if err := s.requireWrite(); err != nil {
-			return toolError(err), nil, nil
-		}
-		if strings.TrimSpace(in.ItemID) == "" || strings.TrimSpace(in.Name) == "" {
-			return toolError(errors.New("item_id and name are required")), nil, nil
-		}
-		updated, err := s.backend.RenameItem(ctx, in.Library, strings.TrimSpace(in.ItemID), strings.TrimSpace(in.Name))
-		if err != nil {
-			return toolError(err), nil, nil
-		}
-		return nil, updated, nil
-	})
-
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "update_item_metadata",
-		Description: "Partially update an item's note, URL, rating (0-5), prompt, or favorite state. Omitted fields remain unchanged.",
-		Annotations: writeAnnotations("Update Item Metadata", false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateItemMetadataInput) (*mcp.CallToolResult, *ItemDetail, error) {
-		if err := s.requireWrite(); err != nil {
-			return toolError(err), nil, nil
-		}
-		id := strings.TrimSpace(in.ItemID)
-		if id == "" {
-			return toolError(errors.New("item_id is required")), nil, nil
-		}
-		if in.Rating != nil && (*in.Rating < 0 || *in.Rating > 5) {
-			return toolError(errors.New("rating must be between 0 and 5")), nil, nil
-		}
-		if in.Note == nil && in.URL == nil && in.Rating == nil && in.Prompt == nil && in.Favorite == nil {
-			return toolError(errors.New("at least one metadata field must be provided")), nil, nil
-		}
-		updated, err := s.backend.UpdateItemMetadata(ctx, in.Library, id, MetadataPatch{
-			Note:     in.Note,
-			URL:      in.URL,
-			Rating:   in.Rating,
-			Prompt:   in.Prompt,
-			Favorite: in.Favorite,
-		})
-		if err != nil {
-			return toolError(err), nil, nil
-		}
-		return nil, updated, nil
-	})
-
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "import_item",
-		Description: "Import and save an image or media asset into the library from a local file_path, a remote url, or base64/data URI (e.g. AI-generated images). Supports setting name, prompt, note, source_url, rating, favorite, tags, folders, and optionally attaching to an existing collection (parent_id). Automatically deduplicates by SHA-256.",
-		Annotations: writeAnnotations("Import Item", false, false),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in importItemInput) (*mcp.CallToolResult, *ItemDetail, error) {
-		if err := s.requireWrite(); err != nil {
-			return toolError(err), nil, nil
-		}
-		filePath := strings.TrimSpace(in.FilePath)
-		rawURL := strings.TrimSpace(in.URL)
-		b64 := strings.TrimSpace(in.Base64)
-		sourceCount := 0
-		if filePath != "" {
-			sourceCount++
-		}
-		if rawURL != "" {
-			sourceCount++
-		}
-		if b64 != "" {
-			sourceCount++
-		}
-		if sourceCount == 0 {
-			return toolError(errors.New("exactly one of file_path, url, or base64 is required")), nil, nil
-		}
-		if sourceCount > 1 {
-			return toolError(errors.New("provide only one source: file_path, url, or base64")), nil, nil
-		}
-		rating := 0
-		if in.Rating != nil {
-			if *in.Rating < 0 || *in.Rating > 5 {
-				return toolError(errors.New("rating must be between 0 and 5")), nil, nil
-			}
-			rating = *in.Rating
-		}
-		params := ImportItemParams{
-			Library:   in.Library,
-			FilePath:  filePath,
-			URL:       rawURL,
-			Base64:    b64,
-			Filename:  strings.TrimSpace(in.Filename),
-			Name:      strings.TrimSpace(in.Name),
-			Note:      in.Note,
-			SourceURL: strings.TrimSpace(in.SourceURL),
-			Prompt:    in.Prompt,
-			Rating:    rating,
-			Favorite:  in.Favorite,
-			Tags:      cleanNonEmpty(in.Tags),
-			FolderIDs: cleanNonEmpty(in.FolderIDs),
-			Headers:   in.Headers,
-			ParentID:  strings.TrimSpace(in.ParentID),
-		}
-		in.Base64 = ""
-		b64 = ""
-		imported, err := s.backend.ImportItem(ctx, params)
-		params.Base64 = ""
-		if err != nil {
-			return toolError(err), nil, nil
-		}
-		return nil, imported, nil
-	})
-
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "import_items",
-		Description: "Batch-import up to 50 images or media assets into Bowerbird in one call (bounded concurrency, partial success with per-item results). Supports shared defaults (library, tags, folder_ids, note, prompt, rating, favorite, parent_id) and optional group_as_collection=true to link imported items into a collection / page group. Prefer file_path or url for large batches.",
-		Annotations: writeAnnotations("Batch Import Items", false, false),
+		Description: "Import one or up to 50 images/media assets into Bowerbird in one call (pass 1 item for single import; bounded concurrency, SHA-256 dedup, partial success). Supports file_path, url, or base64, shared defaults (library, tags, folder_ids, note, prompt, rating, favorite, parent_id), and group_as_collection=true.",
+		Annotations: writeAnnotations("Import Items", false, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in importItemsInput) (*mcp.CallToolResult, *BatchImportResult, error) {
 		if err := s.requireWrite(); err != nil {
 			return toolError(err), nil, nil
@@ -965,10 +888,10 @@ func (s *Server) registerTools() {
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "batch_update_items",
-		Description: "Batch-update up to 200 items with distinct per-item patches (name, note, url, rating, prompt, favorite, add/remove/set tags, add/remove/set folder_ids) in a single call. Supports raw IDs and library-qualified <libraryId>:<itemId> references (even across libraries).",
-		Annotations: writeAnnotations("Batch Update Items", false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in batchUpdateItemsInput) (*mcp.CallToolResult, *BatchUpdateItemsResult, error) {
+		Name:        "update_items",
+		Description: "Update one or up to 200 items with per-item patches (name, note, url, rating, prompt, favorite, add/remove/set tags, add/remove/set folder_ids, link_sync_mode) in a single call. Pass 1 entry to rename or edit a single item. Supports raw IDs and <libraryId>:<itemId> across libraries.",
+		Annotations: writeAnnotations("Update Items", false, true),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateItemsInput) (*mcp.CallToolResult, *BatchUpdateItemsResult, error) {
 		if err := s.requireWrite(); err != nil {
 			return toolError(err), nil, nil
 		}
@@ -1003,6 +926,7 @@ func (s *Server) registerTools() {
 				RemoveFolderID: cleanNonEmpty(u.RemoveFolderIDs),
 				SetFolderIDs:   cleanNonEmpty(u.SetFolderIDs),
 				HasSetFolders:  u.SetFolderIDs != nil,
+				LinkSyncMode:   u.LinkSyncMode,
 			}
 		}
 		res, err := s.backend.BatchUpdateItems(ctx, BatchUpdateItemsParams{
@@ -1016,108 +940,108 @@ func (s *Server) registerTools() {
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "link_variants",
-		Description: "Attach one or more items as pages/members of a collection (page group / variant stack) under a cover primary item.",
-		Annotations: writeAnnotations("Link Variants", false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in linkVariantsInput) (*mcp.CallToolResult, *ItemDetail, error) {
+		Name:        "update_variant_groups",
+		Description: "Batch-manage collections / page groups (variant stacks) with one or more operations: set (create/configure group), link (add variant_ids), unlink (remove variant_ids), set_primary (promote cover), or reorder (set exact page order).",
+		Annotations: writeAnnotations("Update Variant Groups", false, true),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateVariantGroupsInput) (*mcp.CallToolResult, *BatchVariantResult, error) {
 		if err := s.requireWrite(); err != nil {
 			return toolError(err), nil, nil
 		}
-		parentID := strings.TrimSpace(in.ParentID)
-		variantIDs := cleanNonEmpty(in.VariantIDs)
-		if parentID == "" || len(variantIDs) == 0 {
-			return toolError(errors.New("parent_id and variant_ids are required")), nil, nil
+		if len(in.Operations) == 0 {
+			return toolError(errors.New("operations must contain at least one entry")), nil, nil
 		}
-		updated, err := s.backend.LinkVariants(ctx, in.Library, parentID, variantIDs)
+		ops := make([]VariantOperation, len(in.Operations))
+		for i, op := range in.Operations {
+			ops[i] = VariantOperation{
+				Action:       strings.ToLower(strings.TrimSpace(op.Action)),
+				ParentID:     strings.TrimSpace(op.ParentID),
+				ItemID:       strings.TrimSpace(op.ItemID),
+				CoverID:      strings.TrimSpace(op.CoverID),
+				NewPrimaryID: strings.TrimSpace(op.NewPrimaryID),
+				ItemIDs:      cleanNonEmpty(op.ItemIDs),
+				VariantIDs:   cleanNonEmpty(op.VariantIDs),
+				OrderedIDs:   cleanNonEmpty(op.OrderedIDs),
+				Replace:      op.Replace,
+			}
+		}
+		res, err := s.backend.UpdateVariantGroups(ctx, in.Library, ops)
 		if err != nil {
 			return toolError(err), nil, nil
 		}
-		return nil, updated, nil
+		return nil, res, nil
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "unlink_variant",
-		Description: "Remove a page/member item from its collection (page group / variant stack) without deleting the item.",
-		Annotations: writeAnnotations("Unlink Variant", false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in unlinkVariantInput) (*mcp.CallToolResult, *ItemDetail, error) {
+		Name:        "transfer_items",
+		Description: "Cross-library batch transfer: move, copy, or create database-driven links for one or more items from source_library to target_library (pass 1 ID for a single item). Move defaults to moving originals to source trash; link creates zero-copy database links with bidirectional or local metadata sync.",
+		Annotations: writeAnnotations("Transfer Items Between Libraries", false, false),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in transferItemsInput) (*mcp.CallToolResult, *CrossLibraryTransferResult, error) {
 		if err := s.requireWrite(); err != nil {
 			return toolError(err), nil, nil
 		}
-		parentID := strings.TrimSpace(in.ParentID)
-		variantID := strings.TrimSpace(in.VariantID)
-		if parentID == "" || variantID == "" {
-			return toolError(errors.New("parent_id and variant_id are required")), nil, nil
+		ids := cleanNonEmpty(in.ItemIDs)
+		if len(ids) == 0 {
+			return toolError(errors.New("item_ids must contain at least one ID")), nil, nil
 		}
-		updated, err := s.backend.UnlinkVariant(ctx, in.Library, parentID, variantID)
+		targetLib := strings.TrimSpace(in.TargetLibrary)
+		if targetLib == "" {
+			return toolError(errors.New("target_library is required")), nil, nil
+		}
+		action := strings.ToLower(strings.TrimSpace(in.Action))
+		if action != "move" && action != "copy" && action != "link" {
+			return toolError(errors.New("action must be move, copy, or link")), nil, nil
+		}
+		moveBehavior := strings.ToLower(strings.TrimSpace(in.MoveSourceBehavior))
+		if action == "move" && moveBehavior == "delete" {
+			if err := s.requireTrash(); err != nil {
+				return toolError(err), nil, nil
+			}
+		}
+		res, err := s.backend.TransferItems(ctx, CrossLibraryTransferParams{
+			SourceLibrary:      strings.TrimSpace(in.SourceLibrary),
+			TargetLibrary:      targetLib,
+			ItemIDs:            ids,
+			Action:             action,
+			TargetFolderID:     strings.TrimSpace(in.TargetFolderID),
+			LinkSyncMode:       strings.ToLower(strings.TrimSpace(in.LinkSyncMode)),
+			MoveSourceBehavior: moveBehavior,
+		})
 		if err != nil {
 			return toolError(err), nil, nil
 		}
-		return nil, updated, nil
+		return nil, res, nil
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "set_primary_variant",
-		Description: "Promote a member item to become the cover (primary item) of its collection (page group / variant stack).",
-		Annotations: writeAnnotations("Set Primary Variant", false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPrimaryVariantInput) (*mcp.CallToolResult, *ItemDetail, error) {
-		if err := s.requireWrite(); err != nil {
-			return toolError(err), nil, nil
+		Name:        "manage_library_links",
+		Description: "Scan, auto-repair, materialize (convert to local copy), update sync mode, or remove broken cross-library links in batch.",
+		Annotations: writeAnnotations("Manage Library Links", false, true),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in manageLibraryLinksInput) (*mcp.CallToolResult, *ManageLibraryLinksResult, error) {
+		action := strings.ToLower(strings.TrimSpace(in.Action))
+		switch action {
+		case "scan":
+		case "repair", "materialize", "set_sync_mode":
+			if err := s.requireWrite(); err != nil {
+				return toolError(err), nil, nil
+			}
+		case "remove_broken":
+			if err := s.requireTrash(); err != nil {
+				return toolError(err), nil, nil
+			}
+		default:
+			return toolError(errors.New("action must be scan, repair, materialize, set_sync_mode, or remove_broken")), nil, nil
 		}
-		parentID := strings.TrimSpace(in.ParentID)
-		newPrimaryID := strings.TrimSpace(in.NewPrimaryID)
-		if parentID == "" || newPrimaryID == "" {
-			return toolError(errors.New("parent_id and new_primary_id are required")), nil, nil
-		}
-		updated, err := s.backend.SetPrimaryVariant(ctx, in.Library, parentID, newPrimaryID)
+		res, err := s.backend.ManageLibraryLinks(ctx, ManageLibraryLinksParams{
+			Library:              strings.TrimSpace(in.Library),
+			Action:               action,
+			ItemIDs:              cleanNonEmpty(in.ItemIDs),
+			FallbackLibraryPaths: cleanNonEmpty(in.FallbackLibraryPaths),
+			SyncMode:             strings.ToLower(strings.TrimSpace(in.SyncMode)),
+		})
 		if err != nil {
 			return toolError(err), nil, nil
 		}
-		return nil, updated, nil
-	})
-
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "reorder_variants",
-		Description: "Set the exact page order of an existing collection (page group / variant stack). The first item in ordered_ids becomes the cover (primary item).",
-		Annotations: writeAnnotations("Reorder Variants", false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in reorderVariantsInput) (*mcp.CallToolResult, *VariantGroup, error) {
-		if err := s.requireWrite(); err != nil {
-			return toolError(err), nil, nil
-		}
-		itemID := strings.TrimSpace(in.ItemID)
-		orderedIDs := cleanNonEmpty(in.OrderedIDs)
-		if itemID == "" || len(orderedIDs) == 0 {
-			return toolError(errors.New("item_id and ordered_ids are required")), nil, nil
-		}
-		group, err := s.backend.ReorderVariants(ctx, in.Library, itemID, orderedIDs)
-		if err != nil {
-			return toolError(err), nil, nil
-		}
-		if group.Variants == nil {
-			group.Variants = []ItemSummary{}
-		}
-		return nil, group, nil
-	})
-
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
-		Name:        "set_variant_group",
-		Description: "Create or configure a collection (page group / variant stack) from item_ids in a single call, setting its cover (cover_id or first item) and exact page order. Set replace=true to remove other members not listed.",
-		Annotations: writeAnnotations("Set Variant Group", false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setVariantGroupInput) (*mcp.CallToolResult, *VariantGroup, error) {
-		if err := s.requireWrite(); err != nil {
-			return toolError(err), nil, nil
-		}
-		itemIDs := cleanNonEmpty(in.ItemIDs)
-		if len(itemIDs) < 2 {
-			return toolError(errors.New("item_ids must contain at least 2 distinct item IDs")), nil, nil
-		}
-		group, err := s.backend.SetVariantGroup(ctx, in.Library, itemIDs, strings.TrimSpace(in.CoverID), in.Replace)
-		if err != nil {
-			return toolError(err), nil, nil
-		}
-		if group.Variants == nil {
-			group.Variants = []ItemSummary{}
-		}
-		return nil, group, nil
+		return nil, res, nil
 	})
 
 	mcp.AddTool(s.mcpServer, &mcp.Tool{

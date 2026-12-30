@@ -407,6 +407,110 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 
 				sections := []nsgocore.Node{
 					hero,
+				}
+
+				if curItem.IsLinked {
+					linkedCopy := curItem
+					isBroken := linkedCopy.LinkStatus != "" && linkedCopy.LinkStatus != core.LinkStatusOK
+					iconFn := icons.ExternalLink
+					accentFg := colors.Accent()
+					if isBroken {
+						iconFn = icons.Unlink
+						accentFg = colors.Danger()
+					}
+					curSyncMode := linkedCopy.LinkSyncMode
+					if curSyncMode == "" && ws.svc != nil {
+						curSyncMode = ws.svc.GetCrossLibrarySettings().DefaultLinkSync
+					}
+					syncChip := func(testID, mode, label string) nsgocore.Node {
+						active := curSyncMode == mode
+						bg := p.surf2
+						fg := p.fg2
+						if active {
+							bg = p.btnPrimaryBg
+							fg = p.btnPrimaryFg
+						}
+						return nsgocore.View{
+							TestID: testID,
+							Role:   nsgocore.RoleButton,
+							Style: nsgocore.Style{
+								FlexGrow:       1,
+								Height:         nsgocore.Pt(30),
+								CornerRadius:   8,
+								Background:     bg,
+								AlignItems:     nsgocore.AlignCenter,
+								JustifyContent: nsgocore.JustifyCenter,
+								Pressed:        &nsgocore.Style{Opacity: nsgocore.Alpha(0.75)},
+							},
+							OnPress: func(nsgocore.PressEvent) {
+								if ws.svc == nil {
+									return
+								}
+								if updated, err := ws.svc.SetItemLinkSyncMode(linkedCopy.ID, mode); err == nil && updated != nil {
+									ws.activeItem.Set(updated)
+									ws.RefreshAll()
+									ws.Toast(ui.ToastSuccess, tr.T("crossLibrary.syncModeUpdated"))
+								}
+							},
+							Children: []nsgocore.Node{
+								nsgocore.Text{Content: label, Style: nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, Color: fg}},
+							},
+						}
+					}
+					sections = append(sections, nsgocore.View{
+						TestID: "mobile-inspector-cross-library-card",
+						Style: nsgocore.Style{
+							Gap:          8,
+							Padding:      nsgocore.All(10),
+							CornerRadius: 10,
+							BorderWidth:  0.5,
+							BorderColor:  p.borderSubtle,
+							Background:   cardBg,
+						},
+						Children: []nsgocore.Node{
+							nsgocore.View{
+								Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+								Children: []nsgocore.Node{
+									icons.Static(iconFn(), 14, accentFg),
+									nsgocore.Text{Content: formatCrossLibraryLinkStatus(tr, linkedCopy), Style: nsgocore.Style{FontSize: 12.5, FontWeight: ui.Medium, Color: accentFg}},
+								},
+							},
+							nsgocore.View{
+								Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
+								Children: []nsgocore.Node{
+									syncChip("mobile-inspector-link-sync-bidirectional", core.LinkSyncModeBidirectional, tr.T("crossLibrary.syncBidirectional")),
+									syncChip("mobile-inspector-link-sync-local", core.LinkSyncModeLocal, tr.T("crossLibrary.syncLocal")),
+								},
+							},
+							nsgocore.View{
+								Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 8},
+								Children: []nsgocore.Node{
+									appui.OutlineButton("mobile-inspector-link-jump", tr.T("crossLibrary.jumpToSource"), nil, func() {
+										ws.ToggleInspector()
+										ws.JumpToLinkedSource(linkedCopy)
+									}),
+									appui.SecondaryButton("mobile-inspector-link-materialize", tr.T("crossLibrary.materialize"), nil, func() {
+										if ws.svc == nil {
+											return
+										}
+										updated, err := ws.svc.MaterializeLinkedItem(linkedCopy.ID)
+										if err != nil {
+											ws.Toast(ui.ToastError, err.Error())
+											return
+										}
+										if updated != nil {
+											ws.activeItem.Set(updated)
+										}
+										ws.Toast(ui.ToastSuccess, tr.T("crossLibrary.materializedToast"))
+										ws.RefreshAll()
+									}),
+								},
+							},
+						},
+					})
+				}
+
+				sections = append(sections,
 					secBox(tr.T("inspector.note"), nil, nsgocore.View{
 						Style: nsgocore.Style{
 							Padding:      nsgocore.Symmetric(6, 10),
@@ -431,7 +535,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 						},
 					}),
 					secBox(tr.T("inspector.tags"), nil, nsgocore.View{Style: nsgocore.Style{Gap: 6}, Children: tagSectionKids}),
-				}
+				)
 
 				if len(curItem.Palette) > 0 {
 					paletteHex := strings.Join(curItem.Palette, ", ")

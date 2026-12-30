@@ -1698,6 +1698,53 @@ func itemContextMenu(ws *Workspace, tr *i18n.Bundle, item core.Item) []desktop.M
 		items = append(items, desktop.MenuItem{Label: tr.T("contextMenu.addToFolder"), Items: sub})
 	}
 
+	if otherLibs := ws.OtherLocalLibraries(); len(otherLibs) > 0 {
+		libSub := make([]desktop.MenuItem, 0, len(otherLibs))
+		targetIDs := append([]string{}, sel...)
+		for _, rawLib := range otherLibs {
+			lib := rawLib
+			libSub = append(libSub, desktop.MenuItem{
+				Label: lib.Name,
+				OnSelect: func() {
+					ws.SendItemsToLibrary(targetIDs, lib.Path, lib.Name)
+				},
+			})
+		}
+		items = append(items, desktop.MenuItem{Label: tr.T("crossLibrary.sendToLibrary"), Items: libSub})
+	}
+
+	if item.IsLinked {
+		linkedTarget := item
+		selectedIDs := append([]string{}, sel...)
+		items = append(items,
+			desktop.MenuItem{
+				Label:    tr.T("crossLibrary.jumpToSource"),
+				OnSelect: func() { ws.JumpToLinkedSource(linkedTarget) },
+			},
+			desktop.MenuItem{
+				Label: tr.T("crossLibrary.materialize"),
+				OnSelect: func() {
+					if ws.svc == nil {
+						return
+					}
+					if len(selectedIDs) > 1 {
+						if _, err := ws.svc.BatchMaterializeLinkedItems(selectedIDs); err != nil {
+							ws.Toast(ui.ToastError, err.Error())
+							return
+						}
+					} else {
+						if _, err := ws.svc.MaterializeLinkedItem(linkedTarget.ID); err != nil {
+							ws.Toast(ui.ToastError, err.Error())
+							return
+						}
+					}
+					ws.Toast(ui.ToastSuccess, tr.T("crossLibrary.materializedToast"))
+					ws.RefreshAll()
+				},
+			},
+		)
+	}
+
 	if ws.host != nil && ws.host.pluginHost != nil {
 		actCtx := ws.BuildPluginItemContext(sel, &item)
 		pluginActs := ws.host.pluginHost.Actions(actCtx)

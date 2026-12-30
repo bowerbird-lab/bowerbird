@@ -2166,6 +2166,18 @@
     "settingsAlwaysPrompt": "跨库拖拽时每次弹窗提醒",
     "settingsDefaultAction": "默认操作",
     "settingsDefaultSync": "默认链接联动方式",
-    "settingsMoveSource": "移动后源库处理"
+    "settingsMoveSource": "移动后源库处理",
+    "sendToLibrary": "发送到其他库",
+    "checkLinksMenu": "扫描并修复跨库链接…",
+    "linkHealthTitle": "跨库链接检查与修复",
+    "scanningLinks": "正在扫描跨库链接…",
+    "linkHealthSummary": "共 {{total}} 条链接 · 正常 {{healthy}} 条 · 断链 {{broken}} 条",
+    "allLinksHealthy": "当前库中的所有跨库链接均状态正常。",
+    "autoRepair": "自动修复",
+    "locateAndRepair": "定位源库目录…",
+    "removeBrokenAll": "清理全部断链",
+    "repairResultRepaired": "已自动修复 {{count}} 条断链",
+    "repairResultNone": "未能自动修复更多断链，可尝试手动定位源库目录",
+    "brokenRemovedToast": "已清理 {{count}} 条断链"
   }
 }

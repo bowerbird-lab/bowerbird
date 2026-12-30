@@ -259,3 +259,29 @@ type CrossLibraryTransferResult struct {
 	Failed      int                              `json:"failed"`
 	Items       []CrossLibraryTransferItemResult `json:"items"`
 }
+
+type CrossLibraryLinkIssue struct {
+	ItemID            string `json:"itemId"`
+	ItemName          string `json:"itemName"`
+	SourceLibraryID   string `json:"sourceLibraryId"`
+	SourceLibraryName string `json:"sourceLibraryName,omitempty"`
+	SourceItemID      string `json:"sourceItemId"`
+	Status            string `json:"status"`
+	Repaired          bool   `json:"repaired,omitempty"`
+	Detail            string `json:"detail,omitempty"`
+}
+
+type CrossLibraryLinkScanResult struct {
+	TotalLinks int                     `json:"totalLinks"`
+	Healthy    int                     `json:"healthy"`
+	Broken     int                     `json:"broken"`
+	Issues     []CrossLibraryLinkIssue `json:"issues"`
+}
+
+type CrossLibraryLinkRepairResult struct {
+	Scanned    int                     `json:"scanned"`
+	Repaired   int                     `json:"repaired"`
+	Unresolved int                     `json:"unresolved"`
+	Removed    int                     `json:"removed,omitempty"`
+	Issues     []CrossLibraryLinkIssue `json:"issues"`
+}

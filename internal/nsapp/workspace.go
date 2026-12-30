@@ -234,6 +234,8 @@ type Workspace struct {
 	peerRev                *nsgocore.Signal[int]
 	folderDeletePending    *nsgocore.Signal[*applogic.PendingFolderDelete]
 	crossLibPending        *nsgocore.Signal[*pendingCrossLibraryTransfer]
+	brokenLinksOpen        *nsgocore.Signal[bool]
+	linkScanResult         *nsgocore.Signal[*core.CrossLibraryLinkScanResult]
 	expandedFolders        *nsgocore.Signal[map[string]bool]
 	subfoldersCollapsed    *nsgocore.Signal[bool]
 
@@ -465,6 +467,8 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.peerRev = nsgocore.NewSignal(cx, 1)
 	w.folderDeletePending = nsgocore.NewSignal[*applogic.PendingFolderDelete](cx, nil)
 	w.crossLibPending = nsgocore.NewSignal[*pendingCrossLibraryTransfer](cx, nil)
+	w.brokenLinksOpen = nsgocore.NewSignal(cx, false)
+	w.linkScanResult = nsgocore.NewSignal[*core.CrossLibraryLinkScanResult](cx, nil)
 	w.expandedFolders = nsgocore.NewSignalFunc(cx, map[string]bool{}, nil)
 	w.subfoldersCollapsed = nsgocore.NewSignal(cx, false)
 	w.pluginShortcutsRev = nsgocore.NewSignal(cx, uint64(0))
