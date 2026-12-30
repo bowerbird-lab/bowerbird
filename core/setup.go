@@ -25,16 +25,16 @@ func (s *Service) OpenSetupWindow() error {
 
 	return host.OpenWindow(WindowSpec{
 		Name:           setupWindowName,
-		Title:          "Set up your library",
+		Title:          "Bowerbird",
 		URL:            "/#/setup",
-		Width:          600,
-		Height:         450,
-		MinWidth:       600,
-		MinHeight:      450,
-		MaxWidth:       600,
-		MaxHeight:      450,
+		Width:          980,
+		Height:         640,
+		MinWidth:       980,
+		MinHeight:      640,
+		MaxWidth:       980,
+		MaxHeight:      640,
 		TitleBarHidden: true,
-		TitleBarHeight: 32,
+		TitleBarHeight: 36,
 	})
 }
 

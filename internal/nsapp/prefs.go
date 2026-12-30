@@ -192,8 +192,8 @@ type Prefs struct {
 	PerfMemoryReclaim    bool     `json:"perfMemoryReclaim"`
 	PerfMemoryLimitMB          int      `json:"perfMemoryLimitMB"`
 	PerfScrollPlaceholder      bool     `json:"perfScrollPlaceholder"`
-	PerfScrollPlaceholderStyle string   `json:"perfScrollPlaceholderStyle"`
-	EnableTransitions          bool     `json:"enableTransitions"`
+	PerfScrollPlaceholderStyle string `json:"perfScrollPlaceholderStyle"`
+	EnableTransitions          bool   `json:"enableTransitions"`
 }
 
 const (

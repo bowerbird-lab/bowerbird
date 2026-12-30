@@ -50,7 +50,7 @@ type uiLayout interface {
 	RenderGalleryHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node
 	ShowFilterBar(ws *Workspace) bool
 	RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
-	RenderSetupActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, openLib func()) nsgocore.Node
+	RenderSetupActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, createLib, openLib func()) nsgocore.Node
 	RenderPreviewHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, overlayCtx PreviewOverlayContext, cur core.Item, kind string, idx, total int) []nsgocore.Node
 	PreviewContainerStyle(cx *nsgocore.Scope, colors ui.Colors) nsgocore.Style
 	SettingsOptions(host *Host) (narrow func() bool, hideHeading bool)

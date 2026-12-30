@@ -675,7 +675,7 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 	}
 }
 
-func (mobileLayout) RenderSetupActions(_ *nsgocore.Scope, _ *Host, ws *Workspace, tr *i18n.Bundle, openLib func()) nsgocore.Node {
+func (mobileLayout) RenderSetupActions(_ *nsgocore.Scope, _ *Host, ws *Workspace, tr *i18n.Bundle, createLib, openLib func()) nsgocore.Node {
 	return nsgocore.View{
 		Style: nsgocore.Style{Direction: nsgocore.Column, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
 		Children: []nsgocore.Node{
@@ -685,7 +685,7 @@ func (mobileLayout) RenderSetupActions(_ *nsgocore.Scope, _ *Host, ws *Workspace
 				Icon:      icons.Plus,
 				Variant:   ui.ButtonPrimary,
 				FullWidth: true,
-				OnPress:   func() { ws.createLibOpen.Set(true) },
+				OnPress:   createLib,
 			}),
 			appui.Button(appui.ButtonSpec{
 				TestID:    "setup-open-btn",

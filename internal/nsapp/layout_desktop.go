@@ -367,11 +367,11 @@ func (desktopLayout) RenderBottomBar(_ *nsgocore.Scope, _ *Host, _ *Workspace) [
 	return nil
 }
 
-func (desktopLayout) RenderSetupActions(_ *nsgocore.Scope, _ *Host, ws *Workspace, tr *i18n.Bundle, openLib func()) nsgocore.Node {
+func (desktopLayout) RenderSetupActions(_ *nsgocore.Scope, _ *Host, _ *Workspace, tr *i18n.Bundle, createLib, openLib func()) nsgocore.Node {
 	return nsgocore.View{
 		Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
 		Children: []nsgocore.Node{
-			appui.PrimaryButton("setup-create-btn", tr.T("setup.createTitle"), icons.Plus, func() { ws.createLibOpen.Set(true) }),
+			appui.PrimaryButton("setup-create-btn", tr.T("setup.createTitle"), icons.Plus, createLib),
 			appui.OutlineButton("setup-open-btn", tr.T("setup.openTitle"), icons.FolderOpen, openLib),
 		},
 	}

@@ -986,7 +986,14 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 				MinHeight: nsgocore.Points(spec.MinHeight),
 				MaxWidth:  nsgocore.Points(spec.MaxWidth),
 				MaxHeight: nsgocore.Points(spec.MaxHeight),
+				NoResize:  spec.MinWidth > 0 && spec.MinWidth == spec.MaxWidth && spec.MinHeight > 0 && spec.MinHeight == spec.MaxHeight,
 			},
+		}
+		if spec.TitleBarHidden {
+			opts.TitleBar = desktop.TitleBarHidden
+			if spec.TitleBarHeight > 0 {
+				opts.TitleBarHeight = nsgocore.Points(spec.TitleBarHeight)
+			}
 		}
 		var content func(*nsgocore.Scope) nsgocore.Node
 		switch spec.Name {
@@ -1008,7 +1015,11 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 			content = h.wrapWindow(spec.Name, PluginMonitorView(h, h.svc))
 		case "setup":
 			if opts.Title == "" {
-				opts.Title = "Set up your library"
+				opts.Title = "Bowerbird"
+			}
+			opts.TitleBar = desktop.TitleBarHidden
+			if opts.TitleBarHeight == 0 {
+				opts.TitleBarHeight = 36
 			}
 			ws := h.ensureMainWorkspace()
 			content = h.wrapWindow(spec.Name, SetupView(h, ws))
