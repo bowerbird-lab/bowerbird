@@ -207,9 +207,13 @@ func (w *Workspace) snapshotItemsByID(ids []string) map[string]core.Item {
 			record(it)
 		}
 	}
-	if w.items != nil {
-		for _, it := range w.items.GetUntracked() {
-			record(it)
+	if w.store != nil {
+		if st := w.store.GetUntracked(); st != nil {
+			for _, id := range ids {
+				if idx := st.IndexOf(id); idx >= 0 {
+					record(st.ItemAt(idx))
+				}
+			}
 		}
 	}
 	return out

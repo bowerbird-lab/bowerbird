@@ -64,9 +64,9 @@ func renderMobilePreview(
 				if ws.previewVariantID != nil {
 					_ = ws.previewVariantID.Get()
 				}
-				items := ws.items.Get()
+				total := ws.ItemCount()
 				idx := ws.previewIndex.Get()
-				if len(items) == 0 || idx < 0 || idx >= len(items) {
+				if total == 0 || idx < 0 || idx >= total {
 					return nsgocore.View{
 						Style:    ui.FillRest,
 						Children: []nsgocore.Node{appui.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), ws.ClosePreview, "preview-empty")},
@@ -87,7 +87,7 @@ func renderMobilePreview(
 				if title == "" {
 					title = cur.Filename
 				}
-				subParts := []string{fmt.Sprintf("%s / %s", formatMobileCount(idx+1), formatMobileCount(len(items)))}
+				subParts := []string{fmt.Sprintf("%s / %s", formatMobileCount(idx+1), formatMobileCount(total))}
 				if cur.Width > 0 && cur.Height > 0 {
 					subParts = append(subParts, fmt.Sprintf("%d × %d", cur.Width, cur.Height))
 				}
@@ -116,7 +116,7 @@ func renderMobilePreview(
 							moreOpen.Set(false)
 							ws.CopyItemIDs([]string{cur.ID}, tr)
 						}))
-						if len(items) > 1 {
+						if total > 1 {
 							moreItems = append(moreItems,
 								mobilePreviewMenuRow("preview-more-prev", tr.T("preview.previous"), icons.ChevronLeft, func() {
 									moreOpen.Set(false)
@@ -364,7 +364,7 @@ func renderMobilePreview(
 						}
 
 						var filmstripNode nsgocore.Node
-						showStrip := (ws.prefs == nil || ws.prefs.Get().LayoutMode != gallery.ModeFreeform) && (len(items) > 1 || len(ws.CurrentPreviewCollectionPages()) > 1)
+						showStrip := (ws.prefs == nil || ws.prefs.Get().LayoutMode != gallery.ModeFreeform) && (total > 1 || len(ws.CurrentPreviewCollectionPages()) > 1)
 						if showStrip {
 							filmstripNode = renderMobilePreviewFilmstrip(cx, host, ws, tr, cur, accentBlue, fgMuted)
 						}
@@ -511,11 +511,12 @@ func renderMobilePreviewFilmstrip(
 ) nsgocore.Node {
 	pages := ws.CurrentPreviewCollectionPages()
 	isCollection := len(pages) > 1
-	list := ws.items.Get()
+	st := ws.Store()
+	total := st.Len()
 	curIdx := ws.previewIndex.Get()
 	metaTitle := tr.T("mobile.previewItems")
 	if isCollection {
-		list = pages
+		total = len(pages)
 		metaTitle = tr.T("mobile.previewPages")
 		curIdx = 0
 		for i := range pages {
@@ -525,15 +526,20 @@ func renderMobilePreviewFilmstrip(
 			}
 		}
 	}
-	if len(list) == 0 {
+	if total == 0 {
 		return nil
 	}
 	start := max(0, curIdx-12)
-	end := min(len(list), curIdx+13)
+	end := min(total, curIdx+13)
 	thumbs := make([]nsgocore.Node, 0, end-start+1)
 	for i := start; i < end; i++ {
 		index := i
-		it := list[index]
+		var it core.Item
+		if isCollection {
+			it = pages[index]
+		} else {
+			it = st.ItemAt(index)
+		}
 		active := index == curIdx
 		borderColor := nsgocore.RGBA(0xFFFFFF, 0.14)
 		borderW := nsgocore.Points(0.5)
@@ -613,7 +619,7 @@ func renderMobilePreviewFilmstrip(
 				},
 				Children: []nsgocore.Node{
 					nsgocore.Text{Content: metaTitle, Style: nsgocore.Style{FontSize: 11.5, Color: fgMuted}},
-					nsgocore.Text{Content: fmt.Sprintf("%d / %d", curIdx+1, len(list)), Style: nsgocore.Style{FontSize: 11.5, FontFamily: ui.Mono, Color: fgMuted}},
+					nsgocore.Text{Content: fmt.Sprintf("%d / %d", curIdx+1, total), Style: nsgocore.Style{FontSize: 11.5, FontFamily: ui.Mono, Color: fgMuted}},
 				},
 			},
 			ui.ScrollView{

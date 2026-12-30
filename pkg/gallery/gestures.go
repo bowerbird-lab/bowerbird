@@ -276,20 +276,16 @@ func renderGestureLayer(
 		if marqueeAdditive {
 			next = append(next, marqueeBase...)
 			for _, idx := range hits {
-				if idx >= 0 && idx < len(st.scene.nodes) {
-					id := st.scene.nodes[idx].id
-					if id != "" && !marqueeBaseSet[id] {
-						next = append(next, id)
-					}
+				id := st.scene.IDAt(idx)
+				if id != "" && !marqueeBaseSet[id] {
+					next = append(next, id)
 				}
 			}
 		} else {
 			for _, idx := range hits {
-				if idx >= 0 && idx < len(st.scene.nodes) {
-					id := st.scene.nodes[idx].id
-					if id != "" {
-						next = append(next, id)
-					}
+				id := st.scene.IDAt(idx)
+				if id != "" {
+					next = append(next, id)
 				}
 			}
 		}

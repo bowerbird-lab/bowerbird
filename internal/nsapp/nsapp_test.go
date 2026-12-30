@@ -1210,20 +1210,19 @@ func TestPerfPresetsAndTransitions(t *testing.T) {
 
 func TestEffectiveMemoryLimitBytesAndNormalizePrefs(t *testing.T) {
 	def := DefaultPrefs()
-	if def.PerfMemoryReclaim {
-		t.Fatalf("DefaultPrefs PerfMemoryReclaim = true, want false")
+	if !def.PerfMemoryReclaim {
+		t.Fatalf("DefaultPrefs PerfMemoryReclaim = false, want true")
 	}
-	if def.PerfMemoryLimitMB != 512 {
-		t.Fatalf("DefaultPrefs PerfMemoryLimitMB = %d, want 512", def.PerfMemoryLimitMB)
+	if def.PerfMemoryLimitMB != 128 {
+		t.Fatalf("DefaultPrefs PerfMemoryLimitMB = %d, want 128", def.PerfMemoryLimitMB)
 	}
 
-	low := NormalizePrefs(Prefs{PerfMemoryLimitMB: 96})
+	low := NormalizePrefs(Prefs{PerfMemoryLimitMB: 64})
 	if low.PerfMemoryLimitMB != minPerfMemoryLimitMB {
-		t.Fatalf("NormalizePrefs(96) = %d, want %d", low.PerfMemoryLimitMB, minPerfMemoryLimitMB)
+		t.Fatalf("NormalizePrefs(64) = %d, want %d", low.PerfMemoryLimitMB, minPerfMemoryLimitMB)
 	}
-	oldBalanced := NormalizePrefs(Prefs{PerfMemoryLimitMB: 160})
-	if oldBalanced.PerfMemoryLimitMB != minPerfMemoryLimitMB {
-		t.Fatalf("NormalizePrefs(160) = %d, want %d", oldBalanced.PerfMemoryLimitMB, minPerfMemoryLimitMB)
+	if got := NormalizePrefs(Prefs{PerfMemoryLimitMB: 96}).PerfMemoryLimitMB; got != 96 {
+		t.Fatalf("NormalizePrefs(96) = %d, want 96", got)
 	}
 	if got := NormalizePrefs(Prefs{PerfMemoryLimitMB: 0}).PerfMemoryLimitMB; got != 0 {
 		t.Fatalf("NormalizePrefs(0) = %d, want 0", got)
@@ -1235,11 +1234,11 @@ func TestEffectiveMemoryLimitBytesAndNormalizePrefs(t *testing.T) {
 	if got := effectiveMemoryLimitBytes(0, 100<<20, 20<<20); got != math.MaxInt64 {
 		t.Fatalf("effectiveMemoryLimitBytes(0) = %d, want MaxInt64", got)
 	}
-	if got := effectiveMemoryLimitBytes(512, 50<<20, 20<<20); got != 512<<20 {
-		t.Fatalf("effectiveMemoryLimitBytes(512, 50M, 20M) = %d, want %d", got, 512<<20)
+	if got := effectiveMemoryLimitBytes(128, 30<<20, 20<<20); got != 128<<20 {
+		t.Fatalf("effectiveMemoryLimitBytes(128, 30M, 20M) = %d, want %d", got, 128<<20)
 	}
-	if got := effectiveMemoryLimitBytes(160, 170<<20, 40<<20); got != 380<<20 {
-		t.Fatalf("effectiveMemoryLimitBytes(160, 170M, 40M) = %d, want %d", got, 380<<20)
+	if got := effectiveMemoryLimitBytes(128, 120<<20, 40<<20); got != 236<<20 {
+		t.Fatalf("effectiveMemoryLimitBytes(128, 120M, 40M) = %d, want %d", got, 236<<20)
 	}
 	if got := effectiveMemoryLimitBytes(256, math.MaxUint64, 0); got != math.MaxInt64 {
 		t.Fatalf("effectiveMemoryLimitBytes overflow = %d, want MaxInt64", got)
@@ -1254,11 +1253,11 @@ func TestWorkspace_DragItemIDsFollowSelection(t *testing.T) {
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(900, 600))
 	_ = app
 
-	ws.items.Set([]core.Item{
+	ws.setItemsResult([]core.Item{
 		{ID: "a", Name: "a.jpg"},
 		{ID: "b", Name: "b.png"},
 		{ID: "c", Name: "c.mp3"},
-	})
+	}, 3, 0)
 	ws.SetSelection([]string{"a"})
 	if got := fmt.Sprint(ws.DragItemIDs("a")); got != "[a]" {
 		t.Fatalf("single drag IDs = %s, want [a]", got)
@@ -1430,7 +1429,7 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 	_ = app
 
 	ws.ImportPathsToFolder([]string{p1, p2}, fA.ID)
-	items := ws.items.Get()
+	items := ws.ItemsSnapshot()
 	if len(items) != 2 {
 		t.Fatalf("expected 2 imported items, got %d", len(items))
 	}
@@ -1438,7 +1437,7 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 	ws.Navigate(NavFolder, fA.ID)
 	ws.MoveItemsToFolder([]string{items[0].ID, items[1].ID}, fB.ID)
 	ws.Navigate(NavFolder, fB.ID)
-	if got := len(ws.items.Get()); got != 2 {
+	if got := len(ws.ItemsSnapshot()); got != 2 {
 		t.Fatalf("Beta folder items = %d, want 2", got)
 	}
 
@@ -1457,9 +1456,9 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 	}
 
 	ws.Navigate(NavAll, "")
-	all := ws.items.Get()
+	all := ws.ItemsSnapshot()
 	ws.LinkItemsAsVariants(all[0].ID, []string{all[1].ID})
-	if got := len(ws.items.Get()); got != 1 {
+	if got := len(ws.ItemsSnapshot()); got != 1 {
 		t.Fatalf("expected 1 primary item after linking variant, got %d", got)
 	}
 }
@@ -2447,7 +2446,7 @@ func TestWorkspace_PagesOverlayLeftRightAndDragIDs(t *testing.T) {
 	}
 	ws.SelectItem(coverID, false)
 	delta := 1
-	if items := ws.items.Get(); len(items) == 2 && items[1].ID == coverID {
+	if items := ws.ItemsSnapshot(); len(items) == 2 && items[1].ID == coverID {
 		delta = -1
 	}
 	ws.MoveSelection(delta)
@@ -2720,20 +2719,20 @@ func TestSelectedTotalSizeAndInspectorMultiGating(t *testing.T) {
 		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
 	)
 
-	ws.items.Set([]core.Item{
+	ws.setItemsResult([]core.Item{
 		{ID: "i1", Name: "one", Size: 1024},
 		{ID: "i2", Name: "two", Size: 2048},
 		{ID: "i3", Name: "three", Size: 4096},
-	})
+	}, 3, 7168)
 	if got := ws.SelectedTotalSize([]string{"i1", "i3", "missing"}); got != 5120 {
 		t.Fatalf("SelectedTotalSize = %d, want 5120", got)
 	}
 
-	ws.items.Set([]core.Item{
+	ws.setItemsResult([]core.Item{
 		{ID: "i3", Name: "three", Size: 500},
 		{ID: "i2", Name: "two", Size: 200},
 		{ID: "i1", Name: "one", Size: 100},
-	})
+	}, 3, 800)
 	if got := ws.SelectedTotalSize([]string{"i1", "i3"}); got != 600 {
 		t.Fatalf("SelectedTotalSize after reorder = %d, want 600", got)
 	}

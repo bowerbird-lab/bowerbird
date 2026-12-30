@@ -39,7 +39,7 @@ func TestMobileShareLocalLibraryPreviewInspectorAndBatch(t *testing.T) {
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(390, 844))
 	app.Settle()
 
-	items := ws.items.Get()
+	items := ws.ItemsSnapshot()
 	if len(items) != 2 {
 		t.Fatalf("expected 2 items, got %d", len(items))
 	}
@@ -138,18 +138,18 @@ func TestMobileShareConnectedRemoteLibraryFiles(t *testing.T) {
 		Token:       remote.token,
 	})
 	app.WaitUntil(3*time.Second, func() bool {
-		return ws.IsRemote() && len(ws.items.Get()) == 2
+		return ws.IsRemote() && len(ws.ItemsSnapshot()) == 2
 	})
 
 	var pngItem core.Item
-	for _, it := range ws.items.Get() {
+	for _, it := range ws.ItemsSnapshot() {
 		if strings.EqualFold(it.Extension, "png") {
 			pngItem = it
 			break
 		}
 	}
 	if pngItem.ID == "" {
-		t.Fatalf("expected PNG item in remote library, got %+v", ws.items.Get())
+		t.Fatalf("expected PNG item in remote library, got %+v", ws.ItemsSnapshot())
 	}
 
 	ws.OpenPreview(pngItem.ID)
@@ -312,12 +312,12 @@ func TestMobileShareRemoteErrorResetsInFlight(t *testing.T) {
 		BaseURL: "http://127.0.0.1:1",
 		Token:   "bad",
 	})
-	ws.items.Set([]core.Item{{
+	ws.setItemsResult([]core.Item{{
 		ID:        "missing-1",
 		Name:      "ghost.png",
 		Filename:  "ghost.png",
 		Extension: "png",
-	}})
+	}}, 1, 0)
 	app.Settle()
 
 	ws.ShareItems([]string{"missing-1"}, host.Translator(), nil)

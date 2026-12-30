@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"bowerbird/core"
+	"bowerbird/pkg/applogic"
 
 	"github.com/nsgo-dev/nsgo/ui"
 )
@@ -15,15 +16,15 @@ type variantGroupSortState struct {
 	ManualOrder []string
 }
 
-func (w *Workspace) syncPreviewIndexForItem(active *core.Item, items []core.Item) {
-	if w == nil || w.previewOpen == nil || !w.previewOpen.Get() || active == nil || len(items) == 0 {
+func (w *Workspace) syncPreviewIndexForItem(active *core.Item, store *applogic.WorkspaceStore) {
+	if w == nil || w.previewOpen == nil || !w.previewOpen.Get() || active == nil || store == nil || store.Len() == 0 {
 		return
 	}
 	coverID := active.ID
 	if active.VariantOf != "" {
 		coverID = active.VariantOf
 	}
-	if idx := w.indexOfItem(coverID, items); idx >= 0 && w.previewIndex.Get() != idx {
+	if idx := store.IndexOf(coverID); idx >= 0 && w.previewIndex.Get() != idx {
 		w.previewIndex.Set(idx)
 	}
 }
@@ -109,11 +110,7 @@ func (w *Workspace) CurrentPreviewCollectionPages() []core.Item {
 		curID = w.previewVariantID.Get()
 	}
 	if curID == "" {
-		items := w.items.Get()
-		idx := w.previewIndex.Get()
-		if idx >= 0 && idx < len(items) {
-			curID = items[idx].ID
-		}
+		curID = w.ItemIDAt(w.previewIndex.Get())
 	}
 	if curID == "" {
 		return nil
@@ -183,15 +180,14 @@ func (w *Workspace) SelectOrPreviewVariant(v core.Item) {
 		return
 	}
 
-	items := w.items.Get()
-	if idx := w.indexOfItem(vCopy.ID, items); idx >= 0 {
+	if idx := w.ItemIndexOf(vCopy.ID); idx >= 0 {
 		w.setSelectedIDs([]string{vCopy.ID})
 		w.selectedAnchor.Set(idx)
 	}
 }
 
 func (w *Workspace) StepPreviewPage(delta int) bool {
-	if w == nil || w.previewOpen == nil || !w.previewOpen.Get() || len(w.items.Get()) == 0 {
+	if w == nil || w.previewOpen == nil || !w.previewOpen.Get() || w.ItemCount() == 0 {
 		return false
 	}
 	item := w.CurrentPreviewItem()

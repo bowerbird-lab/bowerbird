@@ -1265,6 +1265,8 @@ func renderMobileSettingsView(cx *nsgocore.Scope, host *Host, ws *Workspace, tr 
 									TestID: "settings-perf-thumb-cache-mb",
 									Value:  func() int { return host.prefs.Get().PerfThumbCacheMB },
 									Options: []ui.Option[int]{
+										{Value: 16, Label: "16 MB"},
+										{Value: 32, Label: "32 MB"},
 										{Value: 64, Label: "64 MB"},
 										{Value: 128, Label: "128 MB"},
 										{Value: 256, Label: "256 MB"},

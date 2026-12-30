@@ -138,12 +138,14 @@ func TestAtlasConfigureLoCapacity(t *testing.T) {
 	defer a.Close()
 
 	a.ConfigureForDevice(4096)
-	if cap4k := a.LoCapacity(); cap4k != 4096 {
-		t.Fatalf("LoCapacity(4096) = %d, want 4096", cap4k)
+	wantBig := atlasLoGridBig * atlasLoGridBig
+	if cap4k := a.LoCapacity(); cap4k != wantBig {
+		t.Fatalf("LoCapacity(4096) = %d, want %d", cap4k, wantBig)
 	}
 	a.ConfigureForDevice(2048)
-	if cap2k := a.LoCapacity(); cap2k != 1024 {
-		t.Fatalf("LoCapacity(2048) = %d, want 1024", cap2k)
+	wantMid := atlasLoGridMid * atlasLoGridMid
+	if cap2k := a.LoCapacity(); cap2k != wantMid {
+		t.Fatalf("LoCapacity(2048) = %d, want %d", cap2k, wantMid)
 	}
 }
 

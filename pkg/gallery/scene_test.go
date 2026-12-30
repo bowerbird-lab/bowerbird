@@ -184,9 +184,11 @@ func TestSceneEngineLargeLibraryOnlyHydratesVisibleAndAnimatesViewport(t *testin
 	if len(e.animating) == 0 || len(e.animating) >= 200 {
 		t.Fatalf("expected only viewport cards animating out of 10k, got %d", len(e.animating))
 	}
-	far := e.nodes[total-1]
-	if !far.settled || far.x.pos != far.x.target || far.y.pos != far.y.target {
-		t.Fatalf("expected off-screen item to snap immediately")
+	if far := e.NodeAt(total - 1); far != nil && (!far.settled || far.x.pos != far.x.target || far.y.pos != far.y.target) {
+		t.Fatalf("expected off-screen item to be unallocated or snapped immediately")
+	}
+	if len(e.activeNodes) >= 512 {
+		t.Fatalf("expected virtualized activeNodes bounded, got %d", len(e.activeNodes))
 	}
 }
 
@@ -491,7 +493,10 @@ func TestSceneEngineVerticalZoomAnchorsAtViewportTopAndAnimatesOnlyVisible(t *te
 		t.Fatalf("expected visible cards at scroll y=4000")
 	}
 	anchorIdx := visBefore[0]
-	anchorNode := e.nodes[anchorIdx]
+	anchorNode := e.NodeAt(anchorIdx)
+	if anchorNode == nil {
+		t.Fatalf("expected anchor node materialized for idx %d", anchorIdx)
+	}
 	oldCamY := cam.y
 	oldScreenY := anchorNode.y.pos - oldCamY
 
@@ -523,9 +528,13 @@ func TestSceneEngineVerticalZoomAnchorsAtViewportTopAndAnimatesOnlyVisible(t *te
 	if len(e.animating) == 0 || len(e.animating) >= 200 {
 		t.Fatalf("expected only visible cards animating out of %d, got %d", total, len(e.animating))
 	}
-	if e.nodes[0].inAnim || e.nodes[total-1].inAnim {
-		t.Fatalf("expected top and bottom off-screen items not animating")
+	if n0 := e.NodeAt(0); n0 != nil && n0.inAnim {
+		t.Fatalf("expected top off-screen item not animating")
 	}
+	if nLast := e.NodeAt(total - 1); nLast != nil && nLast.inAnim {
+		t.Fatalf("expected bottom off-screen item not animating")
+	}
+	anchorNode = e.NodeAt(anchorIdx)
 	newStartScreenY := anchorNode.y.pos - cam.y
 	if math.Abs(newStartScreenY-oldScreenY) > 2.0 {
 		t.Fatalf("expected anchored card to start at prior screen Y=%.1f, got %.1f", oldScreenY, newStartScreenY)
@@ -536,7 +545,10 @@ func TestSceneEngineVerticalZoomAnchorsAtViewportTopAndAnimatesOnlyVisible(t *te
 	if len(visEnd) == 0 {
 		t.Fatalf("expected visible cards at bottom")
 	}
-	lastNode := e.nodes[total-1]
+	lastNode := e.NodeAt(total - 1)
+	if lastNode == nil {
+		t.Fatalf("expected last node materialized when scrolled to bottom")
+	}
 	if lastNode.layoutEpoch != e.layoutEpoch {
 		t.Fatalf("expected last node lazily synced to epoch %d, got %d", e.layoutEpoch, lastNode.layoutEpoch)
 	}

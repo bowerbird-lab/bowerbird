@@ -8,6 +8,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"math"
 	"net/http"
 	"os"
@@ -22,23 +23,28 @@ import (
 )
 
 const (
-	atlasLoGridBig = 64
-	atlasLoGridMid = 32
+	atlasLoGridBig = 24
+	atlasLoGridMid = 16
 	atlasLoTile    = 64
-	atlasHiGrid    = 16
-	atlasHiTileBig = 256
+	atlasHiGrid    = 12
+	atlasHiTileBig = 192
 	atlasHiTileMid = 128
 
-	atlasMaxUploadsPerFrame     = 32
-	atlasMaxUploadBytesPerFrame = 4 << 20
+	atlasMaxUploadsPerFrame     = 24
+	atlasMaxUploadBytesPerFrame = 2 << 20
+	atlasMaxPendingUploads      = 24
 	atlasEvictScanWindow        = 32
+	atlasLargeImagePixels       = 4_000_000
+	atlasMaxDecodePixels        = 64_000_000
 )
 
 var (
-	atlasHTTPClient = &http.Client{Timeout: 8 * time.Second}
-	tilePool64      = sync.Pool{New: func() any { return image.NewRGBA(image.Rect(0, 0, 64, 64)) }}
-	tilePool128     = sync.Pool{New: func() any { return image.NewRGBA(image.Rect(0, 0, 128, 128)) }}
-	tilePool256     = sync.Pool{New: func() any { return image.NewRGBA(image.Rect(0, 0, 256, 256)) }}
+	atlasHTTPClient     = &http.Client{Timeout: 8 * time.Second}
+	atlasLargeDecodeSem = make(chan struct{}, 1)
+	tilePool64          = sync.Pool{New: func() any { return image.NewRGBA(image.Rect(0, 0, 64, 64)) }}
+	tilePool128         = sync.Pool{New: func() any { return image.NewRGBA(image.Rect(0, 0, 128, 128)) }}
+	tilePool192         = sync.Pool{New: func() any { return image.NewRGBA(image.Rect(0, 0, 192, 192)) }}
+	tilePool256         = sync.Pool{New: func() any { return image.NewRGBA(image.Rect(0, 0, 256, 256)) }}
 )
 
 func getTileRGBA(size int) *image.RGBA {
@@ -47,6 +53,8 @@ func getTileRGBA(size int) *image.RGBA {
 		return tilePool64.Get().(*image.RGBA)
 	case 128:
 		return tilePool128.Get().(*image.RGBA)
+	case 192:
+		return tilePool192.Get().(*image.RGBA)
 	case 256:
 		return tilePool256.Get().(*image.RGBA)
 	default:
@@ -67,6 +75,8 @@ func putTileRGBA(img *image.RGBA) {
 		tilePool64.Put(img)
 	case 128:
 		tilePool128.Put(img)
+	case 192:
+		tilePool192.Put(img)
 	case 256:
 		tilePool256.Put(img)
 	}
@@ -184,7 +194,7 @@ type canvasAtlas struct {
 }
 
 func (a *canvasAtlas) startWorkersLocked() {
-	workers := min(6, max(2, runtime.NumCPU()))
+	workers := min(4, max(2, runtime.NumCPU()/2))
 	a.wg.Add(workers)
 	for range workers {
 		go a.worker()
@@ -736,28 +746,29 @@ func (a *canvasAtlas) resolvePathLocked(path string, frameSeq uint64, wantHi, al
 }
 
 func (a *canvasAtlas) ResolveFrame(frameSeq uint64, wantHi bool, nodes []*cardSceneNode, indices []int, allowDecode func(int) bool, out []tileHandle) []tileHandle {
-	return a.ResolveFramePrioritized(frameSeq, wantHi, nodes, indices, allowDecode, nil, out)
+	return a.ResolveFramePrioritized(frameSeq, wantHi, func(idx int) *cardSceneNode {
+		if idx < 0 || idx >= len(nodes) {
+			return nil
+		}
+		return nodes[idx]
+	}, indices, allowDecode, nil, out)
 }
 
-func (a *canvasAtlas) ResolveFramePrioritized(frameSeq uint64, wantHi bool, nodes []*cardSceneNode, indices []int, allowDecode func(int) bool, priorityOf func(int) int, out []tileHandle) []tileHandle {
+func (a *canvasAtlas) ResolveFramePrioritized(frameSeq uint64, wantHi bool, nodeAt func(int) *cardSceneNode, indices []int, allowDecode func(int) bool, priorityOf func(int) int, out []tileHandle) []tileHandle {
 	if cap(out) < len(indices) {
 		out = make([]tileHandle, len(indices))
 	} else {
 		out = out[:len(indices)]
 	}
-	if len(indices) == 0 {
+	if len(indices) == 0 || nodeAt == nil {
 		return out
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	woke := false
 	for i, idx := range indices {
-		if idx < 0 || idx >= len(nodes) {
-			out[i] = tileHandle{}
-			continue
-		}
-		n := nodes[idx]
-		if n.imgPath == "" || n.collageCount >= 2 {
+		n := nodeAt(idx)
+		if n == nil || n.imgPath == "" || n.collageCount >= 2 {
 			out[i] = tileHandle{}
 			continue
 		}
@@ -845,6 +856,9 @@ func (a *canvasAtlas) popJob() (decodeJob, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.stopped || a.paused {
+		return decodeJob{}, false
+	}
+	if len(a.uploads)-a.uploadHead >= atlasMaxPendingUploads {
 		return decodeJob{}, false
 	}
 
@@ -1184,7 +1198,11 @@ func (a *canvasAtlas) FlushUploads(dev *gpu.Device, hiTex, loTex *gpu.Texture, b
 	}
 	a.uploadHead = consumed
 	if a.uploadHead >= len(a.uploads) {
-		a.uploads = a.uploads[:0]
+		if cap(a.uploads) > 128 {
+			a.uploads = nil
+		} else {
+			a.uploads = a.uploads[:0]
+		}
 		a.uploadHead = 0
 	} else if a.uploadHead >= 64 && a.uploadHead*2 >= len(a.uploads) {
 		n := copy(a.uploads, a.uploads[a.uploadHead:])
@@ -1195,11 +1213,15 @@ func (a *canvasAtlas) FlushUploads(dev *gpu.Device, hiTex, loTex *gpu.Texture, b
 	hiGrid, hiTile := a.hiGrid, a.hiTile
 	loGrid, loTile := a.loGrid, a.loTile
 	a.flushBatch = batch
-	a.mu.Unlock()
-
-	a.mu.Lock()
 	done := a.flushDone[:0]
+	shouldWake := len(a.pending) > 0 && len(a.uploads)-a.uploadHead < atlasMaxPendingUploads
 	a.mu.Unlock()
+	if shouldWake {
+		select {
+		case a.wakeCh <- struct{}{}:
+		default:
+		}
+	}
 
 	for _, u := range batch {
 		if u.isLo {
@@ -1297,6 +1319,28 @@ func decodeImageSourceWithCheck(ctx context.Context, path string, stillWanted fu
 	defer f.Close()
 	if stillWanted != nil && !stillWanted() {
 		return nil, true
+	}
+	largeDecode := false
+	if cfg, _, cfgErr := image.DecodeConfig(f); cfgErr == nil && cfg.Width > 0 && cfg.Height > 0 {
+		pixels := int64(cfg.Width) * int64(cfg.Height)
+		if pixels > atlasMaxDecodePixels {
+			return nil, false
+		}
+		largeDecode = pixels > atlasLargeImagePixels
+	}
+	if _, seekErr := f.Seek(0, io.SeekStart); seekErr != nil {
+		return nil, false
+	}
+	if largeDecode {
+		select {
+		case atlasLargeDecodeSem <- struct{}{}:
+			defer func() { <-atlasLargeDecodeSem }()
+		case <-ctx.Done():
+			return nil, true
+		}
+		if stillWanted != nil && !stillWanted() {
+			return nil, true
+		}
 	}
 	img, _, err := image.Decode(f)
 	if err != nil {

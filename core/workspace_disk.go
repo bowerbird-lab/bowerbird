@@ -724,11 +724,18 @@ func (m *LibraryManager) diskWorkspaceStats(sortOrder string) (WorkspaceStats, e
 	if m.db == nil {
 		return stats, nil
 	}
-	err := m.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0),
-		COALESCE(SUM(CASE WHEN COALESCE(tags,'')='' THEN 1 ELSE 0 END),0)
-		FROM items i WHERE COALESCE(i.in_trash,0)=0`).Scan(&stats.Total, &stats.TotalSize, &stats.UntaggedCount)
+	err := m.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0)
+		FROM items i WHERE COALESCE(i.in_trash,0)=0`).Scan(&stats.Total, &stats.TotalSize)
 	if err != nil {
 		return stats, err
+	}
+	var taggedCount int
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM items i WHERE COALESCE(i.in_trash,0)=0 AND tags != ''`).Scan(&taggedCount); err != nil {
+		return stats, err
+	}
+	stats.UntaggedCount = stats.Total - taggedCount
+	if stats.UntaggedCount < 0 {
+		stats.UntaggedCount = 0
 	}
 	var categorized, trashedCategorized int
 	if err := m.db.QueryRow(`SELECT COUNT(DISTINCT item_id) FROM item_folders`).Scan(&categorized); err != nil {

@@ -942,5 +942,5 @@ func mobileNavCount(ws *Workspace) int {
 	if ws.totalCount != nil {
 		return ws.totalCount.Get()
 	}
-	return len(ws.items.Get())
+	return ws.ItemCount()
 }

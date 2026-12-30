@@ -66,8 +66,6 @@ func (m *LibraryManager) RescanLibrary() (int, error) {
 		return 0, errors.New("no active library")
 	}
 
-	_ = m.ensureCacheLoaded()
-
 	existingIDs := make(map[string]bool)
 	rows, err := db.Query(`SELECT id FROM items`)
 	if err != nil {
@@ -102,6 +100,92 @@ func (m *LibraryManager) RescanLibrary() (int, error) {
 	}
 
 	var discovered []scannedItem
+	const rescanBatchSize = 256
+	totalAdded := 0
+	totalDiscovered := 0
+
+	flushDiscovered := func() error {
+		if len(discovered) == 0 {
+			return nil
+		}
+		batch := discovered
+		discovered = discovered[:0]
+		totalDiscovered += len(batch)
+
+		tx, txErr := db.Begin()
+		if txErr != nil {
+			return fmt.Errorf("failed to begin rescan transaction: %w", txErr)
+		}
+		stmt, prepErr := tx.Prepare(`INSERT OR IGNORE INTO items (id, hex, name, extension, filename, size, mime_type, width, height, has_thumbnail, dominant_color, palette, meta_json, tags, in_trash, trashed_at, created_at, imported_at, updated_at, variants_json)
+	 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		if prepErr != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("failed to prepare rescan insert: %w", prepErr)
+		}
+
+		var addedItems []Item
+		for _, d := range batch {
+			inTrashInt := 0
+			if d.item.InTrash {
+				inTrashInt = 1
+			}
+			variantsJSON := ""
+			if len(d.item.Variants) > 0 {
+				if vb, vErr := json.Marshal(d.item.Variants); vErr == nil {
+					variantsJSON = string(vb)
+				}
+			}
+			res, execErr := stmt.Exec(
+				d.item.ID, d.item.Hex, d.item.Name, d.item.Extension, d.item.Filename, d.item.Size, d.item.MimeType,
+				d.item.Width, d.item.Height, d.hasThumb, d.item.DominantColor, d.paletteStr, d.metaJSON, "", inTrashInt, d.item.TrashedAt, d.item.CreatedAt, d.item.ImportedAt, d.item.UpdatedAt, variantsJSON,
+			)
+			if execErr != nil {
+				continue
+			}
+			if affected, _ := res.RowsAffected(); affected > 0 {
+				addedItems = append(addedItems, d.item)
+			}
+		}
+		_ = stmt.Close()
+
+		for _, d := range batch {
+			for _, vid := range d.item.Variants {
+				if vid != "" && vid != d.item.ID {
+					_, _ = tx.Exec("UPDATE items SET variant_of = ? WHERE id = ?", d.item.ID, vid)
+				}
+			}
+		}
+
+		if commitErr := tx.Commit(); commitErr != nil {
+			return fmt.Errorf("failed to commit rescan transaction: %w", commitErr)
+		}
+
+		if len(addedItems) > 0 {
+			totalAdded += len(addedItems)
+			m.upsertItemsInCache(addedItems, "")
+			var activeAdded []Item
+			var trashedAdded []Item
+			for _, it := range addedItems {
+				if it.InTrash {
+					trashedAdded = append(trashedAdded, it)
+				} else {
+					activeAdded = append(activeAdded, it)
+				}
+			}
+			if len(trashedAdded) > 0 {
+				m.cacheMu.Lock()
+				if m.cacheLoaded {
+					m.trashDesc = append(trashedAdded, m.trashDesc...)
+				}
+				m.cacheMu.Unlock()
+			}
+			if len(activeAdded) > 0 {
+				m.emit("library-items-upserted", activeAdded)
+			}
+		}
+		clear(batch)
+		return nil
+	}
 	now := time.Now().Unix()
 	totalEntries := len(entries)
 	if totalEntries > 0 {
@@ -351,91 +435,26 @@ func (m *LibraryManager) RescanLibrary() (int, error) {
 			metaJSON:   metaJSONStr,
 		})
 		itemLock.Unlock()
-	}
-
-	if len(discovered) == 0 {
-		return 0, nil
-	}
-
-	tx, err := db.Begin()
-	if err != nil {
-		return 0, fmt.Errorf("failed to begin rescan transaction: %w", err)
-	}
-	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO items (id, hex, name, extension, filename, size, mime_type, width, height, has_thumbnail, dominant_color, palette, meta_json, tags, in_trash, trashed_at, created_at, imported_at, updated_at, variants_json)
-	 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		_ = tx.Rollback()
-		return 0, fmt.Errorf("failed to prepare rescan insert: %w", err)
-	}
-
-	var addedItems []Item
-	for _, d := range discovered {
-		inTrashInt := 0
-		if d.item.InTrash {
-			inTrashInt = 1
-		}
-		variantsJSON := ""
-		if len(d.item.Variants) > 0 {
-			if vb, vErr := json.Marshal(d.item.Variants); vErr == nil {
-				variantsJSON = string(vb)
-			}
-		}
-		res, execErr := stmt.Exec(
-			d.item.ID, d.item.Hex, d.item.Name, d.item.Extension, d.item.Filename, d.item.Size, d.item.MimeType,
-			d.item.Width, d.item.Height, d.hasThumb, d.item.DominantColor, d.paletteStr, d.metaJSON, "", inTrashInt, d.item.TrashedAt, d.item.CreatedAt, d.item.ImportedAt, d.item.UpdatedAt, variantsJSON,
-		)
-		if execErr != nil {
-			continue
-		}
-		if affected, _ := res.RowsAffected(); affected > 0 {
-			addedItems = append(addedItems, d.item)
-		}
-	}
-	_ = stmt.Close()
-
-	for _, d := range discovered {
-		for _, vid := range d.item.Variants {
-			if vid != "" && vid != d.item.ID {
-				_, _ = tx.Exec("UPDATE items SET variant_of = ? WHERE id = ?", d.item.ID, vid)
+		if len(discovered) >= rescanBatchSize {
+			if flushErr := flushDiscovered(); flushErr != nil {
+				return totalAdded, flushErr
 			}
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("failed to commit rescan transaction: %w", err)
+	if flushErr := flushDiscovered(); flushErr != nil {
+		return totalAdded, flushErr
 	}
-
-	if len(addedItems) > 0 {
-		m.upsertItemsInCache(addedItems, "")
-		var activeAdded []Item
-		var trashedAdded []Item
-		for _, it := range addedItems {
-			if it.InTrash {
-				trashedAdded = append(trashedAdded, it)
-			} else {
-				activeAdded = append(activeAdded, it)
-			}
-		}
-		if len(trashedAdded) > 0 {
-			m.cacheMu.Lock()
-			if m.cacheLoaded {
-				m.trashDesc = append(trashedAdded, m.trashDesc...)
-			}
-			m.cacheMu.Unlock()
-		}
-		if len(activeAdded) > 0 {
-			m.emit("library-items-upserted", activeAdded)
-		}
+	if totalAdded > 0 {
 		m.notifyItemsUpdated()
+		RecordLog(
+			"info",
+			"core",
+			"Rescanned library items directory",
+			fmt.Sprintf("added=%d totalScannedNew=%d", totalAdded, totalDiscovered),
+			0,
+		)
 	}
 
-	RecordLog(
-		"info",
-		"core",
-		"Rescanned library items directory",
-		fmt.Sprintf("added=%d totalScannedNew=%d", len(addedItems), len(discovered)),
-		0,
-	)
-
-	return len(addedItems), nil
+	return totalAdded, nil
 }

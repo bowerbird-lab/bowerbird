@@ -340,6 +340,37 @@ func (q *ThumbBackfillQueue) Backfill(items []core.Item) {
 	q.drain()
 }
 
+func (q *ThumbBackfillQueue) RegenerateFromStore(store *WorkspaceStore, ids []string) int {
+	if q == nil || store == nil || len(ids) == 0 {
+		return 0
+	}
+	curViewGen := q.currentViewGen()
+	queued := 0
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		idx := store.IndexOf(id)
+		if idx < 0 {
+			continue
+		}
+		item := store.ItemAt(idx)
+		if item.InTrash || !q.CanGenerate(item) {
+			continue
+		}
+		q.enqueueWithCap(item, true, -1, curViewGen, 0)
+		queued++
+	}
+	q.sortQueue()
+	q.drain()
+	return queued
+}
+
 func (q *ThumbBackfillQueue) Regenerate(items []core.Item, ids []string) int {
 	if q == nil || len(ids) == 0 {
 		return 0

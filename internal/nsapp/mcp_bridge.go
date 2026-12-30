@@ -263,10 +263,8 @@ func (w *Workspace) snapshotMCPContext(winKey string, includeItems bool) *mcpser
 		if w.previewVariantID != nil {
 			previewVariantID = w.previewVariantID.Get()
 		}
-		items := w.items.Get()
-		idx := w.previewIndex.Get()
-		if idx >= 0 && idx < len(items) {
-			previewItemID = items[idx].ID
+		if id := w.ItemIDAt(w.previewIndex.Get()); id != "" {
+			previewItemID = id
 		} else if activeItemID != "" {
 			previewItemID = activeItemID
 		}
@@ -307,11 +305,7 @@ func (w *Workspace) snapshotMCPContext(winKey string, includeItems bool) *mcpser
 	}
 
 	if includeItems && len(selectedIDs) > 0 {
-		items := w.items.Get()
-		byID := make(map[string]core.Item, len(items))
-		for _, it := range items {
-			byID[it.ID] = it
-		}
+		st := w.Store()
 		summaries := make([]mcpserver.ItemSummary, 0, len(selectedIDs))
 		for _, id := range selectedIDs {
 			if w.svc != nil {
@@ -320,8 +314,8 @@ func (w *Workspace) snapshotMCPContext(winKey string, includeItems bool) *mcpser
 					continue
 				}
 			}
-			if it, ok := byID[id]; ok {
-				summaries = append(summaries, core.ToMCPItemSummaryWithLibrary(it, libID))
+			if idx := st.IndexOf(id); idx >= 0 {
+				summaries = append(summaries, core.ToMCPItemSummaryWithLibrary(st.ItemAt(idx), libID))
 			}
 		}
 		ctxSnap.SelectedItems = summaries

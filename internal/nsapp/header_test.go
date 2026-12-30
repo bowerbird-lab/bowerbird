@@ -31,7 +31,7 @@ func TestMainHeaderModes_MinimalGalleryAndPreview(t *testing.T) {
 	ws.RefreshAll()
 	app.Settle()
 
-	items := ws.items.Get()
+	items := ws.ItemsSnapshot()
 	if len(items) != 1 {
 		t.Fatalf("expected 1 imported item, got %d", len(items))
 	}
@@ -144,7 +144,7 @@ func TestFreeformModeHidesFilterBarAndSearchesCanvasItems(t *testing.T) {
 	app.Find("id:header-search")
 	app.Find("id:filter-manage-btn")
 
-	items := ws.items.Get()
+	items := ws.ItemsSnapshot()
 	if len(items) < 2 {
 		t.Fatalf("expected at least 2 items, got %d", len(items))
 	}

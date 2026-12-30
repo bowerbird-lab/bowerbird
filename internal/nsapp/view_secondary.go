@@ -802,7 +802,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 										TestID: "settings-perf-idle-thumb-keep",
 										Value:  func() int { return host.prefs.Get().PerfIdleThumbKeep },
 										Options: []ui.Option[int]{
+											{Value: 24, Label: "24"},
 											{Value: 32, Label: "32"},
+											{Value: 48, Label: "48"},
 											{Value: 64, Label: "64"},
 											{Value: 128, Label: "128"},
 											{Value: 240, Label: "240"},
@@ -823,6 +825,8 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 										TestID: "settings-perf-thumb-cache-mb",
 										Value:  func() int { return host.prefs.Get().PerfThumbCacheMB },
 										Options: []ui.Option[int]{
+											{Value: 16, Label: "16 MB"},
+											{Value: 32, Label: "32 MB"},
 											{Value: 64, Label: "64 MB"},
 											{Value: 128, Label: "128 MB"},
 											{Value: 256, Label: "256 MB"},
@@ -855,6 +859,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 										TestID: "settings-perf-memory-limit-mb",
 										Value:  func() int { return host.prefs.Get().PerfMemoryLimitMB },
 										Options: []ui.Option[int]{
+											{Value: 96, Label: "96 MB"},
+											{Value: 128, Label: "128 MB"},
+											{Value: 192, Label: "192 MB"},
 											{Value: 256, Label: "256 MB"},
 											{Value: 384, Label: "384 MB"},
 											{Value: 512, Label: "512 MB"},

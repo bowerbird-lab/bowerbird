@@ -609,11 +609,9 @@ type gpuCanvasState struct {
 	preloadPathsScratch []string
 	activePathsScratch  []string
 	decodeOrderScratch  []int
-	decodePrioScratch   []int
-	visMarks            []uint32
-	visMarkGen          uint32
-	decodeAllowMarks    []uint32
-	decodeAllowGen      uint32
+	decodePrioMap       map[int]int
+	visSet              map[int]struct{}
+	decodeAllowSet      map[int]struct{}
 	packScratch         []byte
 	hudScratch          []hudOverlayItem
 	marqueeHitsScratch  []int
@@ -859,13 +857,6 @@ func (s *gpuCanvasState) stepScrollEnergy(dt float64, animOn bool) bool {
 	return s.scrollEnergy > 0
 }
 
-func (s *gpuCanvasState) ensureMarksCap(marks []uint32, n int) []uint32 {
-	if cap(marks) < n {
-		return make([]uint32, n)
-	}
-	return marks[:n]
-}
-
 func (s *gpuCanvasState) snapshot(event string) CanvasMonitorSnapshot {
 	st := s.atlas.Stats()
 	return CanvasMonitorSnapshot{
@@ -873,7 +864,7 @@ func (s *gpuCanvasState) snapshot(event string) CanvasMonitorSnapshot {
 		Mode:             s.scene.mode,
 		Scope:            s.scene.freeformScope,
 		GPUReady:         s.gpuReady,
-		TotalNodes:       len(s.scene.nodes),
+		TotalNodes:       s.scene.NodeCount(),
 		VisibleNodes:     len(s.visibleScratch),
 		RenderedCards:    s.lastRendered,
 		ReadyTexCards:    s.lastReadyTex,
@@ -1010,7 +1001,7 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 	}
 
 	var srcIndices []int
-	if z >= hudOverlayMinZoom && len(s.scene.nodes) > 0 {
+	if z >= hudOverlayMinZoom && s.scene.NodeCount() > 0 {
 		s.hudQueryScratch = s.scene.QueryVisibleSorted(s.cam, hudBandOverscan, s.hudQueryScratch)
 		srcIndices = s.hudQueryScratch
 	}
@@ -1031,10 +1022,10 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 	throttled := s.scrollPlaceholderEnabled() && s.motion != nil && s.motion.Throttled()
 	if z >= hudOverlayMinZoom && len(srcIndices) > 0 {
 		for _, idx := range srcIndices {
-			if idx < 0 || idx >= len(s.scene.nodes) {
+			n := s.scene.NodeAt(idx)
+			if n == nil {
 				continue
 			}
-			n := s.scene.nodes[idx]
 			if n.alpha.pos <= 0.02 && n.alpha.target <= 0.02 {
 				continue
 			}
@@ -1105,7 +1096,9 @@ func renderGPUCanvas(
 		st.preloadPathsScratch = nil
 		st.activePathsScratch = nil
 		st.decodeOrderScratch = nil
-		st.decodePrioScratch = nil
+		st.decodePrioMap = nil
+		st.visSet = nil
+		st.decodeAllowSet = nil
 		st.packScratch = nil
 		st.marqueeHitsScratch = nil
 		st.marqueeNextScratch = nil
@@ -1686,35 +1679,32 @@ func renderGPUCanvas(
 				ordered := st.scene.selectClosestIndices(st.visibleScratch, len(st.visibleScratch), centerWX, centerWY)
 				st.decodeOrderScratch = append(st.decodeOrderScratch[:0], ordered...)
 				decodeOrder = st.decodeOrderScratch
-				if len(st.decodePrioScratch) < len(st.scene.nodes) {
-					st.decodePrioScratch = make([]int, len(st.scene.nodes))
+				if st.decodePrioMap == nil {
+					st.decodePrioMap = make(map[int]int, len(decodeOrder))
+				} else {
+					clear(st.decodePrioMap)
 				}
 				for rank, idx := range decodeOrder {
-					if idx >= 0 && idx < len(st.decodePrioScratch) {
-						st.decodePrioScratch[idx] = rank
-					}
+					st.decodePrioMap[idx] = rank
 				}
 				prioOf = func(idx int) int {
-					if idx >= 0 && idx < len(st.decodePrioScratch) {
-						return st.decodePrioScratch[idx]
+					if rank, ok := st.decodePrioMap[idx]; ok {
+						return rank
 					}
 					return len(decodeOrder)
 				}
 				if !allowAllDecode {
-					st.decodeAllowMarks = st.ensureMarksCap(st.decodeAllowMarks, len(st.scene.nodes))
-					st.decodeAllowGen++
-					if st.decodeAllowGen == 0 {
-						clear(st.decodeAllowMarks)
-						st.decodeAllowGen = 1
+					if st.decodeAllowSet == nil {
+						st.decodeAllowSet = make(map[int]struct{}, decodeBudget)
+					} else {
+						clear(st.decodeAllowSet)
 					}
-					gen := st.decodeAllowGen
 					for _, idx := range decodeOrder[:decodeBudget] {
-						if idx >= 0 && idx < len(st.decodeAllowMarks) {
-							st.decodeAllowMarks[idx] = gen
-						}
+						st.decodeAllowSet[idx] = struct{}{}
 					}
 					allowDecodeFn = func(idx int) bool {
-						return idx >= 0 && idx < len(st.decodeAllowMarks) && st.decodeAllowMarks[idx] == gen
+						_, ok := st.decodeAllowSet[idx]
+						return ok
 					}
 				}
 			} else if throttled {
@@ -1723,17 +1713,13 @@ func renderGPUCanvas(
 
 			preloadPaths := st.preloadPathsScratch[:0]
 			if !throttled && len(st.visibleScratch) < decodeBudget {
-				st.visMarks = st.ensureMarksCap(st.visMarks, len(st.scene.nodes))
-				st.visMarkGen++
-				if st.visMarkGen == 0 {
-					clear(st.visMarks)
-					st.visMarkGen = 1
+				if st.visSet == nil {
+					st.visSet = make(map[int]struct{}, len(st.visibleScratch)+64)
+				} else {
+					clear(st.visSet)
 				}
-				vGen := st.visMarkGen
 				for _, idx := range st.visibleScratch {
-					if idx >= 0 && idx < len(st.visMarks) {
-						st.visMarks[idx] = vGen
-					}
+					st.visSet[idx] = struct{}{}
 				}
 				limit := min(64, decodeBudget-len(st.visibleScratch))
 				if camMoving {
@@ -1743,16 +1729,21 @@ func renderGPUCanvas(
 							if len(preloadPaths) >= limit {
 								break
 							}
-							if idx < 0 || idx >= len(st.scene.nodes) || st.visMarks[idx] == vGen {
+							if _, seen := st.visSet[idx]; seen {
 								continue
 							}
-							st.visMarks[idx] = vGen
-							n := st.scene.nodes[idx]
-							if n.imgPath == "" && spec.ImagePathAt != nil {
-								n.imgPath = spec.ImagePathAt(n.index)
+							st.visSet[idx] = struct{}{}
+							var p string
+							if n := st.scene.NodeAt(idx); n != nil {
+								if n.imgPath == "" && spec.ImagePathAt != nil {
+									n.imgPath = spec.ImagePathAt(n.index)
+								}
+								p = n.imgPath
+							} else if spec.ImagePathAt != nil {
+								p = spec.ImagePathAt(idx)
 							}
-							if n.imgPath != "" {
-								preloadPaths = append(preloadPaths, n.imgPath)
+							if p != "" {
+								preloadPaths = append(preloadPaths, p)
 							}
 						}
 					}
@@ -1764,16 +1755,21 @@ func renderGPUCanvas(
 						if len(preloadPaths) >= limit {
 							break
 						}
-						if idx < 0 || idx >= len(st.scene.nodes) || st.visMarks[idx] == vGen {
+						if _, seen := st.visSet[idx]; seen {
 							continue
 						}
-						st.visMarks[idx] = vGen
-						n := st.scene.nodes[idx]
-						if n.imgPath == "" && spec.ImagePathAt != nil {
-							n.imgPath = spec.ImagePathAt(n.index)
+						st.visSet[idx] = struct{}{}
+						var p string
+						if n := st.scene.NodeAt(idx); n != nil {
+							if n.imgPath == "" && spec.ImagePathAt != nil {
+								n.imgPath = spec.ImagePathAt(n.index)
+							}
+							p = n.imgPath
+						} else if spec.ImagePathAt != nil {
+							p = spec.ImagePathAt(idx)
 						}
-						if n.imgPath != "" {
-							preloadPaths = append(preloadPaths, n.imgPath)
+						if p != "" {
+							preloadPaths = append(preloadPaths, p)
 						}
 					}
 				}
@@ -1789,10 +1785,10 @@ func renderGPUCanvas(
 			} else {
 				activePaths := st.activePathsScratch[:0]
 				for _, idx := range st.visibleScratch {
-					if idx < 0 || idx >= len(st.scene.nodes) {
+					n := st.scene.NodeAt(idx)
+					if n == nil {
 						continue
 					}
-					n := st.scene.nodes[idx]
 					if n.collageCount >= 2 {
 						for ci := range n.collageCount {
 							if n.collagePaths[ci] != "" {
@@ -1821,17 +1817,17 @@ func renderGPUCanvas(
 				}
 			}
 
-			st.tileScratch = st.atlas.ResolveFramePrioritized(st.frameSeq, allowHi, st.scene.nodes, st.visibleScratch, allowDecodeFn, prioOf, st.tileScratch)
+			st.tileScratch = st.atlas.ResolveFramePrioritized(st.frameSeq, allowHi, st.scene.NodeAt, st.visibleScratch, allowDecodeFn, prioOf, st.tileScratch)
 
 			packBuf := st.packScratch[:0]
 			cardCount := 0
 			texFading := false
 			var readyTex, loadingTex, blankTex, missingPath int
 			for i, idx := range st.visibleScratch {
-				if idx < 0 || idx >= len(st.scene.nodes) {
+				n := st.scene.NodeAt(idx)
+				if n == nil {
 					continue
 				}
-				n := st.scene.nodes[idx]
 				if n.imgPath == "" && n.hasThumbnail {
 					missingPath++
 				}
@@ -2105,7 +2101,7 @@ func (st *gpuCanvasState) maybePrefetchVisible(spec *Spec, isFreeform bool) {
 	if spec == nil || spec.OnPrefetchRange == nil || isFreeform || len(st.visibleScratch) == 0 || len(st.visibleScratch) > gpuMaxHydrateBudget {
 		return
 	}
-	nodeCount := len(st.scene.nodes)
+	nodeCount := st.scene.NodeCount()
 	if nodeCount != st.lastPrefetchCount {
 		st.lastPrefetchCount = nodeCount
 		st.lastPrefetchPage = -1

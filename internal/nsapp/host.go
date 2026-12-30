@@ -1762,8 +1762,8 @@ const (
 	windowCloseReclaimDelay = 200 * time.Millisecond
 	idleSwitchReclaimDelay  = 1500 * time.Millisecond
 	idlePreviewReclaimDelay = 3000 * time.Millisecond
-	idleQuietThreshold      = 15 * time.Second
-	idleReclaimAllocGrowth  = 64 << 20
+	idleQuietThreshold      = 10 * time.Second
+	idleReclaimAllocGrowth  = 24 << 20
 )
 
 func effectiveMemoryLimitBytes(requestedMB int, liveHeap, nonHeap uint64) int64 {
@@ -1775,15 +1775,21 @@ func effectiveMemoryLimitBytes(requestedMB int, liveHeap, nonHeap uint64) int64 
 		return math.MaxInt64
 	}
 	requested := uint64(requestedMB) << 20
+	const floorHeadroom = 16 << 20
 	if liveHeap > math.MaxUint64/2 {
 		return math.MaxInt64
 	}
-	heapFloor := liveHeap * 2
+	heapFloor := liveHeap + liveHeap/2
 	var floor uint64
 	if math.MaxUint64-heapFloor < nonHeap {
 		floor = math.MaxUint64
 	} else {
 		floor = heapFloor + nonHeap
+		if math.MaxUint64-floor < floorHeadroom {
+			floor = math.MaxUint64
+		} else {
+			floor += floorHeadroom
+		}
 	}
 	target := max(requested, floor)
 	if target >= math.MaxInt64 {
@@ -1870,6 +1876,9 @@ func (h *Host) shrinkAllDBMemory() {
 	if h.svc != nil {
 		h.svc.ShrinkDBMemory()
 	}
+	if h.pluginHost != nil {
+		h.pluginHost.ShrinkMemory()
+	}
 }
 
 func (h *Host) MarkActivity() {
@@ -1935,7 +1944,7 @@ func (h *Host) trimImageCaches() {
 	}
 	mb := h.PrefsSnapshot().PerfThumbCacheMB
 	if mb <= 0 {
-		mb = 128
+		mb = 32
 	}
 	sc.Run(func() {
 		sc.SetImageCacheLimit(0)
@@ -2002,7 +2011,7 @@ func (h *Host) MaybeRunIdleMemoryReclaim() {
 		}
 	}
 	p := h.PrefsSnapshot()
-	needGC := p.PerfMemoryReclaim || ms.HeapAlloc >= 128<<20 || (ms.HeapIdle > ms.HeapReleased && ms.HeapIdle-ms.HeapReleased >= 32<<20)
+	needGC := p.PerfMemoryReclaim || ms.HeapAlloc >= 64<<20 || (ms.HeapIdle > ms.HeapReleased && ms.HeapIdle-ms.HeapReleased >= 16<<20)
 	if !needGC && !p.PerfIdleCacheTrim {
 		return
 	}

@@ -204,9 +204,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		gpuState.preloadPathsScratch = nil
 		gpuState.activePathsScratch = nil
 		gpuState.decodeOrderScratch = nil
-		gpuState.decodePrioScratch = nil
-		gpuState.visMarks = nil
-		gpuState.decodeAllowMarks = nil
+		gpuState.decodePrioMap = nil
+		gpuState.visSet = nil
+		gpuState.decodeAllowSet = nil
 		gpuState.packScratch = nil
 		gpuState.hudScratch = nil
 		gpuState.marqueeHitsScratch = nil
@@ -1676,6 +1676,8 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		curIdx := -1
 		if navLastIdx >= 0 && navLastIdx < count && spec.IDAt(navLastIdx) == curID {
 			curIdx = navLastIdx
+		} else if spec.IndexOfID != nil {
+			curIdx = spec.IndexOfID(curID)
 		} else {
 			for i := 0; i < count; i++ {
 				if spec.IDAt(i) == curID {

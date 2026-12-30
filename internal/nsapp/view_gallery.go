@@ -272,55 +272,26 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			return 0
 		},
 		DataRev: func() int {
-			n := len(ws.items.Get())
+			n := ws.ItemCount()
 			var tick int
 			if ws.pageTick != nil {
 				tick = ws.pageTick.Get()
 			}
 			return n ^ (tick << 16)
 		},
-		Count: func() int { return len(ws.items.Get()) },
-		IDAt: func(idx int) string {
-			items := ws.items.Get()
-			if idx >= 0 && idx < len(items) {
-				return items[idx].ID
-			}
-			return ""
-		},
-		DimsAt: func(idx int) (int, int) {
-			items := ws.items.Get()
-			if idx >= 0 && idx < len(items) {
-				return items[idx].Width, items[idx].Height
-			}
-			return 0, 0
-		},
+		Count:           ws.ItemCount,
+		IDAt:            ws.ItemIDAt,
+		IndexOfID:       ws.ItemIndexOf,
+		DimsAt:          ws.ItemDimsAt,
 		ItemAt: func(idx int, expectedID string) gallery.Item {
 			return toGalleryItem(ws, ws.GalleryItemByIndexOrID(idx, expectedID))
 		},
 		ResolveFileIcon: func(ext, mediaKind string) thumb.FileIconStyle {
 			return host.ResolveFileIcon(ext, mediaKind)
 		},
-		ImagePathAt: func(idx int) string {
-			items := ws.items.Get()
-			if idx >= 0 && idx < len(items) {
-				return ws.ItemImagePathCached(items[idx])
-			}
-			return ""
-		},
-		CachedImagePathAt: func(idx int) string {
-			items := ws.items.Get()
-			if idx >= 0 && idx < len(items) {
-				return ws.ItemImagePathMemCached(items[idx])
-			}
-			return ""
-		},
-		DominantColorAt: func(idx int) string {
-			items := ws.items.Get()
-			if idx >= 0 && idx < len(items) {
-				return items[idx].DominantColor
-			}
-			return ""
-		},
+		ImagePathAt:       ws.ItemImagePathAt,
+		CachedImagePathAt: ws.ItemImagePathMemCachedAt,
+		DominantColorAt:   ws.ItemDominantColorAt,
 		OnPrefetchRange: ws.PrefetchPage,
 		OnScrollMotion:  ws.SetGalleryScrollMotion,
 		FreeformScope:   ws.LoadedCanvasScopeKey,
@@ -1440,7 +1411,7 @@ func viewContextMenu(ws *Workspace, tr *i18n.Bundle) []desktop.MenuItem {
 			ws.Toast(ui.ToastInfo, appui.FormatBytes(ws.totalSize.Get()))
 		},
 	})
-	if len(ws.items.Get()) > 0 {
+	if ws.ItemCount() > 0 {
 		items = append(items, desktop.MenuItem{
 			Label:    tr.T("contextMenu.selectAll"),
 			OnSelect: ws.SelectAll,

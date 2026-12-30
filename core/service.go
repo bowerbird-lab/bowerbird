@@ -340,6 +340,24 @@ func (s *Service) QueryWorkspaceIndexContext(ctx context.Context, query, sortOrd
 	return &page, err
 }
 
+func (s *Service) QueryWorkspaceCompactIndexContext(ctx context.Context, query, sortOrder string, folderScope []string, onlyUnrated, trash bool) (*CompactWorkspaceIndex, error) {
+	if s.mgr == nil {
+		return &CompactWorkspaceIndex{}, nil
+	}
+	spec, err := ParseQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	return s.mgr.WorkspaceCompactIndexContext(ctx, spec, sortOrder, folderScope, onlyUnrated, trash)
+}
+
+func (s *Service) SearchQuickItems(query string, folderScope []string, trash bool, limit int) ([]Item, error) {
+	if s.mgr == nil {
+		return nil, nil
+	}
+	return s.mgr.SearchQuickItems(query, folderScope, trash, limit)
+}
+
 func (s *Service) GetWorkspaceItems(ids []string) ([]Item, error) {
 	if s.mgr == nil {
 		return []Item{}, nil

@@ -8,7 +8,7 @@ import (
 
 const (
 	WorkspacePageSize  = 96
-	WorkspacePageLimit = 8
+	WorkspacePageLimit = 6
 )
 
 type WorkspaceRequest struct {
@@ -82,6 +82,22 @@ func (c *PageCache) CompletePending(page int, stillCurrent bool) {
 	if stillCurrent {
 		delete(c.pending, page)
 	}
+}
+
+func (c *PageCache) StorePageInStore(page int, store *WorkspaceStore, cards []core.Item) {
+	if store == nil || page*WorkspacePageSize >= store.Len() {
+		return
+	}
+	c.loaded[page] = true
+	c.touch(page)
+	var evicted []int
+	for len(c.order) > WorkspacePageLimit {
+		drop := c.order[0]
+		c.order = c.order[1:]
+		delete(c.loaded, drop)
+		evicted = append(evicted, drop)
+	}
+	store.StoreHydratedPage(page, cards, evicted)
 }
 
 func (c *PageCache) StorePage(page int, items []core.Item, cards []core.Item) {

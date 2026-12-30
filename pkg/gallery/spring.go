@@ -18,6 +18,10 @@ const (
 	freeformGap        = 56.0
 	freeformSpreadGap  = 96.0
 	freeformCompactGap = 18.0
+
+	virtualVerticalThreshold = 512
+	virtualNodeSoftCap       = 512
+	virtualFreePoolCap       = 256
 )
 
 type springVal struct {
@@ -161,6 +165,14 @@ type sceneEngine struct {
 	verticalHeaderH float64
 	dimsAt          func(int) (int, int)
 
+	virtualVertical bool
+	virtualCount    int
+	virtualFirstID  string
+	virtualLastID   string
+	idAt            func(int) string
+	activeNodes     map[int]*cardSceneNode
+	freePool        []*cardSceneNode
+
 	hoveredID   string
 	selectedSet map[string]bool
 	dropID      string
@@ -196,6 +208,13 @@ func (e *sceneEngine) Reset() {
 	e.freeformPos = nil
 	e.verticalPlan = planState{}
 	e.dimsAt = nil
+	e.virtualVertical = false
+	e.virtualCount = 0
+	e.virtualFirstID = ""
+	e.virtualLastID = ""
+	e.idAt = nil
+	e.activeNodes = nil
+	e.freePool = nil
 	e.hoveredID = ""
 	e.selectedSet = nil
 	e.dropID = ""
@@ -205,6 +224,145 @@ func (e *sceneEngine) Reset() {
 	e.scoredScratch = nil
 	e.closestScratch = nil
 	e.unhydratedScratch = nil
+}
+
+func (e *sceneEngine) NodeCount() int {
+	if e == nil {
+		return 0
+	}
+	if e.virtualVertical {
+		return e.virtualCount
+	}
+	return len(e.nodes)
+}
+
+func (e *sceneEngine) NodeAt(idx int) *cardSceneNode {
+	if e == nil || idx < 0 {
+		return nil
+	}
+	if e.virtualVertical {
+		if idx >= e.virtualCount {
+			return nil
+		}
+		return e.activeNodes[idx]
+	}
+	if idx >= len(e.nodes) {
+		return nil
+	}
+	return e.nodes[idx]
+}
+
+func (e *sceneEngine) IDAt(idx int) string {
+	if e == nil || idx < 0 {
+		return ""
+	}
+	if e.virtualVertical {
+		if idx >= e.virtualCount {
+			return ""
+		}
+		if n := e.activeNodes[idx]; n != nil {
+			return n.id
+		}
+		if e.idAt != nil {
+			return e.idAt(idx)
+		}
+		return ""
+	}
+	if idx >= len(e.nodes) || e.nodes[idx] == nil {
+		return ""
+	}
+	return e.nodes[idx].id
+}
+
+func (e *sceneEngine) acquireVirtualNode() *cardSceneNode {
+	if n := len(e.freePool); n > 0 {
+		node := e.freePool[n-1]
+		e.freePool[n-1] = nil
+		e.freePool = e.freePool[:n-1]
+		return node
+	}
+	return &cardSceneNode{}
+}
+
+func (e *sceneEngine) releaseVirtualNode(n *cardSceneNode) {
+	if n == nil {
+		return
+	}
+	*n = cardSceneNode{}
+	if len(e.freePool) < virtualFreePoolCap {
+		e.freePool = append(e.freePool, n)
+	}
+}
+
+func (e *sceneEngine) materializeVerticalNode(idx int) *cardSceneNode {
+	if !e.virtualVertical {
+		if idx >= 0 && idx < len(e.nodes) {
+			n := e.nodes[idx]
+			e.ensureNodeGeometry(n)
+			return n
+		}
+		return nil
+	}
+	if idx < 0 || idx >= e.virtualCount || e.idAt == nil {
+		return nil
+	}
+	if n := e.activeNodes[idx]; n != nil {
+		e.ensureNodeGeometry(n)
+		return n
+	}
+	id := e.idAt(idx)
+	if id == "" {
+		return nil
+	}
+	n := e.acquireVirtualNode()
+	*n = cardSceneNode{
+		id:          id,
+		index:       idx,
+		zOrder:      idx,
+		metaRev:     -1,
+		atlasLoSlot: -1,
+		atlasHiSlot: -1,
+		selected:    e.selectedSet[id],
+		hovered:     e.hoveredID == id,
+		dropOver:    e.dropID == id,
+		alpha:       springVal{pos: 1, target: 1},
+		dropScale:   springVal{pos: 1, target: 1},
+		hoverLift:   springVal{pos: 0, target: 0},
+		settled:     true,
+	}
+	e.ensureNodeGeometry(n)
+	if e.activeNodes == nil {
+		e.activeNodes = make(map[int]*cardSceneNode, 256)
+	}
+	if e.byID == nil {
+		e.byID = make(map[string]*cardSceneNode, 256)
+	}
+	e.activeNodes[idx] = n
+	e.byID[id] = n
+	return n
+}
+
+func (e *sceneEngine) pruneVirtualNodes(keepFirst, keepLast int) {
+	if !e.virtualVertical || len(e.activeNodes) <= virtualNodeSoftCap {
+		return
+	}
+	lo := keepFirst - 64
+	hi := keepLast + 64
+	for idx, n := range e.activeNodes {
+		if idx >= lo && idx < hi {
+			continue
+		}
+		if n == nil {
+			delete(e.activeNodes, idx)
+			continue
+		}
+		if n.inAnim || n.hovered || n.dropOver {
+			continue
+		}
+		delete(e.activeNodes, idx)
+		delete(e.byID, n.id)
+		e.releaseVirtualNode(n)
+	}
 }
 
 func freeformCardWidth(ratio float32) float64 {
@@ -378,7 +536,8 @@ func rectsOverlapBounds(x, y, w, h, minX, minY, maxX, maxY float64) bool {
 }
 
 func (e *sceneEngine) useVerticalIndex() bool {
-	return e.mode != ModeFreeform && len(e.nodes) > 0 && e.verticalPlan.plan.SlotCount() == len(e.nodes)
+	count := e.NodeCount()
+	return e.mode != ModeFreeform && count > 0 && e.verticalPlan.plan.SlotCount() == count
 }
 
 func (e *sceneEngine) ensureNodeGeometry(n *cardSceneNode) {
@@ -415,6 +574,18 @@ func (e *sceneEngine) QueryWorldRect(minX, minY, maxX, maxY float32, dst []int) 
 		if !ok {
 			return dst
 		}
+		if e.virtualVertical {
+			padX := e.verticalPlan.padX
+			for i := first; i < last; i++ {
+				s := e.verticalPlan.plan.SlotAt(i)
+				sx := padX + s.X
+				if sx+s.W < minX || sx > maxX {
+					continue
+				}
+				dst = append(dst, i)
+			}
+			return dst
+		}
 		for i := first; i < last; i++ {
 			n := e.nodes[i]
 			e.ensureNodeGeometry(n)
@@ -428,8 +599,182 @@ func (e *sceneEngine) QueryWorldRect(minX, minY, maxX, maxY float32, dst []int) 
 	return e.spatial.QueryRect(minX, minY, maxX, maxY, dst)
 }
 
+func (e *sceneEngine) syncVirtualVerticalLayout(p sceneSyncParams) bool {
+	firstID := p.idAt(0)
+	lastID := p.idAt(p.itemCount - 1)
+	canFastVirtual := e.virtualVertical &&
+		e.useVerticalIndex() &&
+		p.sameDataset &&
+		e.virtualCount == p.itemCount &&
+		e.virtualFirstID == firstID &&
+		e.virtualLastID == lastID
+
+	if canFastVirtual {
+		oldPlan := e.verticalPlan
+		oldHeaderH := e.verticalHeaderH
+		prevEpoch := e.layoutEpoch
+		e.mode = p.mode
+		e.verticalPlan = p.plan
+		e.verticalHeaderH = p.canvasHeaderH
+		e.idAt = p.idAt
+		e.layoutEpoch++
+		epoch := e.layoutEpoch
+		clear(e.animating)
+		e.animating = e.animating[:0]
+		e.exiting = nil
+
+		oldFirst, oldLast := 0, min(p.itemCount, 256)
+		newFirst, newLast := 0, min(p.itemCount, 256)
+		if p.hasVisibleBounds {
+			oldTop := float32(max(0.0, p.visMinY-p.camDeltaY-oldHeaderH-float64(oldPlan.padY)))
+			oldBot := float32(max(0.0, p.visMaxY-p.camDeltaY-oldHeaderH-float64(oldPlan.padY)))
+			var okOld bool
+			oldFirst, oldLast, okOld = oldPlan.plan.VisibleSlotRange(oldTop, oldBot)
+			if !okOld {
+				oldFirst, oldLast = 0, 0
+			}
+			newTop := float32(max(0.0, p.visMinY-p.canvasHeaderH-float64(p.plan.padY)))
+			newBot := float32(max(0.0, p.visMaxY-p.canvasHeaderH-float64(p.plan.padY)))
+			var okNew bool
+			newFirst, newLast, okNew = p.plan.plan.VisibleSlotRange(newTop, newBot)
+			if !okNew {
+				newFirst, newLast = 0, 0
+			}
+		}
+
+		for i := newFirst; i < newLast; i++ {
+			n := e.materializeVerticalNode(i)
+			if n == nil {
+				continue
+			}
+			s := p.plan.plan.SlotAt(i)
+			tx := float64(p.plan.padX + s.X)
+			ty := p.canvasHeaderH + float64(p.plan.padY+s.Y)
+			tw := float64(s.W)
+			th := float64(s.H)
+			fullH := float64(s.FullH)
+			wasVis := i >= oldFirst && i < oldLast
+
+			n.zOrder = i
+			n.fullH = fullH
+			n.selected = e.selectedSet[n.id]
+			n.hovered = e.hoveredID == n.id
+			n.dropOver = e.dropID == n.id
+			n.inAnim = false
+
+			if p.animate && wasVis {
+				if n.layoutEpoch != prevEpoch && i < oldPlan.plan.SlotCount() {
+					os := oldPlan.plan.SlotAt(i)
+					n.x.snap(float64(oldPlan.padX + os.X))
+					n.y.snap(oldHeaderH + float64(oldPlan.padY+os.Y))
+					n.w.snap(float64(os.W))
+					n.h.snap(float64(os.H))
+				}
+				n.y.pos += p.camDeltaY
+				n.x.target = tx
+				n.y.target = ty
+				n.w.target = tw
+				n.h.target = th
+				n.alpha.target = 1
+				n.layoutEpoch = epoch
+				e.enqueueAnim(n)
+			} else if p.animate && !wasVis {
+				n.x.snap(tx)
+				n.y.snap(ty)
+				n.w.snap(tw)
+				n.h.snap(th)
+				n.alpha.pos = 0
+				n.alpha.vel = 0
+				n.alpha.target = 1
+				n.layoutEpoch = epoch
+				e.enqueueAnim(n)
+			} else {
+				n.x.snap(tx)
+				n.y.snap(ty)
+				n.w.snap(tw)
+				n.h.snap(th)
+				n.alpha.snap(1)
+				n.settled = true
+				n.layoutEpoch = epoch
+			}
+		}
+		e.pruneVirtualNodes(newFirst, newLast)
+		return false
+	}
+
+	prevCount := e.NodeCount()
+	prevFirst := e.virtualFirstID
+	if !e.virtualVertical && len(e.nodes) > 0 && e.nodes[0] != nil {
+		prevFirst = e.nodes[0].id
+	}
+	datasetSwitched := prevCount == 0 || !p.sameDataset || prevFirst != firstID
+
+	for idx, n := range e.activeNodes {
+		delete(e.activeNodes, idx)
+		e.releaseVirtualNode(n)
+	}
+	if len(e.activeNodes) > 512 || e.activeNodes == nil {
+		e.activeNodes = make(map[int]*cardSceneNode, 256)
+	}
+	e.byID = make(map[string]*cardSceneNode, 256)
+	e.nodes = nil
+	e.freeformPos = nil
+	e.freeformNextZ = 0
+	e.freeformScope = p.freeformScope
+	e.rectsScratch = nil
+	e.spatial.Rebuild(nil)
+	clear(e.animating)
+	e.animating = e.animating[:0]
+	e.exiting = nil
+
+	e.virtualVertical = true
+	e.virtualCount = p.itemCount
+	e.virtualFirstID = firstID
+	e.virtualLastID = lastID
+	e.idAt = p.idAt
+	e.mode = p.mode
+	e.verticalPlan = p.plan
+	e.verticalHeaderH = p.canvasHeaderH
+	e.layoutEpoch++
+	e.zOrderRev++
+
+	visFirst, visLast := 0, min(p.itemCount, 128)
+	if p.hasVisibleBounds {
+		topY := float32(max(0.0, p.visMinY-p.canvasHeaderH-float64(p.plan.padY)))
+		botY := float32(max(0.0, p.visMaxY-p.canvasHeaderH-float64(p.plan.padY)))
+		var okVis bool
+		visFirst, visLast, okVis = p.plan.plan.VisibleSlotRange(topY, botY)
+		if !okVis {
+			visFirst, visLast = 0, 0
+		}
+	}
+	for i := visFirst; i < visLast; i++ {
+		n := e.materializeVerticalNode(i)
+		if n != nil && p.animate && prevCount > 0 && datasetSwitched {
+			n.alpha.pos = 0
+			n.alpha.vel = 0
+			n.alpha.target = 1
+			e.enqueueAnim(n)
+		}
+	}
+	return datasetSwitched
+}
+
 func (e *sceneEngine) SyncLayout(p sceneSyncParams) (datasetSwitched bool) {
 	e.dimsAt = p.dimsAt
+	if p.mode != ModeFreeform && p.itemCount > virtualVerticalThreshold && p.plan.plan.SlotCount() == p.itemCount && p.idAt != nil {
+		return e.syncVirtualVerticalLayout(p)
+	}
+	if e.virtualVertical {
+		e.virtualVertical = false
+		e.virtualCount = 0
+		e.virtualFirstID = ""
+		e.virtualLastID = ""
+		e.idAt = nil
+		e.activeNodes = nil
+		e.freePool = nil
+		e.byID = make(map[string]*cardSceneNode, max(128, p.itemCount))
+	}
 	canFastVertical := p.mode != ModeFreeform &&
 		e.useVerticalIndex() &&
 		p.sameDataset &&
@@ -1002,10 +1347,10 @@ func (e *sceneEngine) selectClosestIndices(indices []int, limit int, centerWX, c
 	}
 	list := e.scoredScratch[:0]
 	for _, idx := range indices {
-		if idx < 0 || idx >= len(e.nodes) {
+		n := e.NodeAt(idx)
+		if n == nil {
 			continue
 		}
-		n := e.nodes[idx]
 		dx := (n.x.pos + n.w.pos*0.5) - centerWX
 		dy := (n.y.pos + n.h.pos*0.5) - centerWY
 		list = append(list, scoredNodeIdx{idx: idx, dist: dx*dx + dy*dy})
@@ -1028,10 +1373,10 @@ func (e *sceneEngine) selectClosestIndices(indices []int, limit int, centerWX, c
 func (e *sceneEngine) SyncVisibleMetadata(indices []int, dataRev int, maxHydrate int, centerWX, centerWY float64, fastMode bool, imagePathAt func(int) string, cachedImagePathAt func(int) string, dominantColorAt func(int) string, itemAt func(int, string) Item, collage bool, pagesAt func(string) []Item) {
 	if dominantColorAt != nil {
 		for _, idx := range indices {
-			if idx < 0 || idx >= len(e.nodes) {
+			n := e.NodeAt(idx)
+			if n == nil {
 				continue
 			}
-			n := e.nodes[idx]
 			if !n.domChecked {
 				n.domChecked = true
 				if r, g, b, ok := parseHexColorRGB(dominantColorAt(n.index)); ok {
@@ -1044,10 +1389,10 @@ func (e *sceneEngine) SyncVisibleMetadata(indices []int, dataRev int, maxHydrate
 	if fastMode {
 		if cachedImagePathAt != nil {
 			for _, idx := range indices {
-				if idx < 0 || idx >= len(e.nodes) {
+				n := e.NodeAt(idx)
+				if n == nil {
 					continue
 				}
-				n := e.nodes[idx]
 				if n.imgPath == "" {
 					n.imgPath = cachedImagePathAt(n.index)
 				}
@@ -1057,10 +1402,10 @@ func (e *sceneEngine) SyncVisibleMetadata(indices []int, dataRev int, maxHydrate
 	}
 	if imagePathAt != nil {
 		for _, idx := range indices {
-			if idx < 0 || idx >= len(e.nodes) {
+			n := e.NodeAt(idx)
+			if n == nil {
 				continue
 			}
-			n := e.nodes[idx]
 			if n.imgPath == "" {
 				n.imgPath = imagePathAt(n.index)
 			}
@@ -1071,10 +1416,8 @@ func (e *sceneEngine) SyncVisibleMetadata(indices []int, dataRev int, maxHydrate
 	}
 	pending := e.unhydratedScratch[:0]
 	for _, idx := range indices {
-		if idx < 0 || idx >= len(e.nodes) {
-			continue
-		}
-		if e.nodes[idx].metaRev != dataRev {
+		n := e.NodeAt(idx)
+		if n != nil && n.metaRev != dataRev {
 			pending = append(pending, idx)
 		}
 	}
@@ -1087,10 +1430,10 @@ func (e *sceneEngine) SyncVisibleMetadata(indices []int, dataRev int, maxHydrate
 		targets = e.selectClosestIndices(pending, maxHydrate, centerWX, centerWY)
 	}
 	for _, idx := range targets {
-		if idx < 0 || idx >= len(e.nodes) {
+		n := e.NodeAt(idx)
+		if n == nil {
 			continue
 		}
-		n := e.nodes[idx]
 		n.metaRev = dataRev
 		it := itemAt(n.index, n.id)
 		n.imgPath = it.ImagePath
@@ -1321,11 +1664,10 @@ func (e *sceneEngine) HitTestExcluding(sx, sy float64, cam *camera2D, skip map[s
 			return nil
 		}
 		for i := last - 1; i >= first; i-- {
-			n := e.nodes[i]
-			if skip != nil && skip[n.id] {
+			n := e.materializeVerticalNode(i)
+			if n == nil || (skip != nil && skip[n.id]) {
 				continue
 			}
-			e.ensureNodeGeometry(n)
 			r := n.hitRect()
 			if float32(wx) >= r.x && float32(wx) <= r.x+r.w && float32(wy) >= r.y && float32(wy) <= r.y+r.h {
 				return n
@@ -1399,7 +1741,7 @@ func (e *sceneEngine) FindNextFreeform(curID string, dir Direction) *cardSceneNo
 }
 
 func (e *sceneEngine) WorldBounds() (minX, minY, maxX, maxY float64, ok bool) {
-	if len(e.nodes) == 0 {
+	if e.NodeCount() == 0 {
 		return 0, 0, 0, 0, false
 	}
 	if e.useVerticalIndex() {
@@ -1442,7 +1784,7 @@ func (e *sceneEngine) HitTestScreen(sx, sy float64, cam *camera2D) *cardSceneNod
 }
 
 func (e *sceneEngine) QueryVisibleSorted(cam *camera2D, marginScreenPx float64, dst []int) []int {
-	if cam == nil || len(e.nodes) == 0 {
+	if cam == nil || e.NodeCount() == 0 {
 		return dst[:0]
 	}
 	minX, minY, maxX, maxY := cam.VisibleWorldRect(marginScreenPx)
@@ -1453,9 +1795,11 @@ func (e *sceneEngine) QueryVisibleSorted(cam *camera2D, marginScreenPx float64, 
 		first, last, ok := e.verticalPlan.plan.VisibleSlotRange(topY, botY)
 		if ok {
 			for i := first; i < last; i++ {
-				e.ensureNodeGeometry(e.nodes[i])
-				out = append(out, i)
+				if e.materializeVerticalNode(i) != nil {
+					out = append(out, i)
+				}
 			}
+			e.pruneVirtualNodes(first, last)
 		} else {
 			first, last = 0, 0
 		}

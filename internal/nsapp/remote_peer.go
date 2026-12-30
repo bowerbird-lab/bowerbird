@@ -743,7 +743,7 @@ func (w *Workspace) prefetchRemotePage(index int) {
 				w.remoteExhausted = true
 				return
 			}
-			curItems := w.items.Get()
+			curItems := w.ItemsSnapshot()
 			seen := make(map[string]struct{}, len(curItems))
 			for _, it := range curItems {
 				seen[it.ID] = struct{}{}
@@ -776,11 +776,8 @@ func (w *Workspace) prefetchRemotePage(index int) {
 			if added == 0 {
 				return
 			}
-			w.itemIndexMu.Lock()
-			w.itemIndexByID = nil
-			w.itemIndexMu.Unlock()
 			w.itemsCount.Store(int64(len(merged)))
-			w.items.Set(merged)
+			w.setStore(applogic.NewWorkspaceStoreFromItems(merged))
 			w.totalCount.Set(total)
 			w.totalSize.Set(w.totalSize.Get() + addedSize)
 			if w.pageTick != nil {

@@ -95,7 +95,7 @@ func (mobileLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, _ *Host, ws *
 						},
 					},
 					nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
-						total := len(ws.items.Get())
+						total := ws.ItemCount()
 						sel := len(ws.selectedIDs.Get())
 						allSelected := total > 0 && sel >= total
 						label := tr.T("mobile.selectAll")

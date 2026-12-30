@@ -1132,6 +1132,7 @@ func (m *LibraryManager) initSchema(db *sql.DB) error {
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_variant_of ON items(variant_of)")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_source_link ON items(source_library_id, source_item_id) WHERE link_type = 'library_link'")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_active_order ON items(COALESCE(in_trash, 0), imported_at DESC, id DESC, dominant_color)")
+	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_workspace_cover ON items(COALESCE(in_trash, 0), imported_at DESC, id DESC, width, height, size, has_thumbnail, COALESCE(dominant_color, ''), extension, mime_type, COALESCE(rating, 0), COALESCE(variant_of, ''), COALESCE(variants_json, ''), COALESCE(link_type, ''))")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_trash_order ON items(in_trash, trashed_at DESC, imported_at DESC, id DESC) WHERE in_trash = 1")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_rating ON items(COALESCE(in_trash, 0), COALESCE(rating, 0))")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_items_active_tags ON items(COALESCE(in_trash, 0), tags) WHERE tags != ''")
@@ -1299,6 +1300,7 @@ func (m *LibraryManager) GetItem(id string) (*Item, error) {
 		item.UpdatedAt = item.ImportedAt
 	}
 	item.InTrash = inTrashInt == 1
+	item.TrashedAt = trashedAtInt
 	item.HasThumbnail = hasThumbInt == 1
 	if paletteStr != "" {
 		item.Palette = strings.Split(paletteStr, ",")
@@ -1384,8 +1386,6 @@ func (m *LibraryManager) importFilesWithProgress(sourcePaths []string, onProgres
 	if active == nil || db == nil {
 		return nil, errors.New("no active library")
 	}
-
-	_ = m.ensureCacheLoaded()
 
 	activePath := filepath.Clean(active.Path)
 	var allFiles []string
@@ -2057,7 +2057,7 @@ func (m *LibraryManager) findDuplicateByHex(db *sql.DB, contentHex string) (*Ite
 	return nil, nil
 }
 
-const sqliteDSNOptions = "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-32000)&_pragma=temp_store(MEMORY)"
+const sqliteDSNOptions = "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-4000)"
 
 const (
 	libraryManifestName  = "library.json"
@@ -2106,7 +2106,7 @@ func openLibraryDB(dbPath string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(1)
-	db.SetConnMaxIdleTime(5 * time.Minute)
+	db.SetConnMaxIdleTime(30 * time.Second)
 	return db, nil
 }
 
@@ -4737,8 +4737,6 @@ func (m *LibraryManager) ImportFolderRecursivelyWithProgress(dirPath string, par
 		return nil, fmt.Errorf("%s is not a directory", dirPath)
 	}
 
-	_ = m.ensureCacheLoaded()
-
 	folderName := filepath.Base(dirPath)
 	rootFolder, err := m.CreateFolder(folderName, parentFolderID)
 	if err != nil {
@@ -4795,8 +4793,6 @@ func (m *LibraryManager) ImportFoldersRecursivelyWithProgress(dirPaths []string,
 	if active == nil || db == nil {
 		return []Folder{}, errors.New("no active library")
 	}
-
-	_ = m.ensureCacheLoaded()
 
 	activePath := filepath.Clean(active.Path)
 	var created []Folder
@@ -4908,15 +4904,25 @@ func (m *LibraryManager) GetTags() ([]Tag, error) {
 	if !cacheReady {
 		iRows, err := db.Query("SELECT tags FROM items WHERE COALESCE(in_trash, 0) = 0 AND tags != ''")
 		if err == nil {
+			nowUnix := time.Now().Unix()
 			for iRows.Next() {
 				var tagsStr string
 				if iRows.Scan(&tagsStr) == nil && tagsStr != "" {
-					for _, t := range strings.Split(tagsStr, ",") {
-						t = strings.TrimSpace(t)
+					rest := tagsStr
+					for rest != "" {
+						var part string
+						if comma := strings.IndexByte(rest, ','); comma >= 0 {
+							part = rest[:comma]
+							rest = rest[comma+1:]
+						} else {
+							part = rest
+							rest = ""
+						}
+						t := strings.TrimSpace(part)
 						if t != "" {
 							tagCounts[t]++
 							if _, ok := tagSet[t]; !ok {
-								tagSet[t] = time.Now().Unix()
+								tagSet[t] = nowUnix
 							}
 						}
 					}

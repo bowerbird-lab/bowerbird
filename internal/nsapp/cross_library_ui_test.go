@@ -54,7 +54,7 @@ func TestWorkspace_CrossLibraryDropModalLinkAndMaterialize(t *testing.T) {
 	var linked core.Item
 	for time.Now().Before(deadline) {
 		app.Settle()
-		items := ws.items.Get()
+		items := ws.ItemsSnapshot()
 		if len(items) == 1 && items[0].IsLinked {
 			linked = items[0]
 			break

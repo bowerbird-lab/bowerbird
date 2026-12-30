@@ -156,9 +156,9 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 						if ws.previewVariantID != nil {
 							_ = ws.previewVariantID.Get()
 						}
-						items := ws.items.Get()
+						total := ws.ItemCount()
 						idx := ws.previewIndex.Get()
-						if len(items) == 0 || idx < 0 || idx >= len(items) {
+						if total == 0 || idx < 0 || idx >= total {
 							return appui.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), ws.ClosePreview, "preview-empty")
 						}
 
@@ -180,7 +180,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 						if ws != nil && ws.monitor != nil {
 							ws.monitor.LogPreviewTiming(ws, "stage_render", hydrateDur+stageDur, fmt.Sprintf(
 								"id=%s idx=%d/%d kind=%s ext=%s hydrateMs=%.2f stageMs=%.2f",
-								cur.ID, idx, len(items), kind, itemExtension(cur),
+								cur.ID, idx, total, kind, itemExtension(cur),
 								float64(hydrateDur.Microseconds())/1000.0,
 								float64(stageDur.Microseconds())/1000.0,
 							))
@@ -198,7 +198,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 									return false
 								}
 							}
-							if len(ws.items.Get()) > 1 {
+							if ws.ItemCount() > 1 {
 								return true
 							}
 							return len(ws.CurrentPreviewCollectionPages()) > 1
@@ -529,71 +529,73 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoc
 		scrollRef.ScrollTo(nsgocore.Point{X: nsgocore.Points(targetX)}, animated)
 	}
 
-	filmstripState := func() (items []core.Item, curIdx int, curID string, isCollection bool) {
-		if pages := ws.CurrentPreviewCollectionPages(); len(pages) > 1 {
+	filmstripState := func() (pages []core.Item, total int, curIdx int, curID string, isCollection bool) {
+		if colPages := ws.CurrentPreviewCollectionPages(); len(colPages) > 1 {
 			if ws.previewVariantID != nil {
 				curID = ws.previewVariantID.Get()
 			}
 			if curID == "" {
-				wsItems := ws.items.Get()
-				idx := ws.previewIndex.Get()
-				if idx >= 0 && idx < len(wsItems) {
-					curID = wsItems[idx].ID
-				}
+				curID = ws.ItemIDAt(ws.previewIndex.Get())
 			}
-			for i := range pages {
-				if pages[i].ID == curID {
+			for i := range colPages {
+				if colPages[i].ID == curID {
 					curIdx = i
 					break
 				}
 			}
-			return pages, curIdx, curID, true
+			return colPages, len(colPages), curIdx, curID, true
 		}
-		wsItems := ws.items.Get()
-		if len(wsItems) == 0 {
-			return nil, -1, "", false
+		st := ws.Store()
+		n := st.Len()
+		if n == 0 {
+			return nil, 0, -1, "", false
 		}
 		curIdx = ws.previewIndex.Get()
 		if curIdx < 0 {
 			curIdx = 0
-		} else if curIdx >= len(wsItems) {
-			curIdx = len(wsItems) - 1
+		} else if curIdx >= n {
+			curIdx = n - 1
 		}
-		return wsItems, curIdx, wsItems[curIdx].ID, false
+		return nil, n, curIdx, st.IDAt(curIdx), false
 	}
 
 	cx.Effect(func() {
-		items, idx, curID, isCollection := filmstripState()
+		_, total, idx, curID, isCollection := filmstripState()
 		key := fmt.Sprintf("%t:%s", isCollection, curID)
 		first := lastKey == ""
 		changed := key != lastKey
 		lastKey = key
-		if !changed || len(items) == 0 {
+		if !changed || total == 0 {
 			return
 		}
 		animated := !first && motionEnabled()
 		triggerBounce()
-		centerActive(idx, len(items), animated)
+		centerActive(idx, total, animated)
 		cx.RequestAnimationFrame(func(time.Time) {
 			if !disposed {
-				centerActive(idx, len(items), animated)
+				centerActive(idx, total, animated)
 			}
 		})
 	})
 
 	filmstripContent := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		filmStart := time.Now()
-		items, curIdx, _, isCollection := filmstripState()
-		total := len(items)
+		pages, total, curIdx, _, isCollection := filmstripState()
 		if total == 0 {
 			return nil
 		}
 		start := max(0, curIdx-20)
 		end := min(total, curIdx+21)
 		thumbs := make([]nsgocore.Node, 0, end-start)
+		st := ws.Store()
 		for i := start; i < end; i++ {
 			index := i
-			it := items[index]
+			var it core.Item
+			if isCollection {
+				it = pages[index]
+			} else {
+				it = st.ItemAt(index)
+			}
 			imgPath := ws.ItemImagePathCached(it)
 			content := thumb.Render(cx, thumb.Spec{
 				ImagePath:       imgPath,
@@ -696,8 +698,8 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoc
 					if w > 0 && math.Abs(w-viewportW.GetUntracked()) >= 1 {
 						viewportW.Set(w)
 						cx.Untrack(func() {
-							items, idx, _, _ := filmstripState()
-							centerActive(idx, len(items), false)
+							_, total, idx, _, _ := filmstripState()
+							centerActive(idx, total, false)
 						})
 					}
 				},

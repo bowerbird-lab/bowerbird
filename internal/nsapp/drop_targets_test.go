@@ -56,7 +56,7 @@ func TestWorkspace_DropIntoOpenFolderAndSubfolders(t *testing.T) {
 	app.Press("id:nav-folder-" + parentFolder.ID)
 	app.DropFiles("id:workspace-content", "file://"+pInOpenFolder)
 
-	items := ws.items.Get()
+	items := ws.ItemsSnapshot()
 	if len(items) != 1 {
 		t.Fatalf("open folder items after drop = %d, want 1", len(items))
 	}
@@ -80,14 +80,14 @@ func TestWorkspace_DropIntoOpenFolderAndSubfolders(t *testing.T) {
 		t.Fatalf("single click must not open folder")
 	}
 	app.DoublePress("id:subfolder-card-" + subFolder.ID)
-	subItems := ws.items.Get()
+	subItems := ws.ItemsSnapshot()
 	if len(subItems) != 1 || subItems[0].Name != "in-subcard" {
 		t.Fatalf("subfolder card drop items = %+v, want [in-subcard]", subItems)
 	}
 
 	app.DropFiles("id:folder-"+parentFolder.ID, pInSidebar)
 	app.Press("id:nav-folder-" + parentFolder.ID)
-	parentItems := ws.items.Get()
+	parentItems := ws.ItemsSnapshot()
 	if len(parentItems) != 2 {
 		t.Fatalf("parent folder items after sidebar drop = %d, want 2", len(parentItems))
 	}
@@ -95,7 +95,7 @@ func TestWorkspace_DropIntoOpenFolderAndSubfolders(t *testing.T) {
 	app.Press("id:nav-trash")
 	app.DropFiles("id:workspace-content", pInTrash)
 	app.Press("id:nav-all")
-	allItems := ws.items.Get()
+	allItems := ws.ItemsSnapshot()
 	if len(allItems) != 3 {
 		t.Fatalf("all items = %d, want 3 (trash drop must not import)", len(allItems))
 	}
@@ -265,7 +265,7 @@ func TestWorkspace_HandleWebDropURLHTMLDataAndFallback(t *testing.T) {
 	}, ws.CurrentDropDestination())
 	app.Settle()
 
-	if got := len(ws.items.Get()); got != 1 {
+	if got := len(ws.ItemsSnapshot()); got != 1 {
 		t.Fatalf("after direct URL web drop items = %d, want 1", got)
 	}
 
@@ -275,7 +275,7 @@ func TestWorkspace_HandleWebDropURLHTMLDataAndFallback(t *testing.T) {
 	}, ws.CurrentDropDestination())
 	app.Settle()
 
-	if got := len(ws.items.Get()); got != 2 {
+	if got := len(ws.ItemsSnapshot()); got != 2 {
 		t.Fatalf("after linked HTML web drop items = %d, want 2", got)
 	}
 	if gotReferer != srv.URL+"/post/42" {
@@ -288,7 +288,7 @@ func TestWorkspace_HandleWebDropURLHTMLDataAndFallback(t *testing.T) {
 	}, ws.CurrentDropDestination())
 	app.Settle()
 
-	if got := len(ws.items.Get()); got != 3 {
+	if got := len(ws.ItemsSnapshot()); got != 3 {
 		t.Fatalf("after data URI web drop items = %d, want 3", got)
 	}
 
@@ -300,7 +300,7 @@ func TestWorkspace_HandleWebDropURLHTMLDataAndFallback(t *testing.T) {
 	}, ws.CurrentDropDestination())
 	app.Settle()
 
-	if got := len(ws.items.Get()); got != 4 {
+	if got := len(ws.ItemsSnapshot()); got != 4 {
 		t.Fatalf("after fallback image web drop items = %d, want 4", got)
 	}
 
@@ -312,7 +312,7 @@ func TestWorkspace_HandleWebDropURLHTMLDataAndFallback(t *testing.T) {
 	app.Settle()
 
 	app.Press("id:nav-folder-" + folder.ID)
-	if got := len(ws.items.Get()); got != 4 {
+	if got := len(ws.ItemsSnapshot()); got != 4 {
 		t.Fatalf("trash web drop should be rejected, folder items = %d, want 4", got)
 	}
 }
@@ -432,8 +432,8 @@ func TestWorkspace_ImportProgressBarOverlayAndPhases(t *testing.T) {
 	if app.Exists("id:import-progress-bar") {
 		t.Fatal("expected import-progress-bar cleaned up after multi-file HandleDrop completes")
 	}
-	if len(ws.items.Get()) != 3 {
-		t.Fatalf("multi-file HandleDrop items = %d, want 3", len(ws.items.Get()))
+	if len(ws.ItemsSnapshot()) != 3 {
+		t.Fatalf("multi-file HandleDrop items = %d, want 3", len(ws.ItemsSnapshot()))
 	}
 }
 

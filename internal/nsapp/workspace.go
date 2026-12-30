@@ -156,7 +156,8 @@ type Workspace struct {
 	trashCount     *nsgocore.Signal[int]
 	recentCount    *nsgocore.Signal[int]
 
-	items                 *nsgocore.Signal[[]core.Item]
+	store                 *nsgocore.Signal[*applogic.WorkspaceStore]
+	storeSnap             atomic.Pointer[applogic.WorkspaceStore]
 	totalCount            *nsgocore.Signal[int]
 	totalSize             *nsgocore.Signal[int64]
 	loading               *nsgocore.Signal[bool]
@@ -185,8 +186,6 @@ type Workspace struct {
 	navCached             atomic.Value
 	monitor               *RuntimeMonitor
 	historyVer            *nsgocore.Signal[int]
-	itemIndexMu           sync.RWMutex
-	itemIndexByID         map[string]int
 	thumbPathMu           sync.RWMutex
 	thumbPathCache        map[string]string
 
@@ -405,7 +404,9 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.trashCount = nsgocore.NewSignal(cx, 0)
 	w.recentCount = nsgocore.NewSignal(cx, 0)
 
-	w.items = nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil)
+	emptyStore := &applogic.WorkspaceStore{}
+	w.store = nsgocore.NewSignalFunc[*applogic.WorkspaceStore](cx, emptyStore, nil)
+	w.storeSnap.Store(emptyStore)
 	w.totalCount = nsgocore.NewSignal(cx, 0)
 	w.totalSize = nsgocore.NewSignal(cx, int64(0))
 	w.loading = nsgocore.NewSignal(cx, false)
@@ -555,6 +556,65 @@ func (w *Workspace) shouldRefreshForLibraryOpened() bool {
 	return cur.ID != active.ID || cur.Path != active.Path || cur.Name != active.Name || cur.Icon != active.Icon
 }
 
+func (w *Workspace) setStore(st *applogic.WorkspaceStore) {
+	if st == nil {
+		st = &applogic.WorkspaceStore{}
+	}
+	w.storeSnap.Store(st)
+	if w.store != nil {
+		w.store.Set(st)
+	}
+}
+
+func (w *Workspace) Store() *applogic.WorkspaceStore {
+	if w == nil || w.store == nil {
+		return nil
+	}
+	return w.store.Get()
+}
+
+func (w *Workspace) ItemCount() int {
+	if st := w.Store(); st != nil {
+		return st.Len()
+	}
+	return 0
+}
+
+func (w *Workspace) ItemIDAt(idx int) string {
+	if st := w.Store(); st != nil {
+		return st.IDAt(idx)
+	}
+	return ""
+}
+
+func (w *Workspace) ItemDimsAt(idx int) (int, int) {
+	if st := w.Store(); st != nil {
+		return st.DimsAt(idx)
+	}
+	return 0, 0
+}
+
+func (w *Workspace) ItemDominantColorAt(idx int) string {
+	if st := w.Store(); st != nil {
+		return st.DominantColorAt(idx)
+	}
+	return ""
+}
+
+func (w *Workspace) ItemIndexOf(id string) int {
+	if st := w.Store(); st != nil {
+		return st.IndexOf(id)
+	}
+	return -1
+}
+
+func (w *Workspace) ItemsSnapshot() []core.Item {
+	if st := w.Store(); st != nil {
+		return st.RawItems()
+	}
+	return nil
+}
+
 func (w *Workspace) ClearEphemeralCaches() {
 	if w == nil {
 		return
@@ -562,9 +622,9 @@ func (w *Workspace) ClearEphemeralCaches() {
 	w.thumbPathMu.Lock()
 	w.thumbPathCache = nil
 	w.thumbPathMu.Unlock()
-	w.itemIndexMu.Lock()
-	w.itemIndexByID = nil
-	w.itemIndexMu.Unlock()
+	if st := w.storeSnap.Load(); st != nil {
+		st.TrimEphemeral()
+	}
 	w.mu.Lock()
 	w.dragPreviewCache = nil
 	w.mu.Unlock()
@@ -578,7 +638,7 @@ func (w *Workspace) TrimIdleCaches(keep int) {
 		keep = 0
 	}
 	if ctrl := w.galleryController(); ctrl != nil {
-		keepLo := max(keep*4, 256)
+		keepLo := max(keep*4, 128)
 		ctrl.TrimIdleCache(keep, keepLo)
 	}
 	w.thumbPathMu.Lock()
@@ -586,9 +646,9 @@ func (w *Workspace) TrimIdleCaches(keep int) {
 		w.thumbPathCache = nil
 	}
 	w.thumbPathMu.Unlock()
-	w.itemIndexMu.Lock()
-	w.itemIndexByID = nil
-	w.itemIndexMu.Unlock()
+	if st := w.storeSnap.Load(); st != nil {
+		st.TrimEphemeral()
+	}
 	w.mu.Lock()
 	w.dragPreviewCache = nil
 	w.mu.Unlock()
@@ -660,14 +720,12 @@ func (w *Workspace) Dispose() {
 	w.canvasPos = nil
 	w.canvasPosMu.Unlock()
 	w.itemsCount.Store(0)
+	w.storeSnap.Store(nil)
 	w.shortcuts = nil
-	w.itemIndexMu.Lock()
-	w.itemIndexByID = nil
-	w.itemIndexMu.Unlock()
 
 	if w.host == nil || w.host.onEngineGoroutine() {
-		if w.items != nil {
-			w.items.Set(nil)
+		if w.store != nil {
+			w.setStore(&applogic.WorkspaceStore{})
 		}
 		if w.folders != nil {
 			w.folders.Set(nil)
@@ -1374,7 +1432,7 @@ func (w *Workspace) RefreshAll() {
 			trashCnt  int
 			recentCnt int
 			previews  map[string]core.FolderPreview
-			items     []core.Item
+			store     *applogic.WorkspaceStore
 			total     int
 			totalSize int64
 			active    *core.Item
@@ -1386,44 +1444,87 @@ func (w *Workspace) RefreshAll() {
 				finishCancelled()
 				return
 			}
-			folders, _ = w.svc.GetFolders()
-			folderIdx = applogic.NewFolderIndex(folders)
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
-			}
-			tags, _ = w.svc.GetTags()
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
-			}
-			if st, err := w.svc.GetWorkspaceStats(req.Sort); err == nil && st != nil {
-				stats = *st
-			}
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
-			}
-			trashCnt, _ = w.svc.GetTrashCount()
-			if rids, err := w.svc.GetRecentlyUsedIDs(); err == nil {
-				recentCnt = len(rids)
-			}
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
-			}
-			previews = fetchFolderPreviews(w.svc, folderIdx, curNav, curFolder, req.Sort)
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
-			}
-			items, total, totalSize, active, fetchErr = applogic.FetchWorkspace(w.svc, req)
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
-			}
-			if wantCanvasPos {
-				canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
+			if !w.syncLoad {
+				var metaWG sync.WaitGroup
+				metaWG.Add(1)
+				go func() {
+					defer metaWG.Done()
+					if ctx.Err() != nil {
+						return
+					}
+					folders, _ = w.svc.GetFolders()
+					folderIdx = applogic.NewFolderIndex(folders)
+					if ctx.Err() != nil {
+						return
+					}
+					tags, _ = w.svc.GetTags()
+					if ctx.Err() != nil {
+						return
+					}
+					if st, err := w.svc.GetWorkspaceStats(req.Sort); err == nil && st != nil {
+						stats = *st
+					}
+					if ctx.Err() != nil {
+						return
+					}
+					trashCnt, _ = w.svc.GetTrashCount()
+					if rids, err := w.svc.GetRecentlyUsedIDs(); err == nil {
+						recentCnt = len(rids)
+					}
+					if ctx.Err() != nil {
+						return
+					}
+					previews = fetchFolderPreviews(w.svc, folderIdx, curNav, curFolder, req.Sort)
+				}()
+				store, total, totalSize, active, fetchErr = applogic.FetchWorkspaceStore(w.svc, req)
+				if ctx.Err() == nil && wantCanvasPos {
+					canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
+				}
+				metaWG.Wait()
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+			} else {
+				folders, _ = w.svc.GetFolders()
+				folderIdx = applogic.NewFolderIndex(folders)
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				tags, _ = w.svc.GetTags()
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				if st, err := w.svc.GetWorkspaceStats(req.Sort); err == nil && st != nil {
+					stats = *st
+				}
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				trashCnt, _ = w.svc.GetTrashCount()
+				if rids, err := w.svc.GetRecentlyUsedIDs(); err == nil {
+					recentCnt = len(rids)
+				}
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				previews = fetchFolderPreviews(w.svc, folderIdx, curNav, curFolder, req.Sort)
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				store, total, totalSize, active, fetchErr = applogic.FetchWorkspaceStore(w.svc, req)
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				if wantCanvasPos {
+					canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
+				}
 			}
 		}
 
@@ -1458,7 +1559,7 @@ func (w *Workspace) RefreshAll() {
 			} else {
 				w.setCanvasPositions(scopeKey, nil)
 			}
-			w.setItemsResult(items, total, totalSize)
+			w.setStoreResult(store, total, totalSize)
 			if w.itemsLoaded != nil {
 				w.itemsLoaded.Set(true)
 			}
@@ -1466,7 +1567,7 @@ func (w *Workspace) RefreshAll() {
 			if !libChanged && active != nil {
 				w.activeItem.Set(active)
 				w.LoadVariantGroup(active.ID)
-				w.syncPreviewIndexForItem(active, items)
+				w.syncPreviewIndexForItem(active, store)
 			}
 			if libChanged && w.host != nil {
 				w.host.ScheduleMemoryReclaim(true)
@@ -1648,7 +1749,7 @@ func (w *Workspace) RefreshWorkspace() {
 			w.postUI(apply)
 			return
 		}
-		items, total, totalSize, active, fetchErr := applogic.FetchWorkspace(w.svc, req)
+		store, total, totalSize, active, fetchErr := applogic.FetchWorkspaceStore(w.svc, req)
 		apply := func() {
 			if w.isDisposed() || seq != w.loadSeq {
 				return
@@ -1664,19 +1765,19 @@ func (w *Workspace) RefreshWorkspace() {
 			} else {
 				w.setCanvasPositions(scopeKey, nil)
 			}
-			w.setItemsResult(items, total, totalSize)
+			w.setStoreResult(store, total, totalSize)
 			if w.itemsLoaded != nil {
 				w.itemsLoaded.Set(true)
 			}
 			w.loading.Set(false)
-			if prevItemsCount > 1000 && len(items)*4 < prevItemsCount && w.host != nil {
+			if prevItemsCount > 1000 && store.Len()*4 < prevItemsCount && w.host != nil {
 				w.ClearEphemeralCaches()
 				w.host.ScheduleMemoryReclaimAfter(idleSwitchReclaimDelay, w.host.PrefsSnapshot().PerfIdleCacheTrim)
 			}
 			if active != nil {
 				w.activeItem.Set(active)
 				w.LoadVariantGroup(active.ID)
-				w.syncPreviewIndexForItem(active, items)
+				w.syncPreviewIndexForItem(active, store)
 			}
 			if fetchErr != nil {
 				w.Toast(ui.ToastError, fetchErr.Error())
@@ -1745,13 +1846,11 @@ func (w *Workspace) clearLibraryState() {
 	w.canvasPos = nil
 	w.canvasPosMu.Unlock()
 	w.itemsCount.Store(0)
-	w.itemIndexMu.Lock()
-	w.itemIndexByID = nil
-	w.itemIndexMu.Unlock()
+	w.storeSnap.Store(nil)
 	w.folderIdx = applogic.NewFolderIndex(nil)
 	if w.host == nil || w.host.onEngineGoroutine() {
-		if w.items != nil {
-			w.items.Set(nil)
+		if w.store != nil {
+			w.setStore(&applogic.WorkspaceStore{})
 		}
 		if w.folders != nil {
 			w.folders.Set(nil)
@@ -2017,7 +2116,7 @@ func (w *Workspace) TriggerFreeformSearch() {
 }
 
 func (w *Workspace) SearchCanvasItems(query string, limit int) []gallery.FreeformSearchHit {
-	if w == nil || w.items == nil {
+	if w == nil || w.store == nil {
 		return nil
 	}
 	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
@@ -2027,48 +2126,55 @@ func (w *Workspace) SearchCanvasItems(query string, limit int) []gallery.Freefor
 	if limit <= 0 {
 		limit = 24
 	}
-	items := w.items.Get()
-	var prefixHits []core.Item
-	var otherHits []core.Item
-	for _, it := range items {
-		name := it.Name
-		if name == "" {
-			name = it.Filename
+	var combined []core.Item
+	if w.remoteClient == nil && w.svc != nil {
+		if hits, err := w.svc.SearchQuickItems(query, w.FolderScopeIDs(), w.nav.Get() == NavTrash, limit); err == nil {
+			combined = hits
 		}
-		ext := strings.TrimPrefix(it.Extension, ".")
-		if ext == "" {
-			ext = strings.TrimPrefix(filepath.Ext(it.Filename), ".")
-		}
-		lName := strings.ToLower(name)
-		lFile := strings.ToLower(it.Filename)
-		lExt := strings.ToLower(ext)
-		lID := strings.ToLower(it.ID)
-		matched := true
-		for _, tok := range tokens {
-			if !strings.Contains(lName, tok) && !strings.Contains(lFile, tok) && !strings.Contains(lExt, tok) && !strings.Contains(lID, tok) {
-				matched = false
-				break
+	} else {
+		items := w.Store().RawItems()
+		var prefixHits []core.Item
+		var otherHits []core.Item
+		for _, it := range items {
+			name := it.Name
+			if name == "" {
+				name = it.Filename
+			}
+			ext := strings.TrimPrefix(it.Extension, ".")
+			if ext == "" {
+				ext = strings.TrimPrefix(filepath.Ext(it.Filename), ".")
+			}
+			lName := strings.ToLower(name)
+			lFile := strings.ToLower(it.Filename)
+			lExt := strings.ToLower(ext)
+			lID := strings.ToLower(it.ID)
+			matched := true
+			for _, tok := range tokens {
+				if !strings.Contains(lName, tok) && !strings.Contains(lFile, tok) && !strings.Contains(lExt, tok) && !strings.Contains(lID, tok) {
+					matched = false
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+			if strings.HasPrefix(lName, tokens[0]) || strings.HasPrefix(lFile, tokens[0]) {
+				prefixHits = append(prefixHits, it)
+				if len(prefixHits) >= limit {
+					break
+				}
+			} else if len(otherHits) < limit {
+				otherHits = append(otherHits, it)
 			}
 		}
-		if !matched {
-			continue
-		}
-		if strings.HasPrefix(lName, tokens[0]) || strings.HasPrefix(lFile, tokens[0]) {
-			prefixHits = append(prefixHits, it)
-			if len(prefixHits) >= limit {
-				break
+		combined = make([]core.Item, 0, min(limit, len(prefixHits)+len(otherHits)))
+		combined = append(combined, prefixHits...)
+		if rem := limit - len(combined); rem > 0 && len(otherHits) > 0 {
+			if len(otherHits) > rem {
+				otherHits = otherHits[:rem]
 			}
-		} else if len(otherHits) < limit {
-			otherHits = append(otherHits, it)
+			combined = append(combined, otherHits...)
 		}
-	}
-	combined := make([]core.Item, 0, min(limit, len(prefixHits)+len(otherHits)))
-	combined = append(combined, prefixHits...)
-	if rem := limit - len(combined); rem > 0 && len(otherHits) > 0 {
-		if len(otherHits) > rem {
-			otherHits = otherHits[:rem]
-		}
-		combined = append(combined, otherHits...)
 	}
 	out := make([]gallery.FreeformSearchHit, 0, len(combined))
 	for _, it := range combined {
@@ -2117,14 +2223,14 @@ func (w *Workspace) SaveCanvasMoves(moves map[string]core.CanvasItemPosition) {
 	}()
 }
 
-func (w *Workspace) setItemsResult(items []core.Item, total int, totalSize int64) {
-	firstHydrated := len(items) > 0 && items[0].FilePath != ""
+func (w *Workspace) setStoreResult(store *applogic.WorkspaceStore, total int, totalSize int64) {
+	if store == nil {
+		store = &applogic.WorkspaceStore{}
+	}
+	firstHydrated := store.Len() > 0 && store.HasHydratedAt(0)
 	w.pageCache.Reset(firstHydrated)
-	w.itemIndexMu.Lock()
-	w.itemIndexByID = nil
-	w.itemIndexMu.Unlock()
-	w.itemsCount.Store(int64(len(items)))
-	w.items.Set(items)
+	w.itemsCount.Store(int64(store.Len()))
+	w.setStore(store)
 	w.totalCount.Set(total)
 	w.totalSize.Set(totalSize)
 	if w.layoutRev != nil {
@@ -2133,87 +2239,68 @@ func (w *Workspace) setItemsResult(items []core.Item, total int, totalSize int64
 	if w.pageTick != nil {
 		w.pageTick.Set(w.pageTick.Get() + 1)
 	}
-	if !w.syncLoad && w.thumbQueue != nil && len(items) > 0 {
-		end := min(len(items), applogic.WorkspacePageSize)
-		w.thumbQueue.Backfill(items[:end])
+	if !w.syncLoad && w.thumbQueue != nil && store.Len() > 0 {
+		end := min(store.Len(), applogic.WorkspacePageSize)
+		w.thumbQueue.Backfill(store.Slice(0, end))
 	}
 }
 
+func (w *Workspace) setItemsResult(items []core.Item, total int, totalSize int64) {
+	w.setStoreResult(applogic.NewWorkspaceStoreFromItems(items), total, totalSize)
+}
+
 func (w *Workspace) ItemAt(index int) core.Item {
-	items := w.items.Get()
-	if index < 0 || index >= len(items) {
+	st := w.Store()
+	if st == nil || index < 0 || index >= st.Len() {
 		return core.Item{}
 	}
-	item := items[index]
+	item := st.ItemAt(index)
 	if w.remoteClient == nil && w.svc != nil && w.pageCache != nil {
 		page := index / applogic.WorkspacePageSize
 		if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
-			w.requestItemPage(page, items)
+			w.requestItemPage(page, st)
 		}
 	}
 	return item
 }
 
 func (w *Workspace) ItemByIndexOrID(index int, id string) core.Item {
-	items := w.items.Get()
-	if index >= 0 && index < len(items) && items[index].ID == id {
-		return w.ItemAt(index)
-	}
-	if id == "" || len(items) == 0 {
+	st := w.Store()
+	if st == nil || st.Len() == 0 {
 		return core.Item{}
 	}
-	w.itemIndexMu.RLock()
-	idxMap := w.itemIndexByID
-	w.itemIndexMu.RUnlock()
-	if idxMap == nil {
-		idxMap = make(map[string]int, len(items))
-		for i, it := range items {
-			idxMap[it.ID] = i
-		}
-		w.itemIndexMu.Lock()
-		w.itemIndexByID = idxMap
-		w.itemIndexMu.Unlock()
+	if index >= 0 && index < st.Len() && st.IDAt(index) == id {
+		return w.ItemAt(index)
 	}
-	if found, ok := idxMap[id]; ok {
+	if id == "" {
+		return core.Item{}
+	}
+	if found := st.IndexOf(id); found >= 0 {
 		return w.ItemAt(found)
 	}
 	return core.Item{}
 }
 
 func (w *Workspace) GalleryItemByIndexOrID(index int, id string) core.Item {
-	items := w.items.Get()
-	if len(items) == 0 {
+	st := w.Store()
+	if st == nil || st.Len() == 0 {
 		return core.Item{}
 	}
 	found := -1
-	if index >= 0 && index < len(items) && items[index].ID == id {
+	if index >= 0 && index < st.Len() && st.IDAt(index) == id {
 		found = index
 	} else if id != "" {
-		w.itemIndexMu.RLock()
-		idxMap := w.itemIndexByID
-		w.itemIndexMu.RUnlock()
-		if idxMap == nil {
-			idxMap = make(map[string]int, len(items))
-			for i, it := range items {
-				idxMap[it.ID] = i
-			}
-			w.itemIndexMu.Lock()
-			w.itemIndexByID = idxMap
-			w.itemIndexMu.Unlock()
-		}
-		if idx, ok := idxMap[id]; ok {
-			found = idx
-		}
+		found = st.IndexOf(id)
 	}
-	if found < 0 || found >= len(items) {
+	if found < 0 || found >= st.Len() {
 		return core.Item{}
 	}
-	item := items[found]
+	item := st.ItemAt(found)
 	needsHydrate := item.FilePath == "" && ((!item.HasThumbnail && MediaKind(item) == "image") || (item.Name == "" && item.Filename == ""))
 	if needsHydrate && w.remoteClient == nil && w.svc != nil && w.pageCache != nil {
 		page := found / applogic.WorkspacePageSize
 		if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
-			w.requestItemPage(page, items)
+			w.requestItemPage(page, st)
 		}
 	}
 	return item
@@ -2227,25 +2314,20 @@ func (w *Workspace) PrefetchPage(index int) {
 	if w.svc == nil || w.pageCache == nil {
 		return
 	}
-	items := w.items.Get()
-	if index < 0 || index >= len(items) {
+	st := w.Store()
+	if st == nil || index < 0 || index >= st.Len() {
 		return
 	}
 	page := index / applogic.WorkspacePageSize
 	if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
-		w.requestItemPage(page, items)
+		w.requestItemPage(page, st)
 	}
 }
 
-func (w *Workspace) requestItemPage(page int, items []core.Item) {
-	start := page * applogic.WorkspacePageSize
-	if start >= len(items) {
+func (w *Workspace) requestItemPage(page int, store *applogic.WorkspaceStore) {
+	ids := store.PageIDs(page)
+	if len(ids) == 0 {
 		return
-	}
-	end := min(start+applogic.WorkspacePageSize, len(items))
-	ids := make([]string, end-start)
-	for i := range ids {
-		ids[i] = items[start+i].ID
 	}
 	w.pageCache.MarkPending(page)
 	seq := w.loadSeq
@@ -2258,8 +2340,8 @@ func (w *Workspace) requestItemPage(page int, items []core.Item) {
 			if !stillCurrent || err != nil {
 				return
 			}
-			curItems := w.items.Get()
-			w.pageCache.StorePage(page, curItems, cards)
+			curStore := w.Store()
+			w.pageCache.StorePageInStore(page, curStore, cards)
 			if w.pageTick != nil {
 				w.pageTick.Set(w.pageTick.Get() + 1)
 			}
@@ -2286,25 +2368,10 @@ func (w *Workspace) applyThumbnailUpdate(updated *core.Item) {
 		delete(w.thumbPathCache, updated.ItemPath)
 		w.thumbPathMu.Unlock()
 	}
-	items := w.items.Get()
-	idx := -1
-	w.itemIndexMu.RLock()
-	if i, ok := w.itemIndexByID[updated.ID]; ok && i >= 0 && i < len(items) && items[i].ID == updated.ID {
-		idx = i
-	}
-	w.itemIndexMu.RUnlock()
-	if idx < 0 {
-		for i := range items {
-			if items[i].ID == updated.ID {
-				idx = i
-				break
-			}
-		}
-	}
-	if idx < 0 {
+	st := w.Store()
+	if st == nil || st.ApplyItemUpdate(*updated) < 0 {
 		return
 	}
-	items[idx] = *updated
 	if active := w.activeItem.Get(); active != nil && active.ID == updated.ID {
 		cp := *updated
 		w.activeItem.Set(&cp)
@@ -2345,51 +2412,19 @@ func (w *Workspace) clearVariantState() {
 	w.variantGroupID = ""
 }
 
-func (w *Workspace) ensureItemIndex(items []core.Item) map[string]int {
-	w.itemIndexMu.RLock()
-	idxMap := w.itemIndexByID
-	w.itemIndexMu.RUnlock()
-	if idxMap != nil && len(idxMap) == len(items) {
-		return idxMap
-	}
-	return w.rebuildItemIndex(items)
-}
-
-func (w *Workspace) rebuildItemIndex(items []core.Item) map[string]int {
-	idxMap := make(map[string]int, len(items))
-	for i := range items {
-		idxMap[items[i].ID] = i
-	}
-	w.itemIndexMu.Lock()
-	w.itemIndexByID = idxMap
-	w.itemIndexMu.Unlock()
-	return idxMap
-}
-
 func (w *Workspace) SelectedTotalSize(ids []string) int64 {
 	if len(ids) == 0 {
 		return 0
 	}
-	items := w.items.Get()
-	if len(items) == 0 {
+	st := w.Store()
+	if st == nil || st.Len() == 0 {
 		return 0
 	}
-	idxMap := w.ensureItemIndex(items)
-	rebuilt := false
 	var total int64
 	for _, id := range ids {
-		idx, ok := idxMap[id]
-		if ok && (idx < 0 || idx >= len(items) || items[idx].ID != id) {
-			if !rebuilt {
-				idxMap = w.rebuildItemIndex(items)
-				rebuilt = true
-				idx, ok = idxMap[id]
-			}
+		if idx := st.IndexOf(id); idx >= 0 {
+			total += st.SizeAt(idx)
 		}
-		if !ok || idx < 0 || idx >= len(items) || items[idx].ID != id {
-			continue
-		}
-		total += items[idx].Size
 	}
 	return total
 }
@@ -2418,40 +2453,25 @@ func (w *Workspace) setSelectedIDs(ids []string) {
 	}
 }
 
-func (w *Workspace) indexOfItem(id string, items []core.Item) int {
-	w.itemIndexMu.RLock()
-	if i, ok := w.itemIndexByID[id]; ok && i >= 0 && i < len(items) && items[i].ID == id {
-		w.itemIndexMu.RUnlock()
-		return i
-	}
-	w.itemIndexMu.RUnlock()
-	for i := range items {
-		if items[i].ID == id {
-			return i
-		}
-	}
-	return -1
-}
-
 func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 	if id == "" {
 		w.ClearSelection()
 		return
 	}
 	isRange := len(rangeSelect) > 0 && rangeSelect[0]
-	items := w.items.Get()
-	clickedIdx := w.indexOfItem(id, items)
+	st := w.Store()
+	clickedIdx := st.IndexOf(id)
 
 	var next []string
 	switch {
-	case isRange && clickedIdx >= 0 && w.selectedAnchor.Get() >= 0 && w.selectedAnchor.Get() < len(items):
+	case isRange && clickedIdx >= 0 && w.selectedAnchor.Get() >= 0 && w.selectedAnchor.Get() < st.Len():
 		lo, hi := w.selectedAnchor.Get(), clickedIdx
 		if lo > hi {
 			lo, hi = hi, lo
 		}
 		next = make([]string, 0, hi-lo+1)
 		for i := lo; i <= hi; i++ {
-			next = append(next, items[i].ID)
+			next = append(next, st.IDAt(i))
 		}
 	case additive:
 		cur := slices.Clone(w.selectedIDs.Get())
@@ -2473,8 +2493,8 @@ func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 	w.setSelectedIDs(next)
 	if len(next) == 1 {
 		if w.remoteClient != nil {
-			if idx := w.indexOfItem(next[0], items); idx >= 0 {
-				cp := items[idx]
+			if idx := st.IndexOf(next[0]); idx >= 0 {
+				cp := st.ItemAt(idx)
 				w.activeItem.Set(&cp)
 				w.hydrateRemoteItemDetail(cp)
 				return
@@ -2488,8 +2508,8 @@ func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 				w.LoadVariantGroup(item.ID)
 				return
 			}
-			if idx := w.indexOfItem(next[0], items); idx >= 0 {
-				cp := items[idx]
+			if idx := st.IndexOf(next[0]); idx >= 0 {
+				cp := st.ItemAt(idx)
 				w.activeItem.Set(&cp)
 				w.LoadVariantGroup(cp.ID)
 				return
@@ -2502,14 +2522,11 @@ func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 }
 
 func (w *Workspace) SelectAll() {
-	items := w.items.Get()
-	if len(items) == 0 {
+	st := w.Store()
+	if st == nil || st.Len() == 0 {
 		return
 	}
-	ids := make([]string, len(items))
-	for i, it := range items {
-		ids[i] = it.ID
-	}
+	ids := st.IDsSlice()
 	w.setSelectedIDs(ids)
 	if len(ids) == 1 {
 		w.SelectItem(ids[0], false)
@@ -2559,9 +2576,9 @@ func (w *Workspace) SetSelection(ids []string) {
 			w.LoadVariantGroup(item.ID)
 			return
 		}
-		items := w.items.Get()
-		if idx := w.indexOfItem(ids[0], items); idx >= 0 {
-			cp := items[idx]
+		st := w.Store()
+		if idx := st.IndexOf(ids[0]); idx >= 0 {
+			cp := st.ItemAt(idx)
 			w.activeItem.Set(&cp)
 			w.LoadVariantGroup(cp.ID)
 			return
@@ -2620,7 +2637,7 @@ func (w *Workspace) DragItemIDs(anchorID string) []string {
 			}
 		}
 	}
-	return applogic.DragItemIDs(anchorID, w.selectedIDs.Get(), w.items.Get())
+	return applogic.DragItemIDsFromStore(anchorID, w.selectedIDs.Get(), w.Store())
 }
 
 func (w *Workspace) StartSingleItemDrag(cx *nsgocore.Scope, item core.Item, onEnd func()) bool {
@@ -3113,7 +3130,7 @@ func (w *Workspace) RegenerateThumbnails(ids []string) {
 	if w.thumbQueue == nil || len(ids) == 0 {
 		return
 	}
-	queued := w.thumbQueue.Regenerate(w.items.Get(), ids)
+	queued := w.thumbQueue.RegenerateFromStore(w.Store(), ids)
 	if queued > 0 && w.host != nil {
 		w.Toast(ui.ToastInfo, w.host.Translator().T("contextMenu.generateThumbnails"))
 	}
@@ -3135,16 +3152,16 @@ func (w *Workspace) OpenPreview(id string) {
 	if w.monitor != nil {
 		w.monitor.MarkPreviewOpenStart()
 	}
-	items := w.items.Get()
-	if len(items) == 0 {
+	st := w.Store()
+	if st == nil || st.Len() == 0 {
 		return
 	}
 	findStart := time.Now()
-	idx := w.indexOfItem(id, items)
+	idx := st.IndexOf(id)
 	variantID := ""
 	if idx < 0 && w.remoteClient == nil && w.svc != nil && id != "" {
 		if loaded, err := w.svc.GetItem(id); err == nil && loaded != nil && loaded.VariantOf != "" {
-			if pIdx := w.indexOfItem(loaded.VariantOf, items); pIdx >= 0 {
+			if pIdx := st.IndexOf(loaded.VariantOf); pIdx >= 0 {
 				idx = pIdx
 				variantID = id
 				cp := *loaded
@@ -3156,10 +3173,11 @@ func (w *Workspace) OpenPreview(id string) {
 		idx = 0
 	}
 	findDur := time.Since(findStart)
+	targetID := st.IDAt(idx)
 	selectStart := time.Now()
 	if variantID == "" {
-		if sel := w.selectedIDs.Get(); len(sel) != 1 || sel[0] != items[idx].ID {
-			w.SelectItem(items[idx].ID, false)
+		if sel := w.selectedIDs.Get(); len(sel) != 1 || sel[0] != targetID {
+			w.SelectItem(targetID, false)
 		}
 	} else {
 		w.LoadVariantGroup(variantID)
@@ -3169,7 +3187,7 @@ func (w *Workspace) OpenPreview(id string) {
 		w.previewVariantID.Set(variantID)
 	}
 	if w.previewCollectionScoped != nil {
-		scoped := variantID != "" || (w.pagesOverlayCoverID != "" && w.pagesOverlayCoverID == items[idx].ID)
+		scoped := variantID != "" || (w.pagesOverlayCoverID != "" && w.pagesOverlayCoverID == targetID)
 		w.previewCollectionScoped.Set(scoped)
 	}
 	w.previewIndex.Set(idx)
@@ -3189,7 +3207,7 @@ func (w *Workspace) OpenPreview(id string) {
 	if w.monitor != nil {
 		w.monitor.LogPreviewTiming(w, "open", time.Since(start), fmt.Sprintf(
 			"id=%s idx=%d/%d findMs=%.2f selectMs=%.2f setOpenMs=%.2f",
-			items[idx].ID, idx, len(items),
+			targetID, idx, st.Len(),
 			float64(findDur.Microseconds())/1000.0,
 			float64(selectDur.Microseconds())/1000.0,
 			float64(openSetDur.Microseconds())/1000.0,
@@ -3198,7 +3216,7 @@ func (w *Workspace) OpenPreview(id string) {
 	if variantID != "" {
 		w.RecordUsed(variantID)
 	} else {
-		w.RecordUsed(items[idx].ID)
+		w.RecordUsed(targetID)
 	}
 }
 
@@ -3229,22 +3247,22 @@ func (w *Workspace) StepPreview(delta int) {
 	if len(w.CurrentPreviewCollectionPages()) > 1 && w.StepPreviewPage(delta) {
 		return
 	}
-	items := w.items.Get()
-	if len(items) == 0 {
+	n := w.ItemCount()
+	if n == 0 {
 		return
 	}
 	next := w.previewIndex.Get() + delta
 	if next < 0 {
-		next = len(items) - 1
-	} else if next >= len(items) {
+		next = n - 1
+	} else if next >= n {
 		next = 0
 	}
 	w.JumpPreview(next)
 }
 
 func (w *Workspace) JumpPreview(index int) {
-	items := w.items.Get()
-	if index < 0 || index >= len(items) {
+	n := w.ItemCount()
+	if index < 0 || index >= n {
 		return
 	}
 	it := w.ItemAt(index)
@@ -3350,24 +3368,22 @@ func (w *Workspace) MoveSelection(delta int) {
 			return
 		}
 	}
-	items := w.items.Get()
-	if len(items) == 0 {
+	st := w.Store()
+	n := st.Len()
+	if n == 0 {
 		return
 	}
 	sel := w.selectedIDs.Get()
 	if len(sel) == 0 {
-		w.SelectItem(items[0].ID, false)
+		w.SelectItem(st.IDAt(0), false)
 		return
 	}
-	curIdx := 0
-	for i, it := range items {
-		if it.ID == sel[0] {
-			curIdx = i
-			break
-		}
+	curIdx := st.IndexOf(sel[0])
+	if curIdx < 0 {
+		curIdx = 0
 	}
-	next := max(0, min(len(items)-1, curIdx+delta))
-	w.SelectItem(items[next].ID, false)
+	next := max(0, min(n-1, curIdx+delta))
+	w.SelectItem(st.IDAt(next), false)
 	if w.previewOpen.Get() {
 		w.JumpPreview(next)
 	}
@@ -3814,14 +3830,86 @@ func (w *Workspace) SetGalleryScrollMotion(throttled bool, visibleIndices []int)
 		w.thumbQueue.SetScrollPaused(true)
 		return
 	}
-	items := w.items.Get()
+	st := w.Store()
+	if st == nil {
+		return
+	}
+	n := st.Len()
 	visible := make([]core.Item, 0, len(visibleIndices))
 	for _, idx := range visibleIndices {
-		if idx >= 0 && idx < len(items) {
-			visible = append(visible, items[idx])
+		if idx >= 0 && idx < n {
+			visible = append(visible, st.ItemAt(idx))
 		}
 	}
 	w.thumbQueue.SubmitViewport(visible)
+}
+
+func (w *Workspace) ItemImagePathAt(idx int) string {
+	st := w.Store()
+	if st == nil || idx < 0 || idx >= st.Len() {
+		return ""
+	}
+	if w != nil && w.remoteClient != nil {
+		if id := st.IDAt(idx); id != "" {
+			return w.remoteClient.ThumbURL(id)
+		}
+		return ""
+	}
+	if st.HasThumbnailAt(idx) && !st.HasHydratedAt(idx) {
+		if id := st.IDAt(idx); id != "" && w != nil && w.library != nil {
+			if lib := w.library.Get(); lib != nil && lib.Path != "" {
+				itemDir := filepath.Join(lib.Path, "items", id)
+				w.thumbPathMu.RLock()
+				if cached, ok := w.thumbPathCache[itemDir]; ok {
+					w.thumbPathMu.RUnlock()
+					return cached
+				}
+				w.thumbPathMu.RUnlock()
+				resolved := core.ResolveThumbnailPath(itemDir)
+				if resolved != "" {
+					w.thumbPathMu.Lock()
+					if w.thumbPathCache == nil {
+						w.thumbPathCache = make(map[string]string, 256)
+					}
+					if len(w.thumbPathCache) > 2048 {
+						clear(w.thumbPathCache)
+					}
+					w.thumbPathCache[itemDir] = resolved
+					w.thumbPathMu.Unlock()
+				}
+				return resolved
+			}
+		}
+	}
+	return w.ItemImagePathCached(st.ItemAt(idx))
+}
+
+func (w *Workspace) ItemImagePathMemCachedAt(idx int) string {
+	st := w.Store()
+	if st == nil || idx < 0 || idx >= st.Len() {
+		return ""
+	}
+	if w != nil && w.remoteClient != nil {
+		if id := st.IDAt(idx); id != "" {
+			return w.remoteClient.ThumbURL(id)
+		}
+		return ""
+	}
+	if st.HasThumbnailAt(idx) && !st.HasHydratedAt(idx) {
+		if id := st.IDAt(idx); id != "" && w != nil && w.library != nil {
+			if lib := w.library.Get(); lib != nil && lib.Path != "" {
+				itemDir := filepath.Join(lib.Path, "items", id)
+				w.thumbPathMu.RLock()
+				cached, ok := w.thumbPathCache[itemDir]
+				w.thumbPathMu.RUnlock()
+				if ok {
+					return cached
+				}
+				return ""
+			}
+		}
+	}
+	return w.ItemImagePathMemCached(st.ItemAt(idx))
 }
 
 func (w *Workspace) ItemImagePathMemCached(item core.Item) string {
@@ -3877,7 +3965,7 @@ func (w *Workspace) ItemImagePathCached(item core.Item) string {
 				if w.thumbPathCache == nil {
 					w.thumbPathCache = make(map[string]string, 256)
 				}
-				if len(w.thumbPathCache) > 8192 {
+				if len(w.thumbPathCache) > 2048 {
 					clear(w.thumbPathCache)
 				}
 				w.thumbPathCache[itemDir] = resolved

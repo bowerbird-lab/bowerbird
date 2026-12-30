@@ -146,7 +146,7 @@ func TestSecondaryWindowCloseCleansHostAndReclaimsMemory(t *testing.T) {
 		}
 		wpWS := weak.Make(ws)
 		wpWin := weak.Make(win)
-		if got := len(ws.items.Get()); got != 8000 {
+		if got := ws.ItemCount(); got != 8000 {
 			t.Fatalf("iter %d secondary workspace items = %d, want 8000", i, got)
 		}
 		if got := mgr.Pool().RefCount(libB.Path); got != 1 {
@@ -177,7 +177,7 @@ func TestSecondaryWindowCloseCleansHostAndReclaimsMemory(t *testing.T) {
 		if !ws.isDisposed() {
 			t.Fatalf("iter %d closed workspace was not disposed", i)
 		}
-		if got := len(ws.items.Get()); got != 0 {
+		if got := ws.ItemCount(); got != 0 {
 			t.Fatalf("iter %d closed workspace still holds %d items", i, got)
 		}
 		if got := mgr.Pool().RefCount(libB.Path); got != 0 {
@@ -342,7 +342,7 @@ func TestMainWindowCloseReleasesLibraryAndSecondaryDoesNotHijackMain(t *testing.
 	if got := mgr.Pool().RefCount(libB.Path); got != 1 {
 		t.Fatalf("RefCount(libB) with main open = %d, want 1", got)
 	}
-	if got := len(mainWS.items.Get()); got != 2000 {
+	if got := mainWS.ItemCount(); got != 2000 {
 		t.Fatalf("mainWS items = %d, want 2000", got)
 	}
 
@@ -382,9 +382,9 @@ func TestMainWindowCloseReleasesLibraryAndSecondaryDoesNotHijackMain(t *testing.
 	if got := mgr.Pool().RefCount(libB.Path); got != 0 {
 		t.Fatalf("RefCount(libB) after closing main = %d, want 0", got)
 	}
-	if !mainWS.isDisposed() || mainWS.itemsCount.Load() != 0 || len(mainWS.items.Get()) != 0 || len(mainWS.canvasPos) != 0 {
+	if !mainWS.isDisposed() || mainWS.itemsCount.Load() != 0 || mainWS.ItemCount() != 0 || len(mainWS.canvasPos) != 0 {
 		t.Fatalf("closed mainWS not fully cleared (disposed=%v itemsCount=%d items=%d canvasPos=%d)",
-			mainWS.isDisposed(), mainWS.itemsCount.Load(), len(mainWS.items.Get()), len(mainWS.canvasPos))
+			mainWS.isDisposed(), mainWS.itemsCount.Load(), mainWS.ItemCount(), len(mainWS.canvasPos))
 	}
 
 	wpWS1 := weak.Make(ws1)

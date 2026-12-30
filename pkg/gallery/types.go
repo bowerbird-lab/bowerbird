@@ -200,6 +200,7 @@ type Spec struct {
 	LayoutRev       func() int
 	Count           func() int
 	IDAt            func(index int) string
+	IndexOfID       func(id string) int
 	DimsAt          func(index int) (width, height int)
 	ItemAt            func(index int, expectedID string) Item
 	ImagePathAt       func(index int) string

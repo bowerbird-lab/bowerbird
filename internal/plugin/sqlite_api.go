@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/MoeForge/moejs"
 	_ "modernc.org/sqlite/vec"
@@ -57,13 +58,15 @@ func (p *sqlitePool) open(dbPath string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(2)
+	db.SetMaxOpenConns(2)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxIdleTime(60 * time.Second)
 	pragmas := []string{
 		"PRAGMA journal_mode=WAL",
 		"PRAGMA synchronous=NORMAL",
 		"PRAGMA busy_timeout=5000",
 		"PRAGMA foreign_keys=ON",
+		"PRAGMA cache_size=-4000",
 	}
 	for _, stmt := range pragmas {
 		if _, err := db.Exec(stmt); err != nil {
@@ -73,6 +76,23 @@ func (p *sqlitePool) open(dbPath string) (*sql.DB, error) {
 	}
 	p.dbs[clean] = db
 	return db, nil
+}
+
+func (p *sqlitePool) shrinkAll() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	list := make([]*sql.DB, 0, len(p.dbs))
+	for _, db := range p.dbs {
+		if db != nil {
+			list = append(list, db)
+		}
+	}
+	p.mu.Unlock()
+	for _, db := range list {
+		_, _ = db.Exec("PRAGMA shrink_memory")
+	}
 }
 
 func (p *sqlitePool) closePath(dbPath string) {

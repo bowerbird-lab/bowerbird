@@ -32,7 +32,7 @@ func setupMobileAppWithSample(t *testing.T) (*Host, *Workspace, *nsgotest.App, c
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(390, 844))
 	ws.RefreshAll()
 	app.Settle()
-	items := ws.items.Get()
+	items := ws.ItemsSnapshot()
 	if len(items) == 0 {
 		t.Fatal("expected at least 1 imported item")
 	}

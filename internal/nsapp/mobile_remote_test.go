@@ -122,13 +122,13 @@ func TestMobileRemoteGalleryScrollLoadMore(t *testing.T) {
 	ws.ConnectRemotePeer(rec)
 
 	app.WaitUntil(3*time.Second, func() bool {
-		return ws.IsRemote() && len(ws.items.Get()) == 10 && ws.totalCount.Get() == 25
+		return ws.IsRemote() && len(ws.ItemsSnapshot()) == 10 && ws.totalCount.Get() == 25
 	})
 	layoutRevBefore := ws.layoutRev.Get()
 
 	ws.PrefetchPage(8)
 	app.WaitUntil(3*time.Second, func() bool {
-		return len(ws.items.Get()) == 20
+		return len(ws.ItemsSnapshot()) == 20
 	})
 	if got := ws.layoutRev.Get(); got != layoutRevBefore {
 		t.Fatalf("expected appending remote page to preserve layoutRev %d, got %d", layoutRevBefore, got)
@@ -136,11 +136,11 @@ func TestMobileRemoteGalleryScrollLoadMore(t *testing.T) {
 
 	ws.PrefetchPage(18)
 	app.WaitUntil(3*time.Second, func() bool {
-		return len(ws.items.Get()) == 25 && ws.remoteExhausted
+		return len(ws.ItemsSnapshot()) == 25 && ws.remoteExhausted
 	})
 
 	seen := make(map[string]bool, 25)
-	for _, it := range ws.items.Get() {
+	for _, it := range ws.ItemsSnapshot() {
 		if seen[it.ID] {
 			t.Fatalf("duplicate remote item ID after pagination: %s", it.ID)
 		}
@@ -183,11 +183,11 @@ func TestMobileBuiltInImagePreviewAndOverlays(t *testing.T) {
 		Token:       remote.token,
 	})
 	app.WaitUntil(3*time.Second, func() bool {
-		return ws.IsRemote() && len(ws.items.Get()) == 3
+		return ws.IsRemote() && len(ws.ItemsSnapshot()) == 3
 	})
 
 	var pngItem, svgItem core.Item
-	for _, it := range ws.items.Get() {
+	for _, it := range ws.ItemsSnapshot() {
 		if strings.EqualFold(it.Extension, "svg") {
 			svgItem = it
 		} else if pngItem.ID == "" {
@@ -195,7 +195,7 @@ func TestMobileBuiltInImagePreviewAndOverlays(t *testing.T) {
 		}
 	}
 	if pngItem.ID == "" || svgItem.ID == "" {
-		t.Fatalf("expected both PNG and SVG remote items, got %+v", ws.items.Get())
+		t.Fatalf("expected both PNG and SVG remote items, got %+v", ws.ItemsSnapshot())
 	}
 
 	built := buildPreviewItem(host, ws, nil, pngItem, MediaKind(pngItem))
@@ -309,7 +309,7 @@ func TestMobileLibrarySwitcherGroupsByComputerAndSwitchesAllLibs(t *testing.T) {
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(390, 844))
 	ws.ConnectRemotePeer(recA)
 	app.WaitUntil(3*time.Second, func() bool {
-		items := ws.items.Get()
+		items := ws.ItemsSnapshot()
 		return ws.IsRemote() && len(items) == 1 && items[0].Filename == "alpha_one.png"
 	})
 
@@ -329,7 +329,7 @@ func TestMobileLibrarySwitcherGroupsByComputerAndSwitchesAllLibs(t *testing.T) {
 
 	app.Press("id:" + alphaTwoID)
 	app.WaitUntil(3*time.Second, func() bool {
-		items := ws.items.Get()
+		items := ws.ItemsSnapshot()
 		return ws.IsRemote() && len(items) == 1 && items[0].Filename == "alpha_two.png"
 	})
 
@@ -337,7 +337,7 @@ func TestMobileLibrarySwitcherGroupsByComputerAndSwitchesAllLibs(t *testing.T) {
 	app.WaitFor("id:"+betaTwoID, 3*time.Second)
 	app.Press("id:" + betaTwoID)
 	app.WaitUntil(3*time.Second, func() bool {
-		items := ws.items.Get()
+		items := ws.ItemsSnapshot()
 		peer := ws.RemotePeer()
 		return ws.IsRemote() && peer != nil && peer.BaseURL == compB.baseURL && len(items) == 1 && items[0].Filename == "beta_two.png"
 	})
@@ -346,7 +346,7 @@ func TestMobileLibrarySwitcherGroupsByComputerAndSwitchesAllLibs(t *testing.T) {
 	app.WaitFor("id:mobile-lib-local-group", 3*time.Second)
 	app.Press("text:LocalPhoneLib")
 	app.WaitUntil(3*time.Second, func() bool {
-		items := ws.items.Get()
+		items := ws.ItemsSnapshot()
 		return !ws.IsRemote() && len(items) == 1 && items[0].Filename == "local_phone.png"
 	})
 }

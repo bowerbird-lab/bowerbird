@@ -230,13 +230,13 @@ func DefaultPrefs() Prefs {
 		RailOrder:            slices.Clone(DefaultRailOrder),
 		RailPinned:           slices.Clone(DefaultRailPinned),
 		RecordImportURL:      true,
-		PerfProfile:          "balanced",
-		PerfReleasePixels:    true,
-		PerfIdleCacheTrim:    true,
-		PerfIdleThumbKeep:    64,
-		PerfThumbCacheMB:     128,
-		PerfMemoryReclaim:    false,
-		PerfMemoryLimitMB:          512,
+		PerfProfile:                "balanced",
+		PerfReleasePixels:          true,
+		PerfIdleCacheTrim:          true,
+		PerfIdleThumbKeep:          48,
+		PerfThumbCacheMB:           32,
+		PerfMemoryReclaim:          true,
+		PerfMemoryLimitMB:          128,
 		PerfScrollPlaceholder:      true,
 		PerfScrollPlaceholderStyle: ScrollPlaceholderDominant,
 		EnableTransitions:          true,
@@ -303,7 +303,7 @@ func NormalizePrefs(p Prefs) Prefs {
 	return p
 }
 
-const minPerfMemoryLimitMB = 256
+const minPerfMemoryLimitMB = 96
 
 func applyPerfPreset(p *Prefs, preset string) {
 	if p == nil {
@@ -314,10 +314,10 @@ func applyPerfPreset(p *Prefs, preset string) {
 		p.PerfProfile = "low-memory"
 		p.PerfReleasePixels = true
 		p.PerfIdleCacheTrim = true
-		p.PerfIdleThumbKeep = 32
-		p.PerfThumbCacheMB = 64
+		p.PerfIdleThumbKeep = 24
+		p.PerfThumbCacheMB = 16
 		p.PerfMemoryReclaim = true
-		p.PerfMemoryLimitMB = 256
+		p.PerfMemoryLimitMB = 96
 		p.PerfScrollPlaceholder = true
 		p.EnableTransitions = false
 	case "high-performance":
@@ -325,19 +325,19 @@ func applyPerfPreset(p *Prefs, preset string) {
 		p.PerfReleasePixels = false
 		p.PerfIdleCacheTrim = false
 		p.PerfIdleThumbKeep = 128
-		p.PerfThumbCacheMB = 256
+		p.PerfThumbCacheMB = 128
 		p.PerfMemoryReclaim = false
-		p.PerfMemoryLimitMB = 1024
+		p.PerfMemoryLimitMB = 512
 		p.PerfScrollPlaceholder = false
 		p.EnableTransitions = true
 	default:
 		p.PerfProfile = "balanced"
 		p.PerfReleasePixels = true
 		p.PerfIdleCacheTrim = true
-		p.PerfIdleThumbKeep = 64
-		p.PerfThumbCacheMB = 128
-		p.PerfMemoryReclaim = false
-		p.PerfMemoryLimitMB = 512
+		p.PerfIdleThumbKeep = 48
+		p.PerfThumbCacheMB = 32
+		p.PerfMemoryReclaim = true
+		p.PerfMemoryLimitMB = 128
 		p.PerfScrollPlaceholder = true
 		p.EnableTransitions = true
 	}
@@ -345,11 +345,11 @@ func applyPerfPreset(p *Prefs, preset string) {
 
 func detectPerfProfile(p Prefs) string {
 	switch {
-	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 32 && p.PerfThumbCacheMB == 64 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 256 && p.PerfScrollPlaceholder && !p.EnableTransitions:
+	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 24 && p.PerfThumbCacheMB == 16 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 96 && p.PerfScrollPlaceholder && !p.EnableTransitions:
 		return "low-memory"
-	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 64 && p.PerfThumbCacheMB == 128 && !p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 512 && p.PerfScrollPlaceholder && p.EnableTransitions:
+	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 48 && p.PerfThumbCacheMB == 32 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 128 && p.PerfScrollPlaceholder && p.EnableTransitions:
 		return "balanced"
-	case !p.PerfReleasePixels && !p.PerfIdleCacheTrim && p.PerfThumbCacheMB == 256 && !p.PerfMemoryReclaim && !p.PerfScrollPlaceholder && p.EnableTransitions:
+	case !p.PerfReleasePixels && !p.PerfIdleCacheTrim && p.PerfThumbCacheMB == 128 && !p.PerfMemoryReclaim && !p.PerfScrollPlaceholder && p.EnableTransitions:
 		return "high-performance"
 	default:
 		return "custom"

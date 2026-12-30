@@ -125,6 +125,15 @@ func (h *Host) SetLocalDirs(dirs ...string) {
 
 func (h *Host) BaseDir() string { return h.baseDir }
 
+func (h *Host) ShrinkMemory() {
+	if h == nil {
+		return
+	}
+	if h.sqlitePool != nil {
+		h.sqlitePool.shrinkAll()
+	}
+}
+
 func (h *Host) SetHTTPClient(client *http.Client) {
 	h.httpMu.Lock()
 	h.httpClient = client
