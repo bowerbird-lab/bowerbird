@@ -83,7 +83,9 @@ func isBareSettingsItem(categoryID, itemID string) bool {
 		"mcp/mcp-agents-list",
 		"mcp/mcp-agent-connect-card",
 		"mcp/mcp-agent-skill-row",
-		"mcp/mcp-try-asking-list":
+		"mcp/mcp-try-asking-list",
+		"mcp/mcp-plugin-tools-list",
+		"mcp/mcp-plugin-detail-tools":
 		return true
 	default:
 		return false

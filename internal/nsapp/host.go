@@ -236,6 +236,7 @@ func (h *Host) SyncPlugins() {
 	h.closeDisabledPluginWindows()
 	h.exitDisabledPluginPages()
 	h.syncPluginMCP()
+	h.syncPluginSkills()
 	h.BumpPluginVersion()
 }
 
@@ -248,6 +249,17 @@ func (h *Host) syncPluginMCP() {
 		return
 	}
 	mcpSrv.SyncPluginMCP(h.pluginHost.BuildMCPRegistrations())
+}
+
+func (h *Host) syncPluginSkills() {
+	if h == nil || h.pluginHost == nil || h.svc == nil {
+		return
+	}
+	refs := h.pluginHost.BuildSkillReferences()
+	if mcpSrv := h.svc.MCPServer(); mcpSrv != nil {
+		mcpSrv.SyncPluginSkills(refs)
+	}
+	_ = h.svc.SyncPluginSkills(refs)
 }
 
 func (h *Host) closeDisabledPluginWindows() {

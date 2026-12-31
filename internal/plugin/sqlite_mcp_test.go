@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"bowerbird/core"
@@ -233,5 +234,106 @@ func TestAllPluginsCanBeUninstalledAndPersistRemoval(t *testing.T) {
 		if _, ok := reloaded.Get(m.ID); ok {
 			t.Fatalf("expected uninstalled plugin %s to remain uninstalled after restart", m.ID)
 		}
+	}
+}
+
+func TestBuildSkillReferencesAggregation(t *testing.T) {
+	baseDir := t.TempDir()
+	pluginsRoot := t.TempDir()
+
+	writeFile := func(dir, name, content string) {
+		t.Helper()
+		full := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", full, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", full, err)
+		}
+	}
+
+	explicitDir := filepath.Join(pluginsRoot, "explicit")
+	writeFile(explicitDir, "plugin.json", `{
+		"id": "example.explicit",
+		"name": "Explicit Skill",
+		"version": "1.0.0",
+		"main": "index.js",
+		"hooks": ["mcpTool"],
+		"permissions": { "mcp": true },
+		"skills": [
+			{ "id": "guide", "name": "Explicit Guide", "description": "Custom guide", "path": "docs/guide.md" }
+		],
+		"mcp": {
+			"tools": [{ "name": "explicit_tool", "description": "Do thing", "readOnly": true }]
+		}
+	}`)
+	writeFile(explicitDir, "index.js", `module.exports = { mcpTool() { return {}; } };`)
+	writeFile(explicitDir, "docs/guide.md", "# Explicit Guide\nRun explicit_tool.")
+
+	autoDir := filepath.Join(pluginsRoot, "auto-skill")
+	writeFile(autoDir, "plugin.json", `{
+		"id": "example.auto",
+		"name": "Auto Skill",
+		"version": "1.0.0",
+		"main": "index.js",
+		"hooks": ["inspect"]
+	}`)
+	writeFile(autoDir, "index.js", `module.exports = { inspect() { return {}; } };`)
+	writeFile(autoDir, "SKILL.md", "# Auto Discovered Skill\nHello world.")
+
+	mcpOnlyDir := filepath.Join(pluginsRoot, "mcp-only")
+	writeFile(mcpOnlyDir, "plugin.json", `{
+		"id": "example.mcp-only",
+		"name": "MCP Only",
+		"version": "1.0.0",
+		"description": "Generated skill from MCP manifest",
+		"main": "index.js",
+		"hooks": ["mcpTool"],
+		"permissions": { "mcp": true },
+		"mcp": {
+			"tools": [{
+				"name": "mcp_only_run",
+				"description": "Run action",
+				"requiresWrite": true,
+				"inputSchema": {
+					"type": "object",
+					"properties": { "target": { "type": "string", "description": "Target ID" } },
+					"required": ["target"]
+				}
+			}]
+		}
+	}`)
+	writeFile(mcpOnlyDir, "index.js", `module.exports = { mcpTool() { return {}; } };`)
+
+	h := NewHost(baseDir)
+	h.SetLocalDirs(pluginsRoot)
+
+	refs := h.BuildSkillReferences()
+	if len(refs) != 3 {
+		t.Fatalf("expected 3 aggregated skill references, got %d: %+v", len(refs), refs)
+	}
+
+	byID := map[string]string{}
+	for _, r := range refs {
+		byID[r.PluginID] = r.Content
+	}
+	if !strings.Contains(byID["example.explicit"], "Run explicit_tool.") {
+		t.Fatalf("expected explicit skill content, got: %s", byID["example.explicit"])
+	}
+	if !strings.Contains(byID["example.auto"], "Auto Discovered Skill") {
+		t.Fatalf("expected auto-discovered SKILL.md content, got: %s", byID["example.auto"])
+	}
+	if !strings.Contains(byID["example.mcp-only"], "`mcp_only_run`") || !strings.Contains(byID["example.mcp-only"], "`target`") {
+		t.Fatalf("expected generated MCP skill doc, got: %s", byID["example.mcp-only"])
+	}
+
+	h.SyncEnabledStates(map[string]bool{
+		"example.explicit": false,
+		"example.auto":     true,
+		"example.mcp-only": true,
+	})
+	refsAfterDisable := h.BuildSkillReferences()
+	if len(refsAfterDisable) != 2 {
+		t.Fatalf("expected disabled plugin skill to be excluded, got %d", len(refsAfterDisable))
 	}
 }

@@ -5,9 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 
+	"bowerbird/core"
 	"bowerbird/pkg/mcpserver"
+	"bowerbird/skills"
 )
 
 func (h *Host) CallMCPTool(ctx context.Context, pluginID, toolName string, args map[string]any) (*mcpserver.DynamicToolResult, error) {
@@ -195,4 +200,228 @@ func normalizeDynamicToolResult(raw any) *mcpserver.DynamicToolResult {
 	return &mcpserver.DynamicToolResult{
 		Content: []mcpserver.DynamicContentBlock{{Type: "text", Text: string(b)}},
 	}
+}
+
+const maxPluginSkillBytes = 512 << 10
+
+func (h *Host) BuildSkillReferences() []skills.SkillReference {
+	plugins := h.Plugins()
+	refs := make([]skills.SkillReference, 0)
+	for _, p := range plugins {
+		if !p.Enabled {
+			continue
+		}
+		pluginID := strings.TrimSpace(p.Manifest.ID)
+		pluginName := strings.TrimSpace(p.Manifest.Name)
+		if pluginName == "" {
+			pluginName = pluginID
+		}
+		toolNames := collectPluginMCPToolNames(p.Manifest)
+		pluginRefs := make([]skills.SkillReference, 0)
+
+		if len(p.Manifest.Skills) > 0 && strings.TrimSpace(p.Dir) != "" {
+			for idx, sk := range p.Manifest.Skills {
+				content, ok := readPluginSkillFile(p.Dir, sk.Path)
+				if !ok {
+					continue
+				}
+				name := strings.TrimSpace(sk.Name)
+				if name == "" {
+					name = pluginName
+				}
+				desc := strings.TrimSpace(sk.Description)
+				if desc == "" {
+					desc = strings.TrimSpace(p.Manifest.Description)
+				}
+				skillID := strings.TrimSpace(sk.ID)
+				if skillID == "" && len(p.Manifest.Skills) > 1 {
+					skillID = fmt.Sprintf("skill-%d", idx+1)
+				}
+				var refTools []string
+				if len(pluginRefs) == 0 && len(toolNames) > 0 {
+					refTools = toolNames
+				}
+				pluginRefs = append(pluginRefs, skills.SkillReference{
+					PluginID:    pluginID,
+					PluginName:  pluginName,
+					SkillID:     skillID,
+					Name:        name,
+					Description: desc,
+					Tools:       refTools,
+					Content:     content,
+				})
+			}
+		} else if strings.TrimSpace(p.Dir) != "" {
+			if content, ok := readPluginSkillFile(p.Dir, "SKILL.md"); ok {
+				pluginRefs = append(pluginRefs, skills.SkillReference{
+					PluginID:    pluginID,
+					PluginName:  pluginName,
+					Name:        pluginName,
+					Description: strings.TrimSpace(p.Manifest.Description),
+					Tools:       toolNames,
+					Content:     content,
+				})
+			}
+		}
+
+		if len(pluginRefs) == 0 && p.Manifest.Permissions.MCP && (len(p.Manifest.MCP.Tools) > 0 || len(p.Manifest.MCP.Resources) > 0 || len(p.Manifest.MCP.Prompts) > 0) {
+			generated := renderPluginMCPSkillMarkdown(p.Manifest)
+			pluginRefs = append(pluginRefs, skills.SkillReference{
+				PluginID:    pluginID,
+				PluginName:  pluginName,
+				Name:        pluginName,
+				Description: strings.TrimSpace(p.Manifest.Description),
+				Tools:       toolNames,
+				Content:     generated,
+				Generated:   true,
+			})
+		}
+
+		refs = append(refs, pluginRefs...)
+	}
+	return skills.NormalizeSkillReferences(refs)
+}
+
+func collectPluginMCPToolNames(m core.PluginManifest) []string {
+	if !m.Permissions.MCP || len(m.MCP.Tools) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(m.MCP.Tools))
+	for _, t := range m.MCP.Tools {
+		if name := strings.TrimSpace(t.Name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func readPluginSkillFile(pluginDir, relPath string) (string, bool) {
+	cleanRel, err := core.CleanRelativePluginPath(relPath)
+	if err != nil {
+		return "", false
+	}
+	baseAbs, err := filepath.Abs(pluginDir)
+	if err != nil {
+		return "", false
+	}
+	targetAbs := filepath.Join(baseAbs, filepath.FromSlash(cleanRel))
+	if realBase, err := filepath.EvalSymlinks(baseAbs); err == nil {
+		realTarget, tErr := filepath.EvalSymlinks(targetAbs)
+		if tErr != nil {
+			return "", false
+		}
+		if !strings.HasPrefix(realTarget, realBase+string(os.PathSeparator)) {
+			return "", false
+		}
+		targetAbs = realTarget
+	} else if !strings.HasPrefix(targetAbs, baseAbs+string(os.PathSeparator)) {
+		return "", false
+	}
+	info, err := os.Stat(targetAbs)
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxPluginSkillBytes {
+		return "", false
+	}
+	raw, err := os.ReadFile(targetAbs)
+	if err != nil {
+		return "", false
+	}
+	content := strings.TrimSpace(string(raw))
+	if content == "" {
+		return "", false
+	}
+	return content, true
+}
+
+func renderPluginMCPSkillMarkdown(m core.PluginManifest) string {
+	var b strings.Builder
+	name := strings.TrimSpace(m.Name)
+	if name == "" {
+		name = m.ID
+	}
+	fmt.Fprintf(&b, "# %s\n\n", name)
+	fmt.Fprintf(&b, "- **Plugin ID**: `%s`\n", m.ID)
+	if v := strings.TrimSpace(m.Version); v != "" {
+		fmt.Fprintf(&b, "- **Version**: `%s`\n", v)
+	}
+	if d := strings.TrimSpace(m.Description); d != "" {
+		fmt.Fprintf(&b, "\n%s\n", d)
+	}
+	if len(m.MCP.Tools) > 0 {
+		b.WriteString("\n## MCP Tools\n\n")
+		for _, t := range m.MCP.Tools {
+			mode := "write"
+			if t.RequiresTrash {
+				mode = "trash permission required"
+			} else if t.ReadOnly {
+				mode = "read-only"
+			}
+			title := strings.TrimSpace(t.Title)
+			if title != "" && title != t.Name {
+				fmt.Fprintf(&b, "### `%s` — %s (%s)\n\n", t.Name, title, mode)
+			} else {
+				fmt.Fprintf(&b, "### `%s` (%s)\n\n", t.Name, mode)
+			}
+			if d := strings.TrimSpace(t.Description); d != "" {
+				fmt.Fprintf(&b, "%s\n", d)
+			}
+			if props, ok := t.InputSchema["properties"].(map[string]any); ok && len(props) > 0 {
+				required := map[string]bool{}
+				if reqList, ok := t.InputSchema["required"].([]any); ok {
+					for _, item := range reqList {
+						if s, ok := item.(string); ok {
+							required[s] = true
+						}
+					}
+				}
+				keys := make([]string, 0, len(props))
+				for k := range props {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				b.WriteString("\nParameters:\n")
+				for _, k := range keys {
+					propMap, _ := props[k].(map[string]any)
+					pType, _ := propMap["type"].(string)
+					pDesc, _ := propMap["description"].(string)
+					reqTag := ""
+					if required[k] {
+						reqTag = ", required"
+					}
+					if pType != "" {
+						fmt.Fprintf(&b, "- `%s` (%s%s)", k, pType, reqTag)
+					} else {
+						fmt.Fprintf(&b, "- `%s`", k)
+					}
+					if strings.TrimSpace(pDesc) != "" {
+						fmt.Fprintf(&b, ": %s", strings.TrimSpace(pDesc))
+					}
+					b.WriteByte('\n')
+				}
+			}
+			b.WriteByte('\n')
+		}
+	}
+	if len(m.MCP.Resources) > 0 {
+		b.WriteString("## MCP Resources\n\n")
+		for _, r := range m.MCP.Resources {
+			fmt.Fprintf(&b, "- `%s` — %s", r.URI, r.Name)
+			if strings.TrimSpace(r.Description) != "" {
+				fmt.Fprintf(&b, ": %s", strings.TrimSpace(r.Description))
+			}
+			b.WriteByte('\n')
+		}
+		b.WriteByte('\n')
+	}
+	if len(m.MCP.Prompts) > 0 {
+		b.WriteString("## MCP Prompts\n\n")
+		for _, pr := range m.MCP.Prompts {
+			fmt.Fprintf(&b, "- `%s`", pr.Name)
+			if strings.TrimSpace(pr.Description) != "" {
+				fmt.Fprintf(&b, ": %s", strings.TrimSpace(pr.Description))
+			}
+			b.WriteByte('\n')
+		}
+		b.WriteByte('\n')
+	}
+	return strings.TrimSpace(b.String()) + "\n"
 }

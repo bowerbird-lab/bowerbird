@@ -31,10 +31,8 @@ type mcpAgentSpec struct {
 var mcpCodingAgents = []mcpAgentSpec{
 	{ID: "claude-code", Name: "Claude Code", DescKey: "settings.mcp.agentDescClaude", Icon: icons.Sparkles, SkillTargetID: "claude"},
 	{ID: "codex", Name: "Codex", DescKey: "settings.mcp.agentDescCodex", Icon: icons.Terminal, SkillTargetID: "agents"},
-	{ID: "cursor", Name: "Cursor", DescKey: "settings.mcp.agentDescCursor", Icon: icons.Layers, SkillTargetID: "cursor"},
 	{ID: "opencode", Name: "OpenCode", DescKey: "settings.mcp.agentDescOpenCode", Icon: icons.Terminal, SkillTargetID: "agents"},
 	{ID: "antigravity", Name: "Antigravity", DescKey: "settings.mcp.agentDescAntigravity", Icon: icons.Sparkles, SkillTargetID: "gemini"},
-	{ID: "vscode", Name: "VS Code / Copilot", DescKey: "settings.mcp.agentDescVSCode", Icon: icons.Monitor},
 	{ID: "other", NameKey: "settings.mcp.otherAgents", DescKey: "settings.mcp.agentDescOther", Icon: icons.PuzzlePiece},
 }
 
@@ -44,6 +42,7 @@ type mcpSettingsState struct {
 	selectedAgent     *nsgocore.Signal[string]
 	selectedPluginID  *nsgocore.Signal[string]
 	snippetMode       *nsgocore.Signal[string]
+	expandedSnippets  *nsgocore.Signal[map[string]bool]
 	copiedKey         *nsgocore.Signal[string]
 	portDraft         *nsgocore.Signal[string]
 	trashConfirmOpen  *nsgocore.Signal[bool]
@@ -67,6 +66,7 @@ func newMCPSettingsState(cx *nsgocore.Scope, svc *core.Service) *mcpSettingsStat
 		selectedAgent:     nsgocore.NewSignal(cx, ""),
 		selectedPluginID:  nsgocore.NewSignal(cx, ""),
 		snippetMode:       nsgocore.NewSignal(cx, "http"),
+		expandedSnippets:  nsgocore.NewSignalFunc(cx, map[string]bool{}, nil),
 		copiedKey:         nsgocore.NewSignal(cx, ""),
 		portDraft:         nsgocore.NewSignal(cx, initialPort),
 		trashConfirmOpen:  nsgocore.NewSignal(cx, false),
@@ -101,6 +101,26 @@ func (s *mcpSettingsState) openPortConflict(svc *core.Service, port int) {
 
 func (s *mcpSettingsState) bump() {
 	s.revSig.Set(s.revSig.Get() + 1)
+}
+
+func (s *mcpSettingsState) isSnippetExpanded(key string) bool {
+	if s == nil || s.expandedSnippets == nil {
+		return false
+	}
+	return s.expandedSnippets.Get()[key]
+}
+
+func (s *mcpSettingsState) toggleSnippet(key string) {
+	if s == nil || s.expandedSnippets == nil {
+		return
+	}
+	cur := s.expandedSnippets.Get()
+	next := make(map[string]bool, len(cur)+1)
+	for k, v := range cur {
+		next[k] = v
+	}
+	next[key] = !cur[key]
+	s.expandedSnippets.Set(next)
 }
 
 func (s *mcpSettingsState) copyWithFeedback(host *Host, tr *i18n.Bundle, key, text string) {
@@ -237,37 +257,135 @@ func renderMCPLocalAddressRow(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, s
 	}
 }
 
-func renderMCPCodeSnippetRow(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, state *mcpSettingsState, key, label, snippet string) nsgocore.Node {
+func renderMCPCopyActionButton(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, state *mcpSettingsState, key, label, text string) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		copied := state.copiedKey.Get() == key
+		btnText := tr.T("settings.mcp.copy")
+		iconFn := icons.Copy
+		if copied {
+			btnText = tr.T("settings.mcp.copiedShort")
+			iconFn = icons.Check
+		}
+		return appui.Button(appui.ButtonSpec{
+			TestID:  "settings-mcp-copy-" + key,
+			Text:    btnText,
+			Icon:    iconFn,
+			Label:   label,
+			Variant: ui.ButtonOutline,
+			Size:    ui.SizeSmall,
+			OnPress: func() {
+				state.copyWithFeedback(host, tr, key, text)
+			},
+			UIStyle: func() appui.UIStyle {
+				if host != nil {
+					return host.UIStyle()
+				}
+				return appui.UIStyleDefault
+			},
+			MotionMode: func() appui.MotionMode {
+				if host != nil {
+					return host.MotionMode()
+				}
+				return appui.MotionDefault
+			},
+		})
+	})
+}
+
+func renderMCPCollapsibleSnippetRow(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, state *mcpSettingsState, key, title, copyLabel, snippet string) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
-	return nsgocore.View{
-		TestID: "settings-mcp-snippet-" + key,
-		Style: nsgocore.Style{
-			Direction:      nsgocore.Row,
-			AlignItems:     nsgocore.AlignStart,
-			JustifyContent: nsgocore.JustifySpaceBetween,
-			Padding:        nsgocore.Symmetric(12, 12),
-			Gap:            12,
-		},
-		Children: []nsgocore.Node{
-			nsgocore.View{
-				Style: nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1)},
-				Children: []nsgocore.Node{
-					nsgocore.Text{
-						Content: snippet,
-						Style: nsgocore.Style{
-							FontSize:   12,
-							FontFamily: ui.Mono,
-							LineHeight: 18,
-						},
-						StyleFunc: func() nsgocore.Style {
-							return nsgocore.Style{Color: colors.Text()}
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		expanded := state.isSnippetExpanded(key)
+		chevIcon := icons.ChevronRight
+		toggleHint := tr.T("settings.mcp.expand")
+		if expanded {
+			chevIcon = icons.ChevronDown
+			toggleHint = tr.T("settings.mcp.collapse")
+		}
+		header := nsgocore.View{
+			Style: nsgocore.Style{
+				Direction:      nsgocore.Row,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifySpaceBetween,
+				Padding:        nsgocore.Symmetric(8, 12),
+				Gap:            10,
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					TestID: "settings-mcp-snippet-toggle-" + key,
+					Role:   nsgocore.RoleButton,
+					Label:  title,
+					OnPress: func(nsgocore.PressEvent) {
+						state.toggleSnippet(key)
+					},
+					Style: nsgocore.Style{
+						Direction:    nsgocore.Row,
+						AlignItems:   nsgocore.AlignCenter,
+						Gap:          8,
+						FlexGrow:     1,
+						MinWidth:     nsgocore.Pt(0),
+						Padding:      nsgocore.Symmetric(4, 6),
+						CornerRadius: 6,
+						Cursor:       nsgocore.CursorPointer,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Hover: &nsgocore.Style{Background: colors.Hover()},
+						}
+					},
+					Children: []nsgocore.Node{
+						icons.Node(chevIcon, 14, colors.Muted),
+						appui.Text(title, 13, ui.Medium, colors.Text),
+						appui.Text(toggleHint, 11.5, ui.Regular, colors.Muted),
+					},
+				},
+				renderMCPCopyActionButton(cx, host, tr, state, key, copyLabel, snippet),
+			},
+		}
+		if !expanded {
+			return header
+		}
+		return nsgocore.View{
+			Style: nsgocore.Style{Direction: nsgocore.Column},
+			Children: []nsgocore.Node{
+				header,
+				nsgocore.View{
+					Style: nsgocore.Style{
+						Padding: nsgocore.Edges{Left: 12, Right: 12, Bottom: 12},
+					},
+					Children: []nsgocore.Node{
+						nsgocore.View{
+							TestID: "settings-mcp-snippet-" + key,
+							Style: nsgocore.Style{
+								Padding:      nsgocore.Symmetric(10, 12),
+								CornerRadius: 8,
+								BorderWidth:  1,
+							},
+							StyleFunc: func() nsgocore.Style {
+								return nsgocore.Style{
+									Background:  settingsInnerBg(cx),
+									BorderColor: settingsBorderColor(cx),
+								}
+							},
+							Children: []nsgocore.Node{
+								nsgocore.Text{
+									Content: snippet,
+									Style: nsgocore.Style{
+										FontSize:   12,
+										FontFamily: ui.Mono,
+										LineHeight: 18,
+									},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{Color: colors.Text()}
+									},
+								},
+							},
 						},
 					},
 				},
 			},
-			renderMCPCopyIconButton(cx, host, tr, state, key, label, snippet),
-		},
-	}
+		}
+	})
 }
 
 func renderMCPPromptRow(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, state *mcpSettingsState, key, displayText string) nsgocore.Node {
@@ -345,14 +463,18 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 							}
 							st := svc.GetMCPStatus()
 							mode := state.snippetMode.Get()
-							var snippet, hint, copyKey string
+							var snippet, snippetTitle, copyLabel, hint, copyKey string
 							switch mode {
 							case "stdio":
 								snippet = buildMCPStdioConfigJSON(st)
+								snippetTitle = tr.T("settings.mcp.stdioJsonLabel")
+								copyLabel = tr.T("settings.mcp.copyStdioConfig")
 								hint = tr.T("settings.mcp.snippetStdioHint")
 								copyKey = "main-stdio"
 							default:
 								snippet = buildMCPHTTPConfigJSON(st)
+								snippetTitle = tr.T("settings.mcp.httpJsonLabel")
+								copyLabel = tr.T("settings.mcp.copyHttpConfig")
 								hint = tr.T("settings.mcp.snippetFullHint")
 								copyKey = "main-http"
 							}
@@ -360,7 +482,7 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 							children := []nsgocore.Node{
 								renderMCPInsetCard(cx, []nsgocore.Node{
 									renderMCPLocalAddressRow(cx, host, tr, state, "main", st.EndpointURL),
-									renderMCPCodeSnippetRow(cx, host, tr, state, copyKey, tr.T("settings.mcp.copyJson"), snippet),
+									renderMCPCollapsibleSnippetRow(cx, host, tr, state, copyKey, snippetTitle, copyLabel, snippet),
 								}),
 								nsgocore.View{
 									Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
@@ -415,7 +537,7 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 					{
 						ID:       "mcp-agents-list",
 						Title:    tr.T("settings.mcp.agentsGroup"),
-						Keywords: []string{"claude", "codex", "cursor", "opencode", "antigravity", "gemini", "vscode", "copilot", "agent", "mcp"},
+						Keywords: []string{"claude", "codex", "opencode", "antigravity", "gemini", "agent", "mcp"},
 						Stacked:  true,
 						Content: nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 							_ = state.revSig.Get()
@@ -517,7 +639,7 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 						ID:          "mcp-enabled",
 						Title:       tr.T("settings.mcp.enabled"),
 						Description: tr.T("settings.mcp.enabledDesc"),
-						Keywords:    []string{"mcp", "ai", "agent", "claude", "cursor", "codex", "skill"},
+						Keywords:    []string{"mcp", "ai", "agent", "claude", "codex", "skill"},
 						Control: appSwitch(cx, host, ws, "settings-mcp-enabled", func() bool {
 							_ = state.revSig.Get()
 							return svc != nil && svc.GetMCPStatus().Enabled
@@ -726,28 +848,37 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 								return nil
 							}
 							st := svc.GetMCPStatus()
-							return nsgocore.View{
-								Style: nsgocore.Style{Gap: 8},
-								Children: []nsgocore.Node{
-									nsgocore.Text{
-										Content: st.SkillPath,
-										Style:   nsgocore.Style{FontSize: 11, FontFamily: ui.Mono},
-										StyleFunc: func() nsgocore.Style {
-											return nsgocore.Style{Color: colors.Muted()}
-										},
-									},
-									nsgocore.View{
-										Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 8},
-										Children: []nsgocore.Node{
-											appui.OutlineButton("settings-mcp-copy-skill", tr.T("settings.mcp.copySkill"), icons.Copy, func() {
-												state.copyWithFeedback(host, tr, "skill-md", svc.GetBundledSkillMarkdown())
-											}),
-											appui.OutlineButton("settings-mcp-open-skill", tr.T("settings.mcp.openSkillFolder"), icons.FolderOpen, func() {
-												_ = svc.OpenSkillsFolder()
-											}),
-										},
+							skillRefs := svc.GetSkillReferences()
+							infoChildren := []nsgocore.Node{
+								nsgocore.Text{
+									Content: st.SkillPath,
+									Style:   nsgocore.Style{FontSize: 11, FontFamily: ui.Mono},
+									StyleFunc: func() nsgocore.Style {
+										return nsgocore.Style{Color: colors.Muted()}
 									},
 								},
+							}
+							if len(skillRefs) > 0 {
+								refSummary := tr.Tf("settings.mcp.skillRefsSummary", map[string]any{"count": len(skillRefs)})
+								if len(skillRefs) == 1 {
+									refSummary = tr.T("settings.mcp.skillRefsSummaryOne")
+								}
+								infoChildren = append(infoChildren, appui.Text(refSummary, 11.5, ui.Regular, colors.Muted))
+							}
+							infoChildren = append(infoChildren, nsgocore.View{
+								Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 8},
+								Children: []nsgocore.Node{
+									appui.OutlineButton("settings-mcp-copy-skill", tr.T("settings.mcp.copySkill"), icons.Copy, func() {
+										state.copyWithFeedback(host, tr, "skill-md", svc.GetBundledSkillMarkdown())
+									}),
+									appui.OutlineButton("settings-mcp-open-skill", tr.T("settings.mcp.openSkillFolder"), icons.FolderOpen, func() {
+										_ = svc.OpenSkillsFolder()
+									}),
+								},
+							})
+							return nsgocore.View{
+								Style:    nsgocore.Style{Gap: 8},
+								Children: infoChildren,
 							}
 						}),
 					},
@@ -780,7 +911,11 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 									},
 								}
 								if t.Installed {
-									rowChildren = append(rowChildren, appui.Badge(tr.T("settings.mcp.installed"), ui.BadgeAccent))
+									badgeText := tr.T("settings.mcp.installed")
+									if t.Linked {
+										badgeText = tr.T("settings.mcp.linked")
+									}
+									rowChildren = append(rowChildren, appui.Badge(badgeText, ui.BadgeAccent))
 								}
 								rowChildren = append(rowChildren, appui.OutlineButton("settings-mcp-install-"+t.ID, btnLabel, icons.Download, func() {
 									installedPath, err := svc.InstallSkillToTarget(t.ID)
@@ -834,7 +969,12 @@ func renderMCPSettingsCategory(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 							}
 							tools := svc.MCPServer().ListDynamicTools()
 							if len(tools) == 0 {
-								return appui.Text(tr.T("settings.mcp.pluginToolsEmpty"), 12, ui.Regular, colors.Muted)
+								return renderMCPInsetCard(cx, []nsgocore.Node{
+									nsgocore.View{
+										Style:    nsgocore.Style{Padding: nsgocore.Symmetric(12, 14)},
+										Children: []nsgocore.Node{appui.Text(tr.T("settings.mcp.pluginToolsEmpty"), 12, ui.Regular, colors.Muted)},
+									},
+								})
 							}
 							groups := groupMCPDynamicTools(tools, plugins)
 							rows := make([]nsgocore.Node, 0, len(groups))
@@ -962,29 +1102,24 @@ func renderMCPAgentSubpageCategory(
 						switch agent.ID {
 						case "claude-code":
 							rows = append(rows,
-								renderMCPCodeSnippetRow(cx, host, tr, state, "agent-claude-cli", tr.T("settings.mcp.cliCommand"), buildClaudeCLICommand(st)),
-								renderMCPCodeSnippetRow(cx, host, tr, state, "agent-claude-json", tr.T("settings.mcp.copyJson"), buildMCPHTTPConfigJSON(st)),
+								renderMCPCollapsibleSnippetRow(cx, host, tr, state, "agent-claude-cli", tr.T("settings.mcp.cliCommand"), tr.T("settings.mcp.cliCommand"), buildClaudeCLICommand(st)),
+								renderMCPCollapsibleSnippetRow(cx, host, tr, state, "agent-claude-json", tr.T("settings.mcp.httpJsonLabel"), tr.T("settings.mcp.copyJson"), buildMCPHTTPConfigJSON(st)),
 							)
 							hint = tr.T("settings.mcp.snippetClaudeHint")
 						case "codex":
 							rows = append(rows,
-								renderMCPCodeSnippetRow(cx, host, tr, state, "agent-codex-toml", tr.T("settings.mcp.copyJson"), buildCodexTOMLSnippet(st)),
-								renderMCPCodeSnippetRow(cx, host, tr, state, "agent-codex-json", tr.T("settings.mcp.copyJson"), buildMCPHTTPConfigJSON(st)),
+								renderMCPCollapsibleSnippetRow(cx, host, tr, state, "agent-codex-toml", tr.T("settings.mcp.codexTomlLabel"), tr.T("settings.mcp.codexTomlLabel"), buildCodexTOMLSnippet(st)),
+								renderMCPCollapsibleSnippetRow(cx, host, tr, state, "agent-codex-json", tr.T("settings.mcp.httpJsonLabel"), tr.T("settings.mcp.copyJson"), buildMCPHTTPConfigJSON(st)),
 							)
 							hint = tr.T("settings.mcp.snippetCodexHint")
 						case "opencode":
 							rows = append(rows,
-								renderMCPCodeSnippetRow(cx, host, tr, state, "agent-opencode-json", tr.T("settings.mcp.copyJson"), buildOpenCodeConfigJSON(st)),
+								renderMCPCollapsibleSnippetRow(cx, host, tr, state, "agent-opencode-json", tr.T("settings.mcp.openCodeJsonLabel"), tr.T("settings.mcp.copyJson"), buildOpenCodeConfigJSON(st)),
 							)
 							hint = tr.T("settings.mcp.snippetOpenCodeHint")
-						case "vscode":
-							rows = append(rows,
-								renderMCPCodeSnippetRow(cx, host, tr, state, "agent-vscode-json", tr.T("settings.mcp.copyJson"), buildVSCodeConfigJSON(st)),
-							)
-							hint = tr.T("settings.mcp.snippetVSCodeHint")
 						default:
 							rows = append(rows,
-								renderMCPCodeSnippetRow(cx, host, tr, state, "agent-"+agent.ID+"-http", tr.T("settings.mcp.copyHttpConfig"), buildMCPHTTPConfigJSON(st)),
+								renderMCPCollapsibleSnippetRow(cx, host, tr, state, "agent-"+agent.ID+"-http", tr.T("settings.mcp.httpJsonLabel"), tr.T("settings.mcp.copyHttpConfig"), buildMCPHTTPConfigJSON(st)),
 							)
 							hint = tr.T("settings.mcp.snippetFullHint")
 						}
@@ -994,10 +1129,10 @@ func renderMCPAgentSubpageCategory(
 							appui.Text(hint, 12, ui.Regular, colors.Muted),
 						}
 
-						if agent.ID == "other" || agent.ID == "cursor" || agent.ID == "antigravity" {
+						if agent.ID == "other" || agent.ID == "antigravity" {
 							children = append(children,
 								renderMCPInsetCard(cx, []nsgocore.Node{
-									renderMCPCodeSnippetRow(cx, host, tr, state, "agent-"+agent.ID+"-stdio", tr.T("settings.mcp.copyStdioConfig"), buildMCPStdioConfigJSON(st)),
+									renderMCPCollapsibleSnippetRow(cx, host, tr, state, "agent-"+agent.ID+"-stdio", tr.T("settings.mcp.stdioJsonLabel"), tr.T("settings.mcp.copyStdioConfig"), buildMCPStdioConfigJSON(st)),
 								}),
 								appui.Text(tr.T("settings.mcp.snippetStdioHint"), 12, ui.Regular, colors.Muted),
 							)
@@ -1049,7 +1184,11 @@ func renderMCPAgentSubpageCategory(
 							},
 						}
 						if target.Installed {
-							rowChildren = append(rowChildren, appui.Badge(tr.T("settings.mcp.installed"), ui.BadgeAccent))
+							badgeText := tr.T("settings.mcp.installed")
+							if target.Linked {
+								badgeText = tr.T("settings.mcp.linked")
+							}
+							rowChildren = append(rowChildren, appui.Badge(badgeText, ui.BadgeAccent))
 						}
 						rowChildren = append(rowChildren, appui.OutlineButton("settings-mcp-sub-install-"+target.ID, btnLabel, icons.Download, func() {
 							installedPath, err := svc.InstallSkillToTarget(target.ID)
@@ -1208,7 +1347,12 @@ func renderMCPPluginSubpageCategory(
 								}
 							}
 							if len(pluginTools) == 0 {
-								return appui.Text(tr.T("settings.mcp.pluginToolsEmpty"), 12, ui.Regular, colors.Muted)
+								return renderMCPInsetCard(cx, []nsgocore.Node{
+									nsgocore.View{
+										Style:    nsgocore.Style{Padding: nsgocore.Symmetric(12, 14)},
+										Children: []nsgocore.Node{appui.Text(tr.T("settings.mcp.pluginToolsEmpty"), 12, ui.Regular, colors.Muted)},
+									},
+								})
 							}
 							rows := make([]nsgocore.Node, 0, len(pluginTools))
 							for _, dt := range pluginTools {
@@ -1596,27 +1740,6 @@ func buildOpenCodeConfigJSON(st core.MCPStatus) string {
 		MCP map[string]mcpOpenCodeServerEntry `json:"mcp"`
 	}{
 		MCP: map[string]mcpOpenCodeServerEntry{
-			"bowerbird": entry,
-		},
-	}
-	b, _ := json.MarshalIndent(doc, "", "  ")
-	return string(b)
-}
-
-func buildVSCodeConfigJSON(st core.MCPStatus) string {
-	entry := mcpHTTPServerEntry{
-		Type: "http",
-		URL:  st.EndpointURL,
-	}
-	if st.RequireToken && strings.TrimSpace(st.Token) != "" {
-		entry.Headers = map[string]string{
-			"Authorization": "Bearer " + st.Token,
-		}
-	}
-	doc := struct {
-		Servers map[string]mcpHTTPServerEntry `json:"servers"`
-	}{
-		Servers: map[string]mcpHTTPServerEntry{
 			"bowerbird": entry,
 		},
 	}

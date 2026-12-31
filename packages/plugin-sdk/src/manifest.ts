@@ -378,6 +378,26 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
       }
     }
   }
+  if (m.skills !== undefined) {
+    if (!Array.isArray(m.skills)) {
+      errors.push("If specified, 'skills' must be an array");
+    } else {
+      const seenSkills = new Set<string>();
+      for (const sk of m.skills as Array<Record<string, unknown>>) {
+        const skillPath = typeof sk?.path === "string" ? sk.path.trim() : "";
+        if (!skillPath || !isSafeRelativePath(skillPath)) {
+          errors.push(`Invalid plugin skill path '${skillPath}'`);
+        }
+        const id = typeof sk?.id === "string" ? sk.id.trim() : "";
+        if (id) {
+          if (id.includes("..") || !/^[a-zA-Z0-9_\-.]+$/.test(id) || seenSkills.has(id)) {
+            errors.push(`Invalid or duplicate plugin skill id '${id}'`);
+          }
+          seenSkills.add(id);
+        }
+      }
+    }
+  }
 
   if (m.priority !== undefined && (typeof m.priority !== "number" || Number.isNaN(m.priority))) {
     errors.push("If specified, 'priority' must be a number");

@@ -408,5 +408,35 @@
         "persistActions": ["disc.surface", "   "]
       }
     }
+  },
+  {
+    "name": "valid-plugin-skills",
+    "valid": true,
+    "manifest": {
+      "id": "example.skill-plugin",
+      "name": "Skill Plugin",
+      "version": "1.0.0",
+      "main": "index.js",
+      "hooks": ["mcpTool"],
+      "permissions": { "mcp": true },
+      "skills": [
+        { "id": "usage", "name": "Usage Guide", "description": "How to use this plugin", "path": "SKILL.md" }
+      ]
+    }
+  },
+  {
+    "name": "reject-plugin-skill-path-traversal",
+    "valid": false,
+    "manifest": {
+      "id": "example.bad-skill",
+      "name": "Bad Skill",
+      "version": "1.0.0",
+      "main": "index.js",
+      "hooks": ["mcpTool"],
+      "permissions": { "mcp": true },
+      "skills": [
+        { "id": "evil", "path": "../secret.md" }
+      ]
+    }
   }
 ]

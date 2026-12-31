@@ -66,11 +66,26 @@ type getLibraryStatsOutput struct {
 	Stats []LibraryStats `json:"stats"`
 }
 
+type getSkillInput struct {
+	Reference string `json:"reference,omitempty" jsonschema:"Optional plugin reference filename, relative path (references/<file>.md), MCP resource URI, or plugin ID to read a specific aggregated plugin skill."`
+}
+
+type skillReferenceSummary struct {
+	PluginID    string   `json:"pluginId"`
+	PluginName  string   `json:"pluginName,omitempty"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Path        string   `json:"path"`
+	URI         string   `json:"uri"`
+	Tools       []string `json:"tools,omitempty"`
+}
+
 type getSkillOutput struct {
-	Name        string `json:"name"`
-	URI         string `json:"uri"`
-	Description string `json:"description"`
-	Content     string `json:"content"`
+	Name        string                  `json:"name"`
+	URI         string                  `json:"uri"`
+	Description string                  `json:"description"`
+	Content     string                  `json:"content"`
+	References  []skillReferenceSummary `json:"references,omitempty"`
 }
 
 type getWorkspaceContextInput struct {
@@ -330,14 +345,47 @@ type setWorkspaceViewInput struct {
 func (s *Server) registerTools() {
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_skill",
-		Description: "Return the bundled Bowerbird MCP skill markdown guide explaining batch tool composition, cross-library operations, search query syntax, and best practices.",
+		Description: "Return the bundled Bowerbird MCP skill markdown guide (including links to aggregated plugin skill references) or fetch a specific plugin reference via the optional reference parameter.",
 		Annotations: readOnlyAnnotations("Get Bowerbird Skill"),
-	}, func(_ context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, getSkillOutput, error) {
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in getSkillInput) (*mcp.CallToolResult, getSkillOutput, error) {
+		refs := s.currentSkillRefs()
+		reqRef := strings.TrimSpace(in.Reference)
+		if reqRef != "" {
+			needle := strings.ToLower(reqRef)
+			for _, r := range refs {
+				if strings.EqualFold(r.Filename, reqRef) ||
+					strings.EqualFold(r.RelativePath(), reqRef) ||
+					strings.EqualFold(r.URI(), reqRef) ||
+					strings.EqualFold(r.PluginID, reqRef) ||
+					strings.Contains(strings.ToLower(r.Filename), needle) {
+					return nil, getSkillOutput{
+						Name:        r.Name,
+						URI:         r.URI(),
+						Description: r.Description,
+						Content:     r.Content,
+					}, nil
+				}
+			}
+			return toolError(fmt.Errorf("skill reference %q not found", reqRef)), getSkillOutput{}, nil
+		}
+		summaries := make([]skillReferenceSummary, 0, len(refs))
+		for _, r := range refs {
+			summaries = append(summaries, skillReferenceSummary{
+				PluginID:    r.PluginID,
+				PluginName:  r.PluginName,
+				Name:        r.Name,
+				Description: r.Description,
+				Path:        r.RelativePath(),
+				URI:         r.URI(),
+				Tools:       r.Tools,
+			})
+		}
 		return nil, getSkillOutput{
 			Name:        skills.DefaultSkillName,
 			URI:         skills.DefaultSkillURI,
 			Description: skills.DefaultSkillDescription,
-			Content:     skills.DefaultSkillMarkdown,
+			Content:     s.currentSkillMarkdown(),
+			References:  summaries,
 		}, nil
 	})
 

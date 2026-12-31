@@ -31,6 +31,7 @@ type PluginManifest struct {
 	Dependencies  []PluginDependency          `json:"dependencies,omitempty"`
 	UI            PluginUI                    `json:"ui,omitempty"`
 	MCP           PluginMCP                   `json:"mcp,omitempty"`
+	Skills        []PluginSkill               `json:"skills,omitempty"`
 	Settings      []PluginSetting             `json:"settings,omitempty"`
 	Hooks         []string                    `json:"hooks,omitempty"`
 	Icon          string                      `json:"icon,omitempty"`
@@ -170,6 +171,13 @@ type PluginMCPPrompt struct {
 	Title       string                    `json:"title,omitempty"`
 	Description string                    `json:"description,omitempty"`
 	Arguments   []PluginMCPPromptArgument `json:"arguments,omitempty"`
+}
+
+type PluginSkill struct {
+	ID          string `json:"id,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Path        string `json:"path"`
 }
 
 type PluginSettingOption struct {
@@ -588,6 +596,30 @@ func ValidatePluginManifest(m *PluginManifest) error {
 				return fmt.Errorf("invalid or duplicate mcp prompt %q", pr.Name)
 			}
 			seenPrompts[pr.Name] = true
+		}
+	}
+	if len(m.Skills) > 0 {
+		seenSkills := map[string]bool{}
+		for i := range m.Skills {
+			sk := &m.Skills[i]
+			sk.ID = strings.TrimSpace(sk.ID)
+			sk.Name = strings.TrimSpace(sk.Name)
+			sk.Description = strings.TrimSpace(sk.Description)
+			sk.Path = strings.TrimSpace(sk.Path)
+			if sk.Path == "" {
+				return errors.New("plugin skill path is required")
+			}
+			cleanPath, err := CleanRelativePluginPath(sk.Path)
+			if err != nil {
+				return fmt.Errorf("plugin skill path must stay inside its directory: %q", sk.Path)
+			}
+			sk.Path = cleanPath
+			if sk.ID != "" {
+				if !validPluginIDRegex.MatchString(sk.ID) || strings.Contains(sk.ID, "..") || seenSkills[sk.ID] {
+					return fmt.Errorf("invalid or duplicate plugin skill id %q", sk.ID)
+				}
+				seenSkills[sk.ID] = true
+			}
 		}
 	}
 	for _, host := range m.Permissions.Network {

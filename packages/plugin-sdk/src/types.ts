@@ -67,6 +67,13 @@ export interface PluginMCP {
   prompts?: PluginMCPPrompt[];
 }
 
+export interface PluginSkill {
+  id?: string;
+  name?: string;
+  description?: string;
+  path: string;
+}
+
 export interface FormatIconConfig {
   color?: string;
   icon?: string;
@@ -161,6 +168,7 @@ export interface PluginManifest {
     persistActions?: string[];
   };
   mcp?: PluginMCP;
+  skills?: PluginSkill[];
   settings?: PluginSetting[];
 
   hooks?: PluginHookName[];

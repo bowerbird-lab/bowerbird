@@ -1553,6 +1553,14 @@ func (s *Service) GetBundledSkillMarkdown() string {
 	return BundledSkillMarkdown()
 }
 
+func (s *Service) GetSkillReferences() []skills.SkillReference {
+	return GetSkillReferences()
+}
+
+func (s *Service) SyncPluginSkills(refs []skills.SkillReference) error {
+	return SyncPluginSkills(refs)
+}
+
 func (s *Service) ListSkillInstallTargets() []SkillInstallTarget {
 	return ListSkillInstallTargets()
 }

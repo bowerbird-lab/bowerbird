@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"bowerbird/pkg/mcpserver"
+	"bowerbird/skills"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -750,5 +751,171 @@ func TestMCPBatchImportUpdateAndQualifiedIDs(t *testing.T) {
 	})
 	if err != nil || matRes.Updated != 1 {
 		t.Fatalf("MCP ManageLibraryLinks materialize failed: res=%+v err=%v", matRes, err)
+	}
+}
+
+func TestPluginSkillSyncWritesReferencesAndCleansStale(t *testing.T) {
+	tmp := t.TempDir()
+	homeDir := filepath.Join(tmp, "home")
+	t.Setenv("HOME", homeDir)
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", filepath.Join(tmp, "userdata"))
+	t.Cleanup(func() {
+		_ = SyncPluginSkills(nil)
+	})
+
+	claudeSkillFile := filepath.Join(homeDir, ".claude", "skills", skills.DefaultSkillName, "SKILL.md")
+	claudeRefsDir := filepath.Join(filepath.Dir(claudeSkillFile), skills.DefaultSkillReferencesDir)
+	if err := os.MkdirAll(claudeRefsDir, 0o755); err != nil {
+		t.Fatalf("mkdir claude refs: %v", err)
+	}
+	if err := os.WriteFile(claudeSkillFile, []byte("old"), 0o644); err != nil {
+		t.Fatalf("seed claude skill: %v", err)
+	}
+	userCustomRef := filepath.Join(claudeRefsDir, "custom-user-note.md")
+	if err := os.WriteFile(userCustomRef, []byte("keep me"), 0o644); err != nil {
+		t.Fatalf("seed user custom ref: %v", err)
+	}
+
+	if err := SyncPluginSkills([]skills.SkillReference{
+		{
+			PluginID:    "example.alpha",
+			PluginName:  "Alpha",
+			Description: "Alpha helper",
+			Tools:       []string{"alpha_run"},
+			Content:     "# Alpha\nDetails.",
+		},
+		{
+			PluginID:   "example.beta",
+			PluginName: "Beta",
+			Content:    "# Beta\nDetails.",
+		},
+	}); err != nil {
+		t.Fatalf("SyncPluginSkills initial: %v", err)
+	}
+
+	mainData, err := os.ReadFile(BundledSkillPath())
+	if err != nil {
+		t.Fatalf("read bundled SKILL.md: %v", err)
+	}
+	if !strings.Contains(string(mainData), "references/example.alpha.md") || !strings.Contains(string(mainData), "references/example.beta.md") {
+		t.Fatalf("expected bundled SKILL.md to reference plugin skills, got:\n%s", string(mainData))
+	}
+	if _, err := os.Stat(filepath.Join(BundledSkillReferencesDir(), "example.alpha.md")); err != nil {
+		t.Fatalf("expected bundled alpha reference file: %v", err)
+	}
+
+	claudeMainData, err := os.ReadFile(claudeSkillFile)
+	if err != nil || !strings.Contains(string(claudeMainData), "references/example.alpha.md") {
+		t.Fatalf("expected installed target SKILL.md synced, err=%v", err)
+	}
+
+	if err := SyncPluginSkills([]skills.SkillReference{
+		{
+			PluginID:   "example.alpha",
+			PluginName: "Alpha",
+			Content:    "# Alpha\nUpdated.",
+		},
+	}); err != nil {
+		t.Fatalf("SyncPluginSkills update: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(claudeRefsDir, "example.beta.md")); !os.IsNotExist(err) {
+		t.Fatalf("expected stale managed beta reference removed, err=%v", err)
+	}
+	if _, err := os.Stat(userCustomRef); err != nil {
+		t.Fatalf("expected unrelated user file preserved: %v", err)
+	}
+}
+
+func TestInstallSkillToTargetUsesSymlinkAndMigratesLegacy(t *testing.T) {
+	tmp := t.TempDir()
+	homeDir := filepath.Join(tmp, "home")
+	t.Setenv("HOME", homeDir)
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", filepath.Join(tmp, "userdata"))
+	t.Cleanup(func() {
+		_ = SyncPluginSkills(nil)
+	})
+
+	installedPath, err := InstallSkillToTarget("claude")
+	if err != nil {
+		t.Fatalf("InstallSkillToTarget(claude): %v", err)
+	}
+	linkDir := filepath.Dir(installedPath)
+	info, err := os.Lstat(linkDir)
+	if err != nil {
+		t.Fatalf("lstat linkDir: %v", err)
+	}
+	if !isDirectoryLink(info) {
+		t.Fatalf("expected %s to be a symlink, got mode %v", linkDir, info.Mode())
+	}
+	if !isSkillDirLinkedTo(linkDir, BundledSkillDir()) {
+		t.Fatalf("expected %s linked to %s", linkDir, BundledSkillDir())
+	}
+
+	var claudeTarget *SkillInstallTarget
+	for _, tgt := range ListSkillInstallTargets() {
+		if tgt.ID == "claude" {
+			cp := tgt
+			claudeTarget = &cp
+			break
+		}
+	}
+	if claudeTarget == nil || !claudeTarget.Installed || !claudeTarget.Linked {
+		t.Fatalf("expected claude target installed & linked, got %+v", claudeTarget)
+	}
+
+	if err := SyncPluginSkills([]skills.SkillReference{
+		{PluginID: "example.live", PluginName: "Live", Content: "# Live\nAuto synced via symlink."},
+	}); err != nil {
+		t.Fatalf("SyncPluginSkills live: %v", err)
+	}
+	refViaLink := filepath.Join(linkDir, skills.DefaultSkillReferencesDir, "example.live.md")
+	data, err := os.ReadFile(refViaLink)
+	if err != nil || !strings.Contains(string(data), "Auto synced via symlink.") {
+		t.Fatalf("expected update visible through symlink, err=%v data=%q", err, string(data))
+	}
+
+	if err := os.Remove(linkDir); err != nil {
+		t.Fatalf("remove symlink: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(tmp, "nonexistent-target"), linkDir); err != nil {
+		t.Fatalf("create broken symlink: %v", err)
+	}
+	if _, err := InstallSkillToTarget("claude"); err != nil {
+		t.Fatalf("repair broken symlink: %v", err)
+	}
+	if !isSkillDirLinkedTo(linkDir, BundledSkillDir()) {
+		t.Fatalf("expected broken symlink replaced with valid link to %s", BundledSkillDir())
+	}
+
+	if err := os.Remove(linkDir); err != nil {
+		t.Fatalf("remove repaired symlink: %v", err)
+	}
+	if err := os.MkdirAll(linkDir, 0o755); err != nil {
+		t.Fatalf("mkdir legacy: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(linkDir, "SKILL.md"), []byte("legacy"), 0o644); err != nil {
+		t.Fatalf("seed legacy SKILL.md: %v", err)
+	}
+	if _, err := InstallSkillToTarget("claude"); err != nil {
+		t.Fatalf("migrate legacy dir: %v", err)
+	}
+	if !isSkillDirLinkedTo(linkDir, BundledSkillDir()) {
+		t.Fatalf("expected legacy dir migrated to symlink")
+	}
+
+	agentsDir := filepath.Join(homeDir, ".agents", "skills", skills.DefaultSkillName)
+	customFile := filepath.Join(agentsDir, "my-custom.md")
+	if err := os.MkdirAll(agentsDir, 0o755); err != nil {
+		t.Fatalf("mkdir agents dir: %v", err)
+	}
+	if err := os.WriteFile(customFile, []byte("keep"), 0o644); err != nil {
+		t.Fatalf("seed custom file: %v", err)
+	}
+	if _, err := InstallSkillToTarget("agents"); err != nil {
+		t.Fatalf("install agents with custom file: %v", err)
+	}
+	if _, err := os.Stat(customFile); err != nil {
+		t.Fatalf("expected custom user file preserved when falling back to copy: %v", err)
 	}
 }
