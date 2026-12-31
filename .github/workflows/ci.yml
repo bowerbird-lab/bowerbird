@@ -40,9 +40,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: pnpm/action-setup@v4
-      - run: pnpm install --frozen-lockfile
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
       - name: Plugin SDK typecheck & manifest parity tests
-        run: pnpm --filter @bowerbird/plugin-sdk check
+        run: bun run --filter @bowerbird/plugin-sdk check
       - name: Workspace typecheck
-        run: pnpm typecheck
+        run: bun run typecheck

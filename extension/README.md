@@ -56,7 +56,7 @@ All endpoints support CORS preflight (`OPTIONS`) with `Access-Control-Allow-Orig
 
 ### Requirements
 - Node.js ≥ 18
-- pnpm
+- bun
 
 ### Build Commands
 
@@ -64,20 +64,20 @@ All endpoints support CORS preflight (`OPTIONS`) with `Access-Control-Allow-Orig
 cd extension
 
 # Build for Google Chrome & Chromium browsers (Manifest V3) -> .output/chrome-mv3
-pnpm run build
+bun run build
 
 # Build for Mozilla Firefox (Manifest V2/V3) -> .output/firefox-mv2
-pnpm run build:firefox
+bun run build:firefox
 
 # Build for Microsoft Edge (Manifest V3) -> .output/edge-mv3
-pnpm run build:edge
+bun run build:edge
 
 # Build for Apple Safari -> .output/safari-mv2
-pnpm run build:safari
+bun run build:safari
 
 # Package zip archives for store distribution
-pnpm run zip
-pnpm run zip:firefox
+bun run zip
+bun run zip:firefox
 ```
 
 ### Installation Steps

@@ -28,11 +28,13 @@ jobs:
           node-version: 22
           registry-url: "https://registry.npmjs.org"
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
 
       - name: Install Dependencies
-        run: pnpm --filter @bowerbird/plugin-sdk... install --frozen-lockfile
+        run: bun install --frozen-lockfile --filter @bowerbird/plugin-sdk
 
       - name: Verify SDK Release Version
         if: startsWith(github.ref, 'refs/tags/sdk-v')
@@ -49,8 +51,8 @@ jobs:
 
       - name: Typecheck and Build SDK
         run: |
-          pnpm --filter @bowerbird/plugin-sdk check
-          pnpm --filter @bowerbird/plugin-sdk build
+          bun run --filter @bowerbird/plugin-sdk check
+          bun run --filter @bowerbird/plugin-sdk build
 
       - name: Publish to npm
         env:
@@ -59,4 +61,4 @@ jobs:
         run: |
           echo "Publishing @bowerbird/plugin-sdk with tag: $TAG..."
           cd packages/plugin-sdk
-          pnpm publish --access public --tag "$TAG" --no-git-checks
+          bun publish --access public --tag "$TAG"

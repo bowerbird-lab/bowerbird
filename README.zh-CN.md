@@ -34,42 +34,42 @@ BowerBird 采用全平台统一的 **Go + [NSGo](https://github.com/nsgo-dev/nsg
 
 ## 运行与构建
 
-所有根目录脚本均定义在 `package.json` 中（需要 Go `1.27+` 与 `pnpm`）。
+所有根目录脚本均定义在 `package.json` 中（需要 Go `1.27+` 与 `bun`）。
 
 ### 开发运行
 
 ```bash
-pnpm dev                 # NSGo 原生应用开发模式（根目录）
-pnpm check:nsgo          # 校验 NSGo 桌面端配置与构建
+bun dev                  # NSGo 原生应用开发模式（根目录）
+bun run check:nsgo       # 校验 NSGo 桌面端配置与构建
 
-pnpm dev:extension       # 浏览器扩展开发（Chrome；另有 :firefox 变体）
+bun run dev:extension    # 浏览器扩展开发（Chrome；另有 :firefox 变体）
 ```
 
 ### 构建打包
 
 ```bash
 # 桌面端（NSGo）
-pnpm build               # 当前平台构建（产物位于 dist/nsgo）
-pnpm build:app:macos     # macOS 双架构（macos_arm64 + macos_x64）
-pnpm build:app:windows   # Windows（windows_x64）
-pnpm build:app:linux     # Linux（linux_x64）
+bun run build               # 当前平台构建（产物位于 dist/nsgo）
+bun run build:app:macos     # macOS 双架构（macos_arm64 + macos_x64）
+bun run build:app:windows   # Windows（windows_x64）
+bun run build:app:linux     # Linux（linux_x64）
 
 # 移动端（NSGo Android — 统一根目录应用）
 # go tool nsgo build -embed -target android_arm64 . && cd android && ./gradlew assembleDebug
 
 # JS/TS 工作区子项目
-pnpm build:packages      # 共用 TypeScript 包（@bowerbird/plugin-sdk、@workspace/ui）
-pnpm build:extension     # 浏览器扩展（Chrome；另有 :firefox / :edge / :safari）
+bun run build:packages      # 共用 TypeScript 包（@bowerbird/plugin-sdk、@workspace/ui）
+bun run build:extension     # 浏览器扩展（Chrome；另有 :firefox / :edge / :safari）
 ```
 
 ### 测试与清理
 
 ```bash
-pnpm test                # go test ./...
-pnpm test:nsgo           # go test -v ./internal/nsapp/... ./shared/...
-pnpm test:watch          # go test -count=1 -v ./...
-pnpm typecheck           # 执行所有 JS/TS 包的类型检查
-pnpm clean               # 清理构建产物
+bun run test             # go test ./...
+bun run test:nsgo        # go test -v ./internal/nsapp/... ./shared/...
+bun run test:watch       # go test -count=1 -v ./...
+bun run typecheck        # 执行所有 JS/TS 包的类型检查
+bun run clean            # 清理构建产物
 ```
 
 ## 相关文档

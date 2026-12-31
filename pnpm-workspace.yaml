@@ -1,6 +1,0 @@
-packages:
-  - "packages/*"
-  - "extension"
-allowBuilds:
-  esbuild: true
-  workerd: true

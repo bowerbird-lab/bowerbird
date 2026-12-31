@@ -34,42 +34,42 @@ BowerBird is built on a unified **Go + [NSGo](https://github.com/nsgo-dev/nsgo)*
 
 ## Development & Build
 
-All root scripts are defined in `package.json` (requires Go `1.27+` and `pnpm`).
+All root scripts are defined in `package.json` (requires Go `1.27+` and `bun`).
 
 ### Run in Development
 
 ```bash
-pnpm dev                 # NSGo native app (root)
-pnpm check:nsgo          # Validate NSGo desktop app configuration & build
+bun dev                  # NSGo native app (root)
+bun run check:nsgo       # Validate NSGo desktop app configuration & build
 
-pnpm dev:extension       # Browser extension (Chrome; :firefox also available)
+bun run dev:extension    # Browser extension (Chrome; :firefox also available)
 ```
 
 ### Build
 
 ```bash
 # Desktop (NSGo)
-pnpm build               # Current platform (output: dist/nsgo)
-pnpm build:app:macos     # macOS (macos_arm64 + macos_x64)
-pnpm build:app:windows   # Windows (windows_x64)
-pnpm build:app:linux     # Linux (linux_x64)
+bun run build               # Current platform (output: dist/nsgo)
+bun run build:app:macos     # macOS (macos_arm64 + macos_x64)
+bun run build:app:windows   # Windows (windows_x64)
+bun run build:app:linux     # Linux (linux_x64)
 
 # Mobile (NSGo Android — unified root app)
 # go tool nsgo build -embed -target android_arm64 . && cd android && ./gradlew assembleDebug
 
 # JS/TS Workspace Targets
-pnpm build:packages      # Shared TypeScript packages (@bowerbird/plugin-sdk, @workspace/ui)
-pnpm build:extension     # Browser extension (Chrome; :firefox / :edge / :safari)
+bun run build:packages      # Shared TypeScript packages (@bowerbird/plugin-sdk, @workspace/ui)
+bun run build:extension     # Browser extension (Chrome; :firefox / :edge / :safari)
 ```
 
 ### Test & Clean
 
 ```bash
-pnpm test                # go test ./...
-pnpm test:nsgo           # go test -v ./internal/nsapp/... ./shared/...
-pnpm test:watch          # go test -count=1 -v ./...
-pnpm typecheck           # Typecheck all JS/TS packages
-pnpm clean               # Remove build outputs
+bun run test             # go test ./...
+bun run test:nsgo        # go test -v ./internal/nsapp/... ./shared/...
+bun run test:watch       # go test -count=1 -v ./...
+bun run typecheck        # Typecheck all JS/TS packages
+bun run clean            # Remove build outputs
 ```
 
 ## Documentation
