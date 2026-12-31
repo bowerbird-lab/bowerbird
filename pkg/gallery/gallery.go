@@ -32,7 +32,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	var hasLayoutWidth bool
 	var disposed bool
 	var widthTimer *time.Timer
-	var listScrollEndTimer *time.Timer
 	var stopListAutoScroll func()
 	var listAutoScrollActive bool
 	var listAutoScrollLast time.Time
@@ -90,10 +89,6 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		if listMotion != nil {
 			listMotion.Dispose()
 			listMotion = nil
-		}
-		if listScrollEndTimer != nil {
-			listScrollEndTimer.Stop()
-			listScrollEndTimer = nil
 		}
 		prevPlan = planState{}
 		hasPrevPlan = false
@@ -352,6 +347,8 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	pinchSnapBack := nsgocore.NewSignal(cx, false)
 	liveWidthScale := nsgocore.NewSignal(cx, 1.0)
 	listScrollAnimSig := nsgocore.NewSignal(cx, listScrollState{})
+	listDragThrottledSig := nsgocore.NewSignal(cx, false)
+	var listDragging bool
 
 	var scrollY float64
 	var maxScrollY float64
@@ -401,6 +398,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 	}
 
 	var notifyListViewportSettled func()
+	var finishListDrag func()
 	listMotion = newScrollMotion(spec.PostUI, func(uint64) {
 		if disposed {
 			return
@@ -423,6 +421,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 					notifyListViewportSettled()
 				}
 			}
+			if !globalEnabled && (listDragging || listDragThrottledSig.GetUntracked()) {
+				finishListDrag()
+			}
 			if !globalEnabled && gpuState != nil && gpuState.motion != nil && (gpuState.motion.ForceSettle() || gpuState.lastMotionThrottled) {
 				gpuState.lastMotionThrottled = false
 				gpuState.pendingSettleFlush = true
@@ -439,8 +440,27 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		markLoaded:           loadedPaths.Add,
 	}
 	listModeImageHooks := thumbImageHooks{
-		isLoaded:   loadedPaths.Has,
-		markLoaded: loadedPaths.Add,
+		throttledFn:          listDragThrottledSig.Get,
+		placeholderEnabledFn: scrollDominantEnabled,
+		isLoaded:             loadedPaths.Has,
+		markLoaded:           loadedPaths.Add,
+	}
+
+	syncListScrollAnim := func(y float64) {
+		if layoutPrefsMemo.Get().layoutMode == ModeList && !spec.SyncMode && animationsEnabled(cx, &spec) {
+			vpH := currentViewportH()
+			next := listScrollState{
+				scrollY:       y,
+				vpH:           vpH,
+				canvasHeaderH: canvasHeaderHSig.Get(),
+				active:        vpH > 0,
+			}
+			if listScrollAnimSig.Get() != next {
+				listScrollAnimSig.Set(next)
+			}
+		} else if listScrollAnimSig.Get().active {
+			listScrollAnimSig.Set(listScrollState{})
+		}
 	}
 
 	updateScrollWindowForScroll := func(y float64, dtSec float64, deltaY float64) {
@@ -465,12 +485,21 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			return
 		}
 
-		if listScrollEndTimer != nil {
-			listScrollEndTimer.Stop()
-			listScrollEndTimer = nil
-		}
 		syncBandNow(y)
 	}
+
+	cx.Effect(func() {
+		mode := layoutPrefsMemo.Get().layoutMode
+		_ = viewportHSig.Get()
+		_ = canvasHeaderHSig.Get()
+		_ = animationsEnabled(cx, &spec)
+		cx.Untrack(func() {
+			if mode != ModeList && (listDragging || listDragThrottledSig.GetUntracked()) {
+				finishListDrag()
+			}
+			syncListScrollAnim(scrollY)
+		})
+	})
 
 	cx.Effect(func() {
 		cur := planMemo.Get()
@@ -504,9 +533,12 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 						activePagesID.Set("")
 					}
 					if cur.itemCount == 0 {
+						listDragging = false
+						listDragThrottledSig.Set(false)
 						scrollY = 0
 						maxScrollY = 0
 						syncBandNow(0)
+						syncListScrollAnim(0)
 						scrollRef.ScrollTo(nsgocore.Point{Y: 0}, false)
 					} else {
 						nextTotalH := canvasHeaderHSig.Get() + float64(cur.padY*2+cur.plan.TotalHeight)
@@ -515,9 +547,13 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 						if scrollY > nextMax {
 							scrollY = nextMax
 							syncBandNow(scrollY)
+							syncListScrollAnim(scrollY)
 							scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(scrollY)}, false)
 						} else if cur.itemCount > prevPlan.itemCount && cur.firstID == prevPlan.firstID {
 							syncBandNow(scrollY)
+							syncListScrollAnim(scrollY)
+						} else {
+							syncListScrollAnim(scrollY)
 						}
 					}
 				}
@@ -546,6 +582,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				maxScrollY = nextMax
 				scrollY = nextY
 				syncBandNow(nextY)
+				syncListScrollAnim(nextY)
 				scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
 			}
 
@@ -915,6 +952,9 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		if !spec.SyncMode && listThrottledSig.Get() {
 			return
 		}
+		if listDragThrottledSig.Get() {
+			return
+		}
 		ps := planMemo.Get()
 		if ps.itemCount == 0 || ps.plan.SlotCount() == 0 {
 			return
@@ -1111,6 +1151,13 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		}
 	}
 
+	finishListDrag = func() {
+		listDragging = false
+		if listDragThrottledSig.GetUntracked() {
+			listDragThrottledSig.Set(false)
+		}
+	}
+
 	onScroll := func(ev nsgocore.ScrollEvent) {
 		if ev.Stale {
 			return
@@ -1134,34 +1181,11 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 		lastScrollAt = now
 		lastScrollY = newY
 		scrollY = newY
-		updateScrollWindowForScroll(newY, dt, dy)
-		if layoutPrefsMemo.Get().layoutMode == ModeList && !spec.SyncMode && animationsEnabled(cx, &spec) {
-			listScrollAnimSig.Set(listScrollState{
-				scrollY:    newY,
-				vpH:        currentViewportH(),
-				maxScrollY: maxScrollY,
-				active:     true,
-			})
-			if listScrollEndTimer != nil {
-				listScrollEndTimer.Stop()
-			}
-			listScrollEndTimer = time.AfterFunc(140*time.Millisecond, func() {
-				spec.PostUI(func() {
-					if !disposed {
-						listScrollEndTimer = nil
-						if listScrollAnimSig.Get().active {
-							listScrollAnimSig.Set(listScrollState{})
-						}
-					}
-				})
-			})
-		} else if listScrollAnimSig.Get().active {
-			if listScrollEndTimer != nil {
-				listScrollEndTimer.Stop()
-				listScrollEndTimer = nil
-			}
-			listScrollAnimSig.Set(listScrollState{})
+		if listDragging && dy > 0.5 && modeMemo.Get() == ModeList && !spec.SyncMode && scrollPlaceholderEnabled() && !listDragThrottledSig.GetUntracked() {
+			listDragThrottledSig.Set(true)
 		}
+		updateScrollWindowForScroll(newY, dt, dy)
+		syncListScrollAnim(newY)
 	}
 
 	hasItems := func() bool {
@@ -1374,14 +1398,16 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 			return nsgocore.ScrollBehavior{NoScroll: activePagesID.Get() != ""}
 		},
 		OnScroll: onScroll,
+		OnScrollDragStart: func(nsgocore.ScrollEvent) {
+			if modeMemo.Get() == ModeList && !spec.SyncMode && scrollPlaceholderEnabled() {
+				listDragging = true
+			}
+		},
+		OnScrollDragEnd: func(nsgocore.ScrollEvent) {
+			finishListDrag()
+		},
 		OnScrollEnd: func(nsgocore.ScrollEvent) {
-			if listScrollEndTimer != nil {
-				listScrollEndTimer.Stop()
-				listScrollEndTimer = nil
-			}
-			if listScrollAnimSig.Get().active {
-				listScrollAnimSig.Set(listScrollState{})
-			}
+			finishListDrag()
 			if listMotion != nil && listMotion.Throttled() {
 				listMotion.armSettle()
 			}
@@ -1604,6 +1630,7 @@ func Render(cx *nsgocore.Scope, rawSpec Spec) nsgocore.Node {
 				}
 			}
 			syncBandNow(nextY)
+			syncListScrollAnim(nextY)
 			scrollRef.ScrollTo(nsgocore.Point{Y: nsgocore.Points(nextY)}, false)
 		}
 	}

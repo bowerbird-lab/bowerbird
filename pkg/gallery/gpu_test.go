@@ -832,24 +832,21 @@ func TestGPUCanvasEdgeScrollAnimationCurveAndBounds(t *testing.T) {
 
 		st.stepScrollEnergy(1.0/60.0, true)
 		st.cam.JumpTo(0, 120)
-		if !st.stepScrollEnergy(1.0/60.0, true) || st.scrollEnergy <= 0 {
-			t.Fatalf("expected scrollEnergy to ramp up during scroll, got %v", st.scrollEnergy)
+		if st.stepScrollEnergy(1.0/60.0, true) || st.scrollEnergy != 0 {
+			t.Fatalf("expected steady position-based edge scaling with scrollEnergy=0, got %v", st.scrollEnergy)
 		}
-		for range 120 {
-			st.stepScrollEnergy(1.0/60.0, true)
-		}
-		if st.scrollEnergy != 0 {
-			t.Fatalf("expected scrollEnergy to decay to 0 after stopping, got %v", st.scrollEnergy)
+		if st.lastScrollSpeed <= 0 {
+			t.Fatalf("expected lastScrollSpeed to track camera movement, got %v", st.lastScrollSpeed)
 		}
 
 		st.cam.JumpTo(0, 0)
 		l, topIn, r, botIn, band := computeEdgeScrollInsets(st.cam, false)
-		if l != 0 || r != 0 || topIn != 0 || botIn <= 0 {
-			t.Fatalf("unexpected vertical top insets: l=%v top=%v r=%v bot=%v band=%v", l, topIn, r, botIn, band)
+		if l != 0 || r != 0 || topIn != 0 || botIn != 0 || band != 0 {
+			t.Fatalf("unexpected vertical edge insets: l=%v top=%v r=%v bot=%v band=%v", l, topIn, r, botIn, band)
 		}
-		scTop, aTop := evalEdgeScrollTransform(400, 40, 80, 60, 800, 600, l, topIn, r, botIn, band, 1.0, false)
+		scTop, aTop := evalEdgeScrollTransform(400, 60, 80, 60, 800, 600, l, topIn, r, botIn, band, 1.0, false)
 		if scTop != 1.0 || aTop != 1.0 {
-			t.Fatalf("expected row 0 at cam.y=0 to keep full scale/alpha, got sc=%v a=%v", scTop, aTop)
+			t.Fatalf("expected card flush with top edge to keep full scale/alpha, got sc=%v a=%v", scTop, aTop)
 		}
 
 		st.cam.JumpTo(0, 600)
@@ -858,8 +855,12 @@ func TestGPUCanvasEdgeScrollAnimationCurveAndBounds(t *testing.T) {
 		if scCenter != 1.0 || aCenter != 1.0 {
 			t.Fatalf("expected centered card full scale/alpha, got sc=%v a=%v", scCenter, aCenter)
 		}
-		scNear, aNear := evalEdgeScrollTransform(400, topIn-30, 80, 60, 800, 600, l, topIn, r, botIn, band, 1.0, false)
-		scFar, aFar := evalEdgeScrollTransform(400, topIn-180, 80, 60, 800, 600, l, topIn, r, botIn, band, 1.0, false)
+		scFlush, aFlush := evalEdgeScrollTransform(400, 540, 80, 60, 800, 600, l, topIn, r, botIn, band, 1.0, false)
+		if scFlush != 1.0 || aFlush != 1.0 {
+			t.Fatalf("expected card flush with bottom edge to keep full scale/alpha, got sc=%v a=%v", scFlush, aFlush)
+		}
+		scNear, aNear := evalEdgeScrollTransform(400, 20, 80, 60, 800, 600, l, topIn, r, botIn, band, 1.0, false)
+		scFar, aFar := evalEdgeScrollTransform(400, -80, 80, 60, 800, 600, l, topIn, r, botIn, band, 1.0, false)
 		if !(scCenter > scNear && scNear > scFar && scFar >= edgeScrollMinScale) {
 			t.Fatalf("expected monotonic vertical edge scale: center=%v near=%v far=%v", scCenter, scNear, scFar)
 		}
@@ -868,11 +869,11 @@ func TestGPUCanvasEdgeScrollAnimationCurveAndBounds(t *testing.T) {
 		}
 
 		lf, tf, rf, bf, bfBand := computeEdgeScrollInsets(st.cam, true)
-		fCenter, _ := evalEdgeScrollTransform(400, 300, 80, 60, 800, 600, lf, tf, rf, bf, bfBand, 1.0, true)
-		fEdge, fEdgeA := evalEdgeScrollTransform(lf-40, tf-40, 80, 60, 800, 600, lf, tf, rf, bf, bfBand, 1.0, true)
-		fCornerFar, fCornerFarA := evalEdgeScrollTransform(lf-200, tf-200, 80, 60, 800, 600, lf, tf, rf, bf, bfBand, 1.0, true)
-		if !(fCenter == 1.0 && fCenter > fEdge && fEdge > fCornerFar && fEdgeA > fCornerFarA) {
-			t.Fatalf("expected monotonic freeform 2D corner scale/alpha: center=%v edge=%v(%v) far=%v(%v)", fCenter, fEdge, fEdgeA, fCornerFar, fCornerFarA)
+		fInside, _ := evalEdgeScrollTransform(80, 60, 80, 60, 800, 600, lf, tf, rf, bf, bfBand, 1.0, true)
+		fEdge, fEdgeA := evalEdgeScrollTransform(40, 20, 80, 60, 800, 600, lf, tf, rf, bf, bfBand, 1.0, true)
+		fCornerFar, fCornerFarA := evalEdgeScrollTransform(-120, -100, 80, 60, 800, 600, lf, tf, rf, bf, bfBand, 1.0, true)
+		if !(fInside == 1.0 && fInside > fEdge && fEdge > fCornerFar && fEdgeA > fCornerFarA) {
+			t.Fatalf("expected monotonic freeform 2D corner scale/alpha: inside=%v edge=%v(%v) far=%v(%v)", fInside, fEdge, fEdgeA, fCornerFar, fCornerFarA)
 		}
 	})
 }

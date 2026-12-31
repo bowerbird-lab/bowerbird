@@ -34,8 +34,10 @@ const (
 	gpuMaxHiResVisible  = 200
 	gpuRenderOverscan   = 64.0
 	gpuPreloadOverscan  = 360.0
-	edgeScrollMinScale  = 0.56
-	edgeScrollMinAlpha  = 0.25
+	edgeScrollMinScale     = 0.56
+	edgeScrollMinAlpha     = 0.25
+	listEdgeScrollMinScale = 1.0
+	listEdgeScrollMinAlpha = 0.15
 	hudHysteresisMargin = 120.0
 	hudBandOverscan     = 480.0
 	hudFlingThrottle    = 80 * time.Millisecond
@@ -143,17 +145,17 @@ fn vs_main(in: VertexIn) -> VertexOut {
 		let topIn = u.edgeInsets.y;
 		let rightIn = u.edgeInsets.z;
 		let botIn = u.edgeInsets.w;
-		let overLeft = max(0.0, leftIn - center.x);
-		let overTop = max(0.0, topIn - center.y);
-		let overRight = max(0.0, center.x - (u.res_dpr.x - rightIn));
-		let overBot = max(0.0, center.y - (u.res_dpr.y - botIn));
-		var over = max(overTop, overBot);
-		var refSpan = max(halfSize.y * 2.0 + u.edgeParams.w, 140.0);
+		let overLeft = max(0.0, leftIn - (center.x - halfSize.x));
+		let overTop = max(0.0, topIn - (center.y - halfSize.y));
+		let overRight = max(0.0, (center.x + halfSize.x) - (u.res_dpr.x - rightIn));
+		let overBot = max(0.0, (center.y + halfSize.y) - (u.res_dpr.y - botIn));
+		let spanX = max(halfSize.x * 2.0 + u.edgeParams.w, 64.0);
+		let spanY = max(halfSize.y * 2.0 + u.edgeParams.w, 64.0);
+		var t = max(overTop, overBot) / spanY;
 		if (u.edgeParams.z > 0.5) {
-			over = length(vec2<f32>(max(overLeft, overRight), max(overTop, overBot)));
-			refSpan = max(max(halfSize.x, halfSize.y) * 2.0 + u.edgeParams.w, 140.0);
+			t = length(vec2<f32>(max(overLeft, overRight) / spanX, max(overTop, overBot) / spanY));
 		}
-		let t = clamp(over / refSpan, 0.0, 1.0);
+		t = clamp(t, 0.0, 1.0);
 		let ease = t * t * (3.0 - 2.0 * t);
 		let k = ease * u.res_dpr.w;
 		let sc = mix(1.0, u.edgeParams.x, k);
@@ -363,53 +365,24 @@ func getCanvasCardShader() *gpu.ShaderModule {
 	return canvasCardShaderMod
 }
 
-func smoothstep01(edge0, edge1, x float64) float64 {
-	if edge1 <= edge0 {
-		if x < edge0 {
-			return 0
-		}
-		return 1
-	}
-	t := (x - edge0) / (edge1 - edge0)
-	if t <= 0 {
-		return 0
-	}
-	if t >= 1 {
-		return 1
-	}
-	return t * t * (3.0 - 2.0*t)
-}
-
-func computeEdgeScrollInsets(cam *camera2D, isFreeform bool) (leftIn, topIn, rightIn, botIn, innerBand float64) {
-	if cam == nil {
-		return 0, 0, 0, 0, 120
-	}
-	if isFreeform {
-		innerBand = clampFloat(min(cam.vpW, cam.vpH)*0.16, 80.0, 160.0, 120.0)
-		return innerBand, innerBand, innerBand, innerBand, innerBand
-	}
-	innerBand = clampFloat(cam.vpH*0.16, 80.0, 160.0, 120.0)
-	topIn = smoothstep01(0, 80, cam.y) * innerBand
-	rem := max(0.0, cam.MaxScrollY()-cam.y)
-	botIn = smoothstep01(0, 80, rem) * innerBand
-	return 0, topIn, 0, botIn, innerBand
+func computeEdgeScrollInsets(_ *camera2D, _ bool) (leftIn, topIn, rightIn, botIn, innerBand float64) {
+	return 0, 0, 0, 0, 0
 }
 
 func evalEdgeScrollTransform(cx, cy, halfW, halfH, vpW, vpH, leftIn, topIn, rightIn, botIn, innerBand, animStrength float64, isFreeform bool) (scale, alpha float64) {
 	if animStrength <= 0.001 {
 		return 1.0, 1.0
 	}
-	overLeft := max(0.0, leftIn-cx)
-	overTop := max(0.0, topIn-cy)
-	overRight := max(0.0, cx-(vpW-rightIn))
-	overBot := max(0.0, cy-(vpH-botIn))
-	over := max(overTop, overBot)
-	refSpan := max(halfH*2.0+innerBand, 140.0)
+	overLeft := max(0.0, leftIn-(cx-halfW))
+	overTop := max(0.0, topIn-(cy-halfH))
+	overRight := max(0.0, (cx+halfW)-(vpW-rightIn))
+	overBot := max(0.0, (cy+halfH)-(vpH-botIn))
+	spanX := max(halfW*2.0+innerBand, 64.0)
+	spanY := max(halfH*2.0+innerBand, 64.0)
+	t := max(overTop, overBot) / spanY
 	if isFreeform {
-		over = math.Hypot(max(overLeft, overRight), max(overTop, overBot))
-		refSpan = max(max(halfW, halfH)*2.0+innerBand, 140.0)
+		t = math.Hypot(max(overLeft, overRight)/spanX, max(overTop, overBot)/spanY)
 	}
-	t := over / refSpan
 	if t <= 0 {
 		return 1.0, 1.0
 	}
@@ -421,18 +394,16 @@ func evalEdgeScrollTransform(cx, cy, halfW, halfH, vpW, vpH, leftIn, topIn, righ
 	return 1.0 + (edgeScrollMinScale-1.0)*k, 1.0 + (edgeScrollMinAlpha-1.0)*k
 }
 
-func evalListEdgeScrollTransform(rowY, rowH, scrollY, vpH, maxScrollY float64, active bool) (scale, alpha float32) {
+func evalListEdgeScrollTransform(rowY, rowH, scrollY, vpH, canvasHeaderH float64, active bool) (scale, alpha float32) {
 	if !active || vpH <= 0 {
 		return 1.0, 1.0
 	}
-	innerBand := clampFloat(vpH*0.14, 60.0, 130.0, 96.0)
-	topIn := smoothstep01(0, 60, scrollY) * innerBand
-	botIn := smoothstep01(0, 60, max(0.0, maxScrollY-scrollY)) * innerBand
-	rowCenterScreenY := (rowY + rowH*0.5) - scrollY
-	overTop := max(0.0, topIn-rowCenterScreenY)
-	overBot := max(0.0, rowCenterScreenY-(vpH-botIn))
+	rowTop := canvasHeaderH + rowY - scrollY
+	rowBot := rowTop + rowH
+	overTop := max(0.0, -rowTop)
+	overBot := max(0.0, rowBot-vpH)
 	over := max(overTop, overBot)
-	refSpan := max(rowH*2.0+innerBand, 140.0)
+	refSpan := max(rowH, 40.0)
 	t := over / refSpan
 	if t <= 0 {
 		return 1.0, 1.0
@@ -441,7 +412,7 @@ func evalListEdgeScrollTransform(rowY, rowH, scrollY, vpH, maxScrollY float64, a
 		t = 1
 	}
 	ease := t * t * (3.0 - 2.0*t)
-	return float32(1.0 + (0.88-1.0)*ease), float32(1.0 + (0.35-1.0)*ease)
+	return float32(1.0 + (listEdgeScrollMinScale-1.0)*ease), float32(1.0 + (listEdgeScrollMinAlpha-1.0)*ease)
 }
 
 func appendPackedCard(
@@ -843,18 +814,8 @@ func (s *gpuCanvasState) stepScrollEnergy(dt float64, animOn bool) bool {
 	s.prevFrameZoom = z
 	s.lastScrollSpeed = camDeltaPx / stepDt
 
-	if camDeltaPx > 0.15 {
-		s.scrollEnergy += (1.0 - s.scrollEnergy) * (1.0 - math.Exp(-24.0*stepDt))
-		if s.scrollEnergy > 1.0 {
-			s.scrollEnergy = 1.0
-		}
-	} else if s.scrollEnergy > 0 {
-		s.scrollEnergy *= math.Exp(-7.5 * stepDt)
-		if s.scrollEnergy < 0.002 {
-			s.scrollEnergy = 0
-		}
-	}
-	return s.scrollEnergy > 0
+	s.scrollEnergy = 0
+	return false
 }
 
 func (s *gpuCanvasState) snapshot(event string) CanvasMonitorSnapshot {
@@ -1640,7 +1601,11 @@ func renderGPUCanvas(
 			accR, accG, accB := colorRGBFloat(colors.Accent())
 			isFreeform := st.scene.mode == ModeFreeform
 
-			writeCardUniforms(dev, dpr, st.scrollEnergy, isFreeform)
+			edgeAnimStrength := 0.0
+			if animOn {
+				edgeAnimStrength = 1.0
+			}
+			writeCardUniforms(dev, dpr, edgeAnimStrength, isFreeform)
 			if isFreeform {
 				writeGridUniforms(dev, dpr)
 			}

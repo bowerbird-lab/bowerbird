@@ -1095,10 +1095,10 @@ func renderVirtualSlot(
 }
 
 type listScrollState struct {
-	scrollY    float64
-	vpH        float64
-	maxScrollY float64
-	active     bool
+	scrollY       float64
+	vpH           float64
+	canvasHeaderH float64
+	active        bool
 }
 
 type listRowIdentity struct {
@@ -1327,9 +1327,6 @@ func renderPooledListRow(
 							Background:  colors.Accent().Faded(0.16),
 						}
 					}
-					if selMemo.Get() {
-						return nsgocore.Style{BorderWidth: 2, BorderColor: colors.Accent()}
-					}
 					return nsgocore.Style{BorderColor: nsgocore.Transparent}
 				},
 			},
@@ -1403,7 +1400,7 @@ func renderPooledListRow(
 			if anim && scrollAnimFn != nil {
 				sc := scrollAnimFn()
 				if sc.active {
-					scale, alpha = evalListEdgeScrollTransform(float64(it.y), float64(it.fullH), sc.scrollY, sc.vpH, sc.maxScrollY, true)
+					scale, alpha = evalListEdgeScrollTransform(float64(it.y), float64(it.fullH), sc.scrollY, sc.vpH, sc.canvasHeaderH, true)
 				}
 			}
 			if isDropOver() {
@@ -1414,15 +1411,10 @@ func renderPooledListRow(
 					scale *= 0.985
 					st.Transition = dropOverTransition(true)
 				}
+			} else if selMemo.Get() {
+				st.Background = colors.Hover()
 			} else {
 				st.Hover = &nsgocore.Style{Background: colors.Hover()}
-				if anim {
-					st.Transition = nsgocore.Transition{
-						Duration:   180 * time.Millisecond,
-						Easing:     nsgocore.EaseOut,
-						Properties: nsgocore.TransitionTransform | nsgocore.TransitionOpacity,
-					}
-				}
 			}
 			if anim {
 				st.Transform = nsgocore.Transform{Scale: scale}

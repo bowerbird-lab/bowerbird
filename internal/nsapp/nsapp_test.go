@@ -736,12 +736,16 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "list" }) })
 	app.Settle()
 	listOuter := app.Find("id:gallery-item-" + pngID)
-	if listOuter.Style.BorderWidth != 0 || (listOuter.Style.Background != 0 && listOuter.Style.Background != nsgocore.Transparent) {
-		t.Fatalf("expected list row outer box unhighlighted, got border=%v bg=%v", listOuter.Style.BorderWidth, listOuter.Style.Background)
+	if listOuter.Style.BorderWidth != 0 || listOuter.Style.Background == 0 || listOuter.Style.Background == nsgocore.Transparent {
+		t.Fatalf("expected selected list row outer box hover-style background without border, got border=%v bg=%v", listOuter.Style.BorderWidth, listOuter.Style.Background)
+	}
+	otherListOuter := app.Find("id:gallery-item-" + mdID)
+	if otherListOuter.Style.BorderWidth != 0 || (otherListOuter.Style.Background != 0 && otherListOuter.Style.Background != nsgocore.Transparent) {
+		t.Fatalf("expected unselected list row outer box unhighlighted, got border=%v bg=%v", otherListOuter.Style.BorderWidth, otherListOuter.Style.Background)
 	}
 	listRing := app.Find("id:gallery-thumb-ring-" + pngID)
-	if listRing.Style.BorderWidth != 2 || listRing.Style.BorderColor == 0 || listRing.Style.BorderColor == nsgocore.Transparent {
-		t.Fatalf("expected list thumbnail border highlight, got width=%v color=%v", listRing.Style.BorderWidth, listRing.Style.BorderColor)
+	if listRing.Style.BorderWidth != 0 || listRing.Style.BorderColor != nsgocore.Transparent {
+		t.Fatalf("expected selected list thumbnail ring borderless & transparent, got width=%v color=%v", listRing.Style.BorderWidth, listRing.Style.BorderColor)
 	}
 	otherListRing := app.Find("id:gallery-thumb-ring-" + mdID)
 	if otherListRing.Style.BorderWidth != 0 || otherListRing.Style.BorderColor != nsgocore.Transparent {
