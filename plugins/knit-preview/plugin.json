@@ -1,0 +1,73 @@
+{
+  "id": "official.knit-preview",
+  "name": "Knit Fabric",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "action",
+  "runtime": "wasm",
+  "platforms": [
+    "desktop"
+  ],
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "plugin.wasm",
+    "supportsZoom": false
+  },
+  "description": "Real-time 3D GPU knitted fabric simulator that weaves any image into interlocking wool loops with braided helical plies, fuzzy fluff fibers, anisotropic strand lighting, unraveling yarn coils, diagonal purl folding, and interactive structural breakdown views.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 10,
+  "icon": "icon.svg",
+  "extensions": [
+    "png",
+    "jpg",
+    "jpeg",
+    "webp",
+    "gif",
+    "bmp",
+    "tif",
+    "tiff",
+    "avif",
+    "heic",
+    "heif",
+    "jxl"
+  ],
+  "mimePrefixes": [
+    "image/"
+  ],
+  "supportsZoom": false,
+  "capabilities": [
+    "preview",
+    "gpu",
+    "wasm"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ]
+  },
+  "ui": {
+    "inspector": [
+      {
+        "id": "knit-mode",
+        "type": "preview",
+        "placement": "more",
+        "title": "毛衣针织预览",
+        "icon": "icon.svg"
+      }
+    ],
+    "persistActions": [
+      "knit.mode",
+      "knit.density",
+      "knit.thickness",
+      "knit.fluff",
+      "knit.wireframe",
+      "knit.source",
+      "knit.backdrop",
+      "knit.yarnLayer",
+      "knit.shaderSolid",
+      "knit.autoWeave"
+    ]
+  }
+}
