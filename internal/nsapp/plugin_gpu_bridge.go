@@ -2309,6 +2309,27 @@ func makePreviewWasmHostCall(
 			}
 			return base64.StdEncoding.EncodeToString(raw), nil
 
+		case "assets.decodeRGBA":
+			maxEdge := int(numVal(args["maxEdge"]))
+			if maxEdge <= 0 {
+				maxEdge = 256
+			} else if maxEdge < 16 {
+				maxEdge = 16
+			} else if maxEdge > 512 {
+				maxEdge = 512
+			}
+			rgba := decodeCurrentItemRGBA(item, thumbPath, maxEdge)
+			if rgba == nil {
+				return nil, errors.New("unable to decode current item image")
+			}
+			w := rgba.Bounds().Dx()
+			h := rgba.Bounds().Dy()
+			return map[string]any{
+				"width":  w,
+				"height": h,
+				"rgba":   base64.StdEncoding.EncodeToString(rgba.Pix[:w*h*4]),
+			}, nil
+
 		case "viewport.setRGBA":
 			w := int(numVal(args["width"]))
 			h := int(numVal(args["height"]))
@@ -2764,7 +2785,7 @@ func (b *pluginGPUBridge) createTextureRGBA(w, h uint32, mipmaps bool, pix []byt
 	return id
 }
 
-func (b *pluginGPUBridge) loadCurrentItemTexture(item core.Item, thumbPath string, mipmaps bool, maxEdge int) (uint32, int, int, error) {
+func decodeCurrentItemRGBA(item core.Item, thumbPath string, maxEdge int) *image.RGBA {
 	candidates := make([]string, 0, 2)
 	if p := strings.TrimSpace(item.FilePath); p != "" {
 		candidates = append(candidates, p)
@@ -2772,7 +2793,6 @@ func (b *pluginGPUBridge) loadCurrentItemTexture(item core.Item, thumbPath strin
 	if tp := strings.TrimSpace(thumbPath); tp != "" && (len(candidates) == 0 || candidates[0] != tp) {
 		candidates = append(candidates, tp)
 	}
-	var rgba *image.RGBA
 	for _, cand := range candidates {
 		localPath, cleanup, err := materializeAssetFile(cand, itemExtension(item))
 		if err != nil {
@@ -2783,10 +2803,14 @@ func (b *pluginGPUBridge) loadCurrentItemTexture(item core.Item, thumbPath strin
 			cleanup()
 		}
 		if decoded != nil {
-			rgba = decoded
-			break
+			return decoded
 		}
 	}
+	return nil
+}
+
+func (b *pluginGPUBridge) loadCurrentItemTexture(item core.Item, thumbPath string, mipmaps bool, maxEdge int) (uint32, int, int, error) {
+	rgba := decodeCurrentItemRGBA(item, thumbPath, maxEdge)
 	if rgba == nil {
 		rgba = &image.RGBA{
 			Pix:    []byte{255, 255, 255, 255},

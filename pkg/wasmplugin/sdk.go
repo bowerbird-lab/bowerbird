@@ -803,6 +803,35 @@ func AssetsReadThumbBytes() ([]byte, error) {
 	return base64.StdEncoding.DecodeString(b64)
 }
 
+func AssetsDecodeRGBA(maxEdge int) ([]byte, int, int, error) {
+	args := map[string]any{}
+	if maxEdge > 0 {
+		args["maxEdge"] = maxEdge
+	}
+	res, err := CallHost("assets.decodeRGBA", args)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	m, ok := res.(map[string]any)
+	if !ok {
+		return nil, 0, 0, errors.New("assets.decodeRGBA returned invalid response")
+	}
+	w, _ := m["width"].(float64)
+	h, _ := m["height"].(float64)
+	b64, _ := m["rgba"].(string)
+	if w <= 0 || h <= 0 || b64 == "" {
+		return nil, 0, 0, errors.New("assets.decodeRGBA returned empty image")
+	}
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if len(raw) < int(w)*int(h)*4 {
+		return nil, 0, 0, errors.New("assets.decodeRGBA buffer shorter than dimensions")
+	}
+	return raw[:int(w)*int(h)*4], int(w), int(h), nil
+}
+
 func ViewportSetRGBA(width, height int, rgba []byte) error {
 	if width <= 0 || height <= 0 || len(rgba) < width*height*4 {
 		return errors.New("invalid rgba buffer dimensions")
