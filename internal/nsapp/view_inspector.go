@@ -1321,6 +1321,83 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	promptSignal := nsgocore.NewSignal(cx, item.Prompt)
 	newTagSignal := nsgocore.NewSignal(cx, "")
 	addFolderOpen := nsgocore.NewSignal(cx, false)
+	saved := *item
+	var renameTimer *time.Timer
+	disposed := false
+
+	currentRating := func() int {
+		if cur := ws.activeItem.GetUntracked(); cur != nil && cur.ID == item.ID {
+			return cur.Rating
+		}
+		return saved.Rating
+	}
+
+	persistDetails := func(note, rawURL string, rating int, prompt string, syncActive bool) {
+		if ws.svc == nil {
+			return
+		}
+		cleanURL := strings.TrimSpace(rawURL)
+		if note == saved.Note && cleanURL == saved.URL && rating == saved.Rating && prompt == saved.Prompt {
+			return
+		}
+		updated, err := ws.svc.UpdateItemDetails(item.ID, note, rawURL, rating, prompt)
+		if err != nil {
+			ws.Toast(ui.ToastError, err.Error())
+			return
+		}
+		if updated != nil {
+			saved = *updated
+			if syncActive {
+				ws.activeItem.Set(updated)
+			}
+			ws.ApplyItemMetadataUpdate(updated)
+		} else {
+			saved.Note = note
+			saved.URL = cleanURL
+			saved.Rating = rating
+			saved.Prompt = prompt
+		}
+	}
+
+	commitRename := func(raw string, syncActive bool) {
+		if renameTimer != nil {
+			renameTimer.Stop()
+			renameTimer = nil
+		}
+		if ws.svc == nil {
+			return
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || trimmed == saved.Name {
+			return
+		}
+		updated, err := ws.svc.RenameItem(item.ID, trimmed)
+		if err != nil {
+			ws.Toast(ui.ToastError, err.Error())
+			return
+		}
+		if updated != nil {
+			saved.Name = updated.Name
+			saved.Filename = updated.Filename
+			saved.FilePath = updated.FilePath
+			saved.UpdatedAt = updated.UpdatedAt
+			if syncActive {
+				ws.activeItem.Set(updated)
+			}
+			ws.ApplyItemMetadataUpdate(updated)
+		}
+	}
+
+	cx.Cleanup(func() {
+		disposed = true
+		if renameTimer != nil {
+			renameTimer.Stop()
+			renameTimer = nil
+		}
+		if !ws.isDisposed() {
+			commitRename(nameSignal.GetUntracked(), false)
+		}
+	})
 
 	imgPath := ItemImagePath(*item)
 	thumbNode := thumb.Render(cx, thumb.Spec{
@@ -1469,33 +1546,6 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			continue
 		}
 		unassignedOpts = append(unassignedOpts, appui.FolderPickerOption{ID: fOpt.ID, Name: fOpt.Name})
-	}
-
-	saveDetails := func() {
-		if trimmedName := strings.TrimSpace(nameSignal.Get()); trimmedName != "" && trimmedName != item.Name {
-			if renamed, err := ws.svc.RenameItem(item.ID, trimmedName); err != nil {
-				ws.Toast(ui.ToastError, err.Error())
-				return
-			} else if renamed != nil {
-				ws.activeItem.Set(renamed)
-			}
-		}
-		updated, err := ws.svc.UpdateItemDetails(
-			item.ID,
-			noteSignal.Get(),
-			urlSignal.Get(),
-			item.Rating,
-			promptSignal.Get(),
-		)
-		if err != nil {
-			ws.Toast(ui.ToastError, err.Error())
-			return
-		}
-		if updated != nil {
-			ws.activeItem.Set(updated)
-		}
-		ws.RefreshWorkspace()
-		ws.Toast(ui.ToastSuccess, tr.T("common.save"))
 	}
 
 	extLabel := strings.ToUpper(strings.TrimPrefix(item.Extension, "."))
@@ -1759,8 +1809,24 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			TestID:      "inspector-rename",
 			Placeholder: tr.T("inspector.filename"),
 			Value:       nameSignal.Get,
-			OnChange:    nameSignal.Set,
-			FullWidth:   true,
+			OnChange: func(v string) {
+				nameSignal.Set(v)
+				if renameTimer != nil {
+					renameTimer.Stop()
+					renameTimer = nil
+				}
+				if strings.TrimSpace(v) == "" {
+					return
+				}
+				renameTimer = time.AfterFunc(300*time.Millisecond, func() {
+					ws.postUI(func() {
+						if !disposed && !ws.isDisposed() {
+							commitRename(nameSignal.GetUntracked(), false)
+						}
+					})
+				})
+			},
+			FullWidth: true,
 			Style: nsgocore.Style{
 				TextAlign:    nsgocore.TextAlignCenter,
 				FontWeight:   ui.Medium,
@@ -1777,19 +1843,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				}
 			},
 			OnSubmit: func(v string) {
-				trimmed := strings.TrimSpace(v)
-				if trimmed == "" || trimmed == item.Name {
-					return
-				}
-				updated, err := ws.svc.RenameItem(item.ID, trimmed)
-				if err != nil {
-					ws.Toast(ui.ToastError, err.Error())
-					return
-				}
-				if updated != nil {
-					ws.activeItem.Set(updated)
-				}
-				ws.RefreshWorkspace()
+				commitRename(v, true)
 			},
 		}),
 		nsgocore.View{
@@ -1801,10 +1855,13 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					Multiline:   true,
 					Placeholder: tr.T("inspector.notePlaceholder"),
 					Value:       noteSignal.Get,
-					OnChange:    noteSignal.Set,
-					FullWidth:   true,
-					Style:       transparentInputStyle,
-					StyleFunc:   transparentInputStyleFunc,
+					OnChange: func(v string) {
+						noteSignal.Set(v)
+						persistDetails(v, urlSignal.GetUntracked(), currentRating(), promptSignal.GetUntracked(), false)
+					},
+					FullWidth: true,
+					Style:     transparentInputStyle,
+					StyleFunc: transparentInputStyleFunc,
 				}),
 			},
 		},
@@ -1884,10 +1941,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					}
 					return item.Rating
 				}, func(r int) {
-					if updated, err := ws.svc.UpdateItemDetails(item.ID, noteSignal.Get(), urlSignal.Get(), r, promptSignal.Get()); err == nil && updated != nil {
-						ws.activeItem.Set(updated)
-						ws.RefreshWorkspace()
-					}
+					persistDetails(noteSignal.GetUntracked(), urlSignal.GetUntracked(), r, promptSignal.GetUntracked(), true)
 				}, 5, "inspector-rating")),
 				inspectorKVRow(cx, "ID", nsgocore.View{
 					TestID: "inspector-item-id",
@@ -1924,10 +1978,13 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					TestID:      "inspector-url",
 					Placeholder: tr.T("inspector.urlPlaceholder"),
 					Value:       urlSignal.Get,
-					OnChange:    urlSignal.Set,
-					FullWidth:   true,
-					Style:       transparentInputStyle,
-					StyleFunc:   transparentInputStyleFunc,
+					OnChange: func(v string) {
+						urlSignal.Set(v)
+						persistDetails(noteSignal.GetUntracked(), v, currentRating(), promptSignal.GetUntracked(), false)
+					},
+					FullWidth: true,
+					Style:     transparentInputStyle,
+					StyleFunc: transparentInputStyleFunc,
 				}),
 			},
 		},
@@ -1940,10 +1997,13 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					Multiline:   true,
 					Placeholder: tr.T("inspector.promptPlaceholder"),
 					Value:       promptSignal.Get,
-					OnChange:    promptSignal.Set,
-					FullWidth:   true,
-					Style:       transparentInputStyle,
-					StyleFunc:   transparentInputStyleFunc,
+					OnChange: func(v string) {
+						promptSignal.Set(v)
+						persistDetails(noteSignal.GetUntracked(), urlSignal.GetUntracked(), currentRating(), v, false)
+					},
+					FullWidth: true,
+					Style:     transparentInputStyle,
+					StyleFunc: transparentInputStyleFunc,
 				}),
 			},
 		},
@@ -2040,8 +2100,6 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			Children: btns,
 		}
 	}))
-
-	children = append(children, appui.FullWidthButton(ui.ButtonPrimary, "inspector-save", tr.T("common.save"), icons.Check, saveDetails))
 
 	return nsgocore.View{
 		TestID:   "inspector-detail",

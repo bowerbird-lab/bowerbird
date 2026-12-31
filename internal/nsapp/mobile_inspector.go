@@ -22,8 +22,35 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 	urlSig := nsgocore.NewSignal(cx, "")
 	newTagSig := nsgocore.NewSignal(cx, "")
 	addingTag := nsgocore.NewSignal(cx, false)
-	dirtySig := nsgocore.NewSignal(cx, false)
+	var saved core.Item
 	lastItemID := ""
+
+	persistMobileDetails := func(note, rawURL string, rating int, prompt string, syncActive bool) {
+		if ws.svc == nil || saved.ID == "" {
+			return
+		}
+		cleanURL := strings.TrimSpace(rawURL)
+		if note == saved.Note && cleanURL == saved.URL && rating == saved.Rating && prompt == saved.Prompt {
+			return
+		}
+		updated, err := ws.svc.UpdateItemDetails(saved.ID, note, rawURL, rating, prompt)
+		if err != nil {
+			ws.Toast(ui.ToastError, err.Error())
+			return
+		}
+		if updated != nil {
+			saved = *updated
+			if syncActive {
+				ws.activeItem.Set(updated)
+			}
+			ws.ApplyItemMetadataUpdate(updated)
+		} else {
+			saved.Note = note
+			saved.URL = cleanURL
+			saved.Rating = rating
+			saved.Prompt = prompt
+		}
+	}
 
 	header := langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 		if host != nil && host.themeVer != nil {
@@ -220,11 +247,11 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 				}
 				if item.ID != lastItemID {
 					lastItemID = item.ID
+					saved = *item
 					noteSig.Set(item.Note)
 					urlSig.Set(item.URL)
 					newTagSig.Set("")
 					addingTag.Set(false)
-					dirtySig.Set(false)
 				}
 
 				curItem := *item
@@ -527,7 +554,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 								Value:       noteSig.Get,
 								OnChange: func(v string) {
 									noteSig.Set(v)
-									dirtySig.Set(true)
+									persistMobileDetails(v, urlSig.GetUntracked(), saved.Rating, saved.Prompt, false)
 								},
 								FullWidth: true,
 								Style:     nsgocore.Style{BorderWidth: 0, Background: nsgocore.Transparent, Padding: nsgocore.All(0)},
@@ -606,13 +633,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 								}
 								return curItem.Rating
 							}, func(r int) {
-								if ws.svc == nil {
-									return
-								}
-								if updated, err := ws.svc.UpdateItemDetails(curItem.ID, noteSig.Get(), urlSig.Get(), r, curItem.Prompt); err == nil && updated != nil {
-									ws.activeItem.Set(updated)
-									ws.RefreshWorkspace()
-								}
+								persistMobileDetails(noteSig.GetUntracked(), urlSig.GetUntracked(), r, saved.Prompt, true)
 							}, 5, "inspector-rating")),
 							kvLine(tr.T("inspector.format"), nsgocore.Text{Content: ext, Style: nsgocore.Style{FontSize: 12.5, FontFamily: ui.Mono, Color: p.fg1}}),
 							kvLine(tr.T("inspector.dimensions"), nsgocore.Text{Content: dim, Style: nsgocore.Style{FontSize: 12.5, FontFamily: ui.Mono, Color: p.fg1}}),
@@ -651,7 +672,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 										Value:       urlSig.Get,
 										OnChange: func(v string) {
 											urlSig.Set(v)
-											dirtySig.Set(true)
+											persistMobileDetails(noteSig.GetUntracked(), v, saved.Rating, saved.Prompt, false)
 										},
 										FullWidth: true,
 										Style:     nsgocore.Style{BorderWidth: 0, Background: nsgocore.Transparent, Padding: nsgocore.All(0), TextAlign: nsgocore.TextAlignEnd, FontSize: 12.5},
@@ -682,29 +703,12 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 			return nil
 		}
 		curItem := *item
-		isDirty := dirtySig.Get()
 		primaryTestID := "inspector-open-original"
 		primaryLabel := tr.T("mobile.previewOpenOriginal")
 		primaryIcon := icons.Download
 		primaryAction := func() {
 			if ws.svc != nil && curItem.ID != "" {
 				_ = ws.svc.OpenWithDefaultApp(curItem.ID)
-			}
-		}
-		if isDirty {
-			primaryTestID = "inspector-save"
-			primaryLabel = tr.T("mobile.previewSave")
-			primaryIcon = icons.Check
-			primaryAction = func() {
-				if ws.svc == nil {
-					return
-				}
-				if updated, err := ws.svc.UpdateItemDetails(curItem.ID, noteSig.Get(), urlSig.Get(), curItem.Rating, curItem.Prompt); err == nil && updated != nil {
-					ws.activeItem.Set(updated)
-					dirtySig.Set(false)
-					ws.RefreshWorkspace()
-					ws.Toast(ui.ToastSuccess, tr.T("common.save"))
-				}
 			}
 		}
 

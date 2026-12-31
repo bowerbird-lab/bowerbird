@@ -2382,6 +2382,18 @@ func (w *Workspace) requestItemPage(page int, store *applogic.WorkspaceStore) {
 	go run()
 }
 
+func (w *Workspace) ApplyItemMetadataUpdate(updated *core.Item) {
+	if updated == nil || w.isDisposed() {
+		return
+	}
+	if st := w.Store(); st != nil {
+		st.ApplyItemUpdate(*updated)
+	}
+	if w.pageTick != nil {
+		w.pageTick.Set(w.pageTick.Get() + 1)
+	}
+}
+
 func (w *Workspace) applyThumbnailUpdate(updated *core.Item) {
 	if updated == nil || w.isDisposed() {
 		return
