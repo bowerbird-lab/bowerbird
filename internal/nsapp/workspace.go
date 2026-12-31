@@ -396,7 +396,11 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 		}
 	})
 
-	w.library = nsgocore.NewSignal[*core.LibraryInfo](cx, nil)
+	var initialLib *core.LibraryInfo
+	if w.svc != nil {
+		initialLib, _ = w.svc.GetActiveLibrary()
+	}
+	w.library = nsgocore.NewSignal[*core.LibraryInfo](cx, initialLib)
 	w.remotePeerLibs = nsgocore.NewSignalFunc[map[string]remotePeerLibrariesState](cx, map[string]remotePeerLibrariesState{}, nil)
 	w.recentLibs = nsgocore.NewSignalFunc[[]core.LibraryRef](cx, nil, nil)
 	w.stats = nsgocore.NewSignal[*core.WorkspaceStats](cx, &core.WorkspaceStats{})
