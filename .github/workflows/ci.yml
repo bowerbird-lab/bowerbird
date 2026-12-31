@@ -18,13 +18,13 @@ jobs:
           go-version-file: go.mod
       - name: Architecture & module boundary tests
         run: go test -v -run TestArch .
+      - name: Install Linux runtime libs for drag tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-1
       - name: Core, plugin, pkg, and NSGo desktop tests
         run: go test ./core ./internal/i18n ./internal/nsapp ./internal/plugin ./pkg/...
       - name: Shared module tests
         working-directory: shared
         run: go test ./...
-      - name: Install Linux runtime libs for drag tests
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-1
       - name: Drag module tests
         working-directory: pkg/drag
         run: go test ./...

@@ -694,6 +694,8 @@ import (
 	"unsafe"
 )
 
+func CanStartNativeFilesDrag() bool { return false }
+
 func InstallHook() {
 	C.installNativeDragHook()
 }
