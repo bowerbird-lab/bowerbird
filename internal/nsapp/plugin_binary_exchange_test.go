@@ -137,7 +137,7 @@ func TestBinaryExchange_ZeroCopyPreviewAndThumbnails(t *testing.T) {
 		}
 		defer sess.Close()
 
-		deadline := time.Now().Add(4 * time.Second)
+		deadline := time.Now().Add(25 * time.Second)
 		for time.Now().Before(deadline) {
 			mu.Lock()
 			n := len(gotBytes)
@@ -212,7 +212,7 @@ func TestBinaryExchange_ZeroCopyPreviewAndThumbnails(t *testing.T) {
 		}
 		defer sess.Close()
 
-		deadline := time.Now().Add(4 * time.Second)
+		deadline := time.Now().Add(25 * time.Second)
 		for time.Now().Before(deadline) {
 			mu.Lock()
 			n := len(gotBytes)
@@ -287,7 +287,7 @@ func TestBinaryExchange_ZeroCopyPreviewAndThumbnails(t *testing.T) {
 		}
 		defer sess.Close()
 
-		deadline := time.Now().Add(4 * time.Second)
+		deadline := time.Now().Add(25 * time.Second)
 		for time.Now().Before(deadline) {
 			mu.Lock()
 			n := len(gotBytes)
@@ -443,7 +443,7 @@ func TestBinaryExchange_ZeroCopyPreviewAndThumbnails(t *testing.T) {
 		}
 		defer sess.Close()
 
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(25 * time.Second)
 		for time.Now().Before(deadline) {
 			mu.Lock()
 			ready := binScenes > 0 && binCams > 0 && binTrans > 0

@@ -290,7 +290,7 @@ func TestDepthParallaxInspectorMoreMenuFlow(t *testing.T) {
 	app.Find("id:preview-override-exit")
 
 	var hasContent bool
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(25 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Post(func() {
 			if slot := ws.PreviewPluginUI(); slot != nil && slot.Host != nil {

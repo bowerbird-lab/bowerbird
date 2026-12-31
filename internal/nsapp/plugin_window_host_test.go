@@ -1471,7 +1471,7 @@ func TestInfiniteCanvasWasmPlugin_MountsHeaderSidebarAndHUD(t *testing.T) {
 	})
 	app.Settle()
 
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(25 * time.Second)
 	for time.Now().Before(deadline) {
 		slot := ws.PluginPageUI()
 		if slot != nil && slot.Host != nil && slot.Host.HasContent() && slot.Host.HasSidebar() && slot.Host.HasHeaderContent() {

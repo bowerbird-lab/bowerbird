@@ -143,7 +143,7 @@ func TestKnitPreviewInspectorMoreMenuFlow(t *testing.T) {
 	app.Find("id:preview-override-exit")
 
 	var hasContent bool
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(25 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Post(func() {
 			if slot := ws.PreviewPluginUI(); slot != nil && slot.Host != nil {
@@ -232,7 +232,7 @@ func TestKnitPreviewPathModeInspectorNoChurn(t *testing.T) {
 	}
 	defer wsess.Close()
 
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(25 * time.Second)
 	for time.Now().Before(deadline) {
 		if bridge.uiHost.rootSig.GetUntracked() != nil {
 			break

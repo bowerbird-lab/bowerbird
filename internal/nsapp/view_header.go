@@ -71,6 +71,9 @@ func renderMainHeader(cx *nsgocore.Scope, host *Host, ws *Workspace) appui.Heade
 				if ws.previewOpen != nil && ws.previewOpen.Get() {
 					return nil
 				}
+				if ws.nav != nil && ws.nav.Get() == NavTags {
+					return nil
+				}
 				return renderDesktopHeaderLeading(cx, host, ws, tr)
 			}),
 		}

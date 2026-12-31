@@ -103,20 +103,24 @@ type urlMatchIndex struct {
 }
 
 func NewHost(baseDir string) *Host {
+	wasmCacheDir := filepath.Join(baseDir, ".wasm-cache")
+	if envDir := strings.TrimSpace(os.Getenv("BOWERBIRD_WASM_CACHE_DIR")); envDir != "" {
+		wasmCacheDir = envDir
+	}
 	h := &Host{
-		baseDir:    baseDir,
-		builtins:   map[string]*Plugin{},
-		plugins:    map[string]*Plugin{},
-		states:     map[string]pluginState{},
-		indexPath:  filepath.Join(baseDir, "native-plugins.json"),
-		timeout:    60 * time.Second,
-		httpClient: &http.Client{Timeout: 60 * time.Second},
-		modules:    map[string]cachedModule{},
+		baseDir:     baseDir,
+		builtins:    map[string]*Plugin{},
+		plugins:     map[string]*Plugin{},
+		states:      map[string]pluginState{},
+		indexPath:   filepath.Join(baseDir, "native-plugins.json"),
+		timeout:     60 * time.Second,
+		httpClient:  &http.Client{Timeout: 60 * time.Second},
+		modules:     map[string]cachedModule{},
 		sqlitePool:  newSQLitePool(),
 		storage:     newStoragePool(),
 		closingDone: map[string]chan struct{}{},
-		wasmPool:    newWasmPool(filepath.Join(baseDir, ".wasm-cache")),
-		monitor:    newRuntimeMonitor(),
+		wasmPool:    newWasmPool(wasmCacheDir),
+		monitor:     newRuntimeMonitor(),
 	}
 	h.taskMgr = newTaskManager(h)
 	_ = os.MkdirAll(baseDir, 0o755)

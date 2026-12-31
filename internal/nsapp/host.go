@@ -66,6 +66,7 @@ type Host struct {
 	mcpActivity   *nsgocore.Signal[mcpserver.ActivitySnapshot]
 
 	engineGID     atomic.Uint64
+	boundScope    atomic.Pointer[nsgocore.Scope]
 	quitting      atomic.Bool
 	openLibsSaved atomic.Bool
 	nextExtraSeq  atomic.Int64
@@ -525,11 +526,19 @@ func (h *Host) Post(fn func()) {
 	if fn == nil {
 		return
 	}
-	if h == nil || h.app == nil || h.syncLoad || h.onEngineGoroutine() {
+	if h == nil || h.onEngineGoroutine() {
 		fn()
 		return
 	}
-	h.app.Post(fn)
+	if h.app != nil && !h.syncLoad {
+		h.app.Post(fn)
+		return
+	}
+	if bs := h.boundScope.Load(); bs != nil && !bs.Disposed() {
+		bs.Post(fn)
+		return
+	}
+	fn()
 }
 
 func (h *Host) BindScope(cx *nsgocore.Scope) {
@@ -537,6 +546,10 @@ func (h *Host) BindScope(cx *nsgocore.Scope) {
 		return
 	}
 	h.engineGID.Store(currentGID())
+	h.boundScope.Store(cx)
+	cx.Cleanup(func() {
+		h.boundScope.CompareAndSwap(cx, nil)
+	})
 	h.prefs = nsgocore.NewSignalFunc(cx, h.prefsCache, nil)
 	h.themeVer = nsgocore.NewSignal(cx, 1)
 	vibrancyOn := false

@@ -97,7 +97,7 @@ export function parseApiError(err: unknown): ParsedError {
   } catch {}
 
   const match = raw.match(/\[?([A-Z0-9_]{3,})\]?(?::|\s)(.*)/);
-  if (match) {
+  if (match && match[1]) {
     return { code: match[1], message: match[2]?.trim() };
   }
 

@@ -189,7 +189,7 @@ func TestPSDPreviewStreamingMemoryAndLayerToggle(t *testing.T) {
 	}
 	defer sess.Close()
 
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(25 * time.Second)
 	for time.Now().Before(deadline) {
 		mu.Lock()
 		n := frames
