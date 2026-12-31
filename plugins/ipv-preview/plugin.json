@@ -41,6 +41,5 @@
   "preview": {
     "mode": "native",
     "nativeEntry": "plugin.wasm"
-  },
-  "cover": "cover.webp"
+  }
 }
