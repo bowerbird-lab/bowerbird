@@ -10,6 +10,8 @@ import (
 type Options struct {
 	PreviewPNG         []byte
 	HotspotX, HotspotY float64
+	ValueMIME          string
+	ValueData          []byte
 	OnEnd              func()
 }
 

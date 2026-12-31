@@ -43,6 +43,21 @@ func StartNativeFilesDrag(paths []string, previewPNG []byte, hotspotX, hotspotY 
 	})
 }
 
+func StartNativeFilesDragWithValue(paths []string, previewPNG []byte, hotspotX, hotspotY float64, valueMIME string, valueData []byte, onEnd func()) error {
+	return drag.StartFiles(paths, drag.Options{
+		PreviewPNG: previewPNG,
+		HotspotX:   hotspotX,
+		HotspotY:   hotspotY,
+		ValueMIME:  valueMIME,
+		ValueData:  valueData,
+		OnEnd:      onEnd,
+	})
+}
+
+func CanStartNativeFilesDrag() bool {
+	return drag.CanStartNativeFilesDrag()
+}
+
 func PrepareOutboundDragFiles(paths []string) {
 	drag.SetPendingOutboundFiles(paths)
 }

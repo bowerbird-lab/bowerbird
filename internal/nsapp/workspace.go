@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -2708,9 +2709,48 @@ func (w *Workspace) StartSingleItemDrag(cx *nsgocore.Scope, item core.Item, onEn
 		SourceLibraryPath: libPath,
 		SourceLibraryName: libName,
 	}
+	encoded := appui.EncodeItemDragPayloadWithLibrary(ids, libID, libPath, libName)
+	return w.dispatchItemDrag(cx, paths, preview, imgSrc, hotspot, payload, encoded, onEnd)
+}
+
+func (w *Workspace) dispatchItemDrag(
+	cx *nsgocore.Scope,
+	paths []string,
+	preview *drag.Preview,
+	imgSrc nsgocore.ImageSource,
+	hotspot nsgocore.Point,
+	payload appui.ItemDragPayload,
+	encoded []byte,
+	onEnd func(),
+) bool {
+	if runtime.GOOS == "linux" && len(paths) > 0 && core.CanStartNativeFilesDrag() {
+		var previewPNG []byte
+		if preview != nil {
+			previewPNG = preview.PNG
+		}
+		valueMIME := "application/x-nsgo-value." + hex.EncodeToString([]byte(appui.DragTypeItems))
+		err := core.StartNativeFilesDragWithValue(
+			paths,
+			previewPNG,
+			float64(hotspot.X),
+			float64(hotspot.Y),
+			valueMIME,
+			encoded,
+			func() {
+				core.ClearOutboundDragFiles()
+				if onEnd != nil {
+					onEnd()
+				}
+			},
+		)
+		if err == nil {
+			return true
+		}
+		core.LogDragTrace("nsapp-linux-native-drag-err", err.Error())
+	}
 	_, err := desktop.StartDrag(cx, desktop.DragOptions{
 		Type:    appui.DragTypeItems,
-		Data:    appui.EncodeItemDragPayloadWithLibrary(ids, libID, libPath, libName),
+		Data:    encoded,
 		Value:   payload,
 		Actions: desktop.DragActionCopy,
 		Image:   imgSrc,
@@ -2724,6 +2764,7 @@ func (w *Workspace) StartSingleItemDrag(cx *nsgocore.Scope, item core.Item, onEn
 	})
 	if err != nil {
 		core.ClearOutboundDragFiles()
+		core.LogDragTrace("nsapp-start-drag-err", err.Error())
 		return false
 	}
 	return true
@@ -2795,26 +2836,8 @@ func (w *Workspace) StartItemDrag(cx *nsgocore.Scope, anchorID string, onEnd fun
 		SourceLibraryPath: libPath,
 		SourceLibraryName: libName,
 	}
-	_, err := desktop.StartDrag(cx, desktop.DragOptions{
-		Type:    appui.DragTypeItems,
-		Data:    appui.EncodeItemDragPayloadWithLibrary(copied, libID, libPath, libName),
-		Value:   payload,
-		Actions: desktop.DragActionCopy,
-		Image:   imgSrc,
-		Hotspot: hotspot,
-		OnEnd: func(desktop.DragResult) {
-			core.ClearOutboundDragFiles()
-			if onEnd != nil {
-				onEnd()
-			}
-		},
-	})
-	if err != nil {
-		core.ClearOutboundDragFiles()
-		core.LogDragTrace("nsapp-start-drag-err", err.Error())
-		return false
-	}
-	return true
+	encoded := appui.EncodeItemDragPayloadWithLibrary(copied, libID, libPath, libName)
+	return w.dispatchItemDrag(cx, paths, preview, imgSrc, hotspot, payload, encoded, onEnd)
 }
 
 func (w *Workspace) CopySelected() {

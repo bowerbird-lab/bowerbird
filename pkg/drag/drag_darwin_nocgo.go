@@ -563,6 +563,8 @@ func CopyFiles(paths []string) error {
 	return nil
 }
 
+func CanStartNativeFilesDrag() bool { return false }
+
 func InstallHook() {
 	if err := initDarwinDrag(); err != nil {
 		return

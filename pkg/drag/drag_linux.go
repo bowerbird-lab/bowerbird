@@ -5,8 +5,10 @@ package drag
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -17,15 +19,17 @@ const (
 	gdkActionCopy = 1
 )
 
-// gValue mirrors GLib's GValue: a GType and two 64-bit data words.
 type gValue struct {
 	gType uintptr
 	data  [2]uint64
 }
 
 type linuxDragSession struct {
-	dragPtr uintptr
-	onEnd   func()
+	dragPtr       uintptr
+	dropPerformed bool
+	dropDone      bool
+	ended         bool
+	onEnd         func()
 }
 
 var (
@@ -53,31 +57,38 @@ var (
 	gListModelGetNItems func(uintptr) uint32
 	gListModelGetItem   func(uintptr, uint32) uintptr
 
-	gdkDisplayGetDefault        func() uintptr
-	gdkDisplayGetDefaultSeat    func(uintptr) uintptr
-	gdkDisplayGetClipboard      func(uintptr) uintptr
-	gdkClipboardSetContent      func(uintptr, uintptr) int32
-	gdkSeatGetPointer           func(uintptr) uintptr
-	gtkWindowGetToplevels       func() uintptr
-	gtkWindowIsActive           func(uintptr) int32
-	gtkWidgetGetVisible         func(uintptr) int32
-	gtkNativeGetSurface         func(uintptr) uintptr
-	gdkFileListGetType          func() uintptr
-	gdkFileListNewFromArray     func(*uintptr, uintptr) uintptr
-	gdkContentProviderNewForVal func(*gValue) uintptr
-	gdkDragBegin                func(uintptr, uintptr, uintptr, uint32, float64, float64) uintptr
-	gdkDragSetHotspot           func(uintptr, int32, int32)
-	gdkTextureNewFromBytes      func(uintptr, uintptr) uintptr
-	gdkTextureGetWidth          func(uintptr) int32
-	gdkTextureGetHeight         func(uintptr) int32
-	gtkDragIconGetForDrag       func(uintptr) uintptr
-	gtkDragIconSetChild         func(uintptr, uintptr)
-	gtkPictureNewForPaintable   func(uintptr) uintptr
-	gtkPictureSetCanShrink      func(uintptr, int32)
-	gtkWidgetSetSizeRequest     func(uintptr, int32, int32)
+	gdkDisplayGetDefault           func() uintptr
+	gdkDisplayGetDefaultSeat       func(uintptr) uintptr
+	gdkDisplayGetClipboard         func(uintptr) uintptr
+	gdkClipboardSetContent         func(uintptr, uintptr) int32
+	gdkSeatGetPointer              func(uintptr) uintptr
+	gtkWindowGetToplevels          func() uintptr
+	gtkWindowIsActive              func(uintptr) int32
+	gtkWidgetGetVisible            func(uintptr) int32
+	gtkNativeGetSurface            func(uintptr) uintptr
+	gdkFileListGetType             func() uintptr
+	gdkFileListNewFromArray        func(*uintptr, uintptr) uintptr
+	gdkContentProviderNewForVal    func(*gValue) uintptr
+	gdkContentProviderNewForBytes  func(*byte, uintptr) uintptr
+	gdkContentProviderNewUnion     func(*uintptr, uintptr) uintptr
+	gdkContentProviderRefFormats   func(uintptr) uintptr
+	gdkContentFormatsGetMimeTypes  func(uintptr, *uintptr) uintptr
+	gdkContentFormatsUnref         func(uintptr)
+	gdkDragBegin                   func(uintptr, uintptr, uintptr, uint32, float64, float64) uintptr
+	gdkDragDropDone                func(uintptr, int32)
+	gdkDragSetHotspot              func(uintptr, int32, int32)
+	gdkTextureNewFromBytes         func(uintptr, uintptr) uintptr
+	gdkTextureGetWidth             func(uintptr) int32
+	gdkTextureGetHeight            func(uintptr) int32
+	gtkDragIconGetForDrag          func(uintptr) uintptr
+	gtkDragIconSetChild            func(uintptr, uintptr)
+	gtkPictureNewForPaintable      func(uintptr) uintptr
+	gtkPictureSetCanShrink         func(uintptr, int32)
+	gtkWidgetSetSizeRequest        func(uintptr, int32, int32)
 
 	cbIdleDispatch      uintptr
 	cbDragDropPerformed uintptr
+	cbDragFinished      uintptr
 	cbDragCancel        uintptr
 
 	idleMu    sync.Mutex
@@ -86,7 +97,7 @@ var (
 
 	activeDragsMu sync.Mutex
 	activeDragSeq uintptr
-	activeDrags   = make(map[uintptr]linuxDragSession)
+	activeDrags   = make(map[uintptr]*linuxDragSession)
 )
 
 func loadSharedLib(name string, candidates ...string) (uintptr, error) {
@@ -153,7 +164,13 @@ func initLinuxDrag() error {
 		reg(&gdkFileListGetType, gtkLib, "gdk_file_list_get_type")
 		reg(&gdkFileListNewFromArray, gtkLib, "gdk_file_list_new_from_array")
 		reg(&gdkContentProviderNewForVal, gtkLib, "gdk_content_provider_new_for_value")
+		reg(&gdkContentProviderNewForBytes, gtkLib, "gdk_content_provider_new_for_bytes")
+		reg(&gdkContentProviderNewUnion, gtkLib, "gdk_content_provider_new_union")
+		reg(&gdkContentProviderRefFormats, gtkLib, "gdk_content_provider_ref_formats")
+		reg(&gdkContentFormatsGetMimeTypes, gtkLib, "gdk_content_formats_get_mime_types")
+		reg(&gdkContentFormatsUnref, gtkLib, "gdk_content_formats_unref")
 		reg(&gdkDragBegin, gtkLib, "gdk_drag_begin")
+		reg(&gdkDragDropDone, gtkLib, "gdk_drag_drop_done")
 		reg(&gdkDragSetHotspot, gtkLib, "gdk_drag_set_hotspot")
 		reg(&gdkTextureNewFromBytes, gtkLib, "gdk_texture_new_from_bytes")
 		reg(&gdkTextureGetWidth, gtkLib, "gdk_texture_get_width")
@@ -166,6 +183,7 @@ func initLinuxDrag() error {
 
 		cbIdleDispatch = purego.NewCallback(idleDispatchCallback)
 		cbDragDropPerformed = purego.NewCallback(dragDropPerformedCallback)
+		cbDragFinished = purego.NewCallback(dragFinishedCallback)
 		cbDragCancel = purego.NewCallback(dragCancelCallback)
 	})
 	return linuxDragErr
@@ -175,6 +193,31 @@ func cstr(s string) *byte {
 	b := make([]byte, len(s)+1)
 	copy(b, s)
 	return &b[0]
+}
+
+func goString(ptr uintptr) string {
+	if ptr == 0 {
+		return ""
+	}
+	var out []byte
+	for i := uintptr(0); ; i++ {
+		b := *(*byte)(unsafe.Add(unsafe.Pointer(ptr), i))
+		if b == 0 {
+			break
+		}
+		out = append(out, b)
+	}
+	return string(out)
+}
+
+func buildURIList(paths []string) string {
+	var b strings.Builder
+	for _, p := range paths {
+		u := url.URL{Scheme: "file", Path: p}
+		b.WriteString(u.String())
+		b.WriteString("\r\n")
+	}
+	return b.String()
 }
 
 func idleDispatchCallback(id uintptr) int32 {
@@ -197,29 +240,53 @@ func runOnGTKMain(fn func()) {
 	gIdleAdd(cbIdleDispatch, id)
 }
 
-func finishLinuxDrag(id uintptr, reason string) {
+func finishLinuxDrag(id uintptr, success bool, reason string) {
 	activeDragsMu.Lock()
 	sess, ok := activeDrags[id]
-	if ok {
-		delete(activeDrags, id)
-	}
-	activeDragsMu.Unlock()
-	if !ok {
+	if !ok || sess.ended {
+		activeDragsMu.Unlock()
 		return
 	}
-	trace("native-drag", fmt.Sprintf("ended reason=%s", reason))
+	sess.ended = true
+	delete(activeDrags, id)
+	activeDragsMu.Unlock()
+
+	trace("native-drag", fmt.Sprintf("ended reason=%s success=%t", reason, success))
 	if sess.dragPtr != 0 {
+		if !sess.dropDone && gdkDragDropDone != nil {
+			sess.dropDone = true
+			var okInt int32
+			if success {
+				okInt = 1
+			}
+			gdkDragDropDone(sess.dragPtr, okInt)
+		}
 		gObjectUnref(sess.dragPtr)
+		sess.dragPtr = 0
 	}
 	callOnEnd(sess.onEnd)
 }
 
-func dragDropPerformedCallback(_ uintptr, id uintptr) {
-	finishLinuxDrag(id, "drop-performed")
+func dragDropPerformedCallback(drag uintptr, id uintptr) {
+	activeDragsMu.Lock()
+	sess := activeDrags[id]
+	if sess != nil && !sess.ended {
+		sess.dropPerformed = true
+		if !sess.dropDone && gdkDragDropDone != nil {
+			sess.dropDone = true
+			gdkDragDropDone(drag, 1)
+		}
+	}
+	activeDragsMu.Unlock()
+	trace("native-drag", "drop-performed")
+}
+
+func dragFinishedCallback(_ uintptr, id uintptr) {
+	finishLinuxDrag(id, true, "dnd-finished")
 }
 
 func dragCancelCallback(_ uintptr, reason int32, id uintptr) {
-	finishLinuxDrag(id, fmt.Sprintf("cancel(%d)", reason))
+	finishLinuxDrag(id, false, fmt.Sprintf("cancel(%d)", reason))
 }
 
 func findDragSurface() uintptr {
@@ -251,6 +318,26 @@ func findDragSurface() uintptr {
 	return fallback
 }
 
+func newBytesContentProvider(mime string, data []byte) uintptr {
+	if mime == "" {
+		return 0
+	}
+	var ptr unsafe.Pointer
+	if len(data) > 0 {
+		ptr = unsafe.Pointer(&data[0])
+	}
+	gb := gBytesNew(ptr, uintptr(len(data)))
+	runtime.KeepAlive(data)
+	if gb == 0 {
+		return 0
+	}
+	cMime := cstr(mime)
+	provider := gdkContentProviderNewForBytes(cMime, gb)
+	runtime.KeepAlive(cMime)
+	gBytesUnref(gb)
+	return provider
+}
+
 func newFileListContentProvider(paths []string) uintptr {
 	files := make([]uintptr, 0, len(paths))
 	for _, p := range paths {
@@ -277,6 +364,59 @@ func newFileListContentProvider(paths []string) uintptr {
 	provider := gdkContentProviderNewForVal(&val)
 	gValueUnset(&val)
 	return provider
+}
+
+func newDragContentProvider(paths []string, valueMIME string, valueData []byte) uintptr {
+	providers := make([]uintptr, 0, 3)
+	// Publish explicit text/uri-list alongside GdkFileList so both GTK/portal
+	// targets and non-GTK Wayland/X11 receivers (browsers, Electron, Qt) accept files.
+	if uriList := buildURIList(paths); uriList != "" {
+		if p := newBytesContentProvider("text/uri-list", []byte(uriList)); p != 0 {
+			providers = append(providers, p)
+		}
+	}
+	if p := newFileListContentProvider(paths); p != 0 {
+		providers = append(providers, p)
+	}
+	if valueMIME != "" {
+		if p := newBytesContentProvider(valueMIME, valueData); p != 0 {
+			providers = append(providers, p)
+		}
+	}
+	if len(providers) == 0 {
+		return 0
+	}
+	if len(providers) == 1 {
+		return providers[0]
+	}
+	union := gdkContentProviderNewUnion(&providers[0], uintptr(len(providers)))
+	runtime.KeepAlive(providers)
+	return union
+}
+
+func contentProviderMimeTypes(provider uintptr) []string {
+	if provider == 0 || gdkContentProviderRefFormats == nil || gdkContentFormatsGetMimeTypes == nil {
+		return nil
+	}
+	formats := gdkContentProviderRefFormats(provider)
+	if formats == 0 {
+		return nil
+	}
+	defer gdkContentFormatsUnref(formats)
+	var n uintptr
+	mimes := gdkContentFormatsGetMimeTypes(formats, &n)
+	if mimes == 0 {
+		return nil
+	}
+	out := make([]string, 0, int(n))
+	for i := uintptr(0); ; i++ {
+		ptr := *(*uintptr)(unsafe.Add(unsafe.Pointer(mimes), i*unsafe.Sizeof(uintptr(0))))
+		if ptr == 0 {
+			break
+		}
+		out = append(out, goString(ptr))
+	}
+	return out
 }
 
 func attachDragPreview(gdkDrag uintptr, previewPNG []byte, hotspotX, hotspotY float64) {
@@ -312,6 +452,13 @@ func attachDragPreview(gdkDrag uintptr, previewPNG []byte, hotspotX, hotspotY fl
 	}
 }
 
+func CanStartNativeFilesDrag() bool {
+	if err := initLinuxDrag(); err != nil {
+		return false
+	}
+	return gdkDisplayGetDefault() != 0
+}
+
 func StartFiles(paths []string, opts Options) error {
 	if len(paths) == 0 {
 		callOnEnd(opts.OnEnd)
@@ -335,37 +482,48 @@ func StartFiles(paths []string, opts Options) error {
 	if len(opts.PreviewPNG) > 0 {
 		imgCopy = append([]byte(nil), opts.PreviewPNG...)
 	}
+	var valueDataCopy []byte
+	if len(opts.ValueData) > 0 {
+		valueDataCopy = append([]byte(nil), opts.ValueData...)
+	}
+	valueMIME := strings.TrimSpace(opts.ValueMIME)
 
-	runOnGTKMain(func() {
+	startErr := make(chan error, 1)
+	run := func() {
 		display := gdkDisplayGetDefault()
 		if display == 0 {
 			trace("native-drag", "aborted: no GdkDisplay")
 			callOnEnd(opts.OnEnd)
+			startErr <- errors.New("no GdkDisplay")
 			return
 		}
 		seat := gdkDisplayGetDefaultSeat(display)
 		if seat == 0 {
 			trace("native-drag", "aborted: no default GdkSeat")
 			callOnEnd(opts.OnEnd)
+			startErr <- errors.New("no default GdkSeat")
 			return
 		}
 		pointer := gdkSeatGetPointer(seat)
 		if pointer == 0 {
 			trace("native-drag", "aborted: no pointer GdkDevice")
 			callOnEnd(opts.OnEnd)
+			startErr <- errors.New("no pointer GdkDevice")
 			return
 		}
 		surface := findDragSurface()
 		if surface == 0 {
 			trace("native-drag", "aborted: no active GdkSurface")
 			callOnEnd(opts.OnEnd)
+			startErr <- errors.New("no active GdkSurface")
 			return
 		}
 
-		content := newFileListContentProvider(valid)
+		content := newDragContentProvider(valid, valueMIME, valueDataCopy)
 		if content == 0 {
 			trace("native-drag", "aborted: failed to build GdkContentProvider")
 			callOnEnd(opts.OnEnd)
+			startErr <- errors.New("failed to build GdkContentProvider")
 			return
 		}
 
@@ -374,6 +532,7 @@ func StartFiles(paths []string, opts Options) error {
 		if gdkDrag == 0 {
 			trace("native-drag", "gdk_drag_begin returned nil")
 			callOnEnd(opts.OnEnd)
+			startErr <- errors.New("gdk_drag_begin returned nil")
 			return
 		}
 
@@ -382,19 +541,31 @@ func StartFiles(paths []string, opts Options) error {
 		activeDragsMu.Lock()
 		activeDragSeq++
 		dragID := activeDragSeq
-		activeDrags[dragID] = linuxDragSession{dragPtr: gdkDrag, onEnd: opts.OnEnd}
+		activeDrags[dragID] = &linuxDragSession{dragPtr: gdkDrag, onEnd: opts.OnEnd}
 		activeDragsMu.Unlock()
 
 		sigDrop := cstr("drop-performed")
+		sigFinish := cstr("dnd-finished")
 		sigCancel := cstr("cancel")
 		gSignalConnectData(gdkDrag, sigDrop, cbDragDropPerformed, dragID, 0, 0)
+		gSignalConnectData(gdkDrag, sigFinish, cbDragFinished, dragID, 0, 0)
 		gSignalConnectData(gdkDrag, sigCancel, cbDragCancel, dragID, 0, 0)
 		runtime.KeepAlive(sigDrop)
+		runtime.KeepAlive(sigFinish)
 		runtime.KeepAlive(sigCancel)
 
-		trace("native-drag", fmt.Sprintf("started GdkDrag items=%d", len(valid)))
-	})
+		trace("native-drag", fmt.Sprintf("started GdkDrag items=%d hasValue=%t", len(valid), valueMIME != ""))
+		startErr <- nil
+	}
 
+	// Invoke synchronously on the GTK main context so Wayland/Hyprland retains
+	// the live implicit pointer grab serial required by wl_data_device.start_drag.
+	if ctx := gMainContextDefault(); ctx != 0 && gMainContextIsOwner(ctx) != 0 {
+		run()
+		return <-startErr
+	}
+
+	runOnGTKMain(run)
 	return nil
 }
 
@@ -422,7 +593,7 @@ func CopyFiles(paths []string) error {
 		if clip == 0 {
 			return errors.New("no GdkClipboard")
 		}
-		content := newFileListContentProvider(valid)
+		content := newDragContentProvider(valid, "", nil)
 		if content == 0 {
 			return errors.New("failed to build GdkContentProvider")
 		}

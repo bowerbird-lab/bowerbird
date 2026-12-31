@@ -298,6 +298,8 @@ func CopyFiles(paths []string) error {
 
 func InstallHook() {}
 
+func CanStartNativeFilesDrag() bool { return false }
+
 func AugmentPasteboardForTesting(paths []string) ([]string, error) {
 	out := make([]string, 0, len(paths))
 	for _, path := range paths {
