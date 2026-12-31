@@ -152,21 +152,25 @@ type pluginGPUStage struct {
 }
 
 type pluginGPUCommand struct {
-	Op            string
-	Color         [4]float32
-	UseDepth      bool
-	ClearDepth    float32
-	Pipeline      uint32
-	Index         uint32
-	Group         uint32
-	Slot          uint32
-	Buffer        uint32
-	IndexFormat   gpu.IndexFormat
-	VertexCount   uint32
-	IndexCount    uint32
-	InstanceCount uint32
-	FirstVertex   uint32
-	FirstIndex    uint32
+	Op             string
+	Color          [4]float32
+	UseDepth       bool
+	ClearDepth     float32
+	Pipeline       uint32
+	Index          uint32
+	Group          uint32
+	Slot           uint32
+	Buffer         uint32
+	IndexFormat    gpu.IndexFormat
+	VertexCount    uint32
+	IndexCount     uint32
+	InstanceCount  uint32
+	FirstVertex    uint32
+	FirstIndex     uint32
+	X              uint32
+	Y              uint32
+	Z              uint32
+	DynamicOffsets []uint32
 }
 
 type pluginGPUOpKind uint8
@@ -177,6 +181,7 @@ const (
 	gpuOpCreateTexture
 	gpuOpCreateSampler
 	gpuOpCreatePipeline
+	gpuOpCreateComputePipeline
 	gpuOpCreateBindGroup
 	gpuOpRelease
 )
@@ -197,6 +202,7 @@ type pluginGPUPendingOp struct {
 	Shader           *gpu.ShaderModule
 	VertEntry        string
 	FragEntry        string
+	ComputeEntry     string
 	Blend            string
 	Topology         gpu.PrimitiveTopology
 	Cull             gpu.CullMode
@@ -214,6 +220,8 @@ type pluginGPUPendingOp struct {
 type pluginGPUBindEntrySpec struct {
 	Binding uint32
 	Buffer  uint32
+	Offset  uint64
+	Size    uint64
 	Texture uint32
 	Sampler uint32
 }
@@ -251,17 +259,20 @@ type pluginGPUBridge struct {
 	mu              sync.Mutex
 	closed          bool
 	dirty           bool
-	pendingOps      []pluginGPUPendingOp
-	shaders         map[uint32]*gpu.ShaderModule
-	buffers         map[uint32]*gpu.Buffer
-	bufferBytes     map[uint32]int64
-	textures        map[uint32]*gpu.Texture
-	textureBytes    map[uint32]int64
-	texBindCache    map[uint32]*gpu.BindGroup
-	samplers        map[uint32]*gpu.Sampler
-	pipelines       map[uint32]*gpu.Pipeline
-	pipeLayouts     map[uint32][]*gpu.BindGroupLayout
-	bindGroups      map[uint32]*gpu.BindGroup
+	pendingOps       []pluginGPUPendingOp
+	pendingCompute   [][]pluginGPUCommand
+	retiredBuffers   [3][]*gpu.Buffer
+	shaders          map[uint32]*gpu.ShaderModule
+	buffers          map[uint32]*gpu.Buffer
+	bufferBytes      map[uint32]int64
+	textures         map[uint32]*gpu.Texture
+	textureBytes     map[uint32]int64
+	texBindCache     map[uint32]*gpu.BindGroup
+	samplers         map[uint32]*gpu.Sampler
+	pipelines        map[uint32]*gpu.Pipeline
+	computePipelines map[uint32]*gpu.ComputePipeline
+	pipeLayouts      map[uint32][]*gpu.BindGroupLayout
+	bindGroups       map[uint32]*gpu.BindGroup
 	camAnim         pluginCameraAnim
 	reducedMotionFn func() bool
 	nextEdgesGen    uint64
@@ -336,8 +347,9 @@ func newPluginGPUBridge(cx *nsgocore.Scope, ctrl *preview.Controller, postUI fun
 		textureBytes: map[uint32]int64{},
 		texBindCache: map[uint32]*gpu.BindGroup{},
 		samplers:     map[uint32]*gpu.Sampler{},
-		pipelines:    map[uint32]*gpu.Pipeline{},
-		pipeLayouts:  map[uint32][]*gpu.BindGroupLayout{},
+		pipelines:        map[uint32]*gpu.Pipeline{},
+		computePipelines: map[uint32]*gpu.ComputePipeline{},
+		pipeLayouts:      map[uint32][]*gpu.BindGroupLayout{},
 		bindGroups:   map[uint32]*gpu.BindGroup{},
 		itemTexCache: map[string]pluginCachedTex{},
 		texSem:       make(chan struct{}, 6),
@@ -494,7 +506,7 @@ func (b *pluginGPUBridge) gpuSnapshot() (string, PluginGPUSnapshot) {
 		Buffers:       len(b.buffers),
 		Textures:      len(b.textures),
 		Samplers:      len(b.samplers),
-		Pipelines:     len(b.pipelines),
+		Pipelines:     len(b.pipelines) + len(b.computePipelines),
 		BindGroups:    len(b.bindGroups),
 		CapsuleBytes:  int64(len(b.rawCapsules) + len(b.liveCapsules)),
 	}
@@ -533,6 +545,8 @@ func (b *pluginGPUBridge) closeResources() {
 	host := b.telemetryHost
 	b.closed = true
 	b.pendingOps = nil
+	b.pendingCompute = nil
+	b.retiredBuffers = [3][]*gpu.Buffer{}
 	clear(b.shaders)
 	clear(b.buffers)
 	clear(b.bufferBytes)
@@ -541,6 +555,7 @@ func (b *pluginGPUBridge) closeResources() {
 	clear(b.texBindCache)
 	clear(b.samplers)
 	clear(b.pipelines)
+	clear(b.computePipelines)
 	clear(b.pipeLayouts)
 	clear(b.bindGroups)
 	b.stage = nil
@@ -834,6 +849,39 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 		return moejs.Undefined(), nil
 	})
 
+	capabilities := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		return rt.FromGo(b.capabilitiesMap())
+	})
+
+	createComputePipeline := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		raw, err := rt.ToGo(moejs.Arg(args, 0))
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return moejs.Undefined(), errors.New("gpu.createComputePipeline requires descriptor object")
+		}
+		id, err := b.createComputePipelineFromMap(m)
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		return rt.FromGo(int64(id))
+	})
+
+	dispatch := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		raw, err := rt.ToGo(moejs.Arg(args, 0))
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		list, ok := raw.([]any)
+		if !ok {
+			return moejs.Undefined(), errors.New("gpu.dispatch requires commands array")
+		}
+		b.enqueueComputeList(list)
+		return moejs.Undefined(), nil
+	})
+
 	submit := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		raw, err := rt.ToGo(moejs.Arg(args, 0))
 		if err != nil {
@@ -1102,19 +1150,22 @@ func (b *pluginGPUBridge) installBindings(rt *moejs.Runtime, loop *eventloop.Loo
 
 	return map[string]any{
 		"gpu": map[string]any{
-			"createShader":    createShader,
-			"createBuffer":    createBuffer,
-			"writeBuffer":     writeBuffer,
-			"createTexture":   createTexture,
-			"createSampler":   createSampler,
-			"createPipeline":  createPipeline,
-			"createBindGroup": createBindGroup,
-			"release":         releaseHandle,
-			"setStage":        setStage,
-			"setCanvas2D":     b.makeSetCanvas2DFunc(rt),
-			"resetViewport":   resetViewport,
-			"submit":          submit,
-			"requestRender":   requestRender,
+			"capabilities":          capabilities,
+			"createShader":          createShader,
+			"createBuffer":          createBuffer,
+			"writeBuffer":           writeBuffer,
+			"createTexture":         createTexture,
+			"createSampler":         createSampler,
+			"createPipeline":        createPipeline,
+			"createComputePipeline": createComputePipeline,
+			"createBindGroup":       createBindGroup,
+			"release":               releaseHandle,
+			"setStage":              setStage,
+			"setCanvas2D":           b.makeSetCanvas2DFunc(rt),
+			"resetViewport":         resetViewport,
+			"dispatch":              dispatch,
+			"submit":                submit,
+			"requestRender":         requestRender,
 		},
 		"codec": map[string]any{
 			"decodeImage": decodeImage,
@@ -1382,6 +1433,7 @@ func (b *pluginGPUBridge) OnResize(width, height int) {
 func (b *pluginGPUBridge) OnDeviceLost(_ gpu.DeviceLostEvent) {
 	b.mu.Lock()
 	b.dev = nil
+	b.retiredBuffers = [3][]*gpu.Buffer{}
 	clear(b.texBindCache)
 	b.dirty = true
 	b.mu.Unlock()
@@ -1445,17 +1497,48 @@ func (b *pluginGPUBridge) OnFrame(frame *gpu.Frame) {
 	}
 	ops := b.pendingOps
 	b.pendingOps = nil
-	dirty := b.dirty || len(ops) > 0 || b.continuous
+	computeQueue := b.pendingCompute
+	b.pendingCompute = nil
+	toClose := b.retiredBuffers[2]
+	b.retiredBuffers[2] = b.retiredBuffers[1]
+	b.retiredBuffers[1] = b.retiredBuffers[0]
+	b.retiredBuffers[0] = nil
+	dirty := b.dirty || len(ops) > 0 || len(computeQueue) > 0 || b.continuous
 	b.dirty = b.camAnim.active || b.continuous
 	b.mu.Unlock()
+
+	for _, buf := range toClose {
+		_ = buf.Close()
+	}
 
 	if animUpdated && b.uiHost != nil {
 		b.uiHost.updateCamera(camX, camY, camZoom, logW, logH)
 	}
 
+	var releaseOps []pluginGPUPendingOp
 	if len(ops) > 0 {
-		b.applyPendingOps(dev, ops)
+		var createOps []pluginGPUPendingOp
+		for _, op := range ops {
+			if op.Kind == gpuOpRelease {
+				releaseOps = append(releaseOps, op)
+			} else {
+				createOps = append(createOps, op)
+			}
+		}
+		if len(createOps) > 0 {
+			b.applyPendingOps(dev, createOps)
+		}
 	}
+	if len(computeQueue) > 0 {
+		for _, batch := range computeQueue {
+			b.executeComputeCommands(frame, batch)
+		}
+	}
+	defer func() {
+		if len(releaseOps) > 0 {
+			b.applyPendingOps(dev, releaseOps)
+		}
+	}()
 	if !dirty {
 		return
 	}
@@ -1758,6 +1841,39 @@ func (b *pluginGPUBridge) applyPendingOps(dev *gpu.Device, ops []pluginGPUPendin
 			} else {
 				core.RecordLog("error", "gpu", "CreatePipeline failed", err.Error(), 0)
 			}
+		case gpuOpCreateComputePipeline:
+			var layouts []*gpu.BindGroupLayout
+			if len(op.BindGroupLayouts) > 0 {
+				layouts = make([]*gpu.BindGroupLayout, 0, len(op.BindGroupLayouts))
+				failed := false
+				for _, groupEntries := range op.BindGroupLayouts {
+					l, lErr := dev.CreateBindGroupLayout(b.cx, groupEntries)
+					if lErr != nil {
+						core.RecordLog("error", "gpu", "CreateBindGroupLayout(compute) failed", lErr.Error(), 0)
+						failed = true
+						break
+					}
+					layouts = append(layouts, l)
+				}
+				if failed {
+					continue
+				}
+			}
+			cp, err := dev.CreateComputePipeline(b.cx, gpu.ComputePipelineDesc{
+				Compute:  gpu.ShaderStage{Module: op.Shader, EntryPoint: op.ComputeEntry},
+				Layouts:  layouts,
+				Retained: true,
+			})
+			if err == nil {
+				b.mu.Lock()
+				b.computePipelines[op.Handle] = cp
+				if len(layouts) > 0 {
+					b.pipeLayouts[op.Handle] = layouts
+				}
+				b.mu.Unlock()
+			} else {
+				core.RecordLog("error", "gpu", "CreateComputePipeline failed", err.Error(), 0)
+			}
 		case gpuOpCreateBindGroup:
 			layoutEntries := make([]gpu.BindGroupLayoutEntry, 0, len(op.Entries))
 			bgEntries := make([]gpu.BindGroupEntry, 0, len(op.Entries))
@@ -1775,7 +1891,12 @@ func (b *pluginGPUBridge) applyPendingOps(dev *gpu.Device, ops []pluginGPUPendin
 							Visibility: gpu.StageVertex | gpu.StageFragment,
 							Type:       gpu.BindingUniform,
 						})
-						bgEntries = append(bgEntries, gpu.BindGroupEntry{Binding: e.Binding, Buffer: buf})
+						bgEntries = append(bgEntries, gpu.BindGroupEntry{
+							Binding: e.Binding,
+							Buffer:  buf,
+							Offset:  e.Offset,
+							Size:    e.Size,
+						})
 					}
 				case e.Texture != 0:
 					if tex := b.textures[e.Texture]; tex != nil {
@@ -1819,6 +1940,9 @@ func (b *pluginGPUBridge) applyPendingOps(dev *gpu.Device, ops []pluginGPUPendin
 			}
 		case gpuOpRelease:
 			b.mu.Lock()
+			if buf := b.buffers[op.Handle]; buf != nil {
+				b.retiredBuffers[0] = append(b.retiredBuffers[0], buf)
+			}
 			delete(b.shaders, op.Handle)
 			delete(b.buffers, op.Handle)
 			delete(b.bufferBytes, op.Handle)
@@ -1827,6 +1951,7 @@ func (b *pluginGPUBridge) applyPendingOps(dev *gpu.Device, ops []pluginGPUPendin
 			delete(b.texBindCache, op.Handle)
 			delete(b.samplers, op.Handle)
 			delete(b.pipelines, op.Handle)
+			delete(b.computePipelines, op.Handle)
 			delete(b.pipeLayouts, op.Handle)
 			delete(b.bindGroups, op.Handle)
 			b.mu.Unlock()
@@ -1860,7 +1985,78 @@ func (b *pluginGPUBridge) ensureStageTexBindGroup(dev *gpu.Device, texHandle uin
 	return bg
 }
 
+func (b *pluginGPUBridge) executeComputeCommands(frame *gpu.Frame, cmds []pluginGPUCommand) {
+	if len(cmds) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var pass *gpu.ComputePass
+	for _, cmd := range cmds {
+		switch cmd.Op {
+		case "computePass":
+			if pass != nil {
+				pass.End()
+				pass = nil
+			}
+		case "setComputePipeline":
+			if pass == nil {
+				pass = frame.BeginComputePass()
+			}
+			if p := b.computePipelines[cmd.Pipeline]; p != nil {
+				pass.SetPipeline(p)
+			}
+		case "setBindGroup":
+			if pass != nil {
+				if bg := b.bindGroups[cmd.Group]; bg != nil {
+					pass.SetBindGroup(cmd.Index, bg, cmd.DynamicOffsets...)
+				}
+			}
+		case "dispatch":
+			if pass == nil {
+				pass = frame.BeginComputePass()
+			}
+			x, y, z := cmd.X, cmd.Y, cmd.Z
+			if x == 0 {
+				x = 1
+			}
+			if y == 0 {
+				y = 1
+			}
+			if z == 0 {
+				z = 1
+			}
+			_ = pass.Dispatch(x, y, z)
+			b.gpuDrawCalls.Add(1)
+		}
+	}
+	if pass != nil {
+		pass.End()
+	}
+}
+
 func (b *pluginGPUBridge) executeCommandBatch(frame *gpu.Frame, cmds []pluginGPUCommand) {
+	renderStart := len(cmds)
+	hasCompute := false
+	for i, cmd := range cmds {
+		if cmd.Op == "computePass" || cmd.Op == "setComputePipeline" || cmd.Op == "dispatch" {
+			hasCompute = true
+			continue
+		}
+		if cmd.Op == "clear" || cmd.Op == "setPipeline" || cmd.Op == "setVertexBuffer" || cmd.Op == "setIndexBuffer" || cmd.Op == "draw" || cmd.Op == "drawIndexed" {
+			renderStart = i
+			break
+		}
+	}
+	if hasCompute {
+		b.executeComputeCommands(frame, cmds[:renderStart])
+		cmds = cmds[renderStart:]
+		if len(cmds) == 0 {
+			return
+		}
+	} else if renderStart == len(cmds) {
+		return
+	}
 	clearColor := nsgocore.RGBA(0x000000, 0)
 	useDepth := false
 	clearDepth := float32(1.0)
@@ -1899,7 +2095,7 @@ func (b *pluginGPUBridge) executeCommandBatch(frame *gpu.Frame, cmds []pluginGPU
 			}
 		case "setBindGroup":
 			if bg := b.bindGroups[cmd.Group]; bg != nil {
-				pass.SetBindGroup(cmd.Index, bg)
+				pass.SetBindGroup(cmd.Index, bg, cmd.DynamicOffsets...)
 			}
 		case "setVertexBuffer":
 			if buf := b.buffers[cmd.Buffer]; buf != nil {
@@ -2659,8 +2855,18 @@ func makePreviewWasmHostCall(
 			id := bridge.createSamplerFromMap(args)
 			return int64(id), nil
 
+		case "gpu.capabilities":
+			return bridge.capabilitiesMap(), nil
+
 		case "gpu.createPipeline":
 			id, err := bridge.createPipelineFromMap(args)
+			if err != nil {
+				return nil, err
+			}
+			return int64(id), nil
+
+		case "gpu.createComputePipeline":
+			id, err := bridge.createComputePipelineFromMap(args)
 			if err != nil {
 				return nil, err
 			}
@@ -2672,6 +2878,11 @@ func makePreviewWasmHostCall(
 			list, _ := args["entries"].([]any)
 			id := bridge.createBindGroupFromList(pipeID, groupIdx, list)
 			return int64(id), nil
+
+		case "gpu.dispatch":
+			list, _ := args["commands"].([]any)
+			bridge.enqueueComputeList(list)
+			return map[string]any{"ok": true}, nil
 
 		case "gpu.submit":
 			list, _ := args["commands"].([]any)
@@ -2906,6 +3117,78 @@ func (b *pluginGPUBridge) createPipelineFromMap(m map[string]any) (uint32, error
 	return id, nil
 }
 
+func (b *pluginGPUBridge) capabilitiesMap() map[string]any {
+	b.mu.Lock()
+	dev := b.dev
+	b.mu.Unlock()
+	if dev == nil {
+		return map[string]any{
+			"ready":                       false,
+			"compute":                     false,
+			"storageTextures":             false,
+			"maxStorageBufferBindingSize": int64(0),
+		}
+	}
+	caps := dev.Capabilities()
+	return map[string]any{
+		"ready":                       true,
+		"compute":                     dev.SupportsCompute(),
+		"software":                    dev.Adapter().Software,
+		"storageTextures":             caps.Features.StorageTextures,
+		"maxStorageBufferBindingSize": int64(caps.Limits.MaxStorageBufferBindingSize),
+	}
+}
+
+func (b *pluginGPUBridge) shaderFromMapField(raw any) (*gpu.ShaderModule, error) {
+	switch sh := raw.(type) {
+	case int64:
+		b.mu.Lock()
+		mod := b.shaders[uint32(sh)]
+		b.mu.Unlock()
+		return mod, nil
+	case float64:
+		b.mu.Lock()
+		mod := b.shaders[uint32(sh)]
+		b.mu.Unlock()
+		return mod, nil
+	case map[string]any:
+		wgsl := strVal(sh["wgsl"])
+		if strings.TrimSpace(wgsl) != "" {
+			return gpu.CompileWGSL(wgsl)
+		}
+	}
+	return nil, nil
+}
+
+func (b *pluginGPUBridge) createComputePipelineFromMap(m map[string]any) (uint32, error) {
+	mod, err := b.shaderFromMapField(m["shader"])
+	if err != nil {
+		return 0, err
+	}
+	if mod == nil {
+		return 0, errors.New("gpu.createComputePipeline requires valid shader handle or wgsl")
+	}
+	entry := strVal(m["entryPoint"])
+	if entry == "" {
+		entry = "main"
+	}
+	bindGroupLayouts := parseBindGroupLayoutsWithDefault(m["bindGroups"], gpu.StageCompute)
+	id := b.allocHandle()
+	b.mu.Lock()
+	if !b.closed {
+		b.pendingOps = append(b.pendingOps, pluginGPUPendingOp{
+			Kind:             gpuOpCreateComputePipeline,
+			Handle:           id,
+			Shader:           mod,
+			ComputeEntry:     entry,
+			BindGroupLayouts: bindGroupLayouts,
+		})
+		b.dirty = true
+	}
+	b.mu.Unlock()
+	return id, nil
+}
+
 func (b *pluginGPUBridge) createBindGroupFromList(pipeID, groupIdx uint32, list []any) uint32 {
 	entries := make([]pluginGPUBindEntrySpec, 0, len(list))
 	for _, item := range list {
@@ -2916,6 +3199,8 @@ func (b *pluginGPUBridge) createBindGroupFromList(pipeID, groupIdx uint32, list 
 		entries = append(entries, pluginGPUBindEntrySpec{
 			Binding: uint32(max(0, int64(numVal(em["binding"])))),
 			Buffer:  uint32(max(0, int64(numVal(em["buffer"])))),
+			Offset:  uint64(max(0, int64(numVal(em["offset"])))),
+			Size:    uint64(max(0, int64(numVal(em["size"])))),
 			Texture: uint32(max(0, int64(numVal(em["texture"])))),
 			Sampler: uint32(max(0, int64(numVal(em["sampler"])))),
 		})
@@ -2936,7 +3221,7 @@ func (b *pluginGPUBridge) createBindGroupFromList(pipeID, groupIdx uint32, list 
 	return id
 }
 
-func (b *pluginGPUBridge) submitCommandList(list []any) {
+func parseCommandList(list []any) []pluginGPUCommand {
 	cmds := make([]pluginGPUCommand, 0, len(list))
 	for _, item := range list {
 		cm, ok := item.(map[string]any)
@@ -2955,8 +3240,18 @@ func (b *pluginGPUBridge) submitCommandList(list []any) {
 			InstanceCount: uint32(max(1, int64(numVal(cm["instanceCount"])))),
 			FirstVertex:   uint32(max(0, int64(numVal(cm["firstVertex"])))),
 			FirstIndex:    uint32(max(0, int64(numVal(cm["firstIndex"])))),
+			X:             uint32(max(0, int64(numVal(cm["x"])))),
+			Y:             uint32(max(0, int64(numVal(cm["y"])))),
+			Z:             uint32(max(0, int64(numVal(cm["z"])))),
 			IndexFormat:   gpu.IndexUint16,
 			ClearDepth:    1.0,
+		}
+		if rawDyn, ok := cm["dynamicOffsets"].([]any); ok && len(rawDyn) > 0 {
+			dyn := make([]uint32, len(rawDyn))
+			for i, v := range rawDyn {
+				dyn[i] = uint32(max(0, int64(numVal(v))))
+			}
+			cmd.DynamicOffsets = dyn
 		}
 		if strings.EqualFold(strVal(cm["format"]), "uint32") {
 			cmd.IndexFormat = gpu.IndexUint32
@@ -2973,6 +3268,24 @@ func (b *pluginGPUBridge) submitCommandList(list []any) {
 		}
 		cmds = append(cmds, cmd)
 	}
+	return cmds
+}
+
+func (b *pluginGPUBridge) enqueueComputeList(list []any) {
+	cmds := parseCommandList(list)
+	if len(cmds) == 0 {
+		return
+	}
+	b.mu.Lock()
+	if !b.closed {
+		b.pendingCompute = append(b.pendingCompute, cmds)
+		b.dirty = true
+	}
+	b.mu.Unlock()
+}
+
+func (b *pluginGPUBridge) submitCommandList(list []any) {
+	cmds := parseCommandList(list)
 	b.mu.Lock()
 	b.commands = cmds
 	b.dirty = true
@@ -3079,7 +3392,35 @@ func parseVertexBufferLayouts(raw any) []gpu.VertexBufferLayout {
 	return out
 }
 
+func parseShaderVisibility(s string, fallback gpu.ShaderStageFlags) gpu.ShaderStageFlags {
+	trimmed := strings.ToLower(strings.TrimSpace(s))
+	if trimmed == "" {
+		return fallback
+	}
+	var vis gpu.ShaderStageFlags
+	for _, part := range strings.Split(trimmed, "|") {
+		switch strings.TrimSpace(part) {
+		case "vertex":
+			vis |= gpu.StageVertex
+		case "fragment":
+			vis |= gpu.StageFragment
+		case "compute":
+			vis |= gpu.StageCompute
+		case "all":
+			vis |= gpu.StageAll
+		}
+	}
+	if vis == 0 {
+		return fallback
+	}
+	return vis
+}
+
 func parseBindGroupLayouts(raw any) [][]gpu.BindGroupLayoutEntry {
+	return parseBindGroupLayoutsWithDefault(raw, gpu.StageVertex|gpu.StageFragment)
+}
+
+func parseBindGroupLayoutsWithDefault(raw any, defaultVis gpu.ShaderStageFlags) [][]gpu.BindGroupLayoutEntry {
 	groups, ok := raw.([]any)
 	if !ok || len(groups) == 0 {
 		return nil
@@ -3096,26 +3437,26 @@ func parseBindGroupLayouts(raw any) [][]gpu.BindGroupLayoutEntry {
 			if !ok {
 				continue
 			}
-			vis := gpu.StageVertex | gpu.StageFragment
-			switch strings.ToLower(strings.TrimSpace(strVal(em["visibility"]))) {
-			case "vertex":
-				vis = gpu.StageVertex
-			case "fragment":
-				vis = gpu.StageFragment
-			}
+			vis := parseShaderVisibility(strVal(em["visibility"]), defaultVis)
 			bt := gpu.BindingUniform
 			switch strings.ToLower(strings.TrimSpace(strVal(em["type"]))) {
 			case "storage":
 				bt = gpu.BindingStorage
+			case "storage-read", "readonly-storage":
+				bt = gpu.BindingStorageRead
+			case "storage-texture":
+				bt = gpu.BindingStorageTexture
 			case "texture":
 				bt = gpu.BindingTexture
 			case "sampler":
 				bt = gpu.BindingSampler
 			}
+			dyn, _ := em["hasDynamicOffset"].(bool)
 			entries = append(entries, gpu.BindGroupLayoutEntry{
-				Binding:    uint32(max(0, int64(numVal(em["binding"])))),
-				Visibility: vis,
-				Type:       bt,
+				Binding:          uint32(max(0, int64(numVal(em["binding"])))),
+				Visibility:       vis,
+				Type:             bt,
+				HasDynamicOffset: dyn,
 			})
 		}
 		out = append(out, entries)

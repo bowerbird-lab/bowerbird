@@ -1440,6 +1440,17 @@ func GPUCreateSampler(filter, address string) (uint32, error) {
 	return 0, errors.New("gpu.createSampler returned invalid handle")
 }
 
+func GPUCapabilities() (map[string]any, error) {
+	res, err := CallHost("gpu.capabilities", nil)
+	if err != nil {
+		return nil, err
+	}
+	if m, ok := res.(map[string]any); ok {
+		return m, nil
+	}
+	return map[string]any{}, nil
+}
+
 func GPUCreatePipeline(desc map[string]any) (uint32, error) {
 	res, err := CallHost("gpu.createPipeline", desc)
 	if err != nil {
@@ -1449,6 +1460,17 @@ func GPUCreatePipeline(desc map[string]any) (uint32, error) {
 		return uint32(f), nil
 	}
 	return 0, errors.New("gpu.createPipeline returned invalid handle")
+}
+
+func GPUCreateComputePipeline(desc map[string]any) (uint32, error) {
+	res, err := CallHost("gpu.createComputePipeline", desc)
+	if err != nil {
+		return 0, err
+	}
+	if f, ok := res.(float64); ok && f > 0 {
+		return uint32(f), nil
+	}
+	return 0, errors.New("gpu.createComputePipeline returned invalid handle")
 }
 
 func GPUCreateBindGroup(pipeline, group uint32, entries []map[string]any) (uint32, error) {
@@ -1464,6 +1486,11 @@ func GPUCreateBindGroup(pipeline, group uint32, entries []map[string]any) (uint3
 		return uint32(f), nil
 	}
 	return 0, errors.New("gpu.createBindGroup returned invalid handle")
+}
+
+func GPUDispatch(commands []map[string]any) error {
+	_, err := CallHost("gpu.dispatch", map[string]any{"commands": commands})
+	return err
 }
 
 func GPUSubmit(commands []map[string]any) error {
