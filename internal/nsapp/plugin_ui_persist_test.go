@@ -17,6 +17,7 @@ import (
 	"bowerbird/pkg/preview"
 
 	nsgocore "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 func TestDeclarativeUIPersistActionsExactAndGroup(t *testing.T) {
@@ -545,5 +546,80 @@ func TestTargetPluginsPersistAcrossSessions(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		t.Fatal("second album-gallery session did not restore saved spacing=wide autoCrop=false")
+	})
+}
+
+func TestPluginSidebarPanelPadding(t *testing.T) {
+	t.Run("with sidebarHeader splits body padding", func(t *testing.T) {
+		var u *pluginUIHost
+		app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+			u = newPluginUIHost(cx, nil, nil)
+			return u.RenderSidebar(cx)
+		}, nsgotest.Size(260, 400))
+		app.Post(func() {
+			node, ok := parsePluginUINode(map[string]any{
+				"type":    "panel",
+				"padding": float64(12),
+				"gap":     float64(10),
+				"children": []any{
+					map[string]any{"type": "sidebarHeader", "title": "Album Gallery"},
+					map[string]any{"type": "text", "text": "LAYOUT"},
+				},
+			})
+			if !ok {
+				t.Fatal("invalid sidebar node")
+			}
+			u.sidebarSig.Set(&node)
+		})
+		app.Settle()
+
+		panel := app.Find("id:plugin-native-ui-panel")
+		hdrText := app.Find("text:Album Gallery")
+		body := app.Find("id:plugin-native-ui-panel-body")
+		layoutText := app.Find("text:LAYOUT")
+		if got := hdrText.Bounds().Origin.X - panel.Bounds().Origin.X; got != 12 {
+			t.Fatalf("expected sidebarHeader title x inset 12, got %v", got)
+		}
+		if got := body.Bounds().Origin.X - panel.Bounds().Origin.X; got != 0 {
+			t.Fatalf("expected sidebar panel body container x offset 0, got %v", got)
+		}
+		if got := layoutText.Bounds().Origin.X - body.Bounds().Origin.X; got != 12 {
+			t.Fatalf("expected sidebar body text left padding 12, got %v", got)
+		}
+		if got := (body.Bounds().Origin.X + body.Bounds().Size.Width) - (layoutText.Bounds().Origin.X + layoutText.Bounds().Size.Width); got != 12 {
+			t.Fatalf("expected sidebar body text right padding 12, got %v", got)
+		}
+	})
+
+	t.Run("without sidebarHeader applies padding directly", func(t *testing.T) {
+		var u *pluginUIHost
+		app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+			u = newPluginUIHost(cx, nil, nil)
+			return u.RenderSidebar(cx)
+		}, nsgotest.Size(260, 400))
+		app.Post(func() {
+			node, ok := parsePluginUINode(map[string]any{
+				"type":    "panel",
+				"padding": float64(12),
+				"gap":     float64(8),
+				"children": []any{
+					map[string]any{"type": "text", "text": "Settings"},
+				},
+			})
+			if !ok {
+				t.Fatal("invalid sidebar node")
+			}
+			u.sidebarSig.Set(&node)
+		})
+		app.Settle()
+
+		panel := app.Find("id:plugin-native-ui-panel")
+		text := app.Find("text:Settings")
+		if got := text.Bounds().Origin.X - panel.Bounds().Origin.X; got != 12 {
+			t.Fatalf("expected embedded panel left padding 12, got %v", got)
+		}
+		if got := (panel.Bounds().Origin.X + panel.Bounds().Size.Width) - (text.Bounds().Origin.X + text.Bounds().Size.Width); got != 12 {
+			t.Fatalf("expected embedded panel right padding 12, got %v", got)
+		}
 	})
 }

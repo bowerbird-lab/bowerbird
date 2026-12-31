@@ -1088,13 +1088,42 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			gap = 8
 		}
 		if embedded {
+			pad := n.Padding
+			if pad > 0 && len(n.Children) > 0 && strings.EqualFold(strings.TrimSpace(n.Children[0].Type), "sidebarheader") {
+				headerNode := u.renderNode(cx, n.Children[0], true)
+				children := []nsgocore.Node{headerNode}
+				if len(n.Children) > 1 {
+					children = append(children, nsgocore.View{
+						TestID: "plugin-native-ui-panel-body",
+						Style: nsgocore.Style{
+							Direction: nsgocore.Column,
+							Width:     nsgocore.Pct(100),
+							Gap:       nsgocore.Points(gap),
+							Padding:   nsgocore.All(nsgocore.Points(pad)),
+						},
+						Children: u.renderChildren(cx, n.Children[1:], true),
+					})
+				}
+				return nsgocore.View{
+					TestID: "plugin-native-ui-panel",
+					Style: nsgocore.Style{
+						Direction: nsgocore.Column,
+						Width:     nsgocore.Pct(100),
+					},
+					Children: children,
+				}
+			}
+			style := nsgocore.Style{
+				Direction: nsgocore.Column,
+				Width:     nsgocore.Pct(100),
+				Gap:       nsgocore.Points(gap),
+			}
+			if pad > 0 {
+				style.Padding = nsgocore.All(nsgocore.Points(pad))
+			}
 			return nsgocore.View{
-				TestID: "plugin-native-ui-panel",
-				Style: nsgocore.Style{
-					Direction: nsgocore.Column,
-					Width:     nsgocore.Pct(100),
-					Gap:       nsgocore.Points(gap),
-				},
+				TestID:   "plugin-native-ui-panel",
+				Style:    style,
 				Children: u.renderChildren(cx, n.Children, true),
 			}
 		}
