@@ -380,5 +380,33 @@
         ]
       }
     }
+  },
+  {
+    "name": "valid-ui-persist-actions",
+    "valid": true,
+    "manifest": {
+      "id": "example.persist-ui",
+      "name": "Persist UI",
+      "version": "1.0.0",
+      "runtime": "wasm",
+      "preview": { "mode": "native", "nativeEntry": "plugin.wasm" },
+      "ui": {
+        "persistActions": ["disc.surface", "floor:"]
+      }
+    }
+  },
+  {
+    "name": "reject-empty-ui-persist-action",
+    "valid": false,
+    "manifest": {
+      "id": "example.bad-persist-ui",
+      "name": "Bad Persist UI",
+      "version": "1.0.0",
+      "runtime": "wasm",
+      "preview": { "mode": "native", "nativeEntry": "plugin.wasm" },
+      "ui": {
+        "persistActions": ["disc.surface", "   "]
+      }
+    }
   }
 ]

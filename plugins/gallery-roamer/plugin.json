@@ -46,6 +46,19 @@
         "page": "roam",
         "icon": "icon.svg"
       }
+    ],
+    "persistActions": [
+      "frame:",
+      "togglePortalRing",
+      "toggleWalls",
+      "toggleLights",
+      "toggleReflections",
+      "toggleFloat",
+      "floor:",
+      "sky:",
+      "wall:",
+      "color:",
+      "preload:"
     ]
   },
   "platforms": [

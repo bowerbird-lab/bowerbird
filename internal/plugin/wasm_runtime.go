@@ -40,6 +40,7 @@ type WasmThumbnailResult struct {
 type wasmHostCallState struct {
 	host                *Host
 	plugin              *Plugin
+	session             *WasmNativeSession
 	hook                string
 	allowedAssetPath    string
 	extraCall           func(method string, args map[string]any) (any, error)
@@ -1330,6 +1331,13 @@ func dispatchWasmHostCall(ctx context.Context, state *wasmHostCallState, method 
 		}
 		return out, nil
 
+	case "storage.get", "storage.set", "storage.remove", "storage.keys", "storage.getAll", "storage.setMany", "storage.clear":
+		var origin any
+		if state.session != nil {
+			origin = state.session
+		}
+		return h.handleStorageHostCall(p.Manifest.ID, method, args, origin)
+
 	case "sqlite.exec":
 		if !p.Manifest.Permissions.SQLite {
 			return nil, errors.New("sqlite permission not granted")
@@ -1841,7 +1849,40 @@ type WasmNativeSession struct {
 	eventCount   atomic.Int64
 	eventCPUNs   atomic.Int64
 	done         chan struct{}
+	unmountDone  chan struct{}
+	unmountOnce  sync.Once
 	closeOnce    sync.Once
+}
+
+func (h *Host) recordWasmClosing(pluginID string, ch chan struct{}) {
+	if h == nil || ch == nil || strings.TrimSpace(pluginID) == "" {
+		return
+	}
+	h.sessionOrderMu.Lock()
+	if h.closingDone == nil {
+		h.closingDone = map[string]chan struct{}{}
+	}
+	h.closingDone[pluginID] = ch
+	h.sessionOrderMu.Unlock()
+}
+
+func (h *Host) takeWasmClosing(pluginID string) chan struct{} {
+	if h == nil || strings.TrimSpace(pluginID) == "" {
+		return nil
+	}
+	h.sessionOrderMu.Lock()
+	ch := h.closingDone[pluginID]
+	delete(h.closingDone, pluginID)
+	h.sessionOrderMu.Unlock()
+	return ch
+}
+
+func (s *WasmNativeSession) markUnmountDone() {
+	s.unmountOnce.Do(func() {
+		if s.unmountDone != nil {
+			close(s.unmountDone)
+		}
+	})
 }
 
 func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativeSession, error) {
@@ -1864,11 +1905,14 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 		moveNotify:  make(chan struct{}, 1),
 		wheelNotify: make(chan struct{}, 1),
 		done:        make(chan struct{}),
+		unmountDone: make(chan struct{}),
 	}
+	prevClosing := h.takeWasmClosing(opts.Plugin.Manifest.ID)
 	s.coalesceMove.Store(true)
 	callState := &wasmHostCallState{
 		host:             h,
 		plugin:           opts.Plugin,
+		session:          s,
 		hook:             "native",
 		allowedAssetPath: strings.TrimSpace(opts.Item.FilePath),
 		extraCall:        opts.ExtraHostCall,
@@ -1981,6 +2025,7 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 
 	go func() {
 		defer close(s.done)
+		defer s.markUnmountDone()
 		defer callState.closeAssetFile()
 		defer h.monitor.unregisterWasm(s)
 		defer func() {
@@ -1996,6 +2041,13 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 			}
 		}()
 		started := time.Now()
+		if prevClosing != nil {
+			select {
+			case <-prevClosing:
+			case <-time.After(nativeUnmountTimeout):
+			case <-s.ctx.Done():
+			}
+		}
 		h.logPlugin("info", opts.Plugin, "wasm native start", "entry="+entry, 0)
 		mod, err := h.instantiateWasm(s.ctx, opts.Plugin, entry)
 		if err != nil {
@@ -2053,6 +2105,7 @@ func (h *Host) StartWasmNativeSession(opts WasmNativeSessionOptions) (*WasmNativ
 				if s.unmountFn != nil {
 					_, _ = s.unmountFn.Call(context.Background())
 				}
+				s.markUnmountDone()
 				s.mu.Lock()
 				s.mod = nil
 				s.onEventFn = nil
@@ -2454,6 +2507,9 @@ func (s *WasmNativeSession) Close() {
 		return
 	}
 	s.closeOnce.Do(func() {
+		if s.host != nil && s.plugin != nil {
+			s.host.recordWasmClosing(s.plugin.Manifest.ID, s.unmountDone)
+		}
 		if s.host != nil {
 			s.host.monitor.unregisterWasm(s)
 		}

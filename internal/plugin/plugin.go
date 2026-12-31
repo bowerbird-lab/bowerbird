@@ -78,8 +78,11 @@ type Host struct {
 	libraryBridge LibraryBridge
 	mlBridge      MLBridge
 	aiBridge      AIBridge
-	sqlitePool    *sqlitePool
-	wasmPool      *wasmPool
+	sqlitePool     *sqlitePool
+	storage        *storagePool
+	sessionOrderMu sync.Mutex
+	closingDone    map[string]chan struct{}
+	wasmPool       *wasmPool
 	taskMgr       *taskManager
 	monitor       *runtimeMonitor
 	asyncSeq      atomic.Int64
@@ -109,8 +112,10 @@ func NewHost(baseDir string) *Host {
 		timeout:    60 * time.Second,
 		httpClient: &http.Client{Timeout: 60 * time.Second},
 		modules:    map[string]cachedModule{},
-		sqlitePool: newSQLitePool(),
-		wasmPool:   newWasmPool(filepath.Join(baseDir, ".wasm-cache")),
+		sqlitePool:  newSQLitePool(),
+		storage:     newStoragePool(),
+		closingDone: map[string]chan struct{}{},
+		wasmPool:    newWasmPool(filepath.Join(baseDir, ".wasm-cache")),
 		monitor:    newRuntimeMonitor(),
 	}
 	h.taskMgr = newTaskManager(h)
@@ -886,6 +891,7 @@ func (h *Host) Uninstall(id string) error {
 	h.rebuildURLIndexLocked()
 	h.saveIndexLocked()
 	h.mu.Unlock()
+	h.DeletePluginStorage(id)
 	h.logPlugin("info", p, "api.uninstall", "removed "+p.Dir, 0)
 	h.Scan()
 	return nil

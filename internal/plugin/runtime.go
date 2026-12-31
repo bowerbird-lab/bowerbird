@@ -372,6 +372,7 @@ func (h *Host) installGlobalsContext(callCtx context.Context, rt *moejs.Runtime,
 	}
 	host := map[string]any{
 		"settings": map[string]any{"get": getSetting},
+		"storage":  h.buildStorageBindingSync(rt, p),
 		"log":      pluginLog,
 	}
 	if len(p.Manifest.Permissions.Process) > 0 {

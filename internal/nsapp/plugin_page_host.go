@@ -299,6 +299,9 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 		uiHost = newPluginUIHost(cx, postUI, onUIAction)
 	}
 	uiHost.setWorkspace(host, ws)
+	if host != nil {
+		uiHost.setPersist(host.pluginHost, pl)
+	}
 
 	if ws != nil && ws.resourcePicker != nil {
 		rp := ws.resourcePicker
@@ -345,12 +348,6 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 			ws.bumpPluginShortcutsRev()
 		})
 	}
-
-	storagePath := ""
-	if host != nil && host.userDataDir != "" && pl != nil {
-		storagePath = filepath.Join(host.userDataDir, "plugin-storage", pl.Manifest.ID+".json")
-	}
-	storage := newPluginNativeStorage(storagePath)
 
 	var appStateMu sync.RWMutex
 	var previewOpenCached atomic.Bool
@@ -639,7 +636,6 @@ func renderNativePluginSurface(cx *nsgocore.Scope, host *Host, ws *Workspace, pl
 				Item:   item,
 				Bindings: func(rt *moejs.Runtime, loop *eventloop.Loop) (map[string]any, error) {
 					out := map[string]any{
-						"storage":   storage.installBinding(rt, loop),
 						"gestures":  makePluginGesturesBinding(rt),
 						"shortcuts": makePluginShortcutsBinding(rt, loop, ws, shortcutToken),
 						"preview":   makePluginPreviewBinding(rt, loop, host, ws),
@@ -1391,19 +1387,19 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 				return nil, errors.New("ui host unavailable")
 			}
 			if len(args) == 0 {
-				uiHost.postUI(func() { uiHost.rootSig.Set(nil) })
+				uiHost.setRoot(nil)
 				return map[string]any{"ok": true}, nil
 			}
 			node, ok := parsePluginUINode(args)
 			if !ok {
 				return nil, errors.New("ui.render requires a valid node object")
 			}
-			uiHost.postUI(func() { uiHost.rootSig.Set(&node) })
+			uiHost.setRoot(&node)
 			return map[string]any{"ok": true}, nil
 
 		case "ui.clear":
 			if uiHost != nil {
-				uiHost.postUI(func() { uiHost.rootSig.Set(nil) })
+				uiHost.setRoot(nil)
 			}
 			return map[string]any{"ok": true}, nil
 
@@ -1415,12 +1411,12 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 			if !ok {
 				return nil, errors.New("ui.renderSidebar requires a valid node object")
 			}
-			uiHost.postUI(func() { uiHost.sidebarSig.Set(&node) })
+			uiHost.setSidebar(&node)
 			return map[string]any{"ok": true}, nil
 
 		case "ui.clearSidebar":
 			if uiHost != nil {
-				uiHost.postUI(func() { uiHost.sidebarSig.Set(nil) })
+				uiHost.setSidebar(nil)
 			}
 			return map[string]any{"ok": true}, nil
 
@@ -1432,12 +1428,12 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 			if !ok {
 				return nil, errors.New("ui.renderInspector requires a valid node object")
 			}
-			uiHost.postUI(func() { uiHost.inspectorSig.Set(&node) })
+			uiHost.setInspector(&node)
 			return map[string]any{"ok": true}, nil
 
 		case "ui.clearInspector":
 			if uiHost != nil {
-				uiHost.postUI(func() { uiHost.inspectorSig.Set(nil) })
+				uiHost.setInspector(nil)
 			}
 			return map[string]any{"ok": true}, nil
 
@@ -1669,18 +1665,12 @@ func makeWasmExtraHostCall(sessionCtx context.Context, host *Host, ws *Workspace
 					actionsNode = &parsed
 				}
 			}
-			uiHost.postUI(func() {
-				uiHost.headerContentSig.Set(contentNode)
-				uiHost.headerActionsSig.Set(actionsNode)
-			})
+			uiHost.setHeader(contentNode, actionsNode)
 			return map[string]any{"ok": true}, nil
 
 		case "ui.clearHeader":
 			if uiHost != nil {
-				uiHost.postUI(func() {
-					uiHost.headerContentSig.Set(nil)
-					uiHost.headerActionsSig.Set(nil)
-				})
+				uiHost.setHeader(nil, nil)
 			}
 			return map[string]any{"ok": true}, nil
 

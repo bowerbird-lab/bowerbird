@@ -210,9 +210,66 @@ func handleRunAction(req map[string]any) (any, error) {
 	return map[string]any{"ok": true}, nil
 }
 
+type albumPrefs struct {
+	Spacing    string `json:"spacing"`
+	Angle      string `json:"angle"`
+	Glass      string `json:"glass"`
+	HoverLift  string `json:"hoverLift"`
+	Transition string `json:"transition"`
+	Preload    string `json:"preload"`
+	AutoCrop   bool   `json:"autoCrop"`
+}
+
+const albumPrefsStorageKey = "prefs"
+
+func loadAlbumPrefs() {
+	prefs, ok, err := wasmplugin.StorageGetJSON[albumPrefs](albumPrefsStorageKey)
+	if err != nil || !ok {
+		return
+	}
+	switch prefs.Spacing {
+	case "compact", "studio", "wide":
+		spacingMode = prefs.Spacing
+	}
+	switch prefs.Angle {
+	case "gentle", "classic", "steep":
+		angleMode = prefs.Angle
+	}
+	switch prefs.Glass {
+	case "glossy", "subtle", "off":
+		glassMode = prefs.Glass
+	}
+	switch prefs.HoverLift {
+	case "gentle", "high", "off":
+		hoverLiftMode = prefs.HoverLift
+	}
+	switch prefs.Transition {
+	case "snappy", "normal", "slow":
+		transitionMode = prefs.Transition
+	}
+	switch prefs.Preload {
+	case "off", "balanced", "high":
+		preloadMode = prefs.Preload
+	}
+	autoCrop = prefs.AutoCrop
+}
+
+func saveAlbumPrefs() {
+	_ = wasmplugin.StorageSetJSON(albumPrefsStorageKey, albumPrefs{
+		Spacing:    spacingMode,
+		Angle:      angleMode,
+		Glass:      glassMode,
+		HoverLift:  hoverLiftMode,
+		Transition: transitionMode,
+		Preload:    preloadMode,
+		AutoCrop:   autoCrop,
+	})
+}
+
 func onMount(ctx map[string]any) {
 	viewportW, viewportH = wasmplugin.UIGetViewport()
 	applyAppState(wasmplugin.AppGetState())
+	loadAlbumPrefs()
 	applyAtmosphere()
 	_ = wasmplugin.Scene3DSetOptions(map[string]any{
 		"grid":       false,
@@ -1235,18 +1292,21 @@ func handleUIAction(actionID, value string) {
 	case "album.spacing":
 		if value != "" {
 			spacingMode = value
+			saveAlbumPrefs()
 			pushTransforms(true)
 			sidebarDirty = true
 		}
 	case "album.angle":
 		if value != "" {
 			angleMode = value
+			saveAlbumPrefs()
 			pushTransforms(true)
 			sidebarDirty = true
 		}
 	case "album.glass":
 		if value != "" {
 			glassMode = value
+			saveAlbumPrefs()
 			rebuildSceneWindow(true)
 			pushTransforms(true)
 			sidebarDirty = true
@@ -1254,17 +1314,20 @@ func handleUIAction(actionID, value string) {
 	case "album.hover":
 		if value != "" {
 			hoverLiftMode = value
+			saveAlbumPrefs()
 			pushTransforms(true)
 			sidebarDirty = true
 		}
 	case "album.transition":
 		if value != "" {
 			transitionMode = value
+			saveAlbumPrefs()
 			sidebarDirty = true
 		}
 	case "album.preload":
 		if value != "" && value != preloadMode {
 			preloadMode = value
+			saveAlbumPrefs()
 			lastPreloadKey = ""
 			applyTextureBudget()
 			preloadAroundWindow()
@@ -1272,6 +1335,7 @@ func handleUIAction(actionID, value string) {
 		}
 	case "album.autoCrop":
 		autoCrop = !autoCrop
+		saveAlbumPrefs()
 		rebuildSceneWindow(true)
 		pushTransforms(true)
 		sidebarDirty = true
@@ -1283,6 +1347,7 @@ func handleUIAction(actionID, value string) {
 		transitionMode = "normal"
 		preloadMode = "balanced"
 		autoCrop = true
+		saveAlbumPrefs()
 		lastPreloadKey = ""
 		applyTextureBudget()
 		targetScroll = 0

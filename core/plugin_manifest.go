@@ -62,13 +62,14 @@ type PreviewContribution struct {
 }
 
 type PluginUI struct {
-	Panels    []PluginUIEntry         `json:"panels,omitempty"`
-	Windows   []PluginUIEntry         `json:"windows,omitempty"`
-	Pages     []PluginUIEntry         `json:"pages,omitempty"`
-	Settings  *PluginUIEntry          `json:"settings,omitempty"`
-	Inspector []PluginInspectorAction `json:"inspector,omitempty"`
-	Rail      []PluginRailAction      `json:"rail,omitempty"`
-	Search    []PluginSearchAction    `json:"search,omitempty"`
+	Panels         []PluginUIEntry         `json:"panels,omitempty"`
+	Windows        []PluginUIEntry         `json:"windows,omitempty"`
+	Pages          []PluginUIEntry         `json:"pages,omitempty"`
+	Settings       *PluginUIEntry          `json:"settings,omitempty"`
+	Inspector      []PluginInspectorAction `json:"inspector,omitempty"`
+	Rail           []PluginRailAction      `json:"rail,omitempty"`
+	Search         []PluginSearchAction    `json:"search,omitempty"`
+	PersistActions []string                `json:"persistActions,omitempty"`
 }
 
 type PluginInspectorAction struct {
@@ -377,6 +378,22 @@ func ValidatePluginManifest(m *PluginManifest) error {
 			action.Icon = cleanIcon
 		}
 		actionIDs[action.ID] = true
+	}
+	if len(m.UI.PersistActions) > 0 {
+		seenPersist := make(map[string]bool, len(m.UI.PersistActions))
+		normalizedPersist := make([]string, 0, len(m.UI.PersistActions))
+		for _, raw := range m.UI.PersistActions {
+			rule := strings.TrimSpace(raw)
+			if rule == "" || strings.ContainsAny(rule, "\x00\r\n\t") {
+				return fmt.Errorf("invalid ui.persistActions entry %q", raw)
+			}
+			if seenPersist[rule] {
+				continue
+			}
+			seenPersist[rule] = true
+			normalizedPersist = append(normalizedPersist, rule)
+		}
+		m.UI.PersistActions = normalizedPersist
 	}
 	railIDs := map[string]bool{}
 	for i := range m.UI.Rail {

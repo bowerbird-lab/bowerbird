@@ -1938,6 +1938,9 @@ func renderNativePluginPreview(cx *nsgocore.Scope, host *Host, ws *Workspace, ct
 	bridge := newPluginGPUBridge(cx, ctrl, postUI, item)
 	if pl != nil {
 		bridge.setTelemetry(host, pl.Manifest.ID, pl.Manifest.Preview.NativeEntry)
+		if host != nil {
+			bridge.uiHost.setPersist(host.pluginHost, pl)
+		}
 	}
 
 	if ws != nil {
@@ -2500,21 +2503,15 @@ func makePreviewWasmHostCall(
 			}
 			if nodeRaw != nil {
 				if parsed, ok := parsePluginUINode(nodeRaw); ok {
-					bridge.postUI(func() {
-						bridge.uiHost.rootSig.Set(&parsed)
-					})
+					bridge.uiHost.setRoot(&parsed)
 					return map[string]any{"ok": true}, nil
 				}
 			}
-			bridge.postUI(func() {
-				bridge.uiHost.rootSig.Set(nil)
-			})
+			bridge.uiHost.setRoot(nil)
 			return map[string]any{"ok": true}, nil
 
 		case "ui.clear":
-			bridge.postUI(func() {
-				bridge.uiHost.rootSig.Set(nil)
-			})
+			bridge.uiHost.setRoot(nil)
 			return map[string]any{"ok": true}, nil
 
 		case "ui.renderStage":

@@ -56,6 +56,18 @@
         "title": "印象派画笔预览",
         "icon": "icon.svg"
       }
+    ],
+    "persistActions": [
+      "imp.viewMode",
+      "imp.framing",
+      "imp.density",
+      "imp.brushScale",
+      "imp.cursorTool",
+      "imp.motion",
+      "imp.shadows",
+      "imp.shadowDepth",
+      "imp.autoOrbit",
+      "imp.paper"
     ]
   }
 }

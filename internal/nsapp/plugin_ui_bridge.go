@@ -3,6 +3,7 @@ package nsapp
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -137,6 +138,11 @@ type pluginUIHost struct {
 	imageVer         *nsgocore.Signal[uint64]
 	postUI           func(func())
 	onAct            func(actionID string, value any)
+	pluginHost       *plugin.Host
+	pluginID         string
+	persistRules     []string
+	persistMu        sync.Mutex
+	restoredRules    map[string]bool
 
 	imagesMu   sync.RWMutex
 	images     map[string]nsgocore.ImageSource
@@ -156,6 +162,261 @@ func (u *pluginUIHost) setWorkspace(host *Host, ws *Workspace) {
 	}
 	u.host = host
 	u.ws = ws
+}
+
+type persistedUIAction struct {
+	ActionID string `json:"actionId"`
+	Value    any    `json:"value,omitempty"`
+}
+
+func (u *pluginUIHost) setPersist(ph *plugin.Host, pl *plugin.Plugin) {
+	if u == nil || ph == nil || pl == nil || len(pl.Manifest.UI.PersistActions) == 0 {
+		return
+	}
+	rules := make([]string, len(pl.Manifest.UI.PersistActions))
+	copy(rules, pl.Manifest.UI.PersistActions)
+	u.persistMu.Lock()
+	u.pluginHost = ph
+	u.pluginID = pl.Manifest.ID
+	u.persistRules = rules
+	if u.restoredRules == nil {
+		u.restoredRules = make(map[string]bool, len(rules))
+	}
+	u.persistMu.Unlock()
+}
+
+func (u *pluginUIHost) matchPersistRule(actionID string) (string, bool) {
+	if u == nil || actionID == "" {
+		return "", false
+	}
+	u.persistMu.Lock()
+	rules := u.persistRules
+	u.persistMu.Unlock()
+	for _, rule := range rules {
+		if strings.HasSuffix(rule, ":") {
+			if strings.HasPrefix(actionID, rule) && len(actionID) > len(rule) {
+				return rule, true
+			}
+		} else if actionID == rule {
+			return rule, true
+		}
+	}
+	return "", false
+}
+
+func (u *pluginUIHost) emitAction(actionID string, value any) {
+	if u == nil || actionID == "" {
+		return
+	}
+	if rule, ok := u.matchPersistRule(actionID); ok {
+		u.persistMu.Lock()
+		ph := u.pluginHost
+		pid := u.pluginID
+		if u.restoredRules == nil {
+			u.restoredRules = make(map[string]bool)
+		}
+		u.restoredRules[rule] = true
+		u.persistMu.Unlock()
+		if ph != nil && pid != "" {
+			if raw, err := json.Marshal(persistedUIAction{ActionID: actionID, Value: value}); err == nil {
+				_ = ph.StorageSet(pid, "ui:"+rule, string(raw), nil)
+			}
+		}
+	}
+	if u.onAct != nil {
+		u.onAct(actionID, value)
+	}
+}
+
+func (u *pluginUIHost) setRoot(node *pluginUINode) {
+	if u == nil {
+		return
+	}
+	u.postUI(func() {
+		u.rootSig.Set(node)
+	})
+	if node != nil {
+		u.restorePersistedUIActions(*node)
+	}
+}
+
+func (u *pluginUIHost) setSidebar(node *pluginUINode) {
+	if u == nil {
+		return
+	}
+	u.postUI(func() {
+		u.sidebarSig.Set(node)
+	})
+	if node != nil {
+		u.restorePersistedUIActions(*node)
+	}
+}
+
+func (u *pluginUIHost) setInspector(node *pluginUINode) {
+	if u == nil {
+		return
+	}
+	u.postUI(func() {
+		u.inspectorSig.Set(node)
+	})
+	if node != nil {
+		u.restorePersistedUIActions(*node)
+	}
+}
+
+func (u *pluginUIHost) setHeader(content, actions *pluginUINode) {
+	if u == nil {
+		return
+	}
+	u.postUI(func() {
+		u.headerContentSig.Set(content)
+		u.headerActionsSig.Set(actions)
+	})
+	if content != nil {
+		u.restorePersistedUIActions(*content)
+	}
+	if actions != nil {
+		u.restorePersistedUIActions(*actions)
+	}
+}
+
+func collectPluginUINodes(root pluginUINode, out *[]pluginUINode) {
+	*out = append(*out, root)
+	for _, ch := range root.Children {
+		collectPluginUINodes(ch, out)
+	}
+}
+
+func (u *pluginUIHost) restorePersistedUIActions(root pluginUINode) {
+	if u == nil || u.onAct == nil {
+		return
+	}
+	u.persistMu.Lock()
+	ph := u.pluginHost
+	pid := u.pluginID
+	rules := u.persistRules
+	u.persistMu.Unlock()
+	if ph == nil || pid == "" || len(rules) == 0 {
+		return
+	}
+	var nodes []pluginUINode
+	collectPluginUINodes(root, &nodes)
+	if len(nodes) == 0 {
+		return
+	}
+	var toDispatch []persistedUIAction
+	for _, rule := range rules {
+		u.persistMu.Lock()
+		done := u.restoredRules[rule]
+		u.persistMu.Unlock()
+		if done {
+			continue
+		}
+		if strings.HasSuffix(rule, ":") {
+			var group []pluginUINode
+			for _, n := range nodes {
+				if strings.HasPrefix(n.ActionID, rule) && len(n.ActionID) > len(rule) {
+					switch strings.ToLower(strings.TrimSpace(n.Type)) {
+					case "button", "navitem", "iconbutton", "card", "swatch":
+						group = append(group, n)
+					}
+				}
+			}
+			if len(group) == 0 {
+				continue
+			}
+			raw, ok, err := ph.StorageGet(pid, "ui:"+rule)
+			u.persistMu.Lock()
+			u.restoredRules[rule] = true
+			u.persistMu.Unlock()
+			if err != nil || !ok || raw == "" {
+				continue
+			}
+			var saved persistedUIAction
+			if err := json.Unmarshal([]byte(raw), &saved); err != nil || saved.ActionID == "" {
+				continue
+			}
+			for _, n := range group {
+				if n.ActionID != saved.ActionID {
+					continue
+				}
+				if !n.Active && !strings.EqualFold(strings.TrimSpace(n.Variant), "primary") {
+					val := saved.Value
+					if strings.EqualFold(strings.TrimSpace(n.Type), "swatch") && val == nil {
+						val = n.Color
+					}
+					toDispatch = append(toDispatch, persistedUIAction{ActionID: n.ActionID, Value: val})
+				}
+				break
+			}
+			continue
+		}
+		var target *pluginUINode
+		for i := range nodes {
+			if nodes[i].ActionID == rule {
+				target = &nodes[i]
+				break
+			}
+		}
+		if target == nil {
+			continue
+		}
+		nodeType := strings.ToLower(strings.TrimSpace(target.Type))
+		if nodeType == "select" && len(target.Options) == 0 {
+			continue
+		}
+		raw, ok, err := ph.StorageGet(pid, "ui:"+rule)
+		u.persistMu.Lock()
+		u.restoredRules[rule] = true
+		u.persistMu.Unlock()
+		if err != nil || !ok || raw == "" {
+			continue
+		}
+		var saved persistedUIAction
+		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+			continue
+		}
+		switch nodeType {
+		case "select":
+			sv, ok := saved.Value.(string)
+			if !ok || sv == target.TextValue {
+				continue
+			}
+			valid := false
+			for _, opt := range target.Options {
+				if opt.Value == sv {
+					valid = true
+					break
+				}
+			}
+			if valid {
+				toDispatch = append(toDispatch, persistedUIAction{ActionID: target.ActionID, Value: sv})
+			}
+		case "toggle":
+			bv, ok := saved.Value.(bool)
+			if !ok || bv == target.Checked {
+				continue
+			}
+			toDispatch = append(toDispatch, persistedUIAction{ActionID: target.ActionID, Value: bv})
+		case "input", "textarea":
+			sv, ok := saved.Value.(string)
+			if !ok || sv == target.TextValue {
+				continue
+			}
+			toDispatch = append(toDispatch, persistedUIAction{ActionID: target.ActionID, Value: sv})
+		case "swatch":
+			if !target.Active {
+				val := saved.Value
+				if val == nil {
+					val = target.Color
+				}
+				toDispatch = append(toDispatch, persistedUIAction{ActionID: target.ActionID, Value: val})
+			}
+		}
+	}
+	for _, act := range toDispatch {
+		u.onAct(act.ActionID, act.Value)
+	}
 }
 
 func (u *pluginUIHost) updateCamera(x, y, zoom, vw, vh float64) {
@@ -276,9 +537,7 @@ func newPluginUIHost(cx *nsgocore.Scope, postUI func(func()), onAct func(actionI
 func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 	renderFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		if len(args) == 0 || args[0].IsNull() || args[0].IsUndefined() {
-			u.postUI(func() {
-				u.rootSig.Set(nil)
-			})
+			u.setRoot(nil)
 			return moejs.Undefined(), nil
 		}
 		raw, err := rt.ToGo(args[0])
@@ -289,16 +548,12 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 		if !ok {
 			return moejs.Undefined(), errors.New("ui.render requires a valid node object")
 		}
-		u.postUI(func() {
-			u.rootSig.Set(&node)
-		})
+		u.setRoot(&node)
 		return moejs.Undefined(), nil
 	})
 
 	clearFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
-		u.postUI(func() {
-			u.rootSig.Set(nil)
-		})
+		u.setRoot(nil)
 		return moejs.Undefined(), nil
 	})
 
@@ -332,9 +587,7 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 
 	renderSidebarFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		if len(args) == 0 || args[0].IsNull() || args[0].IsUndefined() {
-			u.postUI(func() {
-				u.sidebarSig.Set(nil)
-			})
+			u.setSidebar(nil)
 			return moejs.Undefined(), nil
 		}
 		raw, err := rt.ToGo(args[0])
@@ -345,24 +598,18 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 		if !ok {
 			return moejs.Undefined(), errors.New("ui.renderSidebar requires a valid node object")
 		}
-		u.postUI(func() {
-			u.sidebarSig.Set(&node)
-		})
+		u.setSidebar(&node)
 		return moejs.Undefined(), nil
 	})
 
 	clearSidebarFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
-		u.postUI(func() {
-			u.sidebarSig.Set(nil)
-		})
+		u.setSidebar(nil)
 		return moejs.Undefined(), nil
 	})
 
 	renderInspectorFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		if len(args) == 0 || args[0].IsNull() || args[0].IsUndefined() {
-			u.postUI(func() {
-				u.inspectorSig.Set(nil)
-			})
+			u.setInspector(nil)
 			return moejs.Undefined(), nil
 		}
 		raw, err := rt.ToGo(args[0])
@@ -373,16 +620,12 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 		if !ok {
 			return moejs.Undefined(), errors.New("ui.renderInspector requires a valid node object")
 		}
-		u.postUI(func() {
-			u.inspectorSig.Set(&node)
-		})
+		u.setInspector(&node)
 		return moejs.Undefined(), nil
 	})
 
 	clearInspectorFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
-		u.postUI(func() {
-			u.inspectorSig.Set(nil)
-		})
+		u.setInspector(nil)
 		return moejs.Undefined(), nil
 	})
 
@@ -417,18 +660,12 @@ func (u *pluginUIHost) installBinding(rt *moejs.Runtime) map[string]any {
 				actionsNode = &parsed
 			}
 		}
-		u.postUI(func() {
-			u.headerContentSig.Set(contentNode)
-			u.headerActionsSig.Set(actionsNode)
-		})
+		u.setHeader(contentNode, actionsNode)
 		return moejs.Undefined(), nil
 	})
 
 	clearHeaderFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
-		u.postUI(func() {
-			u.headerContentSig.Set(nil)
-			u.headerActionsSig.Set(nil)
-		})
+		u.setHeader(nil, nil)
 		return moejs.Undefined(), nil
 	})
 
@@ -1041,9 +1278,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				Style:    style,
 				Children: u.renderChildren(cx, n.Children, embedded),
 				OnPress: func(nsgocore.PressEvent) {
-					if u.onAct != nil {
-						u.onAct(actionID, nil)
-					}
+					u.emitAction(actionID, nil)
 				},
 			}
 		}
@@ -1551,9 +1786,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				}
 			},
 			OnPress: func(nsgocore.PressEvent) {
-				if u.onAct != nil && actionID != "" {
-					u.onAct(actionID, colHex)
-				}
+				u.emitAction(actionID, colHex)
 			},
 			Children: []nsgocore.Node{
 				nsgocore.View{
@@ -1600,9 +1833,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				}
 			},
 			OnPress: func(nsgocore.PressEvent) {
-				if u.onAct != nil && actionID != "" {
-					u.onAct(actionID, n.Value)
-				}
+				u.emitAction(actionID, n.Value)
 			},
 			Children: []nsgocore.Node{
 				nsgocore.View{
@@ -1712,8 +1943,8 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 					}
 				},
 				OnPress: func(nsgocore.PressEvent) {
-					if !disabled && u.onAct != nil && actionID != "" {
-						u.onAct(actionID, nil)
+					if !disabled {
+						u.emitAction(actionID, nil)
 					}
 				},
 				Children: []nsgocore.Node{
@@ -1738,9 +1969,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			Disabled: func() bool { return disabled },
 			OnPress: func() {
 				cx.DismissKeyboard()
-				if u.onAct != nil && actionID != "" {
-					u.onAct(actionID, nil)
-				}
+				u.emitAction(actionID, nil)
 			},
 		}
 
@@ -1791,9 +2020,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				u.inputSynced[actionID] = v
 				u.inputsMu.Unlock()
 				sig.Set(v)
-				if u.onAct != nil && actionID != "" {
-					u.onAct(actionID, v)
-				}
+				u.emitAction(actionID, v)
 			},
 		})
 
@@ -1819,9 +2046,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			Disabled:    func() bool { return n.Disabled },
 			Style:       style,
 			OnChange: func(v string) {
-				if u.onAct != nil && actionID != "" {
-					u.onAct(actionID, v)
-				}
+				u.emitAction(actionID, v)
 			},
 		})
 
@@ -1871,9 +2096,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				Role:     nsgocore.RoleButton,
 				Children: []nsgocore.Node{imgNode},
 				OnPress: func(nsgocore.PressEvent) {
-					if u.onAct != nil {
-						u.onAct(actionID, nil)
-					}
+					u.emitAction(actionID, nil)
 				},
 			}
 		}
@@ -1911,9 +2134,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 			}
 			captured := ic
 			children = append(children, appui.GhostIconButton("plugin-sidebar-hdr-"+actionID, func() *icons.Icon { return captured }, n.Text, 24, func() {
-				if u.onAct != nil {
-					u.onAct(actionID, nil)
-				}
+				u.emitAction(actionID, nil)
 			}))
 		}
 		return nsgocore.View{
@@ -2017,20 +2238,16 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				}
 			},
 			OnPress: func(nsgocore.PressEvent) {
-				if u.onAct != nil && actionID != "" {
-					u.onAct(actionID, nil)
-				}
+				u.emitAction(actionID, nil)
 			},
 			Children: rowChildren,
 		}
 		if ctxActionID != "" {
 			view.OnContextMenu = func(ev nsgocore.ContextMenuEvent) {
-				if u.onAct != nil {
-					u.onAct(ctxActionID, map[string]any{
-						"pageX": float64(ev.PagePosition.X),
-						"pageY": float64(ev.PagePosition.Y),
-					})
-				}
+				u.emitAction(ctxActionID, map[string]any{
+					"pageX": float64(ev.PagePosition.X),
+					"pageY": float64(ev.PagePosition.Y),
+				})
 			}
 		}
 		return view
@@ -2111,8 +2328,8 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				}
 			},
 			OnPress: func(nsgocore.PressEvent) {
-				if !disabled && u.onAct != nil && actionID != "" {
-					u.onAct(actionID, nil)
+				if !disabled {
+					u.emitAction(actionID, nil)
 				}
 			},
 			Children: children,
@@ -2200,9 +2417,7 @@ func (u *pluginUIHost) renderNode(cx *nsgocore.Scope, n pluginUINode, embedded b
 				}
 			},
 			OnPress: func(nsgocore.PressEvent) {
-				if u.onAct != nil && actionID != "" {
-					u.onAct(actionID, !checked)
-				}
+				u.emitAction(actionID, !checked)
 			},
 			Children: children,
 		}

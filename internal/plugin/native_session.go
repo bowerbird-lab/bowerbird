@@ -364,6 +364,7 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 		"settings": map[string]any{
 			"get": getSetting,
 		},
+		"storage":   s.host.buildStorageBindingAsync(s.rt, s.loop, opts.Plugin, s),
 		"log":       logFn,
 		"setStatus": setStatus,
 	}

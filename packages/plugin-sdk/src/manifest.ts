@@ -93,6 +93,7 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
     inspector?: Array<Record<string, unknown>>;
     rail?: Array<Record<string, unknown>>;
     search?: Array<Record<string, unknown>>;
+    persistActions?: unknown;
   } | undefined;
   const hasUI = Boolean(
     ui &&
@@ -191,6 +192,22 @@ export function validatePluginManifest(manifest: unknown): ManifestValidationRes
           errors.push(`Plugin inspector icon must stay inside its directory: '${icon}'`);
         } else {
           seenActionIds.add(id);
+        }
+      }
+    }
+    if (ui.persistActions !== undefined) {
+      if (!Array.isArray(ui.persistActions)) {
+        errors.push("'ui.persistActions' must be an array of strings");
+      } else {
+        for (const raw of ui.persistActions) {
+          if (typeof raw !== "string") {
+            errors.push("'ui.persistActions' entries must be strings");
+            break;
+          }
+          const rule = raw.trim();
+          if (!rule || /[\0\r\n\t]/.test(rule)) {
+            errors.push(`Invalid ui.persistActions entry '${raw}'`);
+          }
         }
       }
     }

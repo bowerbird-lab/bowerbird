@@ -158,6 +158,7 @@ export interface PluginManifest {
     inspector?: Array<{ id: string; type: "window" | "preview"; title: string; window?: string; icon?: string; placement?: "footer" | "more" }>;
     rail?: Array<{ id: string; type: "window" | "page"; title: string; window?: string; page?: string; icon?: string }>;
     search?: Array<{ id: string; type: "window" | "page" | "aiSearch"; title: string; window?: string; page?: string; icon?: string }>;
+    persistActions?: string[];
   };
   mcp?: PluginMCP;
   settings?: PluginSetting[];
@@ -382,6 +383,16 @@ export interface HostFetchInit {
 export interface HostSettings {
   get(key: string): string;
   get(key: string, fallback: string): string;
+}
+
+export interface HostStorageAPI {
+  get(key: string): string | null;
+  set(key: string, value: string): void;
+  remove(key: string): void;
+  keys(prefix?: string): string[];
+  getAll(prefix?: string): Record<string, string>;
+  setMany(entries: Record<string, string>): void;
+  clear(prefix?: string): void;
 }
 
 export interface HostSQLiteExecResult {
@@ -711,6 +722,7 @@ export interface PluginMCPToolResult {
 export interface PluginHost {
   fetch(input: string | URL, init?: HostFetchInit): Promise<Response>;
   settings: HostSettings;
+  storage?: HostStorageAPI;
   spawn(command: string, args?: string[]): string;
   platformOpen?(url: string): void;
   media?: HostMediaAPI;
@@ -1074,6 +1086,12 @@ export interface NativeStorageAPI {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
   remove(key: string): Promise<void>;
+  keys?(prefix?: string): Promise<string[]>;
+  getAll?(prefix?: string): Promise<Record<string, string>>;
+  setMany?(entries: Record<string, string>): Promise<void>;
+  clear?(prefix?: string): Promise<void>;
+  getJSON?<T = unknown>(key: string): Promise<T | null>;
+  setJSON?<T = unknown>(key: string, value: T): Promise<void>;
 }
 
 export interface NativeViewportDimensions {
@@ -1125,7 +1143,9 @@ export interface NativeViewportEvent {
     | "contextMenu"
     | "previewOpened"
     | "previewClosed"
-    | "previewStateChanged";
+    | "previewStateChanged"
+    | "storageChanged";
+  keys?: string[];
   itemId?: string;
   open?: boolean;
   width?: number;

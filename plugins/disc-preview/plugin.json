@@ -56,6 +56,16 @@
         "title": "3D 碟片预览",
         "icon": "icon.svg"
       }
+    ],
+    "persistActions": [
+      "disc.spin",
+      "disc.wave",
+      "disc.bulge",
+      "disc.hoverLift",
+      "disc.surface",
+      "disc.hub",
+      "disc.accent",
+      "disc.backdrop"
     ]
   }
 }
