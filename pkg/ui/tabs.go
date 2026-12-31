@@ -64,7 +64,7 @@ func styledTabs[T comparable](cx *nsgocore.Scope, spec TabsSpec[T]) nsgocore.Nod
 		}
 		var content []nsgocore.Node
 		if o.Icon != nil {
-			content = append(content, nsui.Icon(o.Icon, AdaptivePoints(cx, 13, 15), func() nsgocore.Color {
+			content = append(content, Icon(o.Icon, AdaptivePoints(cx, 13, 15), func() nsgocore.Color {
 				if selected() {
 					return colors.Text()
 				}

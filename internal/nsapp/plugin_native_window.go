@@ -1,10 +1,9 @@
 package nsapp
 
 import (
+	appui "bowerbird/pkg/ui"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -23,6 +22,15 @@ func isNativePluginTab(tab pluginWindowTab) bool {
 }
 
 func renderNativePluginWindowPane(cx *nsgocore.Scope, host *Host, pl *plugin.Plugin, tab pluginWindowTab) nsgocore.Node {
+	if tab.Entry.GPU {
+		item := tab.Item
+		if host != nil && host.svc != nil && item.ID != "" {
+			if loaded, err := host.svc.GetItem(item.ID); err == nil && loaded != nil {
+				item = *loaded
+			}
+		}
+		return renderNativePluginSurface(cx, host, nil, pl, tab.Entry, item, "plugin-window-native-gpu")
+	}
 	colors := ui.ColorsOf(cx)
 	statusText := nsgocore.NewSignal(cx, "")
 	var postUI func(func())
@@ -38,12 +46,9 @@ func renderNativePluginWindowPane(cx *nsgocore.Scope, host *Host, pl *plugin.Plu
 		sessMu.RUnlock()
 		dispatchPluginUIAction(s, actionID, value)
 	})
-
-	storagePath := ""
-	if host != nil && host.userDataDir != "" && pl != nil {
-		storagePath = filepath.Join(host.userDataDir, "plugin-storage", pl.Manifest.ID+".json")
+	if host != nil {
+		uiHost.setPersist(host.pluginHost, pl)
 	}
-	storage := newPluginNativeStorage(storagePath)
 
 	item := tab.Item
 	if host != nil && host.svc != nil && item.ID != "" {
@@ -68,7 +73,6 @@ func renderNativePluginWindowPane(cx *nsgocore.Scope, host *Host, pl *plugin.Plu
 					"assets": map[string]any{
 						"save": nativeAssetSaveFunc(rt, loop, host, pl, item),
 					},
-					"storage": storage.installBinding(rt, loop),
 				}, nil
 			},
 			OnStatus: func(text string) {
@@ -124,7 +128,7 @@ func renderNativePluginWindowPane(cx *nsgocore.Scope, host *Host, pl *plugin.Plu
 						JustifyContent: nsgocore.JustifyCenter,
 					},
 					Children: []nsgocore.Node{
-						ui.Text(msg, 13, ui.Medium, colors.Muted),
+						appui.Text(msg, 13, ui.Medium, colors.Muted),
 					},
 				}
 			}),
@@ -273,101 +277,4 @@ func nativeAssetSaveFunc(rt *moejs.Runtime, loop *eventloop.Loop, host *Host, pl
 		}()
 		return p, nil
 	})
-}
-
-type pluginNativeStorage struct {
-	mu   sync.Mutex
-	path string
-	data map[string]string
-}
-
-func newPluginNativeStorage(path string) *pluginNativeStorage {
-	s := &pluginNativeStorage{
-		path: path,
-		data: make(map[string]string),
-	}
-	if path != "" {
-		if raw, err := os.ReadFile(path); err == nil {
-			_ = json.Unmarshal(raw, &s.data)
-		}
-	}
-	return s
-}
-
-func (s *pluginNativeStorage) persistLocked() error {
-	if s.path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(s.data)
-	if err != nil {
-		return err
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
-}
-
-func (s *pluginNativeStorage) installBinding(rt *moejs.Runtime, loop *eventloop.Loop) map[string]any {
-	getFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
-		p, settle := loop.NewPromise()
-		key := strings.TrimSpace(moejs.Arg(args, 0).String())
-		s.mu.Lock()
-		val, ok := s.data[key]
-		s.mu.Unlock()
-		settle(func(*moejs.Runtime) (moejs.Value, error) {
-			if !ok {
-				return moejs.Null(), nil
-			}
-			return moejs.String(val), nil
-		})
-		return p, nil
-	})
-
-	setFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
-		p, settle := loop.NewPromise()
-		key := strings.TrimSpace(moejs.Arg(args, 0).String())
-		val := moejs.Arg(args, 1).String()
-		go func() {
-			s.mu.Lock()
-			s.data[key] = val
-			err := s.persistLocked()
-			s.mu.Unlock()
-			settle(func(*moejs.Runtime) (moejs.Value, error) {
-				if err != nil {
-					return moejs.Undefined(), err
-				}
-				return moejs.Undefined(), nil
-			})
-		}()
-		return p, nil
-	})
-
-	removeFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
-		p, settle := loop.NewPromise()
-		key := strings.TrimSpace(moejs.Arg(args, 0).String())
-		go func() {
-			s.mu.Lock()
-			delete(s.data, key)
-			err := s.persistLocked()
-			s.mu.Unlock()
-			settle(func(*moejs.Runtime) (moejs.Value, error) {
-				if err != nil {
-					return moejs.Undefined(), err
-				}
-				return moejs.Undefined(), nil
-			})
-		}()
-		return p, nil
-	})
-
-	return map[string]any{
-		"get":    getFn,
-		"set":    setFn,
-		"remove": removeFn,
-	}
 }

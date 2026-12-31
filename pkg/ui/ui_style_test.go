@@ -145,7 +145,7 @@ func TestUIStyle_FormsAndFeedback(t *testing.T) {
 				Accordion(cx, AccordionSpec{
 					TestID: "ui-accordion",
 					Entries: []AccordionEntry{
-						{TestID: "ui-acc-one", Title: "Advanced", Content: nsui.Text("Body", 12, nsui.Regular, nsui.ColorsOf(cx).Text)},
+						{TestID: "ui-acc-one", Title: "Advanced", Content: Text("Body", 12, nsui.Regular, nsui.ColorsOf(cx).Text)},
 					},
 					Open:         func(i int) bool { return accordion.Get() == i },
 					OnOpenChange: func(i int, open bool) { accordion.Set(i) },

@@ -155,7 +155,7 @@ func HairlineDivider(cx *nsgocore.Scope, margin nsgocore.Edges) nsgocore.Node {
 	colors := nsui.ColorsOf(cx)
 	return nsgocore.View{
 		Style:     nsgocore.Style{Height: nsgocore.Pt(1), Margin: margin},
-		StyleFunc: nsui.Filled(colors.Border),
+		StyleFunc: Filled(colors.Border),
 	}
 }
 
@@ -187,7 +187,7 @@ func EmptyState(cx *nsgocore.Scope, icon func() *icons.Icon, title, subtitle, ac
 		})
 	}
 	if title != "" {
-		children = append(children, nsui.Text(title, titleSize, nsui.Semibold, colors.Text))
+		children = append(children, Text(title, titleSize, nsui.Semibold, colors.Text))
 	}
 	if subtitle != "" {
 		children = append(children, nsgocore.Text{
@@ -198,7 +198,7 @@ func EmptyState(cx *nsgocore.Scope, icon func() *icons.Icon, title, subtitle, ac
 				TextAlign:  nsgocore.TextAlignCenter,
 				MaxWidth:   nsgocore.Pt(AdaptivePoints(cx, 340, 300)),
 			},
-			StyleFunc: nsui.Colored(colors.Muted),
+			StyleFunc: Colored(colors.Muted),
 		})
 	}
 	if actionLabel != "" && onAction != nil {
@@ -232,7 +232,7 @@ func SectionHeader(cx *nsgocore.Scope, title string, trailing nsgocore.Node) nsg
 	colors := nsui.ColorsOf(cx)
 	fontSize := AdaptivePoints(cx, 11, 12)
 	children := []nsgocore.Node{
-		nsui.Text(title, fontSize, nsui.Semibold, colors.Muted),
+		Text(title, fontSize, nsui.Semibold, colors.Muted),
 	}
 	if trailing != nil {
 		children = append(children, trailing)

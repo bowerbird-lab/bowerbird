@@ -76,8 +76,8 @@ func TestGalleryPlan_JustifiedGridListAndSpatialQueries(t *testing.T) {
 
 	legacyRows := ComputeJustifiedRows(items, 720, 180, 10, true, 24)
 	plan := BuildJustifiedPlan(ratios, 720, 180, 10, true, 24)
-	if len(plan.Rows) != len(legacyRows) || len(plan.Slots) != len(items) {
-		t.Fatalf("plan rows=%d slots=%d, want rows=%d slots=%d", len(plan.Rows), len(plan.Slots), len(legacyRows), len(items))
+	if len(plan.Rows) != len(legacyRows) || plan.SlotCount() != len(items) {
+		t.Fatalf("plan rows=%d slots=%d, want rows=%d slots=%d", len(plan.Rows), plan.SlotCount(), len(legacyRows), len(items))
 	}
 	for r, lr := range legacyRows {
 		pr := plan.Rows[r]
@@ -85,14 +85,14 @@ func TestGalleryPlan_JustifiedGridListAndSpatialQueries(t *testing.T) {
 			t.Fatalf("row %d mismatch: plan=%+v legacy=%+v", r, pr, lr)
 		}
 		for k, lt := range lr.Tiles {
-			ps := plan.Slots[pr.Start+k]
+			ps := plan.SlotAt(pr.Start + k)
 			if ps.W != lt.Width || ps.H != lt.Height {
 				t.Fatalf("tile %d,%d mismatch: plan=%+v legacy=%+v", r, k, ps, lt)
 			}
 		}
 	}
 
-	s2 := plan.Slots[2]
+	s2 := plan.SlotAt(2)
 	if got := plan.IndexAtPoint(s2.X+s2.W*0.5, s2.Y+s2.FullH*0.5); got != 2 {
 		t.Fatalf("IndexAtPoint(slot 2 center) = %d, want 2", got)
 	}

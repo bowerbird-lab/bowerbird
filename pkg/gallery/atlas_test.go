@@ -1,6 +1,7 @@
 package gallery
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -137,12 +138,14 @@ func TestAtlasConfigureLoCapacity(t *testing.T) {
 	defer a.Close()
 
 	a.ConfigureForDevice(4096)
-	if cap4k := a.LoCapacity(); cap4k != 4096 {
-		t.Fatalf("LoCapacity(4096) = %d, want 4096", cap4k)
+	wantBig := atlasLoGridBig * atlasLoGridBig
+	if cap4k := a.LoCapacity(); cap4k != wantBig {
+		t.Fatalf("LoCapacity(4096) = %d, want %d", cap4k, wantBig)
 	}
 	a.ConfigureForDevice(2048)
-	if cap2k := a.LoCapacity(); cap2k != 1024 {
-		t.Fatalf("LoCapacity(2048) = %d, want 1024", cap2k)
+	wantMid := atlasLoGridMid * atlasLoGridMid
+	if cap2k := a.LoCapacity(); cap2k != wantMid {
+		t.Fatalf("LoCapacity(2048) = %d, want %d", cap2k, wantMid)
 	}
 }
 
@@ -272,5 +275,111 @@ func TestAtlasResolveFrameBatchCacheHitAndPool(t *testing.T) {
 	out = a.ResolveFrame(4, true, nodes, indices, nil, out)
 	if out[0].ready || node.atlasLoSlot != -1 || node.atlasHiSlot != -1 {
 		t.Fatalf("expected ResetGPUState to invalidate slot hints, got ready=%v lo=%d hi=%d", out[0].ready, node.atlasLoSlot, node.atlasHiSlot)
+	}
+}
+
+func TestAtlasTrimIdleKeepsActiveAndEvictsOld(t *testing.T) {
+	a := newCanvasAtlas()
+	defer a.Close()
+
+	src := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for i := range 10 {
+		path := fmt.Sprintf("img-%d", i)
+		a.mu.Lock()
+		a.curFrame = uint64(i + 1)
+		a.mu.Unlock()
+		a.completeDecode(decodeJob{path: path, wantHi: true, hiTile: 128, loTile: 64, gen: a.gen}, src)
+	}
+	a.mu.Lock()
+	for i := range 10 {
+		p := fmt.Sprintf("img-%d", i)
+		if idx, ok := a.hiByP[p]; ok {
+			a.hiSlots[idx].uploading = false
+			a.hiSlots[idx].resident = true
+			a.hiSlots[idx].lastUsed = uint64(i + 1)
+		}
+		if idx, ok := a.loByP[p]; ok {
+			a.loSlots[idx].uploading = false
+			a.loSlots[idx].resident = true
+			a.loSlots[idx].lastUsed = uint64(i + 1)
+		}
+	}
+	a.curFrame = 10
+	a.mu.Unlock()
+
+	evHi, evLo := a.TrimIdle(3, 4)
+	if evHi != 7 || evLo != 6 {
+		t.Fatalf("TrimIdle(3, 4) evicted hi=%d lo=%d, want hi=7 lo=6", evHi, evLo)
+	}
+	st := a.Stats()
+	if st.hiUsed != 3 || st.loUsed != 4 {
+		t.Fatalf("Stats after TrimIdle = hi:%d lo:%d, want hi:3 lo:4", st.hiUsed, st.loUsed)
+	}
+	a.mu.Lock()
+	_, keptActive := a.hiByP["img-9"]
+	_, keptPrev := a.hiByP["img-8"]
+	_, droppedOld := a.hiByP["img-0"]
+	_, metaDropped := a.metaByP["img-0"]
+	a.mu.Unlock()
+	if !keptActive || !keptPrev || droppedOld || metaDropped {
+		t.Fatalf("unexpected retention keptActive=%v keptPrev=%v droppedOld=%v metaDropped=%v", keptActive, keptPrev, droppedOld, metaDropped)
+	}
+}
+
+func TestAtlasViewportPriorityPauseAndCancel(t *testing.T) {
+	a := newCanvasAtlas()
+	defer a.Close()
+
+	a.SetViewportState(false, 1, []string{"edge", "center", "preload"})
+	a.mu.Lock()
+	a.curFrame = 10
+	a.pending = []decodeJob{
+		{path: "offscreen", lastFrame: 10, viewGen: 1, priority: 0, gen: a.gen, ctx: a.viewCtx},
+		{path: "preload", lastFrame: 10, viewGen: 1, priority: 100000, gen: a.gen, ctx: a.viewCtx},
+		{path: "edge", lastFrame: 10, viewGen: 1, priority: 5, gen: a.gen, ctx: a.viewCtx},
+		{path: "center", lastFrame: 10, viewGen: 1, priority: 0, gen: a.gen, ctx: a.viewCtx},
+	}
+	a.pendingIdx = map[string]int{"offscreen": 0, "preload": 1, "edge": 2, "center": 3}
+	a.mu.Unlock()
+
+	j1, ok1 := a.popJob()
+	j2, ok2 := a.popJob()
+	j3, ok3 := a.popJob()
+	if !ok1 || j1.path != "center" || !ok2 || j2.path != "edge" || !ok3 || j3.path != "preload" {
+		t.Fatalf("unexpected pop order: (%v,%s) (%v,%s) (%v,%s)", ok1, j1.path, ok2, j2.path, ok3, j3.path)
+	}
+	if _, ok := a.popJob(); ok {
+		t.Fatal("expected offscreen job dropped")
+	}
+
+	a.PauseAndClearPending(2)
+	a.mu.Lock()
+	a.pending = []decodeJob{{path: "center", lastFrame: 11, viewGen: 2, priority: 0, gen: a.gen, ctx: a.viewCtx}}
+	a.pendingIdx = map[string]int{"center": 0}
+	a.mu.Unlock()
+	if _, ok := a.popJob(); ok {
+		t.Fatal("expected popJob blocked while paused")
+	}
+
+	staleCtx := j1.ctx
+	a.SetViewportState(false, 3, []string{"new-center"})
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	a.completeDecode(decodeJob{path: "center", wantHi: false, hiTile: 64, loTile: 32, gen: a.gen, viewGen: 1, ctx: staleCtx}, img)
+	if a.Stats().loUsed != 0 || a.Stats().decodeFails != 0 {
+		t.Fatalf("expected cancelled offscreen decode dropped cleanly without failure, stats=%+v", a.Stats())
+	}
+}
+
+func TestAtlasStatsReportsTextureBytes(t *testing.T) {
+	a := newCanvasAtlas()
+	st := a.Stats()
+	want := int64(atlasHiGrid*atlasHiGrid*atlasHiTileBig*atlasHiTileBig*4) +
+		int64(atlasLoGridBig*atlasLoGridBig*atlasLoTile*atlasLoTile*4)
+	if st.textureBytes != want {
+		t.Fatalf("textureBytes=%d want %d", st.textureBytes, want)
+	}
+	a.Close()
+	if got := a.Stats().textureBytes; got != 0 {
+		t.Fatalf("textureBytes after Close = %d, want 0", got)
 	}
 }

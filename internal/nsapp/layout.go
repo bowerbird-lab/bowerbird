@@ -50,7 +50,7 @@ type uiLayout interface {
 	RenderGalleryHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node
 	ShowFilterBar(ws *Workspace) bool
 	RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.Node
-	RenderSetupActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, openLib func()) nsgocore.Node
+	RenderSetupActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, createLib, openLib func()) nsgocore.Node
 	RenderPreviewHeaderActions(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, overlayCtx PreviewOverlayContext, cur core.Item, kind string, idx, total int) []nsgocore.Node
 	PreviewContainerStyle(cx *nsgocore.Scope, colors ui.Colors) nsgocore.Style
 	SettingsOptions(host *Host) (narrow func() bool, hideHeading bool)
@@ -67,7 +67,7 @@ func previewBaseNavActions(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, i
 	colors := ui.ColorsOf(cx)
 	return []nsgocore.Node{
 		appui.IconButton(appui.IconButtonSpec{TestID: "preview-prev", Icon: icons.ChevronLeft, Label: tr.T("preview.previous"), IconSize: 16, OnPress: func() { ws.StepPreview(-1) }}),
-		ui.Text(fmt.Sprintf("%d / %d", idx+1, total), 12, ui.Medium, colors.Muted),
+		appui.Text(fmt.Sprintf("%d / %d", idx+1, total), 12, ui.Medium, colors.Muted),
 		appui.IconButton(appui.IconButtonSpec{TestID: "preview-next", Icon: icons.ChevronRight, Label: tr.T("preview.next"), IconSize: 16, OnPress: func() { ws.StepPreview(1) }}),
 	}
 }

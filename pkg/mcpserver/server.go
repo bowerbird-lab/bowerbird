@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 
 	"bowerbird/skills"
 
@@ -19,23 +20,31 @@ Use atomic tools in combination to inspect open windows and libraries, search as
 - Item IDs may be passed as raw IDs or library-qualified "<libraryId>:<itemId>" references (copied directly from Bowerbird). Qualified IDs automatically route tool calls to the right library.
 - Before creating new tags or folders, call list_tags and list_folders to match the user's existing taxonomy.
 - Use get_random_items to draw one or more distinct random items from a library (optionally filtered by query, tags, folder, types, color, orientation, size, or rating) for inspiration or creative prompts.
-- Prefer batch operations (get_items, update_item_tags, update_item_folders, batch_update_items, import_items) and kind="thumbnail" for get_item_image.
-- Use import_item for a single asset or import_items for multiple assets (with shared defaults and optional group_as_collection=true) from file_path, url, or base64.
-- Collections / Page Groups (集合 / 页面组) map to variant group tools: get_variant_group, set_variant_group, link_variants, unlink_variant, set_primary_variant (cover / 封面), and reorder_variants.
+- Prefer batch operations (get_items, get_item_images, update_item_tags, update_item_folders, update_items, import_items) and kind="thumbnail" for get_item_images.
+- Use import_items for single or multiple assets (with shared defaults and optional group_as_collection=true) from file_path, url, or base64.
+- Collections / Page Groups (集合 / 页面组) map to get_variant_groups and update_variant_groups (set, link, unlink, set_primary, reorder).
+- Additional capabilities and plugin skills are provided dynamically by installed and enabled plugins. Check the Plugin References section in ` + skills.DefaultSkillURI + ` or call get_skill (with optional reference parameter) before using plugin tools.
 - trash_items requires special Move to Trash permission in Settings -> MCP; permanent deletion and emptying Trash are never exposed.
 - For full query syntax, composable workflows, and guardrails, read the MCP resource ` + skills.DefaultSkillURI + ` or call get_skill.`
 
 type Server struct {
-	backend     Backend
-	mcpServer   *mcp.Server
-	httpHandler http.Handler
-	activity    *activityTracker
+	backend       Backend
+	mcpServer     *mcp.Server
+	httpHandler   http.Handler
+	activity      *activityTracker
+	dynamic       *dynamicRegistry
+	skillMu       sync.RWMutex
+	skillMarkdown string
+	skillRefs     []skills.SkillReference
+	skillURIs     []string
 }
 
 func New(backend Backend) *Server {
 	s := &Server{
-		backend:  backend,
-		activity: newActivityTracker(),
+		backend:       backend,
+		activity:      newActivityTracker(),
+		dynamic:       newDynamicRegistry(),
+		skillMarkdown: skills.DefaultSkillMarkdown,
 	}
 	s.mcpServer = mcp.NewServer(
 		&mcp.Implementation{
@@ -117,6 +126,93 @@ func writeHTTPError(w http.ResponseWriter, status int, code, message string) {
 	})
 }
 
+func (s *Server) currentSkillMarkdown() string {
+	s.skillMu.RLock()
+	defer s.skillMu.RUnlock()
+	if s.skillMarkdown == "" {
+		return skills.DefaultSkillMarkdown
+	}
+	return s.skillMarkdown
+}
+
+func (s *Server) currentSkillRefs() []skills.SkillReference {
+	s.skillMu.RLock()
+	defer s.skillMu.RUnlock()
+	if len(s.skillRefs) == 0 {
+		return nil
+	}
+	out := make([]skills.SkillReference, len(s.skillRefs))
+	copy(out, s.skillRefs)
+	return out
+}
+
+func (s *Server) SyncPluginSkills(refs []skills.SkillReference) {
+	if s == nil || s.mcpServer == nil {
+		return
+	}
+	cleanRefs := skills.NormalizeSkillReferences(refs)
+	composed := skills.ComposeSkillMarkdown(skills.DefaultSkillMarkdown, cleanRefs)
+
+	s.skillMu.Lock()
+	oldURIs := s.skillURIs
+	s.skillRefs = cleanRefs
+	s.skillMarkdown = composed
+	newURIs := make([]string, 0, len(cleanRefs))
+	for _, r := range cleanRefs {
+		newURIs = append(newURIs, r.URI())
+	}
+	s.skillURIs = newURIs
+	s.skillMu.Unlock()
+
+	if len(oldURIs) > 0 {
+		s.mcpServer.RemoveResources(oldURIs...)
+	}
+	s.mcpServer.AddResource(&mcp.Resource{
+		URI:         skills.DefaultSkillURI,
+		Name:        skills.DefaultSkillName,
+		Title:       "Bowerbird MCP Skill",
+		Description: skills.DefaultSkillDescription,
+		MIMEType:    "text/markdown",
+		Size:        int64(len(composed)),
+	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{
+				{
+					URI:      req.Params.URI,
+					MIMEType: "text/markdown",
+					Text:     s.currentSkillMarkdown(),
+				},
+			},
+		}, nil
+	})
+	for _, rawRef := range cleanRefs {
+		ref := rawRef
+		uri := ref.URI()
+		s.mcpServer.AddResource(&mcp.Resource{
+			URI:         uri,
+			Name:        ref.Name,
+			Title:       ref.Name,
+			Description: ref.Description,
+			MIMEType:    "text/markdown",
+			Size:        int64(len(ref.Content)),
+		}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			targetURI := uri
+			if req != nil && req.Params != nil && strings.TrimSpace(req.Params.URI) != "" {
+				targetURI = req.Params.URI
+			}
+			return &mcp.ReadResourceResult{
+				Contents: []*mcp.ResourceContents{
+					{
+						URI:      targetURI,
+						MIMEType: "text/markdown",
+						Text:     ref.Content,
+					},
+				},
+			}, nil
+		})
+	}
+}
+
 func (s *Server) registerResources() {
 	s.mcpServer.AddResource(&mcp.Resource{
 		URI:         skills.DefaultSkillURI,
@@ -124,14 +220,14 @@ func (s *Server) registerResources() {
 		Title:       "Bowerbird MCP Skill",
 		Description: skills.DefaultSkillDescription,
 		MIMEType:    "text/markdown",
-		Size:        int64(len(skills.DefaultSkillMarkdown)),
+		Size:        int64(len(s.currentSkillMarkdown())),
 	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		return &mcp.ReadResourceResult{
 			Contents: []*mcp.ResourceContents{
 				{
 					URI:      req.Params.URI,
 					MIMEType: "text/markdown",
-					Text:     skills.DefaultSkillMarkdown,
+					Text:     s.currentSkillMarkdown(),
 				},
 			},
 		}, nil
@@ -142,14 +238,14 @@ func (s *Server) registerPrompts() {
 	s.mcpServer.AddPrompt(&mcp.Prompt{
 		Name:        "bowerbird-guide",
 		Title:       "Bowerbird MCP Usage Guide",
-		Description: "Load the bundled Bowerbird skill with atomic tool patterns and query syntax.",
+		Description: "Load the bundled Bowerbird skill with atomic tool patterns, query syntax, and enabled plugin references.",
 	}, func(_ context.Context, _ *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
 		return &mcp.GetPromptResult{
 			Description: skills.DefaultSkillDescription,
 			Messages: []*mcp.PromptMessage{
 				{
 					Role:    "user",
-					Content: &mcp.TextContent{Text: skills.DefaultSkillMarkdown},
+					Content: &mcp.TextContent{Text: s.currentSkillMarkdown()},
 				},
 			},
 		}, nil
@@ -171,7 +267,7 @@ func (s *Server) registerPrompts() {
 		if req != nil && req.Params != nil {
 			goal = strings.TrimSpace(req.Params.Arguments["goal"])
 		}
-		text := "Inspect my current Bowerbird selection with get_workspace_context(include_items=true), check existing taxonomy with list_tags and list_folders, inspect thumbnails via get_item_image when visual context is needed, and organize the selected items using batch update tools."
+		text := "Inspect my current Bowerbird selection with get_workspace_context(include_items=true), check existing taxonomy with list_tags and list_folders, inspect thumbnails via get_item_images when visual context is needed, and organize the selected items using batch update tools."
 		if goal != "" {
 			text += "\n\nGoal: " + goal
 		}

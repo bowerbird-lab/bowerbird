@@ -31,6 +31,18 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 		p := ws.prefs.Get()
 		return appui.ResolveShellLayout(appui.ShellLayout(p.ShellLayout), p.ExperimentalInsetUI)
 	})
+	pluginPageNavMemo := nsgocore.NewMemo(cx, func() string {
+		if host != nil {
+			_ = host.PluginVersion()
+		}
+		nav := ws.nav.Get()
+		if pid, _, ok := parsePluginPageNav(nav); ok {
+			if host == nil || host.pluginHost == nil || host.pluginHost.IsEnabled(pid) {
+				return nav
+			}
+		}
+		return ""
+	})
 
 	return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 		var historyBack appui.PredictiveBack
@@ -72,6 +84,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			OnFileDragEnter: contentDrop.OnFileDragEnter,
 			OnFileDragLeave: contentDrop.OnFileDragLeave,
 			OnFileDrop:      contentDrop.OnFileDrop,
+			Desktop:         contentDrop.DesktopProps(),
 			Children: []nsgocore.Node{
 				renderFilterBar(cx, host, ws),
 				nsgocore.View{
@@ -84,9 +97,16 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 							},
 							Else: func(cx *nsgocore.Scope) nsgocore.Node {
 								return nsgocore.Show{
-									When: func() bool { return ws.nav.Get() == NavCanvases },
+									When: func() bool { return pluginPageNavMemo.Get() != "" },
 									Then: func(cx *nsgocore.Scope) nsgocore.Node {
-										return renderCanvasView(cx, host, ws)
+										return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+											nav := pluginPageNavMemo.Get()
+											var node nsgocore.Node
+											cx.Untrack(func() {
+												node = renderPluginWorkspacePage(cx, host, ws, nav)
+											})
+											return node
+										})
 									},
 									Else: func(cx *nsgocore.Scope) nsgocore.Node {
 										return renderGallery(cx, host, ws)
@@ -102,7 +122,7 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 						return renderPreview(cx, host, ws)
 					},
 				},
-				renderImportProgressBar(cx, host, ws, tr),
+				renderBottomProgressBar(cx, host, ws, tr),
 			},
 		}
 
@@ -118,10 +138,29 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 			Rail:          renderSideRail(cx, host, ws),
 			Sidebar:       renderSidebar(cx, host, ws),
 			SidebarFooter: sidebarFooter,
+			HeaderLeading: headerSlot.Leading,
 			Header:        headerSlot.Content,
 			Actions:       headerSlot.Actions,
 			Content:       []nsgocore.Node{contentPane},
-			Right:         renderInspector(cx, host, ws),
+			Right: []nsgocore.Node{
+				nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+					if host != nil {
+						_ = host.PluginVersion()
+					}
+					if _, entry, ok := activePluginPageEntry(host, ws); ok {
+						if slot := ws.PluginPageUI(); slot != nil && slot.Host != nil && slot.Host.HasInspector() {
+							return renderPluginPageInspector(cx, host, ws)
+						}
+						if strings.EqualFold(strings.TrimSpace(entry.Sidebar), "right") {
+							return renderPluginPageSidebar(cx, host, ws)
+						}
+					}
+					return nsgocore.View{
+						Style:    ui.FillRest,
+						Children: renderInspector(cx, host, ws),
+					}
+				}),
+			},
 			BottomBar:     layoutFor(host).RenderBottomBar(cx, host, ws),
 			BottomBarBare: func() bool { return host != nil && host.IsMobile() },
 			ShowBottomBar: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
@@ -132,11 +171,18 @@ func renderWorkspaceShell(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				return host != nil && host.IsMobile()
 			},
 			HideSidebarToggle: func() bool {
-				return host != nil && host.IsMobile() && ws.IsMobileSelectMode()
+				if host != nil && host.IsMobile() {
+					return ws.IsMobileSelectMode()
+				}
+				return isPluginPageNav(ws.nav.Get()) && !hasActivePluginLeftSidebar(host, ws)
 			},
 			FloatingPanels: func() bool {
-				return ws.prefs.Get().LayoutMode == gallery.ModeFreeform && ws.nav.Get() != NavCanvases
+				if isPluginPageNav(ws.nav.Get()) {
+					return ws.IsPluginPanelsFloating()
+				}
+				return ws.prefs.Get().LayoutMode == gallery.ModeFreeform
 			},
+			Glass:       glassFlag(cx, host, ws),
 			ToggleLabel: tr.T("common.toggleSidebar"),
 			RightLabel:  tr.T("inspector.title"),
 		})
@@ -271,7 +317,7 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 									}
 								})
 							}),
-							ui.Textf(func() string {
+							appui.Textf(func() string {
 								d := ws.newLibParentDir.Get()
 								if d == "" {
 									return tr.T("setup.create.noDirectory")
@@ -328,10 +374,10 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 							return nil
 						}
 						nodes := []nsgocore.Node{
-							ui.Text(tr.T("workspace.deleteLastFolderMessage"), 13, ui.Regular, colors.Text),
+							appui.Text(tr.T("workspace.deleteLastFolderMessage"), 13, ui.Regular, colors.Text),
 						}
 						if len(pending.Plan.UnlinkIDs) > 0 {
-							nodes = append(nodes, ui.Text(tr.T("workspace.deleteLastFolderOtherItems"), 12, ui.Regular, colors.Muted))
+							nodes = append(nodes, appui.Text(tr.T("workspace.deleteLastFolderOtherItems"), 12, ui.Regular, colors.Muted))
 						}
 						return nsgocore.View{Style: nsgocore.Style{Gap: 8}, Children: nodes}
 					}),
@@ -356,127 +402,33 @@ func renderWorkspaceModals(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoco
 					}),
 				},
 			}),
+			renderCrossLibraryTransferModal(cx, host, ws, tr),
+			renderBrokenLinksModal(cx, host, ws, tr),
 			renderPeersModal(cx, host, ws),
-			renderCanvasModals(cx, host, ws, tr),
 		}
 	})
 }
 
 func registerWorkspaceShortcuts(cx *nsgocore.Scope, host *Host, ws *Workspace) {
-	settings := core.DefaultShortcutSettings()
-	if ws.svc != nil {
-		settings = ws.svc.GetShortcutSettings()
-	}
-	on := func(accel string, fn func()) {
-		k := AcceleratorForNSGo(accel)
-		if k != "" {
-			cx.OnKey(k, fn)
-		}
-	}
-
-	on(settings.Accelerator(core.ShortcutSearch), func() {
-		if ws.prefs != nil && ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
-			ws.TriggerFreeformSearch()
-			return
-		}
-		if ws.searchRef != nil {
-			ws.searchRef.Focus()
-		}
-	})
-	on(settings.Accelerator(core.ShortcutSelectAll), ws.SelectAll)
-	cx.OnKey("mod+[", func() { ws.GoHistory(-1) })
-	cx.OnKey("mod+]", func() { ws.GoHistory(1) })
-	on(settings.Accelerator(core.ShortcutToggleSidebar), func() {
-		ws.ToggleSidebar()
-	})
-	on(settings.Accelerator(core.ShortcutToggleInspector), func() {
-		ws.ToggleInspector()
-	})
-	on(settings.Accelerator(core.ShortcutTogglePreview), func() {
-		if ws.previewOpen.Get() {
-			ws.ClosePreview()
-			return
-		}
-		if ws.pagesOverlayCoverID != "" {
-			if sel := ws.selectedIDs.Get(); len(sel) > 0 {
-				if pages := ws.variantPagesForCover(ws.pagesOverlayCoverID); len(pages) > 0 {
-					for _, p := range pages {
-						if p.ID == sel[0] {
-							ws.OpenPreview(sel[0])
-							return
-						}
-					}
-				}
-			}
-			ws.OpenPreview(ws.pagesOverlayCoverID)
-			return
-		}
-		if sel := ws.selectedIDs.Get(); len(sel) > 0 {
-			ws.OpenPreview(sel[0])
-		}
-	})
-	on(settings.Accelerator(core.ShortcutDismiss), func() {
-		if ws.previewOpen.Get() {
-			ws.ClosePreview()
-			return
-		}
-		ws.ClearSelection()
-	})
-	on(settings.Accelerator(core.ShortcutMoveLeft), func() {
-		if ws.previewOpen.Get() {
-			ws.StepPreview(-1)
-		} else {
-			ws.MoveSelection(-1)
-		}
-	})
-	on(settings.Accelerator(core.ShortcutMoveRight), func() {
-		if ws.previewOpen.Get() {
-			ws.StepPreview(1)
-		} else {
-			ws.MoveSelection(1)
-		}
-	})
-	on(settings.Accelerator(core.ShortcutOpenSettings), func() {
-		_ = ws.svc.OpenSettingsWindow()
-	})
-	on(settings.Accelerator(core.ShortcutLogs), func() {
-		_ = ws.svc.OpenLogsWindow()
-	})
-	on(settings.Accelerator(core.ShortcutZoomIn), func() {
-		if ws.previewOpen.Get() {
-			if ctrl := ws.previewController(); ctrl != nil && ctrl.StateUntracked().Zoomable {
-				ctrl.ZoomIn()
-			}
-			return
-		}
-		ws.SetRowHeight(min(maxGalleryRowHeight, ws.RowHeight()+20), true)
-	})
-	on(settings.Accelerator(core.ShortcutZoomOut), func() {
-		if ws.previewOpen.Get() {
-			if ctrl := ws.previewController(); ctrl != nil && ctrl.StateUntracked().Zoomable {
-				ctrl.ZoomOut()
-			}
-			return
-		}
-		ws.SetRowHeight(max(minGalleryRowHeight, ws.RowHeight()-20), true)
-	})
-	on(settings.Accelerator(core.ShortcutZoomReset), func() {
-		if ws.previewOpen.Get() {
-			if ctrl := ws.previewController(); ctrl != nil && ctrl.StateUntracked().Zoomable {
-				ctrl.Reset()
-			}
-			return
-		}
-		ws.SetRowHeight(defaultRowHeight, true)
-	})
-	deleteHandler := func() { ws.RequestDeleteSelected() }
-	on(settings.Accelerator(core.ShortcutDelete), deleteHandler)
-	on(settings.Accelerator(core.ShortcutDeleteBackspace), deleteHandler)
-	on(settings.Accelerator(core.ShortcutCopy), func() {
-		if len(ws.selectedIDs.Get()) > 0 || ws.activeItem.Get() != nil {
-			ws.CopySelected()
-		}
-	})
-	on(settings.Accelerator(core.ShortcutPaste), ws.PasteFromClipboard)
 	_ = host
+	ws.BindShortcutContext(cx, core.ShortcutContextApp, map[string]func(){
+		core.ShortcutOpenSettings: func() {
+			_ = ws.svc.OpenSettingsWindow()
+		},
+		core.ShortcutLogs: func() {
+			_ = ws.svc.OpenLogsWindow()
+		},
+		core.ShortcutToggleSidebar: func() {
+			ws.ToggleSidebar()
+		},
+		core.ShortcutToggleInspector: func() {
+			ws.ToggleInspector()
+		},
+		core.ShortcutHistoryBack: func() {
+			ws.GoHistory(-1)
+		},
+		core.ShortcutHistoryForward: func() {
+			ws.GoHistory(1)
+		},
+	})
 }

@@ -11,38 +11,58 @@ import (
 const DragTypeItems = "bowerbird.items"
 
 type ItemDragPayload struct {
-	ItemIDs []string `json:"itemIds"`
+	ItemIDs           []string `json:"itemIds"`
+	SourceLibraryID   string   `json:"sourceLibraryId,omitempty"`
+	SourceLibraryPath string   `json:"sourceLibraryPath,omitempty"`
+	SourceLibraryName string   `json:"sourceLibraryName,omitempty"`
 }
 
 func EncodeItemDragPayload(ids []string) []byte {
+	return EncodeItemDragPayloadWithLibrary(ids, "", "", "")
+}
+
+func EncodeItemDragPayloadWithLibrary(ids []string, sourceLibID, sourceLibPath, sourceLibName string) []byte {
 	clean := normalizeItemDragIDs(ids)
 	if len(clean) == 0 {
 		return nil
 	}
-	b, err := json.Marshal(ItemDragPayload{ItemIDs: clean})
+	b, err := json.Marshal(ItemDragPayload{
+		ItemIDs:           clean,
+		SourceLibraryID:   strings.TrimSpace(sourceLibID),
+		SourceLibraryPath: strings.TrimSpace(sourceLibPath),
+		SourceLibraryName: strings.TrimSpace(sourceLibName),
+	})
 	if err != nil {
 		return nil
 	}
 	return b
 }
 
-func DecodeItemDragEvent(ev nsgocore.ValueDropEvent) []string {
+func DecodeItemDragPayload(ev nsgocore.ValueDropEvent) ItemDragPayload {
 	switch v := ev.Value.(type) {
 	case ItemDragPayload:
-		return normalizeItemDragIDs(v.ItemIDs)
+		v.ItemIDs = normalizeItemDragIDs(v.ItemIDs)
+		return v
 	case *ItemDragPayload:
 		if v != nil {
-			return normalizeItemDragIDs(v.ItemIDs)
+			cp := *v
+			cp.ItemIDs = normalizeItemDragIDs(cp.ItemIDs)
+			return cp
 		}
 	}
 	if len(ev.Data) == 0 {
-		return nil
+		return ItemDragPayload{}
 	}
 	var p ItemDragPayload
 	if err := json.Unmarshal(ev.Data, &p); err != nil {
-		return nil
+		return ItemDragPayload{}
 	}
-	return normalizeItemDragIDs(p.ItemIDs)
+	p.ItemIDs = normalizeItemDragIDs(p.ItemIDs)
+	return p
+}
+
+func DecodeItemDragEvent(ev nsgocore.ValueDropEvent) []string {
+	return DecodeItemDragPayload(ev).ItemIDs
 }
 
 func normalizeItemDragIDs(ids []string) []string {
@@ -103,6 +123,24 @@ func BindUnifiedDropTarget(
 	canItemDrop func([]string) bool,
 	onItemDrop func([]string),
 ) DropBinding {
+	var canPayload func(ItemDragPayload) bool
+	if canItemDrop != nil {
+		canPayload = func(p ItemDragPayload) bool { return canItemDrop(p.ItemIDs) }
+	}
+	var onPayload func(ItemDragPayload)
+	if onItemDrop != nil {
+		onPayload = func(p ItemDragPayload) { onItemDrop(p.ItemIDs) }
+	}
+	return BindUnifiedDropTargetWithPayload(cx, canFileDrop, onFileDrop, canPayload, onPayload)
+}
+
+func BindUnifiedDropTargetWithPayload(
+	cx *nsgocore.Scope,
+	canFileDrop func() bool,
+	onFileDrop func([]string),
+	canItemDrop func(ItemDragPayload) bool,
+	onItemDrop func(ItemDragPayload),
+) DropBinding {
 	fileOver := nsgocore.NewSignal(cx, false)
 	valueOver := nsgocore.NewSignal(cx, false)
 	fileAllowed := func() bool {
@@ -131,29 +169,29 @@ func BindUnifiedDropTarget(
 		}
 	}
 	if onItemDrop != nil {
-		itemAllowed := func(ids []string) bool {
-			return len(ids) > 0 && (canItemDrop == nil || canItemDrop(ids))
+		itemAllowed := func(p ItemDragPayload) bool {
+			return len(p.ItemIDs) > 0 && (canItemDrop == nil || canItemDrop(p))
 		}
 		b.DropValueTypes = []string{DragTypeItems}
 		b.DropValueActions = nsgocore.DragActionMove | nsgocore.DragActionCopy | nsgocore.DragActionLink
 		b.OnValueDragEnter = func(ev nsgocore.ValueDropEvent) {
-			ids := DecodeItemDragEvent(ev)
-			valueOver.Set(itemAllowed(ids))
+			p := DecodeItemDragPayload(ev)
+			valueOver.Set(itemAllowed(p))
 		}
 		b.OnValueDragMove = func(ev nsgocore.ValueDropEvent) {
-			ids := DecodeItemDragEvent(ev)
-			valueOver.Set(itemAllowed(ids))
+			p := DecodeItemDragPayload(ev)
+			valueOver.Set(itemAllowed(p))
 		}
 		b.OnValueDragLeave = func(nsgocore.ValueDropEvent) {
 			valueOver.Set(false)
 		}
 		b.OnValueDrop = func(ev nsgocore.ValueDropEvent) {
 			valueOver.Set(false)
-			ids := DecodeItemDragEvent(ev)
-			if !itemAllowed(ids) {
+			p := DecodeItemDragPayload(ev)
+			if !itemAllowed(p) {
 				return
 			}
-			onItemDrop(ids)
+			onItemDrop(p)
 		}
 	}
 	return b

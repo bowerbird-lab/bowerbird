@@ -21,92 +21,6 @@ func settingsCatIcon(fn func() *icons.Icon) func() *nsgocore.SVG {
 	}
 }
 
-func SetupView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.Node {
-	return func(cx *nsgocore.Scope) nsgocore.Node {
-		ws.Bind(cx)
-		host.ApplyThemeToScope(cx)
-		cx.Effect(func() { host.ApplyThemeToScope(cx) })
-
-		return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-			colors := ui.ColorsOf(cx)
-			recent := ws.recentLibs.Get()
-			recentNodes := make([]nsgocore.Node, 0, len(recent))
-			for _, ref := range recent {
-				r := ref
-				label := r.Name
-				if label == "" {
-					label = r.Path
-				}
-				recentNodes = append(recentNodes, appui.Button(appui.ButtonSpec{
-					Text:       label,
-					Icon:       icons.Clock,
-					Variant:    ui.ButtonGhost,
-					FullWidth:  true,
-					AlignStart: true,
-					OnPress: func() {
-						if _, err := ws.svc.OpenLibrary(r.Path); err != nil {
-							ws.Toast(ui.ToastError, err.Error())
-							return
-						}
-						ws.RefreshAll()
-					},
-				}))
-			}
-
-			openLib := func() {
-				cx.PickDirectories(nsgocore.PickDirectoriesOptions{Title: tr.T("setup.openTitle")}, func(dirs []nsgocore.Directory, err error) {
-					if err != nil || len(dirs) == 0 || dirs[0].Path == "" {
-						return
-					}
-					if _, openErr := ws.svc.OpenLibrary(dirs[0].Path); openErr != nil {
-						ws.Toast(ui.ToastError, openErr.Error())
-						return
-					}
-					ws.RefreshAll()
-				})
-			}
-
-			actionsNode := layoutFor(host).RenderSetupActions(cx, host, ws, tr, openLib)
-
-			cardChildren := []nsgocore.Node{
-				ui.Text("Bowerbird", 22, ui.Bold, colors.Text),
-				ui.Text(tr.T("setup.title"), 15, ui.Semibold, colors.Text),
-				ui.Text(tr.T("setup.subtitle"), 13, ui.Regular, colors.Muted),
-				actionsNode,
-			}
-			if len(recentNodes) > 0 {
-				cardChildren = append(cardChildren,
-					appui.SectionHeader(cx, tr.T("setup.recent.title"), nil),
-					nsgocore.View{Style: nsgocore.Style{Gap: 4}, Children: recentNodes},
-				)
-			}
-
-			return nsgocore.View{
-				TestID: "setup-view",
-				Style: nsgocore.Style{
-					FlexGrow:       1,
-					AlignItems:     nsgocore.AlignCenter,
-					JustifyContent: nsgocore.JustifyCenter,
-					Padding:        nsgocore.All(24),
-				},
-				StyleFunc: ui.Filled(colors.Background),
-				Children: []nsgocore.Node{
-					appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
-						Style: nsgocore.Style{
-							Width:        nsgocore.Pt(460),
-							MaxWidth:     nsgocore.Pct(100),
-							Padding:      nsgocore.All(28),
-							CornerRadius: 16,
-							Gap:          12,
-						},
-						Children: cardChildren,
-					}),
-				},
-			}
-		})
-	}
-}
-
 func updateSettingsPrefs(host *Host, ws *Workspace, fn func(*Prefs)) {
 	if ws != nil && ws.bound && ws.prefs != nil {
 		ws.SavePrefs(fn)
@@ -167,6 +81,20 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		themeModeSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetTheme(), core.ThemeSystem))
 		langSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetLanguage(), "system"))
 		importModeSig := nsgocore.NewSignal(cx, defaultIfEmpty(svc.GetImportMode(), core.ImportModeCopy))
+		crossLibCfg := svc.GetCrossLibrarySettings()
+		crossLibPromptSig := nsgocore.NewSignal(cx, crossLibCfg.AlwaysPrompt == nil || *crossLibCfg.AlwaysPrompt)
+		crossLibActionSig := nsgocore.NewSignal(cx, crossLibCfg.DefaultAction)
+		crossLibSyncSig := nsgocore.NewSignal(cx, crossLibCfg.DefaultLinkSync)
+		crossLibMoveSig := nsgocore.NewSignal(cx, crossLibCfg.MoveSourceBehavior)
+		saveCrossLibCfg := func() {
+			p := crossLibPromptSig.Get()
+			_ = svc.SetCrossLibrarySettings(core.CrossLibrarySettings{
+				DefaultAction:      crossLibActionSig.Get(),
+				DefaultLinkSync:    crossLibSyncSig.Get(),
+				MoveSourceBehavior: crossLibMoveSig.Get(),
+				AlwaysPrompt:       &p,
+			})
+		}
 		vibrancySig := nsgocore.NewSignal(cx, svc.GetVibrancyEnabled())
 		lightweightSig := nsgocore.NewSignal(cx, svc.GetLightweightModeEnabled())
 		restoreLastWindowsSig := nsgocore.NewSignal(cx, svc.GetRestoreLastWindows())
@@ -193,6 +121,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 		conflictID := nsgocore.NewSignal(cx, "")
 		captureRef := &nsgocore.Ref{}
 		themeState := newThemeSettingsState(cx, host)
+		aiProvidersState := newAIProvidersSettingsState(cx, svc)
 		mcpState := newMCPSettingsState(cx, svc)
 		settingsToaster := ui.NewToaster(cx)
 		pluginUI := newPluginUIState(cx)
@@ -204,8 +133,12 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 				themeState.activePicker.Set("")
 				themeState.editingPage.Set(false)
 			}
-			if cat != "mcp" && mcpState.selectedAgent.Get() != "" {
+			if cat != "ai-providers" && aiProvidersState.selectedProviderID.Get() != "" {
+				aiProvidersState.selectedProviderID.Set("")
+			}
+			if cat != "mcp" && (mcpState.selectedAgent.Get() != "" || mcpState.selectedPluginID.Get() != "") {
 				mcpState.selectedAgent.Set("")
+				mcpState.selectedPluginID.Set("")
 			}
 			if cat != "plugins" && selectedPluginID.Get() != "" {
 				selectedPluginID.Set("")
@@ -230,9 +163,16 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						themeState.editingPage.Set(false)
 					}, true
 				}
+			case "ai-providers":
+				if aiProvidersState.selectedProviderID.Get() != "" {
+					return func() { aiProvidersState.selectedProviderID.Set("") }, true
+				}
 			case "mcp":
 				if mcpState.selectedAgent.Get() != "" {
 					return func() { mcpState.selectedAgent.Set("") }, true
+				}
+				if mcpState.selectedPluginID.Get() != "" {
+					return func() { mcpState.selectedPluginID.Set("") }, true
 				}
 			case "plugins":
 				if selectedPluginID.Get() != "" {
@@ -477,6 +417,40 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Stacked:     true,
 									Content:     renderShellLayoutPicker(cx, host, ws, tr),
 								},
+								{
+									ID:          "plugin-panels-floating",
+									Title:       tr.T("settings.pluginPanelsFloating.title"),
+									Description: tr.T("settings.pluginPanelsFloating.description"),
+									Keywords:    []string{"floating", "docked", "panel", "plugin", "canvas", "浮动", "固定", "面板", "插件"},
+									Control: appSwitch(cx, host, ws, "settings-plugin-panels-floating", func() bool {
+										if pref := host.prefs.Get().PluginPanelsFloating; pref != nil {
+											return *pref
+										}
+										return false
+									}, func(v bool) {
+										val := v
+										updateSettingsPrefs(host, ws, func(p *Prefs) {
+											p.PluginPanelsFloating = &val
+										})
+									}),
+								},
+								{
+									ID:          "preview-show-filmstrip",
+									Title:       tr.T("settings.previewShowFilmstrip.title"),
+									Description: tr.T("settings.previewShowFilmstrip.description"),
+									Keywords:    []string{"preview", "filmstrip", "thumbnail", "strip", "预览", "胶卷", "缩略图"},
+									Control: appSwitch(cx, host, ws, "settings-preview-show-filmstrip", func() bool {
+										if pref := host.prefs.Get().PreviewShowFilmstrip; pref != nil {
+											return *pref
+										}
+										return true
+									}, func(v bool) {
+										val := v
+										updateSettingsPrefs(host, ws, func(p *Prefs) {
+											p.PreviewShowFilmstrip = &val
+										})
+									}),
+								},
 							},
 						},
 						{
@@ -533,6 +507,64 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Description: tr.T("settings.recordURL.description"),
 									Control: appSwitch(cx, host, ws, "settings-record-url", func() bool { return host.prefs.Get().RecordImportURL }, func(v bool) {
 										updateSettingsPrefs(host, ws, func(p *Prefs) { p.RecordImportURL = v })
+									}),
+								},
+								{
+									ID:          "cross-lib-always-prompt",
+									Title:       tr.T("crossLibrary.settingsAlwaysPrompt"),
+									Description: tr.T("crossLibrary.settingsDesc"),
+									Control: appSwitch(cx, host, ws, "settings-cross-lib-prompt", crossLibPromptSig.Get, func(v bool) {
+										crossLibPromptSig.Set(v)
+										saveCrossLibCfg()
+									}),
+								},
+								{
+									ID:    "cross-lib-default-action",
+									Title: tr.T("crossLibrary.settingsDefaultAction"),
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+										TestID: "settings-cross-lib-action",
+										Value:  crossLibActionSig.Get,
+										Options: []ui.Option[string]{
+											{Value: core.CrossLibraryActionMove, Label: tr.T("crossLibrary.actionMove")},
+											{Value: core.CrossLibraryActionCopy, Label: tr.T("crossLibrary.actionCopy")},
+											{Value: core.CrossLibraryActionLink, Label: tr.T("crossLibrary.actionLink")},
+										},
+										OnChange: func(v string) {
+											crossLibActionSig.Set(v)
+											saveCrossLibCfg()
+										},
+									}),
+								},
+								{
+									ID:    "cross-lib-default-sync",
+									Title: tr.T("crossLibrary.settingsDefaultSync"),
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+										TestID: "settings-cross-lib-sync",
+										Value:  crossLibSyncSig.Get,
+										Options: []ui.Option[string]{
+											{Value: core.LinkSyncModeBidirectional, Label: tr.T("crossLibrary.syncBidirectional")},
+											{Value: core.LinkSyncModeLocal, Label: tr.T("crossLibrary.syncLocal")},
+										},
+										OnChange: func(v string) {
+											crossLibSyncSig.Set(v)
+											saveCrossLibCfg()
+										},
+									}),
+								},
+								{
+									ID:    "cross-lib-move-source",
+									Title: tr.T("crossLibrary.settingsMoveSource"),
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+										TestID: "settings-cross-lib-move-source",
+										Value:  crossLibMoveSig.Get,
+										Options: []ui.Option[string]{
+											{Value: core.MoveSourceBehaviorTrash, Label: tr.T("crossLibrary.moveToTrash")},
+											{Value: core.MoveSourceBehaviorDelete, Label: tr.T("crossLibrary.moveDeletePermanent")},
+										},
+										OnChange: func(v string) {
+											crossLibMoveSig.Set(v)
+											saveCrossLibCfg()
+										},
 									}),
 								},
 								{
@@ -618,7 +650,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 											statusLine = fmt.Sprintf("%s: %s", tr.T("settings.network.activeProxy"), tr.T("settings.network.direct"))
 										}
 										children := []nsgocore.Node{
-											ui.Text(statusLine, 12, ui.Regular, colors.Muted),
+											appui.Text(statusLine, 12, ui.Regular, colors.Muted),
 										}
 										if mode == core.ProxyModeCustom {
 											children = append(children, nsgocore.View{
@@ -648,7 +680,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 											})
 										}
 										if errMsg := proxyErrSig.Get(); errMsg != "" {
-											children = append(children, ui.Text(errMsg, 12, ui.Regular, colors.Danger))
+											children = append(children, appui.Text(errMsg, 12, ui.Regular, colors.Danger))
 										}
 										return nsgocore.View{
 											Style:    nsgocore.Style{Gap: 6},
@@ -703,6 +735,37 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 										})
 									}),
 								},
+								{
+									ID:          "perf-scroll-placeholder",
+									Title:       tr.T("settings.perfScrollPlaceholder.title"),
+									Description: tr.T("settings.perfScrollPlaceholder.description"),
+									Keywords:    []string{"scroll", "fast", "placeholder", "color", "throttle", "滚动", "色块", "占位", "优化"},
+									Control: appSwitch(cx, host, ws, "settings-perf-scroll-placeholder", func() bool { return host.prefs.Get().PerfScrollPlaceholder }, func(v bool) {
+										updateSettingsPrefs(host, ws, func(p *Prefs) {
+											p.PerfScrollPlaceholder = v
+											p.PerfProfile = detectPerfProfile(*p)
+										})
+									}),
+								},
+								{
+									ID:          "perf-scroll-placeholder-style",
+									Title:       tr.T("settings.perfScrollPlaceholderStyle.title"),
+									Description: tr.T("settings.perfScrollPlaceholderStyle.description"),
+									Keywords:    []string{"placeholder", "color", "dominant", "skeleton", "主色", "骨架", "色块"},
+									Control: appui.StyledSelect(cx, appui.SelectSpec[string]{
+										TestID: "settings-perf-scroll-placeholder-style",
+										Value:  func() string { return host.prefs.Get().PerfScrollPlaceholderStyle },
+										Options: []ui.Option[string]{
+											{Value: ScrollPlaceholderDominant, Label: tr.T("settings.perfScrollPlaceholderStyle.dominant")},
+											{Value: ScrollPlaceholderSkeleton, Label: tr.T("settings.perfScrollPlaceholderStyle.skeleton")},
+										},
+										OnChange: func(v string) {
+											updateSettingsPrefs(host, ws, func(p *Prefs) {
+												p.PerfScrollPlaceholderStyle = v
+											})
+										},
+									}),
+								},
 							},
 						},
 						{
@@ -739,7 +802,9 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 										TestID: "settings-perf-idle-thumb-keep",
 										Value:  func() int { return host.prefs.Get().PerfIdleThumbKeep },
 										Options: []ui.Option[int]{
+											{Value: 24, Label: "24"},
 											{Value: 32, Label: "32"},
+											{Value: 48, Label: "48"},
 											{Value: 64, Label: "64"},
 											{Value: 128, Label: "128"},
 											{Value: 240, Label: "240"},
@@ -760,6 +825,8 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 										TestID: "settings-perf-thumb-cache-mb",
 										Value:  func() int { return host.prefs.Get().PerfThumbCacheMB },
 										Options: []ui.Option[int]{
+											{Value: 16, Label: "16 MB"},
+											{Value: 32, Label: "32 MB"},
 											{Value: 64, Label: "64 MB"},
 											{Value: 128, Label: "128 MB"},
 											{Value: 256, Label: "256 MB"},
@@ -793,10 +860,13 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 										Value:  func() int { return host.prefs.Get().PerfMemoryLimitMB },
 										Options: []ui.Option[int]{
 											{Value: 96, Label: "96 MB"},
-											{Value: 160, Label: "160 MB"},
+											{Value: 128, Label: "128 MB"},
+											{Value: 192, Label: "192 MB"},
 											{Value: 256, Label: "256 MB"},
 											{Value: 384, Label: "384 MB"},
 											{Value: 512, Label: "512 MB"},
+											{Value: 1024, Label: "1 GB"},
+											{Value: 2048, Label: "2 GB"},
 										},
 										OnChange: func(v int) {
 											updateSettingsPrefs(host, ws, func(p *Prefs) {
@@ -839,9 +909,8 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					},
 				},
 				renderMobileSettingsCategory(cx, host, ws, tr),
-				renderCanvasSettingsCategory(cx, host, ws, tr),
-				renderAIImageSettingsCategory(cx, host, ws, tr),
-				renderMCPSettingsCategory(cx, host, ws, tr, mcpState),
+				renderAIProvidersSettingsCategory(cx, host, ws, tr, aiProvidersState),
+				renderMCPSettingsCategory(cx, host, ws, tr, mcpState, pluginsSig),
 				{
 					ID:    "data",
 					Title: tr.T("settings.nav.data"),
@@ -880,6 +949,12 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 									Title:   tr.T("logs.title"),
 									Control: appui.OutlineButton("settings-open-logs", tr.T("settings.storage.open"), icons.Terminal, func() { _ = svc.OpenLogsWindow() }),
 								},
+								{
+									ID:       "open-plugin-monitor-window",
+									Title:    tr.T("pluginMonitor.title"),
+									Keywords: []string{"plugin", "monitor", "memory", "devtools", "wasm", "插件", "监控", "内存", "调试"},
+									Control:  appui.OutlineButton("settings-open-plugin-monitor", tr.T("settings.storage.open"), icons.Gauge, func() { _ = svc.OpenPluginMonitorWindow() }),
+								},
 							},
 						},
 					},
@@ -904,6 +979,16 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 						themeState.editingPage.Set(false)
 					},
 				}
+			} else if categorySig.Get() == "ai-providers" && aiProvidersState.selectedProviderID.Get() != "" {
+				subpage = &settingsSubpage{
+					ParentTitle: tr.T("settings.nav.aiProviders"),
+					Title:       aiProvidersState.activeProviderTitle(tr),
+					BackTestID:  "settings-ai-provider-back",
+					BackLabel:   tr.T("common.back"),
+					OnBack: func() {
+						aiProvidersState.selectedProviderID.Set("")
+					},
+				}
 			} else if categorySig.Get() == "mcp" && mcpState.selectedAgent.Get() != "" {
 				subpage = &settingsSubpage{
 					ParentTitle: tr.T("settings.nav.mcp"),
@@ -912,6 +997,16 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 					BackLabel:   tr.T("common.back"),
 					OnBack: func() {
 						mcpState.selectedAgent.Set("")
+					},
+				}
+			} else if categorySig.Get() == "mcp" && mcpState.selectedPluginID.Get() != "" {
+				subpage = &settingsSubpage{
+					ParentTitle: tr.T("settings.nav.mcp"),
+					Title:       mcpState.activePluginTitle(tr, pluginsSig.Get()),
+					BackTestID:  "settings-mcp-plugin-back",
+					BackLabel:   tr.T("common.back"),
+					OnBack: func() {
+						mcpState.selectedPluginID.Set("")
 					},
 				}
 			} else if categorySig.Get() == "plugins" && selectedPluginID.Get() != "" {
@@ -934,7 +1029,7 @@ func SettingsView(host *Host, ws *Workspace) func(cx *nsgocore.Scope) nsgocore.N
 			}
 
 			var headerTrailing nsgocore.Node
-			if categorySig.Get() == "mcp" && strings.TrimSpace(querySig.Get()) == "" && mcpState.selectedAgent.Get() == "" && svc != nil {
+			if categorySig.Get() == "mcp" && strings.TrimSpace(querySig.Get()) == "" && mcpState.selectedAgent.Get() == "" && mcpState.selectedPluginID.Get() == "" && svc != nil {
 				headerTrailing = nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 					_ = mcpState.revSig.Get()
 					st := svc.GetMCPStatus()
@@ -1029,7 +1124,7 @@ func renderShortcutRecorderDialog(
 		},
 		Title: tr.T("settings.shortcuts.editTitle"),
 		Children: []nsgocore.Node{
-			ui.Textf(func() string {
+			appui.Textf(func() string {
 				return shortcutLabel(tr, editID.Get())
 			}, 13, ui.Medium, colors.Muted),
 			nsgocore.View{
@@ -1069,17 +1164,17 @@ func renderShortcutRecorderDialog(
 					nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 						disp := core.AcceleratorDisplay(draftAccel.Get())
 						if disp == "" {
-							return ui.Text(tr.T("settings.shortcuts.recording"), 13, ui.Regular, colors.Muted)
+							return appui.Text(tr.T("settings.shortcuts.recording"), 13, ui.Regular, colors.Muted)
 						}
-						return ui.Text(disp, 15, ui.Semibold, colors.Text)
+						return appui.Text(disp, 15, ui.Semibold, colors.Text)
 					}),
 				},
 			},
-			ui.Text(tr.T("settings.shortcuts.editHint"), 11, ui.Regular, colors.Muted),
+			appui.Text(tr.T("settings.shortcuts.editHint"), 11, ui.Regular, colors.Muted),
 			nsgocore.Show{
 				When: func() bool { return conflictID.Get() != "" },
 				Then: func(*nsgocore.Scope) nsgocore.Node {
-					return ui.Textf(func() string {
+					return appui.Textf(func() string {
 						return tr.Tf("settings.shortcuts.conflict", map[string]any{"action": shortcutLabel(tr, conflictID.Get())})
 					}, 12, ui.Medium, colors.Danger)
 				},
@@ -1220,7 +1315,7 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 			return nsgocore.View{
 				TestID:    "logs-view",
 				Style:     ui.FillRest,
-				StyleFunc: ui.Filled(colors.Background),
+				StyleFunc: appui.Filled(colors.Background),
 				Children: []nsgocore.Node{
 					appui.SurfaceBox(cx, appui.SurfaceBoxSpec{
 						Style: nsgocore.Style{
@@ -1271,6 +1366,11 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 											_ = svc.RevealLogFile()
 										}
 									}),
+									appui.SmallButton(ui.ButtonOutline, "logs-plugin-monitor", tr.T("pluginMonitor.title"), icons.Gauge, func() {
+										if svc != nil {
+											_ = svc.OpenPluginMonitorWindow()
+										}
+									}),
 								},
 							},
 						},
@@ -1318,15 +1418,15 @@ func LogsView(host *Host, svc *core.Service) func(cx *nsgocore.Scope) nsgocore.N
 											Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 											Children: []nsgocore.Node{
 												appui.Badge(strings.ToUpper(e.Level), badgeVariant),
-												ui.Text(e.Category, 11, ui.Semibold, colors.Accent),
-												ui.Text(e.Timestamp, 11, ui.Regular, colors.Muted),
+												appui.Text(e.Category, 11, ui.Semibold, colors.Accent),
+												appui.Text(e.Timestamp, 11, ui.Regular, colors.Muted),
 											},
 										},
-										ui.Text(e.Message, 13, ui.Medium, colors.Text),
+										appui.Text(e.Message, 13, ui.Medium, colors.Text),
 										nsgocore.Show{
 											When: func() bool { return e.Detail != "" },
 											Then: func(*nsgocore.Scope) nsgocore.Node {
-												return ui.Text(e.Detail, 11, ui.Regular, colors.Muted)
+												return appui.Text(clampDisplayText(e.Detail, 600), 11, ui.Regular, colors.Muted)
 											},
 										},
 									},
@@ -1355,11 +1455,11 @@ func AboutView(host *Host) func(cx *nsgocore.Scope) nsgocore.Node {
 					Gap:            8,
 					Padding:        nsgocore.All(24),
 				},
-				StyleFunc: ui.Filled(colors.Background),
+				StyleFunc: appui.Filled(colors.Background),
 				Children: []nsgocore.Node{
 					icons.Node(icons.Sparkles, 32, colors.Accent),
-					ui.Text("Bowerbird", 20, ui.Bold, colors.Text),
-					ui.Text(tr.T("settings.aboutText"), 13, ui.Regular, colors.Muted),
+					appui.Text("Bowerbird", 20, ui.Bold, colors.Text),
+					appui.Text(tr.T("settings.aboutText"), 13, ui.Regular, colors.Muted),
 					appui.OutlineButton("about-close", tr.T("common.close"), nil, func() { host.CloseWindow("about") }),
 				},
 			}

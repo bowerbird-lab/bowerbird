@@ -14,7 +14,9 @@ const storedItemColumns = `i.id, COALESCE(i.hex,''), i.name, i.extension, i.file
 	COALESCE(i.trashed_at,0), COALESCE(i.dominant_color,''), COALESCE(i.palette,''),
 	COALESCE(i.meta_json,''), CASE WHEN i.in_trash=1 THEN COALESCE(NULLIF(i.trashed_folders,''),'[]')
 	ELSE (SELECT json_group_array(folder_id) FROM item_folders WHERE item_id=i.id) END,
-	COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')`
+	COALESCE(i.variants_json,''), COALESCE(i.variant_of,''),
+	COALESCE(i.link_type,''), COALESCE(i.source_library_id,''), COALESCE(i.source_item_id,''),
+	COALESCE(i.source_library_name,''), COALESCE(i.link_sync_mode,'')`
 
 func scanStoredItem(row interface{ Scan(...any) error }) (Item, error) {
 	item := Item{Tags: []string{}, Palette: []string{}, Folders: []string{}}
@@ -26,10 +28,13 @@ func scanStoredItem(row interface{ Scan(...any) error }) (Item, error) {
 		&item.ImportedAt, &item.UpdatedAt, &item.Note, &item.URL, &item.Rating,
 		&item.Prompt, &trash, &item.TrashedAt, &item.DominantColor, &palette, &metadata, &folders,
 		&variantsJSON, &item.VariantOf,
+		&item.LinkType, &item.SourceLibraryID, &item.SourceItemID,
+		&item.SourceLibraryName, &item.LinkSyncMode,
 	)
 	if err != nil {
 		return item, err
 	}
+	item.IsLinked = item.LinkType == LinkTypeLibrary
 	item.HasThumbnail = thumbnail != 0
 	item.InTrash = trash != 0
 	if item.UpdatedAt <= 0 {
@@ -293,7 +298,7 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 
 	if compact && !needTrashFolders {
 		if simple {
-			columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
+			columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.dominant_color,''), COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,''), COALESCE(i.link_type,''), COALESCE(i.source_library_id,''), COALESCE(i.source_library_name,'')"
 			rows, err := m.db.QueryContext(ctx, "SELECT "+columns+" FROM items i WHERE "+where+" ORDER BY "+diskItemOrder(sortOrder, trash), args...)
 			if err != nil {
 				return err
@@ -303,9 +308,10 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 				var item Item
 				var thumbnail int
 				var variantsJSON string
-				if err := rows.Scan(&item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &item.Rating, &variantsJSON, &item.VariantOf); err != nil {
+				if err := rows.Scan(&item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &item.DominantColor, &item.Rating, &variantsJSON, &item.VariantOf, &item.LinkType, &item.SourceLibraryID, &item.SourceLibraryName); err != nil {
 					return err
 				}
+				item.IsLinked = item.LinkType == LinkTypeLibrary
 				item.HasThumbnail = thumbnail != 0
 				item.InTrash = trash
 				if variantsJSON != "" {
@@ -321,9 +327,9 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 		needTags := len(spec.Tags) > 0 || text != ""
 		needTextFields := text != ""
 
-		columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
+		columns := "i.id, i.name, i.extension, i.size, i.mime_type, i.width, i.height, i.has_thumbnail, COALESCE(i.dominant_color,''), COALESCE(i.rating,0), COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')"
 		if needColors {
-			columns += ", COALESCE(i.dominant_color,''), COALESCE(i.palette,'')"
+			columns += ", COALESCE(i.palette,'')"
 		}
 		if needOrient {
 			columns += ", COALESCE(i.meta_json,'')"
@@ -345,9 +351,9 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 		var thumbnail int
 		var variantsJSON, domColor, paletteStr, metaJSON, tagsStr, hexStr, noteStr, promptStr string
 		scanDest := make([]any, 0, 18)
-		scanDest = append(scanDest, &item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &item.Rating, &variantsJSON, &item.VariantOf)
+		scanDest = append(scanDest, &item.ID, &item.Name, &item.Extension, &item.Size, &item.MimeType, &item.Width, &item.Height, &thumbnail, &domColor, &item.Rating, &variantsJSON, &item.VariantOf)
 		if needColors {
-			scanDest = append(scanDest, &domColor, &paletteStr)
+			scanDest = append(scanDest, &paletteStr)
 		}
 		if needOrient {
 			scanDest = append(scanDest, &metaJSON)
@@ -366,6 +372,7 @@ func (m *LibraryManager) diskQueryContext(ctx context.Context, spec QuerySpec, s
 				return err
 			}
 			item.HasThumbnail = thumbnail != 0
+			item.DominantColor = domColor
 
 			if len(spec.Types) > 0 {
 				ok := true
@@ -514,8 +521,10 @@ func compactWorkspaceItem(item Item) Item {
 	return Item{
 		ID: item.ID, Name: item.Name, Extension: item.Extension, MimeType: item.MimeType,
 		Width: item.Width, Height: item.Height, Size: item.Size, Rating: item.Rating,
-		HasThumbnail: item.HasThumbnail, InTrash: item.InTrash,
+		HasThumbnail: item.HasThumbnail, DominantColor: item.DominantColor, InTrash: item.InTrash,
 		Variants: item.Variants, VariantOf: item.VariantOf,
+		IsLinked: item.IsLinked, LinkType: item.LinkType,
+		SourceLibraryID: item.SourceLibraryID, SourceLibraryName: item.SourceLibraryName,
 	}
 }
 
@@ -578,7 +587,9 @@ func (m *LibraryManager) workspaceItems(ids []string, cards bool) ([]Item, error
 			i.imported_at, COALESCE(i.updated_at,0), '', '', COALESCE(i.rating,0),
 			'', COALESCE(i.in_trash,0), COALESCE(i.trashed_at,0),
 			COALESCE(i.dominant_color,''), '', '', '[]',
-			COALESCE(i.variants_json,''), COALESCE(i.variant_of,'')`
+			COALESCE(i.variants_json,''), COALESCE(i.variant_of,''),
+			COALESCE(i.link_type,''), COALESCE(i.source_library_id,''), COALESCE(i.source_item_id,''),
+			COALESCE(i.source_library_name,''), COALESCE(i.link_sync_mode,'')`
 	}
 	rows, err := m.db.Query("SELECT "+columns+" FROM items i WHERE i.id IN ("+strings.Join(placeholders, ",")+")", args...)
 	if err != nil {
@@ -604,10 +615,58 @@ func (m *LibraryManager) workspaceItems(ids []string, cards bool) ([]Item, error
 }
 
 func (m *LibraryManager) diskQueryPage(spec QuerySpec, sortOrder string, offset, limit int, scope []string, unrated bool) (QueryPage, error) {
+	return m.diskQueryPageWithOptions(spec, sortOrder, offset, limit, scope, unrated, true)
+}
+
+func (m *LibraryManager) diskQueryPageWithOptions(spec QuerySpec, sortOrder string, offset, limit int, scope []string, unrated, needTotalSize bool) (QueryPage, error) {
 	page := QueryPage{Items: []Item{}, Offset: offset, Limit: limit}
 	var ids []string
 	var err error
-	if isNameSortOrder(sortOrder) {
+	if !isNameSortOrder(sortOrder) && simpleWorkspaceQuery(spec) {
+		m.mu.RLock()
+		db := m.db
+		active := m.activeLib
+		m.mu.RUnlock()
+		if db == nil || active == nil {
+			return page, nil
+		}
+		where, args := diskItemScope(false, scope)
+		if unrated {
+			where += " AND COALESCE(i.rating,0)=0"
+		}
+		if needTotalSize {
+			err = db.QueryRow("SELECT COUNT(*), COALESCE(SUM(i.size),0) FROM items i WHERE "+where, args...).Scan(&page.Total, &page.TotalSize)
+		} else {
+			err = db.QueryRow("SELECT COUNT(*) FROM items i WHERE "+where, args...).Scan(&page.Total)
+		}
+		if err != nil {
+			return page, err
+		}
+		if offset < page.Total && limit > 0 {
+			capHint := min(limit, page.Total-offset)
+			ids = make([]string, 0, capHint)
+			idArgs := make([]any, 0, len(args)+2)
+			idArgs = append(idArgs, args...)
+			idArgs = append(idArgs, limit, offset)
+			rows, qErr := db.Query("SELECT i.id FROM items i WHERE "+where+" ORDER BY "+diskItemOrder(sortOrder, false)+" LIMIT ? OFFSET ?", idArgs...)
+			if qErr != nil {
+				return page, qErr
+			}
+			for rows.Next() {
+				var id string
+				if sErr := rows.Scan(&id); sErr != nil {
+					rows.Close()
+					return page, sErr
+				}
+				ids = append(ids, id)
+			}
+			if rErr := rows.Err(); rErr != nil {
+				rows.Close()
+				return page, rErr
+			}
+			rows.Close()
+		}
+	} else if isNameSortOrder(sortOrder) {
 		var matched []Item
 		err = m.diskQuery(spec, sortOrder, scope, unrated, false, true, func(item Item) {
 			matched = append(matched, item)
@@ -638,17 +697,24 @@ func (m *LibraryManager) diskQueryPage(spec QuerySpec, sortOrder string, offset,
 			return page, err
 		}
 	}
+	if len(ids) == 0 {
+		return page, nil
+	}
 	items, err := m.WorkspaceItems(ids)
+	if err != nil {
+		return page, err
+	}
 	byID := make(map[string]Item, len(items))
 	for _, item := range items {
 		byID[item.ID] = item
 	}
+	page.Items = make([]Item, 0, len(ids))
 	for _, id := range ids {
 		if item, ok := byID[id]; ok {
 			page.Items = append(page.Items, item)
 		}
 	}
-	return page, err
+	return page, nil
 }
 
 func (m *LibraryManager) diskWorkspaceStats(sortOrder string) (WorkspaceStats, error) {
@@ -658,13 +724,34 @@ func (m *LibraryManager) diskWorkspaceStats(sortOrder string) (WorkspaceStats, e
 	if m.db == nil {
 		return stats, nil
 	}
-	err := m.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0),
-		COALESCE(SUM(CASE WHEN COALESCE(tags,'')='' THEN 1 ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM item_folders f WHERE f.item_id=i.id) THEN 1 ELSE 0 END),0)
-		FROM items i WHERE COALESCE(i.in_trash,0)=0`).Scan(&stats.Total, &stats.TotalSize, &stats.UntaggedCount, &stats.UncategorizedCount)
+	err := m.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0)
+		FROM items i WHERE COALESCE(i.in_trash,0)=0`).Scan(&stats.Total, &stats.TotalSize)
 	if err != nil {
 		return stats, err
 	}
+	var taggedCount int
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM items i WHERE COALESCE(i.in_trash,0)=0 AND tags != ''`).Scan(&taggedCount); err != nil {
+		return stats, err
+	}
+	stats.UntaggedCount = stats.Total - taggedCount
+	if stats.UntaggedCount < 0 {
+		stats.UntaggedCount = 0
+	}
+	var categorized, trashedCategorized int
+	if err := m.db.QueryRow(`SELECT COUNT(DISTINCT item_id) FROM item_folders`).Scan(&categorized); err != nil {
+		return stats, err
+	}
+	if err := m.db.QueryRow(`SELECT COUNT(DISTINCT f.item_id) FROM items i JOIN item_folders f ON f.item_id = i.id WHERE i.in_trash = 1`).Scan(&trashedCategorized); err != nil {
+		return stats, err
+	}
+	activeCategorized := categorized - trashedCategorized
+	if activeCategorized < 0 {
+		activeCategorized = 0
+	}
+	if activeCategorized > stats.Total {
+		activeCategorized = stats.Total
+	}
+	stats.UncategorizedCount = stats.Total - activeCategorized
 
 	rows, err := m.db.Query(`SELECT UPPER(dominant_color) FROM
 		(SELECT i.dominant_color, ROW_NUMBER() OVER (ORDER BY ` + diskItemOrder(sortOrder, false) + `) AS sample_order

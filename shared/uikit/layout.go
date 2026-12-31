@@ -198,10 +198,19 @@ type GalleryLayoutRow struct {
 	End    int
 }
 
+type compactGallerySlot struct {
+	x float32
+	w float32
+}
+
 type GalleryPlan struct {
 	Slots       []GallerySlot
 	Rows        []GalleryLayoutRow
 	TotalHeight float32
+
+	compact      bool
+	compactSlots []compactGallerySlot
+	extraH       float32
 
 	uniform bool
 	count   int
@@ -221,6 +230,9 @@ func (p *GalleryPlan) SlotCount() int {
 	if p.uniform {
 		return p.count
 	}
+	if p.compact {
+		return len(p.compactSlots)
+	}
 	return len(p.Slots)
 }
 
@@ -229,6 +241,22 @@ func (p *GalleryPlan) RowCount() int {
 		return p.numRows
 	}
 	return len(p.Rows)
+}
+
+func (p *GalleryPlan) rowIndexForSlot(i int) int {
+	lo, hi := 0, len(p.Rows)-1
+	for lo <= hi {
+		mid := (lo + hi) >> 1
+		r := p.Rows[mid]
+		if i < r.Start {
+			hi = mid - 1
+		} else if i >= r.End {
+			lo = mid + 1
+		} else {
+			return mid
+		}
+	}
+	return 0
 }
 
 func (p *GalleryPlan) SlotAt(i int) GallerySlot {
@@ -243,6 +271,20 @@ func (p *GalleryPlan) SlotAt(i int) GallerySlot {
 			W:     p.tileW,
 			H:     p.tileH,
 			FullH: p.fullH,
+		}
+	}
+	if p.compact {
+		rIdx := p.rowIndexForSlot(i)
+		row := p.Rows[rIdx]
+		cs := p.compactSlots[i]
+		return GallerySlot{
+			Index: i,
+			Row:   rIdx,
+			X:     cs.x,
+			Y:     row.Y,
+			W:     cs.w,
+			H:     row.Height - p.extraH,
+			FullH: row.Height,
 		}
 	}
 	return p.Slots[i]
@@ -376,6 +418,21 @@ func (p *GalleryPlan) IndexAtPoint(x, y float32) int {
 	if !ok {
 		return -1
 	}
+	if p.compact {
+		for r := firstRow; r <= lastRow; r++ {
+			row := p.Rows[r]
+			if y < row.Y || y > row.Y+row.Height {
+				continue
+			}
+			for i := row.Start; i < row.End; i++ {
+				cs := p.compactSlots[i]
+				if x >= cs.x && x <= cs.x+cs.w {
+					return i
+				}
+			}
+		}
+		return -1
+	}
 	for r := firstRow; r <= lastRow; r++ {
 		row := p.Rows[r]
 		for i := row.Start; i < row.End; i++ {
@@ -434,6 +491,21 @@ func (p *GalleryPlan) AppendItemsInRect(dst []int, left, top, right, bottom floa
 	if !ok {
 		return dst
 	}
+	if p.compact {
+		for r := firstRow; r <= lastRow; r++ {
+			row := p.Rows[r]
+			if row.Y+row.Height < top || row.Y > bottom {
+				continue
+			}
+			for i := row.Start; i < row.End; i++ {
+				cs := p.compactSlots[i]
+				if !(cs.x+cs.w < left || cs.x > right) {
+					dst = append(dst, i)
+				}
+			}
+		}
+		return dst
+	}
 	for r := firstRow; r <= lastRow; r++ {
 		row := p.Rows[r]
 		for i := row.Start; i < row.End; i++ {
@@ -451,6 +523,8 @@ func BuildJustifiedPlanInto(dst *GalleryPlan, ratios []float32, containerWidth, 
 		return
 	}
 	dst.uniform = false
+	dst.compact = true
+	dst.Slots = nil
 	dst.count = 0
 	dst.cols = 0
 	dst.numRows = 0
@@ -461,9 +535,10 @@ func BuildJustifiedPlanInto(dst *GalleryPlan, ratios []float32, containerWidth, 
 
 	n := len(ratios)
 	if n == 0 {
-		dst.Slots = dst.Slots[:0]
-		dst.Rows = dst.Rows[:0]
+		dst.compactSlots = nil
+		dst.Rows = nil
 		dst.TotalHeight = 0
+		dst.extraH = 0
 		return
 	}
 	if containerWidth <= 0 {
@@ -479,16 +554,17 @@ func BuildJustifiedPlanInto(dst *GalleryPlan, ratios []float32, containerWidth, 
 	if showCaption && captionHeight > 0 {
 		extraH = captionHeight
 	}
+	dst.extraH = extraH
 
-	if cap(dst.Slots) < n {
-		dst.Slots = make([]GallerySlot, n)
+	if cap(dst.compactSlots) < n || cap(dst.compactSlots) > max(4096, n*4) {
+		dst.compactSlots = make([]compactGallerySlot, n)
 	} else {
-		dst.Slots = dst.Slots[:n]
+		dst.compactSlots = dst.compactSlots[:n]
 	}
-	slots := dst.Slots
+	slots := dst.compactSlots
 	estPerRow := max(1, int(containerWidth/(targetHeight+gap)))
 	estRows := (n+estPerRow-1)/estPerRow + 1
-	if cap(dst.Rows) < estRows {
+	if cap(dst.Rows) < estRows || cap(dst.Rows) > max(1024, estRows*4) {
 		dst.Rows = make([]GalleryLayoutRow, 0, estRows)
 	} else {
 		dst.Rows = dst.Rows[:0]
@@ -526,7 +602,6 @@ func BuildJustifiedPlanInto(dst *GalleryPlan, ratios []float32, containerWidth, 
 				}
 				tileH := float32(int(rowH + 0.5))
 				fullH := tileH + extraH
-				rowIdx := len(rows)
 				curX := float32(0)
 				for j := rowStart; j < rowStart+rowCount; j++ {
 					jr := float64(ratios[j])
@@ -537,14 +612,9 @@ func BuildJustifiedPlanInto(dst *GalleryPlan, ratios []float32, containerWidth, 
 					if tileW < 36 {
 						tileW = 36
 					}
-					slots[j] = GallerySlot{
-						Index: j,
-						Row:   rowIdx,
-						X:     curX,
-						Y:     curY,
-						W:     tileW,
-						H:     tileH,
-						FullH: fullH,
+					slots[j] = compactGallerySlot{
+						x: curX,
+						w: tileW,
 					}
 					curX += tileW + gap
 				}
@@ -582,7 +652,6 @@ func BuildJustifiedPlanInto(dst *GalleryPlan, ratios []float32, containerWidth, 
 				}
 				tileH := float32(int(rowH + 0.5))
 				fullH := tileH + extraH
-				rowIdx := len(rows)
 				curX := float32(0)
 				for j := rowStart; j < rowStart+remCount; j++ {
 					jr := float64(ratios[j])
@@ -593,14 +662,9 @@ func BuildJustifiedPlanInto(dst *GalleryPlan, ratios []float32, containerWidth, 
 					if tileW < 36 {
 						tileW = 36
 					}
-					slots[j] = GallerySlot{
-						Index: j,
-						Row:   rowIdx,
-						X:     curX,
-						Y:     curY,
-						W:     tileW,
-						H:     tileH,
-						FullH: fullH,
+					slots[j] = compactGallerySlot{
+						x: curX,
+						w: tileW,
 					}
 					curX += tileW + gap
 				}
@@ -619,7 +683,7 @@ func BuildJustifiedPlanInto(dst *GalleryPlan, ratios []float32, containerWidth, 
 	if len(rows) > 0 {
 		totalH -= gap
 	}
-	dst.Slots = slots
+	dst.compactSlots = slots
 	dst.Rows = rows
 	dst.TotalHeight = totalH
 }

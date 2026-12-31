@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"io"
 	"math"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -26,13 +29,8 @@ import (
 func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node {
 	mountStart := time.Now()
 	colors := ui.ColorsOf(cx)
-	cx.RequestAnimationFrame(func(time.Time) {
-		if ws != nil && ws.monitor != nil {
-			ws.monitor.LogPreviewTiming(ws, "first_frame", ws.monitor.SincePreviewOpen(), fmt.Sprintf("mountMs=%.2f", float64(time.Since(mountStart).Microseconds())/1000.0))
-		}
-	})
-
-	ctrl := preview.NewController(cx, preview.Options{
+	isMobile := host != nil && host.IsMobile()
+	ctrlOpts := preview.Options{
 		MinZoom:        0.20,
 		MaxZoom:        8.0,
 		ZoomStep:       0.25,
@@ -40,6 +38,18 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		AutoFocus:      true,
 		OnNavigate:     func(delta int) { ws.StepPreview(delta) },
 		OnPageNavigate: func(delta int) bool { return ws.StepPreviewPage(delta) },
+	}
+	if isMobile {
+		ctrlOpts.StagePadding = -1
+		ctrlOpts.EnableSwipeNav = true
+		ctrlOpts.OnTap = func(nsgocore.PressEvent) { ws.ToggleMobilePreviewChrome() }
+	}
+	ctrl := preview.NewController(cx, ctrlOpts)
+	cx.RequestAnimationFrame(func(time.Time) {
+		ctrl.Focus()
+		if ws != nil && ws.monitor != nil {
+			ws.monitor.LogPreviewTiming(ws, "first_frame", ws.monitor.SincePreviewOpen(), fmt.Sprintf("mountMs=%.2f", float64(time.Since(mountStart).Microseconds())/1000.0))
+		}
 	})
 	ws.setPreviewController(ctrl)
 	unsubZoom := ctrl.Subscribe(func(st preview.ViewportState) {
@@ -52,16 +62,60 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		ws.clearPreviewController(ctrl)
 	})
 
-	settings := core.DefaultShortcutSettings()
-	if ws.svc != nil {
-		settings = ws.svc.GetShortcutSettings()
+	deletePreviewItem := func() {
+		if !isPluginPageNav(ws.nav.Get()) {
+			ws.RequestDeleteSelected()
+		}
 	}
-	if upKey := AcceleratorForNSGo(settings.Accelerator(core.ShortcutMoveUp)); upKey != "" {
-		cx.OnKey(upKey, func() { ws.StepPreviewPage(-1) })
-	}
-	if downKey := AcceleratorForNSGo(settings.Accelerator(core.ShortcutMoveDown)); downKey != "" {
-		cx.OnKey(downKey, func() { ws.StepPreviewPage(1) })
-	}
+	ws.BindShortcutContext(cx, core.ShortcutContextPreview, map[string]func(){
+		core.ShortcutPreviewClose:       ws.ClosePreview,
+		core.ShortcutPreviewToggleClose: ws.ClosePreview,
+		core.ShortcutPreviewZoomIn: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomIn()
+			}
+		},
+		core.ShortcutPreviewZoomOut: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomOut()
+			}
+		},
+		core.ShortcutPreviewZoomFit: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.Reset()
+			}
+		},
+		core.ShortcutPreviewZoomActual: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomToActual()
+			}
+		},
+		core.ShortcutZoomIn: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomIn()
+			}
+		},
+		core.ShortcutZoomOut: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.ZoomOut()
+			}
+		},
+		core.ShortcutZoomReset: func() {
+			if ctrl.StateUntracked().Zoomable {
+				ctrl.Reset()
+			}
+		},
+		core.ShortcutPreviewPrev:            func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "left"}) },
+		core.ShortcutPreviewNext:            func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "right"}) },
+		core.ShortcutPreviewPrevPage:        func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "up"}) },
+		core.ShortcutPreviewNextPage:        func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "down"}) },
+		"shift-left":                        func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "left", Modifiers: nsgocore.Modifiers{Shift: true}}) },
+		"shift-right":                       func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "right", Modifiers: nsgocore.Modifiers{Shift: true}}) },
+		"shift-up":                          func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "up", Modifiers: nsgocore.Modifiers{Shift: true}}) },
+		"shift-down":                        func() { ctrl.HandleKeyDown(nsgocore.KeyEvent{Key: "down", Modifiers: nsgocore.Modifiers{Shift: true}}) },
+		core.ShortcutPreviewDelete:          deletePreviewItem,
+		core.ShortcutPreviewDeleteBackspace: deletePreviewItem,
+	})
 
 	var previewBack appui.PredictiveBack
 	if host != nil && host.IsMobile() {
@@ -96,12 +150,17 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 				Style: ui.FillRest,
 				Children: []nsgocore.Node{
 					langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+						if host != nil {
+							_ = host.PluginVersion()
+						}
 						if ws.previewVariantID != nil {
 							_ = ws.previewVariantID.Get()
 						}
-						items := ws.items.Get()
+						_ = ws.PreviewPluginOverride()
+						standalone := ws.PreviewStandaloneItem()
+						total := ws.ItemCount()
 						idx := ws.previewIndex.Get()
-						if len(items) == 0 || idx < 0 || idx >= len(items) {
+						if standalone == nil && (total == 0 || idx < 0 || idx >= total) {
 							return appui.EmptyState(cx, icons.Eye, tr.T("gallery.empty"), "", tr.T("common.close"), ws.ClosePreview, "preview-empty")
 						}
 
@@ -123,7 +182,7 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 						if ws != nil && ws.monitor != nil {
 							ws.monitor.LogPreviewTiming(ws, "stage_render", hydrateDur+stageDur, fmt.Sprintf(
 								"id=%s idx=%d/%d kind=%s ext=%s hydrateMs=%.2f stageMs=%.2f",
-								cur.ID, idx, len(items), kind, itemExtension(cur),
+								cur.ID, idx, total, kind, itemExtension(cur),
 								float64(hydrateDur.Microseconds())/1000.0,
 								float64(stageDur.Microseconds())/1000.0,
 							))
@@ -132,13 +191,22 @@ func renderPreview(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 					}),
 					nsgocore.Show{
 						When: func() bool {
-							if ws.prefs != nil && ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
-								return false
+							if ws.prefs != nil {
+								p := ws.prefs.Get()
+								if p.LayoutMode == gallery.ModeFreeform {
+									return false
+								}
+								if p.PreviewShowFilmstrip != nil && !*p.PreviewShowFilmstrip {
+									return false
+								}
 							}
-							if len(ws.items.Get()) > 1 {
+							if len(ws.CurrentPreviewCollectionPages()) > 1 {
 								return true
 							}
-							return len(ws.CurrentPreviewCollectionPages()) > 1
+							if ws.PreviewStandaloneItem() != nil {
+								return false
+							}
+							return ws.ItemCount() > 1
 						},
 						Then: func(cx *nsgocore.Scope) nsgocore.Node {
 							return renderPreviewFilmstrip(cx, host, ws)
@@ -164,6 +232,14 @@ func renderPreviewStage(
 	if host != nil {
 		postUI = host.Post
 	}
+	var onOpenExternal func(preview.Item)
+	if ws != nil && !ws.IsRemote() {
+		onOpenExternal = func(it preview.Item) {
+			if ws.svc != nil && it.ID != "" {
+				_ = ws.svc.OpenWithDefaultApp(it.ID)
+			}
+		}
+	}
 	spec := preview.Spec{
 		TestID:     "preview-stage",
 		Controller: ctrl,
@@ -175,15 +251,10 @@ func renderPreviewStage(
 			OpenWithDefault: tr.T("contextMenu.openWithDefaultApp"),
 			ImageLoadFailed: tr.T("preview.imageLoadFailed"),
 		},
-		DecodePixels: decodeRasterPreview(itemExtension(item)),
 		ResolveFileIcon: func(ext, mediaKind string) thumb.FileIconStyle {
 			return host.ResolveFileIcon(ext, mediaKind)
 		},
-		OnOpenExternal: func(it preview.Item) {
-			if ws.svc != nil && it.ID != "" {
-				_ = ws.svc.OpenWithDefaultApp(it.ID)
-			}
-		},
+		OnOpenExternal: onOpenExternal,
 		PostUI:   postUI,
 		SyncMode: host == nil || host.syncLoad,
 		OverlayLayers: func(cx *nsgocore.Scope, vp func() preview.ViewportState) []nsgocore.Node {
@@ -207,13 +278,22 @@ func renderPreviewStage(
 
 func buildPreviewItem(host *Host, ws *Workspace, ctrl *preview.Controller, item core.Item, kind string) preview.Item {
 	ext := itemExtension(item)
+	thumbPath := ""
+	if ws != nil {
+		thumbPath = ws.ItemImagePathCached(item)
+	}
+	if thumbPath == "" {
+		thumbPath = ItemImagePath(item)
+		if (ws == nil || !ws.IsRemote()) && item.HasThumbnail && item.ItemPath != "" {
+			thumbPath = core.ResolveThumbnailPath(item.ItemPath)
+		}
+	}
 	path := item.FilePath
 	if path == "" {
-		path = ItemImagePath(item)
+		path = thumbPath
 	}
-	thumbPath := ItemImagePath(item)
-	if item.HasThumbnail && item.ItemPath != "" {
-		thumbPath = core.ResolveThumbnailPath(item.ItemPath)
+	if path == "" {
+		path = ItemImagePath(item)
 	}
 
 	out := preview.Item{
@@ -238,8 +318,36 @@ func buildPreviewItem(host *Host, ws *Workspace, ctrl *preview.Controller, item 
 		}
 	}
 
-	if pl := host.MatchPreviewNative(item); pl != nil {
-		matched := pl
+	if ws != nil {
+		if overrideID := ws.PreviewPluginOverride(); overrideID != "" {
+			if nativePl, webPl := host.MatchPreviewOverride(overrideID, item); nativePl != nil || webPl != nil {
+				if nativePl != nil {
+					matched := nativePl
+					out.Kind = preview.KindCustom
+					out.AllowZoom = matched.Manifest.SupportsZoom
+					out.Detail = "override:" + matched.Manifest.ID
+					out.CustomRender = func(cx *nsgocore.Scope, _ func() preview.ViewportState) nsgocore.Node {
+						return renderNativePluginPreview(cx, host, ws, ctrl, matched, item, thumbPath)
+					}
+					return out
+				}
+				out.Kind = preview.KindWebView
+				out.Detail = "override:" + webPl.Manifest.ID
+				out.WebView = buildPluginWebViewConfig(host, webPl, item)
+				return out
+			}
+		}
+	}
+
+	nativePl := host.MatchPreviewNative(item)
+	webPl := host.MatchPreviewWebView(item)
+	if webPl != nil && (nativePl == nil || webPl.Manifest.Priority > nativePl.Manifest.Priority) {
+		out.Kind = preview.KindWebView
+		out.WebView = buildPluginWebViewConfig(host, webPl, item)
+		return out
+	}
+	if nativePl != nil {
+		matched := nativePl
 		out.Kind = preview.KindCustom
 		out.AllowZoom = matched.Manifest.SupportsZoom
 		out.CustomRender = func(cx *nsgocore.Scope, _ func() preview.ViewportState) nsgocore.Node {
@@ -247,34 +355,13 @@ func buildPreviewItem(host *Host, ws *Workspace, ctrl *preview.Controller, item 
 		}
 		return out
 	}
-
-	if pl := host.MatchPreviewWebView(item); pl != nil {
+	if webPl != nil {
 		out.Kind = preview.KindWebView
-		out.WebView = buildPluginWebViewConfig(host, pl, item)
+		out.WebView = buildPluginWebViewConfig(host, webPl, item)
 		return out
 	}
 
-	if _, enabled := nativeRasterDecoder(host, ext); enabled {
-		out.Kind = preview.KindRaster
-		out.FilePath = item.FilePath
-		return out
-	}
-
-	switch {
-	case kind == "image":
-		out.Kind = preview.KindImage
-	case kind == "video" && host.NativeFeature("builtin.video"):
-		out.Kind = preview.KindVideo
-	case kind == "audio" && host.NativeFeature("official.audio-player"):
-		out.Kind = preview.KindAudio
-	case isDocumentPreviewExt(ext):
-		out.Kind = preview.KindDocument
-		if ext == "prompt" && strings.TrimSpace(item.Prompt) != "" {
-			out.InlineText = item.Prompt
-		}
-	default:
-		out.Kind = preview.KindFallback
-	}
+	out.Kind = preview.KindFallback
 	return out
 }
 
@@ -290,38 +377,59 @@ func buildPluginWebViewConfig(host *Host, pl *plugin.Plugin, item core.Item) *pr
 	}
 }
 
-func decodeRasterPreview(ext string) preview.PixelDecoder {
-	return func(path string) (*image.RGBA, int, int, error) {
-		var img image.Image
-		var w, h int
-		var err error
-		switch ext {
-		case "psd", "psb":
-			var info *core.PSDInfo
-			info, img, err = core.ReadPSD(path)
-			if info != nil {
-				w, h = info.Width, info.Height
-			}
-		case "hsj":
-			img, w, h, err = core.ReadHSJ(path)
-		case "ipv":
-			img, w, h, err = core.ReadIPV(path)
-		case "pntr":
-			img, w, h, err = core.ReadPNTR(path)
-		default:
-			return nil, 0, 0, fmt.Errorf("unsupported raster extension: %s", ext)
-		}
-		rgba := imageToRGBA(img)
-		if rgba != nil && (w <= 0 || h <= 0) {
-			w, h = rgba.Bounds().Dx(), rgba.Bounds().Dy()
-		}
-		return rgba, w, h, err
+var previewAssetHTTPClient = &http.Client{Timeout: 25 * time.Second}
+
+const maxRemotePreviewAssetBytes = 64 << 20
+
+func isRemoteAssetURL(path string) bool {
+	return strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://")
+}
+
+func materializeAssetFile(path, ext string) (string, func(), error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return "", nil, fmt.Errorf("asset path is empty")
 	}
+	if !isRemoteAssetURL(trimmed) {
+		return trimmed, nil, nil
+	}
+	resp, err := previewAssetHTTPClient.Get(trimmed)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	suffix := ""
+	if cleanExt := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ext)), "."); cleanExt != "" {
+		suffix = "." + cleanExt
+	}
+	tmp, err := os.CreateTemp("", "bowerbird-preview-*"+suffix)
+	if err != nil {
+		return "", nil, err
+	}
+	tmpPath := tmp.Name()
+	n, copyErr := io.Copy(tmp, io.LimitReader(resp.Body, maxRemotePreviewAssetBytes+1))
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		_ = os.Remove(tmpPath)
+		return "", nil, copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return "", nil, closeErr
+	}
+	if n > maxRemotePreviewAssetBytes {
+		_ = os.Remove(tmpPath)
+		return "", nil, fmt.Errorf("remote asset exceeds preview size limit")
+	}
+	return tmpPath, func() { _ = os.Remove(tmpPath) }, nil
 }
 
 func hydratePreviewItem(ws *Workspace, idx int) core.Item {
 	cur := ws.ItemAt(idx)
-	if ws.svc != nil && cur.ID != "" {
+	if !ws.IsRemote() && ws.svc != nil && cur.ID != "" {
 		start := time.Now()
 		if loaded, err := ws.svc.GetItem(cur.ID); err == nil && loaded != nil {
 			cur = *loaded
@@ -341,47 +449,23 @@ func itemExtension(item core.Item) string {
 	return ext
 }
 
-func nativeRasterDecoder(host *Host, ext string) (string, bool) {
-	var renderer string
-	switch ext {
-	case "psd", "psb":
-		renderer = "psd"
-	case "hsj":
-		renderer = "hsj"
-	case "ipv":
-		renderer = "ipv"
-	case "pntr":
-		renderer = "pntr"
-	default:
-		return "", false
+func previewSupportsZoom(host *Host, ws *Workspace, item core.Item, _ string) bool {
+	if ws != nil {
+		if overrideID := ws.PreviewPluginOverride(); overrideID != "" {
+			if nativePl, webPl := host.MatchPreviewOverride(overrideID, item); nativePl != nil {
+				return nativePl.Manifest.SupportsZoom
+			} else if webPl != nil {
+				return webPl.Manifest.SupportsZoom
+			}
+		}
 	}
-	if host == nil || host.pluginHost == nil {
-		return renderer, true
-	}
-	return renderer, host.pluginHost.HasNativePreview(renderer, ext, "")
-}
-
-func isDocumentPreviewExt(ext string) bool {
-	switch ext {
-	case "md", "markdown", "mdown", "mkd", "mdwn", "mdt", "txt", "json", "js", "ts", "go", "py", "prompt":
-		return true
-	default:
-		return false
-	}
-}
-
-func previewSupportsZoom(host *Host, item core.Item, kind string) bool {
 	if pl := host.MatchPreviewNative(item); pl != nil {
 		return pl.Manifest.SupportsZoom
 	}
-	if host.MatchPreviewWebView(item) != nil {
-		return false
+	if pl := host.MatchPreviewWebView(item); pl != nil {
+		return pl.Manifest.SupportsZoom
 	}
-	if kind == "image" {
-		return true
-	}
-	_, ok := nativeRasterDecoder(host, itemExtension(item))
-	return ok
+	return false
 }
 
 func filmstripBounceScale(p float64) float32 {
@@ -480,71 +564,81 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoc
 		scrollRef.ScrollTo(nsgocore.Point{X: nsgocore.Points(targetX)}, animated)
 	}
 
-	filmstripState := func() (items []core.Item, curIdx int, curID string, isCollection bool) {
-		if pages := ws.CurrentPreviewCollectionPages(); len(pages) > 1 {
+	filmstripState := func() (pages []core.Item, total int, curIdx int, curID string, isCollection bool) {
+		if colPages := ws.CurrentPreviewCollectionPages(); len(colPages) > 1 {
 			if ws.previewVariantID != nil {
 				curID = ws.previewVariantID.Get()
 			}
 			if curID == "" {
-				wsItems := ws.items.Get()
-				idx := ws.previewIndex.Get()
-				if idx >= 0 && idx < len(wsItems) {
-					curID = wsItems[idx].ID
+				if standalone := ws.PreviewStandaloneItem(); standalone != nil {
+					curID = standalone.ID
 				}
 			}
-			for i := range pages {
-				if pages[i].ID == curID {
+			if curID == "" {
+				curID = ws.ItemIDAt(ws.previewIndex.Get())
+			}
+			for i := range colPages {
+				if colPages[i].ID == curID {
 					curIdx = i
 					break
 				}
 			}
-			return pages, curIdx, curID, true
+			return colPages, len(colPages), curIdx, curID, true
 		}
-		wsItems := ws.items.Get()
-		if len(wsItems) == 0 {
-			return nil, -1, "", false
+		if ws.PreviewStandaloneItem() != nil {
+			return nil, 0, -1, "", false
+		}
+		st := ws.Store()
+		n := st.Len()
+		if n == 0 {
+			return nil, 0, -1, "", false
 		}
 		curIdx = ws.previewIndex.Get()
 		if curIdx < 0 {
 			curIdx = 0
-		} else if curIdx >= len(wsItems) {
-			curIdx = len(wsItems) - 1
+		} else if curIdx >= n {
+			curIdx = n - 1
 		}
-		return wsItems, curIdx, wsItems[curIdx].ID, false
+		return nil, n, curIdx, st.IDAt(curIdx), false
 	}
 
 	cx.Effect(func() {
-		items, idx, curID, isCollection := filmstripState()
+		_, total, idx, curID, isCollection := filmstripState()
 		key := fmt.Sprintf("%t:%s", isCollection, curID)
 		first := lastKey == ""
 		changed := key != lastKey
 		lastKey = key
-		if !changed || len(items) == 0 {
+		if !changed || total == 0 {
 			return
 		}
 		animated := !first && motionEnabled()
 		triggerBounce()
-		centerActive(idx, len(items), animated)
+		centerActive(idx, total, animated)
 		cx.RequestAnimationFrame(func(time.Time) {
 			if !disposed {
-				centerActive(idx, len(items), animated)
+				centerActive(idx, total, animated)
 			}
 		})
 	})
 
 	filmstripContent := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		filmStart := time.Now()
-		items, curIdx, _, isCollection := filmstripState()
-		total := len(items)
+		pages, total, curIdx, _, isCollection := filmstripState()
 		if total == 0 {
 			return nil
 		}
 		start := max(0, curIdx-20)
 		end := min(total, curIdx+21)
 		thumbs := make([]nsgocore.Node, 0, end-start)
+		st := ws.Store()
 		for i := start; i < end; i++ {
 			index := i
-			it := items[index]
+			var it core.Item
+			if isCollection {
+				it = pages[index]
+			} else {
+				it = st.ItemAt(index)
+			}
 			imgPath := ws.ItemImagePathCached(it)
 			content := thumb.Render(cx, thumb.Spec{
 				ImagePath:       imgPath,
@@ -647,8 +741,8 @@ func renderPreviewFilmstrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgoc
 					if w > 0 && math.Abs(w-viewportW.GetUntracked()) >= 1 {
 						viewportW.Set(w)
 						cx.Untrack(func() {
-							items, idx, _, _ := filmstripState()
-							centerActive(idx, len(items), false)
+							_, total, idx, _, _ := filmstripState()
+							centerActive(idx, total, false)
 						})
 					}
 				},

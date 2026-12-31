@@ -10,6 +10,7 @@ import (
 
 	"bowerbird/core"
 	"bowerbird/internal/i18n"
+	"bowerbird/internal/plugin"
 	"bowerbird/pkg/gallery"
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/thumb"
@@ -121,11 +122,15 @@ func toGalleryItem(ws *Workspace, it core.Item) gallery.Item {
 		Extension:       ext,
 		MediaKind:       MediaKind(it),
 		ImagePath:       ws.ItemImagePathCached(it),
+		DominantColor:   it.DominantColor,
 		HasThumbnail:    it.HasThumbnail,
 		Rating:          it.Rating,
-		VariantCount:    len(it.Variants),
-		VariantOf:       it.VariantOf,
-		VariantExpanded: expanded,
+		VariantCount:      len(it.Variants),
+		VariantOf:         it.VariantOf,
+		VariantExpanded:   expanded,
+		IsLinked:          it.IsLinked,
+		SourceLibraryName: it.SourceLibraryName,
+		LinkBroken:        it.IsLinked && it.LinkStatus != "" && it.LinkStatus != core.LinkStatusOK,
 	}
 }
 
@@ -138,14 +143,108 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 	var canvasDisposed bool
 	var canvasWidthTimer *time.Timer
 	var pendingCanvasWidth float64
+	galleryCtrl := gallery.NewController()
+	ws.setGalleryController(galleryCtrl)
 	cx.Cleanup(func() {
 		canvasDisposed = true
+		ws.clearGalleryController(galleryCtrl)
 		if canvasWidthTimer != nil {
 			canvasWidthTimer.Stop()
 			canvasWidthTimer = nil
 		}
 	})
+	deleteGallerySelected := func() { ws.RequestDeleteSelected() }
+	openPagesPreview := func() {
+		coverID := ws.pagesOverlayCoverID
+		if coverID == "" {
+			return
+		}
+		if sel := ws.selectedIDs.GetUntracked(); len(sel) > 0 {
+			if pages := ws.variantPagesForCover(coverID); len(pages) > 0 {
+				for _, p := range pages {
+					if p.ID == sel[0] {
+						ws.OpenPreview(sel[0])
+						return
+					}
+				}
+			}
+		}
+		ws.OpenPreview(coverID)
+	}
+	ws.BindShortcutContext(cx, core.ShortcutContextGallery, map[string]func(){
+		core.ShortcutSearch: func() {
+			if ws.prefs != nil && ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
+				ws.TriggerFreeformSearch()
+				return
+			}
+			if ws.searchRef != nil {
+				ws.searchRef.Focus()
+			}
+		},
+		core.ShortcutSelectAll: ws.SelectAll,
+		core.ShortcutCopy: func() {
+			if len(ws.selectedIDs.Get()) > 0 || ws.activeItem.Get() != nil {
+				ws.CopySelected()
+			}
+		},
+		core.ShortcutPaste: ws.PasteFromClipboard,
+		core.ShortcutTogglePreview: func() {
+			if sel := ws.selectedIDs.Get(); len(sel) > 0 {
+				ws.OpenPreview(sel[0])
+			}
+		},
+		core.ShortcutDismiss:         ws.ClearSelection,
+		core.ShortcutMoveLeft:        func() { ws.MoveSelectionDir(gallery.DirLeft) },
+		core.ShortcutMoveRight:       func() { ws.MoveSelectionDir(gallery.DirRight) },
+		core.ShortcutMoveUp:          func() { ws.MoveSelectionDir(gallery.DirUp) },
+		core.ShortcutMoveDown:        func() { ws.MoveSelectionDir(gallery.DirDown) },
+		core.ShortcutDelete:          deleteGallerySelected,
+		core.ShortcutDeleteBackspace: deleteGallerySelected,
+		core.ShortcutZoomIn: func() {
+			if ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
+				if ctrl := ws.galleryController(); ctrl != nil && ctrl.ZoomFreeform(1.25) {
+					return
+				}
+			}
+			ws.SetRowHeight(min(maxGalleryRowHeight, ws.RowHeight()+20), true)
+		},
+		core.ShortcutZoomOut: func() {
+			if ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
+				if ctrl := ws.galleryController(); ctrl != nil && ctrl.ZoomFreeform(0.8) {
+					return
+				}
+			}
+			ws.SetRowHeight(max(minGalleryRowHeight, ws.RowHeight()-20), true)
+		},
+		core.ShortcutZoomReset: func() {
+			if ws.prefs.Get().LayoutMode == gallery.ModeFreeform {
+				if ctrl := ws.galleryController(); ctrl != nil && ctrl.ResetFreeformView() {
+					return
+				}
+			}
+			ws.SetRowHeight(defaultRowHeight, true)
+		},
+	})
+	ws.BindShortcutContext(cx, core.ShortcutContextGalleryPages, map[string]func(){
+		core.ShortcutGalleryPagesClose: func() {
+			if ctrl := ws.galleryController(); ctrl != nil {
+				ctrl.ClosePagesOverlay()
+			}
+		},
+		core.ShortcutGalleryPagesPrev: func() {
+			if ws.pagesOverlayCoverID != "" {
+				ws.StepPagesOverlaySelection(ws.pagesOverlayCoverID, -1)
+			}
+		},
+		core.ShortcutGalleryPagesNext: func() {
+			if ws.pagesOverlayCoverID != "" {
+				ws.StepPagesOverlaySelection(ws.pagesOverlayCoverID, 1)
+			}
+		},
+		core.ShortcutGalleryPagesPreview: openPagesPreview,
+	})
 	return gallery.Render(cx, gallery.Spec{
+		Controller: galleryCtrl,
 		LayoutMode: func() string { return ws.prefs.Get().LayoutMode },
 		VariantStyle: func() string { return ws.prefs.Get().VariantStyleMode },
 		RowHeight:  ws.RowHeight,
@@ -157,6 +256,8 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		ShowNames:         func() bool { return ws.prefs.Get().ShowNames },
 		PrivacyMode:       func() bool { return ws.prefs.Get().PrivacyMode },
 		EnableTransitions: func() bool { return ws.prefs.Get().EnableTransitions },
+		ScrollPlaceholder:      func() bool { return ws.prefs.Get().PerfScrollPlaceholder },
+		ScrollPlaceholderStyle: func() string { return ws.prefs.Get().PerfScrollPlaceholderStyle },
 		MotionMode:        func() appui.MotionMode { return appui.MotionMode(ws.prefs.Get().MotionMode) },
 		ImageCacheLimitMB: func() int { return ws.prefs.Get().PerfThumbCacheMB },
 
@@ -171,54 +272,30 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			return 0
 		},
 		DataRev: func() int {
-			n := len(ws.items.Get())
+			n := ws.ItemCount()
 			var tick int
 			if ws.pageTick != nil {
 				tick = ws.pageTick.Get()
 			}
 			return n ^ (tick << 16)
 		},
-		Count: func() int { return len(ws.items.Get()) },
-		IDAt: func(idx int) string {
-			items := ws.items.Get()
-			if idx >= 0 && idx < len(items) {
-				return items[idx].ID
-			}
-			return ""
-		},
-		DimsAt: func(idx int) (int, int) {
-			items := ws.items.Get()
-			if idx >= 0 && idx < len(items) {
-				return items[idx].Width, items[idx].Height
-			}
-			return 0, 0
-		},
+		Count:           ws.ItemCount,
+		IDAt:            ws.ItemIDAt,
+		IndexOfID:       ws.ItemIndexOf,
+		DimsAt:          ws.ItemDimsAt,
 		ItemAt: func(idx int, expectedID string) gallery.Item {
 			return toGalleryItem(ws, ws.GalleryItemByIndexOrID(idx, expectedID))
 		},
 		ResolveFileIcon: func(ext, mediaKind string) thumb.FileIconStyle {
 			return host.ResolveFileIcon(ext, mediaKind)
 		},
-		ImagePathAt: func(idx int) string {
-			items := ws.items.Get()
-			if idx >= 0 && idx < len(items) {
-				return ws.ItemImagePathCached(items[idx])
-			}
-			return ""
-		},
+		ImagePathAt:       ws.ItemImagePathAt,
+		CachedImagePathAt: ws.ItemImagePathMemCachedAt,
+		DominantColorAt:   ws.ItemDominantColorAt,
 		OnPrefetchRange: ws.PrefetchPage,
+		OnScrollMotion:  ws.SetGalleryScrollMotion,
 		FreeformScope:   ws.LoadedCanvasScopeKey,
-		FreeformPositions: func() map[string]gallery.CanvasPoint {
-			saved := ws.CanvasPositions()
-			if len(saved) == 0 {
-				return nil
-			}
-			out := make(map[string]gallery.CanvasPoint, len(saved))
-			for id, pos := range saved {
-				out[id] = gallery.CanvasPoint{X: pos.X, Y: pos.Y, ZOrder: pos.ZOrder}
-			}
-			return out
-		},
+		FreeformPositions: ws.CopyFreeformPositions,
 		OnFreeformMove: func(moves map[string]gallery.CanvasPoint) {
 			if len(moves) == 0 {
 				return
@@ -301,7 +378,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 		OnActivate:          ws.OpenPreview,
 		OnToggleVariants:    ws.ToggleVariantExpanded,
 		VariantPagesAt: func(id string) []gallery.Item {
-			if ws.svc == nil || id == "" {
+			if ws.IsRemote() || ws.svc == nil || id == "" {
 				return nil
 			}
 			primary, variants, err := ws.svc.GetVariantGroup(id)
@@ -326,7 +403,7 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			return tr.T("variants.expand")
 		},
 		OnPagesOverlayChange: func(coverID string) {
-			ws.pagesOverlayCoverID = coverID
+			ws.setPagesOverlayCoverID(coverID)
 		},
 		CanDismissOverlay: func() bool { return ws.previewOpen == nil || !ws.previewOpen.Get() },
 		OnDragStart: func(id string, onEnd func()) bool {
@@ -419,21 +496,193 @@ func renderGallery(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocore.Node 
 			}
 		},
 		Empty: func(*nsgocore.Scope) nsgocore.Node {
-			return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-				return appui.EmptyState(
-					cx,
-					icons.Image,
-					tr.T("gallery.empty"),
-					tr.T("gallery.emptyHint"),
-					tr.T("contextMenu.importLocalFiles"),
-					ws.PickAndImportFiles,
-					"gallery-empty",
-				)
+			return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				if (ws.itemsLoaded != nil && !ws.itemsLoaded.Get()) || (ws.loading != nil && ws.loading.Get()) {
+					return nil
+				}
+				return langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
+					return renderGalleryEmptyState(cx, ws, tr)
+				})
 			})
 		},
 		PostUI:   ws.postUI,
 		SyncMode: syncMode,
 	})
+}
+
+func renderGalleryEmptyState(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	var motionFn func() appui.MotionMode
+	if ws != nil {
+		motionFn = ws.MotionMode
+	}
+	reduced := appui.ResolveReducedMotion(cx, motionFn, nil)
+	entered := nsgocore.NewSignal(cx, reduced)
+	if !reduced && cx != nil {
+		cx.AfterFunc(16*time.Millisecond, func() {
+			entered.Set(true)
+		})
+	}
+	animEase := nsgocore.Curve{X1: 0.16, Y1: 1, X2: 0.3, Y2: 1}
+	animProps := nsgocore.TransitionOpacity | nsgocore.TransitionTransform
+	cardNode := func(left, top, w, h nsgocore.Points, deg float32, startDX, startDY nsgocore.Points, delayMs int) nsgocore.Node {
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Position:     nsgocore.Absolute,
+				Left:         nsgocore.Pt(left),
+				Top:          nsgocore.Pt(top),
+				Width:        nsgocore.Pt(w),
+				Height:       nsgocore.Pt(h),
+				CornerRadius: 10,
+				BorderWidth:  1,
+				BorderCurve:  nsgocore.BorderCurveContinuous,
+			},
+			StyleFunc: func() nsgocore.Style {
+				bg := colors.Surface()
+				if cx == nil || !cx.Dark() {
+					bg = ui.Mix(colors.Background(), colors.Text(), 0.03)
+				}
+				st := nsgocore.Style{
+					Background:  bg,
+					BorderColor: colors.Border(),
+				}
+				if !reduced {
+					st.Transition = nsgocore.Transition{
+						Duration:   360 * time.Millisecond,
+						Delay:      time.Duration(delayMs) * time.Millisecond,
+						Easing:     animEase,
+						Properties: animProps,
+					}
+				}
+				if entered.Get() {
+					st.Opacity = nsgocore.Alpha(1)
+					st.Transform = nsgocore.Transform{Rotate: deg, Scale: 1}
+				} else {
+					st.Opacity = nsgocore.Alpha(0)
+					st.Transform = nsgocore.Transform{TranslateX: startDX, TranslateY: startDY, Rotate: 0, Scale: 0.88}
+				}
+				return st
+			},
+		}
+	}
+	pixelGlyph := func(left, top, cell nsgocore.Points, deg float32, hex uint32, rows []string, startDX, startDY nsgocore.Points, delayMs int) nsgocore.Node {
+		gridRows := make([]nsgocore.Node, 0, len(rows))
+		for _, row := range rows {
+			cells := make([]nsgocore.Node, 0, len(row))
+			for i := 0; i < len(row); i++ {
+				bg := nsgocore.Transparent
+				if row[i] == '#' {
+					bg = nsgocore.RGB(hex)
+				}
+				cells = append(cells, nsgocore.View{
+					Style: nsgocore.Style{
+						Width:      nsgocore.Pt(cell),
+						Height:     nsgocore.Pt(cell),
+						Background: bg,
+					},
+				})
+			}
+			gridRows = append(gridRows, nsgocore.View{
+				Style:    nsgocore.Style{Direction: nsgocore.Row},
+				Children: cells,
+			})
+		}
+		return nsgocore.View{
+			Style: nsgocore.Style{
+				Position:  nsgocore.Absolute,
+				Left:      nsgocore.Pt(left),
+				Top:       nsgocore.Pt(top),
+				Direction: nsgocore.Column,
+			},
+			StyleFunc: func() nsgocore.Style {
+				st := nsgocore.Style{}
+				if !reduced {
+					st.Transition = nsgocore.Transition{
+						Duration:   400 * time.Millisecond,
+						Delay:      time.Duration(delayMs) * time.Millisecond,
+						Easing:     animEase,
+						Properties: animProps,
+					}
+				}
+				if entered.Get() {
+					st.Opacity = nsgocore.Alpha(1)
+					st.Transform = nsgocore.Transform{Rotate: deg, Scale: 1}
+				} else {
+					st.Opacity = nsgocore.Alpha(0)
+					st.Transform = nsgocore.Transform{TranslateX: startDX, TranslateY: startDY, Rotate: 0, Scale: 0.45}
+				}
+				return st
+			},
+			Children: gridRows,
+		}
+	}
+
+	illustration := nsgocore.View{
+		Style: nsgocore.Style{
+			Position: nsgocore.Relative,
+			Width:    nsgocore.Pt(260),
+			Height:   nsgocore.Pt(148),
+		},
+		Children: []nsgocore.Node{
+			pixelGlyph(8, 60, 4.5, -18, 0xE87A3E, []string{
+				".#.#",
+				"#.#.",
+				".#.#",
+				"#.#.",
+			}, 36, 18, 120),
+			pixelGlyph(54, 16, 4.5, -16, 0x4A90E2, []string{
+				"###",
+				"#.#",
+				"...",
+				".#.",
+			}, 20, 26, 90),
+			pixelGlyph(122, 2, 4.5, 22, 0xEAB93E, []string{
+				"#.#",
+				"#.#",
+				"###",
+				"#.#",
+			}, 0, 30, 140),
+			pixelGlyph(184, 18, 4.5, -24, 0x4FB286, []string{
+				".#.",
+				"#.#",
+				".#.",
+				"#.#",
+			}, -20, 26, 110),
+			pixelGlyph(226, 56, 4.5, 16, 0xD864A9, []string{
+				"#.#",
+				".#.",
+				"#.#",
+			}, -36, 18, 160),
+			cardNode(42, 46, 112, 80, -9, 28, 6, 0),
+			cardNode(72, 34, 116, 82, -2, 0, 12, 40),
+			cardNode(96, 48, 122, 86, 5, -26, 6, 80),
+		},
+	}
+
+	return nsgocore.View{
+		TestID: "gallery-empty",
+		Style: ui.FillRest.Merge(nsgocore.Style{
+			Direction:      nsgocore.Column,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+			Gap:            10,
+			Padding:        nsgocore.All(32),
+		}),
+		Children: []nsgocore.Node{
+			illustration,
+			nsgocore.View{
+				Style: nsgocore.Style{
+					Direction:  nsgocore.Column,
+					AlignItems: nsgocore.AlignCenter,
+					Gap:        6,
+				},
+				Children: []nsgocore.Node{
+					appui.Text(tr.T("gallery.empty"), 15, ui.Semibold, colors.Text),
+					appui.Text(tr.T("gallery.emptyHint"), 12.5, ui.Regular, colors.Muted),
+				},
+			},
+		},
+	}
 }
 
 func activeSubfolders(host *Host, ws *Workspace) ([]core.Folder, *i18n.Bundle, map[string]core.FolderPreview, bool) {
@@ -530,7 +779,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 					AlignItems:     nsgocore.AlignCenter,
 					JustifyContent: nsgocore.JustifyCenter,
 				},
-				StyleFunc: ui.Filled(colors.Inset),
+				StyleFunc: appui.Filled(colors.Inset),
 				Children:  []nsgocore.Node{icons.Node(icons.Folder, 18, colors.Accent)},
 			}
 			if len(pv.Items) > 0 {
@@ -575,8 +824,8 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 					nsgocore.View{
 						Style: nsgocore.Style{FlexGrow: 1, Gap: 2},
 						Children: []nsgocore.Node{
-							ui.Text(c.Name, 12, ui.Medium, colors.Text),
-							ui.Text(fmt.Sprintf("%d", count), 11, ui.Regular, colors.Muted),
+							appui.Text(c.Name, 12, ui.Medium, colors.Text),
+							appui.Text(fmt.Sprintf("%d", count), 11, ui.Regular, colors.Muted),
 						},
 					},
 				},
@@ -601,7 +850,7 @@ func renderSubfolderStrip(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgocor
 				}
 			},
 			Children: []nsgocore.Node{
-				ui.Text(tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}), 12, ui.Semibold, colors.Muted),
+				appui.Text(tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}), 12, ui.Semibold, colors.Muted),
 				ui.ScrollView{
 					Horizontal:   true,
 					Style:        nsgocore.Style{Height: nsgocore.Pt(62)},
@@ -680,7 +929,7 @@ func renderSubfolderCanvas(cx *nsgocore.Scope, host *Host, ws *Workspace, canvas
 			},
 			Children: []nsgocore.Node{
 				icons.Node(chev, 13, colors.Muted),
-				ui.Text(tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}), 12, ui.Semibold, colors.Text),
+				appui.Text(tr.Tf("workspace.subfoldersCount", map[string]any{"count": len(children)}), 12, ui.Semibold, colors.Text),
 			},
 		}
 
@@ -763,7 +1012,7 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 						Height:     nsgocore.Pct(100),
 						Overflow:   nsgocore.Hidden,
 					},
-					StyleFunc: ui.Filled(colors.Surface),
+					StyleFunc: appui.Filled(colors.Surface),
 					Children:  []nsgocore.Node{cellChild},
 				})
 			}
@@ -795,7 +1044,7 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 			CornerRadius: 7,
 			Overflow:     nsgocore.Hidden,
 		},
-		StyleFunc: ui.Filled(colors.Inset),
+		StyleFunc: appui.Filled(colors.Inset),
 		Children:  []nsgocore.Node{thumbContent},
 	}
 
@@ -814,9 +1063,9 @@ func renderSimpleFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, 
 				Content:   c.Name,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: appui.Colored(colors.Text),
 			},
-			ui.Text(fmt.Sprintf("%d", count), 11, ui.Regular, colors.Muted),
+			appui.Text(fmt.Sprintf("%d", count), 11, ui.Regular, colors.Muted),
 		},
 	}
 
@@ -914,7 +1163,7 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 					Padding: nsgocore.All(7),
 					Gap:     4,
 				},
-				StyleFunc: ui.Filled(colors.Surface),
+				StyleFunc: appui.Filled(colors.Surface),
 				Children: []nsgocore.Node{
 					nsgocore.View{
 						Style:     nsgocore.Style{Width: nsgocore.Pct(78), Height: nsgocore.Pt(4), CornerRadius: 2},
@@ -1066,13 +1315,13 @@ func renderRefinedFolderCard(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle,
 				Content:   c.Name,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ui.Semibold, TextAlign: nsgocore.TextAlignCenter, MaxWidth: nsgocore.Pct(100)},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: appui.Colored(colors.Text),
 			},
 			nsgocore.Text{
 				Content:   tr.Tf("workspace.itemCount", map[string]any{"count": count}),
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 11, FontWeight: ui.Regular, TextAlign: nsgocore.TextAlignCenter, MaxWidth: nsgocore.Pct(100)},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: appui.Colored(colors.Muted),
 			},
 		},
 	}
@@ -1162,7 +1411,7 @@ func viewContextMenu(ws *Workspace, tr *i18n.Bundle) []desktop.MenuItem {
 			ws.Toast(ui.ToastInfo, appui.FormatBytes(ws.totalSize.Get()))
 		},
 	})
-	if len(ws.items.Get()) > 0 {
+	if ws.ItemCount() > 0 {
 		items = append(items, desktop.MenuItem{
 			Label:    tr.T("contextMenu.selectAll"),
 			OnSelect: ws.SelectAll,
@@ -1420,28 +1669,84 @@ func itemContextMenu(ws *Workspace, tr *i18n.Bundle, item core.Item) []desktop.M
 		items = append(items, desktop.MenuItem{Label: tr.T("contextMenu.addToFolder"), Items: sub})
 	}
 
-	canvasSub := make([]desktop.MenuItem, 0, len(ws.canvases.Get())+2)
-	for _, cv := range ws.canvases.Get() {
-		c := cv
-		canvasSub = append(canvasSub, desktop.MenuItem{
-			Label: c.Name,
-			OnSelect: func() {
-				ws.AddItemsToCanvasByID(c.ID, sel)
+	if otherLibs := ws.OtherLocalLibraries(); len(otherLibs) > 0 {
+		libSub := make([]desktop.MenuItem, 0, len(otherLibs))
+		targetIDs := append([]string{}, sel...)
+		for _, rawLib := range otherLibs {
+			lib := rawLib
+			libSub = append(libSub, desktop.MenuItem{
+				Label: lib.Name,
+				OnSelect: func() {
+					ws.SendItemsToLibrary(targetIDs, lib.Path, lib.Name)
+				},
+			})
+		}
+		items = append(items, desktop.MenuItem{Label: tr.T("crossLibrary.sendToLibrary"), Items: libSub})
+	}
+
+	if item.IsLinked {
+		linkedTarget := item
+		selectedIDs := append([]string{}, sel...)
+		items = append(items,
+			desktop.MenuItem{
+				Label:    tr.T("crossLibrary.jumpToSource"),
+				OnSelect: func() { ws.JumpToLinkedSource(linkedTarget) },
 			},
-		})
+			desktop.MenuItem{
+				Label: tr.T("crossLibrary.materialize"),
+				OnSelect: func() {
+					if ws.svc == nil {
+						return
+					}
+					if len(selectedIDs) > 1 {
+						if _, err := ws.svc.BatchMaterializeLinkedItems(selectedIDs); err != nil {
+							ws.Toast(ui.ToastError, err.Error())
+							return
+						}
+					} else {
+						if _, err := ws.svc.MaterializeLinkedItem(linkedTarget.ID); err != nil {
+							ws.Toast(ui.ToastError, err.Error())
+							return
+						}
+					}
+					ws.Toast(ui.ToastSuccess, tr.T("crossLibrary.materializedToast"))
+					ws.RefreshAll()
+				},
+			},
+		)
 	}
-	if len(canvasSub) > 0 {
-		canvasSub = append(canvasSub, desktop.MenuItem{Separator: true})
+
+	if ws.host != nil && ws.host.pluginHost != nil {
+		actCtx := ws.BuildPluginItemContext(sel, &item)
+		pluginActs := ws.host.pluginHost.Actions(actCtx)
+		if len(pluginActs) > 0 {
+			var buildMenuItems func(list []plugin.Action) []desktop.MenuItem
+			buildMenuItems = func(list []plugin.Action) []desktop.MenuItem {
+				out := make([]desktop.MenuItem, 0, len(list))
+				for _, pa := range list {
+					act := pa
+					if len(act.Items) > 0 {
+						out = append(out, desktop.MenuItem{
+							Label: act.Title,
+							Items: buildMenuItems(act.Items),
+						})
+					} else {
+						out = append(out, desktop.MenuItem{
+							Label: act.Title,
+							OnSelect: func() {
+								ws.ExecutePluginAction(act.ID, actCtx)
+							},
+						})
+					}
+				}
+				return out
+			}
+			items = append(items, desktop.MenuItem{
+				Label: tr.T("contextMenu.plugins"),
+				Items: buildMenuItems(pluginActs),
+			})
+		}
 	}
-	canvasSub = append(canvasSub, desktop.MenuItem{
-		Label: tr.T("canvas.createFromSelection"),
-		OnSelect: func() {
-			ws.createCanvasItemIDs.Set(slices.Clone(sel))
-			ws.canvasNameDraft.Set("")
-			ws.createCanvasOpen.Set(true)
-		},
-	})
-	items = append(items, desktop.MenuItem{Label: tr.T("canvas.sendToCanvas"), Items: canvasSub})
 
 	if ws.nav.Get() == NavFolder && ws.folderID.Get() != "" {
 		curFolder := ws.folderID.Get()

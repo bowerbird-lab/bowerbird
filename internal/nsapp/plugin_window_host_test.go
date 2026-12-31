@@ -313,6 +313,14 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 
 	host := NewTestHost(svc, dataDir)
 	mgr.SetHost(host)
+	host.pluginHost.RegisterBuiltin(plugin.Manifest{
+		ID:      "builtin.video",
+		Name:    "Video Player",
+		Version: "2.0.0",
+		Kind:    "preview",
+		Native:  "video",
+		Builtin: true,
+	})
 	tr := i18n.New("en")
 
 	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
@@ -354,9 +362,9 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 	app.Find("id:plugin-card-test.config-plugin")
 	app.Press("id:plugin-card-more-builtin.video")
 	app.Settle()
-	if app.Exists("id:plugin-card-uninstall-builtin.video") {
-		t.Fatalf("builtin plugin must not expose uninstall button")
-	}
+	app.Find("id:plugin-card-uninstall-builtin.video")
+	app.Press("id:plugin-card-more-builtin.video")
+	app.Settle()
 	app.Press("id:plugin-card-more-test.config-plugin")
 	app.Settle()
 	app.Find("id:plugin-card-uninstall-test.config-plugin")
@@ -429,7 +437,6 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 	app.Find("id:plugin-uninstall-dialog")
 	app.Press("id:plugin-uninstall-confirm")
 
-	app.Find("id:plugins-empty")
 	if app.Exists("id:plugin-detail-view") {
 		t.Fatalf("expected detail view to close after uninstalling active plugin")
 	}
@@ -441,6 +448,18 @@ func TestPluginGridDetailPermissionsAndUninstall(t *testing.T) {
 	}
 	if _, err := os.Stat(pDir); !os.IsNotExist(err) {
 		t.Fatalf("expected plugin directory %s to be deleted, stat err=%v", pDir, err)
+	}
+
+	app.Press("id:plugin-card-more-builtin.video")
+	app.Settle()
+	app.Press("id:plugin-card-uninstall-builtin.video")
+	app.Find("id:plugin-uninstall-dialog")
+	app.Press("id:plugin-uninstall-confirm")
+	if app.Exists("id:plugin-card-builtin.video") {
+		t.Fatalf("uninstalled builtin plugin card should be removed from grid")
+	}
+	if _, ok := host.pluginHost.Get("builtin.video"); ok {
+		t.Fatalf("uninstalled builtin plugin should be removed from pluginHost")
 	}
 }
 
@@ -458,6 +477,14 @@ func TestDropFolderInstallsPlugin(t *testing.T) {
 
 	host := NewTestHost(svc, dataDir)
 	mgr.SetHost(host)
+	host.pluginHost.RegisterBuiltin(plugin.Manifest{
+		ID:      "builtin.video",
+		Name:    "Video Player",
+		Version: "2.0.0",
+		Kind:    "preview",
+		Native:  "video",
+		Builtin: true,
+	})
 	tr := i18n.New("en")
 
 	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
@@ -1219,14 +1246,19 @@ func TestPluginRailActionShowsInSideRailAndSupportsUnpinAndDisable(t *testing.T)
 	ws.RefreshAll()
 	app.Settle()
 
-	app.Find("id:rail-plugin-test.google-flow-flow")
+	if app.Exists("id:rail-plugin-test.google-flow-flow") {
+		t.Fatal("expected newly installed plugin rail icon not to be pinned by default")
+	}
 
 	app.Press("id:rail-more-btn")
 	app.Settle()
 	app.Find("id:rail-item-plugin:test.google-flow:flow")
 	app.Press("id:rail-pin-plugin:test.google-flow:flow")
 	app.Settle()
+	app.Find("id:rail-plugin-test.google-flow-flow")
 
+	app.Press("id:rail-pin-plugin:test.google-flow:flow")
+	app.Settle()
 	if app.Exists("id:rail-plugin-test.google-flow-flow") {
 		t.Fatal("expected plugin rail icon to hide after unpinning")
 	}
@@ -1243,4 +1275,325 @@ func TestPluginRailActionShowsInSideRailAndSupportsUnpinAndDisable(t *testing.T)
 	if app.Exists("id:rail-plugin-test.google-flow-flow") {
 		t.Fatal("expected disabled plugin rail icon to be removed")
 	}
+}
+
+func TestRailNativePluginPage_ShowsTemporarilyWhenActive(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "RailTempLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	pluginDir := filepath.Join(dataDir, "plugins", "test.temp-rail")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "page.js"), []byte(`export default function() {}`), 0o644); err != nil {
+		t.Fatalf("write page.js: %v", err)
+	}
+	manifest := `{
+		"id": "test.temp-rail",
+		"name": "Temp Rail",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"pages": [
+				{"id": "main", "title": "Main Page", "nativeEntry": "page.js"},
+				{"id": "hidden", "title": "Hidden Page", "nativeEntry": "page.js"}
+			],
+			"rail": [
+				{"id": "main", "type": "page", "title": "Main Page", "page": "main"}
+			]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write plugin.json: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	host.pluginHost.Scan()
+	host.pluginHost.SetEnabled("test.temp-rail", true)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	ws.RefreshAll()
+	app.Settle()
+
+	if app.Exists("id:rail-plugin-test.temp-rail-main") {
+		t.Fatal("expected unpinned native page plugin not to appear in sidebar before opening")
+	}
+
+	app.Post(func() {
+		ws.Navigate(pluginPageNav("test.temp-rail", "main"), "")
+	})
+	app.Settle()
+	app.Find("id:rail-plugin-test.temp-rail-main")
+
+	app.Post(func() {
+		ws.Navigate(NavAll, "")
+	})
+	app.Settle()
+	if app.Exists("id:rail-plugin-test.temp-rail-main") {
+		t.Fatal("expected temporary native page plugin icon to disappear after navigating away")
+	}
+
+	app.Post(func() {
+		ws.Navigate(pluginPageNav("test.temp-rail", "hidden"), "")
+	})
+	app.Settle()
+	app.Find("id:rail-plugin-active-test.temp-rail-hidden")
+
+	app.Post(func() {
+		ws.Navigate(NavAll, "")
+	})
+	app.Settle()
+	if app.Exists("id:rail-plugin-active-test.temp-rail-hidden") {
+		t.Fatal("expected temporary active icon for unrailed native page to disappear after navigating away")
+	}
+}
+
+func TestPluginWorkspacePage_DoesNotRemountOnSidebarOrInspectorToggle(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "PluginPageLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	pDir := filepath.Join(dataDir, "plugins", "test.canvas-stable")
+	if err := os.MkdirAll(pDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifest := `{
+		"id": "test.canvas-stable",
+		"name": "Canvas Stable",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"pages": [
+				{"id": "board", "title": "Board", "mode": "native", "nativeEntry": "native.js", "gpu": true, "floating": true, "sidebar": "left"}
+			]
+		}
+	}`
+	nativeJS := `
+		module.exports = function mount(ctx) {
+			ctx.ui.renderSidebar({ type: "column", children: [{ type: "text", text: "Sidebar" }] });
+			ctx.ui.render({ type: "hud", children: [{ type: "panel", position: "bottom-center", children: [{ type: "text", text: "HUD" }] }] });
+			return {};
+		};
+	`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(pDir, "native.js"), []byte(nativeJS), 0o644); err != nil {
+		t.Fatalf("write native.js: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	host.pluginHost.Scan()
+	host.pluginHost.SetEnabled("test.canvas-stable", true)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	ws.RefreshAll()
+	app.Post(func() {
+		ws.Navigate(pluginPageNav("test.canvas-stable", "board"), "")
+	})
+	app.Settle()
+
+	initialSurfaceID := app.FindMounted("id:plugin-page-test.canvas-stable-board").ID
+	initialGPUWrapID := app.FindMounted("id:plugin-page-test.canvas-stable-board-gpu-wrap").ID
+
+	app.Post(func() { ws.ToggleSidebar() })
+	app.Settle()
+	if got := app.FindMounted("id:plugin-page-test.canvas-stable-board").ID; got != initialSurfaceID {
+		t.Fatalf("plugin surface remounted on ToggleSidebar(close): got %d, want %d", got, initialSurfaceID)
+	}
+	if got := app.FindMounted("id:plugin-page-test.canvas-stable-board-gpu-wrap").ID; got != initialGPUWrapID {
+		t.Fatalf("plugin GPU wrap remounted on ToggleSidebar(close): got %d, want %d", got, initialGPUWrapID)
+	}
+
+	app.Post(func() { ws.ToggleSidebar() })
+	app.Settle()
+	if got := app.FindMounted("id:plugin-page-test.canvas-stable-board").ID; got != initialSurfaceID {
+		t.Fatalf("plugin surface remounted on ToggleSidebar(open): got %d, want %d", got, initialSurfaceID)
+	}
+
+	app.Post(func() { ws.ToggleInspector() })
+	app.Settle()
+	if got := app.FindMounted("id:plugin-page-test.canvas-stable-board").ID; got != initialSurfaceID {
+		t.Fatalf("plugin surface remounted on ToggleInspector: got %d, want %d", got, initialSurfaceID)
+	}
+
+	if app.Exists("id:header-resource-picker-btn") {
+		t.Fatal("expected header resource picker button removed from top bar")
+	}
+	app.Post(func() { host.OpenResourcePicker() })
+	app.Settle()
+	app.Find("id:floating-resource-picker")
+	if got := app.FindMounted("id:plugin-page-test.canvas-stable-board").ID; got != initialSurfaceID {
+		t.Fatalf("plugin surface remounted on floating resource picker open: got %d, want %d", got, initialSurfaceID)
+	}
+
+	var picked []string
+	var pickedCtx string
+	ws.resourcePicker.SetPickHandler(func(ids []string, ctx string) {
+		picked = ids
+		pickedCtx = ctx
+	})
+	ws.resourcePicker.context.Set("subject:s1")
+	ws.resourcePicker.emitPick([]string{"item-1"})
+	if len(picked) != 1 || picked[0] != "item-1" || pickedCtx != "subject:s1" {
+		t.Fatalf("unexpected resource picker emit: ids=%v ctx=%q", picked, pickedCtx)
+	}
+}
+
+func TestInfiniteCanvasWasmPlugin_MountsHeaderSidebarAndHUD(t *testing.T) {
+	wasmSrc := filepath.Join("..", "..", "plugins", "infinite-canvas", "plugin.wasm")
+	if _, err := os.Stat(wasmSrc); err != nil {
+		t.Skipf("compiled infinite-canvas plugin.wasm not present: %v", err)
+	}
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "CanvasWasmMountLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	host.pluginHost.SetLocalDirs(filepath.Join("..", "..", "plugins"))
+	host.pluginHost.Scan()
+	host.pluginHost.SetEnabled("official.infinite-canvas", true)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	ws.RefreshAll()
+	app.Post(func() {
+		ws.Navigate(pluginPageNav("official.infinite-canvas", "canvas"), "")
+	})
+	app.Settle()
+
+	deadline := time.Now().Add(25 * time.Second)
+	for time.Now().Before(deadline) {
+		slot := ws.PluginPageUI()
+		if slot != nil && slot.Host != nil && slot.Host.HasContent() && slot.Host.HasSidebar() && slot.Host.HasHeaderContent() {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+		app.Settle()
+	}
+	slot := ws.PluginPageUI()
+	if slot == nil || slot.Host == nil {
+		t.Fatal("expected PluginPageUI slot to be mounted")
+	}
+	if !slot.Host.HasContent() || !slot.Host.HasSidebar() || !slot.Host.HasHeaderContent() {
+		t.Fatalf("expected infinite-canvas Wasm plugin to render HUD/sidebar/header: content=%v sidebar=%v header=%v",
+			slot.Host.HasContent(), slot.Host.HasSidebar(), slot.Host.HasHeaderContent())
+	}
+}
+
+func TestSettingsSplit_AIProvidersAndMCP(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(1100, 760))
+	app.Settle()
+
+	app.Press("id:settings-nav-ai-providers")
+	app.Settle()
+	app.Find("id:settings-ai-add-openai")
+
+	app.Press("id:settings-ai-add-openai")
+	app.Settle()
+	app.Find("id:settings-ai-provider-base-url")
+	app.Find("id:settings-ai-provider-api-key")
+
+	reg := svc.GetAIProviderRegistry()
+	if len(reg.Providers) != 1 || reg.Providers[0].Protocol != core.AIProtocolOpenAI {
+		t.Fatalf("expected openai provider registered via Settings UI, got %+v", reg.Providers)
+	}
+
+	app.Press("id:settings-nav-mcp")
+	app.Settle()
+	app.Find("id:settings-mcp-snippet-mode")
+}
+
+func TestPluginUI_ASCIIRippleGeneratingOverlay(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	if _, err := svc.CreateLibrary(t.TempDir(), "RippleLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	pDir := filepath.Join(dataDir, "plugins", "test.ripple-canvas")
+	if err := os.MkdirAll(pDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	manifest := `{
+		"id": "test.ripple-canvas",
+		"name": "Ripple Canvas",
+		"version": "1.0.0",
+		"kind": "action",
+		"ui": {
+			"pages": [
+				{"id": "board", "title": "Board", "mode": "native", "nativeEntry": "native.js", "gpu": true, "floating": true}
+			]
+		}
+	}`
+	nativeJS := `
+		export function mount(ctx) {
+			ctx.ui.render({
+				type: "hud",
+				children: [{
+					type: "overlay",
+					nodeId: "gen_1",
+					worldX: 40,
+					worldY: 40,
+					worldW: 280,
+					worldH: 280,
+					radius: 10,
+					clip: true,
+					pointerEvents: "none",
+					children: [{
+						type: "asciiRipple",
+						nodeId: "gen_1",
+						seed: "gen_1|sunset",
+						nodeW: 280,
+						nodeH: 280
+					}]
+				}]
+			});
+			return {};
+		}
+	`
+	if err := os.WriteFile(filepath.Join(pDir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(pDir, "native.js"), []byte(nativeJS), 0o644); err != nil {
+		t.Fatalf("write native.js: %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+	host.pluginHost.Scan()
+	host.pluginHost.SetEnabled("test.ripple-canvas", true)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
+	ws.RefreshAll()
+	app.Post(func() {
+		ws.Navigate(pluginPageNav("test.ripple-canvas", "board"), "")
+	})
+	app.Settle()
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		slot := ws.PluginPageUI()
+		if slot != nil && slot.Host != nil && slot.Host.HasContent() {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+		app.Settle()
+	}
+
+	app.Find("id:plugin-ascii-ripple-gen_1")
+	app.Find("id:plugin-ascii-ripple-gen_1-canvas")
 }

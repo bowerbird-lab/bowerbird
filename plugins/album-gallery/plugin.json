@@ -1,0 +1,53 @@
+{
+  "id": "official.album-gallery",
+  "name": "Album Gallery",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "action",
+  "runtime": "wasm",
+  "main": "plugin.wasm",
+  "hooks": [
+    "actions",
+    "runAction"
+  ],
+  "description": "3D CD jewel-case album gallery with automatic square cover cropping, smooth diagonal scrolling, hover pull-out animation, expand-to-preview transition, and close-to-return hook.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 68,
+  "builtin": false,
+  "capabilities": [
+    "gallery",
+    "gpu",
+    "wasm"
+  ],
+  "permissions": {
+    "assets": [
+      "read"
+    ]
+  },
+  "ui": {
+    "pages": [
+      {
+        "id": "albums",
+        "title": "Album Gallery",
+        "mode": "native",
+        "nativeEntry": "plugin.wasm",
+        "gpu": true,
+        "floating": true,
+        "sidebar": "left"
+      }
+    ],
+    "rail": [
+      {
+        "id": "album-gallery",
+        "type": "page",
+        "title": "Albums",
+        "page": "albums",
+        "icon": "icon.svg"
+      }
+    ]
+  },
+  "platforms": [
+    "desktop"
+  ]
+}

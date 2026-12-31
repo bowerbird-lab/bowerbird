@@ -1458,19 +1458,27 @@ func TestPooledEachRecyclesScopesWithoutRecreation(t *testing.T) {
 }
 
 func TestGalleryListModePooledScrollAndEdgeAnimation(t *testing.T) {
-	scCenter, aCenter := evalListEdgeScrollTransform(300, 48, 200, 600, 3000, true)
-	scNear, aNear := evalListEdgeScrollTransform(220, 48, 200, 600, 3000, true)
-	scFar, aFar := evalListEdgeScrollTransform(100, 48, 200, 600, 3000, true)
+	scCenter, aCenter := evalListEdgeScrollTransform(300, 48, 200, 600, 0, true)
+	scFlush, aFlush := evalListEdgeScrollTransform(200, 48, 200, 600, 0, true)
+	scNear, aNear := evalListEdgeScrollTransform(180, 48, 200, 600, 0, true)
+	scFar, aFar := evalListEdgeScrollTransform(140, 48, 200, 600, 0, true)
 	if scCenter != 1.0 || aCenter != 1.0 {
 		t.Fatalf("expected centered list row full scale/alpha, got sc=%v a=%v", scCenter, aCenter)
 	}
-	if !(scCenter > scNear && scNear > scFar && scFar >= 0.88) {
-		t.Fatalf("expected monotonic list edge scale: center=%v near=%v far=%v", scCenter, scNear, scFar)
+	if scFlush != 1.0 || aFlush != 1.0 {
+		t.Fatalf("expected list row flush with top edge full scale/alpha, got sc=%v a=%v", scFlush, aFlush)
 	}
-	if !(aCenter > aNear && aNear > aFar && aFar >= 0.35) {
+	if scCenter != 1.0 || scFlush != 1.0 || scNear != 1.0 || scFar != 1.0 {
+		t.Fatalf("expected list edge animation not to shrink rows: center=%v flush=%v near=%v far=%v", scCenter, scFlush, scNear, scFar)
+	}
+	if !(aCenter > aNear && aNear > aFar && aFar >= listEdgeScrollMinAlpha) {
 		t.Fatalf("expected monotonic list edge alpha: center=%v near=%v far=%v", aCenter, aNear, aFar)
 	}
-	if scOff, aOff := evalListEdgeScrollTransform(100, 48, 200, 600, 3000, false); scOff != 1.0 || aOff != 1.0 {
+	scHeaderBot, aHeaderBot := evalListEdgeScrollTransform(520, 48, 0, 600, 60, true)
+	if scHeaderBot != 1.0 || !(aHeaderBot < 1.0) {
+		t.Fatalf("expected list row pushed past bottom by canvasHeaderH to fade without shrinking, got sc=%v a=%v", scHeaderBot, aHeaderBot)
+	}
+	if scOff, aOff := evalListEdgeScrollTransform(100, 48, 200, 600, 0, false); scOff != 1.0 || aOff != 1.0 {
 		t.Fatalf("expected inactive list edge animation to return 1,1; got %v,%v", scOff, aOff)
 	}
 
@@ -1521,4 +1529,51 @@ func TestEqualPlanStateIgnoresWidthInFreeform(t *testing.T) {
 	if equalPlanState(jA, jB) {
 		t.Fatalf("expected justified planState equality to detect container width changes")
 	}
+}
+
+func TestGalleryListModeContinuousScrollBypassesColorBlockThrottle(t *testing.T) {
+	items := make([]Item, 160)
+	for i := range items {
+		items[i] = Item{
+			ID:            fmt.Sprintf("lf-%03d", i),
+			Name:          fmt.Sprintf("Row %03d", i),
+			Width:         800,
+			Height:        600,
+			Size:          1024 + int64(i),
+			Extension:     "png",
+			MediaKind:     "image",
+			DominantColor: "#336699",
+		}
+	}
+	var throttledCalls int
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		return Render(cx, Spec{
+			LayoutMode:        func() string { return ModeList },
+			RowHeight:         func() float64 { return 180 },
+			ScrollPlaceholder: func() bool { return true },
+			ScrollPlaceholderStyle: func() string {
+				return ScrollPlaceholderDominant
+			},
+			OnScrollMotion: func(throttled bool, _ []int) {
+				if throttled {
+					throttledCalls++
+				}
+			},
+			Count:  func() int { return len(items) },
+			IDAt:   func(i int) string { return items[i].ID },
+			DimsAt: func(i int) (int, int) { return items[i].Width, items[i].Height },
+			ItemAt: func(i int, _ string) Item { return items[i] },
+			PostUI: func(fn func()) { fn() },
+		})
+	}, nsgotest.Size(900, 500))
+
+	for _, y := range []nsgocore.Points{1000, 1000, 1000, 1500} {
+		app.Scroll("id:gallery-list", y)
+		app.Settle()
+	}
+	if throttledCalls != 0 {
+		t.Fatalf("expected List mode never to enter scroll throttle, got %d throttled calls", throttledCalls)
+	}
+	app.Find("id:gallery-item-lf-085")
+	app.Find("id:gallery-label-lf-085")
 }

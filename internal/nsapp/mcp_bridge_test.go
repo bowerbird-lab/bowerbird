@@ -1,6 +1,7 @@
 package nsapp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"image/color"
@@ -86,17 +87,38 @@ func TestHostWorkspaceMCPBridge(t *testing.T) {
 
 	settingsApp.Press("id:settings-nav-mcp")
 	settingsApp.Settle()
-	settingsApp.Find("id:settings-mcp-snippet-main-http")
+	if len(settingsApp.Query("id:settings-mcp-snippet-main-http")) != 0 {
+		t.Fatalf("expected HTTP JSON snippet collapsed by default")
+	}
+	settingsApp.Find("id:settings-mcp-snippet-toggle-main-http")
 	settingsApp.Find("id:settings-mcp-copy-main-http")
+	settingsApp.Press("id:settings-mcp-snippet-toggle-main-http")
+	settingsApp.Settle()
+	settingsApp.Find("id:settings-mcp-snippet-main-http")
 	settingsApp.Find("id:settings-mcp-agent-other")
 
 	settingsApp.Press("id:settings-mcp-tab-stdio")
+	settingsApp.Settle()
+	if len(settingsApp.Query("id:settings-mcp-snippet-main-stdio")) != 0 {
+		t.Fatalf("expected Stdio JSON snippet collapsed by default")
+	}
+	settingsApp.Find("id:settings-mcp-snippet-toggle-main-stdio")
+	settingsApp.Press("id:settings-mcp-snippet-toggle-main-stdio")
 	settingsApp.Settle()
 	settingsApp.Find("id:settings-mcp-snippet-main-stdio")
 
 	settingsApp.Press("id:settings-mcp-agent-other")
 	settingsApp.Settle()
 	settingsApp.Find("id:settings-mcp-agent-back")
+	if len(settingsApp.Query("id:settings-mcp-snippet-agent-other-http")) != 0 {
+		t.Fatalf("expected agent HTTP JSON snippet collapsed by default")
+	}
+	if len(settingsApp.Query("id:settings-mcp-snippet-agent-other-stdio")) != 0 {
+		t.Fatalf("expected agent Stdio JSON snippet collapsed by default")
+	}
+	settingsApp.Press("id:settings-mcp-snippet-toggle-agent-other-http")
+	settingsApp.Press("id:settings-mcp-snippet-toggle-agent-other-stdio")
+	settingsApp.Settle()
 	settingsApp.Find("id:settings-mcp-snippet-agent-other-http")
 	settingsApp.Find("id:settings-mcp-snippet-agent-other-stdio")
 	settingsApp.Find("id:settings-mcp-copy-prompt-1")
@@ -343,5 +365,106 @@ func TestWorkspaceRefreshCoalescesMutationBurst(t *testing.T) {
 	}
 	if gotRefreshes > 5 {
 		t.Fatalf("expected 45 burst mutation events to coalesce into <= 5 refreshes, got %d", gotRefreshes)
+	}
+}
+
+func TestMCPSettingsPluginSubpage(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+
+	srv := svc.MCPServer()
+	if srv == nil {
+		t.Fatalf("expected MCP server to be initialized")
+	}
+	noopHandler := func(context.Context, map[string]any) (*mcpserver.DynamicToolResult, error) {
+		return &mcpserver.DynamicToolResult{}, nil
+	}
+	srv.RegisterPluginMCP(mcpserver.PluginMCPRegistration{
+		PluginID: "alpha",
+		Tools: []mcpserver.DynamicToolSpec{
+			{Name: "alpha_read", Title: "Alpha Read", Description: "Read alpha", ReadOnly: true, Handler: noopHandler},
+			{Name: "alpha_write", Description: "Write alpha", ReadOnly: false, Handler: noopHandler},
+		},
+	})
+	srv.RegisterPluginMCP(mcpserver.PluginMCPRegistration{
+		PluginID: "beta",
+		Tools: []mcpserver.DynamicToolSpec{
+			{Name: "beta_run", Description: "Run beta", ReadOnly: true, Handler: noopHandler},
+		},
+	})
+
+	ws := NewWorkspace(host, svc)
+	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 720))
+	settingsApp.Settle()
+
+	settingsApp.Press("id:settings-nav-mcp")
+	settingsApp.Settle()
+
+	settingsApp.Find("id:settings-mcp-plugin-alpha")
+	settingsApp.Find("id:settings-mcp-plugin-beta")
+	if len(settingsApp.Query("id:settings-mcp-plugin-tool-alpha_read")) != 0 {
+		t.Fatalf("expected plugin tools not to be rendered inline on main MCP settings page")
+	}
+
+	settingsApp.Press("id:settings-mcp-plugin-alpha")
+	settingsApp.Settle()
+
+	settingsApp.Find("id:settings-mcp-plugin-back")
+	settingsApp.Find("id:settings-mcp-plugin-tool-alpha_read")
+	settingsApp.Find("id:settings-mcp-plugin-tool-alpha_write")
+	if len(settingsApp.Query("id:settings-mcp-plugin-tool-beta_run")) != 0 {
+		t.Fatalf("expected beta tools not to appear on alpha subpage")
+	}
+
+	settingsApp.Press("id:settings-mcp-plugin-back")
+	settingsApp.Settle()
+
+	settingsApp.Find("id:settings-mcp-plugin-alpha")
+	settingsApp.Find("id:settings-mcp-plugin-beta")
+}
+
+func TestMCPSettingsCollapsibleSnippetAndPortLabel(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	host := NewTestHost(svc, dataDir)
+	core.AttachHost(svc, host)
+
+	ws := NewWorkspace(host, svc)
+	settingsApp := nsgotest.Start(t, SettingsView(host, ws), nsgotest.Size(960, 720))
+	settingsApp.Settle()
+
+	settingsApp.Press("id:settings-nav-mcp")
+	settingsApp.Settle()
+
+	if len(settingsApp.Query("id:settings-mcp-snippet-main-http")) != 0 {
+		t.Fatalf("expected HTTP JSON snippet collapsed by default")
+	}
+	settingsApp.Find("id:settings-mcp-copy-main-http")
+	settingsApp.Find("id:settings-mcp-snippet-toggle-main-http")
+
+	texts := settingsApp.Texts()
+	for _, txt := range texts {
+		if strings.Contains(txt, "固定端口") || strings.Contains(strings.ToLower(txt), "fixed port") {
+			t.Fatalf("expected fixed port wording replaced with port, found %q", txt)
+		}
+		if strings.Contains(txt, `"mcpServers"`) {
+			t.Fatalf("expected raw JSON hidden while collapsed, found %q", txt)
+		}
+	}
+
+	settingsApp.Press("id:settings-mcp-copy-main-http")
+	settingsApp.Settle()
+	if len(settingsApp.Query("id:settings-mcp-snippet-main-http")) != 0 {
+		t.Fatalf("expected pressing copy not to expand snippet")
+	}
+
+	settingsApp.Press("id:settings-mcp-snippet-toggle-main-http")
+	settingsApp.Settle()
+	settingsApp.Find("id:settings-mcp-snippet-main-http")
+
+	settingsApp.Press("id:settings-mcp-snippet-toggle-main-http")
+	settingsApp.Settle()
+	if len(settingsApp.Query("id:settings-mcp-snippet-main-http")) != 0 {
+		t.Fatalf("expected snippet to collapse on second toggle press")
 	}
 }

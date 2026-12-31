@@ -498,6 +498,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	var itemCount int64
 	name := "Bowerbird"
+	hostName := localHostDisplayName()
+	var libraryID, libraryPath string
 	pairingRequired := true
 	var deviceID string
 	var allowed []string
@@ -513,6 +515,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 				name = libName
 			}
 		}
+		for _, lib := range s.backend.ListLibraries() {
+			if lib.IsActive {
+				libraryID = lib.ID
+				libraryPath = lib.Path
+				break
+			}
+		}
 		if s.backend.HasSettings() {
 			settings := s.backend.GetPeerSettings()
 			pairingRequired = settings.PairingRequired
@@ -526,6 +535,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, StatusResponse{
 		Name:            name,
+		HostName:        hostName,
+		LibraryID:       libraryID,
+		LibraryPath:     libraryPath,
 		Version:         Version,
 		ItemCount:       itemCount,
 		PairingRequired: pairingRequired,
@@ -535,6 +547,16 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Addresses:       GetFilteredLocalIPs(allowed),
 		Port:            port,
 	})
+}
+
+func localHostDisplayName() string {
+	h, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	h = strings.TrimSpace(h)
+	h = strings.TrimSuffix(h, ".local")
+	return strings.TrimSpace(h)
 }
 
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {

@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	logsWindowName   = "logs"
-	appLogFileName   = "app.log"
+	logsWindowName          = "logs"
+	pluginMonitorWindowName = "plugin-monitor"
+	appLogFileName          = "app.log"
 	appLogMaxBytes   = 4 << 20
 	maxBufferedLogs  = 1000
 	maxLogTextBytes  = 4 << 10
@@ -242,6 +243,28 @@ func (s *Service) OpenLogsWindow() error {
 		Height:         640,
 		MinWidth:       680,
 		MinHeight:      440,
+		TitleBarHidden: true,
+		TitleBarHeight: 40,
+	})
+}
+
+func (s *Service) OpenPluginMonitorWindow() error {
+	host := s.getHost()
+	if host == nil {
+		return errors.New("application not initialized")
+	}
+
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+
+	return host.OpenWindow(WindowSpec{
+		Name:           pluginMonitorWindowName,
+		Title:          "Plugin Monitor",
+		URL:            "/#/plugin-monitor",
+		Width:          1220,
+		Height:         780,
+		MinWidth:       780,
+		MinHeight:      520,
 		TitleBarHidden: true,
 		TitleBarHeight: 40,
 	})

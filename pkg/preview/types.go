@@ -117,9 +117,11 @@ type Options struct {
 	FreePan        bool
 	AllowRotate    bool
 	AutoFocus      bool
+	EnableSwipeNav bool
 
 	OnNavigate     func(delta int)
 	OnPageNavigate func(delta int) bool
+	OnTap          func(nsgocore.PressEvent)
 	OnDismiss      func()
 	OnKeyDown      func(nsgocore.KeyEvent) bool
 	OnKeyUp        func(nsgocore.KeyEvent)

@@ -1,12 +1,14 @@
 package ui
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	nsui "github.com/nsgo-dev/nsgo/ui"
+	"github.com/owocc/bowerbird/shared/icons"
 )
 
 type UIStyle string
@@ -84,6 +86,13 @@ type ContextMenuHostOptions struct {
 	MotionMode    func() MotionMode
 	ReducedMotion func() bool
 	BackLabel     func() string
+	CloseLabel    func() string
+	Title         func() string
+}
+
+type mobileContextMenuPage struct {
+	title string
+	items []desktop.MenuItem
 }
 
 func ContextMenuHost(cx *nsgocore.Scope, ctrl *ContextMenuController, opts ContextMenuHostOptions) nsgocore.Node {
@@ -96,32 +105,29 @@ func ContextMenuHost(cx *nsgocore.Scope, ctrl *ContextMenuController, opts Conte
 		if len(items) == 0 {
 			return nil
 		}
-		at := ctrl.at.Get()
 		back := "Back"
 		if opts.BackLabel != nil {
 			if v := opts.BackLabel(); v != "" {
 				back = v
 			}
 		}
-		var presentation base.Presentation
 		if IsMobileScope(cx) {
-			presentation = base.PresentSheet
+			return renderMobileContextMenuSheet(cx, ctrl, items, back, opts)
 		}
-		sheet := presentation == base.PresentSheet
+		at := ctrl.at.Get()
 		reduced := ResolveReducedMotion(cx, opts.MotionMode, opts.ReducedMotion)
 		var starting, ending nsgocore.Style
-		if !sheet && !reduced {
+		if !reduced {
 			starting = contextMenuStartingStyle
 			ending = contextMenuEndingStyle
 		}
 		return base.Menu{
-			TestID:       "app-context-menu",
-			Open:         ctrl.IsOpen,
-			Presentation: presentation,
-			Placement:    nsgocore.PlaceBottom,
-			Align:        nsgocore.AlignStart,
-			Offset:       2,
-			Margin:       8,
+			TestID:         "app-context-menu",
+			Open:           ctrl.IsOpen,
+			Placement:      nsgocore.PlaceBottom,
+			Align:          nsgocore.AlignStart,
+			Offset:         2,
+			Margin:         8,
 			StyleFunc: func() nsgocore.Style {
 				return nsgocore.Style{
 					Position: nsgocore.Absolute,
@@ -131,10 +137,10 @@ func ContextMenuHost(cx *nsgocore.Scope, ctrl *ContextMenuController, opts Conte
 					Height:   nsgocore.Pt(0),
 				}
 			},
-			PopupStyleFunc: contextMenuSurfaceStyleWithMotion(cx, sheet, opts.Glass, opts.MotionMode, opts.ReducedMotion),
+			PopupStyleFunc: contextMenuSurfaceStyleWithMotion(cx, false, opts.Glass, opts.MotionMode, opts.ReducedMotion),
 			StartingStyle:  starting,
 			EndingStyle:    ending,
-			BackdropStyle:  contextMenuBackdropStyle(cx, sheet),
+			BackdropStyle:  contextMenuBackdropStyle(cx, false),
 			Trigger:        nsgocore.View{},
 			Children:       buildContextMenuNodes(items, back),
 			OnOpenChange: func(open bool, _ base.Reason) {
@@ -144,6 +150,199 @@ func ContextMenuHost(cx *nsgocore.Scope, ctrl *ContextMenuController, opts Conte
 			},
 		}
 	})
+}
+
+func renderMobileContextMenuSheet(
+	cx *nsgocore.Scope,
+	ctrl *ContextMenuController,
+	rootItems []desktop.MenuItem,
+	backLabel string,
+	opts ContextMenuHostOptions,
+) nsgocore.Node {
+	return nsgocore.Show{
+		When: ctrl.IsOpen,
+		Then: func(cx *nsgocore.Scope) nsgocore.Node {
+			stack := nsgocore.NewSignalFunc[[]mobileContextMenuPage](cx, nil, nil)
+			popSubmenu := func() {
+				cur := stack.GetUntracked()
+				if len(cur) > 0 {
+					stack.Set(cur[:len(cur)-1])
+				}
+			}
+			backHandler := BindBack(cx, BackHandlerSpec{
+				Takes: ctrl.IsOpen,
+				OnBack: func() bool {
+					if !ctrl.IsOpen() {
+						return false
+					}
+					if cur := stack.GetUntracked(); len(cur) > 0 {
+						stack.Set(cur[:len(cur)-1])
+						return true
+					}
+					ctrl.Close()
+					return true
+				},
+			})
+
+			return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				curStack := stack.Get()
+				curItems := rootItems
+				title := ""
+				if opts.Title != nil {
+					title = opts.Title()
+				}
+				var titleLeading nsgocore.Node
+				if len(curStack) > 0 {
+					top := curStack[len(curStack)-1]
+					curItems = top.items
+					title = top.title
+					titleLeading = BottomSheetIconButton(cx, "app-context-menu-back", backLabel, icons.ChevronLeft, 16, popSubmenu)
+				}
+				closeLabel := "Close"
+				if opts.CloseLabel != nil {
+					if v := opts.CloseLabel(); v != "" {
+						closeLabel = v
+					}
+				}
+
+				rows := buildMobileContextMenuRows(cx, curItems, func(subTitle string, subItems []desktop.MenuItem) {
+					next := append(append([]mobileContextMenuPage(nil), stack.GetUntracked()...), mobileContextMenuPage{
+						title: subTitle,
+						items: subItems,
+					})
+					stack.Set(next)
+				}, ctrl.Close)
+
+				return BottomSheet(cx, BottomSheetSpec{
+					LayerTestID:    "app-context-menu-layer",
+					BackdropTestID: "app-context-menu-backdrop",
+					SheetTestID:    "app-context-menu",
+					CloseTestID:    "app-context-menu-close",
+					ScrollTestID:   "app-context-menu-scroll",
+					Title:          title,
+					TitleLeading:   titleLeading,
+					ShowClose:      true,
+					CloseLabel:     closeLabel,
+					ZIndex:         50,
+					CornerRadius:   34,
+					MaxHeightPct:   65,
+					BodyMaxHeight:  380,
+					BodyPadding:    nsgocore.Edges{Top: 2, Left: 12, Right: 12, Bottom: 12},
+					BodyGap:        2,
+					Back:           &backHandler,
+					OnClose:        ctrl.Close,
+					Children:       rows,
+				})
+			})
+		},
+	}
+}
+
+func buildMobileContextMenuRows(
+	cx *nsgocore.Scope,
+	items []desktop.MenuItem,
+	onOpenSubmenu func(title string, items []desktop.MenuItem),
+	onClose func(),
+) []nsgocore.Node {
+	colors := nsui.ColorsOf(cx)
+	p := resolveBottomSheetPalette(colors)
+	rows := make([]nsgocore.Node, 0, len(items))
+	pendingSep := false
+
+	for idx, raw := range items {
+		item := raw
+		if item.Separator {
+			if len(rows) > 0 {
+				pendingSep = true
+			}
+			continue
+		}
+		if pendingSep {
+			rows = append(rows, nsgocore.View{
+				Style: nsgocore.Style{
+					Height:     nsgocore.Pt(0.5),
+					Background: p.borderSubtle,
+					Margin:     nsgocore.Symmetric(4, 10),
+				},
+			})
+			pendingSep = false
+		}
+
+		isSubmenu := len(item.Items) > 0
+		rowKids := make([]nsgocore.Node, 0, 4)
+		if item.Icon.SVG != nil {
+			rowKids = append(rowKids, nsgocore.Icon{
+				SVG: item.Icon.SVG,
+				Style: nsgocore.Style{
+					Width:      nsgocore.Pt(16),
+					Height:     nsgocore.Pt(16),
+					Color:      p.fg1,
+					FlexShrink: nsgocore.NoShrink,
+				},
+			})
+		} else if item.Checked {
+			rowKids = append(rowKids, icons.Static(icons.Check(), 16, colors.Accent()))
+		}
+
+		rowKids = append(rowKids, nsgocore.Text{
+			Content:  item.Label,
+			MaxLines: 1,
+			Style: nsgocore.Style{
+				FontSize:   15,
+				FontWeight: nsui.Medium,
+				Color:      p.fg1,
+				FlexGrow:   1,
+				MinWidth:   nsgocore.Pt(0),
+			},
+		})
+
+		if item.Checked && item.Icon.SVG != nil {
+			rowKids = append(rowKids, icons.Static(icons.Check(), 15, colors.Accent()))
+		}
+		if isSubmenu {
+			rowKids = append(rowKids, icons.Static(icons.ChevronRight(), 16, p.fg3))
+		}
+
+		rowStyle := nsgocore.Style{
+			Direction:    nsgocore.Row,
+			AlignItems:   nsgocore.AlignCenter,
+			Gap:          10,
+			MinHeight:    nsgocore.Pt(44),
+			Padding:      nsgocore.Symmetric(10, 12),
+			CornerRadius: 14,
+			Background:   nsgocore.Transparent,
+		}
+		var onPress func(nsgocore.PressEvent)
+		if item.Disabled {
+			rowStyle.Opacity = nsgocore.Alpha(0.42)
+		} else {
+			rowStyle.Pressed = &nsgocore.Style{Background: p.rowHover}
+			onPress = func(nsgocore.PressEvent) {
+				if isSubmenu {
+					if onOpenSubmenu != nil {
+						onOpenSubmenu(item.Label, item.Items)
+					}
+					return
+				}
+				if onClose != nil {
+					onClose()
+				}
+				if item.OnSelect != nil {
+					item.OnSelect()
+				}
+			}
+		}
+
+		rows = append(rows, nsgocore.View{
+			TestID:   fmt.Sprintf("app-context-menu-item-%d", idx),
+			Label:    item.Label,
+			Role:     nsgocore.RoleButton,
+			Style:    rowStyle,
+			OnPress:  onPress,
+			Children: rowKids,
+		})
+	}
+	return rows
 }
 
 type ContextMenuSpec struct {

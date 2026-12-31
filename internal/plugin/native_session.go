@@ -1,9 +1,11 @@
 package plugin
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -50,6 +52,12 @@ type NativeSession struct {
 	onFrameFn   moejs.Value
 	onUnmountFn moejs.Value
 	hasHooks    bool
+
+	frameCount  atomic.Int64
+	frameCPUNs  atomic.Int64
+	lastFrameNs atomic.Int64
+	eventCount  atomic.Int64
+	eventCPUNs  atomic.Int64
 
 	closed    atomic.Bool
 	closeOnce sync.Once
@@ -131,6 +139,7 @@ func (h *Host) StartNativeSession(opts NativeSessionOptions) (*NativeSession, er
 	}
 
 	initDone := make(chan error, 1)
+	mountStarted := time.Now()
 	ok := loop.RunOnLoop(func(rt *moejs.Runtime) {
 		if err := rt.Load(mod); err != nil {
 			initDone <- err
@@ -165,9 +174,29 @@ func (h *Host) StartNativeSession(opts NativeSessionOptions) (*NativeSession, er
 		return nil, errors.New("native plugin loop failed to accept mount task")
 	}
 	if err := <-initDone; err != nil {
+		h.monitor.recordSpan(ExecutionSpan{
+			PluginID:   opts.Plugin.Manifest.ID,
+			Lane:       opts.Plugin.Manifest.ID,
+			Kind:       "error",
+			Label:      "mount",
+			Detail:     cleanEntry + ": " + err.Error(),
+			StartedAt:  mountStarted,
+			DurationMs: float64(time.Since(mountStarted).Microseconds()) / 1000.0,
+			Failed:     true,
+		})
 		sess.Close()
 		return nil, err
 	}
+	h.monitor.registerJS(sess, opts.Plugin.Manifest.ID, cleanEntry)
+	h.monitor.recordSpan(ExecutionSpan{
+		PluginID:   opts.Plugin.Manifest.ID,
+		Lane:       opts.Plugin.Manifest.ID,
+		Kind:       "cpu",
+		Label:      "mount",
+		Detail:     cleanEntry,
+		StartedAt:  mountStarted,
+		DurationMs: float64(time.Since(mountStarted).Microseconds()) / 1000.0,
+	})
 	return sess, nil
 }
 
@@ -213,9 +242,28 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 	})
 
 	itemSnapshot := pluginItemSnapshot(opts.Item)
+	if tp := strings.TrimSpace(opts.ThumbPath); tp != "" {
+		itemSnapshot["thumbPath"] = tp
+	}
 	canReadAsset := hasAssetPermission(opts.Plugin.Manifest, "read")
 	currentAsset := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
 		return s.rt.FromGo(itemSnapshot)
+	})
+	assetSize := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+		if !canReadAsset {
+			return s.rt.FromGo(int64(0))
+		}
+		if opts.Item.Size > 0 {
+			return s.rt.FromGo(opts.Item.Size)
+		}
+		fp := strings.TrimSpace(opts.Item.FilePath)
+		if fp == "" || strings.HasPrefix(fp, "http://") || strings.HasPrefix(fp, "https://") {
+			return s.rt.FromGo(int64(0))
+		}
+		if info, err := os.Stat(fp); err == nil {
+			return s.rt.FromGo(info.Size())
+		}
+		return s.rt.FromGo(int64(0))
 	})
 	readBytes := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		p, settle := s.loop.NewPromise()
@@ -245,6 +293,34 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 					return moejs.Undefined(), err
 				}
 				return rt.FromGo(data)
+			})
+		}()
+		return p, nil
+	})
+	readText := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		p, settle := s.loop.NewPromise()
+		if !canReadAsset {
+			settle(func(*moejs.Runtime) (moejs.Value, error) {
+				return moejs.Undefined(), errors.New("asset read permission denied")
+			})
+			return p, nil
+		}
+		var maxBytes int64 = 16 << 20
+		if len(args) > 0 && args[0].IsNumber() {
+			if raw, err := s.rt.ToGo(args[0]); err == nil {
+				if v := toInt64(raw); v > 0 {
+					maxBytes = v
+				}
+			}
+		}
+		filePath := opts.Item.FilePath
+		go func() {
+			data, err := readFileSlice(filePath, 0, maxBytes, maxNativeAssetReadBytes)
+			settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+				if err != nil {
+					return moejs.Undefined(), err
+				}
+				return moejs.String(string(data)), nil
 			})
 		}()
 		return p, nil
@@ -280,14 +356,41 @@ func (s *NativeSession) buildContextObject(opts NativeSessionOptions) (map[strin
 		"item": itemSnapshot,
 		"assets": map[string]any{
 			"current":        currentAsset,
+			"size":           assetSize,
 			"readBytes":      readBytes,
+			"readText":       readText,
 			"readThumbBytes": readThumbBytes,
 		},
 		"settings": map[string]any{
 			"get": getSetting,
 		},
+		"storage":   s.host.buildStorageBindingAsync(s.rt, s.loop, opts.Plugin, s),
 		"log":       logFn,
 		"setStatus": setStatus,
+	}
+	if sqliteAPI := s.host.buildSQLiteBinding(s.rt, opts.Plugin); sqliteAPI != nil {
+		ctxObj["sqlite"] = sqliteAPI
+	}
+	if fsAPI := s.host.buildFSBinding(s.rt, opts.Plugin); fsAPI != nil {
+		ctxObj["fs"] = fsAPI
+	}
+	if libAPI := s.host.buildLibraryBinding(context.Background(), s.rt, s.loop, opts.Plugin); libAPI != nil {
+		ctxObj["library"] = libAPI
+	}
+	if mlAPI := s.host.buildMLBinding(s.rt, opts.Plugin); mlAPI != nil {
+		ctxObj["ml"] = mlAPI
+	}
+	if aiAPI := s.host.buildAIBinding(context.Background(), s.rt, s.loop, opts.Plugin); aiAPI != nil {
+		ctxObj["ai"] = aiAPI
+	}
+	if renderAPI := s.host.buildRenderBinding(context.Background(), s.rt, opts.Plugin); renderAPI != nil {
+		ctxObj["render"] = renderAPI
+	}
+	if tasksAPI := s.host.buildTasksBinding(s.rt, opts.Plugin); tasksAPI != nil {
+		ctxObj["tasks"] = tasksAPI
+	}
+	if pluginsAPI := s.host.buildPluginsBinding(context.Background(), s.rt, opts.Plugin); pluginsAPI != nil {
+		ctxObj["plugins"] = pluginsAPI
 	}
 	if opts.Bindings != nil {
 		extra, err := opts.Bindings(s.rt, s.loop)
@@ -375,8 +478,29 @@ func (s *NativeSession) DispatchEvent(event map[string]any) {
 			s.reportError("event encode", err)
 			return
 		}
-		if _, err := rt.CallFunction(fn, hooksObj, arg); err != nil {
+		started := time.Now()
+		_, err = rt.CallFunction(fn, hooksObj, arg)
+		elapsed := time.Since(started)
+		s.eventCount.Add(1)
+		s.eventCPUNs.Add(elapsed.Nanoseconds())
+		if err != nil {
 			s.reportError("onEvent", err)
+		}
+		if s.host != nil && s.plugin != nil && (err != nil || elapsed >= 2*time.Millisecond) {
+			evType, _ := event["type"].(string)
+			kind := "cpu"
+			if err != nil {
+				kind = "error"
+			}
+			s.host.monitor.recordSpan(ExecutionSpan{
+				PluginID:   s.plugin.Manifest.ID,
+				Lane:       s.plugin.Manifest.ID,
+				Kind:       kind,
+				Label:      "onEvent:" + evType,
+				StartedAt:  started,
+				DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+				Failed:     err != nil,
+			})
 		}
 	})
 }
@@ -394,13 +518,62 @@ func (s *NativeSession) DispatchFrame(dt float64, width, height float64) {
 		if !has || !fn.IsObject() {
 			return
 		}
+		started := time.Now()
 		dtVal, _ := rt.FromGo(dt)
 		wVal, _ := rt.FromGo(width)
 		hVal, _ := rt.FromGo(height)
-		if _, err := rt.CallFunction(fn, hooksObj, dtVal, wVal, hVal); err != nil {
+		_, err := rt.CallFunction(fn, hooksObj, dtVal, wVal, hVal)
+		elapsed := time.Since(started)
+		ns := elapsed.Nanoseconds()
+		count := s.frameCount.Add(1)
+		s.frameCPUNs.Add(ns)
+		s.lastFrameNs.Store(ns)
+		if err != nil {
 			s.reportError("onFrame", err)
 		}
+		if s.host != nil && s.plugin != nil && (err != nil || elapsed >= 4*time.Millisecond || count%60 == 1) {
+			kind := "cpu"
+			if err != nil {
+				kind = "error"
+			}
+			s.host.monitor.recordSpan(ExecutionSpan{
+				PluginID:   s.plugin.Manifest.ID,
+				Lane:       s.plugin.Manifest.ID,
+				Kind:       kind,
+				Label:      "onFrame",
+				Detail:     fmt.Sprintf("#%d %.0fx%.0f", count, width, height),
+				StartedAt:  started,
+				DurationMs: float64(elapsed.Microseconds()) / 1000.0,
+				Failed:     err != nil,
+			})
+		}
 	})
+}
+
+func (s *NativeSession) CPUSnapshot() (frameCount int64, frameCPUMs, lastFrameMs float64, eventCount int64, eventCPUMs float64) {
+	if s == nil {
+		return 0, 0, 0, 0, 0
+	}
+	return s.frameCount.Load(), float64(s.frameCPUNs.Load()) / 1e6, float64(s.lastFrameNs.Load()) / 1e6, s.eventCount.Load(), float64(s.eventCPUNs.Load()) / 1e6
+}
+
+func (s *NativeSession) StatsSnapshot() moejs.Stats {
+	if s == nil || s.closed.Load() || s.loop == nil || s.rt == nil {
+		return moejs.Stats{}
+	}
+	ch := make(chan moejs.Stats, 1)
+	posted := s.loop.RunOnLoop(func(rt *moejs.Runtime) {
+		ch <- rt.Stats()
+	})
+	if !posted {
+		return moejs.Stats{}
+	}
+	select {
+	case st := <-ch:
+		return st
+	case <-time.After(30 * time.Millisecond):
+		return moejs.Stats{}
+	}
 }
 
 func (s *NativeSession) Close() {
@@ -409,6 +582,9 @@ func (s *NativeSession) Close() {
 	}
 	s.closeOnce.Do(func() {
 		s.closed.Store(true)
+		if s.host != nil {
+			s.host.monitor.unregisterJS(s)
+		}
 		if s.loop != nil {
 			done := make(chan struct{})
 			posted := s.loop.RunOnLoop(func(rt *moejs.Runtime) {
@@ -487,26 +663,54 @@ func pluginItemSnapshot(item core.Item) map[string]any {
 	}
 }
 
+var nativeAssetHTTPClient = &http.Client{Timeout: 25 * time.Second}
+
 func readFileSlice(path string, offset, length, maxBytes int64) ([]byte, error) {
-	if strings.TrimSpace(path) == "" {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
 		return nil, errors.New("asset path is empty")
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	if offset < 0 {
 		offset = 0
-	}
-	if offset > 0 {
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return nil, err
-		}
 	}
 	limit := maxBytes
 	if length >= 0 && length < limit {
 		limit = length
+	}
+	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+		resp, err := nativeAssetHTTPClient.Get(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		all, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(all)) > maxBytes {
+			return nil, fmt.Errorf("asset exceeds max read size (%d bytes)", maxBytes)
+		}
+		if offset >= int64(len(all)) {
+			return []byte{}, nil
+		}
+		sliced := all[offset:]
+		if length >= 0 && int64(len(sliced)) > length {
+			sliced = sliced[:length]
+		}
+		return sliced, nil
+	}
+	f, err := os.Open(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return nil, err
+		}
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {

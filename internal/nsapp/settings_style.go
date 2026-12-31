@@ -1,6 +1,8 @@
 package nsapp
 
 import (
+	appui "bowerbird/pkg/ui"
+
 	"github.com/nsgo-dev/nsgo/base"
 	nsgocore "github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -64,8 +66,6 @@ func settingsCategoryColor(id string) nsgocore.Color {
 		return nsgocore.RGB(0x7C5CFA)
 	case "mobile":
 		return nsgocore.RGB(0x16A36A)
-	case "ai-image":
-		return nsgocore.RGB(0xE85D04)
 	case "mcp":
 		return nsgocore.RGB(0x2596D9)
 	case "data":
@@ -83,7 +83,9 @@ func isBareSettingsItem(categoryID, itemID string) bool {
 		"mcp/mcp-agents-list",
 		"mcp/mcp-agent-connect-card",
 		"mcp/mcp-agent-skill-row",
-		"mcp/mcp-try-asking-list":
+		"mcp/mcp-try-asking-list",
+		"mcp/mcp-plugin-tools-list",
+		"mcp/mcp-plugin-detail-tools":
 		return true
 	default:
 		return false
@@ -248,7 +250,7 @@ func settingsDangerActionPill(cx *nsgocore.Scope, testID, text string, onPress f
 				Content:   text,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium},
-				StyleFunc: ui.Colored(colors.Danger),
+				StyleFunc: appui.Colored(colors.Danger),
 			},
 			icons.Node(icons.ChevronRight, 12, colors.Danger),
 		},
@@ -281,7 +283,7 @@ func settingsKeycapBadge(cx *nsgocore.Scope, text string) nsgocore.Node {
 					FontWeight: ui.Medium,
 					FontFamily: ui.Mono,
 				},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: appui.Colored(colors.Muted),
 			},
 		},
 	}
@@ -432,7 +434,7 @@ func settingsHistoryPill(
 	}
 }
 
-func settingsNavSearch(cx *nsgocore.Scope, testID, placeholder string, value func() string, onChange func(string)) nsgocore.Node {
+func settingsNavSearch(cx *nsgocore.Scope, glass func() bool, testID, placeholder string, value func() string, onChange func(string)) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	return nsgocore.View{
 		Style: nsgocore.Style{
@@ -445,6 +447,9 @@ func settingsNavSearch(cx *nsgocore.Scope, testID, placeholder string, value fun
 			BorderWidth:  1,
 		},
 		StyleFunc: func() nsgocore.Style {
+			if glass != nil && glass() {
+				return appui.GlassCapsuleStyle(cx, 9999, false)
+			}
 			bg := ui.Alpha(colors.Surface(), 0.78)
 			if cx != nil && cx.Dark() {
 				bg = ui.Alpha(colors.Text(), 0.06)
@@ -487,10 +492,10 @@ func settingsNavSearch(cx *nsgocore.Scope, testID, placeholder string, value fun
 func settingsActionRow(cx *nsgocore.Scope, title, description, path string, action nsgocore.Node) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	texts := []nsgocore.Node{
-		ui.Text(title, 13.5, ui.Medium, colors.Text),
+		appui.Text(title, 13.5, ui.Medium, colors.Text),
 	}
 	if description != "" {
-		desc := ui.Text(description, 11.5, ui.Regular, colors.Muted)
+		desc := appui.Text(description, 11.5, ui.Regular, colors.Muted)
 		desc.Style.LineHeight = 16
 		texts = append(texts, desc)
 	}
@@ -503,7 +508,7 @@ func settingsActionRow(cx *nsgocore.Scope, title, description, path string, acti
 				FontFamily: ui.Mono,
 				Margin:     nsgocore.Edges{Top: 2},
 			},
-			StyleFunc: ui.Colored(colors.Muted),
+			StyleFunc: appui.Colored(colors.Muted),
 		})
 	}
 	return nsgocore.View{

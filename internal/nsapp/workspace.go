@@ -2,6 +2,7 @@ package nsapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -37,7 +38,6 @@ const (
 	NavTags          = "tags"
 	NavTrash         = "trash"
 	NavFolder        = "folder"
-	NavCanvases      = "canvases"
 )
 
 type PreviewExtension interface {
@@ -73,6 +73,7 @@ type Workspace struct {
 
 	mu         sync.Mutex
 	bound      bool
+	secondary  bool
 	syncLoad   bool
 	extensions []PreviewExtension
 	overlays   []PreviewOverlay
@@ -90,6 +91,10 @@ type Workspace struct {
 	loadCancel      context.CancelFunc
 	loadSeq         int64
 	restoring       bool
+	shareMu         sync.Mutex
+	shareInFlight   bool
+	shareSeq        uint64
+	shareCancel     context.CancelFunc
 	refreshMu       sync.Mutex
 	refreshDisposed bool
 	refreshTimer    *time.Timer
@@ -109,6 +114,8 @@ type Workspace struct {
 	mobilePreviewChromeVisible *nsgocore.Signal[bool]
 	inspectorTab               *nsgocore.Signal[string]
 	previewPluginUI            *nsgocore.Signal[*previewPluginInspectorSlot]
+	pluginPageUI               *nsgocore.Signal[*previewPluginInspectorSlot]
+	resourcePicker             *resourcePickerState
 	rowHeight                  *nsgocore.Signal[float64]
 	rowHeightSaveTimer         *time.Timer
 	zoomAnimate                bool
@@ -129,10 +136,19 @@ type Workspace struct {
 	aiStatus        *nsgocore.Signal[core.AISearchStatus]
 	aiSearchTimer   *time.Timer
 
-	library        *nsgocore.Signal[*core.LibraryInfo]
-	remoteClient   *connect.Client
-	remotePeer     *connect.PeerRecord
-	recentLibs     *nsgocore.Signal[[]core.LibraryRef]
+	library             *nsgocore.Signal[*core.LibraryInfo]
+	remoteClient        *connect.Client
+	remotePeer          *connect.PeerRecord
+	remoteActiveLibID   string
+	remoteActiveLibPath string
+	remoteQuery         remotePageQuery
+	remoteLoadedCount   int
+	remoteTotalCount    int
+	remoteLoadingMore   bool
+	remoteExhausted     bool
+	remotePageSize      int
+	remotePeerLibs      *nsgocore.Signal[map[string]remotePeerLibrariesState]
+	recentLibs          *nsgocore.Signal[[]core.LibraryRef]
 	stats          *nsgocore.Signal[*core.WorkspaceStats]
 	folders        *nsgocore.Signal[[]core.Folder]
 	folderPreviews *nsgocore.Signal[map[string]core.FolderPreview]
@@ -140,26 +156,36 @@ type Workspace struct {
 	trashCount     *nsgocore.Signal[int]
 	recentCount    *nsgocore.Signal[int]
 
-	items                 *nsgocore.Signal[[]core.Item]
+	store                 *nsgocore.Signal[*applogic.WorkspaceStore]
+	storeSnap             atomic.Pointer[applogic.WorkspaceStore]
 	totalCount            *nsgocore.Signal[int]
 	totalSize             *nsgocore.Signal[int64]
 	loading               *nsgocore.Signal[bool]
+	itemsLoaded           *nsgocore.Signal[bool]
 	importProgress        *nsgocore.Signal[ImportProgressState]
 	importSeq             atomic.Uint64
 	activeImportID        atomic.Uint64
 	localImports          atomic.Int32
+	progressProvidersMu   sync.RWMutex
+	progressProviders     []BottomProgressProvider
+	progressRev           *nsgocore.Signal[int]
+	customProgress        *nsgocore.Signal[[]BottomProgressItem]
+	switchingLib          atomic.Bool
 	pageTick              *nsgocore.Signal[int]
 	layoutRev             *nsgocore.Signal[int]
 	canvasPosMu           sync.RWMutex
 	canvasPosScope        string
+	canvasPosLoadedScope  string
+	canvasPosLoading      bool
+	canvasPosGen          uint64
 	canvasPos             map[string]core.CanvasItemPosition
 	canvasPosScopeSig     *nsgocore.Signal[string]
+	canvasPosRev          *nsgocore.Signal[int]
 	freeformSearchTrigger *nsgocore.Signal[int]
 	itemsCount            atomic.Int64
+	navCached             atomic.Value
 	monitor               *RuntimeMonitor
 	historyVer            *nsgocore.Signal[int]
-	itemIndexMu           sync.RWMutex
-	itemIndexByID         map[string]int
 	thumbPathMu           sync.RWMutex
 	thumbPathCache        map[string]string
 
@@ -172,14 +198,22 @@ type Workspace struct {
 	variantItems        *nsgocore.Signal[[]core.Item]
 	variantGroupID      string
 	variantGroupSort    map[string]variantGroupSortState
-	pagesOverlayCoverID string
+	pagesOverlayCoverID    string
+	pagesOverlayCoverIDSig *nsgocore.Signal[string]
+	shortcutSettings       *nsgocore.Signal[core.ShortcutSettings]
+	shortcuts              *ShortcutRegistry
+	pluginShortcuts        *pluginShortcutStore
+	pluginShortcutsRev     *nsgocore.Signal[uint64]
 
 	previewOpen             *nsgocore.Signal[bool]
 	previewIndex            *nsgocore.Signal[int]
 	previewZoom             *nsgocore.Signal[float64]
 	previewVariantID        *nsgocore.Signal[string]
+	previewStandaloneItem   *nsgocore.Signal[*core.Item]
 	previewCollectionScoped *nsgocore.Signal[bool]
+	previewPluginOverride   *nsgocore.Signal[string]
 	previewCtrl             *preview.Controller
+	galleryCtrl             *gallery.Controller
 
 	createFolderOpen       *nsgocore.Signal[bool]
 	createFolderParent     *nsgocore.Signal[string]
@@ -201,29 +235,11 @@ type Workspace struct {
 	welcomeDismissedPre    bool
 	peerRev                *nsgocore.Signal[int]
 	folderDeletePending    *nsgocore.Signal[*applogic.PendingFolderDelete]
+	crossLibPending        *nsgocore.Signal[*pendingCrossLibraryTransfer]
+	brokenLinksOpen        *nsgocore.Signal[bool]
+	linkScanResult         *nsgocore.Signal[*core.CrossLibraryLinkScanResult]
 	expandedFolders        *nsgocore.Signal[map[string]bool]
 	subfoldersCollapsed    *nsgocore.Signal[bool]
-
-	canvasID              *nsgocore.Signal[string]
-	canvases              *nsgocore.Signal[[]core.CanvasSummary]
-	activeCanvas          *nsgocore.Signal[*core.Canvas]
-	canvasRev             *nsgocore.Signal[int]
-	canvasSelectedNodeIDs *nsgocore.Signal[[]string]
-	canvasSearchQuery     *nsgocore.Signal[string]
-	createCanvasOpen      *nsgocore.Signal[bool]
-	createCanvasItemIDs   *nsgocore.Signal[[]string]
-	renameCanvasOpen      *nsgocore.Signal[bool]
-	renameCanvasID        *nsgocore.Signal[string]
-	canvasNameDraft       *nsgocore.Signal[string]
-	deleteCanvasTarget    *nsgocore.Signal[*core.CanvasSummary]
-	aiSettingsOpen        *nsgocore.Signal[bool]
-	canvasSaveMu          sync.Mutex
-	canvasSaveTimer       *time.Timer
-	canvasPendingSaveID   string
-	canvasPendingSaveData *core.CanvasData
-	canvasItemCacheMu     sync.RWMutex
-	canvasItemCache       map[string]core.Item
-	canvasEditMu          sync.Mutex
 
 	dragPreviewCache *drag.PreviewCache
 }
@@ -239,6 +255,7 @@ func NewWorkspace(host *Host, svc *core.Service) *Workspace {
 		history:   applogic.NewHistoryStack(),
 		folderIdx: applogic.NewFolderIndex(nil),
 		monitor:   newRuntimeMonitor(),
+		shortcuts: newShortcutRegistry(),
 	}
 }
 
@@ -301,20 +318,22 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 
 	if w.host != nil {
 		w.host.BindScope(cx)
-		w.host.mu.Lock()
-		if w.host.mainWS == nil {
-			w.host.mainWS = w
+		if !w.secondary {
+			w.host.mu.Lock()
+			if w.host.mainWS == nil {
+				w.host.mainWS = w
+			}
+			if w.host.workspaces == nil {
+				w.host.workspaces = make(map[string]*Workspace)
+			}
+			if _, exists := w.host.workspaces["main"]; !exists {
+				w.host.workspaces["main"] = w.host.mainWS
+			}
+			if w.host.activeWSKey == "" {
+				w.host.activeWSKey = "main"
+			}
+			w.host.mu.Unlock()
 		}
-		if w.host.workspaces == nil {
-			w.host.workspaces = make(map[string]*Workspace)
-		}
-		if _, exists := w.host.workspaces["main"]; !exists {
-			w.host.workspaces["main"] = w.host.mainWS
-		}
-		if w.host.activeWSKey == "" {
-			w.host.activeWSKey = "main"
-		}
-		w.host.mu.Unlock()
 	}
 	p := DefaultPrefs()
 	if w.host != nil {
@@ -333,8 +352,11 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.mobileFiltersOpen = nsgocore.NewSignal(cx, false)
 	w.inspectorTab = nsgocore.NewSignal(cx, "details")
 	w.previewPluginUI = nsgocore.NewSignalFunc[*previewPluginInspectorSlot](cx, nil, nil)
+	w.pluginPageUI = nsgocore.NewSignalFunc[*previewPluginInspectorSlot](cx, nil, nil)
+	w.resourcePicker = newResourcePickerState(cx, w)
 	w.rowHeight = nsgocore.NewSignal(cx, p.RowHeight)
 	w.nav = nsgocore.NewSignal(cx, NavAll)
+	w.navCached.Store(NavAll)
 	w.folderID = nsgocore.NewSignal(cx, "")
 	w.searchQuery = nsgocore.NewSignal(cx, "")
 	w.sortOrder = nsgocore.NewSignal(cx, p.SortOrder)
@@ -374,7 +396,12 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 		}
 	})
 
-	w.library = nsgocore.NewSignal[*core.LibraryInfo](cx, nil)
+	var initialLib *core.LibraryInfo
+	if w.svc != nil {
+		initialLib, _ = w.svc.GetActiveLibrary()
+	}
+	w.library = nsgocore.NewSignal[*core.LibraryInfo](cx, initialLib)
+	w.remotePeerLibs = nsgocore.NewSignalFunc[map[string]remotePeerLibrariesState](cx, map[string]remotePeerLibrariesState{}, nil)
 	w.recentLibs = nsgocore.NewSignalFunc[[]core.LibraryRef](cx, nil, nil)
 	w.stats = nsgocore.NewSignal[*core.WorkspaceStats](cx, &core.WorkspaceStats{})
 	w.folders = nsgocore.NewSignalFunc[[]core.Folder](cx, nil, nil)
@@ -383,14 +410,22 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.trashCount = nsgocore.NewSignal(cx, 0)
 	w.recentCount = nsgocore.NewSignal(cx, 0)
 
-	w.items = nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil)
+	emptyStore := &applogic.WorkspaceStore{}
+	w.store = nsgocore.NewSignalFunc[*applogic.WorkspaceStore](cx, emptyStore, nil)
+	w.storeSnap.Store(emptyStore)
 	w.totalCount = nsgocore.NewSignal(cx, 0)
 	w.totalSize = nsgocore.NewSignal(cx, int64(0))
 	w.loading = nsgocore.NewSignal(cx, false)
+	w.itemsLoaded = nsgocore.NewSignal(cx, false)
 	w.importProgress = nsgocore.NewSignal(cx, ImportProgressState{})
+	w.progressRev = nsgocore.NewSignal(cx, 0)
+	w.customProgress = nsgocore.NewSignalFunc[[]BottomProgressItem](cx, nil, nil)
+	w.RegisterBottomProgressProvider(importBottomProgressProvider)
+	w.RegisterBottomProgressProvider(aiSearchBottomProgressProvider)
 	w.pageTick = nsgocore.NewSignal(cx, 0)
 	w.layoutRev = nsgocore.NewSignal(cx, 0)
 	w.canvasPosScopeSig = nsgocore.NewSignal(cx, NavAll)
+	w.canvasPosRev = nsgocore.NewSignal(cx, 0)
 	w.freeformSearchTrigger = nsgocore.NewSignal(cx, 0)
 	if !w.syncLoad && w.monitor != nil {
 		monCtx, monCancel := context.WithCancel(context.Background())
@@ -399,18 +434,26 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	}
 	w.historyVer = nsgocore.NewSignal(cx, 0)
 
-	w.selectedIDs = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
+	w.selectedIDs = nsgocore.NewSignalFunc[[]string](cx, nil, slices.Equal[[]string])
 	w.selectedFolderID = nsgocore.NewSignal(cx, "")
 	w.selectedAnchor = nsgocore.NewSignal(cx, -1)
 	w.activeItem = nsgocore.NewSignal[*core.Item](cx, nil)
 	w.variantPrimary = nsgocore.NewSignal[*core.Item](cx, nil)
 	w.variantItems = nsgocore.NewSignalFunc[[]core.Item](cx, nil, nil)
+	w.pagesOverlayCoverIDSig = nsgocore.NewSignal(cx, w.pagesOverlayCoverID)
+	initialShortcuts := core.DefaultShortcutSettings()
+	if w.svc != nil {
+		initialShortcuts = w.svc.GetShortcutSettings()
+	}
+	w.shortcutSettings = nsgocore.NewSignalFunc(cx, initialShortcuts, nil)
 
 	w.previewOpen = nsgocore.NewSignal(cx, false)
 	w.previewIndex = nsgocore.NewSignal(cx, 0)
 	w.previewZoom = nsgocore.NewSignal(cx, 1.0)
 	w.previewVariantID = nsgocore.NewSignal(cx, "")
+	w.previewStandaloneItem = nsgocore.NewSignal[*core.Item](cx, nil)
 	w.previewCollectionScoped = nsgocore.NewSignal(cx, false)
+	w.previewPluginOverride = nsgocore.NewSignal(cx, "")
 
 	w.createFolderOpen = nsgocore.NewSignal(cx, false)
 	w.createFolderParent = nsgocore.NewSignal(cx, "")
@@ -434,23 +477,12 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 	w.welcomeDismissed = nsgocore.NewSignal(cx, w.welcomeDismissedPre)
 	w.peerRev = nsgocore.NewSignal(cx, 1)
 	w.folderDeletePending = nsgocore.NewSignal[*applogic.PendingFolderDelete](cx, nil)
+	w.crossLibPending = nsgocore.NewSignal[*pendingCrossLibraryTransfer](cx, nil)
+	w.brokenLinksOpen = nsgocore.NewSignal(cx, false)
+	w.linkScanResult = nsgocore.NewSignal[*core.CrossLibraryLinkScanResult](cx, nil)
 	w.expandedFolders = nsgocore.NewSignalFunc(cx, map[string]bool{}, nil)
 	w.subfoldersCollapsed = nsgocore.NewSignal(cx, false)
-
-	w.canvasID = nsgocore.NewSignal(cx, "")
-	w.canvases = nsgocore.NewSignalFunc[[]core.CanvasSummary](cx, nil, nil)
-	w.activeCanvas = nsgocore.NewSignal[*core.Canvas](cx, nil)
-	w.canvasRev = nsgocore.NewSignal(cx, 0)
-	w.canvasSelectedNodeIDs = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
-	w.canvasSearchQuery = nsgocore.NewSignal(cx, "")
-	w.createCanvasOpen = nsgocore.NewSignal(cx, false)
-	w.createCanvasItemIDs = nsgocore.NewSignalFunc[[]string](cx, nil, nil)
-	w.renameCanvasOpen = nsgocore.NewSignal(cx, false)
-	w.renameCanvasID = nsgocore.NewSignal(cx, "")
-	w.canvasNameDraft = nsgocore.NewSignal(cx, "")
-	w.deleteCanvasTarget = nsgocore.NewSignal[*core.CanvasSummary](cx, nil)
-	w.aiSettingsOpen = nsgocore.NewSignal(cx, false)
-	cx.Cleanup(w.FlushCanvasSave)
+	w.pluginShortcutsRev = nsgocore.NewSignal(cx, uint64(0))
 
 	var pluginHost *plugin.Host
 	if w.host != nil {
@@ -476,7 +508,17 @@ func (w *Workspace) Bind(cx *nsgocore.Scope) {
 				}
 			case core.LibraryClosedEvent:
 				w.RefreshAll()
-			case "library-updated", "items-updated", "folders-updated", "tags-updated":
+			case core.ShortcutsChangedEvent:
+				if w.svc != nil && w.shortcutSettings != nil && !w.isDisposed() {
+					next := w.svc.GetShortcutSettings()
+					w.postUI(func() {
+						if !w.isDisposed() && w.shortcutSettings != nil {
+							w.shortcutSettings.Set(next)
+						}
+					})
+				}
+			case "library-updated", "items-updated", "folders-updated", "tags-updated",
+				"library-item-imported", "library-items-updated", "library-items-trashed":
 				w.ScheduleRefreshAll()
 			case "import-started", "import-progress", "import-completed", "import-error":
 				w.handleHostImportEvent(name, payload)
@@ -509,7 +551,7 @@ func (w *Workspace) isDisposed() bool {
 }
 
 func (w *Workspace) shouldRefreshForLibraryOpened() bool {
-	if w == nil || w.svc == nil || w.isDisposed() {
+	if w == nil || w.svc == nil || w.isDisposed() || w.switchingLib.Load() {
 		return false
 	}
 	cur := w.library.Get()
@@ -523,6 +565,65 @@ func (w *Workspace) shouldRefreshForLibraryOpened() bool {
 	return cur.ID != active.ID || cur.Path != active.Path || cur.Name != active.Name || cur.Icon != active.Icon
 }
 
+func (w *Workspace) setStore(st *applogic.WorkspaceStore) {
+	if st == nil {
+		st = &applogic.WorkspaceStore{}
+	}
+	w.storeSnap.Store(st)
+	if w.store != nil {
+		w.store.Set(st)
+	}
+}
+
+func (w *Workspace) Store() *applogic.WorkspaceStore {
+	if w == nil || w.store == nil {
+		return nil
+	}
+	return w.store.Get()
+}
+
+func (w *Workspace) ItemCount() int {
+	if st := w.Store(); st != nil {
+		return st.Len()
+	}
+	return 0
+}
+
+func (w *Workspace) ItemIDAt(idx int) string {
+	if st := w.Store(); st != nil {
+		return st.IDAt(idx)
+	}
+	return ""
+}
+
+func (w *Workspace) ItemDimsAt(idx int) (int, int) {
+	if st := w.Store(); st != nil {
+		return st.DimsAt(idx)
+	}
+	return 0, 0
+}
+
+func (w *Workspace) ItemDominantColorAt(idx int) string {
+	if st := w.Store(); st != nil {
+		return st.DominantColorAt(idx)
+	}
+	return ""
+}
+
+func (w *Workspace) ItemIndexOf(id string) int {
+	if st := w.Store(); st != nil {
+		return st.IndexOf(id)
+	}
+	return -1
+}
+
+func (w *Workspace) ItemsSnapshot() []core.Item {
+	if st := w.Store(); st != nil {
+		return st.RawItems()
+	}
+	return nil
+}
+
 func (w *Workspace) ClearEphemeralCaches() {
 	if w == nil {
 		return
@@ -530,9 +631,33 @@ func (w *Workspace) ClearEphemeralCaches() {
 	w.thumbPathMu.Lock()
 	w.thumbPathCache = nil
 	w.thumbPathMu.Unlock()
-	w.itemIndexMu.Lock()
-	w.itemIndexByID = nil
-	w.itemIndexMu.Unlock()
+	if st := w.storeSnap.Load(); st != nil {
+		st.TrimEphemeral()
+	}
+	w.mu.Lock()
+	w.dragPreviewCache = nil
+	w.mu.Unlock()
+}
+
+func (w *Workspace) TrimIdleCaches(keep int) {
+	if w == nil {
+		return
+	}
+	if keep < 0 {
+		keep = 0
+	}
+	if ctrl := w.galleryController(); ctrl != nil {
+		keepLo := max(keep*4, 128)
+		ctrl.TrimIdleCache(keep, keepLo)
+	}
+	w.thumbPathMu.Lock()
+	if len(w.thumbPathCache) > max(128, keep*2) {
+		w.thumbPathCache = nil
+	}
+	w.thumbPathMu.Unlock()
+	if st := w.storeSnap.Load(); st != nil {
+		st.TrimEphemeral()
+	}
 	w.mu.Lock()
 	w.dragPreviewCache = nil
 	w.mu.Unlock()
@@ -553,6 +678,7 @@ func (w *Workspace) Dispose() {
 	}
 	w.dragPreviewCache = nil
 	w.previewCtrl = nil
+	w.galleryCtrl = nil
 	w.extensions = nil
 	w.overlays = nil
 	w.ingestMW = nil
@@ -575,6 +701,7 @@ func (w *Workspace) Dispose() {
 		w.loadCancel()
 		w.loadCancel = nil
 	}
+	w.cancelInFlightShare()
 	w.loadSeq++
 	if w.thumbQueue != nil {
 		w.thumbQueue.Reset()
@@ -589,18 +716,25 @@ func (w *Workspace) Dispose() {
 	w.selectedLookup = nil
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
-	w.pagesOverlayCoverID = ""
+	w.setPagesOverlayCoverID("")
 
 	w.thumbPathMu.Lock()
 	w.thumbPathCache = nil
 	w.thumbPathMu.Unlock()
-	w.itemIndexMu.Lock()
-	w.itemIndexByID = nil
-	w.itemIndexMu.Unlock()
+	w.canvasPosMu.Lock()
+	w.canvasPosScope = ""
+	w.canvasPosLoadedScope = ""
+	w.canvasPosLoading = false
+	w.canvasPosGen++
+	w.canvasPos = nil
+	w.canvasPosMu.Unlock()
+	w.itemsCount.Store(0)
+	w.storeSnap.Store(nil)
+	w.shortcuts = nil
 
 	if w.host == nil || w.host.onEngineGoroutine() {
-		if w.items != nil {
-			w.items.Set(nil)
+		if w.store != nil {
+			w.setStore(&applogic.WorkspaceStore{})
 		}
 		if w.folders != nil {
 			w.folders.Set(nil)
@@ -743,7 +877,7 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	if nav == NavFolder && folderID == "" {
 		return
 	}
-	w.nav.Set(nav)
+	w.setNav(nav)
 	w.folderID.Set(folderID)
 	w.selectedFolderID.Set("")
 	w.setSelectedIDs(nil)
@@ -753,13 +887,20 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	w.variantItems.Set(nil)
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
-	w.pagesOverlayCoverID = ""
+	w.setPagesOverlayCoverID("")
+	w.resetRemotePagination()
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
 	}
+	if w.previewStandaloneItem != nil {
+		w.previewStandaloneItem.Set(nil)
+	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)
+	}
+	if w.previewPluginOverride != nil {
+		w.previewPluginOverride.Set("")
 	}
 	if !w.restoring {
 		w.recordHistory()
@@ -767,40 +908,25 @@ func (w *Workspace) Navigate(nav, folderID string) {
 	w.CloseMobileSidebar()
 	if nav == NavTags {
 		w.folderPreviews.Set(nil)
+		w.ReleaseCanvasPositions()
+		w.ClearEphemeralCaches()
+		if w.host != nil {
+			w.host.MarkActivity()
+			w.host.ScheduleMemoryReclaimAfter(idleSwitchReclaimDelay, w.host.PrefsSnapshot().PerfIdleCacheTrim)
+		}
 		w.RefreshTags()
 		return
 	}
-	if nav == NavCanvases {
-		w.folderPreviews.Set(nil)
-		w.RefreshCanvases()
-		if w.canvasID != nil && w.canvasID.Get() == "" {
-			if list := w.canvases.Get(); len(list) > 0 {
-				w.OpenCanvas(list[0].ID)
-			}
-		} else if w.canvasID != nil && w.canvasID.Get() != "" {
-			w.OpenCanvas(w.canvasID.Get())
-		}
-		return
+	if w.host != nil {
+		w.host.MarkActivity()
 	}
-	w.FlushCanvasSave()
 	w.RefreshWorkspace()
 }
 
 func (w *Workspace) OpenTagFilter(tagName string) {
 	w.restoring = true
-	w.nav.Set(NavAll)
+	w.setNav(NavAll)
 	w.folderID.Set("")
-	w.FlushCanvasSave()
-	if w.canvasID != nil {
-		w.canvasID.Set("")
-	}
-	if w.canvases != nil {
-		w.canvases.Set(nil)
-	}
-	if w.activeCanvas != nil {
-		w.activeCanvas.Set(nil)
-	}
-	w.InvalidateCanvasItemCache()
 	w.searchQuery.Set(quoteFilterToken("tag", tagName))
 	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
@@ -809,6 +935,9 @@ func (w *Workspace) OpenTagFilter(tagName string) {
 	w.restoring = false
 	w.recordHistory()
 	w.CloseMobileSidebar()
+	if w.host != nil {
+		w.host.MarkActivity()
+	}
 	w.RefreshWorkspace()
 }
 
@@ -824,14 +953,11 @@ func (w *Workspace) SetNav(target string) {
 }
 
 func (w *Workspace) AISearchAvailable() bool {
-	if w == nil || w.remoteClient != nil {
+	if w == nil || w.remoteClient != nil || w.host == nil || w.host.pluginHost == nil {
 		return false
 	}
-	if w.host != nil {
-		_ = w.host.PluginVersion()
-		return w.host.NativeFeature(core.AISearchPluginID)
-	}
-	return true
+	_ = w.host.PluginVersion()
+	return w.host.pluginHost.SearchProviderID() != ""
 }
 
 func (w *Workspace) AISearchActive() bool {
@@ -1064,7 +1190,7 @@ func (w *Workspace) GoHistory(delta int) {
 		return
 	}
 	w.restoring = true
-	w.nav.Set(entry.Nav)
+	w.setNav(entry.Nav)
 	w.folderID.Set(entry.FolderID)
 	w.searchQuery.Set(entry.Query)
 	w.filters.Set(applogic.CloneFilters(entry.Filters))
@@ -1080,8 +1206,6 @@ func (w *Workspace) GoHistory(delta int) {
 	}
 	if entry.Nav == NavTags {
 		w.RefreshTags()
-	} else if entry.Nav == NavCanvases {
-		w.RefreshCanvases()
 	} else {
 		w.RefreshWorkspace()
 	}
@@ -1294,7 +1418,11 @@ func (w *Workspace) RefreshAll() {
 	curNav := w.nav.Get()
 	curFolder := w.folderID.Get()
 	scopeKey := canvasScopeKeyFor(curNav, curFolder)
+	wantCanvasPos := w.needsCanvasPositions(curNav)
 	prevLib := w.library.Get()
+	if w.host != nil {
+		w.host.MarkActivity()
+	}
 	if w.remoteClient != nil {
 		w.refreshRemote(ctx, seq, req, curNav, curFolder, prevLib)
 		return
@@ -1319,7 +1447,7 @@ func (w *Workspace) RefreshAll() {
 			trashCnt  int
 			recentCnt int
 			previews  map[string]core.FolderPreview
-			items     []core.Item
+			store     *applogic.WorkspaceStore
 			total     int
 			totalSize int64
 			active    *core.Item
@@ -1331,43 +1459,88 @@ func (w *Workspace) RefreshAll() {
 				finishCancelled()
 				return
 			}
-			folders, _ = w.svc.GetFolders()
-			folderIdx = applogic.NewFolderIndex(folders)
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
+			if !w.syncLoad {
+				var metaWG sync.WaitGroup
+				metaWG.Add(1)
+				go func() {
+					defer metaWG.Done()
+					if ctx.Err() != nil {
+						return
+					}
+					folders, _ = w.svc.GetFolders()
+					folderIdx = applogic.NewFolderIndex(folders)
+					if ctx.Err() != nil {
+						return
+					}
+					tags, _ = w.svc.GetTags()
+					if ctx.Err() != nil {
+						return
+					}
+					if st, err := w.svc.GetWorkspaceStats(req.Sort); err == nil && st != nil {
+						stats = *st
+					}
+					if ctx.Err() != nil {
+						return
+					}
+					trashCnt, _ = w.svc.GetTrashCount()
+					if rids, err := w.svc.GetRecentlyUsedIDs(); err == nil {
+						recentCnt = len(rids)
+					}
+					if ctx.Err() != nil {
+						return
+					}
+					previews = fetchFolderPreviews(w.svc, folderIdx, curNav, curFolder, req.Sort)
+				}()
+				store, total, totalSize, active, fetchErr = applogic.FetchWorkspaceStore(w.svc, req)
+				if ctx.Err() == nil && wantCanvasPos {
+					canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
+				}
+				metaWG.Wait()
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+			} else {
+				folders, _ = w.svc.GetFolders()
+				folderIdx = applogic.NewFolderIndex(folders)
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				tags, _ = w.svc.GetTags()
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				if st, err := w.svc.GetWorkspaceStats(req.Sort); err == nil && st != nil {
+					stats = *st
+				}
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				trashCnt, _ = w.svc.GetTrashCount()
+				if rids, err := w.svc.GetRecentlyUsedIDs(); err == nil {
+					recentCnt = len(rids)
+				}
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				previews = fetchFolderPreviews(w.svc, folderIdx, curNav, curFolder, req.Sort)
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				store, total, totalSize, active, fetchErr = applogic.FetchWorkspaceStore(w.svc, req)
+				if ctx.Err() != nil {
+					finishCancelled()
+					return
+				}
+				if wantCanvasPos {
+					canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
+				}
 			}
-			tags, _ = w.svc.GetTags()
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
-			}
-			if st, err := w.svc.GetWorkspaceStats(req.Sort); err == nil && st != nil {
-				stats = *st
-			}
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
-			}
-			trashCnt, _ = w.svc.GetTrashCount()
-			if rids, err := w.svc.GetRecentlyUsedIDs(); err == nil {
-				recentCnt = len(rids)
-			}
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
-			}
-			previews = fetchFolderPreviews(w.svc, folderIdx, curNav, curFolder, req.Sort)
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
-			}
-			items, total, totalSize, active, fetchErr = applogic.FetchWorkspace(w.svc, req)
-			if ctx.Err() != nil {
-				finishCancelled()
-				return
-			}
-			canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
 		}
 
 		apply := func() {
@@ -1396,15 +1569,31 @@ func (w *Workspace) RefreshAll() {
 			w.trashCount.Set(trashCnt)
 			w.recentCount.Set(recentCnt)
 			w.folderPreviews.Set(previews)
-			w.setCanvasPositions(scopeKey, canvasPos)
-			w.setItemsResult(items, total, totalSize)
+			if wantCanvasPos {
+				w.setCanvasPositions(scopeKey, canvasPos)
+			} else {
+				w.setCanvasPositions(scopeKey, nil)
+			}
+			w.setStoreResult(store, total, totalSize)
+			if w.itemsLoaded != nil {
+				w.itemsLoaded.Set(true)
+			}
 			w.loading.Set(false)
-			w.InvalidateCanvasItemCache()
-			w.RefreshCanvases()
-			if !libChanged && active != nil {
-				w.activeItem.Set(active)
-				w.LoadVariantGroup(active.ID)
-				w.syncPreviewIndexForItem(active, items)
+			if !libChanged {
+				curActive := w.activeItem.Get()
+				switch {
+				case curActive != nil && curActive.ID != req.ActiveID:
+					w.syncPreviewIndexForItem(curActive, store)
+				case active != nil:
+					w.activeItem.Set(active)
+					w.LoadVariantGroup(active.ID)
+					w.syncPreviewIndexForItem(active, store)
+				}
+			}
+			if libChanged && w.host != nil {
+				w.host.ScheduleMemoryReclaim(true)
+			} else if lib != nil && w.host != nil {
+				w.host.refreshMemoryLimit()
 			}
 			if fetchErr != nil {
 				w.Toast(ui.ToastError, fetchErr.Error())
@@ -1447,6 +1636,11 @@ func (w *Workspace) RefreshWorkspace() {
 	curNav := w.nav.Get()
 	curFolder := w.folderID.Get()
 	scopeKey := canvasScopeKeyFor(curNav, curFolder)
+	wantCanvasPos := w.needsCanvasPositions(curNav)
+	prevItemsCount := int(w.itemsCount.Load())
+	if w.host != nil {
+		w.host.MarkActivity()
+	}
 	if w.remoteClient != nil {
 		w.refreshRemote(ctx, seq, req, curNav, curFolder, w.library.Get())
 		return
@@ -1480,9 +1674,65 @@ func (w *Workspace) RefreshWorkspace() {
 				w.folderPreviews.Set(nil)
 			})
 		}
-		canvasPos, _ := w.svc.GetCanvasPositions(scopeKey)
+		var canvasPos map[string]core.CanvasItemPosition
+		if wantCanvasPos {
+			canvasPos, _ = w.svc.GetCanvasPositions(scopeKey)
+		}
 		if runAI {
-			aiRes, aiErr := w.svc.AISearchWorkspace(aiReq)
+			var aiRes *core.AISearchResult
+			var aiErr error
+			if w.host != nil && w.host.pluginHost != nil && w.host.pluginHost.SearchProviderID() != "" {
+				searchArgs := map[string]any{
+					"text":       aiReq.Text,
+					"strictness": aiReq.Strictness,
+					"limit":      200,
+				}
+				if aiReq.ReferenceItemID != "" {
+					searchArgs["referenceItemId"] = aiReq.ReferenceItemID
+				}
+				if aiReq.ReferenceImagePath != "" {
+					searchArgs["referenceImagePath"] = aiReq.ReferenceImagePath
+				}
+				rawOut, err := w.host.pluginHost.RunSearch(context.Background(), searchArgs)
+				if err != nil {
+					aiErr = err
+				} else if errMsg, _ := rawOut["error"].(string); errMsg != "" {
+					aiErr = errors.New(errMsg)
+				} else {
+					res := &core.AISearchResult{
+						Scores: make(map[string]float32),
+					}
+					if ts, ok := rawOut["topScore"].(float64); ok {
+						res.TopScore = float32(ts)
+					}
+					if rawItems, ok := rawOut["items"].([]any); ok {
+						for _, entry := range rawItems {
+							m, ok := entry.(map[string]any)
+							if !ok {
+								continue
+							}
+							id, _ := m["id"].(string)
+							if id == "" {
+								id, _ = m["itemId"].(string)
+							}
+							if id == "" {
+								continue
+							}
+							it, err := w.svc.GetItem(id)
+							if err != nil || it == nil || it.InTrash {
+								continue
+							}
+							res.Items = append(res.Items, *it)
+							if sc, ok := m["score"].(float64); ok {
+								res.Scores[id] = float32(sc)
+							}
+						}
+					}
+					aiRes = res
+				}
+			} else {
+				aiErr = errors.New("no enabled search provider plugin")
+			}
 			st := w.svc.GetAISearchStatus()
 			apply := func() {
 				if w.isDisposed() || seq != w.loadSeq {
@@ -1502,14 +1752,25 @@ func (w *Workspace) RefreshWorkspace() {
 				if w.aiLastMatched != nil {
 					w.aiLastMatched.Set(len(grouped))
 				}
-				w.setCanvasPositions(scopeKey, canvasPos)
+				if wantCanvasPos {
+					w.setCanvasPositions(scopeKey, canvasPos)
+				} else {
+					w.setCanvasPositions(scopeKey, nil)
+				}
 				w.setItemsResult(grouped, len(grouped), totalSize)
+				if w.itemsLoaded != nil {
+					w.itemsLoaded.Set(true)
+				}
 				w.loading.Set(false)
+				if prevItemsCount > 1000 && len(grouped)*4 < prevItemsCount && w.host != nil {
+					w.ClearEphemeralCaches()
+					w.host.ScheduleMemoryReclaimAfter(idleSwitchReclaimDelay, w.host.PrefsSnapshot().PerfIdleCacheTrim)
+				}
 			}
 			w.postUI(apply)
 			return
 		}
-		items, total, totalSize, active, fetchErr := applogic.FetchWorkspace(w.svc, req)
+		store, total, totalSize, active, fetchErr := applogic.FetchWorkspaceStore(w.svc, req)
 		apply := func() {
 			if w.isDisposed() || seq != w.loadSeq {
 				return
@@ -1520,15 +1781,24 @@ func (w *Workspace) RefreshWorkspace() {
 			if w.aiLastMatched != nil {
 				w.aiLastMatched.Set(-1)
 			}
-			w.setCanvasPositions(scopeKey, canvasPos)
-			w.setItemsResult(items, total, totalSize)
+			if wantCanvasPos {
+				w.setCanvasPositions(scopeKey, canvasPos)
+			} else {
+				w.setCanvasPositions(scopeKey, nil)
+			}
+			w.setStoreResult(store, total, totalSize)
+			if w.itemsLoaded != nil {
+				w.itemsLoaded.Set(true)
+			}
 			w.loading.Set(false)
-			w.InvalidateCanvasItemCache()
-			w.RefreshCanvases()
+			if prevItemsCount > 1000 && store.Len()*4 < prevItemsCount && w.host != nil {
+				w.ClearEphemeralCaches()
+				w.host.ScheduleMemoryReclaimAfter(idleSwitchReclaimDelay, w.host.PrefsSnapshot().PerfIdleCacheTrim)
+			}
 			if active != nil {
 				w.activeItem.Set(active)
 				w.LoadVariantGroup(active.ID)
-				w.syncPreviewIndexForItem(active, items)
+				w.syncPreviewIndexForItem(active, store)
 			}
 			if fetchErr != nil {
 				w.Toast(ui.ToastError, fetchErr.Error())
@@ -1545,6 +1815,7 @@ func (w *Workspace) RefreshWorkspace() {
 }
 
 func (w *Workspace) clearLibraryState() {
+	w.cancelInFlightShare()
 	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
 	w.activeItem.Set(nil)
@@ -1552,13 +1823,20 @@ func (w *Workspace) clearLibraryState() {
 	w.variantItems.Set(nil)
 	w.variantGroupID = ""
 	w.variantGroupSort = nil
-	w.pagesOverlayCoverID = ""
+	w.setPagesOverlayCoverID("")
+	w.resetRemotePagination()
 	w.previewOpen.Set(false)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
 	}
+	if w.previewStandaloneItem != nil {
+		w.previewStandaloneItem.Set(nil)
+	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)
+	}
+	if w.previewPluginOverride != nil {
+		w.previewPluginOverride.Set("")
 	}
 	w.filters.Set(applogic.Filters{})
 	w.searchQuery.Set("")
@@ -1574,19 +1852,8 @@ func (w *Workspace) clearLibraryState() {
 	if w.aiScores != nil {
 		w.aiScores.Set(nil)
 	}
-	w.nav.Set(NavAll)
+	w.setNav(NavAll)
 	w.folderID.Set("")
-	w.FlushCanvasSave()
-	if w.canvasID != nil {
-		w.canvasID.Set("")
-	}
-	if w.canvases != nil {
-		w.canvases.Set(nil)
-	}
-	if w.activeCanvas != nil {
-		w.activeCanvas.Set(nil)
-	}
-	w.InvalidateCanvasItemCache()
 	w.history.Clear()
 	w.history.Record(applogic.HistoryEntry{Nav: NavAll, SortOrder: w.sortOrder.Get()})
 	if w.historyVer != nil {
@@ -1600,12 +1867,34 @@ func (w *Workspace) clearLibraryState() {
 	w.thumbPathMu.Unlock()
 	w.canvasPosMu.Lock()
 	w.canvasPosScope = ""
+	w.canvasPosLoadedScope = ""
+	w.canvasPosLoading = false
+	w.canvasPosGen++
 	w.canvasPos = nil
 	w.canvasPosMu.Unlock()
 	w.itemsCount.Store(0)
-	w.itemIndexMu.Lock()
-	w.itemIndexByID = nil
-	w.itemIndexMu.Unlock()
+	w.storeSnap.Store(nil)
+	w.folderIdx = applogic.NewFolderIndex(nil)
+	if w.host == nil || w.host.onEngineGoroutine() {
+		if w.store != nil {
+			w.setStore(&applogic.WorkspaceStore{})
+		}
+		if w.folders != nil {
+			w.folders.Set(nil)
+		}
+		if w.folderPreviews != nil {
+			w.folderPreviews.Set(nil)
+		}
+		if w.tags != nil {
+			w.tags.Set(nil)
+		}
+		if w.totalCount != nil {
+			w.totalCount.Set(0)
+		}
+		if w.totalSize != nil {
+			w.totalSize.Set(0)
+		}
+	}
 }
 
 func canvasScopeKeyFor(nav, folderID string) string {
@@ -1663,19 +1952,121 @@ func (w *Workspace) CanvasPositions() map[string]core.CanvasItemPosition {
 	return out
 }
 
+func (w *Workspace) needsCanvasPositions(curNav string) bool {
+	if w == nil || curNav == NavTags || isPluginPageNav(curNav) {
+		return false
+	}
+	if w.host != nil {
+		return w.host.PrefsSnapshot().LayoutMode == gallery.ModeFreeform
+	}
+	if w.prefs == nil {
+		return false
+	}
+	return w.prefs.Get().LayoutMode == gallery.ModeFreeform
+}
+
+func (w *Workspace) ReleaseCanvasPositions() {
+	if w == nil {
+		return
+	}
+	w.canvasPosMu.Lock()
+	w.canvasPos = nil
+	w.canvasPosLoadedScope = ""
+	w.canvasPosLoading = false
+	w.canvasPosGen++
+	w.canvasPosMu.Unlock()
+}
+
+func (w *Workspace) EnsureCanvasPositionsLoaded() {
+	if w == nil || w.svc == nil || w.remoteClient != nil || w.isDisposed() {
+		return
+	}
+	curNav := w.nav.Get()
+	if !w.needsCanvasPositions(curNav) {
+		return
+	}
+	scopeKey := canvasScopeKeyFor(curNav, w.folderID.Get())
+	w.canvasPosMu.Lock()
+	if w.canvasPosLoadedScope == scopeKey || w.canvasPosLoading {
+		w.canvasPosMu.Unlock()
+		return
+	}
+	w.canvasPosLoading = true
+	w.canvasPosGen++
+	gen := w.canvasPosGen
+	w.canvasPosMu.Unlock()
+
+	load := func() {
+		pos, _ := w.svc.GetCanvasPositions(scopeKey)
+		apply := func() {
+			if w.isDisposed() {
+				return
+			}
+			w.canvasPosMu.Lock()
+			if w.canvasPosGen != gen {
+				w.canvasPosMu.Unlock()
+				return
+			}
+			w.canvasPosLoading = false
+			w.canvasPosScope = scopeKey
+			w.canvasPosLoadedScope = scopeKey
+			if len(pos) > 0 {
+				w.canvasPos = pos
+			} else {
+				w.canvasPos = nil
+			}
+			w.canvasPosMu.Unlock()
+			if w.canvasPosScopeSig != nil {
+				w.canvasPosScopeSig.Set(scopeKey)
+			}
+			if w.canvasPosRev != nil {
+				w.canvasPosRev.Set(w.canvasPosRev.Get() + 1)
+			}
+		}
+		w.postUI(apply)
+	}
+	if w.syncLoad {
+		load()
+		return
+	}
+	go load()
+}
+
+func (w *Workspace) CopyFreeformPositions() map[string]gallery.CanvasPoint {
+	if w == nil {
+		return nil
+	}
+	if w.canvasPosRev != nil {
+		_ = w.canvasPosRev.Get()
+	}
+	w.canvasPosMu.RLock()
+	defer w.canvasPosMu.RUnlock()
+	if len(w.canvasPos) == 0 {
+		return nil
+	}
+	out := make(map[string]gallery.CanvasPoint, len(w.canvasPos))
+	for id, pos := range w.canvasPos {
+		out[id] = gallery.CanvasPoint{X: pos.X, Y: pos.Y, ZOrder: pos.ZOrder}
+	}
+	return out
+}
+
 func (w *Workspace) setCanvasPositions(scopeKey string, pos map[string]core.CanvasItemPosition) {
 	if w == nil {
 		return
 	}
 	var cp map[string]core.CanvasItemPosition
 	if len(pos) > 0 {
-		cp = make(map[string]core.CanvasItemPosition, len(pos))
-		for k, v := range pos {
-			cp[k] = v
-		}
+		cp = pos
 	}
 	w.canvasPosMu.Lock()
 	w.canvasPosScope = scopeKey
+	w.canvasPosLoadedScope = scopeKey
+	if cp == nil && (w.nav == nil || !w.needsCanvasPositions(w.nav.Get())) {
+		w.canvasPosLoadedScope = ""
+	}
+	w.canvasPosLoading = false
+	w.canvasPosGen++
 	w.canvasPos = cp
 	w.canvasPosMu.Unlock()
 	if w.canvasPosScopeSig != nil {
@@ -1708,6 +2099,26 @@ func (w *Workspace) RecordCanvasMonitor(snap gallery.CanvasMonitorSnapshot) {
 	w.monitor.RecordCanvasSnapshot(w, snap)
 }
 
+func (w *Workspace) setNav(nav string) {
+	if w == nil {
+		return
+	}
+	w.navCached.Store(nav)
+	if w.nav != nil {
+		w.nav.Set(nav)
+	}
+}
+
+func (w *Workspace) cachedNav() string {
+	if w == nil {
+		return ""
+	}
+	if v, ok := w.navCached.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
 func (w *Workspace) monitorWorkspaceCounts() (items, thumbCache, canvasPos int, nav, scope, mode string) {
 	if w == nil {
 		return 0, 0, 0, "", "", ""
@@ -1732,7 +2143,7 @@ func (w *Workspace) TriggerFreeformSearch() {
 }
 
 func (w *Workspace) SearchCanvasItems(query string, limit int) []gallery.FreeformSearchHit {
-	if w == nil || w.items == nil {
+	if w == nil || w.store == nil {
 		return nil
 	}
 	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
@@ -1742,48 +2153,55 @@ func (w *Workspace) SearchCanvasItems(query string, limit int) []gallery.Freefor
 	if limit <= 0 {
 		limit = 24
 	}
-	items := w.items.Get()
-	var prefixHits []core.Item
-	var otherHits []core.Item
-	for _, it := range items {
-		name := it.Name
-		if name == "" {
-			name = it.Filename
+	var combined []core.Item
+	if w.remoteClient == nil && w.svc != nil {
+		if hits, err := w.svc.SearchQuickItems(query, w.FolderScopeIDs(), w.nav.Get() == NavTrash, limit); err == nil {
+			combined = hits
 		}
-		ext := strings.TrimPrefix(it.Extension, ".")
-		if ext == "" {
-			ext = strings.TrimPrefix(filepath.Ext(it.Filename), ".")
-		}
-		lName := strings.ToLower(name)
-		lFile := strings.ToLower(it.Filename)
-		lExt := strings.ToLower(ext)
-		lID := strings.ToLower(it.ID)
-		matched := true
-		for _, tok := range tokens {
-			if !strings.Contains(lName, tok) && !strings.Contains(lFile, tok) && !strings.Contains(lExt, tok) && !strings.Contains(lID, tok) {
-				matched = false
-				break
+	} else {
+		items := w.Store().RawItems()
+		var prefixHits []core.Item
+		var otherHits []core.Item
+		for _, it := range items {
+			name := it.Name
+			if name == "" {
+				name = it.Filename
+			}
+			ext := strings.TrimPrefix(it.Extension, ".")
+			if ext == "" {
+				ext = strings.TrimPrefix(filepath.Ext(it.Filename), ".")
+			}
+			lName := strings.ToLower(name)
+			lFile := strings.ToLower(it.Filename)
+			lExt := strings.ToLower(ext)
+			lID := strings.ToLower(it.ID)
+			matched := true
+			for _, tok := range tokens {
+				if !strings.Contains(lName, tok) && !strings.Contains(lFile, tok) && !strings.Contains(lExt, tok) && !strings.Contains(lID, tok) {
+					matched = false
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+			if strings.HasPrefix(lName, tokens[0]) || strings.HasPrefix(lFile, tokens[0]) {
+				prefixHits = append(prefixHits, it)
+				if len(prefixHits) >= limit {
+					break
+				}
+			} else if len(otherHits) < limit {
+				otherHits = append(otherHits, it)
 			}
 		}
-		if !matched {
-			continue
-		}
-		if strings.HasPrefix(lName, tokens[0]) || strings.HasPrefix(lFile, tokens[0]) {
-			prefixHits = append(prefixHits, it)
-			if len(prefixHits) >= limit {
-				break
+		combined = make([]core.Item, 0, min(limit, len(prefixHits)+len(otherHits)))
+		combined = append(combined, prefixHits...)
+		if rem := limit - len(combined); rem > 0 && len(otherHits) > 0 {
+			if len(otherHits) > rem {
+				otherHits = otherHits[:rem]
 			}
-		} else if len(otherHits) < limit {
-			otherHits = append(otherHits, it)
+			combined = append(combined, otherHits...)
 		}
-	}
-	combined := make([]core.Item, 0, min(limit, len(prefixHits)+len(otherHits)))
-	combined = append(combined, prefixHits...)
-	if rem := limit - len(combined); rem > 0 && len(otherHits) > 0 {
-		if len(otherHits) > rem {
-			otherHits = otherHits[:rem]
-		}
-		combined = append(combined, otherHits...)
 	}
 	out := make([]gallery.FreeformSearchHit, 0, len(combined))
 	for _, it := range combined {
@@ -1832,14 +2250,14 @@ func (w *Workspace) SaveCanvasMoves(moves map[string]core.CanvasItemPosition) {
 	}()
 }
 
-func (w *Workspace) setItemsResult(items []core.Item, total int, totalSize int64) {
-	firstHydrated := len(items) > 0 && items[0].FilePath != ""
+func (w *Workspace) setStoreResult(store *applogic.WorkspaceStore, total int, totalSize int64) {
+	if store == nil {
+		store = &applogic.WorkspaceStore{}
+	}
+	firstHydrated := store.Len() > 0 && store.HasHydratedAt(0)
 	w.pageCache.Reset(firstHydrated)
-	w.itemIndexMu.Lock()
-	w.itemIndexByID = nil
-	w.itemIndexMu.Unlock()
-	w.itemsCount.Store(int64(len(items)))
-	w.items.Set(items)
+	w.itemsCount.Store(int64(store.Len()))
+	w.setStore(store)
 	w.totalCount.Set(total)
 	w.totalSize.Set(totalSize)
 	if w.layoutRev != nil {
@@ -1848,115 +2266,95 @@ func (w *Workspace) setItemsResult(items []core.Item, total int, totalSize int64
 	if w.pageTick != nil {
 		w.pageTick.Set(w.pageTick.Get() + 1)
 	}
-	if !w.syncLoad && w.thumbQueue != nil && len(items) > 0 {
-		end := min(len(items), applogic.WorkspacePageSize)
-		w.thumbQueue.Backfill(items[:end])
+	if !w.syncLoad && w.thumbQueue != nil && store.Len() > 0 {
+		end := min(store.Len(), applogic.WorkspacePageSize)
+		w.thumbQueue.Backfill(store.Slice(0, end))
 	}
 }
 
+func (w *Workspace) setItemsResult(items []core.Item, total int, totalSize int64) {
+	w.setStoreResult(applogic.NewWorkspaceStoreFromItems(items), total, totalSize)
+}
+
 func (w *Workspace) ItemAt(index int) core.Item {
-	items := w.items.Get()
-	if index < 0 || index >= len(items) {
+	st := w.Store()
+	if st == nil || index < 0 || index >= st.Len() {
 		return core.Item{}
 	}
-	item := items[index]
-	if w.svc != nil && w.pageCache != nil {
+	item := st.ItemAt(index)
+	if w.remoteClient == nil && w.svc != nil && w.pageCache != nil {
 		page := index / applogic.WorkspacePageSize
 		if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
-			w.requestItemPage(page, items)
+			w.requestItemPage(page, st)
 		}
 	}
 	return item
 }
 
 func (w *Workspace) ItemByIndexOrID(index int, id string) core.Item {
-	items := w.items.Get()
-	if index >= 0 && index < len(items) && items[index].ID == id {
-		return w.ItemAt(index)
-	}
-	if id == "" || len(items) == 0 {
+	st := w.Store()
+	if st == nil || st.Len() == 0 {
 		return core.Item{}
 	}
-	w.itemIndexMu.RLock()
-	idxMap := w.itemIndexByID
-	w.itemIndexMu.RUnlock()
-	if idxMap == nil {
-		idxMap = make(map[string]int, len(items))
-		for i, it := range items {
-			idxMap[it.ID] = i
-		}
-		w.itemIndexMu.Lock()
-		w.itemIndexByID = idxMap
-		w.itemIndexMu.Unlock()
+	if index >= 0 && index < st.Len() && st.IDAt(index) == id {
+		return w.ItemAt(index)
 	}
-	if found, ok := idxMap[id]; ok {
+	if id == "" {
+		return core.Item{}
+	}
+	if found := st.IndexOf(id); found >= 0 {
 		return w.ItemAt(found)
 	}
 	return core.Item{}
 }
 
 func (w *Workspace) GalleryItemByIndexOrID(index int, id string) core.Item {
-	items := w.items.Get()
-	if len(items) == 0 {
+	st := w.Store()
+	if st == nil || st.Len() == 0 {
 		return core.Item{}
 	}
 	found := -1
-	if index >= 0 && index < len(items) && items[index].ID == id {
+	if index >= 0 && index < st.Len() && st.IDAt(index) == id {
 		found = index
 	} else if id != "" {
-		w.itemIndexMu.RLock()
-		idxMap := w.itemIndexByID
-		w.itemIndexMu.RUnlock()
-		if idxMap == nil {
-			idxMap = make(map[string]int, len(items))
-			for i, it := range items {
-				idxMap[it.ID] = i
-			}
-			w.itemIndexMu.Lock()
-			w.itemIndexByID = idxMap
-			w.itemIndexMu.Unlock()
-		}
-		if idx, ok := idxMap[id]; ok {
-			found = idx
-		}
+		found = st.IndexOf(id)
 	}
-	if found < 0 || found >= len(items) {
+	if found < 0 || found >= st.Len() {
 		return core.Item{}
 	}
-	item := items[found]
+	item := st.ItemAt(found)
 	needsHydrate := item.FilePath == "" && ((!item.HasThumbnail && MediaKind(item) == "image") || (item.Name == "" && item.Filename == ""))
-	if needsHydrate && w.svc != nil && w.pageCache != nil {
+	if needsHydrate && w.remoteClient == nil && w.svc != nil && w.pageCache != nil {
 		page := found / applogic.WorkspacePageSize
 		if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
-			w.requestItemPage(page, items)
+			w.requestItemPage(page, st)
 		}
 	}
 	return item
 }
 
 func (w *Workspace) PrefetchPage(index int) {
-	if w.remoteClient != nil || w.svc == nil || w.pageCache == nil {
+	if w.remoteClient != nil {
+		w.prefetchRemotePage(index)
 		return
 	}
-	items := w.items.Get()
-	if index < 0 || index >= len(items) {
+	if w.svc == nil || w.pageCache == nil {
+		return
+	}
+	st := w.Store()
+	if st == nil || index < 0 || index >= st.Len() {
 		return
 	}
 	page := index / applogic.WorkspacePageSize
 	if !w.pageCache.HasPage(page) && w.pageCache.CanRequest(page) {
-		w.requestItemPage(page, items)
+		w.requestItemPage(page, st)
 	}
 }
 
-func (w *Workspace) requestItemPage(page int, items []core.Item) {
-	start := page * applogic.WorkspacePageSize
-	if start >= len(items) {
+func (w *Workspace) requestItemPage(page int, store *applogic.WorkspaceStore) {
+	ids := store.PageIDs(page)
+	if len(ids) == 0 {
 		return
-	}
-	end := min(start+applogic.WorkspacePageSize, len(items))
-	ids := make([]string, end-start)
-	for i := range ids {
-		ids[i] = items[start+i].ID
 	}
 	w.pageCache.MarkPending(page)
 	seq := w.loadSeq
@@ -1969,12 +2367,12 @@ func (w *Workspace) requestItemPage(page int, items []core.Item) {
 			if !stillCurrent || err != nil {
 				return
 			}
-			curItems := w.items.Get()
-			w.pageCache.StorePage(page, curItems, cards)
+			curStore := w.Store()
+			w.pageCache.StorePageInStore(page, curStore, cards)
 			if w.pageTick != nil {
 				w.pageTick.Set(w.pageTick.Get() + 1)
 			}
-			if !w.syncLoad && w.thumbQueue != nil {
+			if !w.syncLoad && w.thumbQueue != nil && !w.thumbQueue.IsPaused() {
 				w.thumbQueue.Backfill(cards)
 			}
 		}
@@ -1988,6 +2386,18 @@ func (w *Workspace) requestItemPage(page int, items []core.Item) {
 	go run()
 }
 
+func (w *Workspace) ApplyItemMetadataUpdate(updated *core.Item) {
+	if updated == nil || w.isDisposed() {
+		return
+	}
+	if st := w.Store(); st != nil {
+		st.ApplyItemUpdate(*updated)
+	}
+	if w.pageTick != nil {
+		w.pageTick.Set(w.pageTick.Get() + 1)
+	}
+}
+
 func (w *Workspace) applyThumbnailUpdate(updated *core.Item) {
 	if updated == nil || w.isDisposed() {
 		return
@@ -1997,35 +2407,10 @@ func (w *Workspace) applyThumbnailUpdate(updated *core.Item) {
 		delete(w.thumbPathCache, updated.ItemPath)
 		w.thumbPathMu.Unlock()
 	}
-	w.canvasItemCacheMu.Lock()
-	if w.canvasItemCache != nil {
-		if _, ok := w.canvasItemCache[updated.ID]; ok {
-			w.canvasItemCache[updated.ID] = *updated
-		}
-	}
-	w.canvasItemCacheMu.Unlock()
-	if w.canvasRev != nil && w.nav != nil && w.nav.Get() == NavCanvases {
-		w.canvasRev.Set(w.canvasRev.Get() + 1)
-	}
-	items := w.items.Get()
-	idx := -1
-	w.itemIndexMu.RLock()
-	if i, ok := w.itemIndexByID[updated.ID]; ok && i >= 0 && i < len(items) && items[i].ID == updated.ID {
-		idx = i
-	}
-	w.itemIndexMu.RUnlock()
-	if idx < 0 {
-		for i := range items {
-			if items[i].ID == updated.ID {
-				idx = i
-				break
-			}
-		}
-	}
-	if idx < 0 {
+	st := w.Store()
+	if st == nil || st.ApplyItemUpdate(*updated) < 0 {
 		return
 	}
-	items[idx] = *updated
 	if active := w.activeItem.Get(); active != nil && active.ID == updated.ID {
 		cp := *updated
 		w.activeItem.Set(&cp)
@@ -2056,6 +2441,33 @@ func fetchFolderPreviews(svc *core.Service, idx *applogic.FolderIndex, nav, fold
 	return out
 }
 
+func (w *Workspace) clearVariantState() {
+	if w.variantPrimary != nil && w.variantPrimary.GetUntracked() != nil {
+		w.variantPrimary.Set(nil)
+	}
+	if w.variantItems != nil && len(w.variantItems.GetUntracked()) > 0 {
+		w.variantItems.Set(nil)
+	}
+	w.variantGroupID = ""
+}
+
+func (w *Workspace) SelectedTotalSize(ids []string) int64 {
+	if len(ids) == 0 {
+		return 0
+	}
+	st := w.Store()
+	if st == nil || st.Len() == 0 {
+		return 0
+	}
+	var total int64
+	for _, id := range ids {
+		if idx := st.IndexOf(id); idx >= 0 {
+			total += st.SizeAt(idx)
+		}
+	}
+	return total
+}
+
 func (w *Workspace) setSelectedIDs(ids []string) {
 	if len(ids) == 0 {
 		w.selectedLookup = nil
@@ -2064,8 +2476,11 @@ func (w *Workspace) setSelectedIDs(ids []string) {
 		}
 		return
 	}
-	if w.selectedFolderID != nil {
+	if w.selectedFolderID != nil && w.selectedFolderID.GetUntracked() != "" {
 		w.selectedFolderID.Set("")
+	}
+	if w.selectedIDs != nil && slices.Equal(w.selectedIDs.GetUntracked(), ids) && len(w.selectedLookup) == len(ids) {
+		return
 	}
 	lookup := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -2077,40 +2492,25 @@ func (w *Workspace) setSelectedIDs(ids []string) {
 	}
 }
 
-func (w *Workspace) indexOfItem(id string, items []core.Item) int {
-	w.itemIndexMu.RLock()
-	if i, ok := w.itemIndexByID[id]; ok && i >= 0 && i < len(items) && items[i].ID == id {
-		w.itemIndexMu.RUnlock()
-		return i
-	}
-	w.itemIndexMu.RUnlock()
-	for i := range items {
-		if items[i].ID == id {
-			return i
-		}
-	}
-	return -1
-}
-
 func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 	if id == "" {
 		w.ClearSelection()
 		return
 	}
 	isRange := len(rangeSelect) > 0 && rangeSelect[0]
-	items := w.items.Get()
-	clickedIdx := w.indexOfItem(id, items)
+	st := w.Store()
+	clickedIdx := st.IndexOf(id)
 
 	var next []string
 	switch {
-	case isRange && clickedIdx >= 0 && w.selectedAnchor.Get() >= 0 && w.selectedAnchor.Get() < len(items):
+	case isRange && clickedIdx >= 0 && w.selectedAnchor.Get() >= 0 && w.selectedAnchor.Get() < st.Len():
 		lo, hi := w.selectedAnchor.Get(), clickedIdx
 		if lo > hi {
 			lo, hi = hi, lo
 		}
 		next = make([]string, 0, hi-lo+1)
 		for i := lo; i <= hi; i++ {
-			next = append(next, items[i].ID)
+			next = append(next, st.IDAt(i))
 		}
 	case additive:
 		cur := slices.Clone(w.selectedIDs.Get())
@@ -2130,35 +2530,42 @@ func (w *Workspace) SelectItem(id string, additive bool, rangeSelect ...bool) {
 	}
 
 	w.setSelectedIDs(next)
-	if len(next) == 1 && w.svc != nil {
-		if item, err := w.svc.GetItem(next[0]); err == nil && item != nil {
-			w.activeItem.Set(item)
-			w.LoadVariantGroup(item.ID)
+	if len(next) == 1 {
+		if w.remoteClient != nil {
+			if idx := st.IndexOf(next[0]); idx >= 0 {
+				cp := st.ItemAt(idx)
+				w.activeItem.Set(&cp)
+				w.hydrateRemoteItemDetail(cp)
+				return
+			}
+			w.activeItem.Set(nil)
 			return
 		}
-		if idx := w.indexOfItem(next[0], items); idx >= 0 {
-			cp := items[idx]
-			w.activeItem.Set(&cp)
-			w.LoadVariantGroup(cp.ID)
-			return
+		if w.svc != nil {
+			if item, err := w.svc.GetItem(next[0]); err == nil && item != nil {
+				w.activeItem.Set(item)
+				w.LoadVariantGroup(item.ID)
+				return
+			}
+			if idx := st.IndexOf(next[0]); idx >= 0 {
+				cp := st.ItemAt(idx)
+				w.activeItem.Set(&cp)
+				w.LoadVariantGroup(cp.ID)
+				return
+			}
 		}
 	} else {
 		w.activeItem.Set(nil)
-		w.variantPrimary.Set(nil)
-		w.variantItems.Set(nil)
-		w.variantGroupID = ""
+		w.clearVariantState()
 	}
 }
 
 func (w *Workspace) SelectAll() {
-	items := w.items.Get()
-	if len(items) == 0 {
+	st := w.Store()
+	if st == nil || st.Len() == 0 {
 		return
 	}
-	ids := make([]string, len(items))
-	for i, it := range items {
-		ids[i] = it.ID
-	}
+	ids := st.IDsSlice()
 	w.setSelectedIDs(ids)
 	if len(ids) == 1 {
 		w.SelectItem(ids[0], false)
@@ -2183,9 +2590,7 @@ func (w *Workspace) ClearSelection() {
 	w.setSelectedIDs(nil)
 	w.selectedAnchor.Set(-1)
 	w.activeItem.Set(nil)
-	w.variantPrimary.Set(nil)
-	w.variantItems.Set(nil)
-	w.variantGroupID = ""
+	w.clearVariantState()
 }
 
 func (w *Workspace) IsSelected(id string) bool {
@@ -2210,18 +2615,16 @@ func (w *Workspace) SetSelection(ids []string) {
 			w.LoadVariantGroup(item.ID)
 			return
 		}
-		items := w.items.Get()
-		if idx := w.indexOfItem(ids[0], items); idx >= 0 {
-			cp := items[idx]
+		st := w.Store()
+		if idx := st.IndexOf(ids[0]); idx >= 0 {
+			cp := st.ItemAt(idx)
 			w.activeItem.Set(&cp)
 			w.LoadVariantGroup(cp.ID)
 			return
 		}
 	} else {
 		w.activeItem.Set(nil)
-		w.variantPrimary.Set(nil)
-		w.variantItems.Set(nil)
-		w.variantGroupID = ""
+		w.clearVariantState()
 	}
 }
 
@@ -2273,7 +2676,7 @@ func (w *Workspace) DragItemIDs(anchorID string) []string {
 			}
 		}
 	}
-	return applogic.DragItemIDs(anchorID, w.selectedIDs.Get(), w.items.Get())
+	return applogic.DragItemIDsFromStore(anchorID, w.selectedIDs.Get(), w.Store())
 }
 
 func (w *Workspace) StartSingleItemDrag(cx *nsgocore.Scope, item core.Item, onEnd func()) bool {
@@ -2298,10 +2701,17 @@ func (w *Workspace) StartSingleItemDrag(cx *nsgocore.Scope, item core.Item, onEn
 	}
 	preview := w.dragPreviewFor([]core.Item{item}, false)
 	imgSrc, hotspot := dragPreviewImageSource(preview)
+	libID, libPath, libName := w.activeLibraryDragMeta()
+	payload := appui.ItemDragPayload{
+		ItemIDs:           ids,
+		SourceLibraryID:   libID,
+		SourceLibraryPath: libPath,
+		SourceLibraryName: libName,
+	}
 	_, err := desktop.StartDrag(cx, desktop.DragOptions{
 		Type:    appui.DragTypeItems,
-		Data:    appui.EncodeItemDragPayload(ids),
-		Value:   appui.ItemDragPayload{ItemIDs: ids},
+		Data:    appui.EncodeItemDragPayloadWithLibrary(ids, libID, libPath, libName),
+		Value:   payload,
 		Actions: desktop.DragActionCopy,
 		Image:   imgSrc,
 		Hotspot: hotspot,
@@ -2378,10 +2788,17 @@ func (w *Workspace) StartItemDrag(cx *nsgocore.Scope, anchorID string, onEnd fun
 	preview := w.dragPreviewFor(dragItems, showCountBadge)
 	imgSrc, hotspot := dragPreviewImageSource(preview)
 	core.LogDragTrace("nsapp-start-drag", fmt.Sprintf("ids=%v paths=%d hasImage=%t size=%vx%v", copied, len(paths), !imgSrc.Empty(), imgSrc.Size.Width, imgSrc.Size.Height))
+	libID, libPath, libName := w.activeLibraryDragMeta()
+	payload := appui.ItemDragPayload{
+		ItemIDs:           copied,
+		SourceLibraryID:   libID,
+		SourceLibraryPath: libPath,
+		SourceLibraryName: libName,
+	}
 	_, err := desktop.StartDrag(cx, desktop.DragOptions{
 		Type:    appui.DragTypeItems,
-		Data:    appui.EncodeItemDragPayload(copied),
-		Value:   appui.ItemDragPayload{ItemIDs: copied},
+		Data:    appui.EncodeItemDragPayloadWithLibrary(copied, libID, libPath, libName),
+		Value:   payload,
 		Actions: desktop.DragActionCopy,
 		Image:   imgSrc,
 		Hotspot: hotspot,
@@ -2603,6 +3020,93 @@ func (w *Workspace) GroupSelectedAsVariants(primaryID string) {
 	w.RefreshAll()
 }
 
+func (w *Workspace) BuildPluginItemContext(itemIDs []string, primary *core.Item) plugin.ItemContext {
+	folder := ""
+	if w != nil && w.nav != nil && w.nav.Get() == NavFolder {
+		folder = strings.TrimSpace(w.folderID.Get())
+	}
+	items := make([]map[string]any, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		if w != nil && w.svc != nil {
+			if it, err := w.svc.GetItem(id); err == nil && it != nil {
+				items = append(items, map[string]any{
+					"id":        it.ID,
+					"name":      it.Name,
+					"filename":  it.Filename,
+					"extension": it.Extension,
+					"mimeType":  it.MimeType,
+					"filePath":  it.FilePath,
+					"width":     it.Width,
+					"height":    it.Height,
+				})
+			}
+		}
+	}
+	var primaryMap map[string]any
+	if primary != nil {
+		primaryMap = map[string]any{
+			"id":        primary.ID,
+			"name":      primary.Name,
+			"filename":  primary.Filename,
+			"extension": primary.Extension,
+			"mimeType":  primary.MimeType,
+			"filePath":  primary.FilePath,
+			"width":     primary.Width,
+			"height":    primary.Height,
+		}
+	} else if len(items) > 0 {
+		primaryMap = items[0]
+	}
+	return plugin.ItemContext{
+		Item:   primaryMap,
+		Items:  items,
+		Folder: folder,
+	}
+}
+
+func (w *Workspace) ExecutePluginAction(actionID string, ctx plugin.ItemContext) {
+	if w == nil || w.host == nil || w.host.pluginHost == nil || strings.TrimSpace(actionID) == "" {
+		return
+	}
+	run := func() {
+		res, err := w.host.pluginHost.RunActionWithResult(actionID, ctx)
+		w.postUI(func() {
+			if w.isDisposed() {
+				return
+			}
+			if err != nil {
+				w.Toast(ui.ToastError, err.Error())
+				return
+			}
+			if res == nil {
+				return
+			}
+			if res.Refresh {
+				w.RefreshAll()
+			}
+			if len(res.SelectItems) > 0 {
+				w.SelectItem(res.SelectItems[0], false)
+			}
+			if res.Navigate != "" {
+				w.Navigate(res.Navigate, "")
+			}
+			if res.ReferenceItemID != "" && w.svc != nil {
+				if it, gErr := w.svc.GetItem(res.ReferenceItemID); gErr == nil && it != nil {
+					w.StartAIComposedSearch(*it)
+				}
+			}
+			if res.Toast != "" {
+				w.Toast(ui.ToastSuccess, res.Toast)
+			}
+		})
+	}
+	if w.syncLoad {
+		run()
+		return
+	}
+	go run()
+}
+
 func (w *Workspace) RequestDeleteSelected() {
 	if w.svc == nil {
 		return
@@ -2665,7 +3169,7 @@ func (w *Workspace) RegenerateThumbnails(ids []string) {
 	if w.thumbQueue == nil || len(ids) == 0 {
 		return
 	}
-	queued := w.thumbQueue.Regenerate(w.items.Get(), ids)
+	queued := w.thumbQueue.RegenerateFromStore(w.Store(), ids)
 	if queued > 0 && w.host != nil {
 		w.Toast(ui.ToastInfo, w.host.Translator().T("contextMenu.generateThumbnails"))
 	}
@@ -2682,46 +3186,133 @@ func (w *Workspace) RecordUsed(id string) {
 	go func() { _ = w.svc.RecordRecentlyUsed([]string{id}) }()
 }
 
+func (w *Workspace) PreviewStandaloneItem() *core.Item {
+	if w == nil || w.previewStandaloneItem == nil {
+		return nil
+	}
+	return w.previewStandaloneItem.Get()
+}
+
+func (w *Workspace) PreviewPluginOverride() string {
+	if w == nil || w.previewPluginOverride == nil {
+		return ""
+	}
+	return w.previewPluginOverride.Get()
+}
+
+func (w *Workspace) SetPreviewPluginOverride(pluginID string) {
+	if w == nil || w.previewPluginOverride == nil {
+		return
+	}
+	w.previewPluginOverride.Set(strings.TrimSpace(pluginID))
+}
+
+func (w *Workspace) OpenPreviewWithPlugin(itemID, pluginID string) {
+	if w == nil {
+		return
+	}
+	w.SetPreviewPluginOverride(pluginID)
+	if !w.IsPreviewOpen() {
+		w.OpenPreview(itemID)
+	}
+}
+
+func (w *Workspace) TogglePreviewPlugin(itemID, pluginID string) {
+	if w == nil {
+		return
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" {
+		return
+	}
+	if w.IsPreviewOpen() && w.previewPluginOverride != nil && w.previewPluginOverride.GetUntracked() == pid {
+		w.previewPluginOverride.Set("")
+		return
+	}
+	w.OpenPreviewWithPlugin(itemID, pid)
+}
+
 func (w *Workspace) OpenPreview(id string) {
 	start := time.Now()
 	if w.monitor != nil {
 		w.monitor.MarkPreviewOpenStart()
 	}
-	items := w.items.Get()
-	if len(items) == 0 {
-		return
-	}
+	st := w.Store()
 	findStart := time.Now()
-	idx := w.indexOfItem(id, items)
+	idx := -1
+	if st != nil && st.Len() > 0 {
+		idx = st.IndexOf(id)
+	}
 	variantID := ""
-	if idx < 0 && w.svc != nil && id != "" {
-		if loaded, err := w.svc.GetItem(id); err == nil && loaded != nil && loaded.VariantOf != "" {
-			if pIdx := w.indexOfItem(loaded.VariantOf, items); pIdx >= 0 {
-				idx = pIdx
-				variantID = id
+	var standalone *core.Item
+	if idx < 0 && id != "" {
+		var loaded *core.Item
+		if w.remoteClient == nil && w.svc != nil {
+			if it, err := w.svc.GetItem(id); err == nil && it != nil {
+				loaded = it
+			}
+		}
+		if loaded == nil && w.activeItem != nil {
+			if cur := w.activeItem.GetUntracked(); cur != nil && cur.ID == id {
+				cp := *cur
+				loaded = &cp
+			}
+		}
+		if loaded != nil {
+			if loaded.VariantOf != "" && st != nil {
+				if pIdx := st.IndexOf(loaded.VariantOf); pIdx >= 0 {
+					idx = pIdx
+					variantID = id
+					cp := *loaded
+					w.activeItem.Set(&cp)
+				}
+			}
+			if idx < 0 {
 				cp := *loaded
-				w.activeItem.Set(&cp)
+				standalone = &cp
 			}
 		}
 	}
-	if idx < 0 {
+	if idx < 0 && standalone == nil {
+		if id != "" || st == nil || st.Len() == 0 {
+			return
+		}
 		idx = 0
 	}
 	findDur := time.Since(findStart)
+	targetID := ""
+	if standalone != nil {
+		targetID = standalone.ID
+	} else {
+		targetID = st.IDAt(idx)
+	}
 	selectStart := time.Now()
-	if variantID == "" {
-		if sel := w.selectedIDs.Get(); len(sel) != 1 || sel[0] != items[idx].ID {
-			w.SelectItem(items[idx].ID, false)
+	if standalone != nil {
+		cp := *standalone
+		w.setSelectedIDs([]string{cp.ID})
+		w.activeItem.Set(&cp)
+		if cp.VariantOf != "" || len(cp.Variants) > 0 {
+			variantID = cp.ID
+			w.LoadVariantGroup(cp.ID)
+		} else {
+			w.clearVariantState()
+		}
+	} else if variantID == "" {
+		if sel := w.selectedIDs.Get(); len(sel) != 1 || sel[0] != targetID {
+			w.SelectItem(targetID, false)
 		}
 	} else {
 		w.LoadVariantGroup(variantID)
 	}
 	selectDur := time.Since(selectStart)
+	if w.previewStandaloneItem != nil {
+		w.previewStandaloneItem.Set(standalone)
+	}
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set(variantID)
 	}
 	if w.previewCollectionScoped != nil {
-		scoped := variantID != "" || (w.pagesOverlayCoverID != "" && w.pagesOverlayCoverID == items[idx].ID)
+		scoped := variantID != "" || (standalone == nil && w.pagesOverlayCoverID != "" && w.pagesOverlayCoverID == targetID)
 		w.previewCollectionScoped.Set(scoped)
 	}
 	w.previewIndex.Set(idx)
@@ -2734,11 +3325,18 @@ func (w *Workspace) OpenPreview(id string) {
 	}
 	openSetStart := time.Now()
 	w.previewOpen.Set(true)
+	if w.host != nil {
+		w.host.MarkActivity()
+	}
 	openSetDur := time.Since(openSetStart)
 	if w.monitor != nil {
+		total := 0
+		if st != nil {
+			total = st.Len()
+		}
 		w.monitor.LogPreviewTiming(w, "open", time.Since(start), fmt.Sprintf(
 			"id=%s idx=%d/%d findMs=%.2f selectMs=%.2f setOpenMs=%.2f",
-			items[idx].ID, idx, len(items),
+			targetID, idx, total,
 			float64(findDur.Microseconds())/1000.0,
 			float64(selectDur.Microseconds())/1000.0,
 			float64(openSetDur.Microseconds())/1000.0,
@@ -2747,7 +3345,7 @@ func (w *Workspace) OpenPreview(id string) {
 	if variantID != "" {
 		w.RecordUsed(variantID)
 	} else {
-		w.RecordUsed(items[idx].ID)
+		w.RecordUsed(targetID)
 	}
 }
 
@@ -2762,11 +3360,21 @@ func (w *Workspace) ClosePreview() {
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
 	}
+	if w.previewStandaloneItem != nil {
+		w.previewStandaloneItem.Set(nil)
+	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)
 	}
+	if w.previewPluginOverride != nil {
+		w.previewPluginOverride.Set("")
+	}
 	if w.monitor != nil {
 		w.monitor.LogPreviewTiming(w, "close", time.Since(start), fmt.Sprintf("items=%d", w.itemsCount.Load()))
+	}
+	if w.host != nil {
+		w.host.MarkActivity()
+		w.host.ScheduleMemoryReclaimAfter(idlePreviewReclaimDelay, w.host.PrefsSnapshot().PerfIdleCacheTrim)
 	}
 }
 
@@ -2774,27 +3382,33 @@ func (w *Workspace) StepPreview(delta int) {
 	if len(w.CurrentPreviewCollectionPages()) > 1 && w.StepPreviewPage(delta) {
 		return
 	}
-	items := w.items.Get()
-	if len(items) == 0 {
+	if w.PreviewStandaloneItem() != nil {
+		return
+	}
+	n := w.ItemCount()
+	if n == 0 {
 		return
 	}
 	next := w.previewIndex.Get() + delta
 	if next < 0 {
-		next = len(items) - 1
-	} else if next >= len(items) {
+		next = n - 1
+	} else if next >= n {
 		next = 0
 	}
 	w.JumpPreview(next)
 }
 
 func (w *Workspace) JumpPreview(index int) {
-	items := w.items.Get()
-	if index < 0 || index >= len(items) {
+	n := w.ItemCount()
+	if index < 0 || index >= n {
 		return
 	}
 	it := w.ItemAt(index)
 	if w.previewVariantID != nil {
 		w.previewVariantID.Set("")
+	}
+	if w.previewStandaloneItem != nil {
+		w.previewStandaloneItem.Set(nil)
 	}
 	if w.previewCollectionScoped != nil {
 		w.previewCollectionScoped.Set(false)
@@ -2828,6 +3442,26 @@ func (w *Workspace) previewController() *preview.Controller {
 	return w.previewCtrl
 }
 
+func (w *Workspace) setGalleryController(ctrl *gallery.Controller) {
+	w.mu.Lock()
+	w.galleryCtrl = ctrl
+	w.mu.Unlock()
+}
+
+func (w *Workspace) clearGalleryController(ctrl *gallery.Controller) {
+	w.mu.Lock()
+	if w.galleryCtrl == ctrl {
+		w.galleryCtrl = nil
+	}
+	w.mu.Unlock()
+}
+
+func (w *Workspace) galleryController() *gallery.Controller {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.galleryCtrl
+}
+
 func (w *Workspace) PreviewZoomIn() {
 	if ctrl := w.previewController(); ctrl != nil {
 		ctrl.ZoomIn()
@@ -2852,30 +3486,45 @@ func (w *Workspace) PreviewSetZoom(zoom float64) {
 	}
 }
 
+func (w *Workspace) MoveSelectionDir(dir gallery.Direction) {
+	if w.nav != nil {
+		if w.nav.Get() == NavTags || isPluginPageNav(w.nav.Get()) {
+			return
+		}
+	}
+	if ctrl := w.galleryController(); ctrl != nil && ctrl.MoveSelection(dir) {
+		return
+	}
+	switch dir {
+	case gallery.DirLeft, gallery.DirUp:
+		w.MoveSelection(-1)
+	case gallery.DirRight, gallery.DirDown:
+		w.MoveSelection(1)
+	}
+}
+
 func (w *Workspace) MoveSelection(delta int) {
 	if w.pagesOverlayCoverID != "" && (w.previewOpen == nil || !w.previewOpen.Get()) {
 		if w.StepPagesOverlaySelection(w.pagesOverlayCoverID, delta) {
 			return
 		}
 	}
-	items := w.items.Get()
-	if len(items) == 0 {
+	st := w.Store()
+	n := st.Len()
+	if n == 0 {
 		return
 	}
 	sel := w.selectedIDs.Get()
 	if len(sel) == 0 {
-		w.SelectItem(items[0].ID, false)
+		w.SelectItem(st.IDAt(0), false)
 		return
 	}
-	curIdx := 0
-	for i, it := range items {
-		if it.ID == sel[0] {
-			curIdx = i
-			break
-		}
+	curIdx := st.IndexOf(sel[0])
+	if curIdx < 0 {
+		curIdx = 0
 	}
-	next := max(0, min(len(items)-1, curIdx+delta))
-	w.SelectItem(items[next].ID, false)
+	next := max(0, min(n-1, curIdx+delta))
+	w.SelectItem(st.IDAt(next), false)
 	if w.previewOpen.Get() {
 		w.JumpPreview(next)
 	}
@@ -3074,21 +3723,30 @@ func (w *Workspace) SwitchLibrary(path string) {
 	if w == nil || w.svc == nil || path == "" {
 		return
 	}
-	if cur := w.library.Get(); cur != nil && cur.Path == path {
-		return
+	if !w.IsRemote() {
+		if cur := w.library.Get(); cur != nil && cur.Path == path {
+			return
+		}
 	}
 	w.remoteClient = nil
 	w.remotePeer = nil
-	if _, err := w.svc.OpenLibrary(path); err != nil {
+	w.remoteActiveLibID = ""
+	w.remoteActiveLibPath = ""
+	w.resetRemotePagination()
+	if w.host != nil && w.host.PeerStore() != nil {
+		_ = w.host.PeerStore().SetActive("")
+	}
+	w.switchingLib.Store(true)
+	_, err := w.svc.OpenLibrary(path)
+	w.switchingLib.Store(false)
+	if err != nil {
 		w.Toast(ui.ToastError, err.Error())
 		return
 	}
 	w.clearLibraryState()
 	w.CloseMobileSidebar()
 	w.RefreshAll()
-	if w.host != nil {
-		w.host.ScheduleMemoryReclaim(true)
-	}
+	w.bumpPeerRev()
 }
 
 func (w *Workspace) IsSidebarOpen() bool {
@@ -3097,6 +3755,9 @@ func (w *Workspace) IsSidebarOpen() bool {
 	}
 	if w.host != nil && w.host.IsMobile() {
 		return w.mobileSidebarOpen != nil && w.mobileSidebarOpen.Get()
+	}
+	if w.nav != nil && isPluginPageNav(w.nav.Get()) && !hasActivePluginLeftSidebar(w.host, w) {
+		return false
 	}
 	return w.prefs != nil && w.prefs.Get().SidebarOpen
 }
@@ -3111,6 +3772,9 @@ func (w *Workspace) ToggleSidebar() {
 		}
 		return
 	}
+	if w.nav != nil && isPluginPageNav(w.nav.Get()) && !hasActivePluginLeftSidebar(w.host, w) {
+		return
+	}
 	w.SavePrefs(func(p *Prefs) { p.SidebarOpen = !p.SidebarOpen })
 }
 
@@ -3121,7 +3785,13 @@ func (w *Workspace) IsInspectorOpen() bool {
 	if w.host != nil && w.host.IsMobile() {
 		return w.mobileInspectorOpen != nil && w.mobileInspectorOpen.Get()
 	}
-	return w.prefs != nil && w.prefs.Get().InspectorOpen
+	if w.prefs == nil {
+		return false
+	}
+	if w.nav != nil && isPluginPageNav(w.nav.Get()) {
+		return w.prefs.Get().PluginInspectorOpen
+	}
+	return w.prefs.Get().InspectorOpen
 }
 
 func (w *Workspace) ToggleInspector() {
@@ -3134,7 +3804,34 @@ func (w *Workspace) ToggleInspector() {
 		}
 		return
 	}
+	if w.nav != nil && isPluginPageNav(w.nav.Get()) {
+		w.SavePrefs(func(p *Prefs) { p.PluginInspectorOpen = !p.PluginInspectorOpen })
+		return
+	}
 	w.SavePrefs(func(p *Prefs) { p.InspectorOpen = !p.InspectorOpen })
+}
+
+func (w *Workspace) IsPluginPanelsFloating() bool {
+	if w == nil {
+		return false
+	}
+	if w.prefs != nil {
+		if pref := w.prefs.Get().PluginPanelsFloating; pref != nil {
+			return *pref
+		}
+	}
+	return isActivePluginPageFloating(w.host, w)
+}
+
+func (w *Workspace) TogglePluginPanelsFloating() {
+	if w == nil {
+		return
+	}
+	next := !w.IsPluginPanelsFloating()
+	w.SavePrefs(func(p *Prefs) {
+		v := next
+		p.PluginPanelsFloating = &v
+	})
 }
 
 func (w *Workspace) InspectorTab() string {
@@ -3211,6 +3908,30 @@ func (w *Workspace) ClearPreviewPluginUI(host *pluginUIHost) {
 	}
 }
 
+func (w *Workspace) PluginPageUI() *previewPluginInspectorSlot {
+	if w == nil || w.pluginPageUI == nil {
+		return nil
+	}
+	return w.pluginPageUI.Get()
+}
+
+func (w *Workspace) SetPluginPageUI(slot *previewPluginInspectorSlot) {
+	if w == nil || w.pluginPageUI == nil {
+		return
+	}
+	w.pluginPageUI.Set(slot)
+}
+
+func (w *Workspace) ClearPluginPageUI(host *pluginUIHost) {
+	if w == nil || w.pluginPageUI == nil {
+		return
+	}
+	cur := w.pluginPageUI.Get()
+	if cur != nil && (host == nil || cur.Host == host) {
+		w.pluginPageUI.Set(nil)
+	}
+}
+
 func (w *Workspace) OpenInspectorPages(itemID string) {
 	if w == nil || itemID == "" {
 		return
@@ -3242,6 +3963,123 @@ func (w *Workspace) ToggleMobileFilters() {
 	w.mobileFiltersOpen.Set(!w.mobileFiltersOpen.Get())
 }
 
+func (w *Workspace) SetGalleryScrollMotion(throttled bool, visibleIndices []int) {
+	if w == nil || w.syncLoad || w.thumbQueue == nil {
+		return
+	}
+	if throttled {
+		w.thumbQueue.SetScrollPaused(true)
+		return
+	}
+	st := w.Store()
+	if st == nil {
+		return
+	}
+	n := st.Len()
+	visible := make([]core.Item, 0, len(visibleIndices))
+	for _, idx := range visibleIndices {
+		if idx >= 0 && idx < n {
+			visible = append(visible, st.ItemAt(idx))
+		}
+	}
+	w.thumbQueue.SubmitViewport(visible)
+}
+
+func (w *Workspace) ItemImagePathAt(idx int) string {
+	st := w.Store()
+	if st == nil || idx < 0 || idx >= st.Len() {
+		return ""
+	}
+	if w != nil && w.remoteClient != nil {
+		if id := st.IDAt(idx); id != "" {
+			return w.remoteClient.ThumbURL(id)
+		}
+		return ""
+	}
+	if st.HasThumbnailAt(idx) && !st.HasHydratedAt(idx) {
+		if id := st.IDAt(idx); id != "" && w != nil && w.library != nil {
+			if lib := w.library.Get(); lib != nil && lib.Path != "" {
+				itemDir := filepath.Join(lib.Path, "items", id)
+				w.thumbPathMu.RLock()
+				if cached, ok := w.thumbPathCache[itemDir]; ok {
+					w.thumbPathMu.RUnlock()
+					return cached
+				}
+				w.thumbPathMu.RUnlock()
+				resolved := core.ResolveThumbnailPath(itemDir)
+				if resolved != "" {
+					w.thumbPathMu.Lock()
+					if w.thumbPathCache == nil {
+						w.thumbPathCache = make(map[string]string, 256)
+					}
+					if len(w.thumbPathCache) > 2048 {
+						clear(w.thumbPathCache)
+					}
+					w.thumbPathCache[itemDir] = resolved
+					w.thumbPathMu.Unlock()
+				}
+				return resolved
+			}
+		}
+	}
+	return w.ItemImagePathCached(st.ItemAt(idx))
+}
+
+func (w *Workspace) ItemImagePathMemCachedAt(idx int) string {
+	st := w.Store()
+	if st == nil || idx < 0 || idx >= st.Len() {
+		return ""
+	}
+	if w != nil && w.remoteClient != nil {
+		if id := st.IDAt(idx); id != "" {
+			return w.remoteClient.ThumbURL(id)
+		}
+		return ""
+	}
+	if st.HasThumbnailAt(idx) && !st.HasHydratedAt(idx) {
+		if id := st.IDAt(idx); id != "" && w != nil && w.library != nil {
+			if lib := w.library.Get(); lib != nil && lib.Path != "" {
+				itemDir := filepath.Join(lib.Path, "items", id)
+				w.thumbPathMu.RLock()
+				cached, ok := w.thumbPathCache[itemDir]
+				w.thumbPathMu.RUnlock()
+				if ok {
+					return cached
+				}
+				return ""
+			}
+		}
+	}
+	return w.ItemImagePathMemCached(st.ItemAt(idx))
+}
+
+func (w *Workspace) ItemImagePathMemCached(item core.Item) string {
+	if w != nil && w.remoteClient != nil && item.ID != "" {
+		return w.remoteClient.ThumbURL(item.ID)
+	}
+	if item.HasThumbnail {
+		itemDir := item.ItemPath
+		if itemDir == "" && item.ID != "" && w != nil && w.library != nil {
+			if lib := w.library.Get(); lib != nil && lib.Path != "" {
+				itemDir = filepath.Join(lib.Path, "items", item.ID)
+			}
+		}
+		if itemDir != "" && w != nil {
+			w.thumbPathMu.RLock()
+			cached, ok := w.thumbPathCache[itemDir]
+			w.thumbPathMu.RUnlock()
+			if ok {
+				return cached
+			}
+		}
+		return ""
+	}
+	if MediaKind(item) == "image" && item.FilePath != "" {
+		return item.FilePath
+	}
+	return ""
+}
+
 func (w *Workspace) ItemImagePathCached(item core.Item) string {
 	if w != nil && w.remoteClient != nil && item.ID != "" {
 		return w.remoteClient.ThumbURL(item.ID)
@@ -3268,7 +4106,7 @@ func (w *Workspace) ItemImagePathCached(item core.Item) string {
 				if w.thumbPathCache == nil {
 					w.thumbPathCache = make(map[string]string, 256)
 				}
-				if len(w.thumbPathCache) > 131072 {
+				if len(w.thumbPathCache) > 2048 {
 					clear(w.thumbPathCache)
 				}
 				w.thumbPathCache[itemDir] = resolved

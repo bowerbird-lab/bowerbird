@@ -72,6 +72,7 @@ type FrameSpec struct {
 	ToggleLabel          string
 	RightLabel           string
 	FloatingPanels       func() bool
+	Glass                func() bool
 	MotionMode           func() MotionMode
 	ReducedMotion        func() bool
 }

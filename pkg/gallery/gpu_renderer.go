@@ -3,6 +3,7 @@ package gallery
 import (
 	"encoding/binary"
 	"math"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -33,11 +34,14 @@ const (
 	gpuMaxHiResVisible  = 200
 	gpuRenderOverscan   = 64.0
 	gpuPreloadOverscan  = 360.0
-	edgeScrollMinScale  = 0.56
-	edgeScrollMinAlpha  = 0.25
+	edgeScrollMinScale     = 0.56
+	edgeScrollMinAlpha     = 0.25
+	listEdgeScrollMinScale = 1.0
+	listEdgeScrollMinAlpha = 0.15
 	hudHysteresisMargin = 120.0
 	hudBandOverscan     = 480.0
 	hudFlingThrottle    = 80 * time.Millisecond
+	hudZoomThrottle     = 50 * time.Millisecond
 )
 
 const canvasGridWGSL = `
@@ -141,17 +145,17 @@ fn vs_main(in: VertexIn) -> VertexOut {
 		let topIn = u.edgeInsets.y;
 		let rightIn = u.edgeInsets.z;
 		let botIn = u.edgeInsets.w;
-		let overLeft = max(0.0, leftIn - center.x);
-		let overTop = max(0.0, topIn - center.y);
-		let overRight = max(0.0, center.x - (u.res_dpr.x - rightIn));
-		let overBot = max(0.0, center.y - (u.res_dpr.y - botIn));
-		var over = max(overTop, overBot);
-		var refSpan = max(halfSize.y * 2.0 + u.edgeParams.w, 140.0);
+		let overLeft = max(0.0, leftIn - (center.x - halfSize.x));
+		let overTop = max(0.0, topIn - (center.y - halfSize.y));
+		let overRight = max(0.0, (center.x + halfSize.x) - (u.res_dpr.x - rightIn));
+		let overBot = max(0.0, (center.y + halfSize.y) - (u.res_dpr.y - botIn));
+		let spanX = max(halfSize.x * 2.0 + u.edgeParams.w, 64.0);
+		let spanY = max(halfSize.y * 2.0 + u.edgeParams.w, 64.0);
+		var t = max(overTop, overBot) / spanY;
 		if (u.edgeParams.z > 0.5) {
-			over = length(vec2<f32>(max(overLeft, overRight), max(overTop, overBot)));
-			refSpan = max(max(halfSize.x, halfSize.y) * 2.0 + u.edgeParams.w, 140.0);
+			t = length(vec2<f32>(max(overLeft, overRight) / spanX, max(overTop, overBot) / spanY));
 		}
-		let t = clamp(over / refSpan, 0.0, 1.0);
+		t = clamp(t, 0.0, 1.0);
 		let ease = t * t * (3.0 - 2.0 * t);
 		let k = ease * u.res_dpr.w;
 		let sc = mix(1.0, u.edgeParams.x, k);
@@ -361,53 +365,24 @@ func getCanvasCardShader() *gpu.ShaderModule {
 	return canvasCardShaderMod
 }
 
-func smoothstep01(edge0, edge1, x float64) float64 {
-	if edge1 <= edge0 {
-		if x < edge0 {
-			return 0
-		}
-		return 1
-	}
-	t := (x - edge0) / (edge1 - edge0)
-	if t <= 0 {
-		return 0
-	}
-	if t >= 1 {
-		return 1
-	}
-	return t * t * (3.0 - 2.0*t)
-}
-
-func computeEdgeScrollInsets(cam *camera2D, isFreeform bool) (leftIn, topIn, rightIn, botIn, innerBand float64) {
-	if cam == nil {
-		return 0, 0, 0, 0, 120
-	}
-	if isFreeform {
-		innerBand = clampFloat(min(cam.vpW, cam.vpH)*0.16, 80.0, 160.0, 120.0)
-		return innerBand, innerBand, innerBand, innerBand, innerBand
-	}
-	innerBand = clampFloat(cam.vpH*0.16, 80.0, 160.0, 120.0)
-	topIn = smoothstep01(0, 80, cam.y) * innerBand
-	rem := max(0.0, cam.MaxScrollY()-cam.y)
-	botIn = smoothstep01(0, 80, rem) * innerBand
-	return 0, topIn, 0, botIn, innerBand
+func computeEdgeScrollInsets(_ *camera2D, _ bool) (leftIn, topIn, rightIn, botIn, innerBand float64) {
+	return 0, 0, 0, 0, 0
 }
 
 func evalEdgeScrollTransform(cx, cy, halfW, halfH, vpW, vpH, leftIn, topIn, rightIn, botIn, innerBand, animStrength float64, isFreeform bool) (scale, alpha float64) {
 	if animStrength <= 0.001 {
 		return 1.0, 1.0
 	}
-	overLeft := max(0.0, leftIn-cx)
-	overTop := max(0.0, topIn-cy)
-	overRight := max(0.0, cx-(vpW-rightIn))
-	overBot := max(0.0, cy-(vpH-botIn))
-	over := max(overTop, overBot)
-	refSpan := max(halfH*2.0+innerBand, 140.0)
+	overLeft := max(0.0, leftIn-(cx-halfW))
+	overTop := max(0.0, topIn-(cy-halfH))
+	overRight := max(0.0, (cx+halfW)-(vpW-rightIn))
+	overBot := max(0.0, (cy+halfH)-(vpH-botIn))
+	spanX := max(halfW*2.0+innerBand, 64.0)
+	spanY := max(halfH*2.0+innerBand, 64.0)
+	t := max(overTop, overBot) / spanY
 	if isFreeform {
-		over = math.Hypot(max(overLeft, overRight), max(overTop, overBot))
-		refSpan = max(max(halfW, halfH)*2.0+innerBand, 140.0)
+		t = math.Hypot(max(overLeft, overRight)/spanX, max(overTop, overBot)/spanY)
 	}
-	t := over / refSpan
 	if t <= 0 {
 		return 1.0, 1.0
 	}
@@ -419,18 +394,16 @@ func evalEdgeScrollTransform(cx, cy, halfW, halfH, vpW, vpH, leftIn, topIn, righ
 	return 1.0 + (edgeScrollMinScale-1.0)*k, 1.0 + (edgeScrollMinAlpha-1.0)*k
 }
 
-func evalListEdgeScrollTransform(rowY, rowH, scrollY, vpH, maxScrollY float64, active bool) (scale, alpha float32) {
+func evalListEdgeScrollTransform(rowY, rowH, scrollY, vpH, canvasHeaderH float64, active bool) (scale, alpha float32) {
 	if !active || vpH <= 0 {
 		return 1.0, 1.0
 	}
-	innerBand := clampFloat(vpH*0.14, 60.0, 130.0, 96.0)
-	topIn := smoothstep01(0, 60, scrollY) * innerBand
-	botIn := smoothstep01(0, 60, max(0.0, maxScrollY-scrollY)) * innerBand
-	rowCenterScreenY := (rowY + rowH*0.5) - scrollY
-	overTop := max(0.0, topIn-rowCenterScreenY)
-	overBot := max(0.0, rowCenterScreenY-(vpH-botIn))
+	rowTop := canvasHeaderH + rowY - scrollY
+	rowBot := rowTop + rowH
+	overTop := max(0.0, -rowTop)
+	overBot := max(0.0, rowBot-vpH)
 	over := max(overTop, overBot)
-	refSpan := max(rowH*2.0+innerBand, 140.0)
+	refSpan := max(rowH, 40.0)
 	t := over / refSpan
 	if t <= 0 {
 		return 1.0, 1.0
@@ -439,7 +412,7 @@ func evalListEdgeScrollTransform(rowY, rowH, scrollY, vpH, maxScrollY float64, a
 		t = 1
 	}
 	ease := t * t * (3.0 - 2.0*t)
-	return float32(1.0 + (0.88-1.0)*ease), float32(1.0 + (0.35-1.0)*ease)
+	return float32(1.0 + (listEdgeScrollMinScale-1.0)*ease), float32(1.0 + (listEdgeScrollMinAlpha-1.0)*ease)
 }
 
 func appendPackedCard(
@@ -503,14 +476,29 @@ type marqueeOverlayState struct {
 }
 
 type gpuCanvasState struct {
-	cam   *camera2D
-	scene *sceneEngine
-	atlas *canvasAtlas
+	cam    *camera2D
+	scene  *sceneEngine
+	atlas  *canvasAtlas
+	motion *scrollMotion
 
-	dirtyFrames      int
-	frameSeq         uint64
-	dataRev          int
-	lastPrefetchPage int
+	dirtyFrames           int
+	frameSeq              uint64
+	dataRev               int
+	lastPrefetchPage      int
+	lastPrefetchCount     int
+	lastPrefetchTailCount int
+	pendingSettleFlush    bool
+	lastMotionThrottled   bool
+	lastSlowMotionFirst   int
+	lastSlowMotionLast    int
+	lastSlowMotionCount   int
+	lastAtlasViewGen      uint64
+	lastAtlasPaused       bool
+	lastAtlasPathCount    int
+	lastAtlasFirstPath    string
+	lastAtlasLastPath     string
+	scrollPlaceholderFn   func() bool
+	onScrollMotion        func(throttled bool, visibleIndices []int)
 
 	scrollEnergy    float64
 	prevFrameCamX   float64
@@ -541,14 +529,39 @@ type gpuCanvasState struct {
 	hudBandMode      string
 	hudBandShowNames bool
 	hudLastFlingSync time.Time
+	hudLastZoomSync  time.Time
 
-	marquee           marqueeOverlayState
+	wheelZoomRowHActive bool
+	wheelZoomRowHBase   float64
+	wheelZoomRowHAccum  float64
+
+	marquee              marqueeOverlayState
+	marqueePointerX      float64
+	marqueePointerY      float64
+	onMarqueeScroll      func()
+	freeformDragActive   bool
+	freeformDragX        float64
+	freeformDragY        float64
+	onFreeformDragScroll func()
+	valueDragActive      bool
+	valueDragX           float64
+	valueDragY           float64
+	valueDragIDs         []string
+	valueDragSkip        map[string]bool
+	onValueDragScroll    func()
+	pagesOverlayActive   func() bool
+	hasLocalSel          bool
+	lastLocalSel      []string
 	hudCam            *nsgocore.Signal[canvasHUDCamera]
 	hudItems          *nsgocore.Signal[[]hudOverlayItem]
+	cursor            *nsgocore.Signal[nsgocore.Cursor]
 	lastHUDCam        canvasHUDCamera
 	lastHUDItems      []hudOverlayItem
 	gpuReady          bool
 	scrollbarDragging bool
+	spaceHeld         bool
+	spacePanned       bool
+	finishSpacePan    func()
 	lastMouseX        float64
 	lastMouseY        float64
 	lastRendered      int
@@ -565,29 +578,202 @@ type gpuCanvasState struct {
 	lookAheadScratch    []int
 	tileScratch         []tileHandle
 	preloadPathsScratch []string
-	visMarks            []uint32
-	visMarkGen          uint32
-	decodeAllowMarks    []uint32
-	decodeAllowGen      uint32
+	activePathsScratch  []string
+	decodeOrderScratch  []int
+	decodePrioMap       map[int]int
+	visSet              map[int]struct{}
+	decodeAllowSet      map[int]struct{}
 	packScratch         []byte
 	hudScratch          []hudOverlayItem
+	marqueeHitsScratch  []int
+	marqueeNextScratch  []string
 }
 
 func newGPUCanvasState(cx *nsgocore.Scope) *gpuCanvasState {
-	return &gpuCanvasState{
-		cam:              newCamera2D(),
-		scene:            newSceneEngine(),
-		atlas:            newCanvasAtlas(),
-		dirtyFrames:      2,
-		lastPrefetchPage: -1,
-		hudCam:           nsgocore.NewSignal(cx, canvasHUDCamera{zoom: 1}),
-		hudItems:         nsgocore.NewSignalFunc[[]hudOverlayItem](cx, nil, nil),
+	st := &gpuCanvasState{
+		cam:                   newCamera2D(),
+		scene:                 newSceneEngine(),
+		atlas:                 newCanvasAtlas(),
+		dirtyFrames:           2,
+		lastPrefetchPage:      -1,
+		lastPrefetchCount:     -1,
+		lastPrefetchTailCount: -1,
+		lastSlowMotionFirst:   -1,
+		lastSlowMotionLast:    -1,
+		hudCam:                nsgocore.NewSignal(cx, canvasHUDCamera{zoom: 1}),
+		hudItems:              nsgocore.NewSignalFunc[[]hudOverlayItem](cx, nil, nil),
+		cursor:                nsgocore.NewSignal(cx, nsgocore.CursorDefault),
+	}
+	st.motion = newScrollMotion(nil, func(uint64) {
+		st.pendingSettleFlush = true
+		st.lastMotionThrottled = false
+		st.hudBandValid = false
+		st.markDirty()
+	})
+	return st
+}
+
+func (s *gpuCanvasState) scrollPlaceholderEnabled() bool {
+	return s != nil && (s.scrollPlaceholderFn == nil || s.scrollPlaceholderFn())
+}
+
+func (s *gpuCanvasState) bindMotionPostUI(postUI func(func()), scrollPlaceholder func() bool, onScrollMotion func(bool, []int)) {
+	s.scrollPlaceholderFn = scrollPlaceholder
+	s.onScrollMotion = onScrollMotion
+	if s.motion == nil {
+		s.motion = newScrollMotion(postUI, func(uint64) {
+			s.pendingSettleFlush = true
+			s.lastMotionThrottled = false
+			s.hudBandValid = false
+			s.markDirty()
+		})
+		return
+	}
+	if postUI != nil {
+		s.motion.setPostUI(postUI)
+	}
+}
+
+func (s *gpuCanvasState) notifyJump(armSettle bool) {
+	if s == nil || s.motion == nil || !s.scrollPlaceholderEnabled() {
+		return
+	}
+	if s.motion.NotifyJump(armSettle) {
+		s.onEnteredThrottle()
+	}
+	if s.atlas != nil {
+		s.atlas.PauseAndClearPending(s.motion.ViewGen())
+		s.lastAtlasPaused = true
+		s.lastAtlasViewGen = s.motion.ViewGen()
+	}
+	s.markDirty()
+}
+
+func (s *gpuCanvasState) setScrollbarScrubbing(active bool) {
+	if s == nil || s.motion == nil {
+		return
+	}
+	if active && !s.scrollPlaceholderEnabled() {
+		return
+	}
+	entered, _ := s.motion.SetScrubbing(active)
+	if entered || active {
+		if entered {
+			s.onEnteredThrottle()
+		}
+		if s.atlas != nil {
+			s.atlas.PauseAndClearPending(s.motion.ViewGen())
+			s.lastAtlasPaused = true
+			s.lastAtlasViewGen = s.motion.ViewGen()
+		}
+	}
+	s.markDirty()
+}
+
+func (s *gpuCanvasState) onEnteredThrottle() {
+	if s.lastMotionThrottled {
+		return
+	}
+	s.lastMotionThrottled = true
+	s.hudBandValid = false
+	if s.atlas != nil {
+		s.atlas.PauseAndClearPending(s.motion.ViewGen())
+		s.lastAtlasPaused = true
+		s.lastAtlasViewGen = s.motion.ViewGen()
+	}
+	if s.onScrollMotion != nil {
+		s.onScrollMotion(true, nil)
+	}
+}
+
+func (s *gpuCanvasState) updateFreeformCursor(panning bool) {
+	if s == nil || s.cursor == nil {
+		return
+	}
+	cur := nsgocore.CursorDefault
+	if s.scene != nil && s.scene.mode == ModeFreeform {
+		if panning {
+			cur = nsgocore.CursorGrabbing
+		} else if s.spaceHeld {
+			cur = nsgocore.CursorGrab
+		}
+	}
+	if s.cursor.GetUntracked() != cur {
+		s.cursor.Set(cur)
 	}
 }
 
 func (s *gpuCanvasState) markDirty() {
 	if s.dirtyFrames < 2 {
 		s.dirtyFrames = 2
+	}
+}
+
+func (s *gpuCanvasState) setValueDrag(x, y float64, ids []string) {
+	if len(ids) == 0 {
+		s.clearValueDrag()
+		return
+	}
+	s.valueDragActive = true
+	s.valueDragX = x
+	s.valueDragY = y
+	if !slices.Equal(s.valueDragIDs, ids) {
+		s.valueDragIDs = slices.Clone(ids)
+		s.valueDragSkip = make(map[string]bool, len(ids))
+		for _, id := range ids {
+			s.valueDragSkip[id] = true
+		}
+	}
+}
+
+func (s *gpuCanvasState) clearValueDrag() {
+	s.valueDragActive = false
+	s.valueDragIDs = nil
+	s.valueDragSkip = nil
+}
+
+func (s *gpuCanvasState) stepAutoScroll(dt float64) bool {
+	if s.cam == nil || dt <= 0 {
+		return false
+	}
+	if s.pagesOverlayActive != nil && s.pagesOverlayActive() {
+		return false
+	}
+	stepDt := dt
+	if stepDt > 0.05 {
+		stepDt = 0.05
+	}
+	var moved bool
+	switch {
+	case s.marquee.active:
+		var vx float64
+		if s.scene.mode == ModeFreeform {
+			vx = edgeScrollVelocity(s.marqueePointerX, s.cam.vpW)
+		}
+		vy := edgeScrollVelocity(s.marqueePointerY, s.cam.vpH)
+		moved = s.cam.PanByAutoScroll(vx*stepDt, vy*stepDt)
+	case s.freeformDragActive:
+		vx := edgeScrollVelocity(s.freeformDragX, s.cam.vpW)
+		vy := edgeScrollVelocity(s.freeformDragY, s.cam.vpH)
+		moved = s.cam.PanByAutoScroll(vx*stepDt, vy*stepDt)
+	case s.valueDragActive && s.scene.mode != ModeFreeform:
+		vy := edgeScrollVelocity(s.valueDragY, s.cam.vpH)
+		moved = s.cam.PanByAutoScroll(0, vy*stepDt)
+	}
+	if moved {
+		s.markDirty()
+	}
+	return moved
+}
+
+func (s *gpuCanvasState) syncInteractionAfterCameraStep() {
+	switch {
+	case s.marquee.active && s.onMarqueeScroll != nil:
+		s.onMarqueeScroll()
+	case s.freeformDragActive && s.onFreeformDragScroll != nil:
+		s.onFreeformDragScroll()
+	case s.valueDragActive && s.onValueDragScroll != nil:
+		s.onValueDragScroll()
 	}
 }
 
@@ -628,58 +814,46 @@ func (s *gpuCanvasState) stepScrollEnergy(dt float64, animOn bool) bool {
 	s.prevFrameZoom = z
 	s.lastScrollSpeed = camDeltaPx / stepDt
 
-	if camDeltaPx > 0.15 {
-		s.scrollEnergy += (1.0 - s.scrollEnergy) * (1.0 - math.Exp(-24.0*stepDt))
-		if s.scrollEnergy > 1.0 {
-			s.scrollEnergy = 1.0
-		}
-	} else if s.scrollEnergy > 0 {
-		s.scrollEnergy *= math.Exp(-7.5 * stepDt)
-		if s.scrollEnergy < 0.002 {
-			s.scrollEnergy = 0
-		}
-	}
-	return s.scrollEnergy > 0
-}
-
-func (s *gpuCanvasState) ensureMarksCap(marks []uint32, n int) []uint32 {
-	if cap(marks) < n {
-		return make([]uint32, n)
-	}
-	return marks[:n]
+	s.scrollEnergy = 0
+	return false
 }
 
 func (s *gpuCanvasState) snapshot(event string) CanvasMonitorSnapshot {
 	st := s.atlas.Stats()
+	texBytes := int64(0)
+	if s.gpuReady {
+		texBytes = st.textureBytes
+	}
 	return CanvasMonitorSnapshot{
-		Event:            event,
-		Mode:             s.scene.mode,
-		Scope:            s.scene.freeformScope,
-		GPUReady:         s.gpuReady,
-		TotalNodes:       len(s.scene.nodes),
-		VisibleNodes:     len(s.visibleScratch),
-		RenderedCards:    s.lastRendered,
-		ReadyTexCards:    s.lastReadyTex,
-		LoadingTexCards:  s.lastLoadingTex,
-		BlankTexCards:    s.lastBlankTex,
-		MissingPathCards: s.lastMissingPath,
-		AtlasStopped:     st.stopped,
-		AtlasGen:         st.gen,
-		AtlasHiUsed:      st.hiUsed,
-		AtlasHiCap:       st.hiCap,
-		AtlasLoUsed:      st.loUsed,
-		AtlasLoCap:       st.loCap,
-		AtlasPending:     st.pending,
-		AtlasInFlight:    st.inFlight,
-		AtlasUploads:     st.uploads,
-		AtlasFailed:      st.failed,
-		AtlasUploadBytes: st.uploadBytes,
-		AtlasDecoded:     st.decoded,
-		AtlasDecodeFails: st.decodeFails,
-		AtlasEvictions:   st.evictions,
-		Zoom:             s.cam.safeZoom(),
-		ViewportW:        int(math.Round(s.cam.vpW)),
-		ViewportH:        int(math.Round(s.cam.vpH)),
+		Event:             event,
+		Mode:              s.scene.mode,
+		Scope:             s.scene.freeformScope,
+		GPUReady:          s.gpuReady,
+		TotalNodes:        s.scene.NodeCount(),
+		VisibleNodes:      len(s.visibleScratch),
+		RenderedCards:     s.lastRendered,
+		ReadyTexCards:     s.lastReadyTex,
+		LoadingTexCards:   s.lastLoadingTex,
+		BlankTexCards:     s.lastBlankTex,
+		MissingPathCards:  s.lastMissingPath,
+		AtlasStopped:      st.stopped,
+		AtlasGen:          st.gen,
+		AtlasHiUsed:       st.hiUsed,
+		AtlasHiCap:        st.hiCap,
+		AtlasLoUsed:       st.loUsed,
+		AtlasLoCap:        st.loCap,
+		AtlasPending:      st.pending,
+		AtlasInFlight:     st.inFlight,
+		AtlasUploads:      st.uploads,
+		AtlasFailed:       st.failed,
+		AtlasUploadBytes:  st.uploadBytes,
+		AtlasTextureBytes: texBytes,
+		AtlasDecoded:      st.decoded,
+		AtlasDecodeFails:  st.decodeFails,
+		AtlasEvictions:    st.evictions,
+		Zoom:              s.cam.safeZoom(),
+		ViewportW:         int(math.Round(s.cam.vpW)),
+		ViewportH:         int(math.Round(s.cam.vpH)),
 	}
 }
 
@@ -705,18 +879,23 @@ func roundHUDAlpha(v float64) float32 {
 }
 
 func equalHUDCamera(a, b canvasHUDCamera) bool {
-	return a.mode == b.mode &&
-		math.Abs(a.camX-b.camX) <= 0.25 &&
-		math.Abs(a.camY-b.camY) <= 0.25 &&
-		math.Abs(a.maxScroll-b.maxScroll) <= 0.25 &&
-		math.Abs(a.vpW-b.vpW) <= 0.25 &&
-		math.Abs(a.vpH-b.vpH) <= 0.25 &&
-		math.Abs(a.zoom-b.zoom) <= 0.001 &&
-		a.selectedCount == b.selectedCount
+	if a.mode != b.mode ||
+		math.Abs(a.camX-b.camX) > 0.25 ||
+		math.Abs(a.camY-b.camY) > 0.25 ||
+		math.Abs(a.maxScroll-b.maxScroll) > 0.25 ||
+		math.Abs(a.vpW-b.vpW) > 0.25 ||
+		math.Abs(a.vpH-b.vpH) > 0.25 ||
+		math.Abs(a.zoom-b.zoom) > 0.001 {
+		return false
+	}
+	if a.mode == ModeFreeform || b.mode == ModeFreeform {
+		return a.selectedCount == b.selectedCount
+	}
+	return true
 }
 
 func needsFileIconPlaceholder(imgPath, mediaKind string, hasThumb bool) bool {
-	return imgPath == "" && !hasThumb && mediaKind != "image"
+	return imgPath == "" && !hasThumb && mediaKind != "" && mediaKind != "image"
 }
 
 func (s *gpuCanvasState) syncHUD(spec *Spec) {
@@ -751,7 +930,7 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 		s.hudBandShowNames != showNames ||
 		s.hudBandEpoch != s.scene.layoutEpoch ||
 		s.hudBandDataRev != s.dataRev ||
-		s.hudBandSelRev != s.scene.selectionRev ||
+		(showNames && s.hudBandSelRev != s.scene.selectionRev) ||
 		math.Abs(s.hudBandZoom-z) > 0.001
 
 	marginW := hudHysteresisMargin / z
@@ -763,6 +942,22 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 	if !animating && !metaChanged && !outOfBand {
 		return
 	}
+	zoomOnly := s.cam.zoomActive &&
+		s.hudBandValid &&
+		s.hudBandMode == s.scene.mode &&
+		s.hudBandShowNames == showNames &&
+		s.hudBandEpoch == s.scene.layoutEpoch &&
+		s.hudBandDataRev == s.dataRev &&
+		(!showNames || s.hudBandSelRev == s.scene.selectionRev)
+	if zoomOnly {
+		now := time.Now()
+		if !s.hudLastZoomSync.IsZero() && now.Sub(s.hudLastZoomSync) < hudZoomThrottle {
+			return
+		}
+		s.hudLastZoomSync = now
+	} else if !s.cam.zoomActive {
+		s.hudLastZoomSync = time.Time{}
+	}
 	if !animating && !metaChanged && s.lastScrollSpeed > 2400 {
 		now := time.Now()
 		if !s.hudLastFlingSync.IsZero() && now.Sub(s.hudLastFlingSync) < hudFlingThrottle {
@@ -772,7 +967,7 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 	}
 
 	var srcIndices []int
-	if z >= hudOverlayMinZoom && len(s.scene.nodes) > 0 {
+	if z >= hudOverlayMinZoom && s.scene.NodeCount() > 0 {
 		s.hudQueryScratch = s.scene.QueryVisibleSorted(s.cam, hudBandOverscan, s.hudQueryScratch)
 		srcIndices = s.hudQueryScratch
 	}
@@ -790,16 +985,17 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 	s.hudBandShowNames = showNames
 
 	items := s.hudScratch[:0]
+	throttled := s.scrollPlaceholderEnabled() && s.motion != nil && s.motion.Throttled()
 	if z >= hudOverlayMinZoom && len(srcIndices) > 0 {
 		for _, idx := range srcIndices {
-			if idx < 0 || idx >= len(s.scene.nodes) {
+			n := s.scene.NodeAt(idx)
+			if n == nil {
 				continue
 			}
-			n := s.scene.nodes[idx]
 			if n.alpha.pos <= 0.02 && n.alpha.target <= 0.02 {
 				continue
 			}
-			showIcon := needsFileIconPlaceholder(n.imgPath, n.mediaKind, n.hasThumbnail)
+			showIcon := !throttled && needsFileIconPlaceholder(n.imgPath, n.mediaKind, n.hasThumbnail)
 			needsOverlay := showIcon || n.variantCount > 0 || n.rating > 0 || showNames
 			if !needsOverlay {
 				continue
@@ -813,6 +1009,7 @@ func (s *gpuCanvasState) syncHUD(spec *Spec) {
 				mediaKind:    n.mediaKind,
 				imgPath:      n.imgPath,
 				hasThumbnail: n.hasThumbnail,
+				showIcon:     showIcon,
 				rating:       n.rating,
 				variantCount: n.variantCount,
 				selected:     n.selected,
@@ -855,6 +1052,22 @@ func renderGPUCanvas(
 	colors := ui.ColorsOf(cx)
 	cx.Cleanup(func() {
 		st.gpuReady = false
+		st.clearValueDrag()
+		st.onValueDragScroll = nil
+		st.pagesOverlayActive = nil
+		st.visibleScratch = nil
+		st.hudQueryScratch = nil
+		st.lookAheadScratch = nil
+		st.tileScratch = nil
+		st.preloadPathsScratch = nil
+		st.activePathsScratch = nil
+		st.decodeOrderScratch = nil
+		st.decodePrioMap = nil
+		st.visSet = nil
+		st.decodeAllowSet = nil
+		st.packScratch = nil
+		st.marqueeHitsScratch = nil
+		st.marqueeNextScratch = nil
 		st.atlas.ResetGPUState()
 		st.emitMonitor(spec, "gpu_unmount")
 	})
@@ -929,7 +1142,7 @@ func renderGPUCanvas(
 		dev.WriteBuffer(cardUB, 0, buf[:])
 	}
 
-	appendCard := func(out []byte, count int, n *cardSceneNode, preResolved tileHandle, surfR, surfG, surfB, accR, accG, accB float32, z, dt float64, wantHi, allowDecode, animOn, privacyOn bool) ([]byte, int, bool, uint8) {
+	appendCard := func(out []byte, count int, n *cardSceneNode, preResolved tileHandle, surfR, surfG, surfB, bgR, bgG, bgB, accR, accG, accB float32, z, dt float64, wantHi, allowDecode, animOn, privacyOn, domPlaceholderOn bool, cardPrio int) ([]byte, int, bool, uint8) {
 		scale := n.dropScale.pos
 		if scale <= 0 {
 			scale = 1
@@ -983,7 +1196,7 @@ func renderGPUCanvas(
 				p := n.collagePaths[ci]
 				var th tileHandle
 				if allowDecode {
-					th = st.atlas.Touch(p, st.frameSeq, wantHi)
+					th = st.atlas.TouchWithPriority(p, st.frameSeq, wantHi, cardPrio)
 				} else {
 					th = st.atlas.Peek(p, st.frameSeq)
 				}
@@ -1060,6 +1273,10 @@ func renderGPUCanvas(
 				if st.scene.mode == ModeFreeform {
 					collageShadow = 0.0
 				}
+				cSurfR, cSurfG, cSurfB := surfR, surfG, surfB
+				if domPlaceholderOn && !privacyOn && n.hasDomColor && (!th.ready || n.texAlpha < 0.995) {
+					cSurfR, cSurfG, cSurfB = blendRGB(n.domR, n.domG, n.domB, bgR, bgG, bgB, dominantPlaceholderAlpha)
+				}
 				out = appendPackedCard(
 					out,
 					float32(cxPt+tx*z), float32(cyPt+ty*z), float32(cw*0.5), float32(ch*0.5),
@@ -1067,7 +1284,7 @@ func renderGPUCanvas(
 					fl,
 					float32(th.hiSlot), float32(th.loSlot), max(th.uvX, 0.001), max(th.uvY, 0.001),
 					accR, accG, accB, max(aspect, 0.01),
-					surfR, surfG, surfB, collageShadow,
+					cSurfR, cSurfG, cSurfB, collageShadow,
 					ta,
 				)
 				count++
@@ -1116,6 +1333,10 @@ func renderGPUCanvas(
 		if rad < 2 {
 			rad = 2
 		}
+		cardSurfR, cardSurfG, cardSurfB := surfR, surfG, surfB
+		if domPlaceholderOn && !privacyOn && n.hasDomColor && (!th.ready || n.texAlpha < 0.995) {
+			cardSurfR, cardSurfG, cardSurfB = blendRGB(n.domR, n.domG, n.domB, bgR, bgG, bgB, dominantPlaceholderAlpha)
+		}
 		out = appendPackedCard(
 			out,
 			float32(cxPt), float32(cyPt), float32(w*0.5), float32(h*0.5),
@@ -1123,7 +1344,7 @@ func renderGPUCanvas(
 			fl,
 			float32(th.hiSlot), float32(th.loSlot), max(th.uvX, 0.001), max(th.uvY, 0.001),
 			accR, accG, accB, max(aspect, 0.01),
-			surfR, surfG, surfB, shStr,
+			cardSurfR, cardSurfG, cardSurfB, shStr,
 			float32(n.texAlpha),
 		)
 		count++
@@ -1324,16 +1545,49 @@ func renderGPUCanvas(
 			animOn := animationsEnabled(cx, spec)
 			privacyOn := spec.PrivacyMode != nil && spec.PrivacyMode()
 			st.cam.smoothEnabled = animOn
+			autoScrolled := st.stepAutoScroll(dt)
 			camMoving := st.cam.step(dt)
+			if autoScrolled || camMoving {
+				st.syncInteractionAfterCameraStep()
+			}
 			sceneMoving := st.scene.Step(dt)
+			prevCamX, prevCamY, prevZoom := st.prevFrameCamX, st.prevFrameCamY, st.prevFrameZoom
+			hadPrevCam := st.hasPrevFrameCam
 			scrollAnimating := st.stepScrollEnergy(dt, animOn)
-			if !camMoving && !sceneMoving && !scrollAnimating && uploaded == 0 && st.dirtyFrames <= 0 {
+			settleFlush := st.pendingSettleFlush
+			if !autoScrolled && !camMoving && !sceneMoving && !scrollAnimating && !settleFlush && uploaded == 0 && st.dirtyFrames <= 0 {
 				return
 			}
 			if st.dirtyFrames > 0 {
 				st.dirtyFrames--
 			}
 			st.frameSeq += 2
+
+			z := st.cam.safeZoom()
+			camDeltaPx := 0.0
+			if hadPrevCam {
+				dxPx := (st.cam.x - prevCamX) * z
+				dyPx := (st.cam.y - prevCamY) * z
+				zoomDelta := math.Abs(z-prevZoom) / max(prevZoom, 0.1) * min(st.cam.vpW, st.cam.vpH) * 0.35
+				camDeltaPx = math.Hypot(dxPx, dyPx) + zoomDelta
+			}
+			scrollPlaceholderOn := !spec.SyncMode && st.scrollPlaceholderEnabled()
+			domPlaceholderOn := scrollPlaceholderOn && (spec.ScrollPlaceholderStyle == nil || spec.ScrollPlaceholderStyle() != ScrollPlaceholderSkeleton)
+			if st.motion != nil {
+				if scrollPlaceholderOn {
+					if entered := st.motion.Observe(camDeltaPx, dt, st.cam.vpH, time.Now()); entered {
+						st.onEnteredThrottle()
+					}
+				} else if st.motion.ForceSettle() || st.lastMotionThrottled {
+					st.lastMotionThrottled = false
+					settleFlush = true
+					st.hudBandValid = false
+				}
+			}
+			throttled := scrollPlaceholderOn && st.motion != nil && st.motion.Throttled()
+			if settleFlush {
+				st.pendingSettleFlush = false
+			}
 
 			physW, _ := frame.Size()
 			dpr := float32(1.0)
@@ -1342,16 +1596,20 @@ func renderGPUCanvas(
 			}
 
 			bgCol := colors.Background()
+			bgR, bgG, bgB := colorRGBFloat(bgCol)
 			surfR, surfG, surfB := colorRGBFloat(colors.Surface())
 			accR, accG, accB := colorRGBFloat(colors.Accent())
 			isFreeform := st.scene.mode == ModeFreeform
 
-			writeCardUniforms(dev, dpr, st.scrollEnergy, isFreeform)
+			edgeAnimStrength := 0.0
+			if animOn {
+				edgeAnimStrength = 1.0
+			}
+			writeCardUniforms(dev, dpr, edgeAnimStrength, isFreeform)
 			if isFreeform {
 				writeGridUniforms(dev, dpr)
 			}
 
-			z := st.cam.safeZoom()
 			canReuseVis := st.visCacheValid &&
 				len(st.scene.animating) == 0 &&
 				st.visCacheMode == st.scene.mode &&
@@ -1377,61 +1635,180 @@ func renderGPUCanvas(
 			centerWX := st.cam.x + st.cam.vpW/(2*z)
 			centerWY := st.cam.y + st.cam.vpH/(2*z)
 			collage := spec.VariantStyle != nil && spec.VariantStyle() == VariantStyleCollage
-			st.scene.SyncVisibleMetadata(st.visibleScratch, st.dataRev, gpuMaxHydrateBudget, centerWX, centerWY, spec.ImagePathAt, spec.ItemAt, collage, spec.VariantPagesAt)
-			if spec.OnPrefetchRange != nil && !isFreeform && len(st.visibleScratch) > 0 && len(st.visibleScratch) <= gpuMaxHydrateBudget {
-				maxIdx := 0
-				for _, idx := range st.visibleScratch {
-					if idx > maxIdx {
-						maxIdx = idx
-					}
-				}
-				if endIdx := itemsPrefetchEnd(len(st.scene.nodes), maxIdx); endIdx >= 0 {
-					pg := endIdx / 96
-					if pg != st.lastPrefetchPage {
-						st.lastPrefetchPage = pg
-						spec.OnPrefetchRange(endIdx)
-					}
-				}
+			st.scene.SyncVisibleMetadata(st.visibleScratch, st.dataRev, gpuMaxHydrateBudget, centerWX, centerWY, throttled, spec.ImagePathAt, spec.CachedImagePathAt, spec.DominantColorAt, spec.ItemAt, collage, spec.VariantPagesAt)
+			if !throttled {
+				st.maybePrefetchVisible(spec, isFreeform)
 			}
 			allowHi := len(st.visibleScratch) <= gpuMaxHiResVisible && (!isFreeform || freeformBaseHeight*z*float64(dpr) >= 84.0)
 			decodeBudget := st.atlas.LoCapacity()
 			allowAllDecode := len(st.visibleScratch) <= decodeBudget
 			var allowDecodeFn func(int) bool
-			if !allowAllDecode {
-				st.decodeAllowMarks = st.ensureMarksCap(st.decodeAllowMarks, len(st.scene.nodes))
-				st.decodeAllowGen++
-				if st.decodeAllowGen == 0 {
-					clear(st.decodeAllowMarks)
-					st.decodeAllowGen = 1
+			var prioOf func(int) int
+			decodeOrder := st.visibleScratch
+			if !throttled && len(st.visibleScratch) > 0 {
+				ordered := st.scene.selectClosestIndices(st.visibleScratch, len(st.visibleScratch), centerWX, centerWY)
+				st.decodeOrderScratch = append(st.decodeOrderScratch[:0], ordered...)
+				decodeOrder = st.decodeOrderScratch
+				if st.decodePrioMap == nil {
+					st.decodePrioMap = make(map[int]int, len(decodeOrder))
+				} else {
+					clear(st.decodePrioMap)
 				}
-				gen := st.decodeAllowGen
-				for _, idx := range st.scene.selectClosestIndices(st.visibleScratch, decodeBudget, centerWX, centerWY) {
-					if idx >= 0 && idx < len(st.decodeAllowMarks) {
-						st.decodeAllowMarks[idx] = gen
+				for rank, idx := range decodeOrder {
+					st.decodePrioMap[idx] = rank
+				}
+				prioOf = func(idx int) int {
+					if rank, ok := st.decodePrioMap[idx]; ok {
+						return rank
+					}
+					return len(decodeOrder)
+				}
+				if !allowAllDecode {
+					if st.decodeAllowSet == nil {
+						st.decodeAllowSet = make(map[int]struct{}, decodeBudget)
+					} else {
+						clear(st.decodeAllowSet)
+					}
+					for _, idx := range decodeOrder[:decodeBudget] {
+						st.decodeAllowSet[idx] = struct{}{}
+					}
+					allowDecodeFn = func(idx int) bool {
+						_, ok := st.decodeAllowSet[idx]
+						return ok
 					}
 				}
-				allowDecodeFn = func(idx int) bool {
-					return idx >= 0 && idx < len(st.decodeAllowMarks) && st.decodeAllowMarks[idx] == gen
+			} else if throttled {
+				allowDecodeFn = func(int) bool { return false }
+			}
+
+			preloadPaths := st.preloadPathsScratch[:0]
+			if !throttled && len(st.visibleScratch) < decodeBudget {
+				if st.visSet == nil {
+					st.visSet = make(map[int]struct{}, len(st.visibleScratch)+64)
+				} else {
+					clear(st.visSet)
+				}
+				for _, idx := range st.visibleScratch {
+					st.visSet[idx] = struct{}{}
+				}
+				limit := min(64, decodeBudget-len(st.visibleScratch))
+				if camMoving {
+					if laMinX, laMinY, laMaxX, laMaxY, ok := st.cam.LookAheadWorldRect(gpuPreloadOverscan); ok {
+						st.lookAheadScratch = st.scene.QueryWorldRect(float32(laMinX), float32(laMinY), float32(laMaxX), float32(laMaxY), st.lookAheadScratch[:0])
+						for _, idx := range st.lookAheadScratch {
+							if len(preloadPaths) >= limit {
+								break
+							}
+							if _, seen := st.visSet[idx]; seen {
+								continue
+							}
+							st.visSet[idx] = struct{}{}
+							var p string
+							if n := st.scene.NodeAt(idx); n != nil {
+								if n.imgPath == "" && spec.ImagePathAt != nil {
+									n.imgPath = spec.ImagePathAt(n.index)
+								}
+								p = n.imgPath
+							} else if spec.ImagePathAt != nil {
+								p = spec.ImagePathAt(idx)
+							}
+							if p != "" {
+								preloadPaths = append(preloadPaths, p)
+							}
+						}
+					}
+				}
+				if len(preloadPaths) < limit {
+					pMinX, pMinY, pMaxX, pMaxY := st.cam.VisibleWorldRect(gpuPreloadOverscan)
+					st.lookAheadScratch = st.scene.QueryWorldRect(float32(pMinX), float32(pMinY), float32(pMaxX), float32(pMaxY), st.lookAheadScratch[:0])
+					for _, idx := range st.lookAheadScratch {
+						if len(preloadPaths) >= limit {
+							break
+						}
+						if _, seen := st.visSet[idx]; seen {
+							continue
+						}
+						st.visSet[idx] = struct{}{}
+						var p string
+						if n := st.scene.NodeAt(idx); n != nil {
+							if n.imgPath == "" && spec.ImagePathAt != nil {
+								n.imgPath = spec.ImagePathAt(n.index)
+							}
+							p = n.imgPath
+						} else if spec.ImagePathAt != nil {
+							p = spec.ImagePathAt(idx)
+						}
+						if p != "" {
+							preloadPaths = append(preloadPaths, p)
+						}
+					}
+				}
+				st.preloadPathsScratch = preloadPaths
+			}
+
+			if throttled {
+				if !st.lastAtlasPaused || st.lastAtlasViewGen != st.motion.ViewGen() {
+					st.atlas.PauseAndClearPending(st.motion.ViewGen())
+					st.lastAtlasPaused = true
+					st.lastAtlasViewGen = st.motion.ViewGen()
+				}
+			} else {
+				activePaths := st.activePathsScratch[:0]
+				for _, idx := range st.visibleScratch {
+					n := st.scene.NodeAt(idx)
+					if n == nil {
+						continue
+					}
+					if n.collageCount >= 2 {
+						for ci := range n.collageCount {
+							if n.collagePaths[ci] != "" {
+								activePaths = append(activePaths, n.collagePaths[ci])
+							}
+						}
+					} else if n.imgPath != "" {
+						activePaths = append(activePaths, n.imgPath)
+					}
+				}
+				activePaths = append(activePaths, preloadPaths...)
+				st.activePathsScratch = activePaths
+				firstP, lastP := "", ""
+				if len(activePaths) > 0 {
+					firstP = activePaths[0]
+					lastP = activePaths[len(activePaths)-1]
+				}
+				vg := st.motion.ViewGen()
+				if settleFlush || st.lastAtlasPaused || st.lastAtlasViewGen != vg || st.lastAtlasPathCount != len(activePaths) || st.lastAtlasFirstPath != firstP || st.lastAtlasLastPath != lastP {
+					st.atlas.SetViewportState(false, vg, activePaths)
+					st.lastAtlasPaused = false
+					st.lastAtlasViewGen = vg
+					st.lastAtlasPathCount = len(activePaths)
+					st.lastAtlasFirstPath = firstP
+					st.lastAtlasLastPath = lastP
 				}
 			}
-			st.tileScratch = st.atlas.ResolveFrame(st.frameSeq, allowHi, st.scene.nodes, st.visibleScratch, allowDecodeFn, st.tileScratch)
+
+			st.tileScratch = st.atlas.ResolveFramePrioritized(st.frameSeq, allowHi, st.scene.NodeAt, st.visibleScratch, allowDecodeFn, prioOf, st.tileScratch)
 
 			packBuf := st.packScratch[:0]
 			cardCount := 0
 			texFading := false
 			var readyTex, loadingTex, blankTex, missingPath int
 			for i, idx := range st.visibleScratch {
-				if idx < 0 || idx >= len(st.scene.nodes) {
+				n := st.scene.NodeAt(idx)
+				if n == nil {
 					continue
 				}
-				n := st.scene.nodes[idx]
 				if n.imgPath == "" && n.hasThumbnail {
 					missingPath++
 				}
-				allowDec := allowAllDecode || allowDecodeFn(idx)
+				allowDec := !throttled && (allowAllDecode || allowDecodeFn(idx))
+				cardPrio := i
+				if prioOf != nil {
+					cardPrio = prioOf(idx)
+				}
 				var fading bool
 				var ts uint8
-				packBuf, cardCount, fading, ts = appendCard(packBuf, cardCount, n, st.tileScratch[i], surfR, surfG, surfB, accR, accG, accB, z, dt, allowHi, allowDec, animOn, privacyOn)
+				packBuf, cardCount, fading, ts = appendCard(packBuf, cardCount, n, st.tileScratch[i], surfR, surfG, surfB, bgR, bgG, bgB, accR, accG, accB, z, dt, allowHi, allowDec, animOn, privacyOn, domPlaceholderOn, cardPrio)
 				switch ts {
 				case 1:
 					readyTex++
@@ -1449,7 +1826,7 @@ func renderGPUCanvas(
 				if n.imgPath != "" {
 					th = st.atlas.Peek(n.imgPath, st.frameSeq)
 				}
-				packBuf, cardCount, _, _ = appendCard(packBuf, cardCount, n, th, surfR, surfG, surfB, accR, accG, accB, z, dt, false, false, animOn, privacyOn)
+				packBuf, cardCount, _, _ = appendCard(packBuf, cardCount, n, th, surfR, surfG, surfB, bgR, bgG, bgB, accR, accG, accB, z, dt, false, false, animOn, privacyOn, domPlaceholderOn, 0)
 			}
 			st.lastRendered = cardCount
 			st.lastReadyTex = readyTex
@@ -1457,65 +1834,20 @@ func renderGPUCanvas(
 			st.lastBlankTex = blankTex
 			st.lastMissingPath = missingPath
 
-			if len(st.visibleScratch) < decodeBudget {
-				st.visMarks = st.ensureMarksCap(st.visMarks, len(st.scene.nodes))
-				st.visMarkGen++
-				if st.visMarkGen == 0 {
-					clear(st.visMarks)
-					st.visMarkGen = 1
+			if !throttled && len(preloadPaths) > 0 {
+				st.atlas.TouchPreloadBatch(st.frameSeq-1, allowHi, preloadPaths)
+			}
+			if !throttled && spec.OnScrollMotion != nil {
+				firstVis, lastVis := -1, -1
+				if len(decodeOrder) > 0 {
+					firstVis = decodeOrder[0]
+					lastVis = decodeOrder[len(decodeOrder)-1]
 				}
-				vGen := st.visMarkGen
-				for _, idx := range st.visibleScratch {
-					if idx >= 0 && idx < len(st.visMarks) {
-						st.visMarks[idx] = vGen
-					}
-				}
-				limit := min(64, decodeBudget-len(st.visibleScratch))
-				preloadPaths := st.preloadPathsScratch[:0]
-				if camMoving {
-					if laMinX, laMinY, laMaxX, laMaxY, ok := st.cam.LookAheadWorldRect(gpuPreloadOverscan); ok {
-						st.lookAheadScratch = st.scene.QueryWorldRect(float32(laMinX), float32(laMinY), float32(laMaxX), float32(laMaxY), st.lookAheadScratch[:0])
-						for _, idx := range st.lookAheadScratch {
-							if len(preloadPaths) >= limit {
-								break
-							}
-							if idx < 0 || idx >= len(st.scene.nodes) || st.visMarks[idx] == vGen {
-								continue
-							}
-							st.visMarks[idx] = vGen
-							n := st.scene.nodes[idx]
-							if n.imgPath == "" && spec.ImagePathAt != nil {
-								n.imgPath = spec.ImagePathAt(n.index)
-							}
-							if n.imgPath != "" {
-								preloadPaths = append(preloadPaths, n.imgPath)
-							}
-						}
-					}
-				}
-				if len(preloadPaths) < limit {
-					pMinX, pMinY, pMaxX, pMaxY := st.cam.VisibleWorldRect(gpuPreloadOverscan)
-					st.lookAheadScratch = st.scene.QueryWorldRect(float32(pMinX), float32(pMinY), float32(pMaxX), float32(pMaxY), st.lookAheadScratch[:0])
-					for _, idx := range st.lookAheadScratch {
-						if len(preloadPaths) >= limit {
-							break
-						}
-						if idx < 0 || idx >= len(st.scene.nodes) || st.visMarks[idx] == vGen {
-							continue
-						}
-						st.visMarks[idx] = vGen
-						n := st.scene.nodes[idx]
-						if n.imgPath == "" && spec.ImagePathAt != nil {
-							n.imgPath = spec.ImagePathAt(n.index)
-						}
-						if n.imgPath != "" {
-							preloadPaths = append(preloadPaths, n.imgPath)
-						}
-					}
-				}
-				st.preloadPathsScratch = preloadPaths
-				if len(preloadPaths) > 0 {
-					st.atlas.TouchPreloadBatch(st.frameSeq-1, allowHi, preloadPaths)
+				if settleFlush || st.lastSlowMotionFirst != firstVis || st.lastSlowMotionLast != lastVis || st.lastSlowMotionCount != len(decodeOrder) {
+					st.lastSlowMotionFirst = firstVis
+					st.lastSlowMotionLast = lastVis
+					st.lastSlowMotionCount = len(decodeOrder)
+					spec.OnScrollMotion(false, decodeOrder)
 				}
 			}
 
@@ -1602,41 +1934,72 @@ func renderGPUCanvas(
 		}
 		return true
 	}
-	resolveValueDropTarget := func(ev nsgocore.ValueDropEvent, draggedIDs []string, fallbackDropID bool) string {
+	st.pagesOverlayActive = func() bool {
+		return activePagesID != nil && activePagesID.Get() != ""
+	}
+	resolveValueDropTarget := func(px, py float64, draggedIDs []string, skip map[string]bool, fallbackDropID bool) string {
 		if len(draggedIDs) == 0 || (activePagesID != nil && activePagesID.Get() != "") {
 			return ""
 		}
-		skip := make(map[string]bool, len(draggedIDs))
-		for _, id := range draggedIDs {
-			skip[id] = true
+		if skip == nil {
+			skip = make(map[string]bool, len(draggedIDs))
+			for _, id := range draggedIDs {
+				skip[id] = true
+			}
 		}
-		if hit := st.scene.HitTestExcluding(float64(ev.Position.X), float64(ev.Position.Y), st.cam, skip); hit != nil && canDropTarget(hit.id, draggedIDs) {
+		if hit := st.scene.HitTestExcluding(px, py, st.cam, skip); hit != nil && canDropTarget(hit.id, draggedIDs) {
 			return hit.id
 		}
-		if fallbackDropID && ev.Position.X == 0 && ev.Position.Y == 0 && st.scene.dropID != "" && canDropTarget(st.scene.dropID, draggedIDs) {
+		if fallbackDropID && px == 0 && py == 0 && st.scene.dropID != "" && canDropTarget(st.scene.dropID, draggedIDs) {
 			return st.scene.dropID
 		}
 		return ""
 	}
+	st.onValueDragScroll = func() {
+		if !st.valueDragActive || len(st.valueDragIDs) == 0 {
+			return
+		}
+		targetID := resolveValueDropTarget(st.valueDragX, st.valueDragY, st.valueDragIDs, st.valueDragSkip, false)
+		if st.scene.SetDropTarget(targetID, motionOn()) {
+			st.markDirty()
+		}
+	}
 	handleValueHover := func(ev nsgocore.ValueDropEvent) {
 		ids := appui.DecodeItemDragEvent(ev)
-		targetID := resolveValueDropTarget(ev, ids, false)
+		px, py := float64(ev.Position.X), float64(ev.Position.Y)
+		st.setValueDrag(px, py, ids)
+		targetID := resolveValueDropTarget(px, py, ids, st.valueDragSkip, false)
 		if st.scene.SetDropTarget(targetID, motionOn()) {
 			st.markDirty()
 		}
 	}
 	handleValueLeave := func(nsgocore.ValueDropEvent) {
+		st.clearValueDrag()
 		if st.scene.SetDropTarget("", motionOn()) {
 			st.markDirty()
 		}
 	}
 	handleValueDrop := func(ev nsgocore.ValueDropEvent) {
 		ids := appui.DecodeItemDragEvent(ev)
-		targetID := resolveValueDropTarget(ev, ids, true)
+		px, py := float64(ev.Position.X), float64(ev.Position.Y)
+		var skip map[string]bool
+		if slices.Equal(st.valueDragIDs, ids) {
+			skip = st.valueDragSkip
+		}
+		targetID := resolveValueDropTarget(px, py, ids, skip, true)
+		st.clearValueDrag()
 		st.scene.SetDropTarget("", motionOn())
 		st.markDirty()
 		if targetID != "" && spec.OnDropItems != nil {
 			spec.OnDropItems(targetID, ids)
+		}
+	}
+
+	// On Linux, nsgo turns Ctrl+wheel into 2^(-delta/20) pseudo-pinch events whenever OnPinch is set; omitting OnPinch without touch gestures delivers full wheel notch deltas to OnWheel.
+	var pinchHandler func(nsgocore.GestureEvent)
+	if runtime.GOOS != "linux" || (spec.EnableTouch != nil && spec.EnableTouch()) {
+		pinchHandler = func(ev nsgocore.GestureEvent) {
+			handleCanvasPinch(spec, st, activePagesID, ev)
 		}
 	}
 
@@ -1655,12 +2018,11 @@ func renderGPUCanvas(
 				st.markDirty()
 			}
 		},
-		OnWheel: func(ev nsgocore.WheelEvent) {
+		OnWheel: func(ev nsgocore.WheelEvent) bool {
 			handleCanvasWheel(spec, st, activePagesID, ev)
+			return true
 		},
-		OnPinch: func(ev nsgocore.GestureEvent) {
-			handleCanvasPinch(spec, st, activePagesID, ev)
-		},
+		OnPinch: pinchHandler,
 		Desktop: nsgocore.DesktopViewProps{
 			DropValueTypes:   []string{appui.DragTypeItems},
 			DropValueActions: nsgocore.DragActionMove | nsgocore.DragActionCopy | nsgocore.DragActionLink,
@@ -1702,5 +2064,33 @@ func renderGPUCanvas(
 			inputLayer,
 			hudLayer,
 		},
+	}
+}
+
+func (st *gpuCanvasState) maybePrefetchVisible(spec *Spec, isFreeform bool) {
+	if spec == nil || spec.OnPrefetchRange == nil || isFreeform || len(st.visibleScratch) == 0 || len(st.visibleScratch) > gpuMaxHydrateBudget {
+		return
+	}
+	nodeCount := st.scene.NodeCount()
+	if nodeCount != st.lastPrefetchCount {
+		st.lastPrefetchCount = nodeCount
+		st.lastPrefetchPage = -1
+	}
+	maxIdx := 0
+	for _, idx := range st.visibleScratch {
+		if idx > maxIdx {
+			maxIdx = idx
+		}
+	}
+	if endIdx := itemsPrefetchEnd(nodeCount, maxIdx); endIdx >= 0 {
+		pg := endIdx / 96
+		nearEnd := nodeCount > 0 && endIdx >= nodeCount-1 && st.lastPrefetchTailCount != nodeCount
+		if pg != st.lastPrefetchPage || nearEnd {
+			st.lastPrefetchPage = pg
+			if nearEnd {
+				st.lastPrefetchTailCount = nodeCount
+			}
+			spec.OnPrefetchRange(endIdx)
+		}
 	}
 }

@@ -437,7 +437,7 @@ func renderMCPActivityPopoverBody(
 						Content:   titleText,
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ui.Semibold, FlexShrink: nsgocore.Shrink(1)},
-						StyleFunc: ui.Colored(colors.Text),
+						StyleFunc: appui.Colored(colors.Text),
 					},
 				},
 			},
@@ -477,7 +477,7 @@ func renderMCPActivityPopoverBody(
 			Content:   tr.Tf("mcpActivity.clientLabel", map[string]any{"client": clientName}),
 			MaxLines:  1,
 			Style:     nsgocore.Style{FontSize: 11},
-			StyleFunc: ui.Colored(colors.Muted),
+			StyleFunc: appui.Colored(colors.Muted),
 		})
 	}
 
@@ -488,7 +488,7 @@ func renderMCPActivityPopoverBody(
 				Content:   tr.T("mcpActivity.runningSection"),
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 10.5, FontWeight: ui.Semibold},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: appui.Colored(colors.Muted),
 			},
 		)
 		for _, call := range snap.Active {
@@ -503,7 +503,7 @@ func renderMCPActivityPopoverBody(
 				Content:   tr.T("mcpActivity.recentSection"),
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 10.5, FontWeight: ui.Semibold},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: appui.Colored(colors.Muted),
 			},
 		)
 		limit := min(len(snap.Recent), mcpPopoverMaxRecent)
@@ -519,7 +519,7 @@ func renderMCPActivityPopoverBody(
 				Content:   tr.T("mcpActivity.empty"),
 				MaxLines:  2,
 				Style:     nsgocore.Style{FontSize: 11.5},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: appui.Colored(colors.Muted),
 			},
 		)
 	}
@@ -553,7 +553,7 @@ func renderMCPActivityPopoverBody(
 						Content:   tr.T("mcpActivity.openSettings"),
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium},
-						StyleFunc: ui.Colored(colors.Muted),
+						StyleFunc: appui.Colored(colors.Muted),
 					},
 					icons.Node(icons.ChevronRight, 13, colors.Muted),
 				},
@@ -621,7 +621,7 @@ func renderMCPCallRow(cx *nsgocore.Scope, tr *i18n.Bundle, call mcpserver.Activi
 						Content:   call.Name,
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 11.5, FontWeight: ui.Medium, FontFamily: ui.Mono, FlexShrink: nsgocore.Shrink(1)},
-						StyleFunc: ui.Colored(colors.Text),
+						StyleFunc: appui.Colored(colors.Text),
 					},
 				},
 			},
@@ -629,7 +629,7 @@ func renderMCPCallRow(cx *nsgocore.Scope, tr *i18n.Bundle, call mcpserver.Activi
 				Content:   rightMeta,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 10.5, FontFamily: ui.Mono, FlexShrink: nsgocore.NoShrink},
-				StyleFunc: ui.Colored(colors.Faint),
+				StyleFunc: appui.Colored(colors.Faint),
 			},
 		},
 	}
@@ -640,21 +640,21 @@ func renderMCPCallRow(cx *nsgocore.Scope, tr *i18n.Bundle, call mcpserver.Activi
 			Content:   call.Error,
 			MaxLines:  2,
 			Style:     nsgocore.Style{FontSize: 10.5, Padding: nsgocore.Edges{Left: 12}},
-			StyleFunc: ui.Colored(colors.Danger),
+			StyleFunc: appui.Colored(colors.Danger),
 		})
 	} else if strings.TrimSpace(call.Summary) != "" {
 		rowChildren = append(rowChildren, nsgocore.Text{
 			Content:   call.Summary,
 			MaxLines:  1,
 			Style:     nsgocore.Style{FontSize: 10.5, Padding: nsgocore.Edges{Left: 12}},
-			StyleFunc: ui.Colored(colors.Muted),
+			StyleFunc: appui.Colored(colors.Muted),
 		})
 	} else if running {
 		rowChildren = append(rowChildren, nsgocore.Text{
 			Content:   tr.T("mcpActivity.executing"),
 			MaxLines:  1,
 			Style:     nsgocore.Style{FontSize: 10.5, Padding: nsgocore.Edges{Left: 12}},
-			StyleFunc: ui.Colored(colors.Muted),
+			StyleFunc: appui.Colored(colors.Muted),
 		})
 	}
 

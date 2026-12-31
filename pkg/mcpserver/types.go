@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	Version             = "1.2.0"
+	Version             = "2.0.0"
 	DefaultMCPPort      = 41596
 	MaxImageBytes       = 8 * 1024 * 1024
 	MaxImportBytes      = 50 * 1024 * 1024
@@ -14,6 +14,7 @@ const (
 	MaxPageLimit        = 200
 	MaxRandomItems      = 20
 	MaxBatchItemFetch   = 100
+	MaxBatchImageFetch  = 10
 	MaxBatchImportItems = 50
 	MaxBatchUpdateItems = 200
 )
@@ -26,8 +27,11 @@ var (
 	ErrLibraryMismatch   = errors.New("item reference library does not match library parameter")
 	ErrItemNotFound      = errors.New("item not found")
 	ErrFolderNotFound    = errors.New("folder not found")
-	ErrWindowNotFound    = errors.New("requested window was not found")
-	ErrWorkspaceInactive = errors.New("no active desktop workspace window is available")
+	ErrWindowNotFound            = errors.New("requested window was not found")
+	ErrWorkspaceInactive         = errors.New("no active desktop workspace window is available")
+	ErrCanvasViewportUnavailable = errors.New("canvas viewport is unavailable; open the canvas in a desktop window or use target=all, node, nodes, or region")
+	ErrCanvasSelectionEmpty      = errors.New("no nodes are currently selected on the active canvas")
+	ErrCanvasEmpty               = errors.New("canvas has no nodes or strokes to render")
 )
 
 type Settings struct {
@@ -127,45 +131,59 @@ type ItemSummary struct {
 	Prompt        string   `json:"prompt,omitempty"`
 	Tags          []string `json:"tags"`
 	Folders       []string `json:"folders"`
-	VariantCount  int      `json:"variantCount,omitempty"`
-	VariantOf     string   `json:"variantOf,omitempty"`
-	InTrash       bool     `json:"inTrash,omitempty"`
-	CreatedAt     int64    `json:"createdAt"`
-	ImportedAt    int64    `json:"importedAt"`
-	UpdatedAt     int64    `json:"updatedAt,omitempty"`
+	VariantCount      int      `json:"variantCount,omitempty"`
+	VariantOf         string   `json:"variantOf,omitempty"`
+	InTrash           bool     `json:"inTrash,omitempty"`
+	IsLinked          bool     `json:"isLinked,omitempty"`
+	LinkType          string   `json:"linkType,omitempty"`
+	SourceLibraryID   string   `json:"sourceLibraryId,omitempty"`
+	SourceLibraryName string   `json:"sourceLibraryName,omitempty"`
+	SourceItemID      string   `json:"sourceItemId,omitempty"`
+	LinkSyncMode      string   `json:"linkSyncMode,omitempty"`
+	LinkStatus        string   `json:"linkStatus,omitempty"`
+	CreatedAt         int64    `json:"createdAt"`
+	ImportedAt        int64    `json:"importedAt"`
+	UpdatedAt         int64    `json:"updatedAt,omitempty"`
 }
 
 type ItemDetail struct {
-	ID            string        `json:"id"`
-	LibraryID     string        `json:"libraryId,omitempty"`
-	QualifiedID   string        `json:"qualifiedId,omitempty"`
-	Hex           string        `json:"hex,omitempty"`
-	Name          string        `json:"name"`
-	Filename      string        `json:"filename"`
-	Extension     string        `json:"extension"`
-	MimeType      string        `json:"mimeType"`
-	Width         int           `json:"width"`
-	Height        int           `json:"height"`
-	Size          int64         `json:"size"`
-	HasThumbnail  bool          `json:"hasThumbnail"`
-	DominantColor string        `json:"dominantColor,omitempty"`
-	Palette       []string      `json:"palette,omitempty"`
-	Meta          *ImageMeta    `json:"meta,omitempty"`
-	Rating        int           `json:"rating,omitempty"`
-	Note          string        `json:"note,omitempty"`
-	URL           string        `json:"url,omitempty"`
-	Prompt        string        `json:"prompt,omitempty"`
-	Tags          []string      `json:"tags"`
-	Folders       []string      `json:"folders"`
-	Versions      []ItemVersion `json:"versions,omitempty"`
-	Variants      []string      `json:"variants,omitempty"`
-	VariantOf     string        `json:"variantOf,omitempty"`
-	InTrash       bool          `json:"inTrash,omitempty"`
-	TrashedAt     int64         `json:"trashedAt,omitempty"`
-	CreatedAt     int64         `json:"createdAt"`
-	ImportedAt    int64         `json:"importedAt"`
-	UpdatedAt     int64         `json:"updatedAt,omitempty"`
-	FilePath      string        `json:"filePath,omitempty"`
+	ID                string        `json:"id"`
+	LibraryID         string        `json:"libraryId,omitempty"`
+	QualifiedID       string        `json:"qualifiedId,omitempty"`
+	Hex               string        `json:"hex,omitempty"`
+	Name              string        `json:"name"`
+	Filename          string        `json:"filename"`
+	Extension         string        `json:"extension"`
+	MimeType          string        `json:"mimeType"`
+	Width             int           `json:"width"`
+	Height            int           `json:"height"`
+	Size              int64         `json:"size"`
+	HasThumbnail      bool          `json:"hasThumbnail"`
+	DominantColor     string        `json:"dominantColor,omitempty"`
+	Palette           []string      `json:"palette,omitempty"`
+	Meta              *ImageMeta    `json:"meta,omitempty"`
+	Rating            int           `json:"rating,omitempty"`
+	Note              string        `json:"note,omitempty"`
+	URL               string        `json:"url,omitempty"`
+	Prompt            string        `json:"prompt,omitempty"`
+	Tags              []string      `json:"tags"`
+	Folders           []string      `json:"folders"`
+	Versions          []ItemVersion `json:"versions,omitempty"`
+	Variants          []string      `json:"variants,omitempty"`
+	VariantOf         string        `json:"variantOf,omitempty"`
+	InTrash           bool          `json:"inTrash,omitempty"`
+	TrashedAt         int64         `json:"trashedAt,omitempty"`
+	IsLinked          bool          `json:"isLinked,omitempty"`
+	LinkType          string        `json:"linkType,omitempty"`
+	SourceLibraryID   string        `json:"sourceLibraryId,omitempty"`
+	SourceLibraryName string        `json:"sourceLibraryName,omitempty"`
+	SourceItemID      string        `json:"sourceItemId,omitempty"`
+	LinkSyncMode      string        `json:"linkSyncMode,omitempty"`
+	LinkStatus        string        `json:"linkStatus,omitempty"`
+	CreatedAt         int64         `json:"createdAt"`
+	ImportedAt        int64         `json:"importedAt"`
+	UpdatedAt         int64         `json:"updatedAt,omitempty"`
+	FilePath          string        `json:"filePath,omitempty"`
 }
 
 type LibraryStats struct {
@@ -246,6 +264,144 @@ type ItemImage struct {
 	Filename string
 }
 
+type ItemImageEntry struct {
+	ItemID string
+	Image  *ItemImage
+	Error  string
+}
+
+type VariantGroupEntry struct {
+	ItemID string        `json:"itemId"`
+	Group  *VariantGroup `json:"group,omitempty"`
+	Error  string        `json:"error,omitempty"`
+}
+
+type TagBatchItemResult struct {
+	Name  string   `json:"name"`
+	OK    bool     `json:"ok"`
+	Tag   *TagInfo `json:"tag,omitempty"`
+	Error string   `json:"error,omitempty"`
+}
+
+type TagBatchResult struct {
+	Total   int                  `json:"total"`
+	Success int                  `json:"success"`
+	Failed  int                  `json:"failed"`
+	Results []TagBatchItemResult `json:"results"`
+}
+
+type CreateFolderSpec struct {
+	Name     string
+	ParentID string
+}
+
+type UpdateFolderSpec struct {
+	FolderID    string
+	Name        *string
+	ParentID    *string
+	HasParentID bool
+}
+
+type FolderBatchItemResult struct {
+	Index    int         `json:"index"`
+	FolderID string      `json:"folderId,omitempty"`
+	Name     string      `json:"name,omitempty"`
+	OK       bool        `json:"ok"`
+	Folder   *FolderInfo `json:"folder,omitempty"`
+	Error    string      `json:"error,omitempty"`
+}
+
+type FolderBatchResult struct {
+	Total   int                     `json:"total"`
+	Success int                     `json:"success"`
+	Failed  int                     `json:"failed"`
+	Results []FolderBatchItemResult `json:"results"`
+}
+
+type VariantOperation struct {
+	Action       string
+	ParentID     string
+	ItemID       string
+	CoverID      string
+	NewPrimaryID string
+	ItemIDs      []string
+	VariantIDs   []string
+	OrderedIDs   []string
+	Replace      bool
+}
+
+type VariantOperationResult struct {
+	Index  int           `json:"index"`
+	Action string        `json:"action"`
+	OK     bool          `json:"ok"`
+	Group  *VariantGroup `json:"group,omitempty"`
+	Item   *ItemDetail   `json:"item,omitempty"`
+	Error  string        `json:"error,omitempty"`
+}
+
+type BatchVariantResult struct {
+	Total   int                      `json:"total"`
+	Success int                      `json:"success"`
+	Failed  int                      `json:"failed"`
+	Results []VariantOperationResult `json:"results"`
+}
+
+type CrossLibraryTransferParams struct {
+	SourceLibrary      string
+	TargetLibrary      string
+	ItemIDs            []string
+	Action             string
+	TargetFolderID     string
+	LinkSyncMode       string
+	MoveSourceBehavior string
+}
+
+type CrossLibraryTransferItemResult struct {
+	SourceItemID string `json:"sourceItemId"`
+	TargetItemID string `json:"targetItemId,omitempty"`
+	Skipped      bool   `json:"skipped,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+type CrossLibraryTransferResult struct {
+	Action      string                           `json:"action"`
+	Transferred int                              `json:"transferred"`
+	Skipped     int                              `json:"skipped"`
+	Failed      int                              `json:"failed"`
+	Items       []CrossLibraryTransferItemResult `json:"items"`
+}
+
+type ManageLibraryLinksParams struct {
+	Library              string
+	Action               string
+	ItemIDs              []string
+	FallbackLibraryPaths []string
+	SyncMode             string
+}
+
+type LibraryLinkIssue struct {
+	ItemID            string `json:"itemId"`
+	ItemName          string `json:"itemName"`
+	SourceLibraryID   string `json:"sourceLibraryId"`
+	SourceLibraryName string `json:"sourceLibraryName,omitempty"`
+	SourceItemID      string `json:"sourceItemId"`
+	Status            string `json:"status"`
+	Repaired          bool   `json:"repaired,omitempty"`
+	Detail            string `json:"detail,omitempty"`
+}
+
+type ManageLibraryLinksResult struct {
+	Action     string             `json:"action"`
+	TotalLinks int                `json:"totalLinks,omitempty"`
+	Healthy    int                `json:"healthy,omitempty"`
+	Broken     int                `json:"broken,omitempty"`
+	Updated    int                `json:"updated,omitempty"`
+	Repaired   int                `json:"repaired,omitempty"`
+	Unresolved int                `json:"unresolved,omitempty"`
+	Removed    int                `json:"removed,omitempty"`
+	Issues     []LibraryLinkIssue `json:"issues,omitempty"`
+}
+
 type MetadataPatch struct {
 	Note     *string
 	URL      *string
@@ -320,6 +476,7 @@ type BatchUpdateItemPatch struct {
 	RemoveFolderID []string
 	SetFolderIDs   []string
 	HasSetFolders  bool
+	LinkSyncMode   *string
 }
 
 type BatchUpdateItemsParams struct {
@@ -393,136 +550,6 @@ type WorkspaceContext struct {
 	SelectedIDs      []string          `json:"selectedIds"`
 	ActiveItemID     string            `json:"activeItemId,omitempty"`
 	SelectedItems    []ItemSummary     `json:"selectedItems,omitempty"`
-	CanvasState      *CanvasState      `json:"canvasState,omitempty"`
-}
-
-type CanvasSummary struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	SortOrder   int    `json:"sortOrder"`
-	ItemCount   int    `json:"itemCount"`
-	StrokeCount int    `json:"strokeCount"`
-	CreatedAt   int64  `json:"createdAt"`
-	UpdatedAt   int64  `json:"updatedAt"`
-}
-
-type CanvasStrokePoint struct {
-	X float64 `json:"x"`
-	Y float64 `json:"y"`
-}
-
-type CanvasStroke struct {
-	ID           string              `json:"id"`
-	Tool         string              `json:"tool"`
-	Color        string              `json:"color"`
-	Width        float64             `json:"width"`
-	TargetItemID string              `json:"targetItemId,omitempty"`
-	Points       []CanvasStrokePoint `json:"points"`
-	CreatedAt    int64               `json:"createdAt,omitempty"`
-}
-
-type CanvasCamera struct {
-	X    float64 `json:"x"`
-	Y    float64 `json:"y"`
-	Zoom float64 `json:"zoom"`
-}
-
-type CanvasEdgeInfo struct {
-	ID         string `json:"id"`
-	FromNodeID string `json:"fromNodeId"`
-	ToNodeID   string `json:"toNodeId"`
-	Label      string `json:"label,omitempty"`
-	CreatedAt  int64  `json:"createdAt,omitempty"`
-}
-
-type CanvasNodeInfo struct {
-	ID              string         `json:"id"`
-	Kind            string         `json:"kind"`
-	MediaType       string         `json:"mediaType,omitempty"`
-	Label           string         `json:"label,omitempty"`
-	Text            string         `json:"text,omitempty"`
-	ItemID          string         `json:"itemId,omitempty"`
-	QualifiedID     string         `json:"qualifiedId,omitempty"`
-	X               float64        `json:"x"`
-	Y               float64        `json:"y"`
-	W               float64        `json:"w"`
-	H               float64        `json:"h"`
-	ZOrder          int            `json:"zOrder,omitempty"`
-	Prompt          string         `json:"prompt,omitempty"`
-	Model           string         `json:"model,omitempty"`
-	Status          string         `json:"status,omitempty"`
-	HasStrokes      bool           `json:"hasStrokes,omitempty"`
-	StrokeCount     int            `json:"strokeCount,omitempty"`
-	Strokes         []CanvasStroke `json:"strokes,omitempty"`
-	IncomingNodeIDs []string       `json:"incomingNodeIds,omitempty"`
-	OutgoingNodeIDs []string       `json:"outgoingNodeIds,omitempty"`
-	Item            *ItemSummary   `json:"item,omitempty"`
-	VariantCount    int            `json:"variantCount,omitempty"`
-	VariantOf       string         `json:"variantOf,omitempty"`
-	FilePath        string         `json:"filePath,omitempty"`
-}
-
-type CanvasState struct {
-	WindowKey       string           `json:"windowKey,omitempty"`
-	LibraryID       string           `json:"libraryId,omitempty"`
-	CanvasID        string           `json:"canvasId"`
-	CanvasName      string           `json:"canvasName"`
-	Camera          CanvasCamera     `json:"camera"`
-	NodeCount       int              `json:"nodeCount"`
-	EdgeCount       int              `json:"edgeCount"`
-	StrokeCount     int              `json:"strokeCount"`
-	SelectedNodeIDs []string         `json:"selectedNodeIds"`
-	SelectedNodes   []CanvasNodeInfo `json:"selectedNodes,omitempty"`
-	Nodes           []CanvasNodeInfo `json:"nodes,omitempty"`
-	Edges           []CanvasEdgeInfo `json:"edges,omitempty"`
-	Chains          [][]string       `json:"chains,omitempty"`
-}
-
-type CanvasAddResult struct {
-	Canvas     *CanvasState `json:"canvas"`
-	AddedItems []ItemDetail `json:"addedItems,omitempty"`
-}
-
-type CanvasImportParams struct {
-	Library    string
-	CanvasID   string
-	FilePath   string
-	URL        string
-	Base64     string
-	Filename   string
-	Name       string
-	Note       string
-	Prompt     string
-	Tags       []string
-	FolderIDs  []string
-	X          *float64
-	Y          *float64
-	PlaceRight string
-}
-
-type CanvasVersionParams struct {
-	Library     string
-	CanvasID    string
-	TargetID    string
-	NewItemID   string
-	FilePath    string
-	URL         string
-	Base64      string
-	Filename    string
-	Name        string
-	Note        string
-	Prompt      string
-	Tags        []string
-	FolderIDs   []string
-	AddToCanvas bool
-	PlaceNearID string
-}
-
-type CanvasVersionResult struct {
-	PrimaryItem  *ItemDetail   `json:"primaryItem"`
-	NewItem      *ItemDetail   `json:"newItem"`
-	VariantGroup *VariantGroup `json:"variantGroup"`
-	Canvas       *CanvasState  `json:"canvas,omitempty"`
 }
 
 type WorkspaceViewUpdate struct {
@@ -541,54 +568,38 @@ type WorkspaceBridge interface {
 	GetWorkspaceContext(includeItems bool) (*WorkspaceContext, error)
 	GetWindowContext(windowKey string, includeItems bool) (*WorkspaceContext, error)
 	SetWorkspaceView(update WorkspaceViewUpdate) (*WorkspaceContext, error)
-	GetCanvasState(windowKey string) (*CanvasState, error)
-	RefreshActiveCanvas(canvasID string)
 }
 
 type Backend interface {
 	GetSettings() Settings
 	ListLibraries(ctx context.Context) ([]LibraryInfo, error)
-	GetLibraryStats(ctx context.Context, library string) (*LibraryStats, error)
+	GetLibraryStats(ctx context.Context, libraries []string) ([]LibraryStats, error)
 	ListFolders(ctx context.Context, library string) ([]FolderInfo, error)
 	ListTags(ctx context.Context, library string, query string) ([]TagInfo, error)
 	SearchItems(ctx context.Context, params SearchParams) (*SearchResult, error)
 	GetRandomItems(ctx context.Context, params RandomItemsParams) (*RandomItemsResult, error)
 	GetItems(ctx context.Context, library string, itemIDs []string) ([]ItemDetail, []string, error)
-	GetItemImage(ctx context.Context, library string, itemID string, kind string) (*ItemImage, error)
-	GetVariantGroup(ctx context.Context, library string, itemID string) (*VariantGroup, error)
+	GetItemImages(ctx context.Context, library string, itemIDs []string, kind string) ([]ItemImageEntry, error)
+	GetVariantGroups(ctx context.Context, library string, itemIDs []string) ([]VariantGroupEntry, error)
 
-	CreateTag(ctx context.Context, library string, name string) (*TagInfo, error)
-	DeleteTag(ctx context.Context, library string, name string) error
+	CreateTags(ctx context.Context, library string, names []string) (*TagBatchResult, error)
+	DeleteTags(ctx context.Context, library string, names []string) (*TagBatchResult, error)
 	UpdateItemTags(ctx context.Context, library string, itemIDs []string, mode string, tags []string) (int, error)
 
-	CreateFolder(ctx context.Context, library string, name string, parentID string) (*FolderInfo, error)
-	RenameFolder(ctx context.Context, library string, folderID string, name string) error
-	MoveFolder(ctx context.Context, library string, folderID string, parentID string) error
-	DeleteFolder(ctx context.Context, library string, folderID string) error
+	CreateFolders(ctx context.Context, library string, folders []CreateFolderSpec) (*FolderBatchResult, error)
+	UpdateFolders(ctx context.Context, library string, updates []UpdateFolderSpec) (*FolderBatchResult, error)
+	DeleteFolders(ctx context.Context, library string, folderIDs []string) (*FolderBatchResult, error)
 	UpdateItemFolders(ctx context.Context, library string, itemIDs []string, mode string, folderIDs []string, fromFolderID string, toFolderID string) (int, error)
 
-	RenameItem(ctx context.Context, library string, itemID string, newName string) (*ItemSummary, error)
-	UpdateItemMetadata(ctx context.Context, library string, itemID string, patch MetadataPatch) (*ItemDetail, error)
 	BatchUpdateItems(ctx context.Context, params BatchUpdateItemsParams) (*BatchUpdateItemsResult, error)
-	ImportItem(ctx context.Context, params ImportItemParams) (*ItemDetail, error)
 	ImportItems(ctx context.Context, params BatchImportParams) (*BatchImportResult, error)
+	UpdateVariantGroups(ctx context.Context, library string, ops []VariantOperation) (*BatchVariantResult, error)
 
-	LinkVariants(ctx context.Context, library string, parentID string, variantIDs []string) (*ItemDetail, error)
-	UnlinkVariant(ctx context.Context, library string, parentID string, variantID string) (*ItemDetail, error)
-	SetPrimaryVariant(ctx context.Context, library string, parentID string, newPrimaryID string) (*ItemDetail, error)
-	ReorderVariants(ctx context.Context, library string, itemID string, orderedIDs []string) (*VariantGroup, error)
-	SetVariantGroup(ctx context.Context, library string, itemIDs []string, coverID string, replace bool) (*VariantGroup, error)
+	TransferItems(ctx context.Context, params CrossLibraryTransferParams) (*CrossLibraryTransferResult, error)
+	ManageLibraryLinks(ctx context.Context, params ManageLibraryLinksParams) (*ManageLibraryLinksResult, error)
 
 	TrashItems(ctx context.Context, library string, itemIDs []string) (int, error)
 	RestoreItems(ctx context.Context, library string, itemIDs []string) (int, error)
-
-	ListCanvases(ctx context.Context, library string) ([]CanvasSummary, error)
-	CreateCanvas(ctx context.Context, library string, name string, itemIDs []string) (*CanvasState, error)
-	GetCanvas(ctx context.Context, library string, canvasID string) (*CanvasState, error)
-	AddItemsToCanvas(ctx context.Context, library string, canvasID string, itemIDs []string) (*CanvasAddResult, error)
-	ImportItemToCanvas(ctx context.Context, params CanvasImportParams) (*CanvasAddResult, error)
-	CreateCanvasItemVersion(ctx context.Context, params CanvasVersionParams) (*CanvasVersionResult, error)
-	GetAnnotatedNodeImage(ctx context.Context, library string, canvasID string, nodeID string) (*ItemImage, error)
 
 	WorkspaceBridge() WorkspaceBridge
 }

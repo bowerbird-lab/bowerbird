@@ -27,6 +27,7 @@ func (desktopLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspac
 	return nsgocore.View{
 		Style: ui.FillRest,
 		Children: []nsgocore.Node{
+			renderShortcutHost(cx, host, ws),
 			nsgocore.Show{
 				When: func() bool { return ws.library.Get() == nil },
 				Then: func(cx *nsgocore.Scope) nsgocore.Node {
@@ -37,6 +38,7 @@ func (desktopLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspac
 				},
 			},
 			renderWorkspaceModals(cx, host, ws),
+			renderFloatingResourcePickerOverlay(cx, host, ws),
 			appui.ContextMenuHost(cx, ws.contextMenu, appui.ContextMenuHostOptions{
 				Glass:      func() bool { return liquidGlassEnabled(cx, host, ws) },
 				MotionMode: ws.MotionMode,
@@ -47,7 +49,69 @@ func (desktopLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspac
 	}
 }
 
-func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, _ func(float64)) nsgocore.Node {
+func renderDesktopHeaderLeading(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle) nsgocore.Node {
+	colors := ui.ColorsOf(cx)
+	return nsgocore.View{
+		Style: nsgocore.Style{
+			Direction:  nsgocore.Row,
+			AlignItems: nsgocore.AlignCenter,
+			Gap:        0,
+		},
+		Children: []nsgocore.Node{
+			nsgocore.Show{
+				When: func() bool {
+					if !liquidGlassEnabled(cx, host, ws) {
+						return false
+					}
+					return !isPluginPageNav(ws.nav.Get()) || hasActivePluginLeftSidebar(host, ws)
+				},
+				Then: func(*nsgocore.Scope) nsgocore.Node {
+					return nsgocore.View{
+						Style: nsgocore.Style{
+							Width:      nsgocore.Pt(1),
+							Height:     nsgocore.Pt(16),
+							Margin:     nsgocore.Symmetric(0, 2),
+							FlexShrink: nsgocore.NoShrink,
+						},
+						StyleFunc: func() nsgocore.Style {
+							return nsgocore.Style{Background: colors.Text().Faded(0.18)}
+						},
+					}
+				},
+			},
+			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				if liquidGlassEnabled(cx, host, ws) {
+					return appui.GlassIconButton(cx, "header-back", tr.T("common.back"), icons.ChevronLeft, 28, 16, func() bool { return !ws.CanGoBack() }, func() { ws.GoHistory(-1) })
+				}
+				return appui.IconButton(appui.IconButtonSpec{
+					TestID:   "header-back",
+					Icon:     icons.ChevronLeft,
+					Label:    tr.T("common.back"),
+					Variant:  ui.IconButtonGhost,
+					IconSize: 16,
+					Disabled: func() bool { return !ws.CanGoBack() },
+					OnPress:  func() { ws.GoHistory(-1) },
+				})
+			}),
+			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+				if liquidGlassEnabled(cx, host, ws) {
+					return appui.GlassIconButton(cx, "header-forward", tr.T("common.forward"), icons.ChevronRight, 28, 16, func() bool { return !ws.CanGoForward() }, func() { ws.GoHistory(1) })
+				}
+				return appui.IconButton(appui.IconButtonSpec{
+					TestID:   "header-forward",
+					Icon:     icons.ChevronRight,
+					Label:    tr.T("common.forward"),
+					Variant:  ui.IconButtonGhost,
+					IconSize: 16,
+					Disabled: func() bool { return !ws.CanGoForward() },
+					OnPress:  func() { ws.GoHistory(1) },
+				})
+			}),
+		},
+	}
+}
+
+func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, _ *Host, ws *Workspace, _ *i18n.Bundle, _ func(float64)) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	return nsgocore.View{
 		TestID: "gallery-header-content",
@@ -58,30 +122,10 @@ func (desktopLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, host *Host, 
 			FlexGrow:   1,
 		},
 		Children: []nsgocore.Node{
-			glassCapsuleGroup(cx, host, ws, "header-nav-group", 0, nsgocore.Symmetric(1, 2),
-				appui.IconButton(appui.IconButtonSpec{
-					TestID:   "header-back",
-					Icon:     icons.ChevronLeft,
-					Label:    tr.T("common.back"),
-					Variant:  ui.IconButtonGhost,
-					IconSize: 16,
-					Disabled: func() bool { return !ws.CanGoBack() },
-					OnPress:  func() { ws.GoHistory(-1) },
-				}),
-				appui.IconButton(appui.IconButtonSpec{
-					TestID:   "header-forward",
-					Icon:     icons.ChevronRight,
-					Label:    tr.T("common.forward"),
-					Variant:  ui.IconButtonGhost,
-					IconSize: 16,
-					Disabled: func() bool { return !ws.CanGoForward() },
-					OnPress:  func() { ws.GoHistory(1) },
-				}),
-			),
 			nsgocore.Show{
 				When: func() bool { return ws.nav.Get() == NavFolder && ws.folderID.Get() != "" },
 				Then: func(*nsgocore.Scope) nsgocore.Node {
-					return ui.Textf(func() string {
+					return appui.Textf(func() string {
 						if f, ok := ws.FolderIndex().ByID[ws.folderID.Get()]; ok {
 							return f.Name
 						}
@@ -209,7 +253,7 @@ func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, 
 				Content:   tr.T("contextMenu.showName"),
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: appui.Colored(colors.Text),
 			},
 		},
 	}
@@ -239,22 +283,36 @@ func renderDesktopLayoutDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, 
 		Margin:       8,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
 		Style: nsgocore.Style{
-			Width:          nsgocore.Pt(32),
-			Height:         nsgocore.Pt(32),
+			Width:          nsgocore.Pt(28),
+			Height:         nsgocore.Pt(28),
 			CornerRadius:   8,
 			AlignItems:     nsgocore.AlignCenter,
 			JustifyContent: nsgocore.JustifyCenter,
 		},
 		StyleFunc: func() nsgocore.Style {
 			if liquidGlassEnabled(cx, host, ws) {
-				return appui.GlassCapsuleStyle(cx, 8, true)
+				bg := nsgocore.Transparent
+				if open.Get() {
+					bg = ui.Alpha(colors.Text(), 0.14)
+				}
+				return nsgocore.Style{
+					Width:        nsgocore.Pt(28),
+					Height:       nsgocore.Pt(28),
+					CornerRadius: 9999,
+					Background:   bg,
+					Hover:        &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.10)},
+					Active:       &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.16)},
+				}
 			}
 			if open.Get() {
-				return nsgocore.Style{Background: colors.Pressed()}
+				return nsgocore.Style{Width: nsgocore.Pt(32), Height: nsgocore.Pt(32), CornerRadius: 8, Background: colors.Pressed()}
 			}
 			return nsgocore.Style{
-				Background: nsgocore.Transparent,
-				Hover:      &nsgocore.Style{Background: colors.Hover()},
+				Width:        nsgocore.Pt(32),
+				Height:       nsgocore.Pt(32),
+				CornerRadius: 8,
+				Background:   nsgocore.Transparent,
+				Hover:        &nsgocore.Style{Background: colors.Hover()},
 			}
 		},
 		PopupStyle: nsgocore.Style{
@@ -309,11 +367,11 @@ func (desktopLayout) RenderBottomBar(_ *nsgocore.Scope, _ *Host, _ *Workspace) [
 	return nil
 }
 
-func (desktopLayout) RenderSetupActions(_ *nsgocore.Scope, _ *Host, ws *Workspace, tr *i18n.Bundle, openLib func()) nsgocore.Node {
+func (desktopLayout) RenderSetupActions(_ *nsgocore.Scope, _ *Host, _ *Workspace, tr *i18n.Bundle, createLib, openLib func()) nsgocore.Node {
 	return nsgocore.View{
 		Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
 		Children: []nsgocore.Node{
-			appui.PrimaryButton("setup-create-btn", tr.T("setup.createTitle"), icons.Plus, func() { ws.createLibOpen.Set(true) }),
+			appui.PrimaryButton("setup-create-btn", tr.T("setup.createTitle"), icons.Plus, createLib),
 			appui.OutlineButton("setup-open-btn", tr.T("setup.openTitle"), icons.FolderOpen, openLib),
 		},
 	}
@@ -331,7 +389,48 @@ func (desktopLayout) RenderPreviewHeaderActions(
 ) []nsgocore.Node {
 	var actions []nsgocore.Node
 
-	if previewSupportsZoom(host, cur, kind) {
+	if ws != nil {
+		if overrideID := ws.PreviewPluginOverride(); overrideID != "" {
+			if nativePl, webPl := host.MatchPreviewOverride(overrideID, cur); nativePl != nil || webPl != nil {
+				pl := nativePl
+				if pl == nil {
+					pl = webPl
+				}
+				colors := ui.ColorsOf(cx)
+				label := pl.Manifest.Name
+				actions = append(actions, nsgocore.View{
+					TestID: "preview-override-exit",
+					Label:  label,
+					Role:   nsgocore.RoleButton,
+					Style: nsgocore.Style{
+						Direction:    nsgocore.Row,
+						AlignItems:   nsgocore.AlignCenter,
+						Height:       nsgocore.Pt(26),
+						Padding:      nsgocore.Symmetric(0, 9),
+						CornerRadius: 13,
+						BorderWidth:  1,
+						Gap:          6,
+					},
+					StyleFunc: func() nsgocore.Style {
+						return nsgocore.Style{
+							Background:  colors.Accent().Faded(0.14),
+							BorderColor: colors.Accent().Faded(0.32),
+							Hover:       &nsgocore.Style{Background: colors.Accent().Faded(0.22)},
+						}
+					},
+					OnPress: func(nsgocore.PressEvent) {
+						ws.SetPreviewPluginOverride("")
+					},
+					Children: []nsgocore.Node{
+						appui.Text(label, 11.5, ui.Medium, colors.Accent),
+						icons.Node(icons.X, 12, colors.Accent),
+					},
+				})
+			}
+		}
+	}
+
+	if previewSupportsZoom(host, ws, cur, kind) {
 		actions = append(actions,
 			appui.IconButton(appui.IconButtonSpec{TestID: "preview-zoom-out", Icon: icons.ZoomOut, Label: tr.T("workspace.zoomOut"), IconSize: 16, OnPress: ws.PreviewZoomOut}),
 			renderPreviewZoomDropdown(cx, host, ws, tr),
@@ -485,7 +584,7 @@ func renderPreviewZoomDropdown(cx *nsgocore.Scope, host *Host, ws *Workspace, tr
 					ContentFunc: func() string { return fmt.Sprintf("%d%%", int(ws.previewZoom.Get()*100+0.5)) },
 					MaxLines:    1,
 					Style:       nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, TextAlign: nsgocore.TextAlignCenter},
-					StyleFunc:   ui.Colored(colors.Text),
+					StyleFunc:   appui.Colored(colors.Text),
 				},
 			},
 		},
@@ -517,7 +616,7 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 	searchBox := nsgocore.View{
 		Style: nsgocore.Style{Padding: nsgocore.Edges{Top: searchPadTop, Right: 10, Bottom: 8, Left: 10}},
 		Children: []nsgocore.Node{
-			settingsNavSearch(cx, "settings-search", tr.T("settings.search"), params.Query.Get, params.Query.Set),
+			settingsNavSearch(cx, glassFlag(cx, host, nil), "settings-search", tr.T("settings.search"), params.Query.Get, params.Query.Set),
 		},
 	}
 
@@ -539,9 +638,36 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 		onBack = params.Subpage.OnBack
 	}
 
-	historyPill := settingsHistoryPill(cx, canBack, params.CanGoForward, backTestID, backLabel, tr.T("common.forward"), onBack, params.OnGoForward)
+	glass := glassFlag(cx, host, nil)
+	headerLeading := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		if glass() {
+			return nsgocore.View{
+				Style: nsgocore.Style{
+					Direction:  nsgocore.Row,
+					AlignItems: nsgocore.AlignCenter,
+					Gap:        0,
+				},
+				Children: []nsgocore.Node{
+					nsgocore.View{
+						Style: nsgocore.Style{
+							Width:      nsgocore.Pt(1),
+							Height:     nsgocore.Pt(16),
+							Margin:     nsgocore.Symmetric(0, 2),
+							FlexShrink: nsgocore.NoShrink,
+						},
+						StyleFunc: func() nsgocore.Style {
+							return nsgocore.Style{Background: colors.Text().Faded(0.18)}
+						},
+					},
+					appui.GlassIconButton(cx, backTestID, backLabel, icons.ChevronLeft, 28, 16, func() bool { return canBack != nil && !canBack() }, onBack),
+					appui.GlassIconButton(cx, "settings-nav-forward", tr.T("common.forward"), icons.ChevronRight, 28, 16, func() bool { return params.CanGoForward != nil && !params.CanGoForward() }, params.OnGoForward),
+				},
+			}
+		}
+		return settingsHistoryPill(cx, canBack, params.CanGoForward, backTestID, backLabel, tr.T("common.forward"), onBack, params.OnGoForward)
+	})
 
-	headerTitle := ui.Textf(func() string {
+	headerTitle := appui.Textf(func() string {
 		if strings.TrimSpace(params.Query.Get()) != "" {
 			return tr.T("common.search")
 		}
@@ -554,9 +680,9 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 		return tr.T("settings.title")
 	}, 16, ui.Semibold, colors.Text)
 
-	headerContent := []nsgocore.Node{historyPill}
+	var headerContent []nsgocore.Node
 	if params.Subpage != nil && params.Subpage.ParentTitle != "" && strings.TrimSpace(params.Query.Get()) == "" {
-		headerContent = append(headerContent, ui.Text(params.Subpage.ParentTitle+" /", 12.5, ui.Medium, colors.Muted))
+		headerContent = append(headerContent, appui.Text(params.Subpage.ParentTitle+" /", 12.5, ui.Medium, colors.Muted))
 	}
 	headerContent = append(headerContent, headerTitle)
 
@@ -573,7 +699,7 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 		ShellLayout:         shellLayout,
 		Sidebar:             []nsgocore.Node{searchBox, settingsSidebar},
 		SidebarFooter:       sidebarFooter,
-		Header:              appui.HeaderSlot{Content: headerContent, Actions: headerActions},
+		Header:              appui.HeaderSlot{Leading: []nsgocore.Node{headerLeading}, Content: headerContent, Actions: headerActions},
 		Content:             []nsgocore.Node{contentNode},
 		SidebarOpen:         params.SidebarOpen.Get,
 		OnToggleSidebar:     func() { params.SidebarOpen.Set(!params.SidebarOpen.Get()) },
@@ -581,6 +707,7 @@ func (desktopLayout) RenderSettingsView(cx *nsgocore.Scope, host *Host, _ *Works
 		MinSidebarWidth:     minSidebarW,
 		MaxSidebarWidth:     maxSidebarW,
 		ToggleLabel:         tr.T("common.toggleSidebar"),
+		Glass:               glass,
 		MotionMode: func() appui.MotionMode {
 			if host == nil || host.prefs == nil {
 				return appui.MotionDefault
@@ -631,14 +758,14 @@ func buildSettingsSidebarFooter(cx *nsgocore.Scope, host *Host) nsgocore.Node {
 				Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
 				Children: []nsgocore.Node{
 					iconNode,
-					ui.Text("Bowerbird", 11.5, ui.Medium, colors.Muted),
+					appui.Text("Bowerbird", 11.5, ui.Medium, colors.Muted),
 				},
 			},
 			nsgocore.Text{
 				Content: settingsAppVersion,
 				MaxLines: 1,
 				Style:   nsgocore.Style{FontSize: 10.5, FontFamily: ui.Mono},
-				StyleFunc: ui.Colored(colors.Faint),
+				StyleFunc: appui.Colored(colors.Faint),
 			},
 		},
 	}
@@ -688,16 +815,10 @@ func buildSettingsSidebar(
 					FlexShrink:     nsgocore.NoShrink,
 				},
 				StyleFunc: func() nsgocore.Style {
-					if isActive() {
-						return nsgocore.Style{Background: ui.Alpha(colors.OnAccent(), 0.22)}
-					}
 					return nsgocore.Style{Background: badgeBg}
 				},
 				Children: []nsgocore.Node{
-					ui.Icon(cat.Icon, 12, func() nsgocore.Color {
-						if isActive() {
-							return colors.OnAccent()
-						}
+					appui.Icon(cat.Icon, 12, func() nsgocore.Color {
 						return nsgocore.RGB(0xFFFFFF)
 					}),
 				},
@@ -709,7 +830,7 @@ func buildSettingsSidebar(
 			Style:    nsgocore.Style{FontSize: 13, FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
 			StyleFunc: func() nsgocore.Style {
 				if isActive() {
-					return nsgocore.Style{Color: colors.OnAccent(), FontWeight: ui.Medium}
+					return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Medium}
 				}
 				return nsgocore.Style{Color: colors.Text(), FontWeight: ui.Regular}
 			},
@@ -726,9 +847,6 @@ func buildSettingsSidebar(
 							FlexShrink:   nsgocore.NoShrink,
 						},
 						StyleFunc: func() nsgocore.Style {
-							if isActive() {
-								return nsgocore.Style{Background: colors.OnAccent()}
-							}
 							return nsgocore.Style{Background: settingsSuccessColor(cx)}
 						},
 					}
@@ -759,7 +877,7 @@ func buildSettingsSidebar(
 			},
 			StyleFunc: func() nsgocore.Style {
 				if isActive() {
-					return nsgocore.Style{Background: colors.AccentFill()}
+					return nsgocore.Style{Background: colors.Hover()}
 				}
 				return nsgocore.Style{
 					Hover: &nsgocore.Style{Background: colors.Hover()},
@@ -825,13 +943,13 @@ func renderDesktopSettingsContent(
 						for _, b := range buckets {
 							if b.category.ID != lastCatID {
 								if searching && len(categories) > 1 {
-									title := ui.Text(b.category.Title, 13.5, ui.Semibold, colors.Muted)
+									title := appui.Text(b.category.Title, 13.5, ui.Semibold, colors.Muted)
 									title.Role = nsgocore.RoleHeader
 									title.Style.Padding = nsgocore.Edges{Left: 4, Top: 4}
 									sections = append(sections, title)
 								}
 								if b.category.Description != "" {
-									desc := ui.Text(b.category.Description, 12.5, ui.Regular, colors.Muted)
+									desc := appui.Text(b.category.Description, 12.5, ui.Regular, colors.Muted)
 									desc.Style.Padding = nsgocore.Symmetric(0, 4)
 									sections = append(sections, desc)
 								}
@@ -840,7 +958,7 @@ func renderDesktopSettingsContent(
 
 							var secChildren []nsgocore.Node
 							if b.group.Title != "" || len(b.group.Actions) > 0 {
-								title := ui.Text(b.group.Title, 13, ui.Semibold, colors.Text)
+								title := appui.Text(b.group.Title, 13, ui.Semibold, colors.Text)
 								title.Style.FlexGrow = 1
 								title.Style.FlexShrink = nsgocore.Shrink(1)
 								headRow := nsgocore.View{
@@ -896,7 +1014,7 @@ func renderDesktopSettingsContent(
 						if len(sections) == 0 {
 							sections = append(sections, nsgocore.View{
 								Style:    nsgocore.Style{Padding: nsgocore.All(16), AlignItems: nsgocore.AlignCenter},
-								Children: []nsgocore.Node{ui.Text(emptyText, 13, ui.Regular, colors.Muted)},
+								Children: []nsgocore.Node{appui.Text(emptyText, 13, ui.Regular, colors.Muted)},
 							})
 						}
 
@@ -928,10 +1046,10 @@ func renderDesktopSettingsRow(cx *nsgocore.Scope, item ui.SettingsItem, testID s
 	}
 	var texts []nsgocore.Node
 	if item.Title != "" {
-		texts = append(texts, ui.Text(item.Title, titleSize, ui.Medium, colors.Text))
+		texts = append(texts, appui.Text(item.Title, titleSize, ui.Medium, colors.Text))
 	}
 	if item.Description != "" {
-		desc := ui.Text(item.Description, 11.5, ui.Regular, colors.Muted)
+		desc := appui.Text(item.Description, 11.5, ui.Regular, colors.Muted)
 		desc.Style.LineHeight = 16
 		texts = append(texts, desc)
 	}

@@ -172,7 +172,7 @@ func TestHeaderAndPreviewDesktopVsMobile(t *testing.T) {
 		t.Fatal("expected cancel to exit multi-select mode")
 	}
 
-	items := ws.items.Get()
+	items := ws.ItemsSnapshot()
 	if len(items) != 1 {
 		t.Fatalf("expected 1 imported item, got %d", len(items))
 	}

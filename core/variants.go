@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -889,8 +888,7 @@ func (m *LibraryManager) SaveVariantFromBytes(parentID string, data []byte, file
 		ext := detectImageExt(data, "")
 		cleanName = cleanName + "." + ext
 	}
-	b64 := base64.StdEncoding.EncodeToString(data)
-	imported, err := m.ImportFromBase64WithOptions(cleanName, b64, opts)
+	imported, err := m.ImportFromBytesWithOptions(cleanName, data, opts)
 	if err != nil {
 		return nil, err
 	}

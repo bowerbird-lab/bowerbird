@@ -1,0 +1,71 @@
+{
+  "id": "official.video-player",
+  "name": "Video Player",
+  "version": "2.1.0",
+  "minAppVersion": "1.0.0",
+  "kind": "preview",
+  "main": "index.js",
+  "hooks": [
+    "thumbnail"
+  ],
+  "platforms": [
+    "desktop",
+    "mobile"
+  ],
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "native.js"
+  },
+  "description": "Native video playback and automatic video frame thumbnail extraction.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 90,
+  "extensions": [
+    "mp4",
+    "mov",
+    "qt",
+    "webm",
+    "mkv",
+    "avi",
+    "m4v",
+    "flv",
+    "f4v",
+    "mts",
+    "m2ts",
+    "m3u8",
+    "m3u",
+    "mpd",
+    "ogv",
+    "ogm",
+    "3gp",
+    "3g2",
+    "wmv",
+    "asf",
+    "mpg",
+    "mpeg",
+    "m2v",
+    "vob",
+    "rmvb",
+    "rm"
+  ],
+  "mimePrefixes": [
+    "video/",
+    "application/vnd.apple.mpegurl",
+    "application/x-mpegurl",
+    "application/dash+xml"
+  ],
+  "supportsZoom": false,
+  "capabilities": [
+    "preview",
+    "thumbnail"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ],
+    "network": [],
+    "process": []
+  },
+  "settings": []
+}

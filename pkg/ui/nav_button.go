@@ -70,7 +70,7 @@ func menuActionRowStyled(cx *nsgocore.Scope, spec MenuActionRowSpec) nsgocore.No
 				Content:   spec.Label,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: fontSize, FlexGrow: 1},
-				StyleFunc: nsui.Colored(colors.Text),
+				StyleFunc: Colored(colors.Text),
 			},
 		},
 	}
@@ -107,7 +107,7 @@ func nativeMenuActionRow(cx *nsgocore.Scope, spec MenuActionRowSpec) nsgocore.No
 		},
 		Children: []nsgocore.Node{
 			icons.Node(spec.Icon, AdaptivePoints(cx, 14, 16), colors.Muted),
-			nsui.Text(spec.Label, AdaptivePoints(cx, 12, 14), nsui.Regular, colors.Text),
+			Text(spec.Label, AdaptivePoints(cx, 12, 14), nsui.Regular, colors.Text),
 		},
 	}
 }
@@ -152,7 +152,7 @@ func sidebarItemButtonStyled(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 	padH := AdaptivePoints(cx, 8, 12)
 	gap := AdaptivePoints(cx, 8, 10)
 
-	lbl := nsui.Text(spec.Label, fontSize, nsui.Regular, colors.Text)
+	lbl := Text(spec.Label, fontSize, nsui.Regular, colors.Text)
 	lbl.MaxLines = 1
 	lbl.Style.FlexGrow = 1
 	lbl.Style.FlexShrink = nsgocore.Shrink(1)
@@ -163,7 +163,7 @@ func sidebarItemButtonStyled(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 	}
 	children = append(children, lbl)
 	if spec.CountFn != nil {
-		countText := nsui.Textf(func() string {
+		countText := Textf(func() string {
 			c := spec.CountFn()
 			if c <= 0 {
 				return ""
@@ -200,7 +200,7 @@ func sidebarItemButtonStyled(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 			return nsgocore.Style{
 				Hover:        UnifiedHover(cx, spec.MotionMode, spec.ReducedMotion, colors.Hover()),
 				Selected:     &nsgocore.Style{Background: nsui.Alpha(colors.Text(), 0.1)},
-				FocusVisible: nsui.FocusRing(cx, -2),
+				FocusVisible: nsui.FocusRing(-2),
 			}
 		},
 		Children: children,
@@ -214,9 +214,9 @@ func nativeSidebarItemButton(cx *nsgocore.Scope, spec SidebarItemButtonSpec) nsg
 	if spec.Icon != nil {
 		children = append(children, icons.Node(spec.Icon, AdaptivePoints(cx, 16, 18), colors.Muted))
 	}
-	children = append(children, nsui.Text(spec.Label, AdaptivePoints(cx, 13, 15), nsui.Regular, colors.Text))
+	children = append(children, Text(spec.Label, AdaptivePoints(cx, 13, 15), nsui.Regular, colors.Text))
 	if spec.CountFn != nil {
-		children = append(children, nsui.Textf(func() string {
+		children = append(children, Textf(func() string {
 			if c := spec.CountFn(); c > 0 {
 				return fmt.Sprintf("%d", c)
 			}
@@ -327,14 +327,61 @@ func SidebarNavButton(cx *nsgocore.Scope, testID, label string, icon func() *ico
 	})
 }
 
+func GlassIconButton(cx *nsgocore.Scope, testID, label string, iconFn func() *icons.Icon, size, iconSize nsgocore.Points, disabled func() bool, onPress func()) nsgocore.Node {
+	colors := nsui.ColorsOf(cx)
+	if size <= 0 {
+		size = 28
+	}
+	if iconSize <= 0 {
+		iconSize = 16
+	}
+	var press func(nsgocore.PressEvent)
+	if onPress != nil {
+		press = func(nsgocore.PressEvent) { onPress() }
+	}
+	return base.Button{
+		TestID:   testID,
+		Label:    label,
+		Disabled: disabled,
+		OnPress:  press,
+		Desktop:  nsgocore.DesktopViewProps{WindowDrag: nsgocore.WindowDragOff},
+		Style: nsgocore.Style{
+			Width:          nsgocore.Pt(size),
+			Height:         nsgocore.Pt(size),
+			CornerRadius:   macOSGlassFullRadius,
+			AlignItems:     nsgocore.AlignCenter,
+			JustifyContent: nsgocore.JustifyCenter,
+			FlexShrink:     nsgocore.NoShrink,
+			Disabled:       nsui.Dimmed(),
+		},
+		StyleFunc: func() nsgocore.Style {
+			return nsgocore.Style{
+				Background: nsgocore.Transparent,
+				Hover:      &nsgocore.Style{Background: nsui.Alpha(colors.Text(), 0.10)},
+				Active:     &nsgocore.Style{Background: nsui.Alpha(colors.Text(), 0.16)},
+			}
+		},
+		Children: []nsgocore.Node{
+			icons.Node(iconFn, iconSize, colors.Text),
+		},
+	}
+}
+
 func SidebarToggle(label string, onPress func()) nsgocore.Node {
+	return SidebarToggleFor(label, nil, onPress)
+}
+
+func SidebarToggleFor(label string, glass func() bool, onPress func()) nsgocore.Node {
 	size := nsgocore.Points(32)
 	iconSize := nsgocore.Points(16)
 	if IsMobile() {
 		size = MobileIconButtonMinSize
 		iconSize = 18
 	}
-	return nsgocore.Func(func(cx *nsgocore.Scope) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		if glass != nil && glass() && !IsMobile() {
+			return GlassIconButton(cx, "sidebar-toggle", label, icons.SidebarLeft, 28, iconSize, nil, onPress)
+		}
 		colors := nsui.ColorsOf(cx)
 		return nsui.IconButton{
 			TestID:   "sidebar-toggle",
@@ -348,13 +395,20 @@ func SidebarToggle(label string, onPress func()) nsgocore.Node {
 }
 
 func InspectorToggle(label string, onPress func()) nsgocore.Node {
+	return InspectorToggleFor(label, nil, onPress)
+}
+
+func InspectorToggleFor(label string, glass func() bool, onPress func()) nsgocore.Node {
 	size := nsgocore.Points(32)
 	iconSize := nsgocore.Points(16)
 	if IsMobile() {
 		size = MobileIconButtonMinSize
 		iconSize = 18
 	}
-	return nsgocore.Func(func(cx *nsgocore.Scope) nsgocore.Node {
+	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
+		if glass != nil && glass() && !IsMobile() {
+			return GlassIconButton(cx, "inspector-toggle", label, icons.SidebarRight, 28, iconSize, nil, onPress)
+		}
 		colors := nsui.ColorsOf(cx)
 		return nsui.IconButton{
 			TestID:   "inspector-toggle",

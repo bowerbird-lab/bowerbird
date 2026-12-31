@@ -245,6 +245,10 @@ func pluginPreviewAPI(host *Host, pl *plugin.Plugin, selected core.Item) http.Ha
 		return pl.Manifest.Kind == "preview" && host.pluginHost.IsEnabled(pluginID)
 	}
 	resolveSelected := func() (*core.Item, bool) {
+		if isRemoteAssetURL(selected.FilePath) {
+			cp := selected
+			return &cp, true
+		}
 		if host != nil && host.svc != nil && selected.ID != "" {
 			if loaded, err := host.svc.GetItem(selected.ID); err == nil && loaded != nil {
 				return loaded, true
@@ -261,6 +265,87 @@ func pluginPreviewAPI(host *Host, pl *plugin.Plugin, selected core.Item) http.Ha
 	if host != nil && host.pluginHost != nil {
 		mux.Handle("/_api/settings/", host.pluginHost.UISettingsHandler(pluginID))
 		mux.Handle("/_api/network", host.pluginHost.UINetworkHandler(pluginID))
+		mux.HandleFunc("/_api/storage", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			switch r.Method {
+			case http.MethodGet:
+				key := strings.TrimSpace(r.URL.Query().Get("key"))
+				if key != "" {
+					val, ok, err := host.pluginHost.StorageGet(pluginID, key)
+					if err != nil {
+						http.Error(w, err.Error(), http.StatusBadRequest)
+						return
+					}
+					if !ok {
+						_ = json.NewEncoder(w).Encode(map[string]any{"value": nil})
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"value": val})
+					return
+				}
+				prefix := r.URL.Query().Get("prefix")
+				if r.URL.Query().Get("keys") == "1" {
+					keys, err := host.pluginHost.StorageKeys(pluginID, prefix)
+					if err != nil {
+						http.Error(w, err.Error(), http.StatusBadRequest)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"keys": keys})
+					return
+				}
+				all, err := host.pluginHost.StorageGetAll(pluginID, prefix)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"entries": all})
+			case http.MethodPost, http.MethodPut:
+				var req struct {
+					Key     string            `json:"key"`
+					Value   *string           `json:"value"`
+					Entries map[string]string `json:"entries"`
+				}
+				if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); err != nil {
+					http.Error(w, "invalid json", http.StatusBadRequest)
+					return
+				}
+				if req.Entries != nil {
+					if err := host.pluginHost.StorageSetMany(pluginID, req.Entries, nil); err != nil {
+						http.Error(w, err.Error(), http.StatusBadRequest)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+					return
+				}
+				if req.Value == nil {
+					http.Error(w, "value is required", http.StatusBadRequest)
+					return
+				}
+				if err := host.pluginHost.StorageSet(pluginID, req.Key, *req.Value, nil); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+			case http.MethodDelete:
+				key := strings.TrimSpace(r.URL.Query().Get("key"))
+				if key != "" {
+					if err := host.pluginHost.StorageRemove(pluginID, key, nil); err != nil {
+						http.Error(w, err.Error(), http.StatusBadRequest)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+					return
+				}
+				if err := host.pluginHost.StorageClear(pluginID, r.URL.Query().Get("prefix"), nil); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+			default:
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			}
+		})
 	}
 	mux.HandleFunc("/_api/theme", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -290,7 +375,15 @@ func pluginPreviewAPI(host *Host, pl *plugin.Plugin, selected core.Item) http.Ha
 			http.Error(w, "asset not found", http.StatusNotFound)
 			return
 		}
-		f, err := os.Open(item.FilePath)
+		localPath, cleanup, err := materializeAssetFile(item.FilePath, itemExtension(*item))
+		if err != nil {
+			http.Error(w, "cannot read asset", http.StatusInternalServerError)
+			return
+		}
+		if cleanup != nil {
+			defer cleanup()
+		}
+		f, err := os.Open(localPath)
 		if err != nil {
 			http.Error(w, "cannot read asset", http.StatusInternalServerError)
 			return
@@ -325,7 +418,15 @@ func pluginPreviewAPI(host *Host, pl *plugin.Plugin, selected core.Item) http.Ha
 			http.Error(w, "asset not found", http.StatusNotFound)
 			return
 		}
-		f, err := os.Open(item.FilePath)
+		localPath, cleanup, err := materializeAssetFile(item.FilePath, itemExtension(*item))
+		if err != nil {
+			http.Error(w, "cannot read asset", http.StatusInternalServerError)
+			return
+		}
+		if cleanup != nil {
+			defer cleanup()
+		}
+		f, err := os.Open(localPath)
 		if err != nil {
 			http.Error(w, "cannot read asset", http.StatusInternalServerError)
 			return

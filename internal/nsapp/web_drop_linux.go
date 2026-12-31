@@ -53,7 +53,7 @@ var linuxImageMIMEPriority = []struct {
 
 type linuxWebDropReg struct {
 	id             uintptr
-	ws             *Workspace
+	ws             atomic.Pointer[Workspace]
 	allowed        atomic.Bool
 	xid            atomic.Uint64
 	removed        atomic.Bool
@@ -164,6 +164,7 @@ func bindWebDropSupport(cx *nsgocore.Scope, ws *Workspace) {
 	})
 	cx.Cleanup(func() {
 		reg.removed.Store(true)
+		reg.ws.Store(nil)
 		unregisterLinuxWebDrop(reg.id)
 		if !linuxWebDropReady || lwdGdkDisplayGetDefault == nil || lwdGdkDisplayGetDefault() == 0 {
 			return
@@ -178,7 +179,8 @@ func registerLinuxWebDrop(ws *Workspace) *linuxWebDropReg {
 	lwdRegMu.Lock()
 	lwdRegSeq++
 	id := lwdRegSeq
-	reg := &linuxWebDropReg{id: id, ws: ws}
+	reg := &linuxWebDropReg{id: id}
+	reg.ws.Store(ws)
 	lwdRegs[id] = reg
 	lwdRegMu.Unlock()
 	return reg
@@ -769,7 +771,7 @@ func linuxDragLeaveCB(_, _ uintptr, _ uintptr) {}
 
 func linuxDropCB(_, drop uintptr, _, _ float64, regID uintptr) int32 {
 	reg := lookupLinuxWebDrop(regID)
-	if reg == nil || reg.ws == nil || !reg.allowed.Load() || drop == 0 {
+	if reg == nil || reg.ws.Load() == nil || !reg.allowed.Load() || drop == 0 {
 		return 0
 	}
 	if lwdGdkDropGetDrag(drop) != 0 {
@@ -932,7 +934,10 @@ func closeLinuxDropStream(stream uintptr) {
 
 func finalizeLinuxDropRead(state *linuxDropReadState) {
 	payload, fileURIs := buildLinuxWebDropPayload(state.results)
-	ws := state.reg.ws
+	var ws *Workspace
+	if state.reg != nil && !state.reg.removed.Load() {
+		ws = state.reg.ws.Load()
+	}
 
 	if isActionableWebDrop(payload) {
 		lwdGdkDropFinish(state.drop, state.action)

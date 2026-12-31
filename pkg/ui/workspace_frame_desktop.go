@@ -37,6 +37,7 @@ type DesktopShellSpec struct {
 	Content              []nsgocore.Node
 	Right                []nsgocore.Node
 	SidebarOpen          func() bool
+	HideSidebarToggle    func() bool
 	OnToggleSidebar      func()
 	SidebarWidth         func() nsgocore.Points
 	OnSidebarWidthChange func(nsgocore.Points)
@@ -51,6 +52,7 @@ type DesktopShellSpec struct {
 	InspectorWidth       func() nsgocore.Points
 	OnInspectorWidthDrag func(deltaX float64, phase nsgocore.GesturePhase)
 	FloatingPanels       func() bool
+	Glass                func() bool
 	MotionMode           func() MotionMode
 	ReducedMotion        func() bool
 }
@@ -62,15 +64,8 @@ func floatingPanelBackground(cx *nsgocore.Scope, colors ui.Colors) nsgocore.Colo
 	return colors.Surface()
 }
 
-func floatingPanelShadow(cx *nsgocore.Scope) []nsgocore.BoxShadow {
-	alpha := float32(0.10)
-	if cx != nil && cx.Dark() {
-		alpha = 0.40
-	}
-	return []nsgocore.BoxShadow{
-		{Offset: nsgocore.Point{Y: 6}, Blur: 20, Color: ui.Black(alpha)},
-		{Offset: nsgocore.Point{Y: 1}, Blur: 4, Color: ui.Black(alpha * 0.5)},
-	}
+func floatingPanelShadow(_ *nsgocore.Scope) []nsgocore.BoxShadow {
+	return nil
 }
 
 func DesktopWindowLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgocore.Node {
@@ -92,7 +87,10 @@ func DesktopWindowLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgocore.Nod
 	}
 
 	header, actions := ComposeHeader(HeaderSpec{
+		Scope:             cx,
+		Glass:             spec.Glass,
 		ToggleLabel:       spec.ToggleLabel,
+		HideSidebarToggle: spec.HideSidebarToggle,
 		OnToggleSidebar:   spec.OnToggleSidebar,
 		RightLabel:        spec.RightLabel,
 		HasRightPanel:     len(spec.Right) > 0,
@@ -203,6 +201,7 @@ func renderDesktopWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.No
 		Content:              spec.Content,
 		Right:                spec.Right,
 		SidebarOpen:          spec.SidebarOpen,
+		HideSidebarToggle:    spec.HideSidebarToggle,
 		OnToggleSidebar:      spec.OnToggleSidebar,
 		SidebarWidth:         spec.SidebarWidth,
 		OnSidebarWidthChange: spec.OnSidebarWidthChange,
@@ -216,6 +215,7 @@ func renderDesktopWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.No
 		InspectorWidth:       spec.InspectorWidth,
 		OnInspectorWidthDrag: spec.OnInspectorWidthDrag,
 		FloatingPanels:       spec.FloatingPanels,
+		Glass:                spec.Glass,
 		MotionMode:           spec.MotionMode,
 		ReducedMotion:        spec.ReducedMotion,
 	})
@@ -227,7 +227,10 @@ func renderDesktopShellWithRail(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoc
 	}
 	colors := ui.ColorsOf(cx)
 	header, actions := ComposeHeader(HeaderSpec{
+		Scope:             cx,
+		Glass:             spec.Glass,
 		ToggleLabel:       spec.ToggleLabel,
+		HideSidebarToggle: spec.HideSidebarToggle,
 		OnToggleSidebar:   spec.OnToggleSidebar,
 		RightLabel:        spec.RightLabel,
 		HasRightPanel:     len(spec.Right) > 0,
@@ -645,7 +648,10 @@ func renderFramedDesktopLayout(cx *nsgocore.Scope, spec DesktopShellSpec) nsgoco
 	}
 	colors := ui.ColorsOf(cx)
 	header, actions := ComposeHeader(HeaderSpec{
+		Scope:             cx,
+		Glass:             spec.Glass,
 		ToggleLabel:       spec.ToggleLabel,
+		HideSidebarToggle: spec.HideSidebarToggle,
 		OnToggleSidebar:   spec.OnToggleSidebar,
 		RightLabel:        spec.RightLabel,
 		HasRightPanel:     len(spec.Right) > 0,

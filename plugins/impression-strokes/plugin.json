@@ -1,0 +1,73 @@
+{
+  "id": "official.impression-strokes",
+  "name": "Impressionist Strokes",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "action",
+  "runtime": "wasm",
+  "platforms": [
+    "desktop"
+  ],
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "plugin.wasm",
+    "supportsZoom": false
+  },
+  "description": "Transform any image into living multi-layer Impressionist impasto brushstrokes with color-count driven motion physics, interactive light/wind/vortex gestures, and automatic painterly cast shadows.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 10,
+  "icon": "icon.svg",
+  "extensions": [
+    "png",
+    "jpg",
+    "jpeg",
+    "webp",
+    "gif",
+    "bmp",
+    "tif",
+    "tiff",
+    "avif",
+    "heic",
+    "heif",
+    "jxl"
+  ],
+  "mimePrefixes": [
+    "image/"
+  ],
+  "supportsZoom": false,
+  "capabilities": [
+    "preview",
+    "gpu",
+    "wasm"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ]
+  },
+  "ui": {
+    "inspector": [
+      {
+        "id": "impression-mode",
+        "type": "preview",
+        "placement": "more",
+        "title": "印象派画笔预览",
+        "icon": "icon.svg"
+      }
+    ],
+    "persistActions": [
+      "imp.viewMode",
+      "imp.framing",
+      "imp.density",
+      "imp.brushScale",
+      "imp.cursorTool",
+      "imp.motion",
+      "imp.shadows",
+      "imp.shadowDepth",
+      "imp.autoOrbit",
+      "imp.paper"
+    ]
+  }
+}

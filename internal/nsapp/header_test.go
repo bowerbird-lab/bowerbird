@@ -24,13 +24,14 @@ func TestMainHeaderModes_MinimalGalleryAndPreview(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
 	ws.RefreshAll()
 	app.Settle()
 
-	items := ws.items.Get()
+	items := ws.ItemsSnapshot()
 	if len(items) != 1 {
 		t.Fatalf("expected 1 imported item, got %d", len(items))
 	}
@@ -110,6 +111,7 @@ func TestFreeformModeHidesFilterBarAndSearchesCanvasItems(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(1280, 820))
@@ -142,7 +144,7 @@ func TestFreeformModeHidesFilterBarAndSearchesCanvasItems(t *testing.T) {
 	app.Find("id:header-search")
 	app.Find("id:filter-manage-btn")
 
-	items := ws.items.Get()
+	items := ws.ItemsSnapshot()
 	if len(items) < 2 {
 		t.Fatalf("expected at least 2 items, got %d", len(items))
 	}

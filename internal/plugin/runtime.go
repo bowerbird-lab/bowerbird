@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image/png"
 	"net"
 	"net/http"
 	"os"
@@ -35,12 +34,33 @@ type cachedModule struct {
 }
 
 func (h *Host) call(p *Plugin, hook string, args any, out any) error {
+	return h.callContext(context.Background(), p, hook, args, out)
+}
+
+type jsHookThumbKey struct{}
+
+type jsHookThumbBox struct {
+	result *WasmThumbnailResult
+}
+
+func (h *Host) callContext(ctx context.Context, p *Plugin, hook string, args any, out any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if p == nil || !hasHook(p.Manifest, hook) {
 		if p != nil {
 			h.logPlugin("warn", p, "hook "+hook, "not declared in plugin.json; denied", 0)
 		}
 		return ErrHookNotDeclared
 	}
+	if IsWasmEntry(p, p.Manifest.Main) {
+		return h.callWasmContext(ctx, p, hook, args, out)
+	}
+	doneHook := h.monitor.beginHook(p.Manifest.ID, hook)
+	defer doneHook()
 	started := time.Now()
 	argsJSON, err := json.Marshal(args)
 	if err != nil {
@@ -50,6 +70,7 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 
 	mod, err := h.compilePluginModule(p)
 	if err != nil {
+		h.monitor.recordHookFailure(p.Manifest.ID, hook, "compile: "+err.Error(), started)
 		h.logPlugin("error", p, "hook "+hook, "compile failed: "+err.Error(), time.Since(started).Milliseconds())
 		return err
 	}
@@ -86,16 +107,24 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 	}
 	defer api.Close()
 
-	if err := h.installGlobals(rt, p, hook); err != nil {
+	thumbBox := &jsHookThumbBox{}
+	hookCtx := context.WithValue(ctx, jsHookThumbKey{}, thumbBox)
+	if err := h.installGlobalsContext(hookCtx, rt, loop, p, hook); err != nil {
 		h.logPlugin("error", p, "hook "+hook, "globals: "+err.Error(), time.Since(started).Milliseconds())
 		return err
 	}
 
 	var (
-		result   moejs.Value
-		callErr  error
-		timedOut atomic.Bool
+		result    moejs.Value
+		callErr   error
+		timedOut  atomic.Bool
+		cancelled atomic.Bool
 	)
+	stopCancel := context.AfterFunc(ctx, func() {
+		cancelled.Store(true)
+		loop.Interrupt("plugin cancelled")
+	})
+	defer stopCancel()
 	timeout := time.AfterFunc(h.timeout, func() {
 		timedOut.Store(true)
 		loop.Interrupt("plugin timeout")
@@ -103,6 +132,10 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 	defer timeout.Stop()
 
 	runErr := loop.Run(func(rt *moejs.Runtime) error {
+		if err := ctx.Err(); err != nil {
+			cancelled.Store(true)
+			return err
+		}
 		if err := rt.Load(mod); err != nil {
 			return err
 		}
@@ -113,11 +146,16 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 		result, callErr = rt.Call(hookRef, arg)
 		return callErr
 	})
+	if cancelled.Load() || ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if timedOut.Load() {
+		h.monitor.recordHookFailure(p.Manifest.ID, hook, fmt.Sprintf("timeout %s", h.timeout), started)
 		h.logPlugin("error", p, "hook "+hook, fmt.Sprintf("timed out after %s", h.timeout), time.Since(started).Milliseconds())
 		return fmt.Errorf("plugin timed out after %s", h.timeout)
 	}
 	if runErr != nil {
+		h.monitor.recordHookFailure(p.Manifest.ID, hook, runErr.Error(), started)
 		h.logPlugin("error", p, "hook "+hook, "failed: "+runErr.Error(), time.Since(started).Milliseconds())
 		return runErr
 	}
@@ -138,6 +176,24 @@ func (h *Host) call(p *Plugin, hook string, args any, out any) error {
 			err := errors.New("plugin hook promise did not settle")
 			h.logPlugin("error", p, "hook "+hook, err.Error(), time.Since(started).Milliseconds())
 			return err
+		}
+	}
+
+	if thumbBox.result != nil {
+		if outMap, ok := out.(*map[string]any); ok {
+			res := map[string]any{
+				"width":  thumbBox.result.Width,
+				"height": thumbBox.result.Height,
+			}
+			if thumbBox.result.Image != nil {
+				res["image"] = thumbBox.result.Image
+			}
+			if len(thumbBox.result.Encoded) > 0 {
+				res["imageBytes"] = thumbBox.result.Encoded
+			}
+			*outMap = res
+			h.logPlugin("info", p, "hook "+hook, "done binary-thumb", time.Since(started).Milliseconds())
+			return nil
 		}
 	}
 
@@ -200,6 +256,13 @@ func (h *Host) compilePluginFile(p *Plugin, relPath string) (*moejs.Module, erro
 }
 
 func (h *Host) installGlobals(rt *moejs.Runtime, p *Plugin, hook string) error {
+	return h.installGlobalsContext(context.Background(), rt, nil, p, hook)
+}
+
+func (h *Host) installGlobalsContext(callCtx context.Context, rt *moejs.Runtime, loop *eventloop.Loop, p *Plugin, hook string) error {
+	if callCtx == nil {
+		callCtx = context.Background()
+	}
 	settings := map[string]string{}
 	for _, setting := range p.Manifest.Settings {
 		if setting.Default != "" {
@@ -243,7 +306,7 @@ func (h *Host) installGlobals(rt *moejs.Runtime, p *Plugin, hook string) error {
 			h.logPlugin("warn", p, "api.spawn", fmt.Sprintf("hook=%s command=%s denied", hook, command), 0)
 			return moejs.Undefined(), err
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), spawnTimeout)
+		ctx, cancel := context.WithTimeout(callCtx, spawnTimeout)
 		defer cancel()
 		start := time.Now()
 		out, err := exec.CommandContext(ctx, command, commandArgs...).Output()
@@ -309,6 +372,7 @@ func (h *Host) installGlobals(rt *moejs.Runtime, p *Plugin, hook string) error {
 	}
 	host := map[string]any{
 		"settings": map[string]any{"get": getSetting},
+		"storage":  h.buildStorageBindingSync(rt, p),
 		"log":      pluginLog,
 	}
 	if len(p.Manifest.Permissions.Process) > 0 {
@@ -317,76 +381,75 @@ func (h *Host) installGlobals(rt *moejs.Runtime, p *Plugin, hook string) error {
 	if p.Manifest.Permissions.OpenExternal {
 		host["platformOpen"] = platformOpen
 	}
+	if sqliteAPI := h.buildSQLiteBinding(rt, p); sqliteAPI != nil {
+		host["sqlite"] = sqliteAPI
+	}
+	if fsAPI := h.buildFSBinding(rt, p); fsAPI != nil {
+		host["fs"] = fsAPI
+	}
+	if libAPI := h.buildLibraryBinding(callCtx, rt, nil, p); libAPI != nil {
+		host["library"] = libAPI
+	}
+	if mlAPI := h.buildMLBinding(rt, p); mlAPI != nil {
+		host["ml"] = mlAPI
+	}
+	if aiAPI := h.buildAIBinding(callCtx, rt, loop, p); aiAPI != nil {
+		host["ai"] = aiAPI
+	}
+	if renderAPI := h.buildRenderBinding(callCtx, rt, p); renderAPI != nil {
+		host["render"] = renderAPI
+	}
+	if tasksAPI := h.buildTasksBinding(rt, p); tasksAPI != nil {
+		host["tasks"] = tasksAPI
+	}
+	if pluginsAPI := h.buildPluginsBinding(callCtx, rt, p); pluginsAPI != nil {
+		host["plugins"] = pluginsAPI
+	}
 	if hasAssetPermission(p.Manifest, "read") {
-		if render3D := h.currentRender3DThumbnailFunc(); render3D != nil {
-			host["scene3d"] = map[string]any{
-				"renderThumbnail": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
-					filePath := strings.TrimSpace(moejs.Arg(args, 0).String())
-					if filePath == "" {
-						return moejs.Null(), errors.New("filePath is required")
+		host["media"] = map[string]any{
+			"extractVideoFrame": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+				filePath := strings.TrimSpace(moejs.Arg(args, 0).String())
+				if filePath == "" {
+					return moejs.Null(), errors.New("filePath is required")
+				}
+				res, err := h.handleRenderHostCall(callCtx, p, "media.extractVideoFrame", map[string]any{
+					"filePath": filePath,
+				})
+				if err != nil {
+					return moejs.Null(), err
+				}
+				return rt.FromGo(res)
+			}),
+			"extractVideoThumbnail": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+				filePath := strings.TrimSpace(moejs.Arg(args, 0).String())
+				if filePath == "" {
+					return moejs.Null(), errors.New("filePath is required")
+				}
+				if callCtx != nil && callCtx.Err() != nil {
+					return moejs.Null(), callCtx.Err()
+				}
+				img, vw, vh := core.ExtractNativeVideoFrame(filePath)
+				if img == nil {
+					return moejs.Null(), nil
+				}
+				rgba := imageToRGBA(img)
+				if vw <= 0 || vh <= 0 {
+					b := rgba.Bounds()
+					vw, vh = b.Dx(), b.Dy()
+				}
+				if box, _ := callCtx.Value(jsHookThumbKey{}).(*jsHookThumbBox); box != nil {
+					box.result = &WasmThumbnailResult{
+						Image:  rgba,
+						Width:  vw,
+						Height: vh,
 					}
-					var opts Render3DThumbnailOptions
-					if len(args) > 1 && args[1].IsObject() {
-						if raw, err := rt.ToGo(args[1]); err == nil {
-							if m, ok := raw.(map[string]any); ok {
-								if v, ok := toIntOpt(m["width"]); ok {
-									opts.Width = v
-								}
-								if v, ok := toIntOpt(m["height"]); ok {
-									opts.Height = v
-								}
-								if v, ok := toFloatOpt(m["yaw"]); ok {
-									opts.Yaw = &v
-								}
-								if v, ok := toFloatOpt(m["pitch"]); ok {
-									opts.Pitch = &v
-								}
-								if v, ok := toFloatOpt(m["distance"]); ok {
-									opts.Distance = &v
-								}
-								if v, ok := m["grid"].(bool); ok {
-									opts.ShowGrid = &v
-								}
-								if v, ok := m["background"].(string); ok {
-									opts.Background = strings.TrimSpace(v)
-								}
-							}
-						}
-					}
-					started := time.Now()
-					img, err := render3D(filePath, opts)
-					if err != nil {
-						h.logPlugin("error", p, "api.scene3d.renderThumbnail", fmt.Sprintf("hook=%s err=%s", hook, err.Error()), time.Since(started).Milliseconds())
-						return moejs.Undefined(), err
-					}
-					if img == nil {
-						return moejs.Null(), nil
-					}
-					tmp, err := os.CreateTemp("", "bb-thumb-*.png")
-					if err != nil {
-						return moejs.Undefined(), err
-					}
-					tmpPath := tmp.Name()
-					encErr := png.Encode(tmp, img)
-					closeErr := tmp.Close()
-					if encErr != nil {
-						_ = os.Remove(tmpPath)
-						return moejs.Undefined(), encErr
-					}
-					if closeErr != nil {
-						_ = os.Remove(tmpPath)
-						return moejs.Undefined(), closeErr
-					}
-					b := img.Bounds()
-					h.logPlugin("info", p, "api.scene3d.renderThumbnail", fmt.Sprintf("hook=%s size=%dx%d", hook, b.Dx(), b.Dy()), time.Since(started).Milliseconds())
-					return rt.FromGo(map[string]any{
-						"imagePath": tmpPath,
-						"width":     b.Dx(),
-						"height":    b.Dy(),
-						"cleanup":   true,
-					})
-				}),
-			}
+				}
+				return rt.FromGo(map[string]any{
+					"ok":     true,
+					"width":  vw,
+					"height": vh,
+				})
+			}),
 		}
 	}
 	if err := rt.SetGlobal("host", host); err != nil {

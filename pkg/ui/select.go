@@ -127,7 +127,7 @@ func nativeSelectNode[T comparable](cx *nsgocore.Scope, spec SelectSpec[T]) nsgo
 			return st
 		},
 		Children: []nsgocore.Node{
-			nsui.Textf(currentLabel, AdaptivePoints(cx, 13, 14), nsui.Regular, colors.Text),
+			Textf(currentLabel, AdaptivePoints(cx, 13, 14), nsui.Regular, colors.Text),
 			icons.Node(icons.ChevronDown, 12, colors.Muted),
 		},
 	}
@@ -228,7 +228,7 @@ func StyledSelect[T comparable](cx *nsgocore.Scope, spec SelectSpec[T]) nsgocore
 		ContentFunc: currentLabel,
 		MaxLines:    1,
 		Style:       nsgocore.Style{FontSize: fontSize, FlexGrow: 1, MinWidth: nsgocore.Pt(0), TextAlign: nsgocore.TextAlignStart},
-		StyleFunc:   nsui.Colored(colors.Text),
+		StyleFunc:   Colored(colors.Text),
 	}
 
 	rowsNode := nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
@@ -302,7 +302,7 @@ func StyledSelect[T comparable](cx *nsgocore.Scope, spec SelectSpec[T]) nsgocore
 		if len(rows) == 0 && spec.Empty != "" {
 			rows = append(rows, nsgocore.View{
 				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(8, 8), AlignItems: nsgocore.AlignCenter},
-				Children: []nsgocore.Node{nsui.Text(spec.Empty, 11.5, nsui.Regular, colors.Muted)},
+				Children: []nsgocore.Node{Text(spec.Empty, 11.5, nsui.Regular, colors.Muted)},
 			})
 		}
 		rowH := float64(len(rows)*28 + max(0, len(rows)-1)*2)
@@ -388,7 +388,7 @@ func StyledSelect[T comparable](cx *nsgocore.Scope, spec SelectSpec[T]) nsgocore
 				Background:   bg,
 				BorderColor:  colors.Border(),
 				Hover:        &nsgocore.Style{Background: colors.Hover()},
-				FocusVisible: nsui.FocusRing(cx, -1),
+				FocusVisible: nsui.FocusRing(-1),
 			}
 			if spec.StyleFunc != nil {
 				st = st.Merge(spec.StyleFunc())

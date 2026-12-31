@@ -110,11 +110,16 @@ func IsMacOS(cx *nsgocore.Scope) bool {
 	return cx != nil && cx.Env().OS() == nsgocore.OSMacOS && !cx.Env().Simulated()
 }
 
+const macOSGlassFullRadius nsgocore.Points = 9999
+
 func GlassCapsuleStyle(cx *nsgocore.Scope, radius nsgocore.Points, interactive bool) nsgocore.Style {
 	colors := nsui.ColorsOf(cx)
 	alpha := float32(0.28)
 	if cx != nil && cx.Dark() {
 		alpha = 0.24
+	}
+	if IsMacOS(cx) {
+		radius = macOSGlassFullRadius
 	}
 	return nsgocore.Style{
 		Background:       nsui.Alpha(colors.Surface(), alpha),
@@ -131,6 +136,9 @@ func GlassPanelStyle(cx *nsgocore.Scope, radius nsgocore.Points) nsgocore.Style 
 	alpha := float32(0.32)
 	if cx != nil && cx.Dark() {
 		alpha = 0.28
+	}
+	if IsMacOS(cx) {
+		radius = macOSGlassFullRadius
 	}
 	return nsgocore.Style{
 		Background:      nsui.Alpha(colors.Surface(), alpha),

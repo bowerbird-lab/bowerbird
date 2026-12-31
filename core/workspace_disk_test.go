@@ -418,3 +418,183 @@ func TestWorkspaceSortByName(t *testing.T) {
 		t.Fatalf("FolderPreviews mem name_asc = %v, want %v", got, wantAsc)
 	}
 }
+
+func TestDiskStatsFoldersTagsQueryPlansAndTrashedCounts(t *testing.T) {
+	manager := diskWorkspaceSeed(t, 6)
+	if _, err := manager.db.Exec("INSERT INTO folders(id,name,parent_id,created_at,sort_order) VALUES ('f1','Folder 1','',1,0),('f2','Folder 2','',1,1)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.db.Exec("UPDATE items SET in_trash = NULL, tags = 'alpha,beta' WHERE id = 'item-000001'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.db.Exec("UPDATE items SET tags = 'beta' WHERE id = 'item-000002'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.db.Exec("INSERT INTO item_folders(item_id,folder_id,added_at) VALUES ('item-000003','f2',1),('item-000000','f2',1)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.db.Exec("UPDATE items SET tags = 'trashed_tag' WHERE id = 'item-000000'"); err != nil {
+		t.Fatal(err)
+	}
+
+	folders, err := manager.GetFolders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotFolders := map[string]int{}
+	for _, f := range folders {
+		gotFolders[f.ID] = f.ItemCount
+	}
+	if gotFolders["f1"] != 1 || gotFolders["f2"] != 1 {
+		t.Fatalf("GetFolders counts = %v, want f1=1 f2=1 (trashed item-000000 excluded)", gotFolders)
+	}
+
+	tags, err := manager.GetTags()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotTags := map[string]int{}
+	for _, tag := range tags {
+		gotTags[tag.Name] = tag.ItemCount
+	}
+	if gotTags["alpha"] != 1 || gotTags["beta"] != 2 || gotTags["reference"] != 1 || gotTags["trashed_tag"] != 0 {
+		t.Fatalf("GetTags counts = %v, want alpha=1 beta=2 reference=1 trashed_tag=0", gotTags)
+	}
+
+	stats, err := manager.WorkspaceStats("desc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Total != 5 || stats.UntaggedCount != 2 || stats.UncategorizedCount != 4 {
+		t.Fatalf("WorkspaceStats = %+v, want Total=5 Untagged=2 Uncategorized=4", stats)
+	}
+
+	explain := func(query string) string {
+		rows, qErr := manager.db.Query("EXPLAIN QUERY PLAN " + query)
+		if qErr != nil {
+			t.Fatal(qErr)
+		}
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if scanErr := rows.Scan(&id, &parent, &unused, &detail); scanErr != nil {
+				t.Fatal(scanErr)
+			}
+			lines = append(lines, detail)
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			t.Fatal(rowsErr)
+		}
+		return strings.Join(lines, "\n")
+	}
+
+	folderPlan := explain("SELECT folder_id, COUNT(*) FROM item_folders GROUP BY folder_id")
+	if !strings.Contains(folderPlan, "COVERING INDEX idx_item_folders_folder") || strings.Contains(folderPlan, "TEMP B-TREE") {
+		t.Fatalf("GetFolders plan unexpected:\n%s", folderPlan)
+	}
+	folderTrashPlan := explain("SELECT f.folder_id, COUNT(*) FROM items i JOIN item_folders f ON f.item_id = i.id WHERE i.in_trash = 1 GROUP BY f.folder_id")
+	if !strings.Contains(folderTrashPlan, "idx_items_trash_order") {
+		t.Fatalf("GetFolders trash plan unexpected:\n%s", folderTrashPlan)
+	}
+	tagPlan := explain("SELECT tags FROM items WHERE COALESCE(in_trash, 0) = 0 AND tags != ''")
+	if !strings.Contains(tagPlan, "idx_items_active_tags") || strings.Contains(tagPlan, "MULTI-INDEX OR") {
+		t.Fatalf("GetTags plan unexpected:\n%s", tagPlan)
+	}
+	statsPlan := explain("SELECT COUNT(*), COALESCE(SUM(size),0), COALESCE(SUM(CASE WHEN COALESCE(tags,'')='' THEN 1 ELSE 0 END),0) FROM items i WHERE COALESCE(i.in_trash,0)=0")
+	if strings.Contains(statsPlan, "CORRELATED SCALAR SUBQUERY") {
+		t.Fatalf("diskWorkspaceStats plan unexpected:\n%s", statsPlan)
+	}
+}
+
+func TestDiskQueryPageSimpleUsesCoveringIndexLimitOffset(t *testing.T) {
+	manager := diskWorkspaceSeed(t, 40)
+	svc := &Service{mgr: manager}
+
+	countPlanRows, err := manager.db.Query("EXPLAIN QUERY PLAN SELECT COUNT(*) FROM items i WHERE COALESCE(i.in_trash,0)=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var countPlan []string
+	for countPlanRows.Next() {
+		var id, parent, unused int
+		var detail string
+		if scanErr := countPlanRows.Scan(&id, &parent, &unused, &detail); scanErr != nil {
+			countPlanRows.Close()
+			t.Fatal(scanErr)
+		}
+		countPlan = append(countPlan, detail)
+	}
+	countPlanRows.Close()
+	if !strings.Contains(strings.Join(countPlan, "\n"), "COVERING INDEX") {
+		t.Fatalf("count plan did not use a covering index: %v", countPlan)
+	}
+
+	pagePlanRows, err := manager.db.Query("EXPLAIN QUERY PLAN SELECT i.id FROM items i WHERE COALESCE(i.in_trash,0)=0 ORDER BY i.imported_at DESC, i.id DESC LIMIT 5 OFFSET 10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pagePlan []string
+	for pagePlanRows.Next() {
+		var id, parent, unused int
+		var detail string
+		if scanErr := pagePlanRows.Scan(&id, &parent, &unused, &detail); scanErr != nil {
+			pagePlanRows.Close()
+			t.Fatal(scanErr)
+		}
+		pagePlan = append(pagePlan, detail)
+	}
+	pagePlanRows.Close()
+	joinedPagePlan := strings.Join(pagePlan, "\n")
+	if !strings.Contains(joinedPagePlan, "COVERING INDEX idx_items_active_order") || strings.Contains(joinedPagePlan, "TEMP B-TREE") {
+		t.Fatalf("page plan unexpected: %s", joinedPagePlan)
+	}
+
+	diskDesc, err := manager.QueryPage(QuerySpec{}, "desc", 5, 7, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemsNoSize, totalNoSize, err := svc.ListLibraryItems("", "desc", 5, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if totalNoSize != diskDesc.Total || !equalStrings(itemIDs(itemsNoSize), itemIDs(diskDesc.Items)) {
+		t.Fatalf("ListLibraryItems mismatch: got total=%d ids=%v want total=%d ids=%v",
+			totalNoSize, itemIDs(itemsNoSize), diskDesc.Total, itemIDs(diskDesc.Items))
+	}
+	emptyItems, emptyTotal, err := svc.ListLibraryItems("", "desc", diskDesc.Total+10, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emptyTotal != diskDesc.Total || len(emptyItems) != 0 {
+		t.Fatalf("out-of-range ListLibraryItems = len=%d total=%d want len=0 total=%d", len(emptyItems), emptyTotal, diskDesc.Total)
+	}
+
+	diskAsc, err := manager.QueryPage(QuerySpec{}, "asc", 3, 6, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.ensureCacheLoaded(); err != nil {
+		t.Fatal(err)
+	}
+	cacheDesc, _ := manager.QueryPage(QuerySpec{}, "desc", 5, 7, nil, false)
+	cacheAsc, _ := manager.QueryPage(QuerySpec{}, "asc", 3, 6, nil, false)
+	if diskDesc.Total != cacheDesc.Total || diskDesc.TotalSize != cacheDesc.TotalSize || !equalStrings(itemIDs(diskDesc.Items), itemIDs(cacheDesc.Items)) {
+		t.Fatalf("desc mismatch: disk=%v cached=%v", itemIDs(diskDesc.Items), itemIDs(cacheDesc.Items))
+	}
+	if diskAsc.Total != cacheAsc.Total || diskAsc.TotalSize != cacheAsc.TotalSize || !equalStrings(itemIDs(diskAsc.Items), itemIDs(cacheAsc.Items)) {
+		t.Fatalf("asc mismatch: disk=%v cached=%v", itemIDs(diskAsc.Items), itemIDs(cacheAsc.Items))
+	}
+}
+
+func BenchmarkDiskListItems50000(b *testing.B) {
+	manager := diskWorkspaceSeed(b, 50000)
+	svc := &Service{mgr: manager}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, _, err := svc.ListLibraryItems("", "desc", 1800, 180); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

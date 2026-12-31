@@ -111,7 +111,7 @@ func nativeCheckboxNode(cx *nsgocore.Scope, spec CheckboxSpec) nsgocore.Node {
 	checked := func() bool { return spec.Checked != nil && spec.Checked() }
 	size := AdaptivePoints(cx, 18, 22)
 	children := []nsgocore.Node{
-		nsui.Text(spec.Text, AdaptivePoints(cx, 13, 15), nsui.Regular, colors.Text),
+		Text(spec.Text, AdaptivePoints(cx, 13, 15), nsui.Regular, colors.Text),
 	}
 	var indicator nsgocore.Node
 	if checked() {

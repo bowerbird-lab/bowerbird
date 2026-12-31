@@ -9,7 +9,6 @@ import (
 
 const (
 	widthDebounce      = 80 * time.Millisecond
-	scrollCoalesceWait = 32 * time.Millisecond
 	defaultViewportH   = 760.0
 	minOverscan        = 420.0
 	gridReferenceWidth = 840.0

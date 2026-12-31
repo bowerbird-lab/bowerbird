@@ -59,6 +59,8 @@ func (mobileLayout) RenderMainView(cx *nsgocore.Scope, host *Host, ws *Workspace
 				Glass:      func() bool { return liquidGlassEnabled(cx, host, ws) },
 				MotionMode: ws.MotionMode,
 				BackLabel:  func() string { return host.Translator().T("common.back") },
+				CloseLabel: func() string { return host.Translator().T("common.close") },
+				Title:      func() string { return host.Translator().T("common.more") },
 			}),
 			ui.Toasts{Toaster: ws.toaster, Placement: ui.ToastBottomEnd},
 		},
@@ -93,7 +95,7 @@ func (mobileLayout) RenderGalleryHeaderContent(cx *nsgocore.Scope, _ *Host, ws *
 						},
 					},
 					nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
-						total := len(ws.items.Get())
+						total := ws.ItemCount()
 						sel := len(ws.selectedIDs.Get())
 						allSelected := total > 0 && sel >= total
 						label := tr.T("mobile.selectAll")
@@ -364,13 +366,14 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 			return nsgocore.Show{
 				When: ws.IsMobileSelectMode,
 				Then: func(*nsgocore.Scope) nsgocore.Node {
-					batchBtn := func(testID, label string, iconFn func() *icons.Icon, danger bool, onPress func()) nsgocore.Node {
+					batchBtn := func(testID, label string, iconFn func() *icons.Icon, danger bool, ref *nsgocore.Ref, onPress func()) nsgocore.Node {
 						fg := p.fg2
 						if danger {
 							fg = p.danger
 						}
 						return nsgocore.View{
 							TestID: testID,
+							Ref:    ref,
 							Label:  label,
 							Role:   nsgocore.RoleButton,
 							Style: nsgocore.Style{
@@ -398,6 +401,7 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 						}
 					}
 
+					shareRef := &nsgocore.Ref{}
 					return nsgocore.View{
 						TestID: "mobile-batch-bar",
 						Style: nsgocore.Style{
@@ -418,42 +422,54 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 								BorderColor: p.borderSubtle,
 							}
 						},
-						Children: []nsgocore.Node{
-							batchBtn("mobile-batch-tag", tr.T("mobile.batchTag"), icons.Tag, false, func() {
-								if len(ws.selectedIDs.Get()) > 0 {
-									ws.SetMobileBatchSheet("tag")
-								}
-							}),
-							batchBtn("mobile-batch-folder", tr.T("mobile.batchFolder"), icons.Folder, false, func() {
-								if len(ws.selectedIDs.Get()) > 0 {
-									ws.SetMobileBatchSheet("folder")
-								}
-							}),
-							batchBtn("mobile-batch-favorite", tr.T("mobile.batchFavorite"), icons.Heart, false, func() {
-								sel := ws.selectedIDs.Get()
-								if len(sel) == 0 || ws.svc == nil {
-									return
-								}
-								for _, id := range sel {
-									_, _ = ws.svc.ToggleFavorite(id)
-								}
-								ws.RefreshAll()
-								ws.Toast(ui.ToastSuccess, tr.T("mobile.favorited"))
-							}),
-							batchBtn("mobile-batch-share", tr.T("mobile.batchShare"), icons.Share2, false, func() {
-								sel := ws.selectedIDs.Get()
-								if len(sel) == 0 {
-									return
-								}
-								ws.CopyItemIDs(sel, tr)
-							}),
-							batchBtn("mobile-batch-delete", tr.T("mobile.batchDelete"), icons.Trash, true, func() {
-								if len(ws.selectedIDs.Get()) > 0 {
-									ws.RequestDeleteSelected()
-									ws.ExitMobileSelectMode()
-								}
-							}),
-						},
+						Children: func() []nsgocore.Node {
+							btns := []nsgocore.Node{
+								batchBtn("mobile-batch-tag", tr.T("mobile.batchTag"), icons.Tag, false, nil, func() {
+									if len(ws.selectedIDs.Get()) > 0 {
+										ws.SetMobileBatchSheet("tag")
+									}
+								}),
+								batchBtn("mobile-batch-folder", tr.T("mobile.batchFolder"), icons.Folder, false, nil, func() {
+									if len(ws.selectedIDs.Get()) > 0 {
+										ws.SetMobileBatchSheet("folder")
+									}
+								}),
+								batchBtn("mobile-batch-favorite", tr.T("mobile.batchFavorite"), icons.Heart, false, nil, func() {
+									sel := ws.selectedIDs.Get()
+									if len(sel) == 0 || ws.svc == nil {
+										return
+									}
+									for _, id := range sel {
+										_, _ = ws.svc.ToggleFavorite(id)
+									}
+									ws.RefreshAll()
+									ws.Toast(ui.ToastSuccess, tr.T("mobile.favorited"))
+								}),
+							}
+							if !ws.IsRemote() && len(ws.OtherLocalLibraries()) > 0 {
+								btns = append(btns, batchBtn("mobile-batch-library", tr.T("crossLibrary.sendToLibrary"), icons.ExternalLink, false, nil, func() {
+									if len(ws.selectedIDs.Get()) > 0 {
+										ws.SetMobileBatchSheet("library")
+									}
+								}))
+							}
+							btns = append(btns,
+								batchBtn("mobile-batch-share", tr.T("mobile.batchShare"), icons.Share2, false, shareRef, func() {
+									sel := ws.selectedIDs.Get()
+									if len(sel) == 0 {
+										return
+									}
+									ws.ShareItems(sel, tr, shareRef)
+								}),
+								batchBtn("mobile-batch-delete", tr.T("mobile.batchDelete"), icons.Trash, true, nil, func() {
+									if len(ws.selectedIDs.Get()) > 0 {
+										ws.RequestDeleteSelected()
+										ws.ExitMobileSelectMode()
+									}
+								}),
+							)
+							return btns
+						}(),
 					}
 				},
 				Else: func(*nsgocore.Scope) nsgocore.Node {
@@ -659,7 +675,7 @@ func (mobileLayout) RenderBottomBar(cx *nsgocore.Scope, host *Host, ws *Workspac
 	}
 }
 
-func (mobileLayout) RenderSetupActions(_ *nsgocore.Scope, _ *Host, ws *Workspace, tr *i18n.Bundle, openLib func()) nsgocore.Node {
+func (mobileLayout) RenderSetupActions(_ *nsgocore.Scope, _ *Host, ws *Workspace, tr *i18n.Bundle, createLib, openLib func()) nsgocore.Node {
 	return nsgocore.View{
 		Style: nsgocore.Style{Direction: nsgocore.Column, Gap: 10, Margin: nsgocore.Edges{Top: 8}},
 		Children: []nsgocore.Node{
@@ -669,7 +685,7 @@ func (mobileLayout) RenderSetupActions(_ *nsgocore.Scope, _ *Host, ws *Workspace
 				Icon:      icons.Plus,
 				Variant:   ui.ButtonPrimary,
 				FullWidth: true,
-				OnPress:   func() { ws.createLibOpen.Set(true) },
+				OnPress:   createLib,
 			}),
 			appui.Button(appui.ButtonSpec{
 				TestID:    "setup-open-btn",
@@ -705,7 +721,10 @@ func (mobileLayout) RenderPreviewHeaderActions(
 	_ string,
 	idx, total int,
 ) []nsgocore.Node {
-	actions := previewBaseNavActions(cx, ws, tr, idx, total)
+	var actions []nsgocore.Node
+	if idx >= 0 && total > 0 {
+		actions = previewBaseNavActions(cx, ws, tr, idx, total)
+	}
 	actions = append(actions, appui.GhostIconButton("inspector-toggle", icons.Info, tr.T("inspector.title"), 0, ws.ToggleInspector))
 	return appendPreviewOverlayAndCloseActions(cx, ws, tr, overlayCtx, actions)
 }
@@ -779,7 +798,7 @@ func renderMobilePageOverlay(cx *nsgocore.Scope, host *Host, ws *Workspace) nsgo
 							appui.GhostIconButton("mobile-page-back", icons.ChevronLeft, tr.T("common.back"), 0, func() {
 								ws.PopMobileRoute()
 							}),
-							ui.Text(title, 15, ui.Semibold, colors.Text),
+							appui.Text(title, 15, ui.Semibold, colors.Text),
 						},
 					})
 				}

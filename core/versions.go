@@ -3,7 +3,6 @@ package core
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -116,8 +115,7 @@ func (m *LibraryManager) SaveNewItemFromBytes(data []byte, filename string, opts
 	} else if filepath.Ext(cleanName) == "" {
 		cleanName = cleanName + "." + ext
 	}
-	b64 := base64.StdEncoding.EncodeToString(data)
-	return m.ImportFromBase64WithOptions(cleanName, b64, opts)
+	return m.ImportFromBytesWithOptions(cleanName, data, opts)
 }
 
 func (m *LibraryManager) ReplaceItemWithBackup(itemID string, newData []byte, opts ReplaceItemOptions) (*Item, error) {

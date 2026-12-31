@@ -1,0 +1,145 @@
+{
+  "id": "official.ai-search",
+  "name": "AI Search",
+  "version": "2.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "action",
+  "main": "index.js",
+  "hooks": [
+    "mcpTool",
+    "search",
+    "indexItem"
+  ],
+  "description": "Installable local multimodal AI image search powered by an isolated SQLite sqlite-vec vector database and local vision-language embeddings, with dynamic MCP tools.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 80,
+  "extensions": [
+    "jpg",
+    "jpeg",
+    "png",
+    "webp",
+    "gif",
+    "bmp"
+  ],
+  "mimePrefixes": [
+    "image/"
+  ],
+  "builtin": false,
+  "capabilities": [
+    "search",
+    "sqlite-vec",
+    "mcp"
+  ],
+  "permissions": {
+    "assets": [
+      "read"
+    ],
+    "fs": [
+      "read",
+      "write"
+    ],
+    "sqlite": true,
+    "ml": true,
+    "mcp": true
+  },
+  "ui": {
+    "pages": [
+      {
+        "id": "search",
+        "title": "AI Search",
+        "mode": "native",
+        "nativeEntry": "native.js"
+      }
+    ],
+    "settings": {
+      "id": "settings",
+      "title": "AI Search Settings",
+      "mode": "native",
+      "nativeEntry": "settings.js"
+    },
+    "rail": [
+      {
+        "id": "ai-search",
+        "type": "page",
+        "title": "AI Search",
+        "page": "search",
+        "icon": "icon.svg"
+      }
+    ]
+  },
+  "mcp": {
+    "tools": [
+      {
+        "name": "ai_search",
+        "title": "AI Semantic Search",
+        "description": "Search the active Bowerbird library semantically by text, reference image item ID, or composed image+text using the plugin's isolated SQLite sqlite-vec vector database.",
+        "readOnly": true,
+        "idempotent": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "Natural language search query"
+            },
+            "reference_item_id": {
+              "type": "string",
+              "description": "Optional library item ID to find visually similar images"
+            },
+            "limit": {
+              "type": "integer",
+              "description": "Maximum results to return (default 20, max 100)"
+            },
+            "min_score": {
+              "type": "number",
+              "description": "Minimum cosine similarity score (0.0 to 1.0)"
+            }
+          }
+        }
+      },
+      {
+        "name": "ai_index_library",
+        "title": "Index Library for AI Search",
+        "description": "Compute embeddings for unindexed image assets in the active library and store them in the plugin's SQLite sqlite-vec vector database.",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "description": "Maximum number of new items to index in this batch (default 50)"
+            },
+            "rebuild": {
+              "type": "boolean",
+              "description": "When true, clear existing vector index before indexing"
+            }
+          }
+        }
+      },
+      {
+        "name": "ai_search_status",
+        "title": "AI Search Status",
+        "description": "Inspect the AI Search plugin's model state, SQLite vector database path, and indexed item count.",
+        "readOnly": true,
+        "idempotent": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    ]
+  },
+  "settings": [
+    {
+      "key": "mirror",
+      "label": "HuggingFace Mirror URL",
+      "type": "text",
+      "placeholder": "https://huggingface.co",
+      "default": ""
+    }
+  ],
+  "platforms": [
+    "desktop"
+  ]
+}

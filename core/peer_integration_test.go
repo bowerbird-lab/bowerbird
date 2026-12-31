@@ -217,3 +217,99 @@ func TestMultiClientPeerIntegration(t *testing.T) {
 		t.Fatalf("expected clientD to remain authorized, got %v", err)
 	}
 }
+
+func TestPeerBackendListsAllLibrariesAndSwitches(t *testing.T) {
+	root := t.TempDir()
+	userDataDir := filepath.Join(root, "userdata")
+	t.Setenv("BOWERBIRD_USER_DATA_DIR", userDataDir)
+
+	mgr := NewLibraryManager()
+	t.Cleanup(func() {
+		if mgr.mobileServer != nil {
+			_ = mgr.mobileServer.Stop()
+		}
+		_ = mgr.CloseLibrary()
+	})
+	svc := NewService(mgr)
+	AttachManager(svc, mgr)
+
+	libAlpha, err := mgr.CreateLibrary(root, "LibAlpha")
+	if err != nil {
+		t.Fatalf("CreateLibrary Alpha: %v", err)
+	}
+	pngBytes, _ := hex.DecodeString("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360606060000000050001a7e48b520000000049454e44ae426082")
+	imgA := filepath.Join(t.TempDir(), "alpha_only.png")
+	if err := os.WriteFile(imgA, pngBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.ImportFiles([]string{imgA}); err != nil {
+		t.Fatalf("ImportFiles Alpha: %v", err)
+	}
+
+	libBeta, err := mgr.CreateLibrary(root, "LibBeta")
+	if err != nil {
+		t.Fatalf("CreateLibrary Beta: %v", err)
+	}
+	imgB := filepath.Join(t.TempDir(), "beta_only.png")
+	if err := os.WriteFile(imgB, pngBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.ImportFiles([]string{imgB}); err != nil {
+		t.Fatalf("ImportFiles Beta: %v", err)
+	}
+
+	if err := svc.SetMobileServerEnabled(true); err != nil {
+		t.Fatalf("SetMobileServerEnabled: %v", err)
+	}
+	srv := mgr.GetMobileServer()
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", srv.GetPort())
+	ctx := context.Background()
+	client := connect.New(connect.Config{BaseURL: baseURL, DeviceID: "phone-1", DeviceName: "Phone", Platform: "ios"})
+	pr, err := client.Pair(ctx, srv.GetPairingCode())
+	if err != nil {
+		t.Fatalf("Pair: %v", err)
+	}
+	client.SetSession(baseURL, pr.Token)
+
+	st, err := client.Status(ctx)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if st.HostName == "" {
+		t.Fatalf("expected Status.HostName to be populated, got %+v", st)
+	}
+	if st.LibraryPath == "" || st.Name != "LibBeta" {
+		t.Fatalf("expected active library LibBeta in Status, got %+v", st)
+	}
+
+	libs, err := client.Libraries(ctx)
+	if err != nil {
+		t.Fatalf("Libraries: %v", err)
+	}
+	if len(libs) != 2 {
+		t.Fatalf("expected 2 libraries from peer backend, got %+v", libs)
+	}
+	foundAlpha, foundBeta := false, false
+	for _, l := range libs {
+		if l.Name == "LibAlpha" && filepath.Clean(l.Path) == filepath.Clean(libAlpha.Path) && !l.IsActive {
+			foundAlpha = true
+		}
+		if l.Name == "LibBeta" && filepath.Clean(l.Path) == filepath.Clean(libBeta.Path) && l.IsActive {
+			foundBeta = true
+		}
+	}
+	if !foundAlpha || !foundBeta {
+		t.Fatalf("unexpected Libraries response: %+v", libs)
+	}
+
+	if err := client.SwitchLibrary(ctx, connect.SwitchLibraryRequest{ID: libAlpha.ID}); err != nil {
+		t.Fatalf("SwitchLibrary by ID: %v", err)
+	}
+	page, err := client.List(ctx, connect.QuerySpec{}, connect.SortDesc, 0, 10)
+	if err != nil {
+		t.Fatalf("List after switch: %v", err)
+	}
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].Filename != "alpha_only.png" {
+		t.Fatalf("expected alpha_only.png after switching to LibAlpha, got %+v", page)
+	}
+}

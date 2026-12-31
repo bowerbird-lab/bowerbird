@@ -439,3 +439,49 @@ func TestVideoPreviewFitsAspectWithoutBlackBackground(t *testing.T) {
 		t.Fatalf("expected portrait video to fit aspect ratio instead of spanning stage width, got %.1fx%.1f", b.Size.Width, b.Size.Height)
 	}
 }
+
+func TestControllerTouchTapDoubleTapAndSwipeNav(t *testing.T) {
+	var taps int
+	var navDeltas []int
+	ctrl := NewController(nil, Options{
+		StagePadding:   -1,
+		EnableSwipeNav: true,
+		OnTap:          func(nsgocore.PressEvent) { taps++ },
+		OnNavigate:     func(delta int) { navDeltas = append(navDeltas, delta) },
+	})
+	ctrl.SetStageSize(390, 844)
+	ctrl.ConfigureForItem(true, 1200, 900)
+
+	ctrl.HandlePress(nsgocore.PressEvent{Position: nsgocore.Point{X: 195, Y: 422}})
+	if taps != 1 {
+		t.Fatalf("expected first tap to trigger OnTap, got %d", taps)
+	}
+	ctrl.HandlePress(nsgocore.PressEvent{Position: nsgocore.Point{X: 196, Y: 423}})
+	if taps != 1 {
+		t.Fatalf("expected quick second tap to zoom instead of calling OnTap again, got taps=%d", taps)
+	}
+	if st := ctrl.StateUntracked(); !approxEq(st.Zoom, 2.0, 1e-3) {
+		t.Fatalf("expected double tap to zoom to 2.0, got %v", st.Zoom)
+	}
+
+	ctrl.HandlePan(nsgocore.PanEvent{Phase: nsgocore.GestureBegan, Translation: nsgocore.Point{X: 0, Y: 0}})
+	ctrl.HandlePan(nsgocore.PanEvent{Phase: nsgocore.GestureChanged, Translation: nsgocore.Point{X: -90, Y: 5}})
+	ctrl.HandlePan(nsgocore.PanEvent{Phase: nsgocore.GestureEnded, Translation: nsgocore.Point{X: -90, Y: 5}})
+	if len(navDeltas) != 0 {
+		t.Fatalf("expected pan while zoomed not to trigger swipe navigation, got %v", navDeltas)
+	}
+	if ctrl.StateUntracked().OffsetX >= 0 {
+		t.Fatalf("expected pan while zoomed to move OffsetX negative, got %v", ctrl.StateUntracked().OffsetX)
+	}
+
+	ctrl.Reset()
+	ctrl.HandlePan(nsgocore.PanEvent{Phase: nsgocore.GestureBegan, Translation: nsgocore.Point{X: 0, Y: 0}})
+	ctrl.HandlePan(nsgocore.PanEvent{Phase: nsgocore.GestureChanged, Translation: nsgocore.Point{X: -95, Y: 8}})
+	ctrl.HandlePan(nsgocore.PanEvent{Phase: nsgocore.GestureEnded, Translation: nsgocore.Point{X: -95, Y: 8}})
+	ctrl.HandlePan(nsgocore.PanEvent{Phase: nsgocore.GestureBegan, Translation: nsgocore.Point{X: 0, Y: 0}})
+	ctrl.HandlePan(nsgocore.PanEvent{Phase: nsgocore.GestureChanged, Translation: nsgocore.Point{X: 95, Y: 4}})
+	ctrl.HandlePan(nsgocore.PanEvent{Phase: nsgocore.GestureEnded, Translation: nsgocore.Point{X: 95, Y: 4}})
+	if len(navDeltas) != 2 || navDeltas[0] != 1 || navDeltas[1] != -1 {
+		t.Fatalf("expected left/right swipes at 1x zoom to navigate [+1, -1], got %v", navDeltas)
+	}
+}

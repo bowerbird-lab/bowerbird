@@ -37,9 +37,9 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "pnpm run build && node --test test/*.test.mjs",
-    "check": "tsc --noEmit && pnpm run test",
-    "prepublishOnly": "pnpm run build"
+    "test": "bun run build && node --test test/*.test.mjs",
+    "check": "tsc --noEmit && bun run test",
+    "prepublishOnly": "bun run build"
   },
   "devDependencies": {
     "typescript": "^5.2.2"

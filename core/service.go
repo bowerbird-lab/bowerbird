@@ -72,6 +72,25 @@ func (s *Service) ReleaseWindow() {
 	s.acquired = false
 }
 
+func (s *Service) ReleaseActiveLibrary() {
+	if s == nil {
+		return
+	}
+	root := s.root()
+	if root == nil || root.pool == nil || s.mgr == nil {
+		return
+	}
+	oldMgr := s.mgr
+	if released, _ := root.pool.release(oldMgr); released {
+		s.acquired = false
+		if s.windowScoped {
+			s.mgr = nil
+		} else {
+			s.mgr = root
+		}
+	}
+}
+
 func (s *Service) SetManager(mgr *LibraryManager) {
 	s.mgr = mgr
 	if s.rootMgr == nil {
@@ -290,6 +309,21 @@ func (s *Service) QueryWorkspace(query string, sortOrder string, offset int, lim
 	return &page, nil
 }
 
+func (s *Service) ListLibraryItems(query string, sortOrder string, offset int, limit int) ([]Item, int, error) {
+	if s.mgr == nil {
+		return []Item{}, 0, nil
+	}
+	spec, err := ParseQuery(query)
+	if err != nil {
+		return nil, 0, err
+	}
+	page, err := s.mgr.queryPage(spec, sortOrder, offset, limit, nil, false, false)
+	if err != nil {
+		return nil, 0, err
+	}
+	return page.Items, page.Total, nil
+}
+
 func (s *Service) QueryWorkspaceIndex(query, sortOrder string, folderScope []string, onlyUnrated, trash bool) (*QueryPage, error) {
 	return s.QueryWorkspaceIndexContext(context.Background(), query, sortOrder, folderScope, onlyUnrated, trash)
 }
@@ -304,6 +338,24 @@ func (s *Service) QueryWorkspaceIndexContext(ctx context.Context, query, sortOrd
 	}
 	page, err := s.mgr.WorkspaceIndexContext(ctx, spec, sortOrder, folderScope, onlyUnrated, trash)
 	return &page, err
+}
+
+func (s *Service) QueryWorkspaceCompactIndexContext(ctx context.Context, query, sortOrder string, folderScope []string, onlyUnrated, trash bool) (*CompactWorkspaceIndex, error) {
+	if s.mgr == nil {
+		return &CompactWorkspaceIndex{}, nil
+	}
+	spec, err := ParseQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	return s.mgr.WorkspaceCompactIndexContext(ctx, spec, sortOrder, folderScope, onlyUnrated, trash)
+}
+
+func (s *Service) SearchQuickItems(query string, folderScope []string, trash bool, limit int) ([]Item, error) {
+	if s.mgr == nil {
+		return nil, nil
+	}
+	return s.mgr.SearchQuickItems(query, folderScope, trash, limit)
 }
 
 func (s *Service) GetWorkspaceItems(ids []string) ([]Item, error) {
@@ -366,118 +418,6 @@ func (s *Service) ClearCanvasPositions(scopeKey string) error {
 	return s.mgr.ClearCanvasPositions(scopeKey)
 }
 
-func (s *Service) ListCanvases() ([]CanvasSummary, error) {
-	if s.mgr == nil {
-		return []CanvasSummary{}, nil
-	}
-	return s.mgr.ListCanvases()
-}
-
-func (s *Service) GetCanvas(id string) (*Canvas, error) {
-	if s.mgr == nil {
-		return nil, ErrCoreNotInitialized
-	}
-	return s.mgr.GetCanvas(id)
-}
-
-func (s *Service) CreateCanvas(name string, itemIDs ...string) (*Canvas, error) {
-	if s.mgr == nil {
-		return nil, ErrCoreNotInitialized
-	}
-	return s.mgr.CreateCanvas(name, itemIDs...)
-}
-
-func (s *Service) RenameCanvas(id, name string) error {
-	if s.mgr == nil {
-		return ErrCoreNotInitialized
-	}
-	return s.mgr.RenameCanvas(id, name)
-}
-
-func (s *Service) DuplicateCanvas(id, newName string) (*Canvas, error) {
-	if s.mgr == nil {
-		return nil, ErrCoreNotInitialized
-	}
-	return s.mgr.DuplicateCanvas(id, newName)
-}
-
-func (s *Service) DeleteCanvas(id string) error {
-	if s.mgr == nil {
-		return ErrCoreNotInitialized
-	}
-	return s.mgr.DeleteCanvas(id)
-}
-
-func (s *Service) SaveCanvasData(id string, data CanvasData) error {
-	if s.mgr == nil {
-		return ErrCoreNotInitialized
-	}
-	return s.mgr.SaveCanvasData(id, data)
-}
-
-func (s *Service) AddItemsToCanvas(id string, itemIDs []string) (*Canvas, error) {
-	if s.mgr == nil {
-		return nil, ErrCoreNotInitialized
-	}
-	return s.mgr.AddItemsToCanvas(id, itemIDs)
-}
-
-func (s *Service) AddItemsToCanvasAt(id string, itemIDs []string, worldX, worldY float64) (*Canvas, error) {
-	if s.mgr == nil {
-		return nil, ErrCoreNotInitialized
-	}
-	return s.mgr.AddItemsToCanvasAt(id, itemIDs, worldX, worldY)
-}
-
-func (s *Service) ReorderCanvases(orderedIDs []string) error {
-	if s.mgr == nil {
-		return ErrCoreNotInitialized
-	}
-	return s.mgr.ReorderCanvases(orderedIDs)
-}
-
-func (s *Service) GetAIImageSettings() AIImageSettings {
-	if s.mgr == nil || s.mgr.userData == nil {
-		return DefaultAIImageSettings()
-	}
-	return s.mgr.userData.GetAIImageSettings()
-}
-
-func (s *Service) SetAIImageSettings(settings AIImageSettings) error {
-	if s.mgr == nil || s.mgr.userData == nil {
-		return ErrCoreNotInitialized
-	}
-	return s.mgr.userData.SetAIImageSettings(settings)
-}
-
-func (s *Service) GetCanvasBrushSettings() CanvasBrushSettings {
-	if s.mgr == nil || s.mgr.userData == nil {
-		return DefaultCanvasBrushSettings()
-	}
-	return s.mgr.userData.GetCanvasBrushSettings()
-}
-
-func (s *Service) SetCanvasBrushSettings(settings CanvasBrushSettings) error {
-	if s.mgr == nil || s.mgr.userData == nil {
-		return ErrCoreNotInitialized
-	}
-	return s.mgr.userData.SetCanvasBrushSettings(settings)
-}
-
-func (s *Service) GenerateAIImage(ctx context.Context, req AIImageGenerateRequest) (*AIImageGenerateResult, error) {
-	if s.mgr == nil {
-		return nil, ErrCoreNotInitialized
-	}
-	return s.mgr.GenerateAIImage(ctx, req)
-}
-
-func (s *Service) FetchAIImageModels(ctx context.Context, baseURL, apiKey string, useProxy bool) ([]string, error) {
-	if s.mgr == nil {
-		return nil, ErrCoreNotInitialized
-	}
-	return s.mgr.FetchAIImageModels(ctx, baseURL, apiKey, useProxy)
-}
-
 func (s *Service) ShrinkDBMemory() {
 	if s == nil {
 		return
@@ -531,6 +471,13 @@ func (s *Service) ImportFromBase64WithOptions(filename string, base64Data string
 		return nil, ErrCoreNotInitialized
 	}
 	return s.mgr.ImportFromBase64WithOptions(filename, base64Data, opts)
+}
+
+func (s *Service) ImportFromBytesWithOptions(filename string, data []byte, opts ImportItemOptions) (*Item, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.ImportFromBytesWithOptions(filename, data, opts)
 }
 
 func (s *Service) ImportFromURLWithOptions(rawURL string, opts ImportItemOptions) (*Item, error) {
@@ -1552,6 +1499,13 @@ func (s *Service) GetMCPActivity() mcpserver.ActivitySnapshot {
 	return mcpserver.ActivitySnapshot{}
 }
 
+func (s *Service) MCPServer() *mcpserver.Server {
+	if root := s.root(); root != nil && root.assetServer != nil {
+		return root.assetServer.MCPServer()
+	}
+	return nil
+}
+
 func (s *Service) GenerateMCPToken() (string, error) {
 	root := s.root()
 	if root == nil || root.userData == nil {
@@ -1599,6 +1553,14 @@ func (s *Service) GetBundledSkillMarkdown() string {
 	return BundledSkillMarkdown()
 }
 
+func (s *Service) GetSkillReferences() []skills.SkillReference {
+	return GetSkillReferences()
+}
+
+func (s *Service) SyncPluginSkills(refs []skills.SkillReference) error {
+	return SyncPluginSkills(refs)
+}
+
 func (s *Service) ListSkillInstallTargets() []SkillInstallTarget {
 	return ListSkillInstallTargets()
 }
@@ -1610,4 +1572,88 @@ func (s *Service) InstallSkillToTarget(targetID string) (string, error) {
 func (s *Service) OpenSkillsFolder() error {
 	_, _ = SyncBundledSkill()
 	return s.OpenFolder(BundledSkillDir())
+}
+
+func (s *Service) GetCrossLibrarySettings() CrossLibrarySettings {
+	root := s.root()
+	if root == nil || root.userData == nil {
+		return DefaultCrossLibrarySettings()
+	}
+	return root.userData.GetCrossLibrarySettings()
+}
+
+func (s *Service) SetCrossLibrarySettings(settings CrossLibrarySettings) error {
+	root := s.root()
+	if root == nil || root.userData == nil {
+		return ErrCoreNotInitialized
+	}
+	return root.userData.SetCrossLibrarySettings(settings)
+}
+
+func (s *Service) GetLibraryRegistry() map[string]LibraryRegistryEntry {
+	root := s.root()
+	if root == nil || root.userData == nil {
+		return map[string]LibraryRegistryEntry{}
+	}
+	return root.userData.GetLibraryRegistry()
+}
+
+func (s *Service) TransferItemsBetweenLibraries(req CrossLibraryTransferRequest) (*CrossLibraryTransferResult, error) {
+	mgr := s.mgr
+	if mgr == nil {
+		mgr = s.root()
+	}
+	if mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return mgr.TransferItemsBetweenLibraries(req)
+}
+
+func (s *Service) MaterializeLinkedItem(id string) (*Item, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.MaterializeLinkedItem(id)
+}
+
+func (s *Service) SetItemLinkSyncMode(id string, mode string) (*Item, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.SetItemLinkSyncMode(id, mode)
+}
+
+func (s *Service) BatchMaterializeLinkedItems(ids []string) (int, error) {
+	if s.mgr == nil {
+		return 0, ErrCoreNotInitialized
+	}
+	return s.mgr.BatchMaterializeLinkedItems(ids)
+}
+
+func (s *Service) BatchSetItemLinkSyncMode(ids []string, mode string) (int, error) {
+	if s.mgr == nil {
+		return 0, ErrCoreNotInitialized
+	}
+	return s.mgr.BatchSetItemLinkSyncMode(ids, mode)
+}
+
+func (s *Service) ScanCrossLibraryLinks() (*CrossLibraryLinkScanResult, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.ScanCrossLibraryLinks()
+}
+
+func (s *Service) RepairCrossLibraryLinks(itemIDs []string, fallbackLibraryPaths []string) (*CrossLibraryLinkRepairResult, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	return s.mgr.RepairCrossLibraryLinks(itemIDs, fallbackLibraryPaths)
+}
+
+func (s *Service) RemoveBrokenLibraryLinks(itemIDs []string) (int, error) {
+	if s.mgr == nil {
+		return 0, ErrCoreNotInitialized
+	}
+	return s.mgr.RemoveBrokenLibraryLinks(itemIDs)
 }

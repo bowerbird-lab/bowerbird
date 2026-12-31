@@ -39,18 +39,37 @@ const (
 )
 
 type InspectorPluginAction struct {
-	PluginID string
-	ActionID string
-	Title    string
-	WindowID string
+	PluginID  string
+	ActionID  string
+	Type      string
+	Title     string
+	WindowID  string
+	IconPath  string
+	Dir       string
+	Placement string
 }
 
 type RailPluginAction struct {
 	ID       string
 	PluginID string
 	ActionID string
+	Type     string
 	Title    string
 	WindowID string
+	PageID   string
+	IconPath string
+	Dir      string
+	IsRemote bool
+}
+
+type SearchPluginAction struct {
+	ID       string
+	PluginID string
+	ActionID string
+	Type     string
+	Title    string
+	WindowID string
+	PageID   string
 	IconPath string
 	Dir      string
 	IsRemote bool
@@ -276,18 +295,58 @@ func (h *Host) InspectorPluginActions(item core.Item) []InspectorPluginAction {
 		if !pluginMatchesItem(pl.Manifest, item) {
 			continue
 		}
+		hasPreview := strings.TrimSpace(pl.Manifest.Preview.NativeEntry) != "" ||
+			strings.TrimSpace(pl.Manifest.Preview.Entry) != "" ||
+			strings.TrimSpace(pl.Manifest.Native) != ""
 		for _, act := range pl.Manifest.UI.Inspector {
-			if act.Type != "window" || act.Window == "" {
-				continue
+			iconPath := strings.TrimSpace(act.Icon)
+			if iconPath == "" {
+				iconPath = strings.TrimSpace(pl.Manifest.Icon)
 			}
-			out = append(out, InspectorPluginAction{
-				PluginID: pl.Manifest.ID,
-				ActionID: act.ID,
-				Title:    act.Title,
-				WindowID: act.Window,
-			})
+			placement := strings.ToLower(strings.TrimSpace(act.Placement))
+			switch act.Type {
+			case "window":
+				if act.Window == "" {
+					continue
+				}
+				if placement == "" {
+					placement = "footer"
+				}
+				out = append(out, InspectorPluginAction{
+					PluginID:  pl.Manifest.ID,
+					ActionID:  act.ID,
+					Type:      "window",
+					Title:     act.Title,
+					WindowID:  act.Window,
+					IconPath:  iconPath,
+					Dir:       pl.Dir,
+					Placement: placement,
+				})
+			case "preview":
+				if !hasPreview {
+					continue
+				}
+				if placement == "" {
+					placement = "more"
+				}
+				out = append(out, InspectorPluginAction{
+					PluginID:  pl.Manifest.ID,
+					ActionID:  act.ID,
+					Type:      "preview",
+					Title:     act.Title,
+					IconPath:  iconPath,
+					Dir:       pl.Dir,
+					Placement: placement,
+				})
+			}
 		}
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PluginID != out[j].PluginID {
+			return out[i].PluginID < out[j].PluginID
+		}
+		return out[i].ActionID < out[j].ActionID
+	})
 	return out
 }
 
@@ -301,27 +360,121 @@ func (h *Host) RailPluginActions() []RailPluginAction {
 			continue
 		}
 		for _, act := range pl.Manifest.UI.Rail {
-			if act.Type != "window" || act.Window == "" {
-				continue
-			}
-			entry, ok := resolvePluginWindowEntry(pl, act.Window)
-			if !ok {
-				continue
-			}
 			iconPath := strings.TrimSpace(act.Icon)
 			if iconPath == "" {
 				iconPath = strings.TrimSpace(pl.Manifest.Icon)
 			}
-			out = append(out, RailPluginAction{
-				ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
-				PluginID: pl.Manifest.ID,
-				ActionID: act.ID,
-				Title:    act.Title,
-				WindowID: act.Window,
-				IconPath: iconPath,
-				Dir:      pl.Dir,
-				IsRemote: strings.TrimSpace(entry.URL) != "",
-			})
+			switch act.Type {
+			case "window":
+				if act.Window == "" {
+					continue
+				}
+				entry, ok := resolvePluginWindowEntry(pl, act.Window)
+				if !ok {
+					continue
+				}
+				out = append(out, RailPluginAction{
+					ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
+					PluginID: pl.Manifest.ID,
+					ActionID: act.ID,
+					Type:     "window",
+					Title:    act.Title,
+					WindowID: act.Window,
+					IconPath: iconPath,
+					Dir:      pl.Dir,
+					IsRemote: strings.TrimSpace(entry.URL) != "",
+				})
+			case "page":
+				if act.Page == "" {
+					continue
+				}
+				if _, ok := resolvePluginPageEntry(pl, act.Page); !ok {
+					continue
+				}
+				out = append(out, RailPluginAction{
+					ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
+					PluginID: pl.Manifest.ID,
+					ActionID: act.ID,
+					Type:     "page",
+					Title:    act.Title,
+					PageID:   act.Page,
+					IconPath: iconPath,
+					Dir:      pl.Dir,
+				})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PluginID != out[j].PluginID {
+			return out[i].PluginID < out[j].PluginID
+		}
+		return out[i].ActionID < out[j].ActionID
+	})
+	return out
+}
+
+func (h *Host) SearchPluginActions() []SearchPluginAction {
+	if h == nil || h.pluginHost == nil {
+		return nil
+	}
+	var out []SearchPluginAction
+	for _, pl := range h.pluginHost.Plugins() {
+		if !pl.Enabled || len(pl.Manifest.UI.Search) == 0 {
+			continue
+		}
+		for _, act := range pl.Manifest.UI.Search {
+			iconPath := strings.TrimSpace(act.Icon)
+			if iconPath == "" {
+				iconPath = strings.TrimSpace(pl.Manifest.Icon)
+			}
+			switch act.Type {
+			case "window":
+				if act.Window == "" {
+					continue
+				}
+				entry, ok := resolvePluginWindowEntry(pl, act.Window)
+				if !ok {
+					continue
+				}
+				out = append(out, SearchPluginAction{
+					ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
+					PluginID: pl.Manifest.ID,
+					ActionID: act.ID,
+					Type:     "window",
+					Title:    act.Title,
+					WindowID: act.Window,
+					IconPath: iconPath,
+					Dir:      pl.Dir,
+					IsRemote: strings.TrimSpace(entry.URL) != "",
+				})
+			case "page":
+				if act.Page == "" {
+					continue
+				}
+				if _, ok := resolvePluginPageEntry(pl, act.Page); !ok {
+					continue
+				}
+				out = append(out, SearchPluginAction{
+					ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
+					PluginID: pl.Manifest.ID,
+					ActionID: act.ID,
+					Type:     "page",
+					Title:    act.Title,
+					PageID:   act.Page,
+					IconPath: iconPath,
+					Dir:      pl.Dir,
+				})
+			case "aiSearch":
+				out = append(out, SearchPluginAction{
+					ID:       "plugin:" + pl.Manifest.ID + ":" + act.ID,
+					PluginID: pl.Manifest.ID,
+					ActionID: act.ID,
+					Type:     "aiSearch",
+					Title:    act.Title,
+					IconPath: iconPath,
+					Dir:      pl.Dir,
+				})
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -706,7 +859,7 @@ func renderPluginWindowDragBar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 				},
 			},
 			renderPluginIcon(cx, host, pl.Manifest.ID, pl, 20, 11, 6),
-			ui.Text(pl.Manifest.Name, 12.5, ui.Semibold, colors.Text),
+			appui.Text(pl.Manifest.Name, 12.5, ui.Semibold, colors.Text),
 			nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 				tab, ok := sess.activeTab()
 				if !ok {
@@ -723,7 +876,7 @@ func renderPluginWindowDragBar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 						Gap:        6,
 					},
 					Children: []nsgocore.Node{
-						ui.Text("/", 12, ui.Regular, func() nsgocore.Color { return colors.Muted().Faded(0.6) }),
+						appui.Text("/", 12, ui.Regular, func() nsgocore.Color { return colors.Muted().Faded(0.6) }),
 						nsgocore.View{
 							Style: nsgocore.Style{MaxWidth: nsgocore.Pt(240), Overflow: nsgocore.Hidden},
 							Children: []nsgocore.Node{
@@ -731,7 +884,7 @@ func renderPluginWindowDragBar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 									Content:   pageTitle,
 									MaxLines:  1,
 									Style:     nsgocore.Style{FontSize: 12.5, FontWeight: ui.Medium},
-									StyleFunc: ui.Colored(colors.Muted),
+									StyleFunc: appui.Colored(colors.Muted),
 								},
 							},
 						},
@@ -884,7 +1037,7 @@ func renderPluginWindowMoreMenu(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle,
 								Content:   label,
 								MaxLines:  1,
 								Style:     nsgocore.Style{FontSize: 12.5, FlexGrow: 1},
-								StyleFunc: ui.Colored(fg),
+								StyleFunc: appui.Colored(fg),
 							},
 						},
 					}
@@ -1061,7 +1214,7 @@ func renderPluginWindowSidebar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 				return colors.Muted()
 			}))
 		} else {
-			tileChildren = append(tileChildren, ui.Text(pluginTabMonogram(title), 11.5, ui.Semibold, func() nsgocore.Color {
+			tileChildren = append(tileChildren, appui.Text(pluginTabMonogram(title), 11.5, ui.Semibold, func() nsgocore.Color {
 				return nsgocore.RGB(0xFFFFFF)
 			}))
 		}
@@ -1082,7 +1235,7 @@ func renderPluginWindowSidebar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 					ZIndex:         2,
 				},
 				Children: []nsgocore.Node{
-					ui.Text(fmt.Sprintf("%d", t.Badge), 9.5, ui.Bold, func() nsgocore.Color {
+					appui.Text(fmt.Sprintf("%d", t.Badge), 9.5, ui.Bold, func() nsgocore.Color {
 						return nsgocore.RGB(0xFFFFFF)
 					}),
 				},
@@ -1250,7 +1403,7 @@ func renderPluginWindowSidebar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 					}
 				},
 				Children: []nsgocore.Node{
-					ui.Text(tr.T("pluginWindow.pinned"), 10.5, ui.Medium, colors.Muted),
+					appui.Text(tr.T("pluginWindow.pinned"), 10.5, ui.Medium, colors.Muted),
 				},
 			})
 			for _, t := range pinned {
@@ -1290,8 +1443,8 @@ func renderPluginWindowSidebar(cx *nsgocore.Scope, host *Host, tr *i18n.Bundle, 
 				}
 			},
 			Children: []nsgocore.Node{
-				ui.Text(tr.T("pluginWindow.openPages"), 10.5, ui.Medium, colors.Muted),
-				ui.Text(fmt.Sprintf("%d", len(open)), 10.5, ui.Regular, colors.Muted),
+				appui.Text(tr.T("pluginWindow.openPages"), 10.5, ui.Medium, colors.Muted),
+				appui.Text(fmt.Sprintf("%d", len(open)), 10.5, ui.Regular, colors.Muted),
 			},
 		})
 		for _, t := range open {

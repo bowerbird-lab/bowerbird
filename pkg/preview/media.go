@@ -5,6 +5,7 @@ import (
 	"image"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -171,7 +172,7 @@ func renderFallbackState(cx *nsgocore.Scope, spec Spec, item Item, detail string
 		thumb.FileIconFunc(cx, item.Extension, string(item.Kind), sizeFn, styleOverride...),
 	}
 	if item.Name != "" {
-		children = append(children, ui.Text(item.Name, 15, ui.Semibold, colors.Text))
+		children = append(children, appui.Text(item.Name, 15, ui.Semibold, colors.Text))
 	}
 	if sub != "" {
 		children = append(children, nsgocore.Text{
@@ -182,7 +183,7 @@ func renderFallbackState(cx *nsgocore.Scope, spec Spec, item Item, detail string
 				TextAlign:  nsgocore.TextAlignCenter,
 				MaxWidth:   nsgocore.Pt(340),
 			},
-			StyleFunc: ui.Colored(colors.Muted),
+			StyleFunc: appui.Colored(colors.Muted),
 		})
 	}
 	if spec.Labels.OpenWithDefault != "" && onOpen != nil {
@@ -213,22 +214,28 @@ func ViewportImage(
 	sourceFunc func() nsgocore.ImageSource,
 	onError func(error),
 ) nsgocore.Node {
-	return renderViewportImage(ctrl, sourceFunc, onError)
+	return renderViewportImage(ctrl, sourceFunc, nsgocore.ImageSource{}, onError)
 }
 
 type ImageFrameHost struct {
-	ctrl    *Controller
-	srcSig  *nsgocore.Signal[nsgocore.ImageSource]
-	verSig  *nsgocore.Signal[uint64]
-	hasSig  *nsgocore.Signal[bool]
+	ctrl           *Controller
+	srcSig         *nsgocore.Signal[nsgocore.ImageSource]
+	placeholderSig *nsgocore.Signal[nsgocore.ImageSource]
+	fallbackPath   *nsgocore.Signal[string]
+	useFallback    *nsgocore.Signal[bool]
+	verSig         *nsgocore.Signal[uint64]
+	hasSig         *nsgocore.Signal[bool]
 }
 
 func NewImageFrameHost(cx *nsgocore.Scope, ctrl *Controller) *ImageFrameHost {
 	return &ImageFrameHost{
-		ctrl:   ctrl,
-		srcSig: nsgocore.NewSignalFunc(cx, nsgocore.ImageSource{}, nil),
-		verSig: nsgocore.NewSignal[uint64](cx, 0),
-		hasSig: nsgocore.NewSignal(cx, false),
+		ctrl:           ctrl,
+		srcSig:         nsgocore.NewSignalFunc(cx, nsgocore.ImageSource{}, nil),
+		placeholderSig: nsgocore.NewSignalFunc(cx, nsgocore.ImageSource{}, nil),
+		fallbackPath:   nsgocore.NewSignal(cx, ""),
+		useFallback:    nsgocore.NewSignal(cx, false),
+		verSig:         nsgocore.NewSignal[uint64](cx, 0),
+		hasSig:         nsgocore.NewSignal(cx, false),
 	}
 }
 
@@ -243,10 +250,45 @@ func (h *ImageFrameHost) SetRGBA(rgba *image.RGBA) {
 	}
 	nextVer := h.verSig.Get() + 1
 	h.verSig.Set(nextVer)
+	h.placeholderSig.Set(nsgocore.ImageSource{})
+	h.fallbackPath.Set("")
+	h.useFallback.Set(false)
 	h.srcSig.Set(nsgocore.ImageSource{
 		Pixels:  rgba,
 		Version: nextVer,
 	})
+	h.hasSig.Set(true)
+}
+
+func (h *ImageFrameHost) SetFile(path, placeholderPath string, natW, natH int) {
+	if h == nil {
+		return
+	}
+	path = strings.TrimSpace(path)
+	placeholderPath = strings.TrimSpace(placeholderPath)
+	if path == "" {
+		path = placeholderPath
+	}
+	if path == "" {
+		return
+	}
+	if h.ctrl != nil && natW > 0 && natH > 0 {
+		h.ctrl.SetNaturalSize(float64(natW), float64(natH))
+	}
+	nextVer := h.verSig.Get() + 1
+	h.verSig.Set(nextVer)
+	var ph nsgocore.ImageSource
+	if placeholderPath != "" && placeholderPath != path {
+		ph = nsgocore.Src(placeholderPath)
+		h.fallbackPath.Set(placeholderPath)
+	} else {
+		h.fallbackPath.Set("")
+	}
+	h.placeholderSig.Set(ph)
+	h.useFallback.Set(false)
+	src := nsgocore.Src(path)
+	src.Version = nextVer
+	h.srcSig.Set(src)
 	h.hasSig.Set(true)
 }
 
@@ -259,6 +301,9 @@ func (h *ImageFrameHost) SetSource(src nsgocore.ImageSource, natW, natH int) {
 	}
 	nextVer := h.verSig.Get() + 1
 	h.verSig.Set(nextVer)
+	h.placeholderSig.Set(nsgocore.ImageSource{})
+	h.fallbackPath.Set("")
+	h.useFallback.Set(false)
 	src.Version = nextVer
 	h.srcSig.Set(src)
 	h.hasSig.Set(true)
@@ -269,6 +314,9 @@ func (h *ImageFrameHost) Clear() {
 		return
 	}
 	h.hasSig.Set(false)
+	h.useFallback.Set(false)
+	h.fallbackPath.Set("")
+	h.placeholderSig.Set(nsgocore.ImageSource{})
 	h.srcSig.Set(nsgocore.ImageSource{})
 }
 
@@ -283,19 +331,34 @@ func (h *ImageFrameHost) Render(onError func(error)) nsgocore.Node {
 	if h == nil {
 		return nil
 	}
-	return ViewportImage(
+	return renderViewportImage(
 		h.ctrl,
 		func() nsgocore.ImageSource {
 			_ = h.verSig.Get()
+			if h.useFallback.Get() {
+				if fb := h.fallbackPath.Get(); fb != "" {
+					return nsgocore.Src(fb)
+				}
+			}
 			return h.srcSig.Get()
 		},
-		onError,
+		h.placeholderSig.GetUntracked(),
+		func(err error) {
+			if !h.useFallback.Get() && h.fallbackPath.Get() != "" {
+				h.useFallback.Set(true)
+				return
+			}
+			if onError != nil {
+				onError(err)
+			}
+		},
 	)
 }
 
 func renderViewportImage(
 	ctrl *Controller,
 	sourceFunc func() nsgocore.ImageSource,
+	placeholder nsgocore.ImageSource,
 	onError func(error),
 ) nsgocore.Node {
 	vp := ctrl.State
@@ -311,9 +374,10 @@ func renderViewportImage(
 		},
 		Children: []nsgocore.Node{
 			nsgocore.Image{
-				TestID:     "preview-image",
-				SourceFunc: sourceFunc,
-				ResizeMode: nsgocore.Contain,
+				TestID:      "preview-image",
+				SourceFunc:  sourceFunc,
+				Placeholder: placeholder,
+				ResizeMode:  nsgocore.Contain,
 				StyleFunc: func() nsgocore.Style {
 					st := vp()
 					rect := st.ImageRect()
@@ -352,6 +416,11 @@ func renderImagePreview(cx *nsgocore.Scope, spec Spec, ctrl *Controller, item It
 		return wrapCenteredStage(ctrl.State, renderFallbackState(cx, spec, item, spec.Labels.ImageLoadFailed, ctrl.State))
 	}
 
+	var placeholder nsgocore.ImageSource
+	if thumbPath != "" && thumbPath != primaryPath {
+		placeholder = nsgocore.Src(thumbPath)
+	}
+
 	return nsgocore.Dynamic(func(cx *nsgocore.Scope) nsgocore.Node {
 		if msg := loadErr.Get(); msg != "" {
 			return wrapCenteredStage(ctrl.State, renderFallbackState(cx, spec, item, msg, ctrl.State))
@@ -364,6 +433,7 @@ func renderImagePreview(cx *nsgocore.Scope, spec Spec, ctrl *Controller, item It
 				}
 				return nsgocore.Src(primaryPath)
 			},
+			placeholder,
 			func(err error) {
 				if !useFallback.Get() && thumbPath != "" && thumbPath != primaryPath {
 					useFallback.Set(true)
@@ -449,7 +519,7 @@ func renderRasterPreview(cx *nsgocore.Scope, spec Spec, ctrl *Controller, item I
 				Style:  nsgocore.Style{AlignItems: nsgocore.AlignCenter, Gap: 10},
 				Children: []nsgocore.Node{
 					ui.Spinner{Size: 28},
-					ui.Text(item.Name, 12, ui.Regular, colors.Muted),
+					appui.Text(item.Name, 12, ui.Regular, colors.Muted),
 				},
 			})
 		}
@@ -467,6 +537,7 @@ func renderRasterPreview(cx *nsgocore.Scope, spec Spec, ctrl *Controller, item I
 					Version: verSig.Get(),
 				}
 			},
+			nsgocore.ImageSource{},
 			func(err error) {
 				if !useThumbFallback.Get() && thumbPath != "" {
 					useThumbFallback.Set(true)
@@ -554,7 +625,7 @@ func renderDocumentPreview(cx *nsgocore.Scope, spec Spec, vp func() ViewportStat
 							Content:    textSig.Get(),
 							Selectable: nsgocore.SelectableOn,
 							Style:      nsgocore.Style{FontSize: 13, LineHeight: 20, Width: nsgocore.Pct(100)},
-							StyleFunc:  ui.Colored(colors.Text),
+							StyleFunc:  appui.Colored(colors.Text),
 						},
 					},
 				},
@@ -563,7 +634,20 @@ func renderDocumentPreview(cx *nsgocore.Scope, spec Spec, vp func() ViewportStat
 	})
 }
 
+var previewHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 func readFilePrefix(path string, limit int64) ([]byte, error) {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		resp, err := previewHTTPClient.Get(path)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		return io.ReadAll(io.LimitReader(resp.Body, limit))
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -606,8 +690,8 @@ func renderAudioPreview(cx *nsgocore.Scope, labels Labels, item Item) nsgocore.N
 					nsgocore.View{
 						Style: nsgocore.Style{Gap: 2},
 						Children: []nsgocore.Node{
-							ui.Text(item.Name, 14, ui.Semibold, colors.Text),
-							ui.Text(labels.AudioHint, 11, ui.Regular, colors.Muted),
+							appui.Text(item.Name, 14, ui.Semibold, colors.Text),
+							appui.Text(labels.AudioHint, 11, ui.Regular, colors.Muted),
 						},
 					},
 				},
@@ -634,7 +718,7 @@ func renderAudioPreview(cx *nsgocore.Scope, labels Labels, item Item) nsgocore.N
 					JustifyContent: nsgocore.JustifySpaceBetween,
 				},
 				Children: []nsgocore.Node{
-					ui.Textf(func() string {
+					appui.Textf(func() string {
 						return formatDuration(pos.Get()) + " / " + formatDuration(dur.Get())
 					}, 12, ui.Regular, colors.Muted),
 					appui.Button(appui.ButtonSpec{

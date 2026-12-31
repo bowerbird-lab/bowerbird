@@ -23,7 +23,6 @@ import (
 )
 
 const (
-	AISearchPluginID           = "builtin.ai-search"
 	AISearchStatusChangedEvent = "aisearch:status"
 
 	AISearchStrictnessRelaxed  = "relaxed"
@@ -2099,6 +2098,60 @@ func (s *Service) AISearchWorkspace(req AISearchRequest) (*AISearchResult, error
 		return nil, ErrCoreNotInitialized
 	}
 	return s.mgr.AISearchWorkspace(req)
+}
+
+func (s *Service) EmbedAIText(text string) ([]float32, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	root := s.root()
+	if root == nil || root.aiSearch == nil {
+		return nil, errors.New("ai search engine unavailable")
+	}
+	if err := root.aiSearch.LoadModel(s.mgr); err != nil {
+		return nil, err
+	}
+	model := root.aiSearch.currentModel()
+	if model == nil {
+		return nil, errors.New("ai model not loaded")
+	}
+	return model.EncodeText(text)
+}
+
+func (s *Service) EmbedAIImage(imagePath string) ([]float32, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	root := s.root()
+	if root == nil || root.aiSearch == nil {
+		return nil, errors.New("ai search engine unavailable")
+	}
+	if err := root.aiSearch.LoadModel(s.mgr); err != nil {
+		return nil, err
+	}
+	model := root.aiSearch.currentModel()
+	if model == nil {
+		return nil, errors.New("ai model not loaded")
+	}
+	return model.EncodeImageFile(imagePath)
+}
+
+func (s *Service) EmbedAIComposed(imagePath, text string) ([]float32, error) {
+	if s.mgr == nil {
+		return nil, ErrCoreNotInitialized
+	}
+	root := s.root()
+	if root == nil || root.aiSearch == nil {
+		return nil, errors.New("ai search engine unavailable")
+	}
+	if err := root.aiSearch.LoadModel(s.mgr); err != nil {
+		return nil, err
+	}
+	model := root.aiSearch.currentModel()
+	if model == nil {
+		return nil, errors.New("ai model not loaded")
+	}
+	return model.EncodeComposedFile(imagePath, text)
 }
 
 func (s *Service) ResolveActiveProxyForURL(targetURL string) string {

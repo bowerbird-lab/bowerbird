@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"runtime/debug"
 	"syscall"
 
 	"bowerbird/core"
@@ -56,6 +57,9 @@ func maybeRunMCPStdio() bool {
 }
 
 func main() {
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(75)
+	}
 	if maybeRunMCPStdio() {
 		return
 	}

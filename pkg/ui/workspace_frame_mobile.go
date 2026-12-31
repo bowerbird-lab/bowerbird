@@ -694,7 +694,7 @@ func renderMobileWorkspaceFrame(cx *nsgocore.Scope, spec FrameSpec) nsgocore.Nod
 					return nsgocore.Style{BorderColor: colors.Border()}
 				},
 				Children: []nsgocore.Node{
-					ui.Text(title, 15, ui.Semibold, colors.Text),
+					Text(title, 15, ui.Semibold, colors.Text),
 					IconButton(IconButtonSpec{
 						TestID: "mobile-inspector-close",
 						Icon:   icons.X,

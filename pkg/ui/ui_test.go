@@ -686,9 +686,9 @@ func TestDesktopWindowLayout_InsetAndPlain(t *testing.T) {
 		return DesktopWindowLayout(cx, DesktopShellSpec{
 			TestID:              "test-desktop-shell",
 			InsetUI:             true,
-			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
-			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
-			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Sidebar:             []nsgocore.Node{Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
 			SidebarOpen:         open.Get,
 			OnToggleSidebar:     func() { open.Set(!open.Get()) },
 			DefaultSidebarWidth: 220,
@@ -711,9 +711,9 @@ func TestDesktopWindowLayout_InsetAndPlain(t *testing.T) {
 			TestID:              "test-plain-shell",
 			InsetUI:             false,
 			FixedSidebar:        true,
-			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
-			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
-			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Sidebar:             []nsgocore.Node{Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
 			DefaultSidebarWidth: 220,
 		})
 	}, nsgotest.Size(960, 640), nsgotest.Environment(nsgocore.Environment{
@@ -742,10 +742,10 @@ func TestDesktopWindowLayout_RightInspectorInsetPadding(t *testing.T) {
 		return DesktopWindowLayout(cx, DesktopShellSpec{
 			TestID:              "test-inspector-inset",
 			InsetUI:             true,
-			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
-			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
-			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
-			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Sidebar:             []nsgocore.Node{Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
 			SidebarOpen:         sidebarOpen.Get,
 			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
 			DefaultSidebarWidth: 220,
@@ -802,10 +802,10 @@ func TestDesktopWindowLayout_InsetBorderAndShadow(t *testing.T) {
 		return DesktopWindowLayout(cx, DesktopShellSpec{
 			TestID:              "test-inset-chrome",
 			InsetUI:             true,
-			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
-			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
-			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
-			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Sidebar:             []nsgocore.Node{Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
 			SidebarOpen:         sidebarOpen.Get,
 			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
 			DefaultSidebarWidth: 220,
@@ -873,10 +873,10 @@ func TestDesktopWindowLayout_ReducedMotionSetting(t *testing.T) {
 		return DesktopWindowLayout(cx, DesktopShellSpec{
 			TestID:              "test-motion-setting",
 			InsetUI:             true,
-			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
-			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
-			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
-			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Sidebar:             []nsgocore.Node{Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
 			SidebarOpen:         sidebarOpen.Get,
 			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
 			DefaultSidebarWidth: 220,
@@ -958,10 +958,10 @@ func TestDesktopWindowLayout_MotionModeFollowsSystemAndOverrides(t *testing.T) {
 		return DesktopWindowLayout(cx, DesktopShellSpec{
 			TestID:              "test-motion-mode",
 			InsetUI:             true,
-			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
-			Header:              HeaderSlot{Content: []nsgocore.Node{nsui.Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
-			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
-			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Sidebar:             []nsgocore.Node{Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Header:              HeaderSlot{Content: []nsgocore.Node{Text("Header", 13, nsui.Semibold, nsui.ColorsOf(cx).Text)}},
+			Content:             []nsgocore.Node{Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
 			SidebarOpen:         sidebarOpen.Get,
 			OnToggleSidebar:     func() { sidebarOpen.Set(!sidebarOpen.Get()) },
 			DefaultSidebarWidth: 220,
@@ -1212,10 +1212,10 @@ func TestDesktopWindowLayout_InsetRailBorderNotClipped(t *testing.T) {
 		return DesktopWindowLayout(cx, DesktopShellSpec{
 			TestID:              "test-inset-rail",
 			ShellLayout:         ShellLayoutInset,
-			Rail:                []nsgocore.Node{nsui.Text("R", 12, nsui.Medium, nsui.ColorsOf(cx).Text)},
-			Sidebar:             []nsgocore.Node{nsui.Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
-			Content:             []nsgocore.Node{nsui.Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
-			Right:               []nsgocore.Node{nsui.Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Rail:                []nsgocore.Node{Text("R", 12, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Sidebar:             []nsgocore.Node{Text("Nav", 13, nsui.Medium, nsui.ColorsOf(cx).Text)},
+			Content:             []nsgocore.Node{Text("Body", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
+			Right:               []nsgocore.Node{Text("Detail", 13, nsui.Regular, nsui.ColorsOf(cx).Text)},
 			SidebarOpen:         func() bool { return true },
 			InspectorOpen:       func() bool { return true },
 			DefaultSidebarWidth: 220,
@@ -1238,5 +1238,93 @@ func TestDesktopWindowLayout_InsetRailBorderNotClipped(t *testing.T) {
 	app.Settle()
 	if content := app.Find("id:content"); content.Style.BorderWidth != 1 || content.Style.BorderColor == 0 {
 		t.Fatalf("expected floating inset content to keep BorderWidth=1, got %+v", content.Style)
+	}
+}
+
+func TestMobileContextMenuBottomSheetHeightCapAndSubmenu(t *testing.T) {
+	theme := sharedtheme.BuildCoreTheme(nil, nil, 0)
+	var ctrl *ContextMenuController
+	var rootScope *nsgocore.Scope
+	var picked string
+
+	app := nsgotest.Start(t, func(cx *nsgocore.Scope) nsgocore.Node {
+		cx.SetTheme(theme)
+		rootScope = cx
+		ctrl = NewContextMenuController(cx)
+		return nsgocore.View{
+			Style: nsgocore.Style{Width: nsgocore.Pt(390), Height: nsgocore.Pt(844)},
+			Children: []nsgocore.Node{
+				ContextMenuHost(cx, ctrl, ContextMenuHostOptions{
+					BackLabel:  func() string { return "Back" },
+					CloseLabel: func() string { return "Close" },
+					Title:      func() string { return "More actions" },
+				}),
+			},
+		}
+	}, nsgotest.Size(390, 844), nsgotest.Environment(nsgocore.Environment{
+		OS:    nsgocore.OSIOS,
+		Idiom: nsgocore.IdiomPhone,
+	}))
+
+	items := make([]desktop.MenuItem, 0, 26)
+	items = append(items, desktop.MenuItem{
+		Label: "Add to Folder",
+		Items: []desktop.MenuItem{
+			{Label: "Refs Folder", OnSelect: func() { picked = "refs" }},
+		},
+	})
+	for i := 0; i < 24; i++ {
+		if i == 8 || i == 16 {
+			items = append(items, desktop.MenuItem{Separator: true})
+		}
+		label := "Action " + string(rune('A'+(i%26)))
+		items = append(items, desktop.MenuItem{Label: label, OnSelect: func() { picked = label }})
+	}
+
+	app.Post(func() {
+		ctrl.Show(rootScope, items, nsgocore.Point{X: 120, Y: 300}, UIStyleDefault)
+	})
+	app.Settle()
+
+	sheet := app.Find("id:app-context-menu")
+	bounds := sheet.Bounds()
+	if bounds.Size.Height > 844*0.66 {
+		t.Fatalf("expected mobile context menu sheet height capped <= 66%% of 844pt, got %.1f", bounds.Size.Height)
+	}
+	if bounds.Origin.Y < 260 {
+		t.Fatalf("expected mobile context menu sheet to stay well below top status bar, got Origin.Y=%.1f", bounds.Origin.Y)
+	}
+	app.Find("id:app-context-menu-scroll")
+
+	app.Press("text:Add to Folder")
+	app.Settle()
+	app.Find("id:app-context-menu-back")
+	app.Find("text:Refs Folder")
+
+	app.Press("id:app-context-menu-back")
+	app.Settle()
+	if app.Exists("id:app-context-menu-back") {
+		t.Fatal("expected back button to return to root context menu")
+	}
+
+	app.Press("text:Add to Folder")
+	app.Settle()
+	app.Press("text:Refs Folder")
+	app.Settle()
+	if picked != "refs" {
+		t.Fatalf("picked = %q, want refs", picked)
+	}
+	if ctrl.IsOpen() || app.Exists("id:app-context-menu") {
+		t.Fatal("expected selecting submenu action to close mobile context menu sheet")
+	}
+
+	app.Post(func() {
+		ctrl.Show(rootScope, items, nsgocore.Point{X: 120, Y: 300}, UIStyleDefault)
+	})
+	app.Settle()
+	app.Press("id:app-context-menu-close")
+	app.Settle()
+	if ctrl.IsOpen() || app.Exists("id:app-context-menu") {
+		t.Fatal("expected close button to dismiss mobile context menu sheet")
 	}
 }

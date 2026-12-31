@@ -22,8 +22,35 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 	urlSig := nsgocore.NewSignal(cx, "")
 	newTagSig := nsgocore.NewSignal(cx, "")
 	addingTag := nsgocore.NewSignal(cx, false)
-	dirtySig := nsgocore.NewSignal(cx, false)
+	var saved core.Item
 	lastItemID := ""
+
+	persistMobileDetails := func(note, rawURL string, rating int, prompt string, syncActive bool) {
+		if ws.svc == nil || saved.ID == "" {
+			return
+		}
+		cleanURL := strings.TrimSpace(rawURL)
+		if note == saved.Note && cleanURL == saved.URL && rating == saved.Rating && prompt == saved.Prompt {
+			return
+		}
+		updated, err := ws.svc.UpdateItemDetails(saved.ID, note, rawURL, rating, prompt)
+		if err != nil {
+			ws.Toast(ui.ToastError, err.Error())
+			return
+		}
+		if updated != nil {
+			saved = *updated
+			if syncActive {
+				ws.activeItem.Set(updated)
+			}
+			ws.ApplyItemMetadataUpdate(updated)
+		} else {
+			saved.Note = note
+			saved.URL = cleanURL
+			saved.Rating = rating
+			saved.Prompt = prompt
+		}
+	}
 
 	header := langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
 		if host != nil && host.themeVer != nil {
@@ -203,7 +230,8 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 					return renderInspectorEmpty(cx, host, ws, tr)
 				}
 				if len(sel) > 1 {
-					return renderInspectorMulti(cx, host, ws, tr, sel)
+					selCountMemo := nsgocore.NewMemo(cx, func() int { return len(ws.selectedIDs.Get()) })
+					return renderInspectorMulti(cx, host, ws, tr, selCountMemo)
 				}
 				item := ws.activeItem.Get()
 				if item == nil {
@@ -219,11 +247,11 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 				}
 				if item.ID != lastItemID {
 					lastItemID = item.ID
+					saved = *item
 					noteSig.Set(item.Note)
 					urlSig.Set(item.URL)
 					newTagSig.Set("")
 					addingTag.Set(false)
-					dirtySig.Set(false)
 				}
 
 				curItem := *item
@@ -310,7 +338,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 							},
 							Children: []nsgocore.Node{
 								thumb.Render(cx, thumb.Spec{
-									ImagePath:       ItemImagePath(curItem),
+									ImagePath:       ws.ItemImagePathCached(curItem),
 									Ext:             curItem.Extension,
 									MediaKind:       MediaKind(curItem),
 									BlurFn:          func() bool { return ws.prefs.Get().PrivacyMode },
@@ -406,6 +434,110 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 
 				sections := []nsgocore.Node{
 					hero,
+				}
+
+				if curItem.IsLinked {
+					linkedCopy := curItem
+					isBroken := linkedCopy.LinkStatus != "" && linkedCopy.LinkStatus != core.LinkStatusOK
+					iconFn := icons.ExternalLink
+					accentFg := colors.Accent()
+					if isBroken {
+						iconFn = icons.Unlink
+						accentFg = colors.Danger()
+					}
+					curSyncMode := linkedCopy.LinkSyncMode
+					if curSyncMode == "" && ws.svc != nil {
+						curSyncMode = ws.svc.GetCrossLibrarySettings().DefaultLinkSync
+					}
+					syncChip := func(testID, mode, label string) nsgocore.Node {
+						active := curSyncMode == mode
+						bg := p.surf2
+						fg := p.fg2
+						if active {
+							bg = p.btnPrimaryBg
+							fg = p.btnPrimaryFg
+						}
+						return nsgocore.View{
+							TestID: testID,
+							Role:   nsgocore.RoleButton,
+							Style: nsgocore.Style{
+								FlexGrow:       1,
+								Height:         nsgocore.Pt(30),
+								CornerRadius:   8,
+								Background:     bg,
+								AlignItems:     nsgocore.AlignCenter,
+								JustifyContent: nsgocore.JustifyCenter,
+								Pressed:        &nsgocore.Style{Opacity: nsgocore.Alpha(0.75)},
+							},
+							OnPress: func(nsgocore.PressEvent) {
+								if ws.svc == nil {
+									return
+								}
+								if updated, err := ws.svc.SetItemLinkSyncMode(linkedCopy.ID, mode); err == nil && updated != nil {
+									ws.activeItem.Set(updated)
+									ws.RefreshAll()
+									ws.Toast(ui.ToastSuccess, tr.T("crossLibrary.syncModeUpdated"))
+								}
+							},
+							Children: []nsgocore.Node{
+								nsgocore.Text{Content: label, Style: nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, Color: fg}},
+							},
+						}
+					}
+					sections = append(sections, nsgocore.View{
+						TestID: "mobile-inspector-cross-library-card",
+						Style: nsgocore.Style{
+							Gap:          8,
+							Padding:      nsgocore.All(10),
+							CornerRadius: 10,
+							BorderWidth:  0.5,
+							BorderColor:  p.borderSubtle,
+							Background:   cardBg,
+						},
+						Children: []nsgocore.Node{
+							nsgocore.View{
+								Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+								Children: []nsgocore.Node{
+									icons.Static(iconFn(), 14, accentFg),
+									nsgocore.Text{Content: formatCrossLibraryLinkStatus(tr, linkedCopy), Style: nsgocore.Style{FontSize: 12.5, FontWeight: ui.Medium, Color: accentFg}},
+								},
+							},
+							nsgocore.View{
+								Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
+								Children: []nsgocore.Node{
+									syncChip("mobile-inspector-link-sync-bidirectional", core.LinkSyncModeBidirectional, tr.T("crossLibrary.syncBidirectional")),
+									syncChip("mobile-inspector-link-sync-local", core.LinkSyncModeLocal, tr.T("crossLibrary.syncLocal")),
+								},
+							},
+							nsgocore.View{
+								Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 8},
+								Children: []nsgocore.Node{
+									appui.OutlineButton("mobile-inspector-link-jump", tr.T("crossLibrary.jumpToSource"), nil, func() {
+										ws.ToggleInspector()
+										ws.JumpToLinkedSource(linkedCopy)
+									}),
+									appui.SecondaryButton("mobile-inspector-link-materialize", tr.T("crossLibrary.materialize"), nil, func() {
+										if ws.svc == nil {
+											return
+										}
+										updated, err := ws.svc.MaterializeLinkedItem(linkedCopy.ID)
+										if err != nil {
+											ws.Toast(ui.ToastError, err.Error())
+											return
+										}
+										if updated != nil {
+											ws.activeItem.Set(updated)
+										}
+										ws.Toast(ui.ToastSuccess, tr.T("crossLibrary.materializedToast"))
+										ws.RefreshAll()
+									}),
+								},
+							},
+						},
+					})
+				}
+
+				sections = append(sections,
 					secBox(tr.T("inspector.note"), nil, nsgocore.View{
 						Style: nsgocore.Style{
 							Padding:      nsgocore.Symmetric(6, 10),
@@ -422,7 +554,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 								Value:       noteSig.Get,
 								OnChange: func(v string) {
 									noteSig.Set(v)
-									dirtySig.Set(true)
+									persistMobileDetails(v, urlSig.GetUntracked(), saved.Rating, saved.Prompt, false)
 								},
 								FullWidth: true,
 								Style:     nsgocore.Style{BorderWidth: 0, Background: nsgocore.Transparent, Padding: nsgocore.All(0)},
@@ -430,7 +562,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 						},
 					}),
 					secBox(tr.T("inspector.tags"), nil, nsgocore.View{Style: nsgocore.Style{Gap: 6}, Children: tagSectionKids}),
-				}
+				)
 
 				if len(curItem.Palette) > 0 {
 					paletteHex := strings.Join(curItem.Palette, ", ")
@@ -501,13 +633,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 								}
 								return curItem.Rating
 							}, func(r int) {
-								if ws.svc == nil {
-									return
-								}
-								if updated, err := ws.svc.UpdateItemDetails(curItem.ID, noteSig.Get(), urlSig.Get(), r, curItem.Prompt); err == nil && updated != nil {
-									ws.activeItem.Set(updated)
-									ws.RefreshWorkspace()
-								}
+								persistMobileDetails(noteSig.GetUntracked(), urlSig.GetUntracked(), r, saved.Prompt, true)
 							}, 5, "inspector-rating")),
 							kvLine(tr.T("inspector.format"), nsgocore.Text{Content: ext, Style: nsgocore.Style{FontSize: 12.5, FontFamily: ui.Mono, Color: p.fg1}}),
 							kvLine(tr.T("inspector.dimensions"), nsgocore.Text{Content: dim, Style: nsgocore.Style{FontSize: 12.5, FontFamily: ui.Mono, Color: p.fg1}}),
@@ -546,7 +672,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 										Value:       urlSig.Get,
 										OnChange: func(v string) {
 											urlSig.Set(v)
-											dirtySig.Set(true)
+											persistMobileDetails(noteSig.GetUntracked(), v, saved.Rating, saved.Prompt, false)
 										},
 										FullWidth: true,
 										Style:     nsgocore.Style{BorderWidth: 0, Background: nsgocore.Transparent, Padding: nsgocore.All(0), TextAlign: nsgocore.TextAlignEnd, FontSize: 12.5},
@@ -577,7 +703,6 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 			return nil
 		}
 		curItem := *item
-		isDirty := dirtySig.Get()
 		primaryTestID := "inspector-open-original"
 		primaryLabel := tr.T("mobile.previewOpenOriginal")
 		primaryIcon := icons.Download
@@ -586,23 +711,8 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 				_ = ws.svc.OpenWithDefaultApp(curItem.ID)
 			}
 		}
-		if isDirty {
-			primaryTestID = "inspector-save"
-			primaryLabel = tr.T("mobile.previewSave")
-			primaryIcon = icons.Check
-			primaryAction = func() {
-				if ws.svc == nil {
-					return
-				}
-				if updated, err := ws.svc.UpdateItemDetails(curItem.ID, noteSig.Get(), urlSig.Get(), curItem.Rating, curItem.Prompt); err == nil && updated != nil {
-					ws.activeItem.Set(updated)
-					dirtySig.Set(false)
-					ws.RefreshWorkspace()
-					ws.Toast(ui.ToastSuccess, tr.T("common.save"))
-				}
-			}
-		}
 
+		shareRef := &nsgocore.Ref{}
 		return nsgocore.View{
 			TestID: "mobile-inspector-footer",
 			Style: nsgocore.Style{
@@ -618,6 +728,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 			Children: []nsgocore.Node{
 				nsgocore.View{
 					TestID: "inspector-share",
+					Ref:    shareRef,
 					Role:   nsgocore.RoleButton,
 					Style: nsgocore.Style{
 						FlexGrow:       1,
@@ -631,7 +742,7 @@ func renderMobileInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgo
 						Gap:            6,
 						Pressed:        &nsgocore.Style{Opacity: nsgocore.Alpha(0.75)},
 					},
-					OnPress: func(nsgocore.PressEvent) { ws.CopyItemIDs([]string{curItem.ID}, tr) },
+					OnPress: func(nsgocore.PressEvent) { ws.ShareItems([]string{curItem.ID}, tr, shareRef) },
 					Children: []nsgocore.Node{
 						icons.Static(icons.Share2(), 15, p.btnSecondaryFg),
 						nsgocore.Text{Content: tr.T("mobile.previewShare"), Style: nsgocore.Style{FontSize: 14, FontWeight: ui.Medium, Color: p.btnSecondaryFg}},

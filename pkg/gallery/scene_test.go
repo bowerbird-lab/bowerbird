@@ -3,7 +3,9 @@ package gallery
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"testing"
+	"weak"
 )
 
 func TestSceneEngineMorphAndDatasetSwitch(t *testing.T) {
@@ -149,7 +151,7 @@ func TestSceneEngineLargeLibraryOnlyHydratesVisibleAndAnimatesViewport(t *testin
 	}
 
 	itemCalls := 0
-	e.SyncVisibleMetadata(vis, 1, 0, 0, 0, nil, func(idx int, id string) Item {
+	e.SyncVisibleMetadata(vis, 1, 0, 0, 0, false, nil, nil, nil, func(idx int, id string) Item {
 		itemCalls++
 		return Item{ID: id, Name: id, HasThumbnail: true}
 	}, false, nil)
@@ -157,7 +159,7 @@ func TestSceneEngineLargeLibraryOnlyHydratesVisibleAndAnimatesViewport(t *testin
 		t.Fatalf("expected ItemAt called only %d times for visible items, got %d", len(vis), itemCalls)
 	}
 
-	e.SyncVisibleMetadata(vis, 1, 0, 0, 0, nil, func(idx int, id string) Item {
+	e.SyncVisibleMetadata(vis, 1, 0, 0, 0, false, nil, nil, nil, func(idx int, id string) Item {
 		itemCalls++
 		return Item{ID: id, Name: id, HasThumbnail: true}
 	}, false, nil)
@@ -182,9 +184,11 @@ func TestSceneEngineLargeLibraryOnlyHydratesVisibleAndAnimatesViewport(t *testin
 	if len(e.animating) == 0 || len(e.animating) >= 200 {
 		t.Fatalf("expected only viewport cards animating out of 10k, got %d", len(e.animating))
 	}
-	far := e.nodes[total-1]
-	if !far.settled || far.x.pos != far.x.target || far.y.pos != far.y.target {
-		t.Fatalf("expected off-screen item to snap immediately")
+	if far := e.NodeAt(total - 1); far != nil && (!far.settled || far.x.pos != far.x.target || far.y.pos != far.y.target) {
+		t.Fatalf("expected off-screen item to be unallocated or snapped immediately")
+	}
+	if len(e.activeNodes) >= 512 {
+		t.Fatalf("expected virtualized activeNodes bounded, got %d", len(e.activeNodes))
 	}
 }
 
@@ -208,10 +212,10 @@ func TestSceneEngineVisibleHydrationBudgetCapsAtCenter(t *testing.T) {
 	}
 	calls := 0
 	pathCalls := 0
-	e.SyncVisibleMetadata(indices, 1, 20, 0, 0, func(idx int) string {
+	e.SyncVisibleMetadata(indices, 1, 20, 0, 0, false, func(idx int) string {
 		pathCalls++
 		return fmt.Sprintf("/thumb/%d.jpg", idx)
-	}, func(idx int, id string) Item {
+	}, nil, nil, func(idx int, id string) Item {
 		calls++
 		return Item{ID: id, HasThumbnail: true}
 	}, false, nil)
@@ -220,6 +224,23 @@ func TestSceneEngineVisibleHydrationBudgetCapsAtCenter(t *testing.T) {
 	}
 	if pathCalls != count {
 		t.Fatalf("expected all %d visible items to receive imagePath, got %d", count, pathCalls)
+	}
+
+	fastPathCalls := 0
+	fastItemCalls := 0
+	e.SyncVisibleMetadata(indices[:5], 2, 5, 0, 0, true, func(idx int) string {
+		fastPathCalls++
+		return "/stat.jpg"
+	}, func(idx int) string {
+		return fmt.Sprintf("/cached/%d.jpg", idx)
+	}, func(int) string {
+		return "#112233"
+	}, func(int, string) Item {
+		fastItemCalls++
+		return Item{}
+	}, false, nil)
+	if fastPathCalls != 0 || fastItemCalls != 0 || !e.nodes[0].hasDomColor {
+		t.Fatalf("expected fastMode to avoid stat/hydrate and parse dominant color: pathCalls=%d itemCalls=%d hasDom=%v", fastPathCalls, fastItemCalls, e.nodes[0].hasDomColor)
 	}
 }
 
@@ -472,7 +493,10 @@ func TestSceneEngineVerticalZoomAnchorsAtViewportTopAndAnimatesOnlyVisible(t *te
 		t.Fatalf("expected visible cards at scroll y=4000")
 	}
 	anchorIdx := visBefore[0]
-	anchorNode := e.nodes[anchorIdx]
+	anchorNode := e.NodeAt(anchorIdx)
+	if anchorNode == nil {
+		t.Fatalf("expected anchor node materialized for idx %d", anchorIdx)
+	}
 	oldCamY := cam.y
 	oldScreenY := anchorNode.y.pos - oldCamY
 
@@ -504,9 +528,13 @@ func TestSceneEngineVerticalZoomAnchorsAtViewportTopAndAnimatesOnlyVisible(t *te
 	if len(e.animating) == 0 || len(e.animating) >= 200 {
 		t.Fatalf("expected only visible cards animating out of %d, got %d", total, len(e.animating))
 	}
-	if e.nodes[0].inAnim || e.nodes[total-1].inAnim {
-		t.Fatalf("expected top and bottom off-screen items not animating")
+	if n0 := e.NodeAt(0); n0 != nil && n0.inAnim {
+		t.Fatalf("expected top off-screen item not animating")
 	}
+	if nLast := e.NodeAt(total - 1); nLast != nil && nLast.inAnim {
+		t.Fatalf("expected bottom off-screen item not animating")
+	}
+	anchorNode = e.NodeAt(anchorIdx)
 	newStartScreenY := anchorNode.y.pos - cam.y
 	if math.Abs(newStartScreenY-oldScreenY) > 2.0 {
 		t.Fatalf("expected anchored card to start at prior screen Y=%.1f, got %.1f", oldScreenY, newStartScreenY)
@@ -517,7 +545,10 @@ func TestSceneEngineVerticalZoomAnchorsAtViewportTopAndAnimatesOnlyVisible(t *te
 	if len(visEnd) == 0 {
 		t.Fatalf("expected visible cards at bottom")
 	}
-	lastNode := e.nodes[total-1]
+	lastNode := e.NodeAt(total - 1)
+	if lastNode == nil {
+		t.Fatalf("expected last node materialized when scrolled to bottom")
+	}
 	if lastNode.layoutEpoch != e.layoutEpoch {
 		t.Fatalf("expected last node lazily synced to epoch %d, got %d", e.layoutEpoch, lastNode.layoutEpoch)
 	}
@@ -617,4 +648,79 @@ func TestSceneEngineHitTestExcludingAndCancelFreeformDrag(t *testing.T) {
 	}
 	_ = bh
 	_ = bw
+}
+
+func TestSceneEngineShrinkReleasesSlabAndFreeformState(t *testing.T) {
+	const bigN = 4096
+	ids := make([]string, bigN)
+	ratios := make([]float32, bigN)
+	saved := make(map[string]CanvasPoint, bigN)
+	for i := range bigN {
+		id := fmt.Sprintf("item-%d", i)
+		ids[i] = id
+		ratios[i] = 1.0
+		saved[id] = CanvasPoint{X: float64(i%64) * 240, Y: float64(i/64) * 240, ZOrder: i}
+	}
+	idAt := func(i int) string { return ids[i] }
+	dimsAt := func(int) (int, int) { return 400, 400 }
+
+	e := newSceneEngine()
+	e.SyncLayout(sceneSyncParams{
+		mode:             ModeFreeform,
+		itemCount:        bigN,
+		idAt:             idAt,
+		dimsAt:           dimsAt,
+		freeformScope:    "all",
+		savedFreeform:    saved,
+		animate:          true,
+		hasVisibleBounds: true,
+		visMinX:          0,
+		visMinY:          0,
+		visMaxX:          1200,
+		visMaxY:          800,
+	})
+	oldNodeWP := weak.Make(e.byID[ids[bigN-1]])
+
+	e.SyncLayout(sceneSyncParams{
+		mode:             ModeJustified,
+		plan:             computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160}, ratios, 840, bigN, ids[0]),
+		itemCount:        bigN,
+		idAt:             idAt,
+		dimsAt:           dimsAt,
+		freeformScope:    "all",
+		animate:          true,
+		hasVisibleBounds: true,
+		visMinX:          0,
+		visMinY:          0,
+		visMaxX:          1200,
+		visMaxY:          800,
+		sameDataset:      true,
+	})
+	if len(e.freeformPos) != 0 || len(e.spatial.cells) != 0 || len(e.rectsScratch) != 0 {
+		t.Fatalf("expected leaving freeform to release freeformPos/spatial/rectsScratch, got pos=%d cells=%d rects=%d",
+			len(e.freeformPos), len(e.spatial.cells), len(e.rectsScratch))
+	}
+
+	e.SyncLayout(sceneSyncParams{
+		mode:             ModeJustified,
+		plan:             computePlanState(layoutPrefs{layoutMode: ModeJustified, rowHeight: 160}, ratios[:12], 840, 12, ids[0]),
+		itemCount:        12,
+		idAt:             idAt,
+		dimsAt:           dimsAt,
+		freeformScope:    "folder:small",
+		animate:          true,
+		hasVisibleBounds: true,
+		visMinX:          0,
+		visMinY:          0,
+		visMaxX:          1200,
+		visMaxY:          800,
+	})
+	runtime.GC()
+	runtime.GC()
+	if oldNodeWP.Value() != nil {
+		t.Fatalf("expected oversized nodeSlab to be released after shrinking to 12 overlapping items")
+	}
+	if len(e.nodes) != 12 || len(e.byID) != 12 {
+		t.Fatalf("expected 12 nodes/byID after shrink, got nodes=%d byID=%d", len(e.nodes), len(e.byID))
+	}
 }

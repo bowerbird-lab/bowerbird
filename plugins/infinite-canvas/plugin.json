@@ -1,0 +1,240 @@
+{
+  "id": "official.infinite-canvas",
+  "name": "Infinite Canvas",
+  "version": "2.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "action",
+  "runtime": "wasm",
+  "main": "plugin.wasm",
+  "hooks": [
+    "actions",
+    "runAction",
+    "mcpTool",
+    "taskCompleted"
+  ],
+  "description": "Pure Go WebAssembly GPU-accelerated Infinite Canvas plugin with O(1) SDF brush streaming, declarative Native UI, plugin-owned AI Chat/Image/Video studio backed by App AI Providers, plugin-owned headless rendering, and dynamic MCP tools.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 75,
+  "builtin": false,
+  "capabilities": [
+    "canvas",
+    "gpu",
+    "wasm",
+    "mcp"
+  ],
+  "permissions": {
+    "assets": [
+      "read",
+      "write"
+    ],
+    "fs": [
+      "read",
+      "write"
+    ],
+    "sqlite": true,
+    "ai": true,
+    "plugins": true,
+    "mcp": true
+  },
+  "ui": {
+    "pages": [
+      {
+        "id": "canvas",
+        "title": "Infinite Canvas",
+        "mode": "native",
+        "nativeEntry": "plugin.wasm",
+        "gpu": true,
+        "floating": true,
+        "sidebar": "left",
+        "inspector": "native"
+      }
+    ],
+    "rail": [
+      {
+        "id": "infinite-canvas",
+        "type": "page",
+        "title": "Infinite Canvas",
+        "page": "canvas",
+        "icon": "icon.svg"
+      }
+    ]
+  },
+  "settings": [
+    {
+      "key": "stabilizationEnabled",
+      "label": "Brush Stabilization",
+      "section": "Brush",
+      "type": "toggle",
+      "default": "true"
+    },
+    {
+      "key": "stabilizationStrength",
+      "label": "Stabilization Strength (0-100)",
+      "section": "Brush",
+      "type": "number",
+      "default": "45"
+    },
+    {
+      "key": "preserveCorners",
+      "label": "Preserve Sharp Corners",
+      "section": "Brush",
+      "type": "toggle",
+      "default": "true"
+    },
+    {
+      "key": "showDotGrid",
+      "label": "Show Dot Grid",
+      "section": "Canvas Display",
+      "type": "toggle",
+      "default": "true"
+    },
+    {
+      "key": "gridSpacing",
+      "label": "Grid Spacing (px)",
+      "section": "Canvas Display",
+      "type": "number",
+      "default": "28"
+    }
+  ],
+  "mcp": {
+    "tools": [
+      {
+        "name": "canvas_list",
+        "title": "List Canvases",
+        "description": "List all infinite canvases in the active Bowerbird library.",
+        "readOnly": true,
+        "idempotent": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "canvas_get",
+        "title": "Get Canvas State",
+        "description": "Read structured nodes, edges, strokes, and camera for an infinite canvas.",
+        "readOnly": true,
+        "idempotent": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "canvas_id": {
+              "type": "string",
+              "description": "Canvas ID to inspect"
+            }
+          }
+        }
+      },
+      {
+        "name": "canvas_create",
+        "title": "Create Canvas",
+        "description": "Create a new infinite canvas in the active library.",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "item_ids": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      },
+      {
+        "name": "canvas_add_nodes",
+        "title": "Add Nodes to Canvas",
+        "description": "Add library items or text notes onto an existing infinite canvas.",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "canvas_id": { "type": "string" },
+            "item_ids": { "type": "array", "items": { "type": "string" } },
+            "text": { "type": "string" }
+          },
+          "required": ["canvas_id"]
+        }
+      },
+      {
+        "name": "canvas_generate_node",
+        "title": "Generate AI Image Node on Canvas",
+        "description": "Generate an image using Bowerbird's configured AI Providers, save it to the active library, and place it onto the specified canvas.",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "canvas_id": { "type": "string" },
+            "prompt": { "type": "string" },
+            "model": { "type": "string" },
+            "aspect_ratio": { "type": "string" }
+          },
+          "required": ["canvas_id", "prompt"]
+        }
+      },
+      {
+        "name": "canvas_render",
+        "title": "Render Canvas Headlessly",
+        "description": "Render an infinite canvas headlessly to a PNG/JPEG image plus structured node manifest.",
+        "readOnly": true,
+        "idempotent": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "canvas_id": { "type": "string" },
+            "target": { "type": "string" },
+            "node_id": { "type": "string" },
+            "max_width": { "type": "integer" },
+            "max_height": { "type": "integer" }
+          }
+        }
+      },
+      {
+        "name": "create_collage",
+        "title": "Create Image Collage",
+        "description": "Headlessly stitch 2 or more library images or canvas nodes into a single composite PNG/JPEG image (horizontal, vertical, grid, or board layout).",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "canvas_id": { "type": "string" },
+            "item_ids": { "type": "array", "items": { "type": "string" } },
+            "node_ids": { "type": "array", "items": { "type": "string" } },
+            "layout": { "type": "string" },
+            "columns": { "type": "integer" },
+            "gap": { "type": "integer" },
+            "padding": { "type": "integer" },
+            "background": { "type": "string" },
+            "max_width": { "type": "integer" },
+            "max_height": { "type": "integer" },
+            "format": { "type": "string" },
+            "show_labels": { "type": "boolean" },
+            "save_to_library": { "type": "boolean" },
+            "add_to_canvas": { "type": "boolean" },
+            "name": { "type": "string" },
+            "tags": { "type": "array", "items": { "type": "string" } },
+            "return_image": { "type": "boolean" }
+          }
+        }
+      },
+      {
+        "name": "create_canvas_item_version",
+        "title": "Create Item Version from Canvas",
+        "description": "Create a backed-up replacement version for a library item without deleting the original.",
+        "requiresWrite": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "item_id": { "type": "string" },
+            "base64": { "type": "string" },
+            "filename": { "type": "string" },
+            "prompt": { "type": "string" },
+            "note": { "type": "string" }
+          },
+          "required": ["item_id", "base64"]
+        }
+      }
+    ]
+  },
+  "platforms": [
+    "desktop"
+  ]
+}

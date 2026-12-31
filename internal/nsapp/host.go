@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"bowerbird/internal/i18n"
 	"bowerbird/internal/plugin"
 	"bowerbird/pkg/connect"
+	"bowerbird/pkg/gallery"
 	"bowerbird/pkg/ingest"
 	"bowerbird/pkg/mcpserver"
 	"bowerbird/pkg/mobile"
@@ -58,14 +60,17 @@ type Host struct {
 	themeVer   *nsgocore.Signal[int]
 	vibrancy   *nsgocore.Signal[bool]
 	appearance *nsgocore.Signal[nsgocore.Appearance]
-	langVer     *nsgocore.Signal[int]
-	pluginVer   *nsgocore.Signal[int]
-	mcpActivity *nsgocore.Signal[mcpserver.ActivitySnapshot]
+	langVer       *nsgocore.Signal[int]
+	pluginVer     *nsgocore.Signal[int]
+	aiSettingsVer *nsgocore.Signal[int]
+	mcpActivity   *nsgocore.Signal[mcpserver.ActivitySnapshot]
 
 	engineGID     atomic.Uint64
+	boundScope    atomic.Pointer[nsgocore.Scope]
 	quitting      atomic.Bool
 	openLibsSaved atomic.Bool
 	nextExtraSeq  atomic.Int64
+	lastMemLimit  atomic.Int64
 
 	mu               sync.RWMutex
 	mainWin          *desktop.Window
@@ -91,21 +96,40 @@ type Host struct {
 
 	reclaimMu         sync.Mutex
 	reclaimTimer      *time.Timer
+	reclaimDueAt      time.Time
 	reclaimTrimImages bool
 	reclaimInFlight   bool
 	reclaimPending    bool
+	lastActivityUnix  atomic.Int64
+	lastReclaimHeap   atomic.Uint64
+	idleReclaimed     atomic.Bool
 
-	systemAccentReader func() nsgocore.Color
-	lastSystemAccent   atomic.Uint32
+	lastSystemAccent atomic.Uint64
+	appliedThemeMu   sync.Mutex
+	appliedTheme     map[*nsgocore.Scope]appliedThemeState
+
+	gpuBridgesMu sync.RWMutex
+	gpuBridges   map[*pluginGPUBridge]struct{}
+	telemetry    *TelemetryRecorder
+}
+
+type appliedThemeState struct {
+	themeVer   int
+	lightTheme string
+	darkTheme  string
+	accent     nsgocore.Color
+	appearance nsgocore.Appearance
 }
 
 func NewHost(app *nsgocore.Scope, mgr *core.LibraryManager, svc *core.Service, assets HostAssets) *Host {
 	userDataDir := core.UserDataDir()
 	h := newHostBase(mgr, svc, userDataDir, assets, false)
 	h.app = app
-	h.systemAccentReader = platformSystemAccent
 	ph := plugin.NewHost(filepath.Join(userDataDir, "plugins"))
-	ph.SetRender3DThumbnailFunc(RenderGLTFThumbnail)
+	ph.SetRender3DSceneFunc(RenderScene3DThumbnail)
+	ph.SetLibraryBridge(&nsappLibraryBridge{host: h, svc: svc})
+	ph.SetMLBridge(&nsappMLBridge{svc: svc})
+	ph.SetAIBridge(&nsappAIBridge{svc: svc})
 	if cwd, err := os.Getwd(); err == nil {
 		localPlugins := filepath.Join(cwd, "plugins")
 		if info, statErr := os.Stat(localPlugins); statErr == nil && info.IsDir() {
@@ -162,7 +186,10 @@ func NewTestHost(svc *core.Service, userDataDir string) *Host {
 	}
 	h := newHostBase(mgr, svc, userDataDir, HostAssets{}, true)
 	ph := plugin.NewHost(filepath.Join(userDataDir, "plugins"))
-	ph.SetRender3DThumbnailFunc(RenderGLTFThumbnail)
+	ph.SetRender3DSceneFunc(RenderScene3DThumbnail)
+	ph.SetLibraryBridge(&nsappLibraryBridge{host: h, svc: svc})
+	ph.SetMLBridge(&nsappMLBridge{svc: svc})
+	ph.SetAIBridge(&nsappAIBridge{svc: svc})
 	ph.RegisterBuiltin(plugin.OfficialManifests()...)
 	h.pluginHost = ph
 	h.SyncPlugins()
@@ -207,7 +234,32 @@ func (h *Host) SyncPlugins() {
 		}
 	}
 	h.closeDisabledPluginWindows()
+	h.exitDisabledPluginPages()
+	h.syncPluginMCP()
+	h.syncPluginSkills()
 	h.BumpPluginVersion()
+}
+
+func (h *Host) syncPluginMCP() {
+	if h == nil || h.pluginHost == nil || h.svc == nil {
+		return
+	}
+	mcpSrv := h.svc.MCPServer()
+	if mcpSrv == nil {
+		return
+	}
+	mcpSrv.SyncPluginMCP(h.pluginHost.BuildMCPRegistrations())
+}
+
+func (h *Host) syncPluginSkills() {
+	if h == nil || h.pluginHost == nil || h.svc == nil {
+		return
+	}
+	refs := h.pluginHost.BuildSkillReferences()
+	if mcpSrv := h.svc.MCPServer(); mcpSrv != nil {
+		mcpSrv.SyncPluginSkills(refs)
+	}
+	_ = h.svc.SyncPluginSkills(refs)
 }
 
 func (h *Host) closeDisabledPluginWindows() {
@@ -243,6 +295,42 @@ func (h *Host) closeDisabledPluginWindows() {
 		for _, w := range toClose {
 			if w != nil && !w.Closed() {
 				w.Close()
+			}
+		}
+	})
+}
+
+func (h *Host) exitDisabledPluginPages() {
+	if h == nil || h.pluginHost == nil {
+		return
+	}
+	h.mu.RLock()
+	seen := map[*Workspace]struct{}{}
+	var list []*Workspace
+	if h.mainWS != nil {
+		seen[h.mainWS] = struct{}{}
+		list = append(list, h.mainWS)
+	}
+	for _, ws := range h.workspaces {
+		if ws != nil {
+			if _, ok := seen[ws]; !ok {
+				seen[ws] = struct{}{}
+				list = append(list, ws)
+			}
+		}
+	}
+	h.mu.RUnlock()
+	if len(list) == 0 {
+		return
+	}
+	h.RunOnMain(func() {
+		for _, ws := range list {
+			if ws == nil || ws.nav == nil {
+				continue
+			}
+			pid, _, ok := parsePluginPageNav(ws.nav.Get())
+			if ok && !h.pluginHost.IsEnabled(pid) {
+				ws.Navigate(NavAll, "")
 			}
 		}
 	})
@@ -322,6 +410,26 @@ func (h *Host) MatchPreviewWebView(item core.Item) *plugin.Plugin {
 		return nil
 	}
 	return pl
+}
+
+func (h *Host) MatchPreviewOverride(pluginID string, item core.Item) (*plugin.Plugin, *plugin.Plugin) {
+	if h == nil || h.pluginHost == nil || strings.TrimSpace(pluginID) == "" {
+		return nil, nil
+	}
+	pl, ok := h.pluginHost.Get(pluginID)
+	if !ok || !pl.Enabled || pl.Dir == "" || !pluginMatchesItem(pl.Manifest, item) {
+		return nil, nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(pl.Manifest.Preview.Mode))
+	hasNative := strings.TrimSpace(pl.Manifest.Preview.NativeEntry) != "" && mode != "webview"
+	hasWeb := strings.TrimSpace(pl.Manifest.Preview.Entry) != "" && mode != "native"
+	if hasNative {
+		return pl, nil
+	}
+	if hasWeb {
+		return nil, pl
+	}
+	return nil, nil
 }
 
 func (h *Host) ResolveFileIcon(ext, mediaKind string) thumb.FileIconStyle {
@@ -410,11 +518,17 @@ func newHostBase(mgr *core.LibraryManager, svc *core.Service, userDataDir string
 		listeners:   make(map[uint64]func(name string, payload any)),
 	}
 	h.Subscribe(func(name string, payload any) {
-		if name != core.MCPActivityChangedEvent {
-			return
-		}
-		if snap, ok := payload.(mcpserver.ActivitySnapshot); ok && h.mcpActivity != nil {
-			h.mcpActivity.Set(snap)
+		switch name {
+		case core.MCPActivityChangedEvent:
+			if snap, ok := payload.(mcpserver.ActivitySnapshot); ok && h.mcpActivity != nil {
+				h.mcpActivity.Set(snap)
+			}
+		case core.AIImageSettingsChangedEvent, core.AIProvidersChangedEvent:
+			h.Post(func() {
+				if h.aiSettingsVer != nil {
+					h.aiSettingsVer.Set(h.aiSettingsVer.GetUntracked() + 1)
+				}
+			})
 		}
 	})
 	return h
@@ -424,11 +538,19 @@ func (h *Host) Post(fn func()) {
 	if fn == nil {
 		return
 	}
-	if h == nil || h.app == nil || h.syncLoad || h.onEngineGoroutine() {
+	if h == nil || h.onEngineGoroutine() {
 		fn()
 		return
 	}
-	h.app.Post(fn)
+	if h.app != nil && !h.syncLoad {
+		h.app.Post(fn)
+		return
+	}
+	if bs := h.boundScope.Load(); bs != nil && !bs.Disposed() {
+		bs.Post(fn)
+		return
+	}
+	fn()
 }
 
 func (h *Host) BindScope(cx *nsgocore.Scope) {
@@ -436,6 +558,10 @@ func (h *Host) BindScope(cx *nsgocore.Scope) {
 		return
 	}
 	h.engineGID.Store(currentGID())
+	h.boundScope.Store(cx)
+	cx.Cleanup(func() {
+		h.boundScope.CompareAndSwap(cx, nil)
+	})
 	h.prefs = nsgocore.NewSignalFunc(cx, h.prefsCache, nil)
 	h.themeVer = nsgocore.NewSignal(cx, 1)
 	vibrancyOn := false
@@ -448,11 +574,19 @@ func (h *Host) BindScope(cx *nsgocore.Scope) {
 	h.appearance = nsgocore.NewSignal(cx, h.resolveInitialAppearance())
 	h.langVer = nsgocore.NewSignal(cx, 1)
 	h.pluginVer = nsgocore.NewSignal(cx, 1)
+	h.aiSettingsVer = nsgocore.NewSignal(cx, 1)
 	var initialMCP mcpserver.ActivitySnapshot
 	if h.svc != nil {
 		initialMCP = h.svc.GetMCPActivity()
 	}
 	h.mcpActivity = nsgocore.NewSignalFunc(cx, initialMCP, nil)
+}
+
+func (h *Host) AISettingsRev() int {
+	if h == nil || h.aiSettingsVer == nil {
+		return 0
+	}
+	return h.aiSettingsVer.Get()
 }
 
 func (h *Host) MCPActivity() mcpserver.ActivitySnapshot {
@@ -488,6 +622,7 @@ func (h *Host) Start() {
 	h.app.OnMemoryPressure(func(_ nsgocore.MemoryPressure) {
 		h.shrinkAllDBMemory()
 		h.clearWorkspaceEphemeralCaches()
+		h.ScheduleMemoryReclaim(true)
 	})
 	if isMobileRuntime() {
 		h.Subscribe(func(name string, _ any) {
@@ -658,6 +793,15 @@ func (h *Host) UpdatePrefs(fn func(*Prefs)) {
 		if prev.PerfMemoryReclaim != cur.PerfMemoryReclaim || prev.PerfMemoryLimitMB != cur.PerfMemoryLimitMB {
 			h.syncMemoryLimit(cur)
 		}
+		if prev.LayoutMode != cur.LayoutMode {
+			h.MarkActivity()
+			if prev.LayoutMode == gallery.ModeFreeform && cur.LayoutMode != gallery.ModeFreeform {
+				h.releaseWorkspaceCanvasPositions()
+			} else if prev.LayoutMode != gallery.ModeFreeform && cur.LayoutMode == gallery.ModeFreeform {
+				h.ensureWorkspaceCanvasPositions()
+			}
+			h.ScheduleMemoryReclaimAfter(idleSwitchReclaimDelay, cur.PerfIdleCacheTrim)
+		}
 	}
 	if h.app != nil && !h.onEngineGoroutine() {
 		h.app.Post(apply)
@@ -711,16 +855,42 @@ func (h *Host) ApplyThemeToScope(cx *nsgocore.Scope) {
 		return
 	}
 	h.BindScope(cx)
-	_ = h.themeVer.Get()
+	ver := h.themeVer.Get()
 	p := h.prefs.Get()
+	app := h.appearance.Get()
 	var accent nsgocore.Color
 	if p.SystemAccent {
 		accent = h.SystemAccentColor(cx)
 	}
-	h.lastSystemAccent.Store(uint32(accent))
+	h.lastSystemAccent.Store(uint64(accent))
+	next := appliedThemeState{
+		themeVer:   ver,
+		lightTheme: p.LightTheme,
+		darkTheme:  p.DarkTheme,
+		accent:     accent,
+		appearance: app,
+	}
+	h.appliedThemeMu.Lock()
+	if h.appliedTheme == nil {
+		h.appliedTheme = make(map[*nsgocore.Scope]appliedThemeState)
+	}
+	prev, had := h.appliedTheme[cx]
+	if had && prev == next {
+		h.appliedThemeMu.Unlock()
+		return
+	}
+	h.appliedTheme[cx] = next
+	h.appliedThemeMu.Unlock()
+	if !had {
+		cx.Cleanup(func() {
+			h.appliedThemeMu.Lock()
+			delete(h.appliedTheme, cx)
+			h.appliedThemeMu.Unlock()
+		})
+	}
 	coreTheme := h.themes.Resolve(p.LightTheme, p.DarkTheme, accent)
 	cx.SetTheme(coreTheme)
-	cx.SetAppearance(h.appearance.Get())
+	cx.SetAppearance(app)
 }
 
 func (h *Host) ThemesDir() string {
@@ -865,7 +1035,14 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 				MinHeight: nsgocore.Points(spec.MinHeight),
 				MaxWidth:  nsgocore.Points(spec.MaxWidth),
 				MaxHeight: nsgocore.Points(spec.MaxHeight),
+				NoResize:  spec.MinWidth > 0 && spec.MinWidth == spec.MaxWidth && spec.MinHeight > 0 && spec.MinHeight == spec.MaxHeight,
 			},
+		}
+		if spec.TitleBarHidden {
+			opts.TitleBar = desktop.TitleBarHidden
+			if spec.TitleBarHeight > 0 {
+				opts.TitleBarHeight = nsgocore.Points(spec.TitleBarHeight)
+			}
 		}
 		var content func(*nsgocore.Scope) nsgocore.Node
 		switch spec.Name {
@@ -880,9 +1057,18 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 				opts.Title = h.Translator().T("logs.title")
 			}
 			content = h.wrapWindow(spec.Name, LogsView(h, h.svc))
+		case "plugin-monitor":
+			if opts.Title == "" {
+				opts.Title = h.Translator().T("pluginMonitor.title")
+			}
+			content = h.wrapWindow(spec.Name, PluginMonitorView(h, h.svc))
 		case "setup":
 			if opts.Title == "" {
-				opts.Title = "Set up your library"
+				opts.Title = "Bowerbird"
+			}
+			opts.TitleBar = desktop.TitleBarHidden
+			if opts.TitleBarHeight == 0 {
+				opts.TitleBarHeight = 36
 			}
 			ws := h.ensureMainWorkspace()
 			content = h.wrapWindow(spec.Name, SetupView(h, ws))
@@ -891,6 +1077,12 @@ func (h *Host) OpenWindow(spec core.WindowSpec) error {
 				opts.Title = "About Bowerbird"
 			}
 			content = h.wrapWindow(spec.Name, AboutView(h))
+		case "resource-picker":
+			if opts.Title == "" {
+				opts.Title = "Resources"
+			}
+			ws := h.ensureMainWorkspace()
+			content = h.wrapWindow(spec.Name, ResourcePickerWindowView(h, ws))
 		default:
 			ws := h.ensureMainWorkspace()
 			content = h.wrapWindow(spec.Name, MainView(h, ws))
@@ -974,6 +1166,17 @@ func (h *Host) OpenMainWindow() {
 			h.markWindowFocused("main")
 			return
 		}
+		if h.svc != nil && h.mgr != nil {
+			if active, _ := h.svc.GetActiveLibrary(); active == nil {
+				if store := h.mgr.GetUserDataStore(); store != nil {
+					if lastPath := strings.TrimSpace(store.GetActiveLibraryPath()); lastPath != "" {
+						if _, err := os.Stat(filepath.Join(lastPath, "library.json")); err == nil {
+							_, _ = h.svc.OpenLibraryWithoutPersist(lastPath)
+						}
+					}
+				}
+			}
+		}
 		ws := h.ensureMainWorkspace()
 		mat := h.windowMaterialFor("main")
 		win := desktop.OpenWindow(h.app, desktop.WindowOptions{
@@ -1026,11 +1229,20 @@ func (h *Host) OpenMainWindow() {
 								delete(h.workspaces, "main")
 							}
 						}
+						if h.activeWSKey == "main" {
+							h.activeWSKey = h.pickFallbackWSKeyLocked()
+						}
 						if h.lastFocusedWSKey == "main" {
-							h.lastFocusedWSKey = ""
+							h.lastFocusedWSKey = h.activeWSKey
 						}
 						h.mu.Unlock()
 						ws.Dispose()
+						if h.svc != nil {
+							h.svc.ReleaseActiveLibrary()
+						}
+						if h.app != nil && !h.quitting.Load() {
+							h.buildAppMenu(h.app)
+						}
 						h.ScheduleMemoryReclaim(true)
 					})
 				})
@@ -1119,6 +1331,7 @@ func (h *Host) openNewMainWindow(libraryPath string, persist bool) {
 		targetSvc = h.svc
 	}
 	ws := NewWorkspace(h, targetSvc)
+	ws.secondary = true
 	h.mu.Lock()
 	h.workspaces[winKey] = ws
 	h.activeWSKey = winKey
@@ -1151,7 +1364,7 @@ func (h *Host) openNewMainWindow(libraryPath string, persist bool) {
 					delete(h.workspaces, winKey)
 				}
 				if h.activeWSKey == winKey {
-					h.activeWSKey = "main"
+					h.activeWSKey = h.pickFallbackWSKeyLocked()
 				}
 				if h.lastFocusedWSKey == winKey {
 					h.lastFocusedWSKey = ""
@@ -1160,6 +1373,12 @@ func (h *Host) openNewMainWindow(libraryPath string, persist bool) {
 				ws.Dispose()
 				if targetSvc != nil && targetSvc != h.svc {
 					targetSvc.ReleaseWindow()
+				}
+				h.mu.RLock()
+				noMain := h.mainWin == nil
+				h.mu.RUnlock()
+				if noMain && h.app != nil && !h.quitting.Load() {
+					h.buildAppMenu(h.app)
 				}
 				h.ScheduleMemoryReclaim(true)
 			})
@@ -1584,17 +1803,94 @@ func (h *Host) EnterLightweightMode() {
 	})
 }
 
-const windowCloseReclaimDelay = 200 * time.Millisecond
+const (
+	windowCloseReclaimDelay = 200 * time.Millisecond
+	idleSwitchReclaimDelay  = 1500 * time.Millisecond
+	idlePreviewReclaimDelay = 3000 * time.Millisecond
+	idleQuietThreshold      = 10 * time.Second
+	idleReclaimAllocGrowth  = 24 << 20
+)
+
+func effectiveMemoryLimitBytes(requestedMB int, liveHeap, nonHeap uint64) int64 {
+	if requestedMB <= 0 {
+		return math.MaxInt64
+	}
+	const maxMB = math.MaxInt64 >> 20
+	if int64(requestedMB) >= maxMB {
+		return math.MaxInt64
+	}
+	requested := uint64(requestedMB) << 20
+	const floorHeadroom = 16 << 20
+	if liveHeap > math.MaxUint64/2 {
+		return math.MaxInt64
+	}
+	heapFloor := liveHeap + liveHeap/2
+	var floor uint64
+	if math.MaxUint64-heapFloor < nonHeap {
+		floor = math.MaxUint64
+	} else {
+		floor = heapFloor + nonHeap
+		if math.MaxUint64-floor < floorHeadroom {
+			floor = math.MaxUint64
+		} else {
+			floor += floorHeadroom
+		}
+	}
+	target := max(requested, floor)
+	if target >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(target)
+}
+
+func currentGoMemoryFootprint() (liveHeap, nonHeap uint64) {
+	samples := []metrics.Sample{
+		{Name: "/gc/heap/live:bytes"},
+		{Name: "/memory/classes/heap/stacks:bytes"},
+		{Name: "/memory/classes/os-stacks:bytes"},
+		{Name: "/memory/classes/metadata/mspan/inuse:bytes"},
+		{Name: "/memory/classes/metadata/mcache/inuse:bytes"},
+		{Name: "/memory/classes/metadata/other:bytes"},
+		{Name: "/memory/classes/other:bytes"},
+	}
+	metrics.Read(samples)
+	for i, s := range samples {
+		if s.Value.Kind() != metrics.KindUint64 {
+			continue
+		}
+		v := s.Value.Uint64()
+		if i == 0 {
+			liveHeap = v
+			continue
+		}
+		if math.MaxUint64-nonHeap < v {
+			nonHeap = math.MaxUint64
+			break
+		}
+		nonHeap += v
+	}
+	return liveHeap, nonHeap
+}
+
+func (h *Host) refreshMemoryLimit() {
+	if h == nil || h.app == nil || h.syncLoad {
+		return
+	}
+	h.syncMemoryLimit(h.PrefsSnapshot())
+}
 
 func (h *Host) syncMemoryLimit(p Prefs) {
 	if h == nil || h.app == nil || h.syncLoad {
 		return
 	}
+	limit := int64(math.MaxInt64)
 	if p.PerfMemoryReclaim && p.PerfMemoryLimitMB > 0 {
-		debug.SetMemoryLimit(int64(p.PerfMemoryLimitMB) << 20)
-		return
+		liveHeap, nonHeap := currentGoMemoryFootprint()
+		limit = effectiveMemoryLimitBytes(p.PerfMemoryLimitMB, liveHeap, nonHeap)
 	}
-	debug.SetMemoryLimit(math.MaxInt64)
+	if h.lastMemLimit.Swap(limit) != limit {
+		debug.SetMemoryLimit(limit)
+	}
 }
 
 func (h *Host) cancelPendingMemoryReclaim() {
@@ -1606,6 +1902,7 @@ func (h *Host) cancelPendingMemoryReclaim() {
 		h.reclaimTimer.Stop()
 		h.reclaimTimer = nil
 	}
+	h.reclaimDueAt = time.Time{}
 	h.reclaimPending = false
 	h.reclaimTrimImages = false
 	h.reclaimMu.Unlock()
@@ -1624,11 +1921,22 @@ func (h *Host) shrinkAllDBMemory() {
 	if h.svc != nil {
 		h.svc.ShrinkDBMemory()
 	}
+	if h.pluginHost != nil {
+		h.pluginHost.ShrinkMemory()
+	}
 }
 
-func (h *Host) clearWorkspaceEphemeralCaches() {
+func (h *Host) MarkActivity() {
 	if h == nil {
 		return
+	}
+	h.lastActivityUnix.Store(time.Now().UnixNano())
+	h.idleReclaimed.Store(false)
+}
+
+func (h *Host) snapshotWorkspaces() []*Workspace {
+	if h == nil {
+		return nil
 	}
 	h.mu.RLock()
 	wss := make([]*Workspace, 0, len(h.workspaces))
@@ -1638,8 +1946,33 @@ func (h *Host) clearWorkspaceEphemeralCaches() {
 		}
 	}
 	h.mu.RUnlock()
-	for _, ws := range wss {
+	return wss
+}
+
+func (h *Host) clearWorkspaceEphemeralCaches() {
+	for _, ws := range h.snapshotWorkspaces() {
 		ws.ClearEphemeralCaches()
+	}
+}
+
+func (h *Host) releaseWorkspaceCanvasPositions() {
+	for _, ws := range h.snapshotWorkspaces() {
+		ws.ReleaseCanvasPositions()
+	}
+}
+
+func (h *Host) ensureWorkspaceCanvasPositions() {
+	for _, ws := range h.snapshotWorkspaces() {
+		ws.EnsureCanvasPositionsLoaded()
+	}
+}
+
+func (h *Host) trimWorkspaceIdleCaches(keep int) {
+	if keep < 0 {
+		keep = 0
+	}
+	for _, ws := range h.snapshotWorkspaces() {
+		ws.TrimIdleCaches(keep)
 	}
 }
 
@@ -1656,7 +1989,7 @@ func (h *Host) trimImageCaches() {
 	}
 	mb := h.PrefsSnapshot().PerfThumbCacheMB
 	if mb <= 0 {
-		mb = 128
+		mb = 32
 	}
 	sc.Run(func() {
 		sc.SetImageCacheLimit(0)
@@ -1665,11 +1998,19 @@ func (h *Host) trimImageCaches() {
 }
 
 func (h *Host) ScheduleMemoryReclaim(trimImageCache bool) {
+	h.ScheduleMemoryReclaimAfter(windowCloseReclaimDelay, trimImageCache)
+}
+
+func (h *Host) ScheduleMemoryReclaimAfter(delay time.Duration, trimImageCache bool) {
 	if h == nil || h.quitting.Load() {
 		return
 	}
+	if delay < 0 {
+		delay = 0
+	}
 	if h.syncLoad {
 		if trimImageCache {
+			h.trimWorkspaceIdleCaches(h.PrefsSnapshot().PerfIdleThumbKeep)
 			h.trimImageCaches()
 		}
 		h.shrinkAllDBMemory()
@@ -1677,15 +2018,50 @@ func (h *Host) ScheduleMemoryReclaim(trimImageCache bool) {
 		debug.FreeOSMemory()
 		return
 	}
+	due := time.Now().Add(delay)
 	h.reclaimMu.Lock()
 	if trimImageCache {
 		h.reclaimTrimImages = true
 	}
+	if h.reclaimTimer != nil && !h.reclaimDueAt.IsZero() && h.reclaimDueAt.Before(due) {
+		h.reclaimMu.Unlock()
+		return
+	}
 	if h.reclaimTimer != nil {
 		h.reclaimTimer.Stop()
 	}
-	h.reclaimTimer = time.AfterFunc(windowCloseReclaimDelay, h.runScheduledMemoryReclaim)
+	h.reclaimDueAt = due
+	h.reclaimTimer = time.AfterFunc(delay, h.runScheduledMemoryReclaim)
 	h.reclaimMu.Unlock()
+}
+
+func (h *Host) MaybeRunIdleMemoryReclaim() {
+	if h == nil || h.quitting.Load() || h.syncLoad {
+		return
+	}
+	last := h.lastActivityUnix.Load()
+	if last == 0 {
+		h.lastActivityUnix.Store(time.Now().UnixNano())
+		return
+	}
+	if time.Since(time.Unix(0, last)) < idleQuietThreshold {
+		return
+	}
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	if h.idleReclaimed.Load() {
+		prev := h.lastReclaimHeap.Load()
+		if ms.HeapAlloc < prev+idleReclaimAllocGrowth {
+			return
+		}
+	}
+	p := h.PrefsSnapshot()
+	needGC := p.PerfMemoryReclaim || ms.HeapAlloc >= 64<<20 || (ms.HeapIdle > ms.HeapReleased && ms.HeapIdle-ms.HeapReleased >= 16<<20)
+	if !needGC && !p.PerfIdleCacheTrim {
+		return
+	}
+	h.idleReclaimed.Store(true)
+	h.ScheduleMemoryReclaimAfter(0, p.PerfIdleCacheTrim)
 }
 
 func (h *Host) runScheduledMemoryReclaim() {
@@ -1694,6 +2070,7 @@ func (h *Host) runScheduledMemoryReclaim() {
 	}
 	h.reclaimMu.Lock()
 	h.reclaimTimer = nil
+	h.reclaimDueAt = time.Time{}
 	if h.reclaimInFlight {
 		h.reclaimPending = true
 		h.reclaimMu.Unlock()
@@ -1709,9 +2086,16 @@ func (h *Host) runScheduledMemoryReclaim() {
 		if h.quitting.Load() {
 			break
 		}
-		if trimImages && h.app != nil {
-			h.Post(h.trimImageCaches)
-			time.Sleep(50 * time.Millisecond)
+		if trimImages {
+			keep := h.PrefsSnapshot().PerfIdleThumbKeep
+			if keep <= 0 {
+				keep = 64
+			}
+			h.trimWorkspaceIdleCaches(keep)
+			if h.app != nil {
+				h.Post(h.trimImageCaches)
+				time.Sleep(50 * time.Millisecond)
+			}
 		}
 		if h.quitting.Load() {
 			break
@@ -1719,6 +2103,9 @@ func (h *Host) runScheduledMemoryReclaim() {
 		h.shrinkAllDBMemory()
 		runtime.GC()
 		debug.FreeOSMemory()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		h.lastReclaimHeap.Store(ms.HeapAlloc)
 
 		h.reclaimMu.Lock()
 		if !h.reclaimPending || h.quitting.Load() {
@@ -1865,6 +2252,7 @@ func (h *Host) buildAppMenu(cx *nsgocore.Scope) {
 				{Separator: true},
 				{Label: tr.T("appMenu.settings"), Shortcut: settingsKey, OnSelect: func() { _ = h.svc.OpenSettingsWindow() }},
 				{Label: tr.T("appMenu.logs"), Shortcut: logsKey, OnSelect: func() { _ = h.svc.OpenLogsWindow() }},
+				{Label: tr.T("appMenu.pluginMonitor"), OnSelect: func() { _ = h.svc.OpenPluginMonitorWindow() }},
 				{Separator: true},
 				{Label: "Hide Bowerbird", Role: desktop.MenuHide},
 				{Label: "Hide Others", Role: desktop.MenuHideOthers},
@@ -1877,8 +2265,9 @@ func (h *Host) buildAppMenu(cx *nsgocore.Scope) {
 			Label: "File",
 			Items: []desktop.MenuItem{
 				{Label: tr.T("tray.newWindow"), Shortcut: newWinKey, OnSelect: func() { h.OpenNewMainWindow("") }},
+				{Label: tr.T("appMenu.resourcePicker"), OnSelect: h.OpenResourcePicker},
 				{Label: tr.T("contextMenu.importLocalFiles"), OnSelect: func() {
-					if ws := h.ensureMainWorkspace(); ws != nil {
+					if _, ws := h.activeWorkspace(); ws != nil {
 						ws.PickAndImportFiles()
 					}
 				}},
@@ -1911,7 +2300,7 @@ func (h *Host) buildAppMenu(cx *nsgocore.Scope) {
 			Items: []desktop.MenuItem{
 				{Label: tr.T("appMenu.fullscreen"), Shortcut: fullKey, Role: desktop.MenuToggleFullScreen},
 				{Label: tr.T("appMenu.reload"), Shortcut: AcceleratorForNSGo(settings.Accelerator(core.ShortcutReload)), OnSelect: func() {
-					if ws := h.ensureMainWorkspace(); ws != nil {
+					if _, ws := h.activeWorkspace(); ws != nil {
 						ws.Refresh()
 					}
 				}},
@@ -1971,10 +2360,43 @@ func (h *Host) setupTray() {
 	})
 }
 
+func (h *Host) OpenResourcePicker() {
+	if h == nil {
+		return
+	}
+	if _, ws := h.activeWorkspace(); ws != nil && ws.resourcePicker != nil {
+		ws.resourcePicker.Toggle(h, "floating", "", "")
+	}
+}
+
 func (h *Host) refreshMenuAndTray() {
+	if h == nil {
+		return
+	}
 	if sc := h.pickScope(); sc != nil {
 		h.buildAppMenu(sc)
+		return
 	}
+	if h.app != nil {
+		h.buildAppMenu(h.app)
+	}
+}
+
+func (h *Host) pickFallbackWSKeyLocked() string {
+	if h.mainWS != nil {
+		return "main"
+	}
+	keys := make([]string, 0, len(h.workspaces))
+	for k, ws := range h.workspaces {
+		if ws != nil && ws.bound {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sortMainWindowKeys(keys)
+	return keys[0]
 }
 
 func (h *Host) syncGlobalHotKeys() {

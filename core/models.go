@@ -94,10 +94,17 @@ type Item struct {
 	ItemPath      string        `json:"itemPath"`
 	FilePath      string        `json:"filePath"`
 	ShellPath     string        `json:"shellPath"`
-	FileURL       string        `json:"fileUrl"`
-	OriginalURL   string        `json:"originalUrl"`
-	ThumbnailURL  string        `json:"thumbnailUrl"`
-	DownloadURL   string        `json:"downloadUrl"`
+	FileURL           string        `json:"fileUrl"`
+	OriginalURL       string        `json:"originalUrl"`
+	ThumbnailURL      string        `json:"thumbnailUrl"`
+	DownloadURL       string        `json:"downloadUrl"`
+	IsLinked          bool          `json:"isLinked,omitempty"`
+	LinkType          string        `json:"linkType,omitempty"`
+	SourceLibraryID   string        `json:"sourceLibraryId,omitempty"`
+	SourceLibraryName string        `json:"sourceLibraryName,omitempty"`
+	SourceItemID      string        `json:"sourceItemId,omitempty"`
+	LinkSyncMode      string        `json:"linkSyncMode,omitempty"`
+	LinkStatus        string        `json:"linkStatus,omitempty"`
 }
 
 type ItemMetadata struct {
@@ -159,4 +166,122 @@ type LibraryIndexProgress struct {
 	Active  bool `json:"active"`
 	Current int  `json:"current"`
 	Total   int  `json:"total"`
+}
+
+const (
+	LinkTypeLibrary = "library_link"
+
+	LinkStatusOK              = "ok"
+	LinkStatusMissingLibrary  = "missing_library"
+	LinkStatusMissingItem     = "missing_item"
+	LinkStatusTrashedInSource = "trashed_in_source"
+
+	CrossLibraryActionMove = "move"
+	CrossLibraryActionCopy = "copy"
+	CrossLibraryActionLink = "link"
+
+	LinkSyncModeBidirectional = "bidirectional"
+	LinkSyncModeLocal         = "local"
+
+	MoveSourceBehaviorTrash  = "trash"
+	MoveSourceBehaviorDelete = "delete"
+)
+
+type LibraryRegistryEntry struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Path       string `json:"path"`
+	LastSeenAt int64  `json:"lastSeenAt"`
+}
+
+type CrossLibrarySettings struct {
+	DefaultAction      string `json:"defaultAction,omitempty"`
+	DefaultLinkSync    string `json:"defaultLinkSync,omitempty"`
+	MoveSourceBehavior string `json:"moveSourceBehavior,omitempty"`
+	AlwaysPrompt       *bool  `json:"alwaysPrompt,omitempty"`
+}
+
+func DefaultCrossLibrarySettings() CrossLibrarySettings {
+	prompt := true
+	return CrossLibrarySettings{
+		DefaultAction:      CrossLibraryActionCopy,
+		DefaultLinkSync:    LinkSyncModeBidirectional,
+		MoveSourceBehavior: MoveSourceBehaviorTrash,
+		AlwaysPrompt:       &prompt,
+	}
+}
+
+func NormalizeCrossLibrarySettings(s CrossLibrarySettings) CrossLibrarySettings {
+	out := s
+	switch out.DefaultAction {
+	case CrossLibraryActionMove, CrossLibraryActionCopy, CrossLibraryActionLink:
+	default:
+		out.DefaultAction = CrossLibraryActionCopy
+	}
+	switch out.DefaultLinkSync {
+	case LinkSyncModeBidirectional, LinkSyncModeLocal:
+	default:
+		out.DefaultLinkSync = LinkSyncModeBidirectional
+	}
+	switch out.MoveSourceBehavior {
+	case MoveSourceBehaviorTrash, MoveSourceBehaviorDelete:
+	default:
+		out.MoveSourceBehavior = MoveSourceBehaviorTrash
+	}
+	if out.AlwaysPrompt == nil {
+		prompt := true
+		out.AlwaysPrompt = &prompt
+	}
+	return out
+}
+
+type CrossLibraryTransferRequest struct {
+	SourceLibraryPath  string   `json:"sourceLibraryPath"`
+	TargetLibraryPath  string   `json:"targetLibraryPath"`
+	ItemIDs            []string `json:"itemIds"`
+	Action             string   `json:"action"`
+	TargetFolderID     string   `json:"targetFolderId,omitempty"`
+	LinkSyncMode       string   `json:"linkSyncMode,omitempty"`
+	MoveSourceBehavior string   `json:"moveSourceBehavior,omitempty"`
+}
+
+type CrossLibraryTransferItemResult struct {
+	SourceItemID string `json:"sourceItemId"`
+	TargetItemID string `json:"targetItemId,omitempty"`
+	Skipped      bool   `json:"skipped,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+type CrossLibraryTransferResult struct {
+	Action      string                           `json:"action"`
+	Transferred int                              `json:"transferred"`
+	Skipped     int                              `json:"skipped"`
+	Failed      int                              `json:"failed"`
+	Items       []CrossLibraryTransferItemResult `json:"items"`
+}
+
+type CrossLibraryLinkIssue struct {
+	ItemID            string `json:"itemId"`
+	ItemName          string `json:"itemName"`
+	SourceLibraryID   string `json:"sourceLibraryId"`
+	SourceLibraryName string `json:"sourceLibraryName,omitempty"`
+	SourceItemID      string `json:"sourceItemId"`
+	Status            string `json:"status"`
+	Repaired          bool   `json:"repaired,omitempty"`
+	Detail            string `json:"detail,omitempty"`
+}
+
+type CrossLibraryLinkScanResult struct {
+	TotalLinks int                     `json:"totalLinks"`
+	Healthy    int                     `json:"healthy"`
+	Broken     int                     `json:"broken"`
+	Issues     []CrossLibraryLinkIssue `json:"issues"`
+}
+
+type CrossLibraryLinkRepairResult struct {
+	Scanned    int                     `json:"scanned"`
+	Repaired   int                     `json:"repaired"`
+	Unresolved int                     `json:"unresolved"`
+	Removed    int                     `json:"removed,omitempty"`
+	Issues     []CrossLibraryLinkIssue `json:"issues"`
 }

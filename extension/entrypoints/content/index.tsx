@@ -179,7 +179,7 @@ function startAreaSelection() {
 
             const croppedB64 = canvas.toDataURL("image/png");
             const pageTitle = document.title || "Selected Region";
-            let importRes: { success: boolean; item?: any; error?: string } | null = null;
+            let importRes: { success: boolean; item?: any; code?: string; error?: string } | null = null;
             try {
               importRes = (await browser.runtime.sendMessage({
                 type: "IMPORT_FROM_BASE64",

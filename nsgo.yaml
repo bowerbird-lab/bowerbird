@@ -15,6 +15,7 @@ build:
   output: dist/nsgo
 android:
   permissions: [INTERNET, ACCESS_NETWORK_STATE, CAMERA, POST_NOTIFICATIONS]
+  uses_cleartext_traffic: true
 licenses:
   allow:
     - github.com/owocc/bowerbird/drag

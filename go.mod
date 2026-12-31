@@ -3,14 +3,15 @@ module bowerbird
 go 1.27.5
 
 require (
-	github.com/MoeForge/moejs v0.1.1
+	github.com/MoeForge/moejs v0.2.0-alpha.5
 	github.com/coder/websocket v1.8.14
 	github.com/ebitengine/purego v0.11.3
 	github.com/grandcat/zeroconf v1.0.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/nsgo-dev/nsgo v0.7.0
+	github.com/nsgo-dev/nsgo v0.8.0
 	github.com/owocc/bowerbird/drag v0.0.0-00010101000000-000000000000
 	github.com/owocc/bowerbird/shared v0.0.0-00010101000000-000000000000
+	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/image v0.49.0
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.60.1

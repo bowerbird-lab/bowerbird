@@ -37,11 +37,37 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 	}
 	colors := ui.ColorsOf(cx)
 	moreOpen := nsgocore.NewSignal(cx, false)
+	selCountMemo := nsgocore.NewMemo(cx, func() int {
+		if !ws.IsInspectorOpen() {
+			return -1
+		}
+		return len(ws.selectedIDs.Get())
+	})
+	selKindMemo := nsgocore.NewMemo(cx, func() int {
+		n := selCountMemo.Get()
+		if n < 0 {
+			return -1
+		}
+		if n == 0 {
+			return 0
+		}
+		if n == 1 {
+			return 1
+		}
+		return 2
+	})
 
 	headerRow := langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-		sel := ws.selectedIDs.Get()
-		item := ws.activeItem.Get()
-		single := len(sel) == 1 && item != nil
+		kind := selKindMemo.Get()
+		if kind <= 0 {
+			return nil
+		}
+		var item *core.Item
+		single := false
+		if kind == 1 {
+			item = ws.activeItem.Get()
+			single = item != nil
+		}
 
 		var left nsgocore.Node
 		var right nsgocore.Node
@@ -100,13 +126,19 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 							Content:   label,
 							MaxLines:  1,
 							Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1},
-							StyleFunc: ui.Colored(fg),
+							StyleFunc: appui.Colored(fg),
 						},
 					},
 				}
 			}
 
-			moreItems := make([]nsgocore.Node, 0, 9)
+			if host != nil {
+				_ = host.PluginVersion()
+			}
+			activePreviewPlugin := ws.PreviewPluginOverride()
+			previewIsOpen := ws.IsPreviewOpen()
+
+			moreItems := make([]nsgocore.Node, 0, 12)
 			moreItems = append(moreItems,
 				menuRow("inspector-more-open", tr.T("contextMenu.openWithDefaultApp"), icons.ExternalLink, false, func() {
 					_ = ws.svc.OpenWithDefaultApp(curItem.ID)
@@ -115,9 +147,91 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 					_ = ws.svc.RevealInFinder(curItem.ID)
 				}),
 				menuRow("inspector-more-preview", tr.T("inspector.preview"), icons.Eye, false, func() {
+					ws.SetPreviewPluginOverride("")
 					ws.OpenPreview(curItem.ID)
 				}),
 			)
+			if host != nil {
+				pluginMoreActions := host.InspectorPluginActions(curItem)
+				for _, act := range pluginMoreActions {
+					if act.Placement != "more" {
+						continue
+					}
+					a := act
+					var iconFn func() *icons.Icon
+					if a.IconPath != "" && a.Dir != "" {
+						if loaded := host.loadPluginSVG(a.Dir, a.IconPath); loaded != nil {
+							ic := icons.FromSVG(loaded)
+							iconFn = func() *icons.Icon { return ic }
+						}
+					}
+					if iconFn == nil {
+						if a.Type == "preview" {
+							iconFn = icons.Sparkles
+						} else {
+							iconFn = icons.ExternalLink
+						}
+					}
+					isActive := previewIsOpen && a.Type == "preview" && activePreviewPlugin == a.PluginID
+					label := a.Title
+					if label == "" {
+						label = tr.T("common.openPluginWindow")
+					}
+					rowChildren := []nsgocore.Node{
+						icons.Node(iconFn, 14, func() nsgocore.Color {
+							if isActive {
+								return colors.Accent()
+							}
+							return colors.Muted()
+						}),
+						nsgocore.Text{
+							Content:   label,
+							MaxLines:  1,
+							Style:     nsgocore.Style{FontSize: 12, FlexGrow: 1},
+							StyleFunc: appui.Colored(colors.Text),
+						},
+					}
+					if isActive {
+						rowChildren = append(rowChildren, icons.Node(icons.Check, 13, colors.Accent))
+					}
+					moreItems = append(moreItems, nsgocore.View{
+						TestID: "inspector-more-plugin-" + a.PluginID + "-" + a.ActionID,
+						Label:  label,
+						Role:   nsgocore.RoleButton,
+						Style: nsgocore.Style{
+							Direction:    nsgocore.Row,
+							AlignItems:   nsgocore.AlignCenter,
+							Height:       nsgocore.Pt(30),
+							Padding:      nsgocore.Symmetric(0, 8),
+							CornerRadius: 6,
+							Gap:          8,
+						},
+						StyleFunc: func() nsgocore.Style {
+							if isActive {
+								return nsgocore.Style{
+									Background: colors.Accent().Faded(0.12),
+									Hover:      &nsgocore.Style{Background: colors.Accent().Faded(0.18)},
+								}
+							}
+							return nsgocore.Style{
+								Background: nsgocore.Transparent,
+								Hover:      &nsgocore.Style{Background: colors.Hover()},
+							}
+						},
+						OnPress: func(nsgocore.PressEvent) {
+							moreOpen.Set(false)
+							if a.Type == "preview" {
+								ws.TogglePreviewPlugin(curItem.ID, a.PluginID)
+								return
+							}
+							if err := host.OpenPluginWindow(a.PluginID, a.WindowID, &curItem); err != nil {
+								ws.Toast(ui.ToastError, err.Error())
+							}
+						},
+						Children: rowChildren,
+					})
+				}
+			}
 			if ws.AISearchAvailable() && (curItem.HasThumbnail || MediaKind(curItem) == "image") {
 				moreItems = append(moreItems, menuRow("inspector-more-ai-similar", tr.T("aiSearch.findSimilarMenu"), icons.Sparkles, false, func() {
 					ws.StartAIComposedSearch(curItem)
@@ -206,8 +320,15 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 				},
 				Children: moreItems,
 			}
-		} else if len(sel) > 1 {
-			left = ui.Text(tr.Tf("inspector.selectedCount", map[string]any{"count": len(sel)}), 13, ui.Semibold, colors.Text)
+		} else if kind == 2 {
+			left = nsgocore.Text{
+				ContentFunc: func() string {
+					return tr.Tf("inspector.selectedCount", map[string]any{"count": selCountMemo.Get()})
+				},
+				MaxLines:  1,
+				Style:     nsgocore.Style{FontSize: 13, FontWeight: ui.Semibold},
+				StyleFunc: appui.Colored(colors.Text),
+			}
 		} else {
 			return nil
 		}
@@ -248,8 +369,11 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 			ContentStyle: nsgocore.Style{Padding: nsgocore.All(12), Gap: 12},
 			Children: []nsgocore.Node{
 				langDynamic(host, func(cx *nsgocore.Scope, tr *i18n.Bundle) nsgocore.Node {
-					sel := ws.selectedIDs.Get()
-					if len(sel) == 0 {
+					kind := selKindMemo.Get()
+					if kind < 0 {
+						return nil
+					}
+					if kind == 0 {
 						if fid := ws.selectedFolderID.Get(); fid != "" {
 							_ = ws.folders.Get()
 							if folder, ok := ws.FolderIndex().ByID[fid]; ok {
@@ -258,8 +382,8 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 						}
 						return renderInspectorEmpty(cx, host, ws, tr)
 					}
-					if len(sel) > 1 {
-						return renderInspectorMulti(cx, host, ws, tr, sel)
+					if kind == 2 {
+						return renderInspectorMulti(cx, host, ws, tr, selCountMemo)
 					}
 					item := ws.activeItem.Get()
 					if item == nil {
@@ -283,7 +407,7 @@ func renderInspector(cx *nsgocore.Scope, host *Host, ws *Workspace) []nsgocore.N
 func inspectorSectionTitle(cx *nsgocore.Scope, title string, action nsgocore.Node) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	headerChildren := []nsgocore.Node{
-		ui.Text(title, 11.5, ui.Semibold, colors.Text),
+		appui.Text(title, 11.5, ui.Semibold, colors.Text),
 	}
 	if action != nil {
 		headerChildren = append(headerChildren, action)
@@ -340,7 +464,7 @@ func inspectorKVRow(cx *nsgocore.Scope, label string, value nsgocore.Node) nsgoc
 			Gap:            8,
 		},
 		Children: []nsgocore.Node{
-			ui.Text(label, 11.5, ui.Regular, colors.Muted),
+			appui.Text(label, 11.5, ui.Regular, colors.Muted),
 			value,
 		},
 	}
@@ -476,13 +600,13 @@ func renderInspectorPagesTab(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 							Content:   rowItem.Name,
 							MaxLines:  1,
 							Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium},
-							StyleFunc: ui.Colored(colors.Text),
+							StyleFunc: appui.Colored(colors.Text),
 						},
 						nsgocore.Text{
 							Content:   meta,
 							MaxLines:  1,
 							Style:     nsgocore.Style{FontSize: 10.5},
-							StyleFunc: ui.Colored(colors.Muted),
+							StyleFunc: appui.Colored(colors.Muted),
 						},
 					},
 				},
@@ -544,7 +668,7 @@ func renderInspectorPagesTab(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *
 		Desktop:         pagesDrop.DesktopProps(),
 		Children: []nsgocore.Node{
 			icons.Node(icons.ImagePlus, 16, colors.Muted),
-			ui.Text(tr.T("variants.dropToAddPages"), 11.5, ui.Regular, colors.Muted),
+			appui.Text(tr.T("variants.dropToAddPages"), 11.5, ui.Regular, colors.Muted),
 		},
 	}
 
@@ -777,7 +901,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 									FlexGrow:   1,
 									MinWidth:   nsgocore.Pt(0),
 								},
-								StyleFunc: ui.Colored(colors.Text),
+								StyleFunc: appui.Colored(colors.Text),
 							},
 							appui.GhostIconButton("inspector-library-rename", icons.Pencil, tr.T("inspector.renameLibrary"), 26, func() {
 								nameDraft.Set(lib.Name)
@@ -807,7 +931,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			Gap:            6,
 		},
 		Children: []nsgocore.Node{
-			ui.Text(strings.ToUpper(tr.T("inspector.libraryPath")), 10.5, ui.Semibold, colors.Faint),
+			appui.Text(strings.ToUpper(tr.T("inspector.libraryPath")), 10.5, ui.Semibold, colors.Faint),
 			appui.Button(appui.ButtonSpec{
 				TestID:  "inspector-library-open",
 				Variant: ui.ButtonGhost,
@@ -849,7 +973,7 @@ func renderInspectorEmpty(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 						Content:   lib.ID,
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono, FlexShrink: nsgocore.Shrink(1)},
-						StyleFunc: ui.Colored(colors.Muted),
+						StyleFunc: appui.Colored(colors.Muted),
 					},
 					appui.GhostIconButton("inspector-library-copy-id", icons.Copy, tr.T("inspector.copyId"), 20, func() {
 						if ws.svc != nil {
@@ -891,14 +1015,14 @@ func renderInspectorFolder(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, f
 							JustifyContent: nsgocore.JustifyCenter,
 							FlexShrink:     nsgocore.NoShrink,
 						},
-						StyleFunc: ui.Filled(colors.Inset),
+						StyleFunc: appui.Filled(colors.Inset),
 						Children:  []nsgocore.Node{icons.Node(icons.Folder, 20, colors.Accent)},
 					},
 					nsgocore.Text{
 						Content:   folder.Name,
 						MaxLines:  2,
 						Style:     nsgocore.Style{FontSize: 15, FontWeight: ui.Semibold, FlexGrow: 1, MinWidth: nsgocore.Pt(0)},
-						StyleFunc: ui.Colored(colors.Text),
+						StyleFunc: appui.Colored(colors.Text),
 					},
 				},
 			},
@@ -910,7 +1034,7 @@ func renderInspectorFolder(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, f
 				Content:   path,
 				MaxLines:  2,
 				Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, TextAlign: nsgocore.TextAlignEnd, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: appui.Colored(colors.Text),
 			}),
 			inspectorKVRow(cx, "ID", nsgocore.View{
 				Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 4, MinWidth: nsgocore.Pt(0), FlexShrink: nsgocore.Shrink(1)},
@@ -919,7 +1043,7 @@ func renderInspectorFolder(cx *nsgocore.Scope, ws *Workspace, tr *i18n.Bundle, f
 						Content:   folder.ID,
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono, FlexShrink: nsgocore.Shrink(1)},
-						StyleFunc: ui.Colored(colors.Muted),
+						StyleFunc: appui.Colored(colors.Muted),
 					},
 					appui.GhostIconButton("inspector-folder-copy-id", icons.Copy, tr.T("inspector.copyId"), 20, func() {
 						_ = ws.svc.WriteClipboardText(folder.ID)
@@ -944,8 +1068,8 @@ func libraryMetaRow(cx *nsgocore.Scope, label, value string) nsgocore.Node {
 			Gap:            8,
 		},
 		Children: []nsgocore.Node{
-			ui.Text(label, 12, ui.Regular, colors.Muted),
-			ui.Text(value, 12, ui.Medium, colors.Text),
+			appui.Text(label, 12, ui.Regular, colors.Muted),
+			appui.Text(value, 12, ui.Medium, colors.Text),
 		},
 	}
 }
@@ -1026,26 +1150,10 @@ func saveLibraryIconFromPath(ws *Workspace, tr *i18n.Bundle, path string) {
 	}()
 }
 
-func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, sel []string) nsgocore.Node {
+func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18n.Bundle, selCountMemo *nsgocore.Memo[int]) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	folderPopOpen := nsgocore.NewSignal(cx, false)
 	batchTagDraft := nsgocore.NewSignal(cx, "")
-
-	var totalBytes int64
-	byID := make(map[string]core.Item)
-	for _, it := range ws.items.Get() {
-		byID[it.ID] = it
-	}
-	for _, id := range sel {
-		if it, ok := byID[id]; ok {
-			totalBytes += it.Size
-		}
-	}
-
-	countTitle := tr.Tf("multiInspector.selectedCount_other", map[string]any{"count": len(sel)})
-	if len(sel) == 1 {
-		countTitle = tr.Tf("multiInspector.selectedCount_one", map[string]any{"count": 1})
-	}
 
 	opts := ws.FolderIndex().Options
 	pickerOpts := make([]appui.FolderPickerOption, 0, len(opts))
@@ -1054,8 +1162,27 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 	}
 
 	children := []nsgocore.Node{
-		ui.Text(countTitle, 15, ui.Semibold, colors.Text),
-		ui.Text(fmt.Sprintf("%s: %s", tr.T("multiInspector.totalSize"), appui.FormatBytes(totalBytes)), 12, ui.Regular, colors.Muted),
+		nsgocore.Text{
+			ContentFunc: func() string {
+				n := max(selCountMemo.Get(), 0)
+				if n == 1 {
+					return tr.Tf("multiInspector.selectedCount_one", map[string]any{"count": 1})
+				}
+				return tr.Tf("multiInspector.selectedCount_other", map[string]any{"count": n})
+			},
+			MaxLines:  1,
+			Style:     nsgocore.Style{FontSize: 15, FontWeight: ui.Semibold},
+			StyleFunc: appui.Colored(colors.Text),
+		},
+		nsgocore.Text{
+			ContentFunc: func() string {
+				totalBytes := ws.SelectedTotalSize(ws.selectedIDs.Get())
+				return fmt.Sprintf("%s: %s", tr.T("multiInspector.totalSize"), appui.FormatBytes(totalBytes))
+			},
+			MaxLines:  1,
+			Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Regular},
+			StyleFunc: appui.Colored(colors.Muted),
+		},
 	}
 
 	if picker := folderPickerPopover(cx, host, ws, appui.FolderPickerSpec{
@@ -1065,7 +1192,7 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 		Open:          folderPopOpen,
 		Options:       pickerOpts,
 		OnSelect: func(folderID string) {
-			for _, id := range sel {
+			for _, id := range ws.selectedIDs.GetUntracked() {
 				_ = ws.svc.AddItemToFolder(id, folderID)
 			}
 			ws.RefreshAll()
@@ -1084,7 +1211,7 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			if trimmed == "" {
 				return
 			}
-			for _, id := range sel {
+			for _, id := range ws.selectedIDs.GetUntracked() {
 				_ = ws.svc.AddTagToItem(id, trimmed)
 			}
 			batchTagDraft.Set("")
@@ -1092,16 +1219,17 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 		},
 	}))
 
-	children = append(children,
-		appui.FullWidthButton(ui.ButtonOutline, "inspector-multi-copy-ids", tr.Tf("contextMenu.copyIds", map[string]any{"count": len(sel)}), icons.Copy, func() {
-			ws.CopyItemIDs(sel, tr)
-		}),
-	)
+	children = append(children, nsgocore.Dynamic(func(*nsgocore.Scope) nsgocore.Node {
+		n := max(selCountMemo.Get(), 0)
+		return appui.FullWidthButton(ui.ButtonOutline, "inspector-multi-copy-ids", tr.Tf("contextMenu.copyIds", map[string]any{"count": n}), icons.Copy, func() {
+			ws.CopyItemIDs(ws.selectedIDs.GetUntracked(), tr)
+		})
+	}))
 
 	if ws.nav.Get() == NavTrash {
 		children = append(children,
 			appui.FullWidthButton(ui.ButtonSecondary, "inspector-batch-restore", tr.T("multiInspector.restore"), nil, func() {
-				_ = ws.svc.BatchRestoreFromTrash(sel)
+				_ = ws.svc.BatchRestoreFromTrash(ws.selectedIDs.GetUntracked())
 				ws.ClearSelection()
 				ws.RefreshAll()
 			}),
@@ -1110,9 +1238,67 @@ func renderInspectorMulti(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i18
 			}),
 		)
 	} else {
+		if host != nil && host.pluginHost != nil && !isPluginPageNav(ws.nav.Get()) {
+			actCtx := ws.BuildPluginItemContext(ws.selectedIDs.GetUntracked(), nil)
+			for _, pa := range host.pluginHost.Actions(actCtx) {
+				if pa.Target != "multi" {
+					continue
+				}
+				act := pa
+				if len(act.Items) > 0 {
+					btns := make([]nsgocore.Node, 0, len(act.Items))
+					for _, sub := range act.Items {
+						s := sub
+						btns = append(btns, nsgocore.View{
+							TestID: "inspector-plugin-action-" + s.ID,
+							Label:  s.Title,
+							Role:   nsgocore.RoleButton,
+							Style: nsgocore.Style{
+								FlexGrow:       1,
+								Height:         nsgocore.Pt(28),
+								CornerRadius:   7,
+								BorderWidth:    1,
+								AlignItems:     nsgocore.AlignCenter,
+								JustifyContent: nsgocore.JustifyCenter,
+							},
+							StyleFunc: func() nsgocore.Style {
+								return nsgocore.Style{
+									Background:  colors.Surface(),
+									BorderColor: colors.Border(),
+									Hover:       &nsgocore.Style{Background: colors.Hover()},
+								}
+							},
+							OnPress: func(nsgocore.PressEvent) {
+								ws.ExecutePluginAction(s.ID, actCtx)
+							},
+							Children: []nsgocore.Node{
+								appui.Text(s.Title, 11.5, ui.Medium, colors.Text),
+							},
+						})
+					}
+					children = append(children, nsgocore.View{
+						TestID: "inspector-plugin-action-group-" + act.ID,
+						Style:  nsgocore.Style{Gap: 6},
+						Children: []nsgocore.Node{
+							appui.Text(act.Title, 11.5, ui.Medium, colors.Muted),
+							nsgocore.View{
+								Style:    nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
+								Children: btns,
+							},
+						},
+					})
+				} else {
+					children = append(children, appui.FullWidthButton(ui.ButtonOutline, "inspector-plugin-action-"+act.ID, act.Title, icons.Sparkles, func() {
+						ws.ExecutePluginAction(act.ID, actCtx)
+					}))
+				}
+			}
+		}
 		children = append(children,
 			appui.FullWidthButton(ui.ButtonOutline, "inspector-group-variants", tr.T("variants.groupSelected"), icons.Layers, func() {
-				ws.GroupSelectedAsVariants(sel[0])
+				if sel := ws.selectedIDs.GetUntracked(); len(sel) > 0 {
+					ws.GroupSelectedAsVariants(sel[0])
+				}
 			}),
 			appui.FullWidthButton(ui.ButtonDanger, "inspector-batch-trash", tr.T("multiInspector.moveToTrash"), icons.Trash, func() {
 				ws.RequestDeleteSelected()
@@ -1135,6 +1321,83 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 	promptSignal := nsgocore.NewSignal(cx, item.Prompt)
 	newTagSignal := nsgocore.NewSignal(cx, "")
 	addFolderOpen := nsgocore.NewSignal(cx, false)
+	saved := *item
+	var renameTimer *time.Timer
+	disposed := false
+
+	currentRating := func() int {
+		if cur := ws.activeItem.GetUntracked(); cur != nil && cur.ID == item.ID {
+			return cur.Rating
+		}
+		return saved.Rating
+	}
+
+	persistDetails := func(note, rawURL string, rating int, prompt string, syncActive bool) {
+		if ws.svc == nil {
+			return
+		}
+		cleanURL := strings.TrimSpace(rawURL)
+		if note == saved.Note && cleanURL == saved.URL && rating == saved.Rating && prompt == saved.Prompt {
+			return
+		}
+		updated, err := ws.svc.UpdateItemDetails(item.ID, note, rawURL, rating, prompt)
+		if err != nil {
+			ws.Toast(ui.ToastError, err.Error())
+			return
+		}
+		if updated != nil {
+			saved = *updated
+			if syncActive {
+				ws.activeItem.Set(updated)
+			}
+			ws.ApplyItemMetadataUpdate(updated)
+		} else {
+			saved.Note = note
+			saved.URL = cleanURL
+			saved.Rating = rating
+			saved.Prompt = prompt
+		}
+	}
+
+	commitRename := func(raw string, syncActive bool) {
+		if renameTimer != nil {
+			renameTimer.Stop()
+			renameTimer = nil
+		}
+		if ws.svc == nil {
+			return
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || trimmed == saved.Name {
+			return
+		}
+		updated, err := ws.svc.RenameItem(item.ID, trimmed)
+		if err != nil {
+			ws.Toast(ui.ToastError, err.Error())
+			return
+		}
+		if updated != nil {
+			saved.Name = updated.Name
+			saved.Filename = updated.Filename
+			saved.FilePath = updated.FilePath
+			saved.UpdatedAt = updated.UpdatedAt
+			if syncActive {
+				ws.activeItem.Set(updated)
+			}
+			ws.ApplyItemMetadataUpdate(updated)
+		}
+	}
+
+	cx.Cleanup(func() {
+		disposed = true
+		if renameTimer != nil {
+			renameTimer.Stop()
+			renameTimer = nil
+		}
+		if !ws.isDisposed() {
+			commitRename(nameSignal.GetUntracked(), false)
+		}
+	})
 
 	imgPath := ItemImagePath(*item)
 	thumbNode := thumb.Render(cx, thumb.Spec{
@@ -1204,7 +1467,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				Content:   leafName,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 12, FontWeight: ui.Medium, MinWidth: nsgocore.Pt(0)},
-				StyleFunc: ui.Colored(colors.Text),
+				StyleFunc: appui.Colored(colors.Text),
 			},
 		}
 		if parentPath != "" {
@@ -1212,14 +1475,14 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				Content:   parentPath,
 				MaxLines:  1,
 				Style:     nsgocore.Style{FontSize: 10.5, MinWidth: nsgocore.Pt(0)},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: appui.Colored(colors.Muted),
 			})
 		}
 
 		folderChips = append(folderChips, nsgocore.View{
 			TestID:  "inspector-folder-" + id,
 			Label:   fullPath,
-			Tooltip: ui.Text(fullPath, 11.5, ui.Regular, colors.Text),
+			Tooltip: appui.Text(fullPath, 11.5, ui.Regular, colors.Text),
 			Role:    nsgocore.RoleButton,
 			Style: nsgocore.Style{
 				Direction:    nsgocore.Row,
@@ -1283,33 +1546,6 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			continue
 		}
 		unassignedOpts = append(unassignedOpts, appui.FolderPickerOption{ID: fOpt.ID, Name: fOpt.Name})
-	}
-
-	saveDetails := func() {
-		if trimmedName := strings.TrimSpace(nameSignal.Get()); trimmedName != "" && trimmedName != item.Name {
-			if renamed, err := ws.svc.RenameItem(item.ID, trimmedName); err != nil {
-				ws.Toast(ui.ToastError, err.Error())
-				return
-			} else if renamed != nil {
-				ws.activeItem.Set(renamed)
-			}
-		}
-		updated, err := ws.svc.UpdateItemDetails(
-			item.ID,
-			noteSignal.Get(),
-			urlSignal.Get(),
-			item.Rating,
-			promptSignal.Get(),
-		)
-		if err != nil {
-			ws.Toast(ui.ToastError, err.Error())
-			return
-		}
-		if updated != nil {
-			ws.activeItem.Set(updated)
-		}
-		ws.RefreshWorkspace()
-		ws.Toast(ui.ToastSuccess, tr.T("common.save"))
 	}
 
 	extLabel := strings.ToUpper(strings.TrimPrefix(item.Extension, "."))
@@ -1425,7 +1661,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		folderBody = []nsgocore.Node{
 			nsgocore.View{
 				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(4, 0), AlignItems: nsgocore.AlignCenter},
-				Children: []nsgocore.Node{ui.Text(tr.T("inspector.noFolder"), 11.5, ui.Regular, colors.Faint)},
+				Children: []nsgocore.Node{appui.Text(tr.T("inspector.noFolder"), 11.5, ui.Regular, colors.Faint)},
 			},
 		}
 	}
@@ -1440,7 +1676,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		tagBody = []nsgocore.Node{
 			nsgocore.View{
 				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(4, 0), AlignItems: nsgocore.AlignCenter},
-				Children: []nsgocore.Node{ui.Text(tr.T("inspector.noTags"), 11.5, ui.Regular, colors.Faint)},
+				Children: []nsgocore.Node{appui.Text(tr.T("inspector.noTags"), 11.5, ui.Regular, colors.Faint)},
 			},
 		}
 	}
@@ -1456,7 +1692,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		return nsgocore.Style{
 			Background:   inputBg(),
 			BorderColor:  colors.Border(),
-			FocusVisible: ui.FocusRing(cx, -1),
+			FocusVisible: ui.FocusRing(-1),
 		}
 	}
 
@@ -1498,12 +1734,99 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 			},
 			Children: []nsgocore.Node{thumbNode},
 		},
+	}
+
+	if item.IsLinked {
+		linkedCopy := *item
+		isBroken := linkedCopy.LinkStatus != "" && linkedCopy.LinkStatus != core.LinkStatusOK
+		badgeIcon := icons.ExternalLink
+		accentColor := colors.Accent
+		if isBroken {
+			badgeIcon = icons.Unlink
+			accentColor = colors.Danger
+		}
+		curSyncMode := linkedCopy.LinkSyncMode
+		if curSyncMode == "" {
+			curSyncMode = ws.svc.GetCrossLibrarySettings().DefaultLinkSync
+		}
+		syncOpts := []appui.SegmentedOption{
+			{Value: core.LinkSyncModeBidirectional, TestID: "inspector-link-sync-bidirectional", Label: tr.T("crossLibrary.syncBidirectional")},
+			{Value: core.LinkSyncModeLocal, TestID: "inspector-link-sync-local", Label: tr.T("crossLibrary.syncLocal")},
+		}
+		children = append(children, nsgocore.View{
+			TestID: "inspector-cross-library-card",
+			Style: nsgocore.Style{
+				Width:        nsgocore.Pct(100),
+				Padding:      nsgocore.All(10),
+				CornerRadius: 8,
+				BorderWidth:  1,
+				Gap:          8,
+			},
+			StyleFunc: func() nsgocore.Style {
+				return nsgocore.Style{
+					Background:  colors.Surface(),
+					BorderColor: colors.Border(),
+				}
+			},
+			Children: []nsgocore.Node{
+				nsgocore.View{
+					Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 6},
+					Children: []nsgocore.Node{
+						icons.Node(badgeIcon, 14, accentColor),
+						appui.Text(formatCrossLibraryLinkStatus(tr, linkedCopy), 12, ui.Medium, accentColor),
+					},
+				},
+				segmentedControl(cx, host, ws, "inspector-link-sync-mode", syncOpts, func() string { return curSyncMode }, func(v string) {
+					if _, err := ws.svc.SetItemLinkSyncMode(linkedCopy.ID, v); err != nil {
+						ws.Toast(ui.ToastError, err.Error())
+						return
+					}
+					ws.Toast(ui.ToastSuccess, tr.T("crossLibrary.syncModeUpdated"))
+					ws.RefreshAll()
+				}),
+				nsgocore.View{
+					Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 6},
+					Children: []nsgocore.Node{
+						appui.OutlineButton("inspector-link-jump-source", tr.T("crossLibrary.jumpToSource"), nil, func() {
+							ws.JumpToLinkedSource(linkedCopy)
+						}),
+						appui.SecondaryButton("inspector-link-materialize", tr.T("crossLibrary.materialize"), nil, func() {
+							if _, err := ws.svc.MaterializeLinkedItem(linkedCopy.ID); err != nil {
+								ws.Toast(ui.ToastError, err.Error())
+								return
+							}
+							ws.Toast(ui.ToastSuccess, tr.T("crossLibrary.materializedToast"))
+							ws.RefreshAll()
+						}),
+					},
+				},
+			},
+		})
+	}
+
+	children = append(children,
 		appui.Input(appui.InputSpec{
 			TestID:      "inspector-rename",
 			Placeholder: tr.T("inspector.filename"),
 			Value:       nameSignal.Get,
-			OnChange:    nameSignal.Set,
-			FullWidth:   true,
+			OnChange: func(v string) {
+				nameSignal.Set(v)
+				if renameTimer != nil {
+					renameTimer.Stop()
+					renameTimer = nil
+				}
+				if strings.TrimSpace(v) == "" {
+					return
+				}
+				renameTimer = time.AfterFunc(300*time.Millisecond, func() {
+					ws.postUI(func() {
+						if !disposed && !ws.isDisposed() {
+							commitRename(nameSignal.GetUntracked(), false)
+						}
+					})
+				})
+			},
+			FullWidth: true,
 			Style: nsgocore.Style{
 				TextAlign:    nsgocore.TextAlignCenter,
 				FontWeight:   ui.Medium,
@@ -1516,23 +1839,11 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					Background:   nsgocore.Transparent,
 					BorderColor:  nsgocore.Transparent,
 					Hover:        &nsgocore.Style{BorderColor: colors.Border()},
-					FocusVisible: ui.FocusRing(cx, -1),
+					FocusVisible: ui.FocusRing(-1),
 				}
 			},
 			OnSubmit: func(v string) {
-				trimmed := strings.TrimSpace(v)
-				if trimmed == "" || trimmed == item.Name {
-					return
-				}
-				updated, err := ws.svc.RenameItem(item.ID, trimmed)
-				if err != nil {
-					ws.Toast(ui.ToastError, err.Error())
-					return
-				}
-				if updated != nil {
-					ws.activeItem.Set(updated)
-				}
-				ws.RefreshWorkspace()
+				commitRename(v, true)
 			},
 		}),
 		nsgocore.View{
@@ -1544,10 +1855,13 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					Multiline:   true,
 					Placeholder: tr.T("inspector.notePlaceholder"),
 					Value:       noteSignal.Get,
-					OnChange:    noteSignal.Set,
-					FullWidth:   true,
-					Style:       transparentInputStyle,
-					StyleFunc:   transparentInputStyleFunc,
+					OnChange: func(v string) {
+						noteSignal.Set(v)
+						persistDetails(v, urlSignal.GetUntracked(), currentRating(), promptSignal.GetUntracked(), false)
+					},
+					FullWidth: true,
+					Style:     transparentInputStyle,
+					StyleFunc: transparentInputStyleFunc,
 				}),
 			},
 		},
@@ -1595,7 +1909,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 				}),
 			},
 		},
-	}
+	)
 
 	if len(item.Palette) > 0 {
 		paletteHex := strings.Join(item.Palette, ", ")
@@ -1627,10 +1941,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					}
 					return item.Rating
 				}, func(r int) {
-					if updated, err := ws.svc.UpdateItemDetails(item.ID, noteSignal.Get(), urlSignal.Get(), r, promptSignal.Get()); err == nil && updated != nil {
-						ws.activeItem.Set(updated)
-						ws.RefreshWorkspace()
-					}
+					persistDetails(noteSignal.GetUntracked(), urlSignal.GetUntracked(), r, promptSignal.GetUntracked(), true)
 				}, 5, "inspector-rating")),
 				inspectorKVRow(cx, "ID", nsgocore.View{
 					TestID: "inspector-item-id",
@@ -1646,17 +1957,17 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 							Content:   copyIDValue,
 							MaxLines:  1,
 							Style:     nsgocore.Style{FontSize: 11, FontFamily: ui.Mono, FlexShrink: nsgocore.Shrink(1)},
-							StyleFunc: ui.Colored(colors.Muted),
+							StyleFunc: appui.Colored(colors.Muted),
 						},
 						appui.GhostIconButton("inspector-copy-id", icons.Copy, tr.T("inspector.copyId"), 20, func() {
 							ws.CopyItemIDs([]string{item.ID}, tr)
 						}),
 					},
 				}),
-				inspectorKVRow(cx, tr.T("inspector.format"), ui.Text(extLabel, 11.5, ui.Medium, colors.Text)),
-				inspectorKVRow(cx, tr.T("inspector.dimensions"), ui.Text(dimLabel, 11.5, ui.Medium, colors.Text)),
-				inspectorKVRow(cx, tr.T("inspector.size"), ui.Text(appui.FormatBytes(item.Size), 11.5, ui.Medium, colors.Text)),
-				inspectorKVRow(cx, tr.T("inspector.importedAt"), ui.Text(formatUnixDate(item.CreatedAt), 11.5, ui.Medium, colors.Text)),
+				inspectorKVRow(cx, tr.T("inspector.format"), appui.Text(extLabel, 11.5, ui.Medium, colors.Text)),
+				inspectorKVRow(cx, tr.T("inspector.dimensions"), appui.Text(dimLabel, 11.5, ui.Medium, colors.Text)),
+				inspectorKVRow(cx, tr.T("inspector.size"), appui.Text(appui.FormatBytes(item.Size), 11.5, ui.Medium, colors.Text)),
+				inspectorKVRow(cx, tr.T("inspector.importedAt"), appui.Text(formatUnixDate(item.CreatedAt), 11.5, ui.Medium, colors.Text)),
 			},
 		),
 		nsgocore.View{
@@ -1667,10 +1978,13 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					TestID:      "inspector-url",
 					Placeholder: tr.T("inspector.urlPlaceholder"),
 					Value:       urlSignal.Get,
-					OnChange:    urlSignal.Set,
-					FullWidth:   true,
-					Style:       transparentInputStyle,
-					StyleFunc:   transparentInputStyleFunc,
+					OnChange: func(v string) {
+						urlSignal.Set(v)
+						persistDetails(noteSignal.GetUntracked(), v, currentRating(), promptSignal.GetUntracked(), false)
+					},
+					FullWidth: true,
+					Style:     transparentInputStyle,
+					StyleFunc: transparentInputStyleFunc,
 				}),
 			},
 		},
@@ -1683,10 +1997,13 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 					Multiline:   true,
 					Placeholder: tr.T("inspector.promptPlaceholder"),
 					Value:       promptSignal.Get,
-					OnChange:    promptSignal.Set,
-					FullWidth:   true,
-					Style:       transparentInputStyle,
-					StyleFunc:   transparentInputStyleFunc,
+					OnChange: func(v string) {
+						promptSignal.Set(v)
+						persistDetails(noteSignal.GetUntracked(), urlSignal.GetUntracked(), currentRating(), v, false)
+					},
+					FullWidth: true,
+					Style:     transparentInputStyle,
+					StyleFunc: transparentInputStyleFunc,
 				}),
 			},
 		},
@@ -1704,7 +2021,7 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 						Content:   fmt.Sprintf("%s (%s)", v.Filename, appui.FormatBytes(v.Size)),
 						MaxLines:  1,
 						Style:     nsgocore.Style{FontSize: 11, FlexGrow: 1},
-						StyleFunc: ui.Colored(colors.Muted),
+						StyleFunc: appui.Colored(colors.Muted),
 					},
 					appui.GhostIconButton("version-restore-"+v.ID, icons.RotateCcw, tr.T("versions.restore"), 20, func() {
 						if updated, err := ws.svc.RestoreItemVersion(item.ID, v.ID); err != nil {
@@ -1747,30 +2064,42 @@ func renderInspectorSingle(cx *nsgocore.Scope, host *Host, ws *Workspace, tr *i1
 		}
 		btns := make([]nsgocore.Node, 0, len(pluginActions))
 		for _, act := range pluginActions {
+			if act.Placement == "more" {
+				continue
+			}
 			a := act
 			label := a.Title
 			if label == "" {
 				label = tr.T("common.openPluginWindow")
 			}
+			iconFn := icons.ExternalLink
+			if a.Type == "preview" {
+				iconFn = icons.Sparkles
+			}
 			btns = append(btns, appui.FullWidthButton(
 				ui.ButtonOutline,
 				"inspector-plugin-"+a.PluginID+"-"+a.ActionID,
 				label,
-				icons.ExternalLink,
+				iconFn,
 				func() {
+					if a.Type == "preview" {
+						ws.TogglePreviewPlugin(selectedItem.ID, a.PluginID)
+						return
+					}
 					if err := host.OpenPluginWindow(a.PluginID, a.WindowID, &selectedItem); err != nil {
 						ws.Toast(ui.ToastError, err.Error())
 					}
 				},
 			))
 		}
+		if len(btns) == 0 {
+			return nil
+		}
 		return nsgocore.View{
 			Style:    nsgocore.Style{Gap: 6},
 			Children: btns,
 		}
 	}))
-
-	children = append(children, appui.FullWidthButton(ui.ButtonPrimary, "inspector-save", tr.T("common.save"), icons.Check, saveDetails))
 
 	return nsgocore.View{
 		TestID:   "inspector-detail",

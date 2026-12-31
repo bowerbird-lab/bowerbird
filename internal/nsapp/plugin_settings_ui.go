@@ -100,18 +100,9 @@ var pluginIconPalettes = []pluginIconPalette{
 }
 
 func paletteForPlugin(id string) pluginIconPalette {
-	switch id {
-	case "builtin.video":
-		return pluginIconPalettes[0]
-	case "official.audio-player":
-		return pluginIconPalettes[1]
-	case core.AISearchPluginID:
-		return pluginIconPalettes[3]
-	default:
-		h := fnv.New32a()
-		_, _ = h.Write([]byte(id))
-		return pluginIconPalettes[int(h.Sum32())%len(pluginIconPalettes)]
-	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(id))
+	return pluginIconPalettes[int(h.Sum32())%len(pluginIconPalettes)]
 }
 
 func pluginDeclaredGrants(m core.PluginManifest) []string {
@@ -167,7 +158,8 @@ func pluginSettingControls(
 		valSig := nsgocore.NewSignal(cx, host.pluginHost.GetSetting(pluginID, s.Key))
 
 		var control nsgocore.Node
-		if strings.EqualFold(strings.TrimSpace(s.Type), "select") {
+		settingType := strings.ToLower(strings.TrimSpace(s.Type))
+		if settingType == "select" {
 			rawOpts := s.Options
 			if len(rawOpts) == 0 && s.OptionsHook != "" {
 				if dynamicOpts, err := host.pluginHost.SettingOptions(pluginID, s.Key); err == nil {
@@ -197,6 +189,27 @@ func pluginSettingControls(
 					}
 				},
 			})
+		} else if settingType == "toggle" {
+			checked := func() bool {
+				v := strings.ToLower(strings.TrimSpace(valSig.Get()))
+				return v == "true" || v == "1" || v == "yes" || v == "on"
+			}
+			control = appui.SwitchNode(cx, appui.SwitchSpec{
+				TestID:  "plugin-setting-" + pluginID + "-" + s.Key,
+				Label:   label,
+				Checked: checked,
+				OnChange: func(v bool) {
+					str := "false"
+					if v {
+						str = "true"
+					}
+					valSig.Set(str)
+					host.pluginHost.SetSetting(pluginID, s.Key, str)
+					if stateTick != nil {
+						stateTick.Set(stateTick.Get() + 1)
+					}
+				},
+			})
 		} else {
 			control = appui.Input(appui.InputSpec{
 				TestID:      "plugin-setting-" + pluginID + "-" + s.Key,
@@ -212,10 +225,10 @@ func pluginSettingControls(
 		}
 
 		labelNodes := []nsgocore.Node{
-			ui.Text(label, 13.5, ui.Medium, colors.Text),
+			appui.Text(label, 13.5, ui.Medium, colors.Text),
 		}
 		if s.Help != "" {
-			labelNodes = append(labelNodes, ui.Text(s.Help, 12, ui.Regular, colors.Muted))
+			labelNodes = append(labelNodes, appui.Text(s.Help, 12, ui.Regular, colors.Muted))
 		}
 		children = append(children, nsgocore.View{
 			Style: nsgocore.Style{
@@ -303,15 +316,31 @@ func renderPluginConfigPanel(
 	}
 }
 
-func isBuiltinPlugin(p core.InstalledPlugin, runtimePl *plugin.Plugin) bool {
-	if strings.HasPrefix(p.ID, "builtin.") || p.ID == "official.audio-player" {
-		return true
-	}
+func isBuiltinPlugin(_ core.InstalledPlugin, runtimePl *plugin.Plugin) bool {
 	return runtimePl != nil && runtimePl.Manifest.Builtin
 }
 
-func canUninstallPlugin(p core.InstalledPlugin, runtimePl *plugin.Plugin) bool {
-	return !isBuiltinPlugin(p, runtimePl)
+func pluginUsesML(host *Host, pluginID string) bool {
+	if host == nil || host.pluginHost == nil {
+		return false
+	}
+	pl, ok := host.pluginHost.Get(pluginID)
+	if !ok || pl == nil {
+		return false
+	}
+	if pl.Manifest.Permissions.ML {
+		return true
+	}
+	for _, c := range pl.Manifest.Capabilities {
+		if strings.EqualFold(strings.TrimSpace(c), "search") {
+			return true
+		}
+	}
+	return false
+}
+
+func canUninstallPlugin(_ core.InstalledPlugin, _ *plugin.Plugin) bool {
+	return true
 }
 
 func pluginStatusBadge(tr *i18n.Bundle, p core.InstalledPlugin, runtimePl *plugin.Plugin) (string, ui.BadgeVariant) {
@@ -350,7 +379,7 @@ func loadDisplayPlugins(host *Host, svc *core.Service) []core.InstalledPlugin {
 	}
 	if host != nil && host.pluginHost != nil {
 		for _, pl := range host.pluginHost.Plugins() {
-			if pl == nil || !pl.Manifest.Builtin || seen[pl.Manifest.ID] {
+			if pl == nil || seen[pl.Manifest.ID] {
 				continue
 			}
 			seen[pl.Manifest.ID] = true
@@ -413,7 +442,7 @@ func togglePluginEnabled(
 		if err := svc.SetPluginEnabled(pluginID, enabled); err != nil && host != nil && host.pluginHost != nil {
 			host.pluginHost.SetEnabled(pluginID, enabled)
 		}
-		if pluginID == core.AISearchPluginID && !enabled {
+		if !enabled && pluginUsesML(host, pluginID) {
 			_ = svc.UnloadAIModel()
 		}
 	} else if host != nil && host.pluginHost != nil {
@@ -438,8 +467,12 @@ func performPluginUninstall(
 	selectedPluginID *nsgocore.Signal[string],
 	stateTick *nsgocore.Signal[int],
 ) {
+	shouldUnloadAI := pluginUsesML(host, pluginID)
 	if svc != nil {
 		_ = svc.UninstallPlugin(pluginID)
+		if shouldUnloadAI {
+			_ = svc.UnloadAIModel()
+		}
 	}
 	if host != nil && host.pluginHost != nil && host.pluginHost.CanUninstall(pluginID) {
 		_ = host.pluginHost.Uninstall(pluginID)
@@ -447,10 +480,8 @@ func performPluginUninstall(
 	if host != nil {
 		host.SyncPlugins()
 	}
-	if svc != nil && pluginsSig != nil {
-		if next, err := svc.ListInstalledPlugins(); err == nil {
-			pluginsSig.Set(next)
-		}
+	if pluginsSig != nil {
+		pluginsSig.Set(loadDisplayPlugins(host, svc))
 	}
 	if selectedPluginID != nil && selectedPluginID.Get() == pluginID {
 		selectedPluginID.Set("")
@@ -469,12 +500,19 @@ func renderPluginIcon(cx *nsgocore.Scope, host *Host, pluginID string, runtimePl
 		}
 	}
 	if svgFn == nil {
-		switch pluginID {
-		case "builtin.video":
-			svgFn = icons.Film
-		case "official.audio-player":
-			svgFn = icons.Music
-		default:
+		if runtimePl != nil {
+			for _, pref := range runtimePl.Manifest.MimePrefixes {
+				if strings.HasPrefix(pref, "video/") {
+					svgFn = icons.Film
+					break
+				}
+				if strings.HasPrefix(pref, "audio/") {
+					svgFn = icons.Music
+					break
+				}
+			}
+		}
+		if svgFn == nil {
 			svgFn = icons.Sparkles
 		}
 	}
@@ -656,7 +694,8 @@ func renderPluginsSectionWithState(
 	}
 
 	if body == nil {
-		tabSwitcher := renderPluginsFloatingTabs(cx, tr, uiState)
+		glass := glassFlag(cx, host, nil)
+		tabSwitcher := renderPluginsFloatingTabs(cx, glass, tr, uiState)
 
 		searchPill := nsgocore.View{
 			Style: nsgocore.Style{
@@ -671,6 +710,9 @@ func renderPluginsSectionWithState(
 				FlexShrink:   nsgocore.Shrink(1),
 			},
 			StyleFunc: func() nsgocore.Style {
+				if glass() {
+					return appui.GlassCapsuleStyle(cx, 9999, false)
+				}
 				bg := colors.Background()
 				if cx != nil && cx.Dark() {
 					bg = ui.Mix(colors.Background(), colors.Text(), 0.04)
@@ -726,6 +768,9 @@ func renderPluginsSectionWithState(
 				Cursor:         nsgocore.CursorPointer,
 			},
 			StyleFunc: func() nsgocore.Style {
+				if glass() {
+					return appui.GlassCapsuleStyle(cx, 9999, true)
+				}
 				return nsgocore.Style{
 					Background: ui.Alpha(colors.Text(), 0.065),
 					Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.11)},
@@ -756,6 +801,9 @@ func renderPluginsSectionWithState(
 				Cursor:         nsgocore.CursorPointer,
 			},
 			StyleFunc: func() nsgocore.Style {
+				if glass() {
+					return appui.GlassCapsuleStyle(cx, 9999, true)
+				}
 				return nsgocore.Style{
 					Background: ui.Alpha(colors.Text(), 0.065),
 					Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.11)},
@@ -764,7 +812,40 @@ func renderPluginsSectionWithState(
 			},
 			Children: []nsgocore.Node{
 				icons.Node(icons.Plus, 13, colors.Text),
-				ui.Text(tr.T("settings.plugins.customBtn"), 12.5, ui.Medium, colors.Text),
+				appui.Text(tr.T("settings.plugins.customBtn"), 12.5, ui.Medium, colors.Text),
+			},
+		}
+
+		monitorBtn := nsgocore.View{
+			TestID: "plugins-monitor-btn",
+			Label:  tr.T("pluginMonitor.title"),
+			Role:   nsgocore.RoleButton,
+			OnPress: func(nsgocore.PressEvent) {
+				if svc != nil {
+					_ = svc.OpenPluginMonitorWindow()
+				}
+			},
+			Style: nsgocore.Style{
+				Width:          nsgocore.Pt(34),
+				Height:         nsgocore.Pt(34),
+				CornerRadius:   999,
+				AlignItems:     nsgocore.AlignCenter,
+				JustifyContent: nsgocore.JustifyCenter,
+				FlexShrink:     nsgocore.NoShrink,
+				Cursor:         nsgocore.CursorPointer,
+			},
+			StyleFunc: func() nsgocore.Style {
+				if glass() {
+					return appui.GlassCapsuleStyle(cx, 9999, true)
+				}
+				return nsgocore.Style{
+					Background: ui.Alpha(colors.Text(), 0.065),
+					Hover:      &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.11)},
+					Pressed:    &nsgocore.Style{Background: ui.Alpha(colors.Text(), 0.15)},
+				}
+			},
+			Children: []nsgocore.Node{
+				icons.Node(icons.Gauge, 14, colors.Text),
 			},
 		}
 
@@ -777,6 +858,10 @@ func renderPluginsSectionWithState(
 			},
 			Children: []nsgocore.Node{
 				searchPill,
+				ui.Tooltip{
+					Text:    tr.T("pluginMonitor.title"),
+					Trigger: monitorBtn,
+				},
 				ui.Tooltip{
 					Text:    tr.T("settings.plugins.refresh"),
 					Trigger: refreshBtn,
@@ -797,8 +882,8 @@ func renderPluginsSectionWithState(
 				nsgocore.View{
 					Style: nsgocore.Style{Gap: 3, FlexGrow: 1, MinWidth: nsgocore.Pt(180)},
 					Children: []nsgocore.Node{
-						ui.Text(tr.T("settings.plugins.pageTitle"), 22, ui.Semibold, colors.Text),
-						ui.Text(tr.T("settings.plugins.pageSubtitle"), 12.5, ui.Regular, colors.Muted),
+						appui.Text(tr.T("settings.plugins.pageTitle"), 22, ui.Semibold, colors.Text),
+						appui.Text(tr.T("settings.plugins.pageSubtitle"), 12.5, ui.Regular, colors.Muted),
 					},
 				},
 				headerActions,
@@ -822,7 +907,7 @@ func renderPluginsSectionWithState(
 						Gap:            8,
 					},
 					Children: []nsgocore.Node{
-						ui.Text(tr.T("settings.plugins.noPlugins"), 13.5, ui.Medium, colors.Muted),
+						appui.Text(tr.T("settings.plugins.noPlugins"), 13.5, ui.Medium, colors.Muted),
 					},
 				}
 			}
@@ -839,7 +924,7 @@ func renderPluginsSectionWithState(
 						JustifyContent: nsgocore.JustifyCenter,
 					},
 					Children: []nsgocore.Node{
-						ui.Text(emptyMsg, 13, ui.Regular, colors.Muted),
+						appui.Text(emptyMsg, 13, ui.Regular, colors.Muted),
 					},
 				}
 			}
@@ -852,7 +937,7 @@ func renderPluginsSectionWithState(
 				Children: []nsgocore.Node{
 					nsgocore.View{
 						Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 8)},
-						Children: []nsgocore.Node{ui.Text(sectionLabel, 12.5, ui.Medium, colors.Muted)},
+						Children: []nsgocore.Node{appui.Text(sectionLabel, 12.5, ui.Medium, colors.Muted)},
 					},
 					renderPluginMinimalGrid(cx, host, svc, tr, filtered, pluginsSig, selectedPluginID, uninstallTarget, stateTick, uiState),
 				},
@@ -878,7 +963,7 @@ func renderPluginsSectionWithState(
 				return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Top: border}}
 			},
 			Children: []nsgocore.Node{
-				ui.Text(tr.T("settings.plugins.dropShortHint"), 11.5, ui.Regular, colors.Muted),
+				appui.Text(tr.T("settings.plugins.dropShortHint"), 11.5, ui.Regular, colors.Muted),
 				nsgocore.View{
 					Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 12},
 					Children: []nsgocore.Node{
@@ -899,7 +984,7 @@ func renderPluginsSectionWithState(
 							},
 							Children: []nsgocore.Node{
 								icons.Node(icons.FolderOpen, 13, colors.Muted),
-								ui.Text(tr.T("settings.plugins.openFolder"), 11.5, ui.Medium, colors.Muted),
+								appui.Text(tr.T("settings.plugins.openFolder"), 11.5, ui.Medium, colors.Muted),
 							},
 						},
 					},
@@ -924,7 +1009,7 @@ func renderPluginsSectionWithState(
 				TestID: "plugins-drop-status",
 				Style:  nsgocore.Style{Padding: nsgocore.Symmetric(2, 4)},
 				Children: []nsgocore.Node{
-					ui.Text(st.message, 12, ui.Medium, statusColor),
+					appui.Text(st.message, 12, ui.Medium, statusColor),
 				},
 			}
 		}
@@ -946,7 +1031,7 @@ func renderPluginsSectionWithState(
 	}
 }
 
-func renderPluginsFloatingTabs(cx *nsgocore.Scope, tr *i18n.Bundle, uiState *pluginUIState) nsgocore.Node {
+func renderPluginsFloatingTabs(cx *nsgocore.Scope, glass func() bool, tr *i18n.Bundle, uiState *pluginUIState) nsgocore.Node {
 	colors := ui.ColorsOf(cx)
 	tabBtn := func(id, label string) nsgocore.Node {
 		isActive := func() bool { return uiState.tabSig.Get() == id }
@@ -1012,6 +1097,9 @@ func renderPluginsFloatingTabs(cx *nsgocore.Scope, tr *i18n.Bundle, uiState *plu
 					BorderWidth:  1,
 				},
 				StyleFunc: func() nsgocore.Style {
+					if glass != nil && glass() {
+						return appui.GlassCapsuleStyle(cx, 9999, true)
+					}
 					st := nsgocore.Style{
 						Background:  settingsCardBg(cx),
 						BorderColor: settingsBorderColor(cx),
@@ -1048,7 +1136,7 @@ func renderPluginsDiscoverEmpty(cx *nsgocore.Scope, tr *i18n.Bundle, uiState *pl
 		},
 		Children: []nsgocore.Node{
 			settingsIconBox(cx, icons.Sparkles, settingsCategoryColor("plugins"), 48, 22, 14),
-			ui.Text(tr.T("settings.plugins.discoverEmptyTitle"), 15, ui.Semibold, colors.Text),
+			appui.Text(tr.T("settings.plugins.discoverEmptyTitle"), 15, ui.Semibold, colors.Text),
 			nsgocore.Text{
 				Content: tr.T("settings.plugins.discoverEmptyDesc"),
 				Style: nsgocore.Style{
@@ -1057,7 +1145,7 @@ func renderPluginsDiscoverEmpty(cx *nsgocore.Scope, tr *i18n.Bundle, uiState *pl
 					TextAlign:  nsgocore.TextAlignCenter,
 					MaxWidth:   nsgocore.Pt(360),
 				},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: appui.Colored(colors.Muted),
 			},
 			nsgocore.View{
 				TestID: "plugins-discover-custom-btn",
@@ -1084,7 +1172,7 @@ func renderPluginsDiscoverEmpty(cx *nsgocore.Scope, tr *i18n.Bundle, uiState *pl
 				},
 				Children: []nsgocore.Node{
 					icons.Node(icons.Plus, 13, colors.Text),
-					ui.Text(tr.T("settings.plugins.customBtn"), 12.5, ui.Medium, colors.Text),
+					appui.Text(tr.T("settings.plugins.customBtn"), 12.5, ui.Medium, colors.Text),
 				},
 			},
 		},
@@ -1164,7 +1252,7 @@ func renderPluginMinimalRow(
 			Content:   p.Name,
 			MaxLines:  1,
 			Style:     nsgocore.Style{FontSize: 14, FontWeight: ui.Medium, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0)},
-			StyleFunc: ui.Colored(colors.Text),
+			StyleFunc: appui.Colored(colors.Text),
 		},
 	}
 	if runtimePl != nil && len(runtimePl.Manifest.UI.Windows) > 0 {
@@ -1192,7 +1280,7 @@ func renderPluginMinimalRow(
 			Content:   descText,
 			MaxLines:  1,
 			Style:     nsgocore.Style{FontSize: 12},
-			StyleFunc: ui.Colored(colors.Muted),
+			StyleFunc: appui.Colored(colors.Muted),
 		})
 	}
 
@@ -1231,7 +1319,7 @@ func renderPluginMinimalRow(
 					Content:   label,
 					MaxLines:  1,
 					Style:     nsgocore.Style{FontSize: 12.5, FlexGrow: 1},
-					StyleFunc: ui.Colored(fg),
+					StyleFunc: appui.Colored(fg),
 				},
 			},
 		}
@@ -1434,7 +1522,7 @@ func renderPluginDetail(
 				}
 			},
 			Children: []nsgocore.Node{
-				ui.Text(btnLabel, 12.5, ui.Medium, colors.Text),
+				appui.Text(btnLabel, 12.5, ui.Medium, colors.Text),
 			},
 		})
 	}
@@ -1476,15 +1564,15 @@ func renderPluginDetail(
 							nsgocore.View{
 								Style: nsgocore.Style{Direction: nsgocore.Row, AlignItems: nsgocore.AlignCenter, Gap: 8},
 								Children: []nsgocore.Node{
-									ui.Text(p.Name, 20, ui.Semibold, colors.Text),
+									appui.Text(p.Name, 20, ui.Semibold, colors.Text),
 									nsgocore.Text{
 										Content:   "v" + p.Version,
 										Style:     nsgocore.Style{FontSize: 12, FontFamily: ui.Mono},
-										StyleFunc: ui.Colored(colors.Muted),
+										StyleFunc: appui.Colored(colors.Muted),
 									},
 								},
 							},
-							ui.Text(heroSub, 12.5, ui.Regular, colors.Muted),
+							appui.Text(heroSub, 12.5, ui.Regular, colors.Muted),
 						},
 					},
 				},
@@ -1508,9 +1596,9 @@ func renderPluginDetail(
 		})
 	}
 	sections = append(sections, heroRow)
-	if p.ID == core.AISearchPluginID {
-		if aiCard := renderAISearchPluginCard(cx, host, svc, tr); aiCard != nil {
-			sections = append(sections, aiCard)
+	if runtimePl != nil && runtimePl.Manifest.UI.Settings != nil {
+		if nativeSettingsCard := renderNativePluginSettingsCard(cx, host, runtimePl); nativeSettingsCard != nil {
+			sections = append(sections, nativeSettingsCard)
 		}
 	}
 	sections = append(sections, renderPluginDetailPermissionsCard(cx, host, tr, p, runtimePl, stateTick))
@@ -1534,7 +1622,7 @@ func renderPluginDetail(
 				return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Top: settingsDividerColor(cx)}}
 			},
 			Children: []nsgocore.Node{
-				ui.Text(tr.T("settings.plugins.uninstallHint"), 12, ui.Regular, colors.Muted),
+				appui.Text(tr.T("settings.plugins.uninstallHint"), 12, ui.Regular, colors.Muted),
 				nsgocore.View{
 					TestID: "plugin-detail-uninstall-" + p.ID,
 					Label:  tr.T("settings.plugins.uninstall"),
@@ -1557,13 +1645,13 @@ func renderPluginDetail(
 						}
 					},
 					Children: []nsgocore.Node{
-						ui.Text(tr.T("settings.plugins.uninstall"), 12.5, ui.Medium, colors.Danger),
+						appui.Text(tr.T("settings.plugins.uninstall"), 12.5, ui.Medium, colors.Danger),
 					},
 				},
 			},
 		})
 	} else {
-		sections = append(sections, ui.Text(tr.T("settings.plugins.bundledHint"), 12, ui.Regular, colors.Muted))
+		sections = append(sections, appui.Text(tr.T("settings.plugins.bundledHint"), 12, ui.Regular, colors.Muted))
 	}
 
 	return nsgocore.View{
@@ -1611,8 +1699,8 @@ func renderPluginDetailOverviewCard(
 				Gap:            12,
 			},
 			Children: []nsgocore.Node{
-				ui.Text(label, 12.5, ui.Regular, colors.Muted),
-				nsgocore.Text{Content: value, Style: valStyle, StyleFunc: ui.Colored(colors.Text)},
+				appui.Text(label, 12.5, ui.Regular, colors.Muted),
+				nsgocore.Text{Content: value, Style: valStyle, StyleFunc: appui.Colored(colors.Text)},
 			},
 		}
 	}
@@ -1653,7 +1741,7 @@ func renderPluginDetailOverviewCard(
 					Gap:            8,
 				},
 				Children: []nsgocore.Node{
-					ui.Text(tr.T("settings.plugins.uiWindowsTitle")+" · "+title, 12.5, ui.Regular, colors.Muted),
+					appui.Text(tr.T("settings.plugins.uiWindowsTitle")+" · "+title, 12.5, ui.Regular, colors.Muted),
 					openBtn,
 				},
 			})
@@ -1666,7 +1754,7 @@ func renderPluginDetailOverviewCard(
 		Children: []nsgocore.Node{
 			nsgocore.View{
 				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
-				Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.metaSection"), 12.5, ui.Medium, colors.Muted)},
+				Children: []nsgocore.Node{appui.Text(tr.T("settings.plugins.metaSection"), 12.5, ui.Medium, colors.Muted)},
 			},
 			renderPluginBorderlessList(cx, rows),
 		},
@@ -1701,7 +1789,7 @@ func renderPluginDetailPermissionsCard(
 				Children: []nsgocore.Node{
 					nsgocore.View{
 						Style:    nsgocore.Style{FlexGrow: 1, FlexShrink: nsgocore.Shrink(1), MinWidth: nsgocore.Pt(0), Gap: 2},
-						Children: []nsgocore.Node{ui.Text(label, 13.5, ui.Medium, colors.Text)},
+						Children: []nsgocore.Node{appui.Text(label, 13.5, ui.Medium, colors.Text)},
 					},
 					appSwitch(cx, host, nil, "plugin-grant-"+pluginID+"-"+capName, func() bool {
 						if stateTick != nil {
@@ -1721,7 +1809,7 @@ func renderPluginDetailPermissionsCard(
 	if len(rows) == 0 {
 		rows = append(rows, nsgocore.View{
 			Style:    nsgocore.Style{Padding: nsgocore.Symmetric(10, 4)},
-			Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.noPermissions"), 12.5, ui.Regular, colors.Muted)},
+			Children: []nsgocore.Node{appui.Text(tr.T("settings.plugins.noPermissions"), 12.5, ui.Regular, colors.Muted)},
 		})
 	}
 
@@ -1731,7 +1819,7 @@ func renderPluginDetailPermissionsCard(
 		Children: []nsgocore.Node{
 			nsgocore.View{
 				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
-				Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.permissionsTitle"), 12.5, ui.Medium, colors.Muted)},
+				Children: []nsgocore.Node{appui.Text(tr.T("settings.plugins.permissionsTitle"), 12.5, ui.Medium, colors.Muted)},
 			},
 			renderPluginBorderlessList(cx, rows),
 		},
@@ -1765,7 +1853,7 @@ func renderPluginDetailSettingsCard(
 		Children: []nsgocore.Node{
 			nsgocore.View{
 				Style:    nsgocore.Style{Padding: nsgocore.Symmetric(0, 4)},
-				Children: []nsgocore.Node{ui.Text(tr.T("settings.plugins.settingsTitle"), 12.5, ui.Medium, colors.Muted)},
+				Children: []nsgocore.Node{appui.Text(tr.T("settings.plugins.settingsTitle"), 12.5, ui.Medium, colors.Muted)},
 			},
 			renderPluginBorderlessList(cx, rows),
 		},
@@ -1903,7 +1991,7 @@ func renderCustomPluginDialog(
 					return nsgocore.View{
 						Style: nsgocore.Style{Gap: 8},
 						Children: []nsgocore.Node{
-							ui.Text("manifest.json URL", 12, ui.Medium, colors.Muted),
+							appui.Text("manifest.json URL", 12, ui.Medium, colors.Muted),
 							appui.Input(appui.InputSpec{
 								TestID:      "custom-plugin-url-input",
 								Placeholder: tr.T("settings.plugins.customURLPlaceholder"),
@@ -1913,11 +2001,11 @@ func renderCustomPluginDialog(
 								FullWidth:   true,
 								Style:       nsgocore.Style{CornerRadius: 10},
 							}),
-							ui.Text(tr.T("settings.plugins.customURLHelp"), 11.5, ui.Regular, colors.Muted),
+							appui.Text(tr.T("settings.plugins.customURLHelp"), 11.5, ui.Regular, colors.Muted),
 							nsgocore.Show{
 								When: func() bool { return uiState.customErrSig.Get() != "" },
 								Then: func(*nsgocore.Scope) nsgocore.Node {
-									return ui.Text(uiState.customErrSig.Get(), 11.5, ui.Medium, colors.Danger)
+									return appui.Text(uiState.customErrSig.Get(), 11.5, ui.Medium, colors.Danger)
 								},
 							},
 						},
@@ -1927,7 +2015,7 @@ func renderCustomPluginDialog(
 				return nsgocore.View{
 					Style: nsgocore.Style{Gap: 10},
 					Children: []nsgocore.Node{
-						ui.Text(tr.T("settings.plugins.customLocalTitle"), 12, ui.Medium, colors.Muted),
+						appui.Text(tr.T("settings.plugins.customLocalTitle"), 12, ui.Medium, colors.Muted),
 						nsgocore.View{
 							Style: nsgocore.Style{
 								MinHeight:      nsgocore.Pt(38),
@@ -1947,11 +2035,11 @@ func renderCustomPluginDialog(
 									Content:   pluginsDir,
 									MaxLines:  2,
 									Style:     nsgocore.Style{FontSize: 11.5, FontFamily: ui.Mono},
-									StyleFunc: ui.Colored(colors.Text),
+									StyleFunc: appui.Colored(colors.Text),
 								},
 							},
 						},
-						ui.Text(tr.T("settings.plugins.customLocalDesc"), 11.5, ui.Regular, colors.Muted),
+						appui.Text(tr.T("settings.plugins.customLocalDesc"), 11.5, ui.Regular, colors.Muted),
 						nsgocore.View{
 							Style: nsgocore.Style{Direction: nsgocore.Row, Gap: 8, Padding: nsgocore.Edges{Top: 2}},
 							Children: []nsgocore.Node{
@@ -1981,7 +2069,7 @@ func renderCustomPluginDialog(
 									},
 									Children: []nsgocore.Node{
 										icons.Node(icons.FolderOpen, 13, colors.Text),
-										ui.Text(tr.T("settings.plugins.openFolder"), 12.5, ui.Medium, colors.Text),
+										appui.Text(tr.T("settings.plugins.openFolder"), 12.5, ui.Medium, colors.Text),
 									},
 								},
 								nsgocore.View{
@@ -2009,7 +2097,7 @@ func renderCustomPluginDialog(
 									},
 									Children: []nsgocore.Node{
 										icons.Node(icons.RefreshCw, 13, colors.Text),
-										ui.Text(tr.T("settings.plugins.refresh"), 12.5, ui.Medium, colors.Text),
+										appui.Text(tr.T("settings.plugins.refresh"), 12.5, ui.Medium, colors.Text),
 									},
 								},
 							},
@@ -2027,8 +2115,8 @@ func renderCustomPluginDialog(
 					return nsgocore.Style{BorderColors: nsgocore.EdgeColors{Top: settingsDividerColor(cx)}}
 				},
 				Children: []nsgocore.Node{
-					ui.Text(tr.T("settings.plugins.customAboutTitle"), 12, ui.Semibold, colors.Text),
-					ui.Text(tr.T("settings.plugins.customAboutDesc"), 11.5, ui.Regular, colors.Muted),
+					appui.Text(tr.T("settings.plugins.customAboutTitle"), 12, ui.Semibold, colors.Text),
+					appui.Text(tr.T("settings.plugins.customAboutDesc"), 11.5, ui.Regular, colors.Muted),
 				},
 			},
 		},

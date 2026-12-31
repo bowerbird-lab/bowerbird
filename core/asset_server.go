@@ -177,6 +177,13 @@ func (s *AssetServer) GetMCPActivity() mcpserver.ActivitySnapshot {
 	return s.mcpServer.ActivitySnapshot()
 }
 
+func (s *AssetServer) MCPServer() *mcpserver.Server {
+	if s == nil {
+		return nil
+	}
+	return s.mcpServer
+}
+
 func (s *AssetServer) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -237,7 +244,11 @@ func (s *AssetServer) handleAssetRequest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	item, itemErr := s.resolveItemAcrossManagers(itemID)
 	itemDir := filepath.Join(activePath, "items", itemID)
+	if itemErr == nil && item != nil && item.ItemPath != "" {
+		itemDir = item.ItemPath
+	}
 	if assetKind == "thumbnail" {
 		if r.Method == http.MethodPost {
 			var req struct {
@@ -265,12 +276,18 @@ func (s *AssetServer) handleAssetRequest(w http.ResponseWriter, r *http.Request)
 		}
 		thumbPath := ResolveThumbnailPath(itemDir)
 		if _, err := os.Stat(thumbPath); err != nil {
-			item, err := s.manager.GetItem(itemID)
-			if err != nil || item == nil {
+			if itemErr != nil || item == nil {
 				http.NotFound(w, r)
 				return
 			}
-			originalPath := filepath.Join(itemDir, item.Filename)
+			originalPath := item.FilePath
+			if originalPath == "" {
+				originalPath = filepath.Join(itemDir, item.Filename)
+			}
+			if _, statErr := os.Stat(originalPath); statErr != nil {
+				http.NotFound(w, r)
+				return
+			}
 			w.Header().Set("Cache-Control", "public, max-age=86400")
 			http.ServeFile(w, r, originalPath)
 			return
@@ -285,12 +302,18 @@ func (s *AssetServer) handleAssetRequest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	item, err := s.manager.GetItem(itemID)
-	if err != nil || item == nil {
+	if itemErr != nil || item == nil {
 		http.NotFound(w, r)
 		return
 	}
-	originalPath := filepath.Join(itemDir, item.Filename)
+	originalPath := item.FilePath
+	if originalPath == "" {
+		originalPath = filepath.Join(itemDir, item.Filename)
+	}
+	if _, statErr := os.Stat(originalPath); statErr != nil {
+		http.NotFound(w, r)
+		return
+	}
 	mimeType := item.MimeType
 	if mimeType == "" || mimeType == "application/octet-stream" {
 		mimeType = DetectMimeType(originalPath, item.Extension)
@@ -300,6 +323,25 @@ func (s *AssetServer) handleAssetRequest(w http.ResponseWriter, r *http.Request)
 	}
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeFile(w, r, originalPath)
+}
+
+func (s *AssetServer) resolveItemAcrossManagers(itemID string) (*Item, error) {
+	if s.manager != nil {
+		if item, err := s.manager.GetItem(itemID); err == nil && item != nil {
+			return item, nil
+		}
+		if pool := s.manager.Pool(); pool != nil {
+			for _, mgr := range pool.ActiveManagers() {
+				if mgr == nil || mgr == s.manager {
+					continue
+				}
+				if item, err := mgr.GetItem(itemID); err == nil && item != nil {
+					return item, nil
+				}
+			}
+		}
+	}
+	return nil, os.ErrNotExist
 }
 
 func (s *AssetServer) handleDownloadRequest(w http.ResponseWriter, r *http.Request) {
@@ -316,13 +358,20 @@ func (s *AssetServer) handleDownloadRequest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	item, err := s.manager.GetItem(itemID)
+	item, err := s.resolveItemAcrossManagers(itemID)
 	if err != nil || item == nil {
 		http.NotFound(w, r)
 		return
 	}
 
-	originalPath := filepath.Join(activePath, "items", item.ID, item.Filename)
+	originalPath := item.FilePath
+	if originalPath == "" {
+		originalPath = filepath.Join(activePath, "items", item.ID, item.Filename)
+	}
+	if _, statErr := os.Stat(originalPath); statErr != nil {
+		http.NotFound(w, r)
+		return
+	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, item.Filename))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeFile(w, r, originalPath)

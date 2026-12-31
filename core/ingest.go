@@ -238,7 +238,6 @@ func (m *LibraryManager) CommitIngest(ctx context.Context, out ingest.Output, op
 			initPct := min(float32(10), 50/float32(totalExternal))
 			opts.OnStageProgress("importing", 0, totalExternal, initPct, false, firstName)
 		}
-		_ = m.ensureCacheLoaded()
 		importedFiles, err := m.runConcurrentImportJobs(fileJobs, wrapProgress(progressOffset), opts.EmitBatch)
 		if err != nil {
 			result.Errors = append(result.Errors, err)

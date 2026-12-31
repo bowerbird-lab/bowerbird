@@ -230,6 +230,10 @@ func (m *LibraryManager) QueryItems(spec QuerySpec, sortOrder string, offset int
 }
 
 func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int, limit int, folderScope []string, onlyUnrated bool) (QueryPage, error) {
+	return m.queryPage(spec, sortOrder, offset, limit, folderScope, onlyUnrated, true)
+}
+
+func (m *LibraryManager) queryPage(spec QuerySpec, sortOrder string, offset int, limit int, folderScope []string, onlyUnrated bool, needTotalSize bool) (QueryPage, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -251,7 +255,7 @@ func (m *LibraryManager) QueryPage(spec QuerySpec, sortOrder string, offset int,
 	idx, ok := m.acquireDerivedRLock()
 	if !ok {
 		m.cacheMu.RUnlock()
-		return m.diskQueryPage(spec, sortOrder, offset, limit, folderScope, onlyUnrated)
+		return m.diskQueryPageWithOptions(spec, sortOrder, offset, limit, folderScope, onlyUnrated, needTotalSize)
 	}
 	defer m.cacheMu.RUnlock()
 

@@ -1,0 +1,44 @@
+{
+  "id": "official.svg-preview",
+  "name": "SVG Preview",
+  "version": "2.1.0",
+  "minAppVersion": "1.0.0",
+  "kind": "preview",
+  "runtime": "wasm",
+  "main": "plugin.wasm",
+  "hooks": [
+    "thumbnail"
+  ],
+  "platforms": [
+    "desktop",
+    "mobile"
+  ],
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "plugin.wasm"
+  },
+  "description": "Native SVG vector graphics preview with GPU-accelerated zoom, pan and thumbnail generation.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 90,
+  "extensions": [
+    "svg"
+  ],
+  "mimePrefixes": [
+    "image/svg+xml"
+  ],
+  "supportsZoom": true,
+  "capabilities": [
+    "preview",
+    "thumbnail"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ],
+    "network": [],
+    "process": []
+  },
+  "settings": []
+}

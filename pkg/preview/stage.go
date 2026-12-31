@@ -10,7 +10,7 @@ func (c *Controller) SyncItem(item Item) {
 	if c == nil {
 		return
 	}
-	key := fmt.Sprintf("%s\x00%s\x00%s", item.ID, item.Kind, item.FilePath)
+	key := fmt.Sprintf("%s\x00%s\x00%s\x00%t\x00%s", item.ID, item.Kind, item.FilePath, item.SupportsZoom(), item.Detail)
 	c.mu.Lock()
 	if key == c.lastItemKey {
 		c.mu.Unlock()

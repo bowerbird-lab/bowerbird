@@ -3,6 +3,8 @@ package gallery
 import (
 	"fmt"
 	"image"
+	"runtime"
+	"runtime/debug"
 	"testing"
 
 	"github.com/owocc/bowerbird/shared/uikit"
@@ -45,14 +47,17 @@ func BenchmarkGalleryVerticalFrame10k(b *testing.B) {
 		cam.JumpTo(0, float64((i*37)%int(max(1, cam.MaxScrollY()))))
 		vis = e.QueryVisibleSorted(cam, gpuRenderOverscan, vis)
 		for _, idx := range vis {
-			if e.nodes[idx].imgPath == "" {
-				e.nodes[idx].imgPath = paths[idx]
+			if n := e.NodeAt(idx); n != nil && n.imgPath == "" {
+				n.imgPath = paths[idx]
 			}
 		}
-		tiles = atlas.ResolveFrame(uint64(i+1), false, e.nodes, vis, func(int) bool { return false }, tiles)
+		tiles = atlas.ResolveFramePrioritized(uint64(i+1), false, e.NodeAt, vis, func(int) bool { return false }, nil, tiles)
 		pack = pack[:0]
 		for j, idx := range vis {
-			n := e.nodes[idx]
+			n := e.NodeAt(idx)
+			if n == nil {
+				continue
+			}
 			th := tiles[j]
 			pack = appendPackedCard(pack, float32(n.x.pos), float32(n.y.pos), float32(n.w.pos*0.5), float32(n.h.pos*0.5), 0, 8, 1, 0, float32(th.hiSlot), float32(th.loSlot), th.uvX, th.uvY, 1, 1, 1, n.imgRatio, 0.2, 0.2, 0.2, 0, 1)
 		}
@@ -92,14 +97,17 @@ func BenchmarkGalleryFreeformFrame10k(b *testing.B) {
 		cam.JumpTo(float64((i*53)%4000-2000), float64((i*41)%4000-2000))
 		vis = e.QueryVisibleSorted(cam, gpuRenderOverscan, vis)
 		for _, idx := range vis {
-			if e.nodes[idx].imgPath == "" {
-				e.nodes[idx].imgPath = paths[idx]
+			if n := e.NodeAt(idx); n != nil && n.imgPath == "" {
+				n.imgPath = paths[idx]
 			}
 		}
-		tiles = atlas.ResolveFrame(uint64(i+1), false, e.nodes, vis, func(int) bool { return false }, tiles)
+		tiles = atlas.ResolveFramePrioritized(uint64(i+1), false, e.NodeAt, vis, func(int) bool { return false }, nil, tiles)
 		pack = pack[:0]
 		for j, idx := range vis {
-			n := e.nodes[idx]
+			n := e.NodeAt(idx)
+			if n == nil {
+				continue
+			}
 			th := tiles[j]
 			pack = appendPackedCard(pack, float32(n.x.pos), float32(n.y.pos), float32(n.w.pos*0.5), float32(n.h.pos*0.5), 0, 8, 1, 0, float32(th.hiSlot), float32(th.loSlot), th.uvX, th.uvY, 1, 1, 1, n.imgRatio, 0.2, 0.2, 0.2, 0, 1)
 		}
@@ -175,6 +183,120 @@ func BenchmarkGalleryListPlanAndVisible50k(b *testing.B) {
 		first, last, _ := ps.plan.VisibleSlotRange(20000, 21200)
 		for i := first; i < last; i++ {
 			_ = ps.plan.SlotAt(i)
+		}
+	}
+}
+
+func TestGalleryVertical200kMemoryBounds(t *testing.T) {
+	const total = 200000
+	runtime.GC()
+	debug.FreeOSMemory()
+	var before runtime.MemStats
+	runtime.ReadMemStats(&before)
+
+	ratios := make([]float32, total)
+	for i := range total {
+		ratios[i] = uikit.ItemAspectRatio(600+(i*37)%2400, 400+(i*53)%1800)
+	}
+	var planBuf uikit.GalleryPlan
+	lp := layoutPrefs{layoutMode: ModeJustified, rowHeight: 190, showNames: false}
+	ps := computePlanStateInto(&planBuf, lp, ratios, 1, 1440, total, "id-000000")
+	if ps.plan.SlotCount() != total {
+		t.Fatalf("SlotCount=%d want %d", ps.plan.SlotCount(), total)
+	}
+
+	e := newSceneEngine()
+	e.SyncLayout(sceneSyncParams{
+		mode:      ModeJustified,
+		plan:      ps,
+		itemCount: total,
+		idAt:      func(i int) string { return fmt.Sprintf("id-%06d", i) },
+		dimsAt:    func(i int) (int, int) { return 600 + (i*37)%2400, 400 + (i*53)%1800 },
+		animate:   false,
+	})
+	if !e.virtualVertical || e.nodes != nil {
+		t.Fatalf("expected virtualized vertical scene with nil nodes slice")
+	}
+
+	cam := newCamera2D()
+	cam.setViewport(1440, 900)
+	cam.setMode(cameraModeVertical)
+	cam.setContentHeight(float64(ps.padY*2 + ps.plan.TotalHeight))
+
+	var vis []int
+	maxScroll := cam.MaxScrollY()
+	for step := range 50 {
+		cam.JumpTo(0, maxScroll*float64(step)/49.0)
+		vis = e.QueryVisibleSorted(cam, gpuRenderOverscan, vis)
+		if len(vis) == 0 {
+			t.Fatalf("step %d returned 0 visible slots", step)
+		}
+		if len(e.activeNodes) > 512 {
+			t.Fatalf("step %d activeNodes=%d exceeded cap 512", step, len(e.activeNodes))
+		}
+	}
+
+	runtime.GC()
+	debug.FreeOSMemory()
+	var after runtime.MemStats
+	runtime.ReadMemStats(&after)
+	var delta uint64
+	if after.HeapAlloc > before.HeapAlloc {
+		delta = after.HeapAlloc - before.HeapAlloc
+	}
+	t.Logf("200k vertical gallery (ratios+plan+scene+50 scrolls): heapDelta=%.2f MiB activeNodes=%d totalHeight=%.0f",
+		float64(delta)/(1<<20), len(e.activeNodes), ps.plan.TotalHeight)
+	if delta > 12<<20 {
+		t.Fatalf("200k gallery heap delta %.2f MiB exceeded 12 MiB budget", float64(delta)/(1<<20))
+	}
+	runtime.KeepAlive(ratios)
+	runtime.KeepAlive(&planBuf)
+	runtime.KeepAlive(e)
+}
+
+func BenchmarkGalleryVerticalFrame200k(b *testing.B) {
+	const total = 200000
+	ratios := make([]float32, total)
+	for i := range total {
+		ratios[i] = uikit.ItemAspectRatio(600+(i*37)%2400, 400+(i*53)%1800)
+	}
+	var planBuf uikit.GalleryPlan
+	ps := computePlanStateInto(&planBuf, layoutPrefs{layoutMode: ModeJustified, rowHeight: 190}, ratios, 1, 1440, total, "v-0")
+	e := newSceneEngine()
+	e.SyncLayout(sceneSyncParams{
+		mode:      ModeJustified,
+		plan:      ps,
+		itemCount: total,
+		idAt:      func(i int) string { return fmt.Sprintf("v-%d", i) },
+		dimsAt:    func(int) (int, int) { return 400, 300 },
+		animate:   false,
+	})
+	cam := newCamera2D()
+	cam.setViewport(1440, 900)
+	cam.setMode(cameraModeVertical)
+	cam.setContentHeight(float64(ps.padY*2 + ps.plan.TotalHeight))
+	atlas := newCanvasAtlas()
+	defer atlas.Close()
+
+	var vis []int
+	var tiles []tileHandle
+	var pack []byte
+	maxScroll := max(1.0, cam.MaxScrollY())
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := range b.N {
+		cam.JumpTo(0, float64((i*7919)%int(maxScroll)))
+		vis = e.QueryVisibleSorted(cam, gpuRenderOverscan, vis)
+		tiles = atlas.ResolveFramePrioritized(uint64(i+1), false, e.NodeAt, vis, func(int) bool { return false }, nil, tiles)
+		pack = pack[:0]
+		for j, idx := range vis {
+			n := e.NodeAt(idx)
+			if n == nil {
+				continue
+			}
+			th := tiles[j]
+			pack = appendPackedCard(pack, float32(n.x.pos), float32(n.y.pos), float32(n.w.pos*0.5), float32(n.h.pos*0.5), 0, 8, 1, 0, float32(th.hiSlot), float32(th.loSlot), th.uvX, th.uvY, 1, 1, 1, n.imgRatio, 0.2, 0.2, 0.2, 0, 1)
 		}
 	}
 }

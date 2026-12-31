@@ -86,7 +86,7 @@ func styledAccordion(cx *nsgocore.Scope, spec AccordionSpec) nsgocore.Node {
 				}
 			},
 			Children: []nsgocore.Node{
-				nsui.Text(entry.Title, AdaptivePoints(cx, 13, 15), nsui.Medium, colors.Text),
+				Text(entry.Title, AdaptivePoints(cx, 13, 15), nsui.Medium, colors.Text),
 				nsgocore.View{
 					PointerEvents: nsgocore.PointerEventsNone,
 					Style:         nsgocore.Style{Transform: nsgocore.Transform{Scale: 1}},

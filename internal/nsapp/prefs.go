@@ -47,15 +47,14 @@ const (
 	ShellLayoutInset  = "inset"
 	ShellLayoutFramed = "framed"
 
-	RailItemAll      = "all"
-	RailItemCanvases = "canvases"
-	RailItemTags     = "tags"
-	RailItemLogs     = "logs"
+	RailItemAll  = "all"
+	RailItemTags = "tags"
+	RailItemLogs = "logs"
 )
 
 var (
-	DefaultRailOrder  = []string{RailItemAll, RailItemCanvases, RailItemTags, RailItemLogs}
-	DefaultRailPinned = []string{RailItemAll, RailItemCanvases, RailItemTags}
+	DefaultRailOrder  = []string{RailItemAll, RailItemTags, RailItemLogs}
+	DefaultRailPinned = []string{RailItemAll, RailItemTags}
 )
 
 func isRailPluginID(id string) bool {
@@ -146,12 +145,6 @@ func resolveRailPinned(savedOrder, savedPinned, extraIDs []string) []string {
 			out = append(out, id)
 		}
 	}
-	for _, id := range extraIDs {
-		if !seen[id] && !slices.Contains(savedOrder, id) {
-			seen[id] = true
-			out = append(out, id)
-		}
-	}
 	return out
 }
 
@@ -169,6 +162,9 @@ type Prefs struct {
 	SidebarWidth         float64  `json:"sidebarWidth"`
 	PluginSidebarWidth   float64  `json:"pluginSidebarWidth,omitempty"`
 	InspectorWidth       float64  `json:"inspectorWidth"`
+	PluginInspectorOpen  bool     `json:"pluginInspectorOpen"`
+	PluginPanelsFloating *bool    `json:"pluginPanelsFloating,omitempty"`
+	PreviewShowFilmstrip *bool    `json:"previewShowFilmstrip,omitempty"`
 	ShowNames            bool     `json:"showNames"`
 	ShowExt              bool     `json:"showExt"`
 	LayoutMode           string   `json:"layoutMode"`
@@ -194,9 +190,16 @@ type Prefs struct {
 	PerfIdleThumbKeep    int      `json:"perfIdleThumbKeep"`
 	PerfThumbCacheMB     int      `json:"perfThumbCacheMB"`
 	PerfMemoryReclaim    bool     `json:"perfMemoryReclaim"`
-	PerfMemoryLimitMB    int      `json:"perfMemoryLimitMB"`
-	EnableTransitions    bool     `json:"enableTransitions"`
+	PerfMemoryLimitMB          int      `json:"perfMemoryLimitMB"`
+	PerfScrollPlaceholder      bool     `json:"perfScrollPlaceholder"`
+	PerfScrollPlaceholderStyle string `json:"perfScrollPlaceholderStyle"`
+	EnableTransitions          bool   `json:"enableTransitions"`
 }
+
+const (
+	ScrollPlaceholderDominant = "dominant"
+	ScrollPlaceholderSkeleton = "skeleton"
+)
 
 func DefaultPrefs() Prefs {
 	return Prefs{
@@ -227,14 +230,16 @@ func DefaultPrefs() Prefs {
 		RailOrder:            slices.Clone(DefaultRailOrder),
 		RailPinned:           slices.Clone(DefaultRailPinned),
 		RecordImportURL:      true,
-		PerfProfile:          "balanced",
-		PerfReleasePixels:    true,
-		PerfIdleCacheTrim:    true,
-		PerfIdleThumbKeep:    64,
-		PerfThumbCacheMB:     128,
-		PerfMemoryReclaim:    true,
-		PerfMemoryLimitMB:    160,
-		EnableTransitions:    true,
+		PerfProfile:                "balanced",
+		PerfReleasePixels:          true,
+		PerfIdleCacheTrim:          true,
+		PerfIdleThumbKeep:          48,
+		PerfThumbCacheMB:           32,
+		PerfMemoryReclaim:          true,
+		PerfMemoryLimitMB:          128,
+		PerfScrollPlaceholder:      true,
+		PerfScrollPlaceholderStyle: ScrollPlaceholderDominant,
+		EnableTransitions:          true,
 	}
 }
 
@@ -284,6 +289,12 @@ func NormalizePrefs(p Prefs) Prefs {
 	if p.PerfProfile == "" {
 		p.PerfProfile = "balanced"
 	}
+	if p.PerfScrollPlaceholderStyle != ScrollPlaceholderDominant && p.PerfScrollPlaceholderStyle != ScrollPlaceholderSkeleton {
+		p.PerfScrollPlaceholderStyle = ScrollPlaceholderDominant
+	}
+	if p.PerfMemoryLimitMB > 0 && p.PerfMemoryLimitMB < minPerfMemoryLimitMB {
+		p.PerfMemoryLimitMB = minPerfMemoryLimitMB
+	}
 	if p.PinnedFilters == nil {
 		p.PinnedFilters = slices.Clone(applogic.DefaultPinnedFilterCriteria)
 	}
@@ -291,6 +302,8 @@ func NormalizePrefs(p Prefs) Prefs {
 	p.RailPinned = normalizeRailPinned(p.RailPinned)
 	return p
 }
+
+const minPerfMemoryLimitMB = 96
 
 func applyPerfPreset(p *Prefs, preset string) {
 	if p == nil {
@@ -301,39 +314,42 @@ func applyPerfPreset(p *Prefs, preset string) {
 		p.PerfProfile = "low-memory"
 		p.PerfReleasePixels = true
 		p.PerfIdleCacheTrim = true
-		p.PerfIdleThumbKeep = 32
-		p.PerfThumbCacheMB = 64
+		p.PerfIdleThumbKeep = 24
+		p.PerfThumbCacheMB = 16
 		p.PerfMemoryReclaim = true
 		p.PerfMemoryLimitMB = 96
+		p.PerfScrollPlaceholder = true
 		p.EnableTransitions = false
 	case "high-performance":
 		p.PerfProfile = "high-performance"
 		p.PerfReleasePixels = false
 		p.PerfIdleCacheTrim = false
 		p.PerfIdleThumbKeep = 128
-		p.PerfThumbCacheMB = 256
+		p.PerfThumbCacheMB = 128
 		p.PerfMemoryReclaim = false
-		p.PerfMemoryLimitMB = 384
+		p.PerfMemoryLimitMB = 512
+		p.PerfScrollPlaceholder = false
 		p.EnableTransitions = true
 	default:
 		p.PerfProfile = "balanced"
 		p.PerfReleasePixels = true
 		p.PerfIdleCacheTrim = true
-		p.PerfIdleThumbKeep = 64
-		p.PerfThumbCacheMB = 128
+		p.PerfIdleThumbKeep = 48
+		p.PerfThumbCacheMB = 32
 		p.PerfMemoryReclaim = true
-		p.PerfMemoryLimitMB = 160
+		p.PerfMemoryLimitMB = 128
+		p.PerfScrollPlaceholder = true
 		p.EnableTransitions = true
 	}
 }
 
 func detectPerfProfile(p Prefs) string {
 	switch {
-	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 32 && p.PerfThumbCacheMB == 64 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 96 && !p.EnableTransitions:
+	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 24 && p.PerfThumbCacheMB == 16 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 96 && p.PerfScrollPlaceholder && !p.EnableTransitions:
 		return "low-memory"
-	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 64 && p.PerfThumbCacheMB == 128 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 160 && p.EnableTransitions:
+	case p.PerfReleasePixels && p.PerfIdleCacheTrim && p.PerfIdleThumbKeep == 48 && p.PerfThumbCacheMB == 32 && p.PerfMemoryReclaim && p.PerfMemoryLimitMB == 128 && p.PerfScrollPlaceholder && p.EnableTransitions:
 		return "balanced"
-	case !p.PerfReleasePixels && !p.PerfIdleCacheTrim && p.PerfThumbCacheMB == 256 && !p.PerfMemoryReclaim && p.EnableTransitions:
+	case !p.PerfReleasePixels && !p.PerfIdleCacheTrim && p.PerfThumbCacheMB == 128 && !p.PerfMemoryReclaim && !p.PerfScrollPlaceholder && p.EnableTransitions:
 		return "high-performance"
 	default:
 		return "custom"

@@ -1,0 +1,77 @@
+{
+  "id": "official.depth-parallax",
+  "name": "Depth Parallax",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "action",
+  "runtime": "wasm",
+  "platforms": [
+    "desktop"
+  ],
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "plugin.wasm",
+    "supportsZoom": false
+  },
+  "description": "Compute monocular depth on the GPU with FastDepth and render interactive 3D parallax with joint bilateral upsampling, occlusion-edge sharpening, push-pull background fill, and depth-of-field bokeh. Based on https://github.com/made-in-common/img-auto-parallax (MIT) and https://github.com/dwofk/fast-depth (MIT).",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "homepage": "https://github.com/made-in-common/img-auto-parallax",
+  "priority": 10,
+  "icon": "icon.svg",
+  "extensions": [
+    "png",
+    "jpg",
+    "jpeg",
+    "webp",
+    "gif",
+    "bmp",
+    "tif",
+    "tiff",
+    "avif",
+    "heic",
+    "heif",
+    "jxl"
+  ],
+  "mimePrefixes": [
+    "image/"
+  ],
+  "supportsZoom": false,
+  "capabilities": [
+    "preview",
+    "gpu",
+    "wasm"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ]
+  },
+  "ui": {
+    "inspector": [
+      {
+        "id": "depth-parallax-mode",
+        "type": "preview",
+        "placement": "more",
+        "title": "3D 视差景深预览",
+        "icon": "icon.svg"
+      }
+    ],
+    "persistActions": [
+      "dp.strength",
+      "dp.focusDepth",
+      "dp.focusBlur",
+      "dp.focusBlurOn",
+      "dp.layer",
+      "dp.cutoff",
+      "dp.zoom",
+      "dp.idle",
+      "dp.depthView",
+      "dp.normMode",
+      "dp.refine",
+      "dp.sharpen",
+      "dp.invert"
+    ]
+  }
+}

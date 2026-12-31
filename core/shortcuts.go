@@ -16,6 +16,16 @@ const (
 	ShortcutScopeGlobal ShortcutScope = "global"
 )
 
+type ShortcutContext = string
+
+const (
+	ShortcutContextGlobal       ShortcutContext = "global"
+	ShortcutContextApp          ShortcutContext = "app"
+	ShortcutContextGallery      ShortcutContext = "gallery"
+	ShortcutContextGalleryPages ShortcutContext = "gallery-pages"
+	ShortcutContextPreview      ShortcutContext = "preview"
+)
+
 const (
 	ShortcutCaptureArea       = "capture-area"
 	ShortcutCaptureFullscreen = "capture-fullscreen"
@@ -49,52 +59,95 @@ const (
 	ShortcutMoveDown        = "move-down"
 	ShortcutToggleSidebar   = "toggle-sidebar"
 	ShortcutToggleInspector = "toggle-inspector"
-	// Delete and Backspace both remove the selection: on macOS the main
-	// delete key reports as Backspace, so listing only Delete would make the
-	// Settings list disagree with the keyboard users actually have.
+	ShortcutHistoryBack     = "history-back"
+	ShortcutHistoryForward  = "history-forward"
 	ShortcutDelete          = "delete"
 	ShortcutDeleteBackspace = "delete-backspace"
 )
 
+const (
+	ShortcutGalleryPagesClose   = "gallery-pages-close"
+	ShortcutGalleryPagesPrev    = "gallery-pages-prev"
+	ShortcutGalleryPagesNext    = "gallery-pages-next"
+	ShortcutGalleryPagesPreview = "gallery-pages-preview"
+)
+
+const (
+	ShortcutPreviewClose           = "preview-close"
+	ShortcutPreviewToggleClose     = "preview-toggle-close"
+	ShortcutPreviewZoomIn          = "preview-zoom-in"
+	ShortcutPreviewZoomOut         = "preview-zoom-out"
+	ShortcutPreviewZoomFit         = "preview-zoom-fit"
+	ShortcutPreviewZoomActual      = "preview-zoom-actual"
+	ShortcutPreviewPrev            = "preview-prev"
+	ShortcutPreviewNext            = "preview-next"
+	ShortcutPreviewPrevPage        = "preview-prev-page"
+	ShortcutPreviewNextPage        = "preview-next-page"
+	ShortcutPreviewDelete          = "preview-delete"
+	ShortcutPreviewDeleteBackspace = "preview-delete-backspace"
+)
+
 type ShortcutDef struct {
-	ID    string
-	Scope ShortcutScope
-	Fixed bool
+	ID      string
+	Scope   ShortcutScope
+	Context ShortcutContext
+	Fixed   bool
+	Repeat  bool
 }
 
 func ShortcutCatalog() []ShortcutDef {
 	return []ShortcutDef{
-		{ID: ShortcutCaptureArea, Scope: ShortcutScopeGlobal},
-		{ID: ShortcutCaptureFullscreen, Scope: ShortcutScopeGlobal},
-		{ID: ShortcutCaptureWindow, Scope: ShortcutScopeGlobal},
-		{ID: ShortcutToggleMainWindow, Scope: ShortcutScopeGlobal},
+		{ID: ShortcutCaptureArea, Scope: ShortcutScopeGlobal, Context: ShortcutContextGlobal},
+		{ID: ShortcutCaptureFullscreen, Scope: ShortcutScopeGlobal, Context: ShortcutContextGlobal},
+		{ID: ShortcutCaptureWindow, Scope: ShortcutScopeGlobal, Context: ShortcutContextGlobal},
+		{ID: ShortcutToggleMainWindow, Scope: ShortcutScopeGlobal, Context: ShortcutContextGlobal},
 
-		{ID: ShortcutOpenSettings, Scope: ShortcutScopeApp},
-		{ID: ShortcutLogs, Scope: ShortcutScopeApp},
-		{ID: ShortcutReload, Scope: ShortcutScopeApp},
-		{ID: ShortcutForceReload, Scope: ShortcutScopeApp},
-		{ID: ShortcutFullscreen, Scope: ShortcutScopeApp},
-		{ID: ShortcutQuit, Scope: ShortcutScopeApp},
-		{ID: ShortcutCloseWindow, Scope: ShortcutScopeApp},
-		{ID: ShortcutNewWindow, Scope: ShortcutScopeApp},
-		{ID: ShortcutZoomIn, Scope: ShortcutScopeApp},
-		{ID: ShortcutZoomOut, Scope: ShortcutScopeApp},
-		{ID: ShortcutZoomReset, Scope: ShortcutScopeApp},
+		{ID: ShortcutOpenSettings, Scope: ShortcutScopeApp, Context: ShortcutContextApp},
+		{ID: ShortcutLogs, Scope: ShortcutScopeApp, Context: ShortcutContextApp},
+		{ID: ShortcutReload, Scope: ShortcutScopeApp, Context: ShortcutContextApp},
+		{ID: ShortcutForceReload, Scope: ShortcutScopeApp, Context: ShortcutContextApp},
+		{ID: ShortcutFullscreen, Scope: ShortcutScopeApp, Context: ShortcutContextApp},
+		{ID: ShortcutQuit, Scope: ShortcutScopeApp, Context: ShortcutContextApp},
+		{ID: ShortcutCloseWindow, Scope: ShortcutScopeApp, Context: ShortcutContextApp},
+		{ID: ShortcutNewWindow, Scope: ShortcutScopeApp, Context: ShortcutContextApp},
+		{ID: ShortcutZoomIn, Scope: ShortcutScopeApp, Context: ShortcutContextApp},
+		{ID: ShortcutZoomOut, Scope: ShortcutScopeApp, Context: ShortcutContextApp},
+		{ID: ShortcutZoomReset, Scope: ShortcutScopeApp, Context: ShortcutContextApp},
+		{ID: ShortcutToggleSidebar, Scope: ShortcutScopeApp, Context: ShortcutContextApp, Fixed: true},
+		{ID: ShortcutToggleInspector, Scope: ShortcutScopeApp, Context: ShortcutContextApp, Fixed: true},
+		{ID: ShortcutHistoryBack, Scope: ShortcutScopeApp, Context: ShortcutContextApp, Fixed: true},
+		{ID: ShortcutHistoryForward, Scope: ShortcutScopeApp, Context: ShortcutContextApp, Fixed: true},
 
-		{ID: ShortcutSearch, Fixed: true},
-		{ID: ShortcutCopy, Fixed: true},
-		{ID: ShortcutPaste, Fixed: true},
-		{ID: ShortcutSelectAll, Fixed: true},
-		{ID: ShortcutDismiss, Fixed: true},
-		{ID: ShortcutTogglePreview, Fixed: true},
-		{ID: ShortcutMoveLeft, Fixed: true},
-		{ID: ShortcutMoveRight, Fixed: true},
-		{ID: ShortcutMoveUp, Fixed: true},
-		{ID: ShortcutMoveDown, Fixed: true},
-		{ID: ShortcutToggleSidebar, Fixed: true},
-		{ID: ShortcutToggleInspector, Fixed: true},
-		{ID: ShortcutDelete, Fixed: true},
-		{ID: ShortcutDeleteBackspace, Fixed: true},
+		{ID: ShortcutSearch, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true},
+		{ID: ShortcutCopy, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true},
+		{ID: ShortcutPaste, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true},
+		{ID: ShortcutSelectAll, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true},
+		{ID: ShortcutDismiss, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true},
+		{ID: ShortcutTogglePreview, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true},
+		{ID: ShortcutMoveLeft, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true, Repeat: true},
+		{ID: ShortcutMoveRight, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true, Repeat: true},
+		{ID: ShortcutMoveUp, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true, Repeat: true},
+		{ID: ShortcutMoveDown, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true, Repeat: true},
+		{ID: ShortcutDelete, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true},
+		{ID: ShortcutDeleteBackspace, Scope: ShortcutScopeApp, Context: ShortcutContextGallery, Fixed: true},
+
+		{ID: ShortcutGalleryPagesClose, Scope: ShortcutScopeApp, Context: ShortcutContextGalleryPages, Fixed: true},
+		{ID: ShortcutGalleryPagesPrev, Scope: ShortcutScopeApp, Context: ShortcutContextGalleryPages, Fixed: true, Repeat: true},
+		{ID: ShortcutGalleryPagesNext, Scope: ShortcutScopeApp, Context: ShortcutContextGalleryPages, Fixed: true, Repeat: true},
+		{ID: ShortcutGalleryPagesPreview, Scope: ShortcutScopeApp, Context: ShortcutContextGalleryPages, Fixed: true},
+
+		{ID: ShortcutPreviewClose, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true},
+		{ID: ShortcutPreviewToggleClose, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true},
+		{ID: ShortcutPreviewZoomIn, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true},
+		{ID: ShortcutPreviewZoomOut, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true},
+		{ID: ShortcutPreviewZoomFit, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true},
+		{ID: ShortcutPreviewZoomActual, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true},
+		{ID: ShortcutPreviewPrev, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true, Repeat: true},
+		{ID: ShortcutPreviewNext, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true, Repeat: true},
+		{ID: ShortcutPreviewPrevPage, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true, Repeat: true},
+		{ID: ShortcutPreviewNextPage, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true, Repeat: true},
+		{ID: ShortcutPreviewDelete, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true},
+		{ID: ShortcutPreviewDeleteBackspace, Scope: ShortcutScopeApp, Context: ShortcutContextPreview, Fixed: true},
 	}
 }
 
@@ -103,23 +156,51 @@ type ShortcutSection struct {
 	Defs []ShortcutDef
 }
 
+var shortcutSectionOrder = []ShortcutContext{
+	ShortcutContextGlobal,
+	ShortcutContextApp,
+	ShortcutContextGallery,
+	ShortcutContextGalleryPages,
+	ShortcutContextPreview,
+}
+
 func ShortcutSections() []ShortcutSection {
-	sections := []ShortcutSection{
-		{Key: "global"},
-		{Key: "app"},
-		{Key: "fixed"},
-	}
+	byKey := make(map[ShortcutContext][]ShortcutDef, len(shortcutSectionOrder))
 	for _, def := range ShortcutCatalog() {
-		switch {
-		case def.Fixed:
-			sections[2].Defs = append(sections[2].Defs, def)
-		case def.Scope == ShortcutScopeGlobal:
-			sections[0].Defs = append(sections[0].Defs, def)
-		default:
-			sections[1].Defs = append(sections[1].Defs, def)
+		ctx := def.Context
+		if ctx == "" {
+			if def.Scope == ShortcutScopeGlobal {
+				ctx = ShortcutContextGlobal
+			} else {
+				ctx = ShortcutContextApp
+			}
+		}
+		byKey[ctx] = append(byKey[ctx], def)
+	}
+	sections := make([]ShortcutSection, 0, len(shortcutSectionOrder))
+	for _, key := range shortcutSectionOrder {
+		if defs := byKey[key]; len(defs) > 0 {
+			sections = append(sections, ShortcutSection{Key: key, Defs: defs})
 		}
 	}
 	return sections
+}
+
+func ShortcutDefsForContext(ctx ShortcutContext) []ShortcutDef {
+	var out []ShortcutDef
+	for _, def := range ShortcutCatalog() {
+		if def.Context == ctx {
+			out = append(out, def)
+		}
+	}
+	return out
+}
+
+func ShortcutContextsConflict(a, b ShortcutContext) bool {
+	if a == "" || b == "" || a == ShortcutContextGlobal || b == ShortcutContextGlobal || a == ShortcutContextApp || b == ShortcutContextApp {
+		return true
+	}
+	return a == b
 }
 
 func shortcutDefFor(id string) (ShortcutDef, bool) {
@@ -129,6 +210,13 @@ func shortcutDefFor(id string) (ShortcutDef, bool) {
 		}
 	}
 	return ShortcutDef{}, false
+}
+
+func ShortcutContextFor(id string) ShortcutContext {
+	if def, ok := shortcutDefFor(id); ok && def.Context != "" {
+		return def.Context
+	}
+	return ShortcutContextApp
 }
 
 func IsFixedShortcut(id string) bool {
@@ -172,6 +260,10 @@ var defaultShortcutBindings = func() map[string]string {
 		ShortcutZoomIn:            "CmdOrCtrl+=",
 		ShortcutZoomOut:           "CmdOrCtrl+-",
 		ShortcutZoomReset:         "CmdOrCtrl+0",
+		ShortcutToggleSidebar:     "CmdOrCtrl+Shift+B",
+		ShortcutToggleInspector:   "CmdOrCtrl+Shift+I",
+		ShortcutHistoryBack:       "CmdOrCtrl+[",
+		ShortcutHistoryForward:    "CmdOrCtrl+]",
 
 		ShortcutSearch:          "CmdOrCtrl+F",
 		ShortcutCopy:            "CmdOrCtrl+C",
@@ -183,10 +275,26 @@ var defaultShortcutBindings = func() map[string]string {
 		ShortcutMoveRight:       "Right",
 		ShortcutMoveUp:          "Up",
 		ShortcutMoveDown:        "Down",
-		ShortcutToggleSidebar:   "CmdOrCtrl+Shift+B",
-		ShortcutToggleInspector: "CmdOrCtrl+Shift+I",
 		ShortcutDelete:          "Delete",
 		ShortcutDeleteBackspace: "Backspace",
+
+		ShortcutGalleryPagesClose:   "Escape",
+		ShortcutGalleryPagesPrev:    "Left",
+		ShortcutGalleryPagesNext:    "Right",
+		ShortcutGalleryPagesPreview: "Space",
+
+		ShortcutPreviewClose:           "Escape",
+		ShortcutPreviewToggleClose:     "Space",
+		ShortcutPreviewZoomIn:          "=",
+		ShortcutPreviewZoomOut:         "-",
+		ShortcutPreviewZoomFit:         "0",
+		ShortcutPreviewZoomActual:      "1",
+		ShortcutPreviewPrev:            "Left",
+		ShortcutPreviewNext:            "Right",
+		ShortcutPreviewPrevPage:        "Up",
+		ShortcutPreviewNextPage:        "Down",
+		ShortcutPreviewDelete:          "Delete",
+		ShortcutPreviewDeleteBackspace: "Backspace",
 	}
 }()
 
@@ -218,9 +326,15 @@ func ShortcutConflict(settings ShortcutSettings, id, accel string) string {
 	if id == "" || norm == "" {
 		return ""
 	}
+	targetCtx := ShortcutContextFor(id)
 	bindings := NormalizeShortcutSettings(settings).Bindings
-	for other, value := range bindings {
+	for _, def := range ShortcutCatalog() {
+		other := def.ID
+		value := bindings[other]
 		if other == id || value == "" {
+			continue
+		}
+		if !ShortcutContextsConflict(targetCtx, def.Context) {
 			continue
 		}
 		if strings.EqualFold(value, norm) {
@@ -232,16 +346,26 @@ func ShortcutConflict(settings ShortcutSettings, id, accel string) string {
 
 func ValidateShortcutSettings(in ShortcutSettings) error {
 	norm := NormalizeShortcutSettings(in)
-	seen := map[string]string{}
-	for id, accel := range norm.Bindings {
-		if accel == "" {
+	defs := ShortcutCatalog()
+	for i := range defs {
+		idA := defs[i].ID
+		accelA := norm.Bindings[idA]
+		if accelA == "" {
 			continue
 		}
-		key := strings.ToLower(accel)
-		if other, ok := seen[key]; ok {
-			return fmt.Errorf("shortcut conflict: %s and %s both use %s", other, id, accel)
+		for j := i + 1; j < len(defs); j++ {
+			idB := defs[j].ID
+			accelB := norm.Bindings[idB]
+			if accelB == "" {
+				continue
+			}
+			if !ShortcutContextsConflict(defs[i].Context, defs[j].Context) {
+				continue
+			}
+			if strings.EqualFold(accelA, accelB) {
+				return fmt.Errorf("shortcut conflict: %s and %s both use %s", idA, idB, accelB)
+			}
 		}
-		seen[key] = id
 	}
 	return nil
 }
@@ -363,8 +487,6 @@ func AcceleratorKeys(accel string) []string {
 	return keys
 }
 
-// AcceleratorDisplay returns a human-readable shortcut for the current OS:
-// macOS joins its glyphs without separators, as its menus do.
 func AcceleratorDisplay(accel string) string {
 	keys := AcceleratorKeys(accel)
 	if len(keys) == 0 {

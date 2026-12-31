@@ -37,9 +37,11 @@ type UserData struct {
 	Shortcuts              *ShortcutSettings   `json:"shortcuts,omitempty"`
 	Screenshot             *ScreenshotSettings `json:"screenshot,omitempty"`
 	DropZone               *DropZoneSettings   `json:"dropZone,omitempty"`
-	AIImage                *AIImageSettings     `json:"aiImage,omitempty"`
-	CanvasBrush            *CanvasBrushSettings `json:"canvasBrush,omitempty"`
-	UpdatedAt              int64                `json:"updatedAt"`
+	AIImage                *AIImageSettings                `json:"aiImage,omitempty"`
+	AIProviders            *AIProviderRegistry             `json:"aiProviders,omitempty"`
+	LibraryRegistry        map[string]LibraryRegistryEntry `json:"libraryRegistry,omitempty"`
+	CrossLibrary           *CrossLibrarySettings           `json:"crossLibrary,omitempty"`
+	UpdatedAt              int64                           `json:"updatedAt"`
 }
 
 type UserDataStore struct {
@@ -752,20 +754,93 @@ func (s *UserDataStore) SetAIImageSettings(settings AIImageSettings) error {
 	return s.saveLocked()
 }
 
-func (s *UserDataStore) GetCanvasBrushSettings() CanvasBrushSettings {
+func (s *UserDataStore) GetAIProviderRegistry() AIProviderRegistry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.data.CanvasBrush == nil {
-		return DefaultCanvasBrushSettings()
+	if s.data.AIProviders != nil {
+		return NormalizeAIProviderRegistry(*s.data.AIProviders)
 	}
-	return NormalizeCanvasBrushSettings(*s.data.CanvasBrush)
+	if s.data.AIImage != nil {
+		return MigrateLegacyAIImageSettings(*s.data.AIImage)
+	}
+	return DefaultAIProviderRegistry()
 }
 
-func (s *UserDataStore) SetCanvasBrushSettings(settings CanvasBrushSettings) error {
+func (s *UserDataStore) SetAIProviderRegistry(reg AIProviderRegistry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	norm := NormalizeCanvasBrushSettings(settings)
-	s.data.CanvasBrush = &norm
+	norm := NormalizeAIProviderRegistry(reg)
+	s.data.AIProviders = &norm
+	s.data.UpdatedAt = time.Now().Unix()
+	return s.saveLocked()
+}
+
+func (s *UserDataStore) RegisterLibrary(id, name, libPath string) error {
+	id = strings.TrimSpace(id)
+	libPath = strings.TrimSpace(libPath)
+	if id == "" || libPath == "" {
+		return nil
+	}
+	cleanPath := filepath.Clean(libPath)
+	cleanName := strings.TrimSpace(name)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data.LibraryRegistry == nil {
+		s.data.LibraryRegistry = make(map[string]LibraryRegistryEntry)
+	}
+	existing, exists := s.data.LibraryRegistry[id]
+	if exists && existing.Path == cleanPath && existing.Name == cleanName {
+		return nil
+	}
+	s.data.LibraryRegistry[id] = LibraryRegistryEntry{
+		ID:         id,
+		Name:       cleanName,
+		Path:       cleanPath,
+		LastSeenAt: time.Now().Unix(),
+	}
+	s.data.UpdatedAt = time.Now().Unix()
+	return s.saveLocked()
+}
+
+func (s *UserDataStore) LookupLibrary(id string) (LibraryRegistryEntry, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return LibraryRegistryEntry{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.data.LibraryRegistry == nil {
+		return LibraryRegistryEntry{}, false
+	}
+	entry, ok := s.data.LibraryRegistry[id]
+	return entry, ok
+}
+
+func (s *UserDataStore) GetLibraryRegistry() map[string]LibraryRegistryEntry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]LibraryRegistryEntry, len(s.data.LibraryRegistry))
+	for k, v := range s.data.LibraryRegistry {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *UserDataStore) GetCrossLibrarySettings() CrossLibrarySettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.data.CrossLibrary == nil {
+		return DefaultCrossLibrarySettings()
+	}
+	return NormalizeCrossLibrarySettings(*s.data.CrossLibrary)
+}
+
+func (s *UserDataStore) SetCrossLibrarySettings(settings CrossLibrarySettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	norm := NormalizeCrossLibrarySettings(settings)
+	s.data.CrossLibrary = &norm
 	s.data.UpdatedAt = time.Now().Unix()
 	return s.saveLocked()
 }

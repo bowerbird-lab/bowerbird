@@ -259,4 +259,28 @@ func TestShortcutConflictLookup(t *testing.T) {
 	if got := ShortcutConflict(settings, ShortcutOpenSettings, ""); got != "" {
 		t.Errorf("an unset combination must not conflict, got %q", got)
 	}
+	if got := ShortcutConflict(settings, ShortcutTogglePreview, "Space"); got != "" {
+		t.Errorf("disjoint context Space bindings must not conflict, got %q", got)
+	}
+	if got := ShortcutConflict(settings, ShortcutLogs, "CmdOrCtrl+F"); got != ShortcutSearch {
+		t.Errorf("app shortcut colliding with gallery search = %q, want %q", got, ShortcutSearch)
+	}
+}
+
+func TestShortcutContextConflicts(t *testing.T) {
+	if err := ValidateShortcutSettings(DefaultShortcutSettings()); err != nil {
+		t.Fatalf("default shortcuts must be valid across contexts: %v", err)
+	}
+	if ShortcutContextsConflict(ShortcutContextGallery, ShortcutContextPreview) {
+		t.Fatal("gallery and preview contexts must not conflict")
+	}
+	if ShortcutContextsConflict(ShortcutContextGallery, ShortcutContextGalleryPages) {
+		t.Fatal("gallery and gallery-pages contexts must not conflict")
+	}
+	if !ShortcutContextsConflict(ShortcutContextApp, ShortcutContextPreview) {
+		t.Fatal("app context must conflict with page contexts")
+	}
+	if !ShortcutContextsConflict(ShortcutContextGlobal, ShortcutContextGallery) {
+		t.Fatal("global context must conflict with page contexts")
+	}
 }

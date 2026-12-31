@@ -1,0 +1,45 @@
+{
+  "id": "official.pntr-preview",
+  "name": "PNTR Preview",
+  "version": "2.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "preview",
+  "runtime": "wasm",
+  "main": "plugin.wasm",
+  "hooks": [
+    "thumbnail"
+  ],
+  "description": "Native Infinite Painter (.pntr) artwork preview with zoom, pan and thumbnail generation.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 95,
+  "extensions": [
+    "pntr"
+  ],
+  "mimePrefixes": [
+    "application/x-infinite-painter",
+    "application/x-pntr"
+  ],
+  "supportsZoom": true,
+  "capabilities": [
+    "preview",
+    "thumbnail"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ],
+    "network": [],
+    "process": []
+  },
+  "settings": [],
+  "platforms": [
+    "desktop",
+    "mobile"
+  ],
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "plugin.wasm"
+  }
+}

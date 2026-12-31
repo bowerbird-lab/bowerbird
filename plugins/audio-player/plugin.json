@@ -1,0 +1,44 @@
+{
+  "id": "official.audio-player",
+  "name": "Audio Player",
+  "version": "2.1.0",
+  "minAppVersion": "1.0.0",
+  "kind": "preview",
+  "preview": {
+    "mode": "native",
+    "nativeEntry": "native.js"
+  },
+  "description": "Native audio playback with scrubber, duration and playback controls.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 60,
+  "extensions": [
+    "mp3",
+    "wav",
+    "ogg",
+    "flac",
+    "m4a",
+    "aac",
+    "webm"
+  ],
+  "mimePrefixes": [
+    "audio/"
+  ],
+  "supportsZoom": false,
+  "capabilities": [
+    "preview"
+  ],
+  "builtin": false,
+  "permissions": {
+    "assets": [
+      "read"
+    ],
+    "network": [],
+    "process": []
+  },
+  "settings": [],
+  "platforms": [
+    "desktop",
+    "mobile"
+  ]
+}

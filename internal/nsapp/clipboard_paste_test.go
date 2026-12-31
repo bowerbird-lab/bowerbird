@@ -169,10 +169,10 @@ func TestWorkspace_PasteShortcutImportsFilesImageURLsHTMLAndRespectsFocus(t *tes
 	app.ClipboardFiles = []string{"file://" + localFile}
 	app.Key("mod+v")
 	app.Settle()
-	if got := len(ws.items.Get()); got != 1 {
+	if got := len(ws.ItemsSnapshot()); got != 1 {
 		t.Fatalf("after file paste items = %d, want 1", got)
 	}
-	full, err := svc.GetItem(ws.items.Get()[0].ID)
+	full, err := svc.GetItem(ws.ItemsSnapshot()[0].ID)
 	if err != nil || full == nil || !slices.Contains(full.Folders, folder.ID) {
 		t.Fatalf("file pasted item folders = %+v, err=%v, want %s", full, err, folder.ID)
 	}
@@ -181,25 +181,25 @@ func TestWorkspace_PasteShortcutImportsFilesImageURLsHTMLAndRespectsFocus(t *tes
 	app.ClipboardImage = clipPNG
 	app.Key("mod+v")
 	app.Settle()
-	if got := len(ws.items.Get()); got != 2 {
+	if got := len(ws.ItemsSnapshot()); got != 2 {
 		t.Fatalf("after image paste items = %d, want 2", got)
 	}
 	foundClipPrefix := false
-	for _, it := range ws.items.Get() {
+	for _, it := range ws.ItemsSnapshot() {
 		if strings.HasPrefix(it.Name, "clipboard_") {
 			foundClipPrefix = true
 			break
 		}
 	}
 	if !foundClipPrefix {
-		t.Fatalf("expected pasted image name to have clipboard_ prefix, items=%+v", ws.items.Get())
+		t.Fatalf("expected pasted image name to have clipboard_ prefix, items=%+v", ws.ItemsSnapshot())
 	}
 
 	clearClipboard()
 	app.Clipboard = srv.URL + "/direct.png"
 	app.Key("mod+v")
 	app.Settle()
-	if got := len(ws.items.Get()); got != 3 {
+	if got := len(ws.ItemsSnapshot()); got != 3 {
 		t.Fatalf("after URL paste items = %d, want 3", got)
 	}
 
@@ -207,7 +207,7 @@ func TestWorkspace_PasteShortcutImportsFilesImageURLsHTMLAndRespectsFocus(t *tes
 	app.Clipboard = "data:image/png;base64," + base64.StdEncoding.EncodeToString(dataPNG)
 	app.Key("mod+v")
 	app.Settle()
-	if got := len(ws.items.Get()); got != 4 {
+	if got := len(ws.ItemsSnapshot()); got != 4 {
 		t.Fatalf("after data URI paste items = %d, want 4", got)
 	}
 
@@ -223,7 +223,7 @@ func TestWorkspace_PasteShortcutImportsFilesImageURLsHTMLAndRespectsFocus(t *tes
 	app.Settle()
 	app.Key("mod+v")
 	app.Settle()
-	if got := len(ws.items.Get()); got != 5 {
+	if got := len(ws.ItemsSnapshot()); got != 5 {
 		t.Fatalf("after rich HTML paste items = %d, want 5", got)
 	}
 
@@ -231,7 +231,7 @@ func TestWorkspace_PasteShortcutImportsFilesImageURLsHTMLAndRespectsFocus(t *tes
 	app.Clipboard = localTextFile
 	app.Key("mod+v")
 	app.Settle()
-	if got := len(ws.items.Get()); got != 6 {
+	if got := len(ws.ItemsSnapshot()); got != 6 {
 		t.Fatalf("after text path paste items = %d, want 6", got)
 	}
 
@@ -242,7 +242,7 @@ func TestWorkspace_PasteShortcutImportsFilesImageURLsHTMLAndRespectsFocus(t *tes
 	app.Clipboard = "hello world"
 	app.Key("mod+v")
 	app.Settle()
-	if got := len(ws.items.Get()); got != 6 {
+	if got := len(ws.ItemsSnapshot()); got != 6 {
 		t.Fatalf("non-URL plain text paste should be ignored, items = %d, want 6", got)
 	}
 
@@ -256,7 +256,7 @@ func TestWorkspace_PasteShortcutImportsFilesImageURLsHTMLAndRespectsFocus(t *tes
 	}
 	app.Post(func() { ws.SetSearch("") })
 	app.Settle()
-	if got := len(ws.items.Get()); got != 6 {
+	if got := len(ws.ItemsSnapshot()); got != 6 {
 		t.Fatalf("paste in focused search input must not import, items = %d, want 6", got)
 	}
 
@@ -266,7 +266,7 @@ func TestWorkspace_PasteShortcutImportsFilesImageURLsHTMLAndRespectsFocus(t *tes
 	app.Key("mod+v")
 	app.Settle()
 	app.Press("id:nav-folder-" + folder.ID)
-	if got := len(ws.items.Get()); got != 6 {
+	if got := len(ws.ItemsSnapshot()); got != 6 {
 		t.Fatalf("trash paste must be rejected, items = %d, want 6", got)
 	}
 	if all, err := svc.GetItems("", ""); err != nil || len(all) != 6 {

@@ -254,7 +254,7 @@ func TestLinuxWebDropHandleWebDropAndLogging(t *testing.T) {
 	ws.HandleWebDrop(payload, ws.CurrentDropDestination())
 	app.Settle()
 
-	if got := len(ws.items.Get()); got != 1 {
+	if got := ws.ItemCount(); got != 1 {
 		t.Fatalf("items after Linux web drop = %d, want 1", got)
 	}
 

@@ -1,0 +1,67 @@
+{
+  "id": "official.gallery-roamer",
+  "name": "Gallery Roamer",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "kind": "action",
+  "runtime": "wasm",
+  "main": "plugin.wasm",
+  "hooks": [
+    "actions",
+    "runAction"
+  ],
+  "description": "Pure Go WebAssembly 3D floating gallery mini-game with particle portals, planar reflections, and walk-through preview transitions.",
+  "author": "Bowerbird Team",
+  "license": "MIT",
+  "priority": 65,
+  "builtin": false,
+  "capabilities": [
+    "gallery",
+    "gpu",
+    "wasm",
+    "game"
+  ],
+  "permissions": {
+    "assets": [
+      "read"
+    ]
+  },
+  "ui": {
+    "pages": [
+      {
+        "id": "roam",
+        "title": "Gallery Roamer",
+        "mode": "native",
+        "nativeEntry": "plugin.wasm",
+        "gpu": true,
+        "floating": true,
+        "sidebar": "left"
+      }
+    ],
+    "rail": [
+      {
+        "id": "gallery-roamer",
+        "type": "page",
+        "title": "Gallery Roamer",
+        "page": "roam",
+        "icon": "icon.svg"
+      }
+    ],
+    "persistActions": [
+      "frame:",
+      "togglePortalRing",
+      "toggleWalls",
+      "toggleLights",
+      "toggleReflections",
+      "toggleFloat",
+      "floor:",
+      "sky:",
+      "wall:",
+      "color:",
+      "preload:"
+    ]
+  },
+  "platforms": [
+    "desktop"
+  ]
+}

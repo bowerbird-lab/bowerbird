@@ -701,3 +701,46 @@ func TestPluginManager_InstallNativeAndWebviewPluginsWithoutIndexJS(t *testing.T
 		t.Fatalf("expected 3 scanned plugins, got %d", len(scanned))
 	}
 }
+
+func TestPluginManager_InstallNativeEntryPreviewPlugin(t *testing.T) {
+	pm := NewPluginManagerWithDir(t.TempDir())
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	manifestJSON := `{
+		"id": "official.svg-preview",
+		"name": "SVG Preview",
+		"version": "2.0.0",
+		"kind": "preview",
+		"author": "Bowerbird Team",
+		"extensions": ["svg"],
+		"preview": {"mode": "native", "nativeEntry": "native.js"}
+	}`
+	w1, err := zw.Create("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w1.Write([]byte(manifestJSON))
+	w2, err := zw.Create("native.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w2.Write([]byte("export default {};"))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zipBytes := buf.Bytes()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write(zipBytes)
+	}))
+	defer srv.Close()
+
+	installed, err := pm.InstallPluginFromURL(srv.URL + "/official.svg-preview.zip")
+	if err != nil {
+		t.Fatalf("InstallPluginFromURL failed: %v", err)
+	}
+	if installed.ID != "official.svg-preview" || installed.Main != "" {
+		t.Fatalf("unexpected installed plugin: %+v", installed)
+	}
+}

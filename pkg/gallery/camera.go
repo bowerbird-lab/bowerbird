@@ -8,15 +8,47 @@ const (
 
 	cameraMinZoom     = 0.25
 	cameraMaxZoom     = 5.0
-	cameraZoomOmega   = 18.0
-	cameraScrollOmega = 16.0
+	cameraZoomRate       = 22.0
+	cameraScrollOmega    = 16.0
 	cameraFlingDecay  = 4.2
 	cameraVelEpsilon  = 4.0
-	cameraDragRate    = 22.0
-	cameraWheelRate   = 13.5
-	cameraFitRate     = 12.0
-	cameraPanLeadFrac = 0.20
+	cameraDragRate       = 22.0
+	cameraWheelRate      = 13.5
+	cameraFitRate        = 12.0
+	cameraPanLeadFrac    = 0.20
+	edgeScrollZone       = 56.0
+	edgeScrollMinSpeed   = 48.0
+	edgeScrollEdgeSpeed  = 520.0
+	edgeScrollMaxSpeed   = 1400.0
+	edgeScrollBoostRange = 120.0
 )
+
+func edgeScrollVelocity(pos, span float64) float64 {
+	if span <= 0 {
+		return 0
+	}
+	zone := min(edgeScrollZone, span*0.25)
+	if zone < 16 {
+		return 0
+	}
+	var dist, sign float64
+	if pos < zone {
+		dist = zone - pos
+		sign = -1
+	} else if pos > span-zone {
+		dist = pos - (span - zone)
+		sign = 1
+	} else {
+		return 0
+	}
+	u := min(dist/zone, 1.0)
+	speed := edgeScrollMinSpeed + (edgeScrollEdgeSpeed-edgeScrollMinSpeed)*u*u
+	if dist > zone {
+		extra := min((dist-zone)/edgeScrollBoostRange, 1.0)
+		speed += (edgeScrollMaxSpeed - edgeScrollEdgeSpeed) * extra
+	}
+	return sign * speed
+}
 
 type camera2D struct {
 	mode int
@@ -265,6 +297,37 @@ func (c *camera2D) PanByScreenDelta(dx, dy float64, dragging bool) {
 	}
 }
 
+func (c *camera2D) PanByAutoScroll(screenDX, screenDY float64) bool {
+	if c.mode == cameraModeVertical {
+		maxY := c.MaxScrollY()
+		nextY := clampFloat(c.y+screenDY, 0, maxY, 0)
+		if math.Abs(nextY-c.y) < 0.01 {
+			return false
+		}
+		c.fitAnimating = false
+		c.vx = 0
+		c.vy = 0
+		c.overscroll = false
+		c.x = 0
+		c.targetX = 0
+		c.y = nextY
+		c.targetY = nextY
+		return true
+	}
+	if math.Abs(screenDX) < 0.01 && math.Abs(screenDY) < 0.01 {
+		return false
+	}
+	z := c.safeZoom()
+	c.fitAnimating = false
+	c.vx = 0
+	c.vy = 0
+	c.x += screenDX / z
+	c.y += screenDY / z
+	c.targetX = c.x
+	c.targetY = c.y
+	return true
+}
+
 func (c *camera2D) Snap() {
 	c.x = c.targetX
 	c.y = c.targetY
@@ -424,6 +487,81 @@ func (c *camera2D) FocusWorldRect(x, y, w, h float64, animate bool) {
 	c.targetY = destY
 }
 
+func (c *camera2D) EnsureVerticalVisible(topY, botY, margin float64, animate bool) bool {
+	if c.mode != cameraModeVertical || c.vpH <= 0 {
+		return false
+	}
+	maxY := c.MaxScrollY()
+	curY := c.targetY
+	nextY := curY
+	if topY < curY+margin {
+		nextY = topY - margin
+	} else if botY > curY+c.vpH-margin {
+		nextY = botY - c.vpH + margin
+	} else {
+		return false
+	}
+	if nextY < 0 {
+		nextY = 0
+	} else if nextY > maxY {
+		nextY = maxY
+	}
+	if math.Abs(nextY-curY) < 0.5 && math.Abs(nextY-c.y) < 0.5 {
+		return false
+	}
+	c.fitAnimating = false
+	c.vy = 0
+	c.overscroll = false
+	c.targetY = nextY
+	c.panSmoothRate = cameraWheelRate
+	if !animate || !c.smoothEnabled {
+		c.y = nextY
+	}
+	return true
+}
+
+func (c *camera2D) EnsureFreeformVisible(x, y, w, h, marginScreenPx float64, animate bool) bool {
+	if c.mode != cameraModeFreeform || c.vpW <= 0 || c.vpH <= 0 {
+		return false
+	}
+	z := c.safeZoom()
+	vpW := c.vpW / z
+	vpH := c.vpH / z
+	m := marginScreenPx / z
+	curX := c.targetX
+	curY := c.targetY
+	nextX := curX
+	nextY := curY
+	if w+m*2 >= vpW {
+		nextX = x + w*0.5 - vpW*0.5
+	} else if x < curX+m {
+		nextX = x - m
+	} else if x+w > curX+vpW-m {
+		nextX = x + w - vpW + m
+	}
+	if h+m*2 >= vpH {
+		nextY = y + h*0.5 - vpH*0.5
+	} else if y < curY+m {
+		nextY = y - m
+	} else if y+h > curY+vpH-m {
+		nextY = y + h - vpH + m
+	}
+	if math.Abs(nextX-curX)*z < 0.5 && math.Abs(nextY-curY)*z < 0.5 {
+		return false
+	}
+	c.fitAnimating = false
+	c.vx = 0
+	c.vy = 0
+	c.targetX = nextX
+	c.targetY = nextY
+	c.panSmoothRate = cameraWheelRate
+	if !animate || !c.smoothEnabled {
+		c.x = nextX
+		c.y = nextY
+	}
+	return true
+}
+
 func (c *camera2D) step(dt float64) bool {
 	if dt <= 0 {
 		return false
@@ -458,15 +596,14 @@ func (c *camera2D) step(dt float64) bool {
 		leadX := c.targetX - c.x
 		leadY := c.targetY - c.y
 		wx, wy := c.ScreenToWorld(c.zoomAnchorSX, c.zoomAnchorSY)
-		diff := c.zoom - c.targetZoom
-		omega := cameraZoomOmega
-		acc := -omega*omega*diff - 2*omega*c.zoomVel
-		c.zoomVel += acc * dt
-		c.zoom += c.zoomVel * dt
-		c.zoom = clampZoom(c.zoom)
-		if math.Abs(c.zoom-c.targetZoom) < 0.0008 && math.Abs(c.zoomVel) < 0.005 {
-			c.zoom = c.targetZoom
-			c.zoomVel = 0
+		target := clampZoom(c.targetZoom)
+		k := 1.0 - math.Exp(-cameraZoomRate*dt)
+		logCur := math.Log(oldZoom)
+		logTarget := math.Log(target)
+		c.zoom = clampZoom(math.Exp(logCur + (logTarget-logCur)*k))
+		c.zoomVel = 0
+		if math.Abs(c.zoom-target)/max(target, 0.01) < 0.003 {
+			c.zoom = target
 			c.zoomActive = false
 		} else {
 			moving = true

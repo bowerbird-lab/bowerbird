@@ -181,6 +181,7 @@ func TestPrefsRoundTrip(t *testing.T) {
 func TestSetupView_NoLibrary(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -213,6 +214,7 @@ func TestWorkspaceMainView_BrowseSelectSearchPreview(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -318,6 +320,7 @@ func TestWorkspace_FiltersTagsHistoryFilmstripAndI18n(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -431,6 +434,7 @@ func TestWorkspace_FolderDeletePlanAndVariants(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -527,6 +531,7 @@ func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -600,6 +605,7 @@ func TestWorkspace_ContextMenusAndLibrarySwitcher(t *testing.T) {
 func TestSettingsAndLogsViews(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -693,6 +699,7 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview", "markdown-preview")
 	host.pluginHost.SetEnabled("test.svg-preview", true)
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
@@ -729,12 +736,16 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 	app.Post(func() { ws.SavePrefs(func(p *Prefs) { p.LayoutMode = "list" }) })
 	app.Settle()
 	listOuter := app.Find("id:gallery-item-" + pngID)
-	if listOuter.Style.BorderWidth != 0 || (listOuter.Style.Background != 0 && listOuter.Style.Background != nsgocore.Transparent) {
-		t.Fatalf("expected list row outer box unhighlighted, got border=%v bg=%v", listOuter.Style.BorderWidth, listOuter.Style.Background)
+	if listOuter.Style.BorderWidth != 0 || listOuter.Style.Background == 0 || listOuter.Style.Background == nsgocore.Transparent {
+		t.Fatalf("expected selected list row outer box hover-style background without border, got border=%v bg=%v", listOuter.Style.BorderWidth, listOuter.Style.Background)
+	}
+	otherListOuter := app.Find("id:gallery-item-" + mdID)
+	if otherListOuter.Style.BorderWidth != 0 || (otherListOuter.Style.Background != 0 && otherListOuter.Style.Background != nsgocore.Transparent) {
+		t.Fatalf("expected unselected list row outer box unhighlighted, got border=%v bg=%v", otherListOuter.Style.BorderWidth, otherListOuter.Style.Background)
 	}
 	listRing := app.Find("id:gallery-thumb-ring-" + pngID)
-	if listRing.Style.BorderWidth != 2 || listRing.Style.BorderColor == 0 || listRing.Style.BorderColor == nsgocore.Transparent {
-		t.Fatalf("expected list thumbnail border highlight, got width=%v color=%v", listRing.Style.BorderWidth, listRing.Style.BorderColor)
+	if listRing.Style.BorderWidth != 0 || listRing.Style.BorderColor != nsgocore.Transparent {
+		t.Fatalf("expected selected list thumbnail ring borderless & transparent, got width=%v color=%v", listRing.Style.BorderWidth, listRing.Style.BorderColor)
 	}
 	otherListRing := app.Find("id:gallery-thumb-ring-" + mdID)
 	if otherListRing.Style.BorderWidth != 0 || otherListRing.Style.BorderColor != nsgocore.Transparent {
@@ -746,7 +757,9 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 	}
 
 	ws.OpenPreview(pngID)
-	app.Settle()
+	app.WaitUntil(3*time.Second, func() bool {
+		return app.Exists("id:preview-image")
+	})
 	stage := app.Find("id:preview-stage")
 	stageSize := stage.Bounds().Size
 	if stageSize.Width <= 100 || stageSize.Height <= 100 {
@@ -783,7 +796,9 @@ func TestPreviewSizingSelectionAndPluginWebView(t *testing.T) {
 	}
 
 	ws.OpenPreview(mdID)
-	app.Settle()
+	app.WaitUntil(3*time.Second, func() bool {
+		return app.Exists("id:preview-document")
+	})
 	docView := app.Find("id:preview-document")
 	if docView.Bounds().Size.Width <= 100 || docView.Bounds().Size.Height <= 100 {
 		t.Fatalf("expected non-collapsed preview-document bounds, got %+v", docView.Bounds().Size)
@@ -830,6 +845,7 @@ func TestLibrarySwitcher_StableOrderAndDragReorder(t *testing.T) {
 	_ = gamma
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -954,6 +970,7 @@ func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -968,6 +985,12 @@ func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
 		}),
 	)
 
+	if v := mainApp.Find("id:header-leading-group"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("initial header-leading-group Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:header-actions-group"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("initial header-actions-group Glass = %v, want GlassNone", v.Style.Glass)
+	}
 	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
 		t.Fatalf("initial header-search Glass = %v, want GlassNone", v.Style.Glass)
 	}
@@ -980,15 +1003,33 @@ func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
 	})
 	mainApp.Settle()
 
-	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("native UIStyleMode header-search Glass = %v, want GlassRegular", v.Style.Glass)
+	if v := mainApp.Find("id:header-leading-group"); v.Style.Glass != nsgocore.GlassRegular {
+		t.Fatalf("native UIStyleMode header-leading-group Glass = %v, want GlassRegular", v.Style.Glass)
+	} else if v.Style.CornerRadius < 999 {
+		t.Fatalf("native UIStyleMode header-leading-group CornerRadius = %v, want full pill radius", v.Style.CornerRadius)
 	}
-	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("native UIStyleMode filter-bar Glass = %v, want GlassRegular", v.Style.Glass)
+	if v := mainApp.Find("id:header-actions-group"); v.Style.Glass != nsgocore.GlassRegular {
+		t.Fatalf("native UIStyleMode header-actions-group Glass = %v, want GlassRegular", v.Style.Glass)
+	} else if v.Style.CornerRadius < 999 {
+		t.Fatalf("native UIStyleMode header-actions-group CornerRadius = %v, want full pill radius", v.Style.CornerRadius)
+	}
+	if v := mainApp.Find("id:header-layout-btn"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("native UIStyleMode header-layout-btn Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("native UIStyleMode header-search Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:filter-bar"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("native UIStyleMode filter-bar Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:filter-manage"); v.Style.Glass != nsgocore.GlassRegular {
+		t.Fatalf("native UIStyleMode filter-manage Glass = %v, want GlassRegular", v.Style.Glass)
+	} else if v.Style.CornerRadius < 999 {
+		t.Fatalf("native UIStyleMode filter-manage CornerRadius = %v, want full pill radius", v.Style.CornerRadius)
 	}
 	mainApp.Press("id:sidebar-library-switcher")
-	if v := mainApp.Find("id:sidebar-library-switcher"); v.Style.Glass != nsgocore.GlassRegular {
-		t.Fatalf("native UIStyleMode sidebar-library-switcher Glass = %v, want GlassRegular", v.Style.Glass)
+	if v := mainApp.Find("id:sidebar-library-switcher"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("native UIStyleMode sidebar-library-switcher Glass = %v, want GlassNone", v.Style.Glass)
 	}
 
 	mainApp.Post(func() {
@@ -996,6 +1037,12 @@ func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
 	})
 	mainApp.Settle()
 
+	if v := mainApp.Find("id:header-leading-group"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("default UIStyleMode header-leading-group Glass = %v, want GlassNone", v.Style.Glass)
+	}
+	if v := mainApp.Find("id:header-actions-group"); v.Style.Glass != nsgocore.GlassNone {
+		t.Fatalf("default UIStyleMode header-actions-group Glass = %v, want GlassNone", v.Style.Glass)
+	}
 	if v := mainApp.Find("id:header-search"); v.Style.Glass != nsgocore.GlassNone {
 		t.Fatalf("default UIStyleMode header-search Glass = %v, want GlassNone", v.Style.Glass)
 	}
@@ -1007,6 +1054,7 @@ func TestSettings_MacOSLiquidGlassFollowsNativeUIStyle(t *testing.T) {
 func TestHostWindowMaterialScopeAndLiquidGlassIsolation(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 
 	nsgotest.Start(
@@ -1048,6 +1096,7 @@ func TestHostWindowMaterialScopeAndLiquidGlassIsolation(t *testing.T) {
 func TestUpdatePrefsSkipsThemeBumpForLayoutPrefs(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 
 	nsgotest.Start(
@@ -1114,6 +1163,18 @@ func TestPerfPresetsAndTransitions(t *testing.T) {
 	if !p.EnableTransitions {
 		t.Fatalf("DefaultPrefs EnableTransitions = false, want true")
 	}
+	if !p.PerfScrollPlaceholder {
+		t.Fatalf("DefaultPrefs PerfScrollPlaceholder = false, want true")
+	}
+	if p.PerfScrollPlaceholderStyle != ScrollPlaceholderDominant {
+		t.Fatalf("DefaultPrefs PerfScrollPlaceholderStyle = %q, want %q", p.PerfScrollPlaceholderStyle, ScrollPlaceholderDominant)
+	}
+	if got := NormalizePrefs(Prefs{PerfScrollPlaceholderStyle: "bad"}).PerfScrollPlaceholderStyle; got != ScrollPlaceholderDominant {
+		t.Fatalf("NormalizePrefs invalid style = %q, want %q", got, ScrollPlaceholderDominant)
+	}
+	if got := NormalizePrefs(Prefs{PerfScrollPlaceholderStyle: ScrollPlaceholderSkeleton}).PerfScrollPlaceholderStyle; got != ScrollPlaceholderSkeleton {
+		t.Fatalf("NormalizePrefs skeleton style = %q, want %q", got, ScrollPlaceholderSkeleton)
+	}
 	if got := detectPerfProfile(p); got != "balanced" {
 		t.Fatalf("detectPerfProfile(DefaultPrefs) = %q, want balanced", got)
 	}
@@ -1125,6 +1186,9 @@ func TestPerfPresetsAndTransitions(t *testing.T) {
 	if p.EnableTransitions {
 		t.Fatalf("low-memory preset should disable EnableTransitions")
 	}
+	if !p.PerfScrollPlaceholder {
+		t.Fatalf("low-memory preset should enable PerfScrollPlaceholder")
+	}
 
 	applyPerfPreset(&p, "high-performance")
 	if got := detectPerfProfile(p); got != "high-performance" {
@@ -1133,10 +1197,55 @@ func TestPerfPresetsAndTransitions(t *testing.T) {
 	if !p.EnableTransitions {
 		t.Fatalf("high-performance preset should enable EnableTransitions")
 	}
+	if p.PerfScrollPlaceholder {
+		t.Fatalf("high-performance preset should disable PerfScrollPlaceholder")
+	}
 
+	p.PerfScrollPlaceholder = true
+	if got := detectPerfProfile(p); got != "custom" {
+		t.Fatalf("detectPerfProfile after toggling PerfScrollPlaceholder = %q, want custom", got)
+	}
+	p.PerfScrollPlaceholder = false
 	p.EnableTransitions = false
 	if got := detectPerfProfile(p); got != "custom" {
 		t.Fatalf("detectPerfProfile after toggling EnableTransitions = %q, want custom", got)
+	}
+}
+
+func TestEffectiveMemoryLimitBytesAndNormalizePrefs(t *testing.T) {
+	def := DefaultPrefs()
+	if !def.PerfMemoryReclaim {
+		t.Fatalf("DefaultPrefs PerfMemoryReclaim = false, want true")
+	}
+	if def.PerfMemoryLimitMB != 128 {
+		t.Fatalf("DefaultPrefs PerfMemoryLimitMB = %d, want 128", def.PerfMemoryLimitMB)
+	}
+
+	low := NormalizePrefs(Prefs{PerfMemoryLimitMB: 64})
+	if low.PerfMemoryLimitMB != minPerfMemoryLimitMB {
+		t.Fatalf("NormalizePrefs(64) = %d, want %d", low.PerfMemoryLimitMB, minPerfMemoryLimitMB)
+	}
+	if got := NormalizePrefs(Prefs{PerfMemoryLimitMB: 96}).PerfMemoryLimitMB; got != 96 {
+		t.Fatalf("NormalizePrefs(96) = %d, want 96", got)
+	}
+	if got := NormalizePrefs(Prefs{PerfMemoryLimitMB: 0}).PerfMemoryLimitMB; got != 0 {
+		t.Fatalf("NormalizePrefs(0) = %d, want 0", got)
+	}
+	if got := NormalizePrefs(Prefs{PerfMemoryLimitMB: 1024}).PerfMemoryLimitMB; got != 1024 {
+		t.Fatalf("NormalizePrefs(1024) = %d, want 1024", got)
+	}
+
+	if got := effectiveMemoryLimitBytes(0, 100<<20, 20<<20); got != math.MaxInt64 {
+		t.Fatalf("effectiveMemoryLimitBytes(0) = %d, want MaxInt64", got)
+	}
+	if got := effectiveMemoryLimitBytes(128, 30<<20, 20<<20); got != 128<<20 {
+		t.Fatalf("effectiveMemoryLimitBytes(128, 30M, 20M) = %d, want %d", got, 128<<20)
+	}
+	if got := effectiveMemoryLimitBytes(128, 120<<20, 40<<20); got != 236<<20 {
+		t.Fatalf("effectiveMemoryLimitBytes(128, 120M, 40M) = %d, want %d", got, 236<<20)
+	}
+	if got := effectiveMemoryLimitBytes(256, math.MaxUint64, 0); got != math.MaxInt64 {
+		t.Fatalf("effectiveMemoryLimitBytes overflow = %d, want MaxInt64", got)
 	}
 }
 
@@ -1148,11 +1257,11 @@ func TestWorkspace_DragItemIDsFollowSelection(t *testing.T) {
 	app := nsgotest.Start(t, MainView(host, ws), nsgotest.Size(900, 600))
 	_ = app
 
-	ws.items.Set([]core.Item{
+	ws.setItemsResult([]core.Item{
 		{ID: "a", Name: "a.jpg"},
 		{ID: "b", Name: "b.png"},
 		{ID: "c", Name: "c.mp3"},
-	})
+	}, 3, 0)
 	ws.SetSelection([]string{"a"})
 	if got := fmt.Sprint(ws.DragItemIDs("a")); got != "[a]" {
 		t.Fatalf("single drag IDs = %s, want [a]", got)
@@ -1303,6 +1412,7 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -1323,7 +1433,7 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 	_ = app
 
 	ws.ImportPathsToFolder([]string{p1, p2}, fA.ID)
-	items := ws.items.Get()
+	items := ws.ItemsSnapshot()
 	if len(items) != 2 {
 		t.Fatalf("expected 2 imported items, got %d", len(items))
 	}
@@ -1331,7 +1441,7 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 	ws.Navigate(NavFolder, fA.ID)
 	ws.MoveItemsToFolder([]string{items[0].ID, items[1].ID}, fB.ID)
 	ws.Navigate(NavFolder, fB.ID)
-	if got := len(ws.items.Get()); got != 2 {
+	if got := len(ws.ItemsSnapshot()); got != 2 {
 		t.Fatalf("Beta folder items = %d, want 2", got)
 	}
 
@@ -1350,9 +1460,9 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 	}
 
 	ws.Navigate(NavAll, "")
-	all := ws.items.Get()
+	all := ws.ItemsSnapshot()
 	ws.LinkItemsAsVariants(all[0].ID, []string{all[1].ID})
-	if got := len(ws.items.Get()); got != 1 {
+	if got := len(ws.ItemsSnapshot()); got != 1 {
 		t.Fatalf("expected 1 primary item after linking variant, got %d", got)
 	}
 }
@@ -1360,6 +1470,7 @@ func TestWorkspace_DragDropFoldersAndVariants(t *testing.T) {
 func TestWorkspace_SidebarToggleButtonTogglesSidebarOpen(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 
 	libParent := filepath.Join(t.TempDir(), "Libs")
@@ -1388,6 +1499,7 @@ func TestWorkspace_SidebarToggleButtonTogglesSidebarOpen(t *testing.T) {
 func TestWorkspace_GalleryVirtualizationAndLiveZoom(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 
 	libParent := filepath.Join(t.TempDir(), "Libs")
@@ -1470,6 +1582,7 @@ func TestWorkspace_GalleryVirtualizationAndLiveZoom(t *testing.T) {
 func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 
 	libParent := filepath.Join(t.TempDir(), "Libs")
@@ -1561,6 +1674,7 @@ func TestSidebarScrollEdgeFadeMatchesSidebarChrome(t *testing.T) {
 func TestSettingsWindow_UnifiedInsetLayout(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -1695,6 +1809,7 @@ func TestPreviewPageGroupOverlayAndNavigation(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -1838,6 +1953,7 @@ func TestFolderDisplayModes_StripCanvasHiddenAndSettings(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2001,6 +2117,7 @@ func TestSidebarHeaderOmittedOnLinuxAndWindows(t *testing.T) {
 func TestInspectorPanelSlideAnimation(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	host.UpdatePrefs(func(p *Prefs) {
 		p.InspectorOpen = false
@@ -2054,6 +2171,7 @@ func TestInspectorPanelSlideAnimation(t *testing.T) {
 func TestGalleryContextMenuIncludesRefresh(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2189,6 +2307,7 @@ func TestMobileDrawersAndNavigationUI(t *testing.T) {
 func TestSettingsThemesMenuAndEditor(t *testing.T) {
 	_, svc, dataDir := setupIsolatedService(t)
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2281,6 +2400,7 @@ func TestWorkspace_PagesOverlayLeftRightAndDragIDs(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2330,7 +2450,7 @@ func TestWorkspace_PagesOverlayLeftRightAndDragIDs(t *testing.T) {
 	}
 	ws.SelectItem(coverID, false)
 	delta := 1
-	if items := ws.items.Get(); len(items) == 2 && items[1].ID == coverID {
+	if items := ws.ItemsSnapshot(); len(items) == 2 && items[1].ID == coverID {
 		delta = -1
 	}
 	ws.MoveSelection(delta)
@@ -2368,6 +2488,7 @@ func TestWorkspace_PreviewFilmstripScopedToCollection(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2563,6 +2684,7 @@ func TestInspectorHeaderHiddenWhenNoSelection(t *testing.T) {
 	}
 
 	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
 	core.AttachHost(svc, host)
 	ws := NewWorkspace(host, svc)
 
@@ -2581,4 +2703,170 @@ func TestInspectorHeaderHiddenWhenNoSelection(t *testing.T) {
 	app.Find("id:inspector-header")
 	app.Find("id:inspector-tab-details")
 	app.Find("id:inspector-more-btn")
+}
+
+func TestSelectedTotalSizeAndInspectorMultiGating(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "MultiInspectorLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+
+	ws.setItemsResult([]core.Item{
+		{ID: "i1", Name: "one", Size: 1024},
+		{ID: "i2", Name: "two", Size: 2048},
+		{ID: "i3", Name: "three", Size: 4096},
+	}, 3, 7168)
+	if got := ws.SelectedTotalSize([]string{"i1", "i3", "missing"}); got != 5120 {
+		t.Fatalf("SelectedTotalSize = %d, want 5120", got)
+	}
+
+	ws.setItemsResult([]core.Item{
+		{ID: "i3", Name: "three", Size: 500},
+		{ID: "i2", Name: "two", Size: 200},
+		{ID: "i1", Name: "one", Size: 100},
+	}, 3, 800)
+	if got := ws.SelectedTotalSize([]string{"i1", "i3"}); got != 600 {
+		t.Fatalf("SelectedTotalSize after reorder = %d, want 600", got)
+	}
+
+	ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = false })
+	ws.SetSelection([]string{"i1", "i2"})
+	app.Settle()
+	if app.Exists("id:inspector-multi") {
+		t.Fatal("expected inspector-multi not to mount while inspector is closed")
+	}
+
+	ws.SavePrefs(func(p *Prefs) { p.InspectorOpen = true })
+	app.Settle()
+	app.Find("id:inspector-multi")
+	ws.SetSelection([]string{"i1", "i2", "i3"})
+	app.Settle()
+	app.Find("id:inspector-multi")
+	if texts := strings.Join(app.Texts(), "\n"); !strings.Contains(texts, "800") {
+		t.Fatalf("expected updated total size in inspector-multi, got %q", texts)
+	}
+}
+
+func TestOpenPreviewStandaloneAndLibraryImportSync(t *testing.T) {
+	_, svc, dataDir := setupIsolatedService(t)
+	libParent := t.TempDir()
+	if _, err := svc.CreateLibrary(libParent, "StandalonePreviewLib"); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	if err := svc.SetLanguage("en"); err != nil {
+		t.Fatalf("SetLanguage: %v", err)
+	}
+
+	first, err := svc.ImportFromBytesWithOptions("first.png", makeTestPNGBytes(t, 48, 32, color.RGBA{R: 220, G: 60, B: 60, A: 255}), core.ImportItemOptions{Name: "FirstLibraryImage"})
+	if err != nil {
+		t.Fatalf("ImportFromBytesWithOptions(first): %v", err)
+	}
+	second, err := svc.ImportFromBytesWithOptions("second.png", makeTestPNGBytes(t, 64, 48, color.RGBA{R: 60, G: 180, B: 90, A: 255}), core.ImportItemOptions{Name: "SecondCanvasImage"})
+	if err != nil {
+		t.Fatalf("ImportFromBytesWithOptions(second): %v", err)
+	}
+
+	onlyFirstFolder, err := svc.CreateFolder("OnlyFirst", "")
+	if err != nil {
+		t.Fatalf("CreateFolder(OnlyFirst): %v", err)
+	}
+	if err := svc.AddItemToFolder(first.ID, onlyFirstFolder.ID); err != nil {
+		t.Fatalf("AddItemToFolder: %v", err)
+	}
+	emptyFolder, err := svc.CreateFolder("EmptyFolder", "")
+	if err != nil {
+		t.Fatalf("CreateFolder(EmptyFolder): %v", err)
+	}
+
+	host := NewTestHost(svc, dataDir)
+	enableLocalTestPlugins(t, host, "image-preview")
+	core.AttachHost(svc, host)
+	ws := NewWorkspace(host, svc)
+
+	app := nsgotest.Start(
+		t,
+		MainView(host, ws),
+		nsgotest.Size(1280, 800),
+		nsgotest.Environment(nsgocore.Environment{OS: nsgocore.OSMacOS, Idiom: nsgocore.IdiomDesktop}),
+	)
+	app.Find("id:workspace-shell")
+
+	ws.Navigate(NavFolder, onlyFirstFolder.ID)
+	app.Settle()
+	if ws.ItemCount() != 1 || ws.ItemIDAt(0) != first.ID {
+		t.Fatalf("filtered store = %d (first=%q), want 1 (%q)", ws.ItemCount(), ws.ItemIDAt(0), first.ID)
+	}
+
+	ws.OpenPreview(second.ID)
+	app.Settle()
+	if !ws.IsPreviewOpen() {
+		t.Fatal("expected preview to open for item outside filtered store")
+	}
+	if got := ws.CurrentPreviewItem().ID; got != second.ID {
+		t.Fatalf("CurrentPreviewItem().ID = %q, want %q (must not fall back to store[0]=%q)", got, second.ID, first.ID)
+	}
+	if st := ws.PreviewStandaloneItem(); st == nil || st.ID != second.ID {
+		t.Fatalf("PreviewStandaloneItem() = %+v, want %q", st, second.ID)
+	}
+	app.Find("id:preview-overlay")
+	if app.Exists("id:preview-filmstrip") {
+		t.Fatal("expected gallery filmstrip hidden during standalone item preview")
+	}
+	ws.StepPreview(1)
+	app.Settle()
+	if got := ws.CurrentPreviewItem().ID; got != second.ID {
+		t.Fatalf("StepPreview during standalone preview jumped to %q, want %q", got, second.ID)
+	}
+
+	ws.ClosePreview()
+	app.Settle()
+
+	ws.Navigate(NavFolder, emptyFolder.ID)
+	app.Settle()
+	if ws.ItemCount() != 0 {
+		t.Fatalf("emptyFolder store count = %d, want 0", ws.ItemCount())
+	}
+	ws.OpenPreview(second.ID)
+	app.Settle()
+	if !ws.IsPreviewOpen() || ws.CurrentPreviewItem().ID != second.ID {
+		t.Fatalf("OpenPreview on empty store: open=%v id=%q, want true %q", ws.IsPreviewOpen(), ws.CurrentPreviewItem().ID, second.ID)
+	}
+
+	ws.ClosePreview()
+	app.Settle()
+	ws.Navigate(NavFolder, onlyFirstFolder.ID)
+	app.Settle()
+	ws.OpenPreview("nonexistent-item-id")
+	app.Settle()
+	if ws.IsPreviewOpen() {
+		t.Fatalf("OpenPreview(nonexistent) opened preview for %q instead of staying closed", ws.CurrentPreviewItem().ID)
+	}
+
+	ws.Navigate(NavAll, "")
+	app.Settle()
+	generated, err := svc.ImportFromBytesWithOptions("ai_generated.png", makeTestPNGBytes(t, 80, 60, color.RGBA{R: 40, G: 110, B: 230, A: 255}), core.ImportItemOptions{Name: "AIGeneratedResult"})
+	if err != nil {
+		t.Fatalf("ImportFromBytesWithOptions(generated): %v", err)
+	}
+	app.Settle()
+	if idx := ws.ItemIndexOf(generated.ID); idx < 0 {
+		t.Fatalf("expected library-item-imported event to refresh workspace store and include %q", generated.ID)
+	}
+	ws.OpenPreview(generated.ID)
+	app.Settle()
+	if !ws.IsPreviewOpen() || ws.CurrentPreviewItem().ID != generated.ID {
+		t.Fatalf("OpenPreview(generated): open=%v id=%q, want true %q", ws.IsPreviewOpen(), ws.CurrentPreviewItem().ID, generated.ID)
+	}
 }

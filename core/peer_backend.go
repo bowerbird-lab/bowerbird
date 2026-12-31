@@ -141,14 +141,28 @@ func (b *peerBackend) ListLibraries() []peerserver.LibraryInfo {
 	var activePath string
 	var activeLib *LibraryInfo
 	if mgr != nil {
-		activePath = mgr.GetActiveLibraryPath()
+		activePath = filepath.Clean(strings.TrimSpace(mgr.GetActiveLibraryPath()))
 		activeLib = mgr.GetActiveLibrary()
 	}
 	var desktopPath string
+	var desktopLib *LibraryInfo
+	var openPaths []string
 	var recentPaths []string
+	poolLibs := make(map[string]*LibraryInfo)
 	if b.manager != nil {
-		desktopPath = b.manager.GetActiveLibraryPath()
+		desktopPath = strings.TrimSpace(b.manager.GetActiveLibraryPath())
+		desktopLib = b.manager.GetActiveLibrary()
+		if pool := b.manager.Pool(); pool != nil {
+			for _, info := range pool.ActiveLibraries() {
+				if info != nil && strings.TrimSpace(info.Path) != "" {
+					clean := filepath.Clean(strings.TrimSpace(info.Path))
+					poolLibs[clean] = info
+					openPaths = append(openPaths, clean)
+				}
+			}
+		}
 		if b.manager.userData != nil {
+			openPaths = append(openPaths, b.manager.userData.GetOpenLibraries()...)
 			recentPaths = b.manager.userData.GetRecentLibraries()
 		}
 	}
@@ -157,24 +171,37 @@ func (b *peerBackend) ListLibraries() []peerserver.LibraryInfo {
 	var candidatePaths []string
 	addPath := func(p string) {
 		p = strings.TrimSpace(p)
-		if p == "" || seen[p] {
+		if p == "" {
 			return
 		}
-		seen[p] = true
-		candidatePaths = append(candidatePaths, p)
+		clean := filepath.Clean(p)
+		if clean == "." || seen[clean] {
+			return
+		}
+		seen[clean] = true
+		candidatePaths = append(candidatePaths, clean)
 	}
-	addPath(activePath)
+	if activePath != "" && activePath != "." {
+		addPath(activePath)
+	}
 	addPath(desktopPath)
+	for _, p := range openPaths {
+		addPath(p)
+	}
 	for _, p := range recentPaths {
 		addPath(p)
 	}
 
 	result := make([]peerserver.LibraryInfo, 0, len(candidatePaths))
 	for _, p := range candidatePaths {
-		isActive := p == activePath
+		isActive := activePath != "" && activePath != "." && p == activePath
 		var info *LibraryInfo
 		if isActive && activeLib != nil {
 			info = activeLib
+		} else if pl, ok := poolLibs[p]; ok && pl != nil {
+			info = pl
+		} else if desktopLib != nil && desktopPath != "" && filepath.Clean(desktopPath) == p {
+			info = desktopLib
 		} else if meta := readLibraryMetadataFile(p); meta != nil {
 			info = meta
 		} else {
@@ -191,8 +218,12 @@ func (b *peerBackend) ListLibraries() []peerserver.LibraryInfo {
 		if name == "" {
 			name = strings.TrimSuffix(filepath.Base(p), ".library")
 		}
+		id := info.ID
+		if id == "" {
+			id = filepath.Base(p)
+		}
 		result = append(result, peerserver.LibraryInfo{
-			ID:        info.ID,
+			ID:        id,
 			Name:      name,
 			Path:      p,
 			ItemCount: info.ItemCount,
@@ -204,10 +235,10 @@ func (b *peerBackend) ListLibraries() []peerserver.LibraryInfo {
 
 func (b *peerBackend) SwitchLibrary(id, path string) error {
 	targetPath := strings.TrimSpace(path)
-	if targetPath == "" && id != "" && b.manager != nil && b.manager.userData != nil {
-		for _, p := range b.manager.userData.GetRecentLibraries() {
-			if meta := readLibraryMetadataFile(p); meta != nil && meta.ID == id {
-				targetPath = p
+	if targetPath == "" && id != "" {
+		for _, lib := range b.ListLibraries() {
+			if lib.ID == id {
+				targetPath = lib.Path
 				break
 			}
 		}
@@ -215,19 +246,23 @@ func (b *peerBackend) SwitchLibrary(id, path string) error {
 	if targetPath == "" {
 		return fmt.Errorf("library path or valid id is required")
 	}
-	if b.manager != nil && b.manager.GetActiveLibraryPath() == targetPath {
-		b.mobileLibMu.Lock()
-		oldMgr := b.mobileMgr
-		b.mobileMgr = nil
-		b.mobileLibMu.Unlock()
-		if oldMgr != nil {
-			if pool := b.manager.Pool(); pool != nil {
-				pool.Release(oldMgr)
-			} else {
-				oldMgr.closeDBOnly()
+	targetPath = filepath.Clean(targetPath)
+	if b.manager != nil {
+		desktopPath := strings.TrimSpace(b.manager.GetActiveLibraryPath())
+		if desktopPath != "" && filepath.Clean(desktopPath) == targetPath {
+			b.mobileLibMu.Lock()
+			oldMgr := b.mobileMgr
+			b.mobileMgr = nil
+			b.mobileLibMu.Unlock()
+			if oldMgr != nil {
+				if pool := b.manager.Pool(); pool != nil {
+					pool.Release(oldMgr)
+				} else {
+					oldMgr.closeDBOnly()
+				}
 			}
+			return nil
 		}
-		return nil
 	}
 	var targetMgr *LibraryManager
 	if b.manager != nil {
@@ -359,6 +394,8 @@ func (b *peerBackend) CollectionItems(name string, offset, limit int) (peerserve
 		return b.Query("is:untagged", "desc", offset, limit)
 	case "uncategorized":
 		return b.Query("is:uncategorized", "desc", offset, limit)
+	case "recent":
+		return b.Query("", "desc", offset, limit)
 	case "trash":
 		mgr := b.libraryManager()
 		if mgr == nil || mgr.GetActiveLibrary() == nil {
@@ -473,6 +510,9 @@ func convertFolders(src []Folder) []peerserver.FolderInfo {
 }
 
 func readLibraryMetadataFile(libPath string) *LibraryInfo {
+	if info := readLibraryManifestFile(libPath); info != nil {
+		return info
+	}
 	raw, err := os.ReadFile(filepath.Join(libPath, "metadata.json"))
 	if err != nil {
 		return nil
